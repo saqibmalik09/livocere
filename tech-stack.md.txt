@@ -1,0 +1,74 @@
+# 🛠️ Master Tech-Stack & Architecture Specification (2B Users / 500M DAU Target)
+
+This document is the absolute source of truth for the system architecture, programming language assignments, directory layout, and runtime performance constraints. 
+
+**CRITICAL INSTRUCTION FOR ALL AI AGENTS & INFERENCE TOOLS:**
+*   **DO NOT** deviate from the technology choices specified below.
+*   **DO NOT** introduce cross-platform frameworks (e.g., React Native, Flutter, Cordova), wrappers, or WebViews into the mobile client tier under any circumstances.
+*   **DO NOT** generate verbose code, unoptimized memory allocations, or redundant API calls. 
+*   **ENFORCE STRICT BOUNDARIES** between the transactional, real-time, and media planes to guarantee ultra-fast execution, maximum hardware efficiency, zero-latency rendering, and hardened cryptographic security.
+
+---
+
+## 🗺️ 1. Multi-Plane Technology Matrix
+
+| Operational Plane | Sub-System / Feature | Technology Stack | Core Architectural Purpose |
+| :--- | :--- | :--- | :--- |
+| **Android Client** | UI Layer, Navigation, Keyboards, Device Parameters | **Kotlin + Jetpack Compose** | Direct-to-GPU drawing via declarative canvas pipelines. Smooth 60Hz/120Hz scrolling with zero bridge overhead. |
+| **iOS Client** | UI Layer, Native Views, Layouts | **Swift + SwiftUI** | Native Apple hardware access with zero compilation abstraction layer runtime latency. |
+| **Shared Mobile Core** | Media Processing, Camera Buffers, Presigned Tokens, Local Decrypt | **Native C++ (C++17 Core)** | Bare-metal execution speed. Handles direct memory buffer addresses bypassing Java/JVM Garbage Collectors to preserve battery health. |
+| **Auth & Routing Edge** | API Gateways, Session Tracking, Proxy Routers | **Go (Golang)** | High-concurrency matching with ultra-low memory footprints (<3KB per active persistent connection channel). |
+| **Cell Core (Backend)** | Registration, Profiles, Account Ledgers, Transactions | **Java (Spring Boot / Micronaut)** | Enterprise-grade transaction logic isolated into independent geographic regional clusters (Cells). |
+| **Global Sync & Blocks** | Global Block/Unblock Matrix, Graph Resolution | **ScyllaDB (C++ Engine)** | High-throughput NoSQL database ensuring sub-millisecond block/unblock validation without garbage collection pauses. |
+| **Relational Data Core** | Account States, Device Mapping Audits | **PostgreSQL (AWS RDS)** | ACID-compliant storage engines layered within individual cellular shards. |
+| **Big Data Stream (FYP)** | Real-time scroll, view, like log ingestion loops | **Scala + Apache Flink** | High-velocity micro-batch log streams updating user vector properties live under network saturation. |
+| **Big Data Batch (FYP)** | Hourly feature vectors compilation & graph logic | **Scala + Apache Spark** | Massive distributed data processing across horizontal data pools (AWS EMR arrays). |
+| **AI Model Training** | Deep Recommendation Models (PyTorch) | **Python + PyTorch / TensorFlow** | Background deep neural network calculations running on dedicated GPU instances (AWS P4/P5 series). |
+| **Statistical Engine** | Analytics Validation & Predictive Modeling | **R Language** | Rigorous mathematical testing, retention calculation, and graph verification pipelines. |
+
+---
+
+## 📁 2. Workspace Directory Layout
+
+AI Agents must target only the local files inside their active micro-focused folder constraint to prevent context window overflow and minimize token consumption:
+
+```text
+my-global-platform/
+│
+├── .cursorrules                       <-- High-priority system prompt constraints
+├── tech-stack.md                      <-- This reference file
+│
+├── client-apps/                       <-- ZERO FRAMEWORK NATIVE MOBILE CLIENTS
+│   ├── android-kotlin/                <-- Android Studio Root Module Context
+│   │   ├── app/src/main/java/         <-- Jetpack Compose views, Activity lifecycles
+│   │   └── app/src/main/cpp/          <-- C++ Core Video Engine, CMake pipelines, JNI bridges
+│   └── ios-swift/                     <-- Pure SwiftUI layout and Objective-C++ bridges
+│
+├── backend-transactional/             <-- DATA CELL DOMAIN CONTEXT
+│   ├── api-gateway-go/                <-- Stateless session managers & concurrent proxies
+│   └── business-cells-java/           <-- Spring Boot PostgreSQL sharded transaction core
+│
+└── big-data-ai-engine/                <-- RECOMMENDATION PLATFORM (THE SECRET SAUCE)
+    ├── log-processor-scala-flink/     <-- Live micro-batch aggregation streams
+    ├── feature-store-scala-spark/     <-- Batch dataset feature compilation
+    ├── recommendation-models-python/  <-- PyTorch deep neural engine deployment
+    └── statistical-analytics-r/       <-- R metrics validation scripts
+```
+
+---
+
+## 🔒 3. Mandatory AI Coding Constraints
+
+### A. Performance & Battery Optimization
+*   **Android Layer:** Never execute blocking network requests or massive database parsing loops on the main UI thread. Utilize Kotlin **Coroutines (Dispatchers.IO)** and **Asynchronous Flows** exclusively.
+*   **Zero JVM Churn:** Camera memory maps must pass directly from the system frame pipeline into the C++ `DirectByteBuffer` address space using JNI pointers. Never duplicate byte arrays within the Java virtual heap, preventing CPU-heavy Garbage Collector (GC) allocation pauses.
+*   **Animations:** Rich vector items (such as virtual live gifts) must be parsed through lightweight **Lottie vector JSON engines** accelerated straight through hardware graphics processors. Heavy GIF transformations or custom raw media file streams are explicitly banned on layout updates.
+
+### B. Scalable Modularity & Decoupling
+*   **Strict UI Abstraction:** The native user interfaces (Compose/SwiftUI) must never interact with the low-level media capture networks or ingestion engines directly. All networking wrappers, streaming integrations, and video codecs are hidden behind immutable **C++ Interface Bridges**.
+*   **Future-Proofing:** Swapping a protocol vendor (e.g., switching from custom WebRTC to an updated LL-HLS implementation) must be done strictly within the native C++ layer (`app/src/main/cpp/`). The Kotlin/Swift UI components must remain completely unchanged and insulated from underlying layer updates.
+
+### C. Security Invariants
+*   **Hardware Extraction:** Native hardware identifiers (MAC addresses, unique device fingerprints, keyboard hooks, and location attributes) must be wrapped and encrypted inside the bare-metal C++ memory context before passing to the outer edge routers.
+*   **Locally Verifiable Tokens:** The authentication edge handles verification at the Go Gateway using public key cryptography (PASETO or asymmetric signed JWTs). No transactional database lookups should occur across cell boundaries just to validate a user session.
+*   **Global Blocks Integration:** Global blocks do not make relational calls. They are injected as lightweight bitmaps directly into the session token metadata, resolving visibility states immediately at the client layer without structural database lag.
