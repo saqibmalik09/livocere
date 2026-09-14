@@ -1,0 +1,35 @@
+---
+description: Binding realtime production contract for Xani (2B users / 500M MAU). Read requirements.txt before writing code.
+alwaysApply: true
+---
+
+# Xani production contract (agents)
+
+You are implementing a TikTok + Instagram + WhatsApp-class app for **2B users / 500M MAU**. Read [`requirements.txt`](requirements.txt) in full before writing code. Figma Make at `app-ui/Prepare Figma prompts/` is the UI source. App name comes from env (`APP_NAME`), never hardcoded.
+
+## Forbidden (reject your own patch)
+
+- Dump / toy / "refactor later" code, TODOs that gate a listed feature, hardcoded secrets or API hosts
+- Blocking the UI thread or request thread (sync IO, JSON, SQL, image decode, sleep)
+- N+1, `SELECT *`, OFFSET pagination, LIKE-search on Postgres, full-table scans for feed/inbox
+- Postgres lookup on every request to check a session — verify tokens locally at the edge
+- Dual-write without transactional outbox; non-idempotent retries on payments/gifts/sends
+- Unbounded lists, queues, or loading a whole chat/feed into memory
+- Logging that can stall a request or frame; logging tokens, OTP, message bodies, PII
+- Cross-platform UI (RN/Flutter/WebView). Native Compose + SwiftUI only. Media in C++
+- Empty catch, process-wide crash when one feature fails, fake realtime via polling/sleep
+
+## Required
+
+- Optimistic UI + server ack for chat, likes, follows, gifts. One event updates every surface
+- Feed is a cache read; ranking down serves cached page, never an error wall
+- Chat: persistent connection + seq resume; push when backgrounded; states sending/sent/delivered/read
+- Uploads resumable; transcode async; weak-network ladders (144p/audio-first); hardware encode
+- Cache hot reads (feed pages, counters, profile, unread, flags) with event invalidation and singleflight
+- Money/coins/diamonds: double-entry ledger, server-priced packages, idempotency keys
+- Roles/permissions are data, not a hardcoded enum; block/ban fail closed, enforced server-side
+- Timeouts, bounded queues, circuit breakers, cancellation on every hop
+- Device classing, GPU animations, no CPU frame copies, no chat socket thrash in background
+- Package by feature; UI does not import SQL/sockets/S3; APIs versioned
+
+If a line would not ship at Instagram/TikTok/WhatsApp quality, do not write it. Full budgets and tables: `requirements.txt` sections 0–11.

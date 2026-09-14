@@ -1,0 +1,485 @@
+This will be app having features like tiktok, tiktok live with animation gifting 
+,bigolike like features, chat one to one and system messages we will also send.
+Follow follwing upload , feed  and snapchat like fileters own we create.  
+
+Features
+ every signup user will be user and we can make any other user which can see specific options n  app or can do
+ we can create many role as we can with name and slug and permissions in app and dashbaord we will create as well
+   user
+   host 
+   admin
+   agency
+   country head
+   how many roles we can create
+
+ App name will be not static anywhere take from env 
+ app splash screen
+ Login:
+    Splash screen dynamic
+    signup:
+        Gmail
+        email with verification and passowrd:
+        Allowed device check blocked or not
+        check  user is blocked or not
+        country check user country is allowed or not
+        Gender name profile Set bio as well
+        Get Recommendaion for feed select topics
+        - games  entertainment fund
+
+
+Home screen feature:
+1- For You
+2- follwing
+3- Live
+4- Creater profile image with follow button like if not Following
+5- Like
+7- comments
+8- Share (to inbox and whatsapp link copy to clipboard, facbook share,+ add to status icon, report,not interested, add to sotry , Search as well )
+9 -Translate description of video
+10- Sound as of video 
+11- Search  profile username name video title sound 
+
+
+Games:
+Third party leave this bottom nav empty
+
+Create/Upload:
+1: capture photo
+2: Create an text post to feed
+3: 15 second video record
+4: 60 second video record
+5: 10 minutes video record
+
+During capture picture and record video with camera back or front  can select snapchat like filters reel and select any and applied to camera.
+ On left side flash light on off option as well.
+ Side filters to chane background
+
+
+Inbox:
+1- +Button for  create group chat and select accounts in or search by name or username
+2- Search user profile sound video title as well
+3- Create story and all following user stories like whatsapp status
+4-  New followers notification that x user started fillowing you
+5- Activity send notifications by application like someone x liked your video or viewed your profile or commented on video or added to faveourites 
+6- System notificationsn for weekly  time spend or promotional messages or video you reported status messae
+6- All chat inboxed and group listing  with messae count  and last message date
+7- Settings for notifications toggle mute unute  pin  this chat 
+
+
+Profile:
+1- + Find friend  of sugested account list
+    -QR CODE FOR YOUR PROFILE WITH COPY link
+2- Invite friends:
+   - copy link
+   -whatsapp share
+   - instagram share
+   - add to your status
+   - facebook share
+   - whatsapp share 
+   - messaenger share
+   - X share 
+   - more
+   -Email share
+   -Telegram share
+   -snapshat share 
+
+3-Find Contacts       
+  All your contacts list in your phone who have account any associated with number saved to your phone
+4-footprint of all last 50 profile visit. realtime notification when someone visited profile
+5- share account
+5- profile with abount and + status
+6- Full name 
+7-username click and copy to clipboard
+8-Following 
+10-followers
+11- coins
+12- Diamoonds
+13- Add bio or show created bio and update bio if created already
+14 My posts with latest and popular filter 
+15-Private videos your
+16- Reposted videos of others
+17- Saved vides other for latter
+18- All liked videos
+
+20-Settings
+   Logout 
+   Switch accounts 
+   terms and policies
+   Help centre
+   Location share
+   sync device contacts phone number permissions default active
+   Display dark o light mode
+   Language:APP Language change default english ENGLISGH, CHINEES, ARABIC,  RUSSIA , URDU , HINDI, FRENCH, DUCTCH 
+             - Translate post decription on off toggle
+             - translate desciption language select
+
+   Direct chat message allowed: public friends no one
+   choose who can see you are online: public,friends,no one
+   Safe mode: senstive contenct in direct message will be hidden unless you choose to view them.
+   block message workds: Add as many can add that words wil be blocked in chat 
+   Blocked accountds list
+   Notifications push toggle on off only inbox or push notification:
+                               Likes
+                               saves
+                               comments
+                               New followers
+                               profile views
+                                reposts
+                               posts you interacted with   
+                               Direct messages:
+                               voice calls
+                               video calls
+                               Direct message notification preview on off
+                               Posts from accounts you follow
+                               Posts you might like notifications
+                               Weekly screentime notification
+                               Live notifications:  
+                                              Reward
+                                              gift 
+                                              transection notification
+                                              Get live notification you follow
+
+
+
+
+Live
+user  of allowed type can go live 
+ Audio live go and everyone can join streaming
+ video live go and everyone can join broad  
+ in each broad can see userd count and listing 
+ a user can send gift by selecting a  user in broad 
+ all users can comment in broad 
+ all users can comment emooji gif icons  in broad
+  all users can send image from device
+ a host can make moderator to anyone who can mute other users block from broad
+ a host can kick off other users
+ a host can block someone to join someone in his broad for all
+ a host can block someone to join his broad for a specific amount of time minutes hours or date until
+ a user can buy coins with specific currency amount we can create
+  suppose 1$ coins user can buy  =10000
+ from dashboard superadministrator can control and create more package
+ when a gift send will get
+ A PK matching 
+  Lucky gifts
+  A host will get reward for time live set for Diamoonds
+    
+
+
+
+
+
+
+See Figma Make prototype at app-ui/Prepare Figma prompts/ for UI/UX. Product name is never hardcoded; read APP_NAME from env (default Xani).
+
+================================================================================
+HARD PRODUCTION CONTRACT — BINDING ON EVERY AGENT, EVERY FILE, EVERY LINE
+================================================================================
+This product is a TikTok + Instagram + WhatsApp-class realtime app.
+Target: 2B registered users, 500M MAU, 100M DAU, global.
+Quality bar: Instagram feed feel, TikTok scroll feel, WhatsApp chat feel.
+If a line would not ship at that scale, do not write it.
+
+Agents MUST read this section before writing code. Do not invent a toy version
+"to iterate later". There is no later refactor budget. Dump code, blocking
+queries, fake realtime, and crash-prone stubs are forbidden.
+
+--------------------------------------------------------------------------------
+0. NON-NEGOTIABLES
+--------------------------------------------------------------------------------
+MUST:
+- Native Android (Kotlin + Jetpack Compose) and native iOS (Swift + SwiftUI).
+  No React Native, Flutter, Cordova, WebView-as-app, or cross-platform UI.
+- Shared media/crypto/transport in C++ (JNI / Objective-C++). UI never talks
+  to codecs, sockets, or camera buffers directly.
+- One failing service degrades ONE feature. Never crash the process, the app,
+  or sibling services. Circuit breakers + explicit fallbacks on every hop.
+- App name, API base URL, CDN, feature flags from env / BuildConfig / xcconfig.
+- Figma Make (Xani) is the visual source of truth for screens that exist there.
+- Idempotent writes. At-least-once delivery is assumed. Duplicates must be safe.
+- Structured logs, never blocking the hot path. Never log secrets, tokens,
+  passwords, OTP, message bodies, GPS, device fingerprints, or payment data.
+- Every public API is authenticated, authorized, rate-limited, and versioned.
+- Every feature in this file is in-scope. Do not skip, stub-with-TODO, or
+  comment out a requirement because it is hard.
+
+MUST NOT:
+- Block the Android main thread or iOS main thread. No disk, JSON, SQL, image
+  decode, or network on UI thread.
+- Run blocking SQL, sync HTTP, Thread.sleep, DispatchQueue.sync on I/O, or
+  "wait for network" on request threads that serve users.
+- N+1 queries, SELECT *, unbounded OFFSET pagination, table scans for feeds.
+- Store sessions by looking up Postgres on every request. Verify tokens locally
+  at the edge (PASETO v4.public or equivalent). Revocation via short TTL +
+  in-memory/Redis bitmap, not a DB round trip per call.
+- Write "temporary" code, placeholder passwords, hardcoded secrets, god
+  classes, copy-paste modules, or comments that say "refactor later".
+- Swallow exceptions. Catch only to translate, metric, and recover.
+- Use unbounded in-memory queues, unbounded RecyclerView items, or load a
+  whole chat history / feed into RAM.
+- Heat the phone: no CPU pixel copies, no software encode when hardware exists,
+  no 60fps filters on low-end devices, no keepalive chat that wakes radio
+  every second when the app is backgrounded.
+
+--------------------------------------------------------------------------------
+1. REALTIME — WHAT "REALTIME" MEANS HERE
+--------------------------------------------------------------------------------
+Realtime is a contract, not a WebSocket somewhere.
+
+CHAT / INBOX (WhatsApp quality):
+- Message appears on sender device instantly (optimistic UI) with a local id.
+- Server ack replaces local id with canonical id. Never duplicate the bubble.
+- Recipient sees the message without pull-to-refresh. Push over persistent
+  connection (WebSocket / QUIC). If socket is down, OS push notification.
+- Delivery states: sending, sent, delivered, read. Update everywhere
+  (inbox preview, badge, chat thread, notifications) from one event.
+- Typing and presence are ephemeral, coalesced, and never written to the
+  primary DB as rows-per-keystroke.
+- Order is causal per conversation. Partition messages by conversation_id.
+  No global lock. No "get all messages for user" table.
+- Reconnect must resume from last received seq, not replay the whole history.
+- Group fanout is fanout-on-write to member inboxes OR a member-local index.
+  Never query "all groups this user is in" then "all messages" on open.
+
+FEED (TikTok quality):
+- First frame of the active video is on screen before the gesture ends.
+  Prefetch next 3–5 items (bytes on disk / buffer), not thumbnails only.
+- Like, follow, save, comment count update on the acting device immediately.
+  Other devices converge within hundreds of ms via event, not by refetching
+  the whole post.
+- For You pages are pre-materialized / cached. A feed request is a cache read
+  plus lightweight personalization, not a live join of follows + videos +
+  counters from SQL.
+- Counters are approximate-then-consistent (Redis/Dragonfly INCR + async
+  persist). Never UPDATE posts SET likes = likes+1 as the hot path.
+- Scroll must never wait on ranking. If ranker is down, serve cached page.
+  Empty error screens on feed are a production incident.
+
+LIVE (TikTok Live / Bigo quality):
+- Viewer join < 2s on good networks, audio-first on weak networks.
+- Comments, gifts, viewer count are event streams, not polling.
+- Gift animation is GPU/Lottie, never GIF decode on UI thread.
+- Coin/diamond ledger is double-entry, idempotent, and never guessed in the
+  client. Client may show optimistic gift animation; balance commits from
+  server ack only.
+
+PROFILE / SOCIAL GRAPH:
+- Follow, block, mute take effect immediately for the acting user.
+- Block is enforced at read time AND at edge (bitmap in session). A blocked
+  user must not appear in feed, search, chat, live, or profile visits.
+- Profile visit footprint (last 50) is an append-only ring, realtime notify
+  the owner, never a full table scan.
+
+UPLOADS:
+- Resumable chunked upload. Kill the app mid-upload and it continues.
+- Short-form: client hardware encode, publish in seconds.
+- Long-form: multipart, checksum per part, transcode async. UI never blocks
+  on transcode. User sees processing state via push/event.
+- Weak network: smaller chunks, backoff, pause on thermal/battery, resume
+  on Wi-Fi if user opted data-saver.
+
+"UPDATE EVERYWHERE" RULE:
+One domain event, many projections. Example: like_added
+  -> post counter cache
+  -> actor's liked tab
+  -> notification inbox of owner
+  -> live badge if owner is in-app
+Never implement the same write three times in three screens.
+
+--------------------------------------------------------------------------------
+2. LATENCY AND CAPACITY BUDGETS (DO NOT VIOLATE)
+--------------------------------------------------------------------------------
+p99 unless stated:
+- Edge token verify: < 15ms, zero DB.
+- Feed page cache hit: < 40ms at the API, < 100ms on device including decode
+  of already-prefetched media.
+- Chat send ack: < 150ms same-region.
+- Profile read (cached): < 50ms.
+- Counter increment: < 5ms (cache). Persist async.
+- Login (password verify): < 60ms p99 excluding OTP provider.
+- Any user-facing API that needs > 200ms p99 must be async + job, not a
+  synchronous request.
+
+Do not design for "100K signups per second" as a literal steady state.
+Design for: viral signup bursts (tens of thousands/sec) via queue + idempotency,
+and millions of token verifications/sec at the edge with no DB.
+
+Feeds, views, and chat are the actual hot paths. Size caches, partitions, and
+CDN for those, not for signup.
+
+--------------------------------------------------------------------------------
+3. DATA AND QUERY RULES
+--------------------------------------------------------------------------------
+- IDs: time-sortable unique 64-bit (Snowflake-class). No UUID primary keys
+  on hot tables. No autoincrement that cannot be sharded.
+- Pagination: cursor / keyset only. Never OFFSET for feeds, inbox, comments,
+  notifications, or search.
+- Hot entities (session, counters, feed pages, online, rate limit, block
+  bitmap, unread counts) live in cache with TTL + explicit invalidation.
+- Source of truth:
+  Postgres: accounts, money (coins/diamonds/ledger), roles, entitlements.
+  Wide-column (Scylla or equivalent): messages, timelines, graph edges,
+  notifications, visit footprint.
+  Cache: pages, sessions, counters, presence.
+  Object storage + CDN: media. Never serve video bytes from the API process.
+- Transactions: short, single-partition. No distributed transactions across
+  cells. Use outbox: commit row + outbox event in the same local TX, publisher
+  relays. Dual-write without outbox is forbidden.
+- Indexes must match query patterns. If you cannot name the partition key
+  and the access pattern, do not create the table.
+- Comments, chat, notifications: partition by parent id (post_id /
+  conversation_id / user_id). Bound each read (limit 20–50).
+- Search is a search engine / Vespa, not LIKE %query% on Postgres.
+
+--------------------------------------------------------------------------------
+4. CACHING (USE IT; DO NOT CACHE WRONG)
+--------------------------------------------------------------------------------
+Cache when:
+- Read:write is high (feed, profile, counters, config, feature flags, tokens).
+- Recomputation is expensive (rank pages, follow counts for celebrities).
+
+Do not cache:
+- Ledger balances as the only copy.
+- "Is blocked?" without invalidation on block/unblock.
+- User-generated messages as the only copy (cache is a speedup, Scylla is truth).
+
+Rules:
+- Key layout documented next to the code (prefix, ttl, owner).
+- Stampede: singleflight / request coalescing on miss.
+- Invalidation is event-driven, not "TTL and hope".
+- Celebrity / hot-key: split counters, local cache on edge, never one row
+  that every viewer updates.
+- CDN for media with long cache and versioned URLs (content hash). New upload
+  = new key, never "overwrite and purge the world".
+- Client: disk cache for next-session prefetch on Wi-Fi + charging. Respect
+  data-saver. Encrypt tokens in Keystore / Keychain, not in prefs plaintext.
+
+--------------------------------------------------------------------------------
+5. CONCURRENCY, BACKPRESSURE, FAILURE
+--------------------------------------------------------------------------------
+- Timeouts on every outbound call. No call without deadline.
+- Bounded queues. If full: drop low-priority (presence, typing) or reject
+  with 429. Never unbounded growth, never block producers forever.
+- Retry only idempotent operations, with jittered exponential backoff and
+  a max. Not on non-idempotent payments.
+- Bulkheads: chat thread pool is not the feed thread pool is not the
+  transcode thread pool.
+- Graceful degradation matrix (must exist per feature):
+  Ranker down -> cached feed
+  Chat socket down -> push + send queue on device
+  Media CDN miss -> origin fetch, do not fail the player on first miss
+  Identity cell down -> already-issued tokens still work until TTL
+  Live SFU down -> viewer sees reconnect, host keeps ingest buffer
+- Chaos: a killed dependency must not restart-loop the rest of the process.
+
+--------------------------------------------------------------------------------
+6. CLIENT: BATTERY, HEAT, LOW-END, WEAK NETWORK
+--------------------------------------------------------------------------------
+- Zero-copy camera -> GPU -> hardware encoder. No Java/Kotlin/Swift byte[]
+  copies of video frames.
+- Player pool: recycle 1–2 players. Do not allocate a player per feed item.
+- Device class at first launch (low / mid / high). Drives filter complexity,
+  prefetch depth, fps, decoder (AV1 vs HEVC vs H.264).
+- Ladder includes 144p/240p and audio-first. Village networks are in-scope.
+- QUIC / HTTP3 for APIs and media. TCP fallback only.
+- Background: no chat socket thrash. OS push. Sync on resume with cursor.
+- Compose/SwiftUI: stable keys, no work in draw, lists windowed, images
+  sized to view not decoded at 4K for a 120px avatar.
+- Animations: GPU. Lottie for gifts. No giant GIFs. Reduce motion on low-end
+  and when thermal status is serious.
+- APK/IPA: do not ship unused assets. Feature modules / App Bundle where
+  possible. Games tab stays empty until third party exists — do not bundle
+  a game engine "just in case".
+- Responsive: phone first, all densities, RTL for Arabic, dynamic type
+  where it does not break the feed overlay. Safe areas, nav bars, cutouts.
+
+--------------------------------------------------------------------------------
+7. SECURITY
+--------------------------------------------------------------------------------
+- TLS everywhere. Pin where mobile talks to our APIs.
+- Argon2id (or platform equivalent) for passwords. Never bcrypt with cost 1,
+  never MD5/SHA1, never store reversible passwords.
+- OTP: one-time, short TTL, attempt-capped, not logged.
+- Passkeys / Google / Apple as first-class. Device attestation (Play
+  Integrity, App Attest) on signup and sensitive actions.
+- Blocked device and blocked country checked at signup AND login AND token
+  refresh. Fail closed for banned users.
+- Authorization is role + permission + relation (block/follow) + resource.
+  Roles are data (name, slug, permissions), not a hardcoded enum of 5.
+  Superadmin dashboard can create roles. Code checks permissions, not names.
+- IDOR: every read/write checks the caller can see that resource. Test this.
+- Rate limit by IP, device, account. Stricter on OTP, login, gift send, search.
+- Chat E2EE is designed in (keys in C++ core). Until E2EE ships, still do
+  not log message bodies. Media URLs are short-lived signed.
+- Safe mode, blocked words, who-can-message, who-can-see-online are enforced
+  server-side, not only hidden in UI.
+- Payments / coins: server-priced packages, idempotency keys, webhook
+  authenticity. Client never decides how many coins a $1 pack is.
+- PII minimization. Encryption at rest for PII. Regional residency where
+  required. Wipe on account delete.
+
+--------------------------------------------------------------------------------
+8. OBSERVABILITY AND LOGGING (MUST NOT BLOCK)
+--------------------------------------------------------------------------------
+- Logs are async. If the log pipeline lags, drop logs, never stall a request
+  or a frame. That is what "logging features to block" forbids.
+- Structured JSON: request_id, trace_id, user_id hash, cell, route, latency,
+  outcome. No free-text soup.
+- Metrics: RPS, p50/p99, errors, queue depth, cache hit ratio, player
+  rebuffer, chat send ack, thermal/jank on client.
+- Trace spans on the hot path, sampled. Not 100% traces in production.
+- Crash-free session rate is a KPI. Native crash reporters on. No empty
+  catch. No `printStackTrace` as error handling.
+- Feature flags can disable a feature globally or per country without a
+  deploy. Flags fail safe (known default).
+
+--------------------------------------------------------------------------------
+9. MODULARITY AND CHANGE
+--------------------------------------------------------------------------------
+- Package by feature / bounded context, not by "helpers" dumping 3k-line
+  files. One screen file in Figma Make is a prototype; native code is split:
+  UI, viewmodel, repository, protocol.
+- UI does not import SQL, Redis, S3, or socket clients.
+- New filter, new gift, new role permission, new language: data + config,
+  not a 40-file rewrite.
+- Protobuf / versioned APIs. Backward compatible for at least one n-1 app.
+- Shared C++ core is the only place media protocol changes.
+
+--------------------------------------------------------------------------------
+10. CODE QUALITY GATE (REJECT YOUR OWN PATCH IF)
+--------------------------------------------------------------------------------
+Reject the change if any of these are true:
+- It compiles but the next engineer must rewrite it to ship.
+- It uses mock delays (sleep) to fake realtime.
+- It fetches the whole dataset then filters in memory for a user-facing list.
+- It does network or JSON on the UI thread "just this once".
+- It adds a singleton god object.
+- It hardcodes Xani, colors that ignore the design tokens, or API hosts.
+- It has TODO/FIXME that gates a listed feature.
+- It can throw uncaught on null user, empty feed, duplicate event, or retry.
+- It logs on every scroll frame or every typing keystroke.
+- It introduces a blocking migrator, sync lock around IO, or global mutable
+  static for session state.
+
+Required in every service and client module:
+- Timeouts, cancellation, structured errors.
+- Unit tests for authz, idempotency, pagination cursors, and optimistic ack.
+- No secrets in git.
+
+When unsure, pick the option that is: faster on a low-end phone, cheaper
+on the hot path, safer on retry, and closer to the Figma. Do not invent
+features that contradict this file. Do not drop features in this file.
+
+
+
+--------------------------------------------------------------------------------
+11. FEATURE COMPLETENESS
+--------------------------------------------------------------------------------
+Every bullet in this file ships. If a screen is not in Figma yet, implement
+behavior behind the Xani design tokens (client-apps/design-tokens.json) and
+do not skip the feature. Games tab remains a reserved empty slot until a
+third-party provider exists.
+
+UI source: app-ui/Prepare Figma prompts/ and app-ui/FIGMA-SOURCE.md
+Tokens:    client-apps/design-tokens.json
+ 
+

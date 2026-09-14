@@ -1,0 +1,175 @@
+This will be app having features like tiktok, tiktok live with animation gifting 
+,bigolike like features, chat one to one and system messages we will also send.
+Follow follwing upload , feed  and snapchat like fileters own we create.  
+
+Features
+ every signup user will be user and we can make any other user which can see specific options n  app or can do
+ we can create many role as we can with name and slug and permissions in app and dashbaord we will create as well
+   user
+   host 
+   admin
+   agency
+   country head
+   how many roles we can create
+
+ App name will be not static anywhere take from env 
+ app splash screen
+ Login:
+    Splash screen dynamic
+    signup:
+        Gmail
+        email with verification and passowrd:
+        Allowed device check blocked or not
+        check  user is blocked or not
+        country check user country is allowed or not
+        Gender name profile Set bio as well
+        Get Recommendaion for feed select topics
+        - games  entertainment fund
+
+
+Home screen feature:
+1- For You
+2- follwing
+3- Live
+4- Creater profile image with follow button like if not Following
+5- Like
+7- comments
+8- Share (to inbox and whatsapp link copy to clipboard, facbook share,+ add to status icon, report,not interested, add to sotry , Search as well )
+9 -Translate description of video
+10- Sound as of video 
+11- Search  profile username name video title sound 
+
+
+Games:
+Third party leave this bottom nav empty
+
+Create/Upload:
+1: capture photo
+2: Create an text post to feed
+3: 15 second video record
+4: 60 second video record
+5: 10 minutes video record
+
+During capture picture and record video with camera back or front  can select snapchat like filters reel and select any and applied to camera.
+ On left side flash light on off option as well.
+ Side filters to chane background
+
+
+Inbox:
+1- +Button for  create group chat and select accounts in or search by name or username
+2- Search user profile sound video title as well
+3- Create story and all following user stories like whatsapp status
+4-  New followers notification that x user started fillowing you
+5- Activity send notifications by application like someone x liked your video or viewed your profile or commented on video or added to faveourites 
+6- System notificationsn for weekly  time spend or promotional messages or video you reported status messae
+6- All chat inboxed and group listing  with messae count  and last message date
+7- Settings for notifications toggle mute unute  pin  this chat 
+
+
+Profile:
+1- + Find friend  of sugested account list
+    -QR CODE FOR YOUR PROFILE WITH COPY link
+2- Invite friends:
+   - copy link
+   -whatsapp share
+   - instagram share
+   - add to your status
+   - facebook share
+   - whatsapp share 
+   - messaenger share
+   - X share 
+   - more
+   -Email share
+   -Telegram share
+   -snapshat share 
+
+3-Find Contacts       
+  All your contacts list in your phone who have account any associated with number saved to your phone
+4-footprint of all last 50 profile visit. realtime notification when someone visited profile
+5- share account
+5- profile with abount and + status
+6- Full name 
+7-username click and copy to clipboard
+8-Following 
+10-followers
+11- coins
+12- Diamoonds
+13- Add bio or show created bio and update bio if created already
+14 My posts with latest and popular filter 
+15-Private videos your
+16- Reposted videos of others
+17- Saved vides other for latter
+18- All liked videos
+
+20-Settings
+   Logout 
+   Switch accounts 
+   terms and policies
+   Help centre
+   Location share
+   sync device contacts phone number permissions default active
+   Display dark o light mode
+   Language:APP Language change default english ENGLISGH, CHINEES, ARABIC,  RUSSIA , URDU , HINDI, FRENCH, DUCTCH 
+             - Translate post decription on off toggle
+             - translate desciption language select
+
+   Direct chat message allowed: public friends no one
+   choose who can see you are online: public,friends,no one
+   Safe mode: senstive contenct in direct message will be hidden unless you choose to view them.
+   block message workds: Add as many can add that words wil be blocked in chat 
+   Blocked accountds list
+   Notifications push toggle on off only inbox or push notification:
+                               Likes
+                               saves
+                               comments
+                               New followers
+                               profile views
+                                reposts
+                               posts you interacted with   
+                               Direct messages:
+                               voice calls
+                               video calls
+                               Direct message notification preview on off
+                               Posts from accounts you follow
+                               Posts you might like notifications
+                               Weekly screentime notification
+                               Live notifications:  
+                                              Reward
+                                              gift 
+                                              transection notification
+                                              Get live notification you follow
+
+
+
+
+Live
+user  of allowed type can go live 
+ Audio live go and everyone can join streaming
+ video live go and everyone can join broad  
+ in each broad can see userd count and listing 
+ a user can send gift by selecting a  user in broad 
+ all users can comment in broad 
+ all users can comment emooji gif icons  in broad
+  all users can send image from device
+ a host can make moderator to anyone who can mute other users block from broad
+ a host can kick off other users
+ a host can block someone to join someone in his broad for all
+ a host can block someone to join his broad for a specific amount of time minutes hours or date until
+ a user can buy coins with specific currency amount we can create
+  suppose 1$ coins user can buy  =10000
+ from dashboard superadministrator can control and create more package
+ when a gift send will get
+ A PK matching 
+  Lucky gifts
+  A host will get reward for time live set for Diamoonds
+    
+
+
+
+
+
+
+ 
+
+ 
+
