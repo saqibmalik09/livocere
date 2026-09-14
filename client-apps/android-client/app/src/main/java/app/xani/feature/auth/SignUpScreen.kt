@@ -1,0 +1,273 @@
+package app.xani.feature.auth
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import app.xani.ui.components.AuthScaffold
+import app.xani.ui.components.BackIcon
+import app.xani.ui.components.BirthdayPicker
+import app.xani.ui.components.CircleIconButton
+import app.xani.ui.components.LightField
+import app.xani.ui.components.PasswordField
+import app.xani.ui.components.PrimaryCta
+import app.xani.ui.components.TextLink
+import app.xani.ui.components.XaniMark
+import app.xani.ui.components.XaniText
+import app.xani.ui.components.daysInMonth
+import app.xani.ui.components.revealScale
+import app.xani.ui.components.revealUp
+import app.xani.ui.theme.BrandGradient
+import app.xani.ui.theme.Dark
+import app.xani.ui.theme.Light
+import app.xani.ui.theme.SystemBarIcons
+import app.xani.ui.theme.Type
+import app.xani.ui.theme.rdp
+import java.time.DateTimeException
+import java.time.LocalDate
+import java.time.Period
+
+private const val MinimumAgeYears = 13
+
+@Composable
+fun SignUpScreen(
+    appName: String,
+    onBack: () -> Unit,
+    onContinue: (email: String) -> Unit,
+) {
+    SystemBarIcons(lightBackground = true)
+
+    var name by rememberSaveable { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
+    var password by rememberSaveable { mutableStateOf("") }
+    var revealed by remember { mutableStateOf(false) }
+
+    val today = remember { LocalDate.now() }
+    val defaultBirth = remember(today) { today.minusYears(18) }
+    val minYear = today.year - 120
+    val maxYear = today.year
+    var month by rememberSaveable { mutableIntStateOf(defaultBirth.monthValue) }
+    var day by rememberSaveable { mutableIntStateOf(defaultBirth.dayOfMonth) }
+    var year by rememberSaveable { mutableIntStateOf(defaultBirth.year) }
+
+    val age = remember(month, day, year, today) { ageYears(year, month, day, today) }
+    val tooYoung = age != null && age < MinimumAgeYears
+    val valid = name.trim().length >= 2 &&
+        isPlausibleEmail(email) &&
+        password.length >= 6 &&
+        age != null && age >= MinimumAgeYears
+
+    AuthScaffold(background = Light.Background) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = rdp(20), vertical = rdp(12)),
+        ) {
+            CircleIconButton(
+                diameter = rdp(36),
+                borderColor = Light.BorderIcon,
+                onClick = onBack,
+                contentDescription = "Back",
+            ) {
+                BackIcon(size = rdp(16))
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = rdp(28)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            XaniMark(size = rdp(56), modifier = Modifier.revealScale())
+
+            Spacer(Modifier.height(rdp(16)))
+
+            XaniText(
+                text = "Create your account",
+                style = Type.H2,
+                color = Light.Text,
+                align = TextAlign.Center,
+            )
+
+            Spacer(Modifier.height(rdp(6)))
+
+            XaniText(
+                text = "Step 1 of 2 · Basic info",
+                style = Type.Caption,
+                color = Light.Hint,
+            )
+
+            Spacer(Modifier.height(rdp(12)))
+
+            Box(
+                modifier = Modifier
+                    .widthIn(max = rdp(280))
+                    .fillMaxWidth()
+                    .height(rdp(3))
+                    .clip(RoundedCornerShape(rdp(2)))
+                    .background(Light.Border),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(0.5f)
+                        .height(rdp(3))
+                        .clip(RoundedCornerShape(rdp(2)))
+                        .background(BrandGradient),
+                )
+            }
+
+            Spacer(Modifier.height(rdp(24)))
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(rdp(12)),
+            ) {
+                LightField(
+                    value = name,
+                    onValueChange = { name = it },
+                    placeholder = "Display name",
+                    maxChars = 40,
+                    modifier = Modifier.revealUp(delayMillis = 50),
+                )
+
+                LightField(
+                    value = email,
+                    onValueChange = { email = it.trim() },
+                    placeholder = "Email address",
+                    keyboardType = KeyboardType.Email,
+                    maxChars = 254,
+                    modifier = Modifier.revealUp(delayMillis = 120),
+                )
+
+                PasswordField(
+                    value = password,
+                    onValueChange = { password = it },
+                    placeholder = "Password (at least 6 characters)",
+                    revealed = revealed,
+                    onToggleReveal = { revealed = !revealed },
+                    showStrength = true,
+                    imeAction = ImeAction.Done,
+                    modifier = Modifier.revealUp(delayMillis = 200),
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .revealUp(delayMillis = 280),
+                    horizontalAlignment = Alignment.Start,
+                ) {
+                    XaniText(
+                        text = "When's your birthday?",
+                        style = Type.LabelStrong,
+                        color = Light.Text,
+                    )
+                    Spacer(Modifier.height(rdp(4)))
+                    XaniText(
+                        text = "Your birthday won't be shown publicly.",
+                        style = Type.Caption,
+                        color = Light.Hint,
+                    )
+                    Spacer(Modifier.height(rdp(10)))
+                    BirthdayPicker(
+                        month = month,
+                        day = day,
+                        year = year,
+                        minYear = minYear,
+                        maxYear = maxYear,
+                        onMonthChange = { next ->
+                            month = next
+                            day = day.coerceAtMost(daysInMonth(next, year))
+                        },
+                        onDayChange = { day = it },
+                        onYearChange = { next ->
+                            year = next
+                            day = day.coerceAtMost(daysInMonth(month, next))
+                        },
+                    )
+                    if (tooYoung) {
+                        Spacer(Modifier.height(rdp(8)))
+                        XaniText(
+                            text = "Sorry. Looks like you're not eligible for $appName ... but thanks for checking us out!",
+                            style = Type.Micro,
+                            color = Light.TextSoft,
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(rdp(20)))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = rdp(28), end = rdp(28), bottom = rdp(40)),
+            verticalArrangement = Arrangement.spacedBy(rdp(14)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            PrimaryCta(
+                text = "Continue",
+                enabled = valid,
+                trailingArrow = true,
+                onClick = { onContinue(email) },
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(rdp(4)),
+            ) {
+                XaniText(
+                    text = "Already have an account?",
+                    style = Type.Label,
+                    color = Light.TextSoft,
+                )
+                TextLink(text = "Log in", onClick = onBack, color = Dark.Primary)
+            }
+        }
+    }
+}
+
+fun isPlausibleEmail(value: String): Boolean {
+    val trimmed = value.trim()
+    val at = trimmed.indexOf('@')
+    if (at <= 0 || at != trimmed.lastIndexOf('@')) return false
+    val domain = trimmed.substring(at + 1)
+    val dot = domain.lastIndexOf('.')
+    return dot > 0 && dot < domain.length - 1 && !trimmed.contains(' ')
+}
+
+/**
+ * Age gate is evaluated client-side purely to keep the CTA honest; the server is
+ * still the authority on eligibility at registration time. Invalid calendar
+ * dates return null instead of throwing, so a partial wheel never crashes.
+ */
+fun ageYears(year: Int, month: Int, day: Int, today: LocalDate): Int? {
+    val birth = try {
+        LocalDate.of(year, month, day)
+    } catch (_: DateTimeException) {
+        return null
+    }
+    if (birth.isAfter(today)) return null
+    return Period.between(birth, today).years
+}
