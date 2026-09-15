@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -26,14 +27,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import app.xani.ui.theme.Dark
 import app.xani.ui.theme.Light
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 import app.xani.ui.theme.responsive
+
+private const val LimitReached = "Characters limit reached"
 
 @Composable
 fun LightField(
@@ -43,26 +48,39 @@ fun LightField(
     modifier: Modifier = Modifier,
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Next,
+    capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     maxChars: Int = 120,
+    prefix: String? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val atLimit = value.length >= maxChars
     val borderColor by animateColorAsState(
-        targetValue = if (focused) Dark.Primary else Light.BorderStrong,
+        targetValue = when {
+            atLimit && focused -> Light.Error
+            focused -> Dark.Primary
+            else -> Light.BorderStrong
+        },
         label = "fieldBorder",
     )
     val shape = RoundedCornerShape(rdp(6))
 
     BasicTextField(
         value = value,
-        onValueChange = { if (it.length <= maxChars) onValueChange(it) },
+        onValueChange = { incoming ->
+            onValueChange(if (incoming.length <= maxChars) incoming else incoming.take(maxChars))
+        },
         modifier = modifier.fillMaxWidth(),
         textStyle = Type.Body.responsive().copy(color = Light.Text),
         singleLine = true,
-        cursorBrush = SolidColor(Dark.Primary),
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
+        cursorBrush = SolidColor(if (atLimit) Light.Error else Dark.Primary),
+        keyboardOptions = KeyboardOptions(
+            capitalization = capitalization,
+            keyboardType = keyboardType,
+            imeAction = imeAction,
+        ),
         visualTransformation = visualTransformation,
         interactionSource = interaction,
         decorationBox = { field ->
@@ -76,6 +94,9 @@ fun LightField(
                     .padding(horizontal = rdp(16)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (prefix != null) {
+                    XaniText(text = prefix, style = Type.Body, color = Light.Sub)
+                }
                 Box(Modifier.weight(1f)) {
                     if (value.isEmpty()) {
                         XaniText(
@@ -93,6 +114,76 @@ fun LightField(
             }
         },
     )
+}
+
+/**
+ * Name and username share one caption row so the limit copy and `n/max` counter
+ * cannot drift between fields or platforms.
+ */
+@Composable
+fun CountedField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    maxChars: Int,
+    modifier: Modifier = Modifier,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    imeAction: ImeAction = ImeAction.Next,
+    capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
+    prefix: String? = null,
+    sanitize: ((String) -> String)? = null,
+) {
+    val atLimit = value.length >= maxChars
+    Column(modifier) {
+        LightField(
+            value = value,
+            onValueChange = { incoming ->
+                val cleaned = sanitize?.invoke(incoming) ?: incoming
+                onValueChange(if (cleaned.length <= maxChars) cleaned else cleaned.take(maxChars))
+            },
+            placeholder = placeholder,
+            keyboardType = keyboardType,
+            imeAction = imeAction,
+            capitalization = capitalization,
+            maxChars = maxChars,
+            prefix = prefix,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = rdp(6)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (atLimit) {
+                XaniText(
+                    text = LimitReached,
+                    style = Type.Micro,
+                    color = Light.Error,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            XaniText(
+                text = "${value.length}/$maxChars",
+                style = Type.Micro,
+                color = if (atLimit) Light.Error else Light.Hint,
+                align = TextAlign.End,
+            )
+        }
+    }
+}
+
+/** Handle-only: letters, digits, underscore. The leading `@` is visual, never stored. */
+fun sanitizeUsername(raw: String): String {
+    val out = StringBuilder(raw.length)
+    for (c in raw) {
+        when (c) {
+            in 'a'..'z', in '0'..'9', '_' -> out.append(c)
+            in 'A'..'Z' -> out.append(c.lowercaseChar())
+        }
+    }
+    return out.toString()
 }
 
 @Composable
@@ -200,8 +291,6 @@ fun OtpInput(
         ),
         decorationBox = { innerTextField ->
             Box {
-                // The real field stays composed (transparent) so focus, IME, paste and
-                // SMS autofill keep working; the painted cells render on top of it.
                 innerTextField()
                 Row(horizontalArrangement = Arrangement.spacedBy(rdp(10))) {
                     repeat(length) { index ->

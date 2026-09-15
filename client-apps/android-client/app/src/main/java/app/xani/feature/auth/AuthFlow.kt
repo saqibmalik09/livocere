@@ -2,23 +2,34 @@ package app.xani.feature.auth
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import app.xani.ui.brand.LocalBrand
 
 /**
  * Auth navigation is one saveable value rather than a nav-graph library: the flow is
  * linear, it survives rotation and process death, and it adds nothing to the
  * dependency graph or to cold-start cost.
+ *
+ * @param onInteractive fired once, when the first screen the user can act on is
+ *   composed. Drives `reportFullyDrawn`.
  */
 @Composable
 fun AuthFlow(
-    appName: String,
+    onInteractive: () -> Unit = { },
     onAuthenticated: () -> Unit,
 ) {
+    val brand = LocalBrand.current
+
     var route by rememberSaveable { mutableStateOf(AuthRoute.Splash) }
     var otpDestination by rememberSaveable { mutableStateOf("") }
+
+    LaunchedEffect(route != AuthRoute.Splash) {
+        if (route != AuthRoute.Splash) onInteractive()
+    }
 
     val backTarget = when (route) {
         AuthRoute.SignUp, AuthRoute.LogIn, AuthRoute.VerifyOtp -> AuthRoute.Choice
@@ -30,7 +41,6 @@ fun AuthFlow(
 
     when (route) {
         AuthRoute.Splash -> SplashScreen(
-            appName = appName,
             onDone = { route = AuthRoute.Onboarding },
         )
 
@@ -39,14 +49,14 @@ fun AuthFlow(
         )
 
         AuthRoute.Choice -> AuthChoiceScreen(
-            appName = appName,
+            appName = brand.name,
             onEmail = { route = AuthRoute.SignUp },
             onProvider = { },
             onLogIn = { route = AuthRoute.LogIn },
         )
 
         AuthRoute.SignUp -> SignUpScreen(
-            appName = appName,
+            appName = brand.name,
             onBack = { route = AuthRoute.Choice },
             onContinue = { email ->
                 otpDestination = maskDestination(email)
@@ -55,7 +65,7 @@ fun AuthFlow(
         )
 
         AuthRoute.LogIn -> LogInScreen(
-            appName = appName,
+            appName = brand.name,
             onBack = { route = AuthRoute.Choice },
             onSignUp = { route = AuthRoute.SignUp },
             onProvider = { },
@@ -73,6 +83,6 @@ fun AuthFlow(
             },
         )
 
-        AuthRoute.Authenticated -> AuthenticatedPlaceholder(appName = appName)
+        AuthRoute.Authenticated -> AuthenticatedPlaceholder()
     }
 }

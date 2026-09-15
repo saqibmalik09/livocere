@@ -1,35 +1,48 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-fun envOrProp(name: String, fallback: String): String =
-    System.getenv(name) ?: (project.findProperty(name) as String?) ?: fallback
+/**
+ * Environment first, then Gradle property, then default. Read through `providers` so
+ * Gradle tracks them as configuration-cache inputs: a plain `System.getenv` would
+ * either break the cache or silently serve a stale brand.
+ */
+fun brand(key: String, fallback: String): String =
+    providers.environmentVariable(key).orNull?.takeIf { it.isNotBlank() }
+        ?: providers.gradleProperty(key).orNull?.takeIf { it.isNotBlank() }
+        ?: fallback
 
 android {
     namespace = "app.xani"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
-        applicationId = envOrProp("APP_ID", "app.xani")
+        applicationId = brand("APP_ID", "app.xani")
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
 
-        val appName = envOrProp("APP_NAME", "Xani")
+        val appName = brand("APP_NAME", "App")
         resValue("string", "app_name", appName)
         buildConfigField("String", "APP_NAME", "\"$appName\"")
-        buildConfigField("String", "API_BASE_URL", "\"${envOrProp("API_BASE_URL", "")}\"")
+        buildConfigField("String", "APP_WORDMARK", "\"${brand("APP_WORDMARK", appName.lowercase())}\"")
+        buildConfigField("String", "APP_TAGLINE", "\"${brand("APP_TAGLINE", "")}\"")
+        buildConfigField("String", "API_BASE_URL", "\"${brand("API_BASE_URL", "")}\"")
+        buildConfigField("long", "SPLASH_MIN_MS", "${brand("SPLASH_MIN_MS", "900").toLong()}L")
 
         vectorDrawables.useSupportLibrary = false
     }
 
     buildTypes {
         debug {
+            // Lets a debug build sit alongside a store build on the same device, which
+            // is the usual cause of "the APK won't install".
             applicationIdSuffix = ".debug"
+            isPseudoLocalesEnabled = false
         }
+
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -38,6 +51,19 @@ android {
                 "proguard-rules.pro",
             )
         }
+
+        /**
+         * Measure here, never on debug. Debug builds are unoptimised and unshrunk, so
+         * their startup and scroll numbers are meaningless; this type is release-shaped
+         * but installable with debug signing.
+         */
+        create("benchmark") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            isDebuggable = false
+            applicationIdSuffix = ".benchmark"
+        }
     }
 
     compileOptions {
@@ -45,35 +71,54 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-        freeCompilerArgs += listOf("-Xjvm-default=all")
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true
+        // AGP 9 disables generated resource values by default; the launcher label is
+        // the one place a resource has to carry the env-supplied app name.
+        resValues = true
+    }
+
+    bundle {
+        language { enableSplit = true }
+        density { enableSplit = true }
+        abi { enableSplit = true }
+    }
+
+    // Strips the dependency-metadata blob that is otherwise signed into the artifact.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     packaging {
         resources.excludes += setOf(
             "/META-INF/{AL2.0,LGPL2.1}",
+            "/META-INF/*.version",
             "DebugProbesKt.bin",
             "kotlin-tooling-metadata.json",
         )
+        jniLibs.useLegacyPackaging = false
     }
 }
 
 dependencies {
-    val bom = platform("androidx.compose:compose-bom:2024.12.01")
+    val bom = platform("androidx.compose:compose-bom:2025.09.01")
     implementation(bom)
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.foundation:foundation")
-    implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.activity:activity-compose:1.9.3")
-    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.activity:activity-compose:1.11.0")
+    implementation("androidx.core:core-ktx:1.17.0")
 
+    // Installs the merged baseline profile (ours from src/main/baseline-prof.txt plus
+    // the ones shipped inside the Compose artifacts) on API 26-30, where the platform
+    // will not do it itself. Without this, the first run of every install interprets
+    // and JITs the entire startup path.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+
+    debugImplementation(bom)
     debugImplementation("androidx.compose.ui:ui-tooling")
+    debugImplementation("androidx.compose.ui:ui-tooling-preview")
 }

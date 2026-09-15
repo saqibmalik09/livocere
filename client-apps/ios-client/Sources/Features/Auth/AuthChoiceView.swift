@@ -1,0 +1,109 @@
+import SwiftUI
+
+struct AuthChoiceView: View {
+    let onEmail: () -> Void
+    let onProvider: (String) -> Void
+    let onLogIn: () -> Void
+
+    @Environment(\.brand) private var brand
+    @Environment(\.uiScale) private var scale
+
+    var body: some View {
+        AuthScaffold(background: Light.background) {
+            HStack {
+                Spacer(minLength: 0)
+                CircleIconButton(
+                    diameter: 30 * scale,
+                    borderColor: Light.borderIcon,
+                    accessibilityName: "Help",
+                    action: { onProvider("help") }
+                ) {
+                    Icon.help(14 * scale)
+                }
+            }
+            .padding(.horizontal, 20 * scale)
+            .padding(.vertical, 12 * scale)
+
+            VStack(spacing: 0) {
+                BrandMark(side: 68 * scale)
+                    .padding(.top, 8 * scale)
+                    .revealScale()
+
+                AppText(
+                    "Log in to \(brand.name)",
+                    style: Type.h1,
+                    color: Light.text,
+                    alignment: .center
+                )
+                .padding(.top, 20 * scale)
+                .revealUp(delayMillis: 50)
+
+                AppText(
+                    "Watch videos, go LIVE, and connect with millions of creators.",
+                    style: Type.label,
+                    color: Light.sub,
+                    alignment: .center
+                )
+                .frame(maxWidth: 270 * scale)
+                .padding(.top, 10 * scale)
+                .revealUp(delayMillis: 120)
+
+                VStack(spacing: 10 * scale) {
+                    ZStack {
+                        PrimaryCta(title: "Continue with Email", enabled: true, action: onEmail)
+                        HStack {
+                            Icon.mail(20 * scale)
+                                .padding(.leading, 16 * scale)
+                            Spacer(minLength: 0)
+                        }
+                        .allowsHitTesting(false)
+                    }
+
+                    ProviderButton(label: "Continue with Google") {
+                        onProvider("google")
+                    } glyph: {
+                        Icon.google(20 * scale)
+                    }
+
+                    ProviderButton(label: "Continue with Apple") {
+                        onProvider("apple")
+                    } glyph: {
+                        Icon.apple(20 * scale)
+                    }
+
+                    ProviderButton(label: "Continue with Facebook") {
+                        onProvider("facebook")
+                    } glyph: {
+                        Icon.facebook(20 * scale)
+                    }
+                }
+                .padding(.top, 32 * scale)
+                .revealUp(delayMillis: 200)
+
+                Icon.chevronDown(16 * scale, tint: Light.muted)
+                    .padding(.top, 24 * scale)
+            }
+            .padding(.horizontal, 32 * scale)
+
+            VStack(spacing: 16 * scale) {
+                AppText(
+                    "By continuing, you agree to our Terms of Service and acknowledge "
+                        + "that you have read our Privacy Policy to learn how we collect, use, "
+                        + "and share your data.",
+                    style: Type.micro,
+                    color: Light.muted,
+                    alignment: .center
+                )
+
+                HStack(spacing: 4 * scale) {
+                    AppText("Already have an account?", style: Type.label, color: Light.textSoft)
+                    TextLink(title: "Log in", action: onLogIn)
+                }
+            }
+            .padding(.horizontal, 32 * scale)
+            .padding(.top, 24 * scale)
+            .padding(.bottom, 36 * scale)
+        }
+        .statusBar(lightBackground: true)
+    }
+}

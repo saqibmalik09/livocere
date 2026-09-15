@@ -8,8 +8,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import app.xani.ui.components.XaniText
+import app.xani.ui.theme.rdp
 import app.xani.ui.theme.Dark
 import app.xani.ui.theme.Type
 import app.xani.ui.vector.VShape
@@ -127,40 +128,47 @@ private val EarnShapes = listOf(
     VShape.Circle(90f, 36f, 2.5f, fill(Gold, alpha = 0.8f)),
 )
 
+/**
+ * [baselineSide] is a 390dp-frame number. Scaling is applied here so the embedded
+ * labels are not scaled twice: `XaniText` already multiplies `fontSizeOverride` by
+ * the responsive factor.
+ */
 @Composable
-fun WatchIllustration(size: Dp) {
-    Box(Modifier.size(size)) {
+fun WatchIllustration(baselineSide: Float) {
+    val side = rdp(baselineSide)
+    Box(Modifier.size(side)) {
         VectorCanvas(WatchShapes, Viewport, Modifier.fillMaxSize())
         XaniText(
             text = "LIVE",
-            style = Type.SlideTag.copy(letterSpacing = androidx.compose.ui.unit.TextUnit.Unspecified),
+            style = Type.SlideTag.copy(letterSpacing = TextUnit.Unspecified),
             color = Color.White,
-            fontSizeOverride = size.value * (7f / Viewport),
+            fontSizeOverride = baselineSide * (7f / Viewport),
             modifier = Modifier.offset(
-                x = size * (67f / Viewport),
-                y = size * (32f / Viewport),
+                x = side * (67f / Viewport),
+                y = side * (32f / Viewport),
             ),
         )
     }
 }
 
 @Composable
-fun CreateIllustration(size: Dp) {
-    VectorCanvas(CreateShapes, Viewport, Modifier.size(size))
+fun CreateIllustration(baselineSide: Float) {
+    VectorCanvas(CreateShapes, Viewport, Modifier.size(rdp(baselineSide)))
 }
 
 @Composable
-fun EarnIllustration(size: Dp) {
-    Box(Modifier.size(size), contentAlignment = Alignment.TopStart) {
+fun EarnIllustration(baselineSide: Float) {
+    val side = rdp(baselineSide)
+    Box(Modifier.size(side), contentAlignment = Alignment.TopStart) {
         VectorCanvas(EarnShapes, Viewport, Modifier.fillMaxSize())
         XaniText(
             text = "¥",
             style = Type.H1,
             color = Gold,
-            fontSizeOverride = size.value * (26f / Viewport),
+            fontSizeOverride = baselineSide * (26f / Viewport),
             modifier = Modifier.offset(
-                x = size * (92f / Viewport),
-                y = size * (90f / Viewport),
+                x = side * (92f / Viewport),
+                y = side * (90f / Viewport),
             ),
         )
     }

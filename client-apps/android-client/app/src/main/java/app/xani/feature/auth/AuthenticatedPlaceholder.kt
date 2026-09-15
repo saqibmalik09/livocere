@@ -9,10 +9,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
+import app.xani.ui.brand.LocalBrand
 import app.xani.ui.components.AuthScaffold
 import app.xani.ui.components.DarkGlow
-import app.xani.ui.components.XaniWordmark
 import app.xani.ui.components.XaniText
+import app.xani.ui.components.XaniWordmark
 import app.xani.ui.theme.Dark
 import app.xani.ui.theme.SystemBarIcons
 import app.xani.ui.theme.Type
@@ -23,8 +24,10 @@ import app.xani.ui.theme.rdp
  * profile) are deliberately not implemented yet.
  */
 @Composable
-fun AuthenticatedPlaceholder(appName: String) {
+fun AuthenticatedPlaceholder() {
     SystemBarIcons(lightBackground = false)
+
+    val brand = LocalBrand.current
 
     AuthScaffold(background = Dark.Background, glow = DarkGlow, scrollable = false) {
         Box(
@@ -37,13 +40,9 @@ fun AuthenticatedPlaceholder(appName: String) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(rdp(16)),
             ) {
-                XaniWordmark(
-                    wordmark = appName.lowercase(),
-                    markSize = 40f,
-                    textSize = 40f,
-                )
+                XaniWordmark(wordmark = brand.wordmark, markSize = 40f, textSize = 40f)
                 XaniText(
-                    text = "Signed in to $appName",
+                    text = "Signed in to ${brand.name}",
                     style = Type.Label,
                     color = Dark.MutedFg,
                     align = TextAlign.Center,

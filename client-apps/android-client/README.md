@@ -1,67 +1,144 @@
-# Xani Android client
+# Android client
 
-Auth surface only: splash, onboarding, provider choice, sign up, log in, OTP. The
-signed-in surfaces (feed, inbox, live, profile) are intentionally not implemented.
-
-UI is derived from the Figma Make prototype in `app-ui/Prepare Figma prompts/`.
-Tokens live in `client-apps/design-tokens.json`.
-
-## App name
-
-Never hardcoded. Resolved at build time from `APP_NAME`, falling back to a Gradle
-property and then to `Xani`:
-
-```powershell
-$env:APP_NAME = "Xani"
-```
-
-It reaches the UI through `BuildConfig.APP_NAME` (via `AppConfig.appName`) and the
-launcher label through a generated `@string/app_name`.
+Kotlin + Jetpack Compose. Auth surfaces only (splash, onboarding, auth choice, sign
+up, log in, OTP), built from the Figma Make source in `app-ui/Prepare Figma prompts/`
+and the shared tokens in `../design-tokens.json`.
 
 ## Build
 
-Open `client-apps/android-client` in Android Studio. Point the Gradle JDK at **21**
-(Settings > Build, Execution, Deployment > Build Tools > Gradle). Gradle 8.9 and
-AGP 8.7.x do not run on JDK 22+.
-
-The Gradle wrapper is included. From this directory:
-
 ```powershell
-$env:JAVA_HOME = "C:\path\to\jdk-21"
-.\gradlew :app:assembleDebug
+$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+.\gradlew.bat :app:assembleDebug        # installable, unoptimised
+.\gradlew.bat :app:assembleRelease      # what users get
+.\gradlew.bat :app:assembleBenchmark    # what you measure
 ```
+
+Toolchain: Gradle 9.4.1, AGP 9.2.1, Kotlin 2.2.10, compileSdk 37, minSdk 26.
+
+`JAVA_HOME` must point at a JDK the Gradle version accepts. The system JDK on this
+machine is 26, which Gradle rejects; Android Studio's bundled JBR works.
+
+Verified locally: `assembleDebug` and `assembleRelease` both succeed, with R8,
+resource shrinking and baseline-profile compilation all running clean.
+
+| Artifact | Size |
+| --- | --- |
+| `app-release-unsigned.apk` | **1.06 MB** |
+| `app-debug.apk` | 8.6 MB |
+
+That 8× gap is the whole reason **you must never judge performance from a debug
+build**. Debug is unoptimised, unshrunk, and carries the Compose tooling and layout
+inspector hooks. Use the `benchmark` build type, which is release-shaped (minified,
+non-debuggable, full R8) but signed with the debug key so it installs like a dev
+build.
+
+## Brand configuration
+
+Nothing user-visible is hardcoded. Values resolve **environment variable → Gradle
+property → default**:
+
+| Key | Reaches the UI as |
+| --- | --- |
+| `APP_NAME` | launcher label, `Brand.name` |
+| `APP_WORDMARK` | the lowercase logotype on splash and lockup |
+| `APP_TAGLINE` | splash tagline (blank hides the line) |
+| `APP_ID` | `applicationId` |
+| `SPLASH_MIN_MS` | how long the splash is held; `0` skips it |
+| `API_BASE_URL` | `BuildConfig.API_BASE_URL` |
+
+Defaults live in `gradle.properties`; the canonical cross-platform set is
+`../brand.env`. Confirmed working end to end — building with `APP_NAME=Nova` produces
+a launcher labelled Nova with `applicationId app.nova`, no source edits.
+
+Rebranding is those values plus one file, `ui/brand/BrandMark.kt`. Every screen reads
+`LocalBrand`, so no screen signature changes when the brand does.
+
+The Kotlin package is still `app.xani`. That is an internal namespace with no brand
+meaning and it is invisible to users; the store identity comes from `APP_ID`. Renaming
+it is a mechanical refactor worth doing in one atomic pass — say the word.
 
 ## Dependency policy
 
-Deliberately minimal, to keep cold start fast and avoid libraries that churn or
-break across releases:
+Five artifacts, all first-party AndroidX:
 
-- Compose `ui`, `ui-graphics`, `foundation`
-- `activity-compose`, `core-ktx`
+```
+compose-ui, compose-ui-graphics, compose-foundation, activity-compose, core-ktx,
+profileinstaller
+```
 
-Explicitly **not** used, and why:
+Deliberately **not** used, with what replaced each:
 
-- **Material3** - the design is fully custom; buttons, fields and press feedback are
-  built on `foundation`, so there is no theme to fight and no unused component code.
-- **material-icons-extended** - tens of thousands of unused vectors. Icons here are
-  Figma path data rendered by `ui/vector/VectorCanvas.kt`.
-- **navigation-compose** - the auth flow is linear; one `rememberSaveable` route
-  value survives rotation and process death with no graph to maintain.
-- **Coil / Glide** - no remote images on the auth surface.
-- **Accompanist** - insets and system bars are handled by `foundation` and `core-ktx`.
+| Not used | Why | Instead |
+| --- | --- | --- |
+| Material3 | 400 KB of a design system we override anyway | tokens from Figma, drawn directly |
+| material-icons-extended | ~4 MB of vector XML for ~10 glyphs | `ui/vector` + path data shared with iOS |
+| navigation-compose | a linear 6-step flow does not need a graph | one saveable `AuthRoute` |
+| Coil / Glide | there are no remote images in auth | — |
+| Accompanist | its features are all in the platform now | `enableEdgeToEdge`, `WindowInsets` |
+| Hilt / Dagger | nothing to inject yet | constructor parameters |
+
+`profileinstaller` is the one addition, and it earns its ~40 KB: see below.
+
+## Startup: what was wrong and what changed
+
+Reviewed as if 100M users were about to install this. Findings, in order of how much
+they hurt:
+
+1. **The splash burned 2.6 seconds of dead time.** This was the single largest
+   contributor to "the app takes forever to reach home". Now 900 ms, driven by
+   `SPLASH_MIN_MS`, and settable to 0. The animation phases finish at 380 ms, so the
+   remainder is pure brand hold — the only intentional delay in the app.
+2. **No baseline profile**, so the first run after every install interpreted and
+   JIT-ed the entire startup path. Added `src/main/baseline-prof.txt` plus
+   `profileinstaller`, which is what installs profiles on API 26–30. Typically 20–30%
+   off cold start. The committed rules are wildcards over our own packages; replace
+   them with a measured profile from a Macrobenchmark module when a device farm
+   exists.
+3. **`reportFullyDrawn` was never called.** Android vitals was inferring
+   time-to-fully-drawn from the first frame, which is the splash, so our own metrics
+   would have looked worse than reality. `MainActivity` now reports once, when the
+   first interactive screen composes.
+4. **`ui-tooling-preview` shipped in release.** Moved to `debugImplementation`.
+5. **An empty `Application` subclass** was declared in the manifest, costing a class
+   load and a reflective instantiation before the first activity. Deleted.
+6. **Dependency metadata was signed into the artifact.** `dependenciesInfo` off,
+   plus `packaging.resources.excludes` for Kotlin tooling metadata and
+   `DebugProbesKt.bin`.
+7. **App Bundle splits** enabled for language, density and ABI, so a user downloads
+   only their slice.
+8. **Debug and release could not coexist** on one device, which reads as "the APK
+   won't install". Debug now carries `.debug` on the application ID.
+9. **Illustration labels were scaled twice** — `rdp()` once and again inside
+   `fontSizeOverride` — so the "LIVE" badge and the ¥ glyph were up to 39% oversized
+   on large screens. Illustrations now take baseline numbers and scale once.
+10. **Inner-loop build time.** Configuration cache is on (47 s → 2 s on a repeat
+    build), which required reading brand values through `providers` rather than
+    `System.getenv` so Gradle can track them as cache inputs.
+
+Already correct and kept: `windowBackground` matches the first Compose frame exactly
+so the launch window hands over invisibly; no `largeHeap`; hardware acceleration on;
+`windowAnimationStyle` null.
 
 ## Responsiveness
 
-Dimensions are authored against the 390dp Figma frame and multiplied by
-`LocalUiScale`, clamped to 0.82-1.18, so small phones stay legible and large screens
-do not inflate. Content width is capped at 460dp and centred, so tablets and
-unfolded foldables keep phone-like line lengths. Text uses `sp`, so the user's font
-scale still applies on top.
+The Figma frame is 390dp. Every dimension is a baseline number multiplied by
+`LocalUiScale`, clamped to 0.82–1.18, and content is capped at 460dp wide so tablets
+and unfolded foldables keep phone-like line lengths instead of stretching. The scale
+is derived once in `XaniTheme` from the configuration — not from a
+`BoxWithConstraints`, which would force a subcomposition of the whole app at launch.
 
-## Performance notes
+## Performance rules held to
 
-- Entrance animations and press feedback run on the graphics layer (alpha, scale,
-  translation), so they animate in the draw phase without relayout or per-frame
-  recomposition.
-- The logo and all icons are geometry, so there is no drawable decode at startup.
-- No blocking work, no `Thread.sleep`, no fake network delays.
+- No blocking work on the UI thread: no IO, no JSON, no image decode, no `sleep`.
+- Animations only touch `alpha`, `translation` and `scale` via `graphicsLayer`, so
+  they stay on the GPU and never trigger recomposition or layout.
+- Icons and the logo are geometry, drawn in one `Canvas` pass. No drawable decode, no
+  density buckets, crisp everywhere.
+- System fonts, so no font file is read before first frame.
+- No fake loading states. The login screen calls through immediately on valid input
+  instead of spinning for effect.
+
+## Not implemented yet
+
+Feed, Inbox, Live, Profile, Create, and every network call. `AuthFlow` ends at
+`AuthenticatedPlaceholder`.

@@ -39,6 +39,7 @@ object Light {
     val BorderIcon = Color(0xFFD0D0D0)
     val Disabled = Color(0xFFE5E5E5)
     val Divider = Color(0xFFE8E8E8)
+    val Error = Color(0xFFEF4444)
 }
 
 val BrandGradient = Brush.linearGradient(listOf(Dark.Primary, Dark.Accent))

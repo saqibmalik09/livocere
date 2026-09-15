@@ -18,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.xani.ui.brand.LaunchTiming
+import app.xani.ui.brand.LocalBrand
 import app.xani.ui.components.AuthScaffold
 import app.xani.ui.components.DarkGlow
 import app.xani.ui.components.XaniMark
@@ -31,36 +33,41 @@ import kotlinx.coroutines.delay
 
 private val Ease = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
+private const val MarkAt = 0L
+private const val WordmarkAt = 180L
+private const val TaglineAt = 380L
+
 @Composable
-fun SplashScreen(appName: String, onDone: () -> Unit) {
+fun SplashScreen(onDone: () -> Unit) {
     SystemBarIcons(lightBackground = false)
 
+    val brand = LocalBrand.current
     var phase by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
-        delay(200)
         phase = 1
-        delay(500)
+        delay(WordmarkAt - MarkAt)
         phase = 2
-        delay(400)
+        delay(TaglineAt - WordmarkAt)
         phase = 3
-        delay(1500)
+        val remaining = LaunchTiming.splashMinMillis - TaglineAt
+        if (remaining > 0) delay(remaining)
         onDone()
     }
 
     val mark by animateFloatAsState(
         targetValue = if (phase >= 1) 1f else 0f,
-        animationSpec = tween(550, easing = Ease),
+        animationSpec = tween(380, easing = Ease),
         label = "mark",
     )
     val wordmark by animateFloatAsState(
         targetValue = if (phase >= 2) 1f else 0f,
-        animationSpec = tween(450, easing = Ease),
+        animationSpec = tween(300, easing = Ease),
         label = "wordmark",
     )
     val tagline by animateFloatAsState(
         targetValue = if (phase >= 3) 1f else 0f,
-        animationSpec = tween(400),
+        animationSpec = tween(260),
         label = "tagline",
     )
 
@@ -81,7 +88,7 @@ fun SplashScreen(appName: String, onDone: () -> Unit) {
                 )
 
                 XaniText(
-                    text = appName.lowercase(),
+                    text = brand.wordmark,
                     style = Type.Wordmark,
                     brush = WordmarkGradient,
                     align = TextAlign.Center,
@@ -91,16 +98,18 @@ fun SplashScreen(appName: String, onDone: () -> Unit) {
                     },
                 )
 
-                XaniText(
-                    text = "Entertainment Reimagined",
-                    style = Type.Tagline,
-                    color = Dark.Faint,
-                    align = TextAlign.Center,
-                    modifier = Modifier.graphicsLayer {
-                        alpha = tagline
-                        translationY = 8.dp.toPx() * (1f - tagline)
-                    },
-                )
+                if (brand.tagline.isNotBlank()) {
+                    XaniText(
+                        text = brand.tagline,
+                        style = Type.Tagline,
+                        color = Dark.Faint,
+                        align = TextAlign.Center,
+                        modifier = Modifier.graphicsLayer {
+                            alpha = tagline
+                            translationY = 8.dp.toPx() * (1f - tagline)
+                        },
+                    )
+                }
             }
         }
     }

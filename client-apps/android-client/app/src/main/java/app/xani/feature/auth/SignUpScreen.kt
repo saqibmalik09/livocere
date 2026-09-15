@@ -22,12 +22,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import app.xani.ui.components.AuthScaffold
 import app.xani.ui.components.BackIcon
 import app.xani.ui.components.BirthdayPicker
 import app.xani.ui.components.CircleIconButton
+import app.xani.ui.components.CountedField
 import app.xani.ui.components.LightField
 import app.xani.ui.components.PasswordField
 import app.xani.ui.components.PrimaryCta
@@ -37,6 +39,7 @@ import app.xani.ui.components.XaniText
 import app.xani.ui.components.daysInMonth
 import app.xani.ui.components.revealScale
 import app.xani.ui.components.revealUp
+import app.xani.ui.components.sanitizeUsername
 import app.xani.ui.theme.BrandGradient
 import app.xani.ui.theme.Dark
 import app.xani.ui.theme.Light
@@ -48,6 +51,9 @@ import java.time.LocalDate
 import java.time.Period
 
 private const val MinimumAgeYears = 13
+private const val FullNameMax = 30
+private const val UsernameMax = 24
+private const val UsernameMin = 2
 
 @Composable
 fun SignUpScreen(
@@ -57,7 +63,8 @@ fun SignUpScreen(
 ) {
     SystemBarIcons(lightBackground = true)
 
-    var name by rememberSaveable { mutableStateOf("") }
+    var fullName by rememberSaveable { mutableStateOf("") }
+    var username by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var revealed by remember { mutableStateOf(false) }
@@ -72,7 +79,8 @@ fun SignUpScreen(
 
     val age = remember(month, day, year, today) { ageYears(year, month, day, today) }
     val tooYoung = age != null && age < MinimumAgeYears
-    val valid = name.trim().length >= 2 &&
+    val valid = fullName.trim().length >= 2 &&
+        username.length >= UsernameMin &&
         isPlausibleEmail(email) &&
         password.length >= 6 &&
         age != null && age >= MinimumAgeYears
@@ -143,12 +151,24 @@ fun SignUpScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(rdp(12)),
             ) {
-                LightField(
-                    value = name,
-                    onValueChange = { name = it },
-                    placeholder = "Display name",
-                    maxChars = 40,
+                CountedField(
+                    value = fullName,
+                    onValueChange = { fullName = it },
+                    placeholder = "Full name",
+                    maxChars = FullNameMax,
+                    capitalization = KeyboardCapitalization.Words,
                     modifier = Modifier.revealUp(delayMillis = 50),
+                )
+
+                CountedField(
+                    value = username,
+                    onValueChange = { username = it },
+                    placeholder = "Username",
+                    maxChars = UsernameMax,
+                    prefix = "@",
+                    keyboardType = KeyboardType.Ascii,
+                    sanitize = ::sanitizeUsername,
+                    modifier = Modifier.revealUp(delayMillis = 90),
                 )
 
                 LightField(
@@ -157,7 +177,7 @@ fun SignUpScreen(
                     placeholder = "Email address",
                     keyboardType = KeyboardType.Email,
                     maxChars = 254,
-                    modifier = Modifier.revealUp(delayMillis = 120),
+                    modifier = Modifier.revealUp(delayMillis = 130),
                 )
 
                 PasswordField(
@@ -168,7 +188,7 @@ fun SignUpScreen(
                     onToggleReveal = { revealed = !revealed },
                     showStrength = true,
                     imeAction = ImeAction.Done,
-                    modifier = Modifier.revealUp(delayMillis = 200),
+                    modifier = Modifier.revealUp(delayMillis = 170),
                 )
 
                 Column(

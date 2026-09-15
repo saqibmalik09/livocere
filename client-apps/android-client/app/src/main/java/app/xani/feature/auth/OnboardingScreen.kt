@@ -28,7 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.Dp
 import app.xani.ui.components.AuthScaffold
 import app.xani.ui.components.DarkCta
 import app.xani.ui.components.XaniText
@@ -120,11 +119,10 @@ fun OnboardingScreen(onDone: () -> Unit) {
                     scaleY = s
                 },
             ) {
-                val illustrationSize: Dp = rdp(200)
                 when (index) {
-                    0 -> WatchIllustration(illustrationSize)
-                    1 -> CreateIllustration(illustrationSize)
-                    else -> EarnIllustration(illustrationSize)
+                    0 -> WatchIllustration(baselineSide = 200f)
+                    1 -> CreateIllustration(baselineSide = 200f)
+                    else -> EarnIllustration(baselineSide = 200f)
                 }
             }
         }

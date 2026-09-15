@@ -1,0 +1,16 @@
+// Brand values for the iOS target. Mirrors ../../brand.env; CI overrides these by
+// writing this file or by passing -xcconfig on the xcodebuild invocation.
+//
+// NOTE: xcconfig treats `//` as a comment, so URLs must be escaped as
+//       https:$()/$()/api.example.com
+
+APP_NAME = Xani
+APP_WORDMARK = xani
+APP_TAGLINE = Entertainment Reimagined
+
+APP_BUNDLE_ID = app.xani
+
+// Milliseconds the launch screen is held. Branding time is dead time.
+SPLASH_MIN_MS = 900
+
+API_BASE_URL =
