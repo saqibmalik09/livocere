@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import app.xani.feature.auth.help.HelpFlow
 import app.xani.feature.auth.help.HelpRoute
+import app.xani.feature.main.MainShell
 import app.xani.ui.brand.LocalBrand
 
 /**
@@ -98,6 +99,6 @@ fun AuthFlow(
             },
         )
 
-        AuthRoute.Authenticated -> AuthenticatedPlaceholder()
+        AuthRoute.Authenticated -> MainShell()
     }
 }

@@ -1,0 +1,169 @@
+import Foundation
+
+enum CopyKey: String {
+    case tabHome, tabGames, tabCreate, tabInbox, tabProfile
+    case homeForYou, homeFollowing, homeLive, homeFollowEmpty, liveBadge
+    case gamesTitle, gamesBody, comingSoon
+    case createTitle, createBody
+    case inboxTitle, inboxBody
+    case profileCopy, profileVerified, profileFollowing, profileFollowers, profileLikes
+    case profileCoins, profileDiamonds, profileEdit, profileShare
+    case profileLatest, profilePopular, profileSearch, profileName, profileStatus, profileBio
+    case profileSave, featureUnavailable, youHandle
+}
+
+enum Copy {
+    static func t(_ key: CopyKey, _ args: [String: String] = [:]) -> String {
+        var raw = table[key] ?? En[key] ?? key.rawValue
+        for (k, v) in args { raw = raw.replacingOccurrences(of: "{\(k)}", with: v) }
+        return raw
+    }
+
+    private static var lang: String {
+        if #available(iOS 16.0, *) {
+            return Locale.current.language.languageCode?.identifier ?? "en"
+        }
+        return Locale.current.languageCode ?? "en"
+    }
+
+    private static var table: [CopyKey: String] {
+        switch lang {
+        case "zh": return Zh
+        case "ar": return Ar
+        case "ru": return Ru
+        case "ur": return Ur
+        case "hi": return Hi
+        case "fr": return Fr
+        case "nl": return Nl
+        default: return En
+        }
+    }
+}
+
+private let En: [CopyKey: String] = [
+    .tabHome: "Home", .tabGames: "Games", .tabCreate: "Create", .tabInbox: "Inbox", .tabProfile: "Profile",
+    .homeForYou: "For You", .homeFollowing: "Following", .homeLive: "Live",
+    .homeFollowEmpty: "Follow creators to see their videos", .liveBadge: "LIVE",
+    .gamesTitle: "Games", .gamesBody: "Third-party games integration coming soon.", .comingSoon: "COMING SOON",
+    .createTitle: "Create", .createBody: "Photo, text, and video capture arrive next.",
+    .inboxTitle: "Inbox", .inboxBody: "Chats, notifications, and activity arrive next.",
+    .profileCopy: "Copy", .profileVerified: "Verified", .profileFollowing: "Following",
+    .profileFollowers: "Followers", .profileLikes: "Likes", .profileCoins: "Coins", .profileDiamonds: "Diamonds",
+    .profileEdit: "Edit Profile", .profileShare: "Share", .profileLatest: "Latest", .profilePopular: "Popular",
+    .profileSearch: "Search profile, posts, sounds…", .profileName: "Your Name",
+    .profileStatus: "Living the moment", .profileBio: "Creator · Dancer · Dreamer",
+    .profileSave: "Save", .featureUnavailable: "This section is temporarily unavailable.",
+    .youHandle: "@you_{wordmark}",
+]
+
+private let Zh: [CopyKey: String] = [
+    .tabHome: "首页", .tabGames: "游戏", .tabCreate: "创作", .tabInbox: "消息", .tabProfile: "我",
+    .homeForYou: "推荐", .homeFollowing: "关注", .homeLive: "直播",
+    .homeFollowEmpty: "关注创作者后即可看到他们的视频", .liveBadge: "直播",
+    .gamesTitle: "游戏", .gamesBody: "第三方游戏即将接入。", .comingSoon: "即将推出",
+    .createTitle: "创作", .createBody: "拍照、文字和视频拍摄即将推出。",
+    .inboxTitle: "消息", .inboxBody: "聊天、通知和动态即将推出。",
+    .profileCopy: "复制", .profileVerified: "已认证", .profileFollowing: "关注",
+    .profileFollowers: "粉丝", .profileLikes: "获赞", .profileCoins: "金币", .profileDiamonds: "钻石",
+    .profileEdit: "编辑资料", .profileShare: "分享", .profileLatest: "最新", .profilePopular: "热门",
+    .profileSearch: "搜索资料、作品、声音…", .profileName: "你的名字",
+    .profileStatus: "活在当下", .profileBio: "创作者 · 舞者 · 追梦人",
+    .profileSave: "保存", .featureUnavailable: "该功能暂时不可用。",
+    .youHandle: "@you_{wordmark}",
+]
+
+private let Ar: [CopyKey: String] = [
+    .tabHome: "الرئيسية", .tabGames: "ألعاب", .tabCreate: "إنشاء", .tabInbox: "الوارد", .tabProfile: "الملف",
+    .homeForYou: "لك", .homeFollowing: "المتابَعون", .homeLive: "مباشر",
+    .homeFollowEmpty: "تابع صنّاع المحتوى لمشاهدة فيديوهاتهم", .liveBadge: "مباشر",
+    .gamesTitle: "ألعاب", .gamesBody: "دمج الألعاب من أطراف ثالثة قريبًا.", .comingSoon: "قريبًا",
+    .createTitle: "إنشاء", .createBody: "التقاط الصور والنصوص والفيديو قريبًا.",
+    .inboxTitle: "الوارد", .inboxBody: "الدردشات والإشعارات والنشاط قريبًا.",
+    .profileCopy: "نسخ", .profileVerified: "موثّق", .profileFollowing: "يتابع",
+    .profileFollowers: "المتابعون", .profileLikes: "الإعجابات", .profileCoins: "عملات", .profileDiamonds: "ألماس",
+    .profileEdit: "تعديل الملف", .profileShare: "مشاركة", .profileLatest: "الأحدث", .profilePopular: "الأشهر",
+    .profileSearch: "ابحث في الملف والمنشورات والأصوات…", .profileName: "اسمك",
+    .profileStatus: "أعيش اللحظة", .profileBio: "صانع محتوى · راقص · حالم",
+    .profileSave: "حفظ", .featureUnavailable: "هذا القسم غير متاح مؤقتًا.",
+    .youHandle: "@you_{wordmark}",
+]
+
+private let Ru: [CopyKey: String] = [
+    .tabHome: "Главная", .tabGames: "Игры", .tabCreate: "Создать", .tabInbox: "Входящие", .tabProfile: "Профиль",
+    .homeForYou: "Реки", .homeFollowing: "Подписки", .homeLive: "Эфир",
+    .homeFollowEmpty: "Подпишитесь на авторов, чтобы видеть их видео", .liveBadge: "ЭФИР",
+    .gamesTitle: "Игры", .gamesBody: "Сторонние игры появятся позже.", .comingSoon: "СКОРО",
+    .createTitle: "Создать", .createBody: "Фото, текст и запись видео появятся позже.",
+    .inboxTitle: "Входящие", .inboxBody: "Чаты, уведомления и активность появятся позже.",
+    .profileCopy: "Копировать", .profileVerified: "Подтверждён", .profileFollowing: "Подписки",
+    .profileFollowers: "Подписчики", .profileLikes: "Лайки", .profileCoins: "Монеты", .profileDiamonds: "Алмазы",
+    .profileEdit: "Изменить профиль", .profileShare: "Поделиться", .profileLatest: "Новые", .profilePopular: "Популярные",
+    .profileSearch: "Поиск профиля, постов, звуков…", .profileName: "Ваше имя",
+    .profileStatus: "Живу моментом", .profileBio: "Автор · Танцор · Мечтатель",
+    .profileSave: "Сохранить", .featureUnavailable: "Раздел временно недоступен.",
+    .youHandle: "@you_{wordmark}",
+]
+
+private let Ur: [CopyKey: String] = [
+    .tabHome: "ہوم", .tabGames: "گیمز", .tabCreate: "بنائیں", .tabInbox: "انباکس", .tabProfile: "پروفائل",
+    .homeForYou: "آپ کے لیے", .homeFollowing: "فالوینگ", .homeLive: "لائیو",
+    .homeFollowEmpty: "کریٹرز کو فالو کریں تاکہ ان کی ویڈیوز نظر آئیں", .liveBadge: "لائیو",
+    .gamesTitle: "گیمز", .gamesBody: "تھرڈ پارٹی گیمز جلد آ رہی ہیں۔", .comingSoon: "جلد آرہا ہے",
+    .createTitle: "بنائیں", .createBody: "تصویر، متن اور ویڈیو جلد آئے گی۔",
+    .inboxTitle: "انباکس", .inboxBody: "چیٹس، نوٹیفکیشنز اور سرگرمی جلد آئے گی۔",
+    .profileCopy: "کاپی", .profileVerified: "تصدیق شدہ", .profileFollowing: "فالونگ",
+    .profileFollowers: "فالوورز", .profileLikes: "لائکس", .profileCoins: "سکے", .profileDiamonds: "ہیرے",
+    .profileEdit: "پروفائل ترمیم", .profileShare: "شیئر", .profileLatest: "تازہ ترین", .profilePopular: "مقبول",
+    .profileSearch: "پروفائل، پوسٹس، آوازیں تلاش کریں…", .profileName: "آپ کا نام",
+    .profileStatus: "لمحے میں جی رہا ہوں", .profileBio: "کریٹر · ڈانسر · خواب دیکھنے والا",
+    .profileSave: "محفوظ", .featureUnavailable: "یہ حصہ عارضی طور پر دستیاب نہیں۔",
+    .youHandle: "@you_{wordmark}",
+]
+
+private let Hi: [CopyKey: String] = [
+    .tabHome: "होम", .tabGames: "गेम्स", .tabCreate: "बनाएँ", .tabInbox: "इनबॉक्स", .tabProfile: "प्रोफ़ाइल",
+    .homeForYou: "आपके लिए", .homeFollowing: "फ़ॉलोइंग", .homeLive: "लाइव",
+    .homeFollowEmpty: "क्रिएटर्स को फ़ॉलो करें ताकि उनके वीडियो दिखें", .liveBadge: "लाइव",
+    .gamesTitle: "गेम्स", .gamesBody: "थर्ड-पार्टी गेम्स जल्द आएँगी।", .comingSoon: "जल्द आ रहा है",
+    .createTitle: "बनाएँ", .createBody: "फ़ोटो, टेक्स्ट और वीडियो जल्द आएगा।",
+    .inboxTitle: "इनबॉक्स", .inboxBody: "चैट, सूचनाएँ और गतिविधि जल्द आएगी।",
+    .profileCopy: "कॉपी", .profileVerified: "वेरिफ़ाइड", .profileFollowing: "फ़ॉलोइंग",
+    .profileFollowers: "फ़ॉलोअर्स", .profileLikes: "लाइक", .profileCoins: "सिक्के", .profileDiamonds: "हीरे",
+    .profileEdit: "प्रोफ़ाइल बदलें", .profileShare: "शेयर", .profileLatest: "नवीनतम", .profilePopular: "लोकप्रिय",
+    .profileSearch: "प्रोफ़ाइल, पोस्ट, साउंड खोजें…", .profileName: "आपका नाम",
+    .profileStatus: "पल में जी रहा हूँ", .profileBio: "क्रिएटर · डांसर · सपने देखने वाला",
+    .profileSave: "सेव", .featureUnavailable: "यह भाग अभी उपलब्ध नहीं है।",
+    .youHandle: "@you_{wordmark}",
+]
+
+private let Fr: [CopyKey: String] = [
+    .tabHome: "Accueil", .tabGames: "Jeux", .tabCreate: "Créer", .tabInbox: "Boîte", .tabProfile: "Profil",
+    .homeForYou: "Pour toi", .homeFollowing: "Abonnements", .homeLive: "Live",
+    .homeFollowEmpty: "Abonnez-vous pour voir leurs vidéos", .liveBadge: "LIVE",
+    .gamesTitle: "Jeux", .gamesBody: "Les jeux tiers arrivent bientôt.", .comingSoon: "BIENTÔT",
+    .createTitle: "Créer", .createBody: "Photo, texte et vidéo arrivent ensuite.",
+    .inboxTitle: "Boîte", .inboxBody: "Chats, notifications et activité arrivent ensuite.",
+    .profileCopy: "Copier", .profileVerified: "Vérifié", .profileFollowing: "Abonnements",
+    .profileFollowers: "Abonnés", .profileLikes: "J’aime", .profileCoins: "Pièces", .profileDiamonds: "Diamants",
+    .profileEdit: "Modifier le profil", .profileShare: "Partager", .profileLatest: "Récents", .profilePopular: "Populaires",
+    .profileSearch: "Rechercher profil, posts, sons…", .profileName: "Votre nom",
+    .profileStatus: "Je vis l’instant", .profileBio: "Créateur · Danseur · Rêveur",
+    .profileSave: "Enregistrer", .featureUnavailable: "Cette section est temporairement indisponible.",
+    .youHandle: "@you_{wordmark}",
+]
+
+private let Nl: [CopyKey: String] = [
+    .tabHome: "Home", .tabGames: "Games", .tabCreate: "Maken", .tabInbox: "Inbox", .tabProfile: "Profiel",
+    .homeForYou: "Voor jou", .homeFollowing: "Volgend", .homeLive: "Live",
+    .homeFollowEmpty: "Volg makers om hun video’s te zien", .liveBadge: "LIVE",
+    .gamesTitle: "Games", .gamesBody: "Games van derden komen binnenkort.", .comingSoon: "BINNENKORT",
+    .createTitle: "Maken", .createBody: "Foto, tekst en video volgen later.",
+    .inboxTitle: "Inbox", .inboxBody: "Chats, meldingen en activiteit volgen later.",
+    .profileCopy: "Kopieer", .profileVerified: "Geverifieerd", .profileFollowing: "Volgend",
+    .profileFollowers: "Volgers", .profileLikes: "Likes", .profileCoins: "Munten", .profileDiamonds: "Diamanten",
+    .profileEdit: "Profiel bewerken", .profileShare: "Delen", .profileLatest: "Nieuwste", .profilePopular: "Populair",
+    .profileSearch: "Zoek profiel, posts, sounds…", .profileName: "Jouw naam",
+    .profileStatus: "Leef het moment", .profileBio: "Maker · Danser · Dromer",
+    .profileSave: "Bewaar", .featureUnavailable: "Dit onderdeel is tijdelijk niet beschikbaar.",
+    .youHandle: "@you_{wordmark}",
+]

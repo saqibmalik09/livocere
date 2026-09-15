@@ -74,7 +74,7 @@ struct AuthFlow: View {
             }
 
         case .authenticated:
-            AuthenticatedPlaceholderView()
+            MainShell()
         }
     }
 

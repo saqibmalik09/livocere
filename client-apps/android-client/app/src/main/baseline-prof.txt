@@ -26,9 +26,17 @@ HSPLapp/xani/ui/vector/**;->**(**)**
 HSPLapp/xani/ui/components/**;->**(**)**
 HSPLapp/xani/ui/brand/**;->**(**)**
 HSPLapp/xani/feature/auth/**;->**(**)**
+HSPLapp/xani/feature/main/**;->**(**)**
+HSPLapp/xani/feature/home/**;->**(**)**
+HSPLapp/xani/i18n/**;->**(**)**
+HSPLapp/xani/core/**;->**(**)**
 
 Lapp/xani/ui/theme/**;
 Lapp/xani/ui/vector/**;
 Lapp/xani/ui/components/**;
 Lapp/xani/ui/brand/**;
 Lapp/xani/feature/auth/**;
+Lapp/xani/feature/main/**;
+Lapp/xani/feature/home/**;
+Lapp/xani/i18n/**;
+Lapp/xani/core/**;

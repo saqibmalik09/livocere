@@ -27,7 +27,7 @@ fun rdp(value: Number): Dp = (value.toFloat() * LocalUiScale.current).dp
 
 @Composable
 @ReadOnlyComposable
-internal fun TextStyle.responsive(): TextStyle {
+fun TextStyle.responsive(): TextStyle {
     val s = LocalUiScale.current
     if (s == 1f) return this
     return copy(
