@@ -51,13 +51,14 @@ struct AuthChoiceView: View {
                 .padding(.top, 10 * scale)
                 .revealUp(delayMillis: 120)
 
-                AppText(
-                    "You're in \(country)",
-                    style: Type.caption,
-                    color: Light.muted,
-                    alignment: .center
-                )
-                .padding(.top, 8 * scale)
+                (Text("You're in ")
+                    + Text(country)
+                        .foregroundColor(Dark.primary)
+                        .fontWeight(.bold))
+                    .font(Type.caption.family.font(size: Type.caption.size * scale, weight: Type.caption.weight))
+                    .foregroundStyle(Light.muted)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 8 * scale)
 
                 VStack(spacing: 10 * scale) {
                     PrimaryCta(title: "Continue with Email", enabled: true, leading: {
@@ -90,14 +91,17 @@ struct AuthChoiceView: View {
             .padding(.horizontal, 32 * scale)
 
             VStack(spacing: 16 * scale) {
-                AppText(
-                    "By continuing, you confirm you are located in \(country) and agree "
-                        + "to our Terms of Service and acknowledge that you have read our "
-                        + "Privacy Policy.",
-                    style: Type.micro,
-                    color: Light.muted,
-                    alignment: .center
-                )
+                (Text("By continuing, you confirm you are located in ")
+                    + Text(" \(country)")
+                        .foregroundColor(Dark.primary)
+                        .fontWeight(.bold)
+                    + Text(
+                        " and agree to our Terms of Service and acknowledge that you have read our Privacy Policy."
+                    ))
+                    .font(Type.micro.family.font(size: Type.micro.size * scale, weight: Type.micro.weight))
+                    .foregroundStyle(Light.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: 4 * scale) {
                     AppText("Already have an account?", style: Type.label, color: Light.textSoft)

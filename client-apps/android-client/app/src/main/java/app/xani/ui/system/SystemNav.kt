@@ -21,6 +21,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -29,6 +30,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import app.xani.ui.components.NetworkSpeedBadge
 
 /**
  * Gesture vs 3-button (or 2-button) navigation. Bottom inset is the window’s
@@ -119,6 +121,7 @@ fun ProvideSystemNav(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalSystemNav provides navState.value) {
         Box(Modifier.fillMaxSize()) {
             content()
+            NetworkSpeedBadge(Modifier.align(Alignment.TopStart))
         }
     }
 }

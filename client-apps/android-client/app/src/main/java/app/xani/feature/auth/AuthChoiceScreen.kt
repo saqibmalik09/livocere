@@ -13,7 +13,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import app.xani.feature.auth.help.DialCountries
 import app.xani.ui.components.AppleIcon
 import app.xani.ui.components.AuthScaffold
@@ -99,9 +103,15 @@ fun AuthChoiceScreen(
 
             Spacer(Modifier.height(rdp(8)))
             XaniText(
-                text = "You're in $country",
-                style = Type.Caption,
-                color = Colors.Muted,
+                text = remember(country) {
+                    buildAnnotatedString {
+                        append("You're in ")
+                        withStyle(
+                            SpanStyle(color = Dark.Primary, fontWeight = FontWeight.Bold),
+                        ) { append(country) }
+                    }
+                },
+                style = Type.Caption.copy(color = Colors.Muted),
                 align = TextAlign.Center,
             )
 
@@ -147,11 +157,21 @@ fun AuthChoiceScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             XaniText(
-                text = "By continuing, you confirm you are located in $country and agree " +
-                    "to our Terms of Service and acknowledge that you have read our " +
-                    "Privacy Policy.",
-                style = Type.Micro,
-                color = Colors.Muted,
+                text = remember(country) {
+                    buildAnnotatedString {
+                        append("By continuing, you confirm you are located in ")
+                        withStyle(
+                            SpanStyle(color = Dark.Primary, fontWeight = FontWeight.Bold),
+                        ) {
+                            append("$country")
+                        }
+                        append(
+                            " and agree to our Terms of Service and acknowledge that you " +
+                                "have read our Privacy Policy.",
+                        )
+                    }
+                },
+                style = Type.Micro.copy(color = Colors.Muted),
                 align = TextAlign.Center,
             )
 

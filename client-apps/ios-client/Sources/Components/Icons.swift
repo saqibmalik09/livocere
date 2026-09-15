@@ -150,6 +150,19 @@ enum Icon {
         )
     }
 
+    static func wifi(_ side: CGFloat, tint: Color) -> VectorCanvas {
+        VectorCanvas(
+            [
+                .data("M1.6 6.2C5 2.8 11 2.8 14.4 6.2", .stroke(tint, 1.5)),
+                .data("M4.1 9.1C6.4 6.9 9.6 6.9 11.9 9.1", .stroke(tint, 1.5)),
+                .data("M6.6 11.9C7.7 10.8 8.3 10.8 9.4 11.9", .stroke(tint, 1.5)),
+                .circle(8, 14.2, 1, .fill(tint)),
+            ],
+            viewport: 16,
+            side: side
+        )
+    }
+
     static func otpBadge(_ side: CGFloat) -> VectorCanvas {
         VectorCanvas(
             [

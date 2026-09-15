@@ -48,3 +48,26 @@ fun XaniText(
         overflow = overflow,
     )
 }
+
+@Composable
+fun XaniText(
+    text: androidx.compose.ui.text.AnnotatedString,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    align: TextAlign? = null,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip,
+) {
+    val scale = LocalUiScale.current
+    val resolved = style.responsive()
+    val finalStyle = remember(resolved, align, scale) {
+        if (align != null) resolved.copy(textAlign = align) else resolved
+    }
+    BasicText(
+        text = text,
+        modifier = modifier,
+        style = finalStyle,
+        maxLines = maxLines,
+        overflow = overflow,
+    )
+}

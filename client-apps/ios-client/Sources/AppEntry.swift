@@ -22,6 +22,9 @@ struct RootView: View {
                 .environment(\.brand, .current)
                 .environment(\.systemSafeInsets, safeInsets)
                 .frame(width: geometry.size.width, height: geometry.size.height)
+                .overlay(alignment: .topLeading) {
+                    NetworkSpeedBadge()
+                }
         }
         .ignoresSafeArea()
         .overlay(

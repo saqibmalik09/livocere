@@ -177,6 +177,18 @@ fun SearchIcon(size: Dp, tint: Color) = VectorCanvas(
 )
 
 @Composable
+fun WifiIcon(size: Dp, tint: Color) = VectorCanvas(
+    shapes = listOf(
+        VShape.D("M1.6 6.2C5 2.8 11 2.8 14.4 6.2", stroke(tint, 1.5f)),
+        VShape.D("M4.1 9.1C6.4 6.9 9.6 6.9 11.9 9.1", stroke(tint, 1.5f)),
+        VShape.D("M6.6 11.9C7.7 10.8 8.3 10.8 9.4 11.9", stroke(tint, 1.5f)),
+        VShape.Circle(8f, 14.2f, 1f, fill(tint)),
+    ),
+    viewport = 16f,
+    modifier = Modifier.size(size),
+)
+
+@Composable
 fun OtpBadgeIcon(size: Dp) = VectorCanvas(
     shapes = listOf(
         VShape.Box(4f, 8f, 28f, 20f, 5f, stroke(Dark.PrimarySoft, 1.5f)),
