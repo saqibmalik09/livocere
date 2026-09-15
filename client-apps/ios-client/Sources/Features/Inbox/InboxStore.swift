@@ -72,6 +72,12 @@ struct SystemNotice: Identifiable {
     let time: String
 }
 
+struct PendingAttach: Equatable {
+    var kind: MsgKind
+    var url: URL? = nil
+    var label: String = ""
+}
+
 struct ChatTheme {
     let label: String
     let bg: UInt32
@@ -99,6 +105,8 @@ final class InboxController: ObservableObject {
     @Published var archived: Set<Int> = []
     @Published var nicknames: [String: String] = [:]
     @Published var themeIndex = 0
+    @Published var wallpapers: [Int: String] = [:]
+    @Published var bubbleColors: [Int: UInt32] = [:]
     @Published var vanish: VanishTimer = .off
     @Published var mediaVisibility = true
     @Published var readReceipts = true
@@ -196,15 +204,15 @@ final class InboxController: ObservableObject {
 
 func preview(of msg: ChatMessage) -> String {
     switch msg.kind {
-    case .image: return "📷 Photo"
-    case .video: return "🎥 Video"
+    case .image: return msg.text.isEmpty ? "📷 Photo" : msg.text
+    case .video: return msg.text.isEmpty ? "🎥 Video" : msg.text
     case .voice: return "🎤 \(msg.text.isEmpty ? "Voice message" : msg.text)"
-    case .contact: return "👤 Contact"
-    case .location: return "📍 Location"
-    case .document: return "📄 Document"
+    case .contact: return msg.text.isEmpty ? "👤 Contact" : msg.text
+    case .location: return "📍 \(msg.text.isEmpty ? "Location" : msg.text)"
+    case .document: return msg.text.isEmpty ? "📄 Document" : msg.text
     case .poll: return "📊 \(msg.text)"
     case .event: return "📅 \(msg.text)"
-    case .ai: return "✨ AI image"
+    case .ai: return msg.text.isEmpty ? "✨ AI image" : msg.text
     case .text: return msg.text
     }
 }

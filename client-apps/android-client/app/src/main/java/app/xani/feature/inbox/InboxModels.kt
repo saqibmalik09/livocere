@@ -15,6 +15,12 @@ enum class ThreadPane { Chat, Profile, Search, Theme, Nicknames, Disappear, Medi
 
 enum class InboxOverlay { None, NewGroup, StoryCreate, StoryView, Context }
 
+data class PendingAttach(
+    val kind: MsgKind,
+    val uri: android.net.Uri? = null,
+    val label: String = "",
+)
+
 @Immutable
 data class InboxChat(
     val id: Int,
@@ -114,6 +120,11 @@ val ChatThemes = listOf(
     ChatTheme("Slate", 0xFFF8FAFC, 0xFF475569, 0xFF94A3B8),
 )
 
+val BubbleSolids = longArrayOf(
+    0xFF8B5CF6, 0xFFEC4899, 0xFF10B981, 0xFF0EA5E9,
+    0xFFF59E0B, 0xFFEF4444, 0xFF3B82F6, 0xFF111111,
+)
+
 val StoryBgs = longArrayOf(
     0xFF8B5CF6, 0xFF0EA5E9, 0xFFF59E0B, 0xFF10B981, 0xFFEC4899, 0xFF111111,
 )
@@ -123,4 +134,4 @@ val StoryBgEnds = longArrayOf(
 )
 
 internal const val MessageWindow = 80
-internal val QuickReactions = listOf("❤️", "😂", "🔥", "😍", "😮", "😢", "👍")
+internal val QuickReactions = listOf("❤️", "😂", "😮", "😢", "😡", "👍")

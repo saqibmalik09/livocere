@@ -2,6 +2,8 @@ import SwiftUI
 import AVFoundation
 import UniformTypeIdentifiers
 import UIKit
+import Photos
+import Contacts
 
 struct MediaPicker: UIViewControllerRepresentable {
     var source: UIImagePickerController.SourceType
@@ -108,14 +110,17 @@ final class VoiceRecorder {
 struct CameraPreview: UIViewRepresentable {
     var front: Bool
     var enabled: Bool
+    var snap: CameraSnap? = nil
 
     func makeUIView(context: Context) -> PreviewView {
         let v = PreviewView()
+        snap?.view = v
         if enabled { v.start(front: front) }
         return v
     }
 
     func updateUIView(_ uiView: PreviewView, context: Context) {
+        snap?.view = uiView
         if enabled { uiView.start(front: front) } else { uiView.stop() }
     }
 
@@ -123,39 +128,208 @@ struct CameraPreview: UIViewRepresentable {
         uiView.stop()
     }
 
-    final class PreviewView: UIView {
+    final class PreviewView: UIView, AVCapturePhotoCaptureDelegate {
         private let session = AVCaptureSession()
+        private let photoOut = AVCapturePhotoOutput()
         private var started = false
+        var onShot: ((URL) -> Void)?
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         var preview: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
 
+        private var currentFront: Bool?
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            clipsToBounds = true
+            preview.frame = bounds
+            preview.videoGravity = .resizeAspectFill
+        }
+
         func start(front: Bool) {
-            if started { return }
+            if started, currentFront == front { return }
+            currentFront = front
+            started = true
+            clipsToBounds = true
             preview.videoGravity = .resizeAspectFill
             preview.session = session
+            preview.frame = bounds
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 guard let self else { return }
+                if self.session.isRunning { self.session.stopRunning() }
                 self.session.beginConfiguration()
                 self.session.inputs.forEach { self.session.removeInput($0) }
+                self.session.outputs.forEach { self.session.removeOutput($0) }
                 let pos: AVCaptureDevice.Position = front ? .front : .back
                 if let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: pos),
                    let input = try? AVCaptureDeviceInput(device: device),
                    self.session.canAddInput(input) {
                     self.session.addInput(input)
                 }
+                if self.session.canAddOutput(self.photoOut) {
+                    self.session.addOutput(self.photoOut)
+                }
                 self.session.commitConfiguration()
                 self.session.startRunning()
-                self.started = true
             }
         }
 
         func stop() {
+            started = false
+            currentFront = nil
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 self?.session.stopRunning()
-                self?.started = false
+            }
+        }
+
+        func snap() {
+            photoOut.capturePhoto(with: AVCapturePhotoSettings(), delegate: self)
+        }
+
+        func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+            guard let data = photo.fileDataRepresentation() else { return }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("cap_\(UUID().uuidString).jpg")
+            try? data.write(to: url, options: .atomic)
+            DispatchQueue.main.async { self.onShot?(url) }
+        }
+    }
+}
+
+final class CameraSnap: ObservableObject {
+    weak var view: CameraPreview.PreviewView?
+    func capture(_ done: @escaping (URL) -> Void) {
+        view?.onShot = done
+        view?.snap()
+    }
+}
+
+struct ChatCameraSheet: View {
+    let onShot: (URL) -> Void
+    let onGallery: () -> Void
+    let onClose: () -> Void
+    @Environment(\.uiScale) private var scale
+    @StateObject private var snap = CameraSnap()
+    @State private var recents: [RecentThumb] = []
+    @State private var allowed = false
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            CameraPreview(front: false, enabled: true, snap: snap).ignoresSafeArea()
+            VStack {
+                HStack {
+                    Button(action: onClose) {
+                        Circle().fill(Color.black.opacity(0.45)).frame(width: 40 * scale, height: 40 * scale)
+                            .overlay(ChatIco.close(.white, side: 16 * scale))
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 12 * scale)
+                .padding(.top, 12 * scale)
+                Spacer()
+                if !recents.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8 * scale) {
+                            ForEach(recents) { item in
+                                Button {
+                                    exportAsset(item.asset)
+                                } label: {
+                                    Image(uiImage: item.image)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 56 * scale, height: 56 * scale)
+                                        .clipped()
+                                        .clipShape(RoundedRectangle(cornerRadius: 8 * scale))
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 12 * scale)
+                    }
+                } else if !allowed {
+                    Button(action: requestPhotos) {
+                        HStack(spacing: 8 * scale) {
+                            ChatIco.attach(0, side: 22 * scale)
+                            AppText(Copy.t(.inboxAllowPhotos), style: Type.labelBold, color: .white, sizeOverride: 13)
+                        }
+                        .padding(.horizontal, 14 * scale)
+                        .padding(.vertical, 8 * scale)
+                        .background(Color.white.opacity(0.16))
+                        .clipShape(Capsule())
+                    }
+                    .padding(.horizontal, 16 * scale)
+                }
+                HStack {
+                    Button(action: onGallery) {
+                        Circle().fill(Color.white.opacity(0.16)).frame(width: 52 * scale, height: 52 * scale)
+                            .overlay(ChatIco.attach(0, side: 26 * scale))
+                    }
+                    Spacer()
+                    Button {
+                        snap.capture(onShot)
+                    } label: {
+                        Circle().fill(Color.white).frame(width: 76 * scale, height: 76 * scale)
+                            .overlay(Circle().fill(Color(rgb: 0xF3F4F6)).frame(width: 64 * scale, height: 64 * scale))
+                    }
+                    Spacer()
+                    Color.clear.frame(width: 52 * scale, height: 52 * scale)
+                }
+                .padding(.horizontal, 28 * scale)
+                .padding(.vertical, 14 * scale)
+                .padding(.bottom, 16 * scale)
+            }
+            .background(
+                LinearGradient(colors: [.clear, Color.black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
+                    .allowsHitTesting(false),
+                alignment: .bottom
+            )
+        }
+        .background(Color.black.ignoresSafeArea())
+        .onAppear(perform: requestPhotos)
+    }
+
+    private func requestPhotos() {
+        let level: PHAccessLevel = .readWrite
+        PHPhotoLibrary.requestAuthorization(for: level) { status in
+            let ok = status == .authorized || status == .limited
+            DispatchQueue.main.async {
+                allowed = ok
+                if ok { loadRecents() }
             }
         }
     }
+
+    private func loadRecents() {
+        let opts = PHFetchOptions()
+        opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        opts.fetchLimit = 12
+        let result = PHAsset.fetchAssets(with: .image, options: opts)
+        let mgr = PHImageManager.default()
+        let size = CGSize(width: 120, height: 120)
+        result.enumerateObjects { asset, _, _ in
+            mgr.requestImage(for: asset, targetSize: size, contentMode: .aspectFill, options: nil) { image, _ in
+                guard let image else { return }
+                DispatchQueue.main.async {
+                    if recents.contains(where: { $0.id == asset.localIdentifier }) { return }
+                    recents.append(RecentThumb(id: asset.localIdentifier, image: image, asset: asset))
+                }
+            }
+        }
+    }
+
+    private func exportAsset(_ asset: PHAsset) {
+        let opts = PHImageRequestOptions()
+        opts.deliveryMode = .highQualityFormat
+        opts.isNetworkAccessAllowed = false
+        PHImageManager.default().requestImageDataAndOrientation(for: asset, options: opts) { data, _, _, _ in
+            guard let data else { return }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("cap_\(UUID().uuidString).jpg")
+            try? data.write(to: url, options: .atomic)
+            DispatchQueue.main.async { onShot(url) }
+        }
+    }
+}
+
+private struct RecentThumb: Identifiable {
+    let id: String
+    let image: UIImage
+    let asset: PHAsset
 }
 
 struct LocalThumb: View {
@@ -176,6 +350,179 @@ struct LocalThumb: View {
                 let decoded = UIImage(contentsOfFile: url.path)
                 DispatchQueue.main.async { image = decoded }
             }
+        }
+    }
+}
+
+struct DeviceGalleryView: View {
+    var onPick: (URL) -> Void
+    var onClose: () -> Void
+    @Environment(\.uiScale) private var scale
+    @State private var recents: [RecentThumb] = []
+    @State private var allowed = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button(action: onClose) { ChatIco.close(Color(rgb: 0x111111), side: 16 * scale) }
+                    .frame(width: 36 * scale, height: 36 * scale)
+                AppText(Copy.t(.inboxGallery), style: Type.labelBold, color: Color(rgb: 0x111111), sizeOverride: 16)
+                Spacer()
+            }
+            .padding(12 * scale)
+            if recents.isEmpty && !allowed {
+                Button(action: requestPhotos) {
+                    AppText(Copy.t(.inboxAllowPhotos), style: Type.labelBold, color: Dark.primary)
+                        .padding(12 * scale)
+                        .background(Color(rgb: 0xF3E8FF))
+                        .clipShape(Capsule())
+                }
+                .padding(.top, 40 * scale)
+                Spacer()
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4 * scale), count: 3), spacing: 4 * scale) {
+                        ForEach(recents) { item in
+                            Button { exportAsset(item.asset) } label: {
+                                Image(uiImage: item.image)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .aspectRatio(1, contentMode: .fill)
+                                    .clipped()
+                            }
+                        }
+                    }
+                    .padding(4 * scale)
+                }
+            }
+        }
+        .background(Color.white.ignoresSafeArea())
+        .onAppear(perform: requestPhotos)
+    }
+
+    private func requestPhotos() {
+        PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
+            let ok = status == .authorized || status == .limited
+            DispatchQueue.main.async {
+                allowed = ok
+                if ok { loadRecents() }
+            }
+        }
+    }
+
+    private func loadRecents() {
+        let opts = PHFetchOptions()
+        opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        opts.fetchLimit = 80
+        let result = PHAsset.fetchAssets(with: .image, options: opts)
+        let mgr = PHImageManager.default()
+        result.enumerateObjects { asset, _, _ in
+            mgr.requestImage(for: asset, targetSize: CGSize(width: 240, height: 240), contentMode: .aspectFill, options: nil) { image, _ in
+                guard let image else { return }
+                DispatchQueue.main.async {
+                    if recents.contains(where: { $0.id == asset.localIdentifier }) { return }
+                    recents.append(RecentThumb(id: asset.localIdentifier, image: image, asset: asset))
+                }
+            }
+        }
+    }
+
+    private func exportAsset(_ asset: PHAsset) {
+        let opts = PHImageRequestOptions()
+        opts.deliveryMode = .highQualityFormat
+        opts.isNetworkAccessAllowed = false
+        PHImageManager.default().requestImageDataAndOrientation(for: asset, options: opts) { data, _, _, _ in
+            guard let data else { return }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("cap_\(UUID().uuidString).jpg")
+            try? data.write(to: url, options: .atomic)
+            DispatchQueue.main.async { onPick(url) }
+        }
+    }
+}
+
+struct ContactPickView: View {
+    var onPick: (String, URL?) -> Void
+    var onClose: () -> Void
+    @Environment(\.uiScale) private var scale
+    @State private var people: [(id: String, name: String, number: String)] = []
+    @State private var allowed = false
+    @State private var searching = false
+    @State private var query = ""
+
+    var body: some View {
+        let shown = query.isEmpty ? people : people.filter { $0.name.localizedCaseInsensitiveContains(query) || $0.number.contains(query) }
+        VStack(spacing: 0) {
+            HStack {
+                Button(action: onClose) { ChatIco.close(Color(rgb: 0x111111), side: 16 * scale) }
+                    .frame(width: 36 * scale, height: 36 * scale)
+                if searching {
+                    TextField(Copy.t(.inboxSearchShort), text: $query)
+                } else {
+                    AppText(Copy.t(.inboxContacts), style: Type.labelBold, color: Color(rgb: 0x111111), sizeOverride: 16)
+                    Spacer()
+                }
+                Button { searching.toggle() } label: {
+                    ChatIco.search(Color(rgb: 0x555555), side: 18 * scale)
+                }
+                .frame(width: 36 * scale, height: 36 * scale)
+            }
+            .padding(12 * scale)
+            if !allowed {
+                Button(action: requestContacts) {
+                    AppText(Copy.t(.inboxAllowContacts), style: Type.labelBold, color: Dark.primary)
+                        .padding(12 * scale)
+                        .background(Color(rgb: 0xF3E8FF))
+                        .clipShape(Capsule())
+                }
+                .padding(.top, 40 * scale)
+                Spacer()
+            } else {
+                List(shown, id: \.id) { c in
+                    Button { onPick(c.name, nil) } label: {
+                        HStack(spacing: 12 * scale) {
+                            Circle().fill(Dark.primary.opacity(0.18)).frame(width: 44 * scale, height: 44 * scale)
+                                .overlay(AppText(String(c.name.prefix(1)).uppercased(), style: Type.labelBold, color: Dark.primary, sizeOverride: 16))
+                            VStack(alignment: .leading, spacing: 2) {
+                                AppText(c.name, style: Type.labelBold, color: Color(rgb: 0x111111), sizeOverride: 14)
+                                if !c.number.isEmpty {
+                                    AppText(c.number, style: Type.caption, color: Color(rgb: 0x888888), sizeOverride: 12)
+                                }
+                            }
+                            Spacer()
+                        }
+                    }
+                }
+                .listStyle(.plain)
+            }
+        }
+        .background(Color.white.ignoresSafeArea())
+        .onAppear(perform: requestContacts)
+    }
+
+    private func requestContacts() {
+        let store = CNContactStore()
+        store.requestAccess(for: .contacts) { ok, _ in
+            DispatchQueue.main.async {
+                allowed = ok
+                if ok { load(store) }
+            }
+        }
+    }
+
+    private func load(_ store: CNContactStore) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let keys = [CNContactGivenNameKey, CNContactFamilyNameKey, CNContactPhoneNumbersKey] as [CNKeyDescriptor]
+            let req = CNContactFetchRequest(keysToFetch: keys)
+            req.sortOrder = .givenName
+            var out: [(id: String, name: String, number: String)] = []
+            try? store.enumerateContacts(with: req) { contact, _ in
+                let name = "\(contact.givenName) \(contact.familyName)".trimmingCharacters(in: .whitespaces)
+                let number = contact.phoneNumbers.first?.value.stringValue ?? ""
+                if !name.isEmpty || !number.isEmpty {
+                    out.append((contact.identifier, name.isEmpty ? number : name, number))
+                }
+            }
+            DispatchQueue.main.async { people = out }
         }
     }
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct ChatThreadView: View {
     let chat: InboxChat
@@ -13,8 +14,20 @@ struct ChatThreadView: View {
     @State private var menu = false
     @State private var reply: ChatMessage?
     @State private var longPress: Int64 = -1
+    @State private var pins: [Int64] = []
+    @State private var pinShow = 0
     @State private var share = false
     @State private var swipe: CGFloat = 0
+    @State private var emojiOpen = false
+    @State private var infoMsg: ChatMessage?
+    @State private var forward: ChatMessage?
+    @State private var blinkId: Int64 = -1
+    @State private var flashId: Int64 = -1
+    @State private var copied = false
+    @State private var moreOpen = false
+    @State private var injectPaste: String?
+    @State private var scrolledAway = false
+    @FocusState private var composerFocus: Bool
 
     var body: some View {
         switch pane {
@@ -43,32 +56,138 @@ struct ChatThreadView: View {
             }
             header
             ScrollViewReader { proxy in
+                if let pinId = pins.indices.contains(pinShow) ? pins[pinShow] : pins.last,
+                   let pinMsg = msgs.first(where: { $0.id == pinId }), !pins.isEmpty {
+                    HStack(spacing: 10 * scale) {
+                        HStack(spacing: 10 * scale) {
+                            RoundedRectangle(cornerRadius: 2 * scale)
+                                .fill(Gradients.brand)
+                                .frame(width: 3 * scale, height: 28 * scale)
+                            VStack(alignment: .leading, spacing: 2 * scale) {
+                                AppText(
+                                    pins.count > 1 ? "\(Copy.t(.inboxPinnedMessage))  \(pinShow + 1)/\(pins.count)" : Copy.t(.inboxPinnedMessage),
+                                    style: Type.labelBold,
+                                    color: Dark.primary,
+                                    sizeOverride: 10
+                                )
+                                AppText(preview(of: pinMsg), style: Type.caption, color: vanish ? Color.white.opacity(0.7) : Color(rgb: 0x555555), sizeOverride: 12, lineLimit: 1)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            let id = pins.indices.contains(pinShow) ? pins[pinShow] : pinMsg.id
+                            withAnimation { proxy.scrollTo(id, anchor: .center) }
+                            blinkId = id
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { blinkId = -1 }
+                            if pins.count > 1 { pinShow = (pinShow + 1) % pins.count }
+                        }
+                        Button {
+                            if pins.indices.contains(pinShow) { pins.remove(at: pinShow) }
+                            pinShow = min(pinShow, max(pins.count - 1, 0))
+                        } label: {
+                            ChatIco.close(Color(rgb: 0x9CA3AF), side: 14 * scale)
+                        }
+                    }
+                    .padding(.horizontal, 14 * scale)
+                    .padding(.vertical, 7 * scale)
+                    .background(vanish ? Dark.primary.opacity(0.15) : Color(rgb: 0xF8F5FF))
+                }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 6 * scale) {
                         ForEach(msgs) { msg in
                             bubble(msg)
                                 .id(msg.id)
-                                .onLongPressGesture { longPress = msg.id }
+                                .background(
+                                    blinkId == msg.id ? Color(rgb: 0xA78BFA).opacity(0.22)
+                                    : flashId == msg.id ? Color(rgb: 0x22C55E).opacity(0.18)
+                                    : Color.clear
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
+                                .contentShape(Rectangle())
+                                .onTapGesture(count: 2) {
+                                    inbox.react(chatId: chat.id, msgId: msg.id, emoji: "❤️")
+                                }
+                                .onTapGesture(count: 1) {
+                                    dismissKeyboard()
+                                    flashId = msg.id
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.52) { flashId = -1 }
+                                }
+                                .onLongPressGesture {
+                                    dismissKeyboard()
+                                    longPress = msg.id
+                                    emojiOpen = false
+                                    moreOpen = false
+                                }
+                                .gesture(
+                                    DragGesture(minimumDistance: 18)
+                                        .onEnded { v in
+                                            if v.translation.width > 48 && abs(v.translation.width) > abs(v.translation.height) {
+                                                reply = msg
+                                                composerFocus = true
+                                            }
+                                        }
+                                )
+                                .background {
+                                    if msg.id == msgs.last?.id {
+                                        GeometryReader { g in
+                                            Color.clear.preference(
+                                                key: ChatTailKey.self,
+                                                value: g.frame(in: .named("chatMsgs")).minY
+                                            )
+                                        }
+                                    }
+                                }
                         }
                     }
                     .padding(.horizontal, 12 * scale)
                     .padding(.vertical, 8 * scale)
-                    .padding(.bottom, 88 * scale)
+                    .padding(.bottom, 12 * scale)
+                }
+                .coordinateSpace(name: "chatMsgs")
+                .modifier(ChatKeyboardDismiss())
+                .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
+                .onPreferenceChange(ChatTailKey.self) { minY in
+                    scrolledAway = minY > UIScreen.main.bounds.height - 80
                 }
                 .onChange(of: msgs.count) { _ in
-                    if let last = msgs.last?.id {
+                    if !scrolledAway, let last = msgs.last?.id {
                         proxy.scrollTo(last, anchor: .bottom)
                     }
                 }
             }
             .overlay(alignment: .bottom) {
-                vanishHint
+                if !scrolledAway || swipe > 4 {
+                    vanishHint
+                }
             }
-            ChatComposer(inbox: inbox, chat: chat, vanish: vanish, reply: $reply)
+            ChatComposer(inbox: inbox, chat: chat, vanish: vanish, reply: $reply, focused: $composerFocus, injectPaste: $injectPaste)
         }
-        .background(bg.ignoresSafeArea())
+        .background {
+            ZStack {
+                bg
+                if !vanish, let wall = inbox.wallpapers[chat.id], let url = URL(string: wall) {
+                    LocalThumb(url: url, fallback: theme.bg)
+                }
+            }
+            .ignoresSafeArea()
+        }
         .overlay(menuOverlay)
         .overlay(reactOverlay)
+        .overlay(moreOverlay)
+        .overlay(emojiOverlay)
+        .overlay(forwardOverlay)
+        .overlay(infoOverlay)
+        .overlay(alignment: .bottom) {
+            if copied {
+                AppText(Copy.t(.inboxCopied), style: Type.labelBold, color: .white, sizeOverride: 13)
+                    .padding(.horizontal, 16 * scale)
+                    .padding(.vertical, 8 * scale)
+                    .background(Color(rgb: 0x111111).opacity(0.9))
+                    .clipShape(Capsule())
+                    .padding(.bottom, 96 * scale)
+            }
+        }
         .navigationBarHidden(true)
     }
 
@@ -103,37 +222,93 @@ struct ChatThreadView: View {
         .padding(.top, insets.top)
         .padding(.bottom, 8 * scale)
         .background(bg)
+        .contentShape(Rectangle())
+        .onTapGesture { dismissKeyboard() }
     }
 
     private func bubble(_ msg: ChatMessage) -> some View {
         HStack {
             if msg.mine { Spacer(minLength: 40 * scale) }
-            if !msg.mine && chat.group {
+            if !msg.mine {
                 initials(msg.initials, color: msg.color, group: false, size: 28)
             }
             VStack(alignment: msg.mine ? .trailing : .leading, spacing: 4 * scale) {
                 if !msg.mine && chat.group {
                     AppText(msg.from, style: Type.micro, color: Color(rgb: msg.color), sizeOverride: 10)
                 }
-                VStack(alignment: msg.mine ? .trailing : .leading, spacing: 4 * scale) {
-                    content(msg)
-                    HStack(spacing: 4 * scale) {
-                        AppText(msg.time, style: Type.micro, color: msg.mine ? Color.white.opacity(0.7) : Light.muted, sizeOverride: 10)
-                        if msg.mine { ChatIco.doubleTick(read: true, side: 16 * scale) }
+                let isMedia = msg.kind == .image || msg.kind == .video || msg.kind == .ai
+                if isMedia {
+                    let hasCaption = !msg.text.isEmpty
+                    HStack(spacing: 8 * scale) {
+                        if msg.mine { mediaForward(msg) }
+                        VStack(alignment: .leading, spacing: 0) {
+                            ZStack(alignment: .bottomTrailing) {
+                                LocalThumb(url: msg.mediaURL, fallback: chat.color)
+                                    .frame(width: 220 * scale, height: 160 * scale)
+                                if msg.kind == .video {
+                                    Circle().fill(Color.white.opacity(0.9)).frame(width: 48 * scale, height: 48 * scale)
+                                        .overlay(ChatIco.play(Color(rgb: 0x111111), side: 18 * scale))
+                                }
+                                if !hasCaption {
+                                    AppText(msg.time, style: Type.micro, color: .white.opacity(0.9), sizeOverride: 10)
+                                        .padding(8 * scale)
+                                }
+                            }
+                            if hasCaption {
+                                VStack(alignment: .leading, spacing: 4 * scale) {
+                                    AppText(msg.text, style: Type.label, color: msg.mine ? .white : (vanish ? Color.white.opacity(0.9) : Light.text))
+                                    HStack(spacing: 4 * scale) {
+                                        Spacer(minLength: 0)
+                                        AppText(msg.time, style: Type.micro, color: msg.mine ? Color.white.opacity(0.7) : Light.muted, sizeOverride: 10)
+                                        if msg.mine { ChatIco.doubleTick(read: true, side: 16 * scale) }
+                                    }
+                                }
+                                .padding(.horizontal, 10 * scale)
+                                .padding(.vertical, 8 * scale)
+                            }
+                        }
+                        .frame(width: 220 * scale)
+                                .background {
+                            if hasCaption {
+                                if msg.mine {
+                                    if let solid = inbox.bubbleColors[chat.id] {
+                                        Color(rgb: solid)
+                                    } else {
+                                        LinearGradient(colors: [Color(rgb: theme.start), Color(rgb: theme.end)], startPoint: .leading, endPoint: .trailing)
+                                    }
+                                } else {
+                                    (vanish ? Color.white.opacity(0.08) : Color(rgb: 0xF0F0F0))
+                                }
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 16 * scale))
+                        if !msg.mine { mediaForward(msg) }
                     }
-                }
-                .padding(.horizontal, 12 * scale)
-                .padding(.vertical, 8 * scale)
-                .background(
-                    Group {
-                        if msg.mine {
-                            LinearGradient(colors: [Color(rgb: theme.start), Color(rgb: theme.end)], startPoint: .leading, endPoint: .trailing)
-                        } else {
-                            LinearGradient(colors: [vanish ? Color.white.opacity(0.08) : Color(rgb: 0xF0F0F0)], startPoint: .leading, endPoint: .trailing)
+                } else {
+                    VStack(alignment: msg.mine ? .trailing : .leading, spacing: 4 * scale) {
+                        content(msg)
+                        HStack(spacing: 4 * scale) {
+                            AppText(msg.time, style: Type.micro, color: msg.mine ? Color.white.opacity(0.7) : Light.muted, sizeOverride: 10)
+                            if msg.mine { ChatIco.doubleTick(read: true, side: 16 * scale) }
                         }
                     }
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous))
+                    .padding(.horizontal, 12 * scale)
+                    .padding(.vertical, 8 * scale)
+                    .background(
+                        Group {
+                            if msg.mine {
+                                if let solid = inbox.bubbleColors[chat.id] {
+                                    Color(rgb: solid)
+                                } else {
+                                    LinearGradient(colors: [Color(rgb: theme.start), Color(rgb: theme.end)], startPoint: .leading, endPoint: .trailing)
+                                }
+                            } else {
+                                LinearGradient(colors: [vanish ? Color.white.opacity(0.08) : Color(rgb: 0xF0F0F0)], startPoint: .leading, endPoint: .trailing)
+                            }
+                        }
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous))
+                }
                 if let reaction = msg.reaction {
                     AppText(reaction, style: Type.caption, sizeOverride: 13)
                         .padding(.horizontal, 6 * scale)
@@ -153,14 +328,54 @@ struct ChatThreadView: View {
             LocalThumb(url: msg.mediaURL, fallback: chat.color)
                 .frame(width: 200 * scale, height: 140 * scale)
                 .clipShape(RoundedRectangle(cornerRadius: 10 * scale))
-        case .voice: AppText("🎤 \(msg.text)", style: Type.label, color: color)
-        case .contact: AppText("👤 \(msg.text)", style: Type.label, color: color)
+        case .voice:
+            HStack(spacing: 8 * scale) {
+                Circle().fill(msg.mine ? Color.white.opacity(0.22) : Color.white).frame(width: 36 * scale, height: 36 * scale)
+                    .overlay(ChatIco.play(msg.mine ? .white : Color(rgb: 0x111111), side: 14 * scale))
+                AppText(msg.text.isEmpty ? "0:07" : msg.text, style: Type.micro, color: color, sizeOverride: 11)
+            }
+            .frame(width: 220 * scale, alignment: .leading)
+        case .contact:
+            HStack(spacing: 10 * scale) {
+                Group {
+                    if let url = msg.mediaURL {
+                        LocalThumb(url: url, fallback: msg.color)
+                    } else {
+                        Color(rgb: msg.color)
+                    }
+                }
+                .frame(width: 52 * scale, height: 52 * scale)
+                .clipShape(Circle())
+                .overlay {
+                    if msg.mediaURL == nil {
+                        AppText(String((msg.text.isEmpty ? "C" : msg.text).prefix(1)).uppercased(), style: Type.labelBold, color: .white, sizeOverride: 18)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 2 * scale) {
+                    AppText(msg.text.split(separator: "\n").first.map(String.init) ?? msg.text, style: Type.labelBold, color: color, sizeOverride: 14)
+                    AppText(Copy.t(.inboxContact), style: Type.caption, color: color.opacity(0.75), sizeOverride: 12)
+                }
+            }
+            .frame(width: 210 * scale, alignment: .leading)
         case .location: AppText("📍 \(msg.text)", style: Type.label, color: color)
         case .document: AppText("📄 \(msg.text)", style: Type.label, color: color)
         case .poll: AppText("📊 \(msg.text)", style: Type.label, color: color)
         case .event: AppText("📅 \(msg.text)", style: Type.label, color: color)
         case .text: AppText(msg.text, style: Type.label, color: color)
         }
+    }
+
+    private func mediaForward(_ msg: ChatMessage) -> some View {
+        Button {
+            dismissKeyboard()
+            forward = msg
+        } label: {
+            Circle()
+                .fill(Color.black.opacity(0.38))
+                .frame(width: 34 * scale, height: 34 * scale)
+                .overlay(ChatIco.forwardFill(.white, side: 17 * scale))
+        }
+        .buttonStyle(.plain)
     }
 
     private var callIcon: Color { vanish ? Color.white.opacity(0.7) : Color(rgb: 0x555555) }
@@ -175,28 +390,32 @@ struct ChatThreadView: View {
     }
 
     private var vanishHint: some View {
-        VStack(spacing: 8 * scale) {
-            VanishProgressRing(progress: min(1, swipe / 90), vanish: vanish)
-            AppText(
-                Copy.t(vanish ? .inboxVanishHintOff : .inboxVanishHintOn),
-                style: Type.caption,
-                color: vanish ? Color.white.opacity(0.45) : Color.black.opacity(0.35),
-                sizeOverride: 11
-            )
-        }
-        .padding(.bottom, 8 * scale)
-        .gesture(
+        VanishProgressRing(progress: min(1, swipe / 90), vanish: vanish)
+            .frame(width: 44 * scale, height: 44 * scale)
+            .contentShape(Rectangle())
+            .gesture(
             DragGesture(minimumDistance: 8)
-                .onChanged { v in swipe = max(0, min(90, -v.translation.height)) }
+                .onChanged { v in
+                    let next = max(0, min(90, -v.translation.height))
+                    if swipe < 90 && next >= 90 {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    }
+                    swipe = next
+                }
                 .onEnded { _ in
                     if swipe >= 90 {
                         vanish.toggle()
                         inbox.vanish = vanish ? .seen : .off
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
                     }
                     swipe = 0
                 }
         )
+    }
+
+    private func dismissKeyboard() {
+        composerFocus = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     @ViewBuilder
@@ -232,41 +451,106 @@ struct ChatThreadView: View {
 
     @ViewBuilder
     private var reactOverlay: some View {
-        if longPress >= 0, let target = msgs.first(where: { $0.id == longPress }) {
-            ZStack {
-                Color.black.opacity(0.28).ignoresSafeArea().onTapGesture { longPress = -1 }
-                VStack(spacing: 8 * scale) {
-                    HStack {
-                        ForEach(["❤️", "😂", "🔥", "😍", "😮", "😢", "👍"], id: \.self) { e in
-                            Button {
-                                inbox.react(chatId: chat.id, msgId: target.id, emoji: e)
-                                longPress = -1
-                            } label: {
-                                AppText(e, style: Type.label, sizeOverride: 20)
-                                    .frame(width: 36 * scale, height: 36 * scale)
-                            }
-                        }
+        if longPress >= 0, let target = msgs.first(where: { $0.id == longPress }), !emojiOpen, !moreOpen {
+            MessageActionOverlay(
+                msg: target,
+                vanish: vanish,
+                selectedEmoji: target.reaction,
+                onReact: { inbox.react(chatId: chat.id, msgId: target.id, emoji: $0); longPress = -1 },
+                onPlus: { emojiOpen = true },
+                onReply: { reply = target; composerFocus = true; longPress = -1 },
+                onForward: { dismissKeyboard(); forward = target; longPress = -1 },
+                onCopy: {
+                    UIPasteboard.general.string = target.text.isEmpty ? preview(of: target) : target.text
+                    copied = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { copied = false }
+                    longPress = -1
+                },
+                onDownload: { longPress = -1 },
+                onMore: { moreOpen = true },
+                onDelete: { inbox.unsend(chatId: chat.id, msgId: target.id); longPress = -1 },
+                onUnsend: { inbox.unsend(chatId: chat.id, msgId: target.id); longPress = -1 },
+                onDismiss: { longPress = -1 }
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var moreOverlay: some View {
+        if moreOpen, longPress >= 0, let target = msgs.first(where: { $0.id == longPress }) {
+            MsgMoreSheet(
+                msg: target,
+                pinned: pins.contains(target.id),
+                onPin: {
+                    if let i = pins.firstIndex(of: target.id) { pins.remove(at: i) }
+                    else {
+                        if pins.count >= 3 { pins.removeFirst() }
+                        pins.append(target.id)
+                        pinShow = pins.count - 1
                     }
-                    Button { reply = target; longPress = -1 } label: {
-                        AppText(Copy.t(.inboxReply), style: Type.labelStrong, color: vanish ? .white : Light.text)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    Button { longPress = -1 } label: {
-                        AppText(Copy.t(.inboxForward), style: Type.labelStrong, color: vanish ? .white : Light.text)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    if target.mine {
-                        Button { inbox.unsend(chatId: chat.id, msgId: target.id); longPress = -1 } label: {
-                            AppText(Copy.t(.inboxUnsend), style: Type.labelStrong, color: Color(rgb: 0xEF4444))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
+                    moreOpen = false
+                    longPress = -1
+                },
+                onInfo: { infoMsg = target; moreOpen = false; longPress = -1 },
+                onReport: { moreOpen = false; longPress = -1 },
+                onTranslate: { moreOpen = false; longPress = -1 },
+                onDismiss: { moreOpen = false; longPress = -1 }
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var emojiOverlay: some View {
+        if emojiOpen, longPress >= 0, let target = msgs.first(where: { $0.id == longPress }) {
+            EmojiPickSheet(
+                selected: target.reaction,
+                onPick: {
+                    inbox.react(chatId: chat.id, msgId: target.id, emoji: $0)
+                    emojiOpen = false
+                    longPress = -1
+                },
+                onDismiss: { emojiOpen = false }
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var forwardOverlay: some View {
+        if let fwd = forward {
+            ForwardPickSheet(
+                inbox: inbox,
+                preview: fwd.text.isEmpty ? preview(of: fwd) : fwd.text,
+                onDismiss: { forward = nil }
+            ) { targets, note in
+                for dest in targets {
+                    inbox.send(chatId: dest.id, text: fwd.text.isEmpty ? preview(of: fwd) : fwd.text, kind: fwd.kind, media: fwd.mediaURL)
+                    if !note.isEmpty { inbox.send(chatId: dest.id, text: note) }
                 }
-                .padding(12 * scale)
-                .background(vanish ? Color(rgb: 0x1A1A2E) : Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 18 * scale))
-                .padding(.horizontal, 24 * scale)
+                forward = nil
             }
+            .onAppear { dismissKeyboard() }
+        }
+    }
+
+    @ViewBuilder
+    private var infoOverlay: some View {
+        if let info = infoMsg {
+            MessageInfoSheet(msg: info, theme: theme, onDismiss: { infoMsg = nil })
+        }
+    }
+}
+
+private struct ChatTailKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+private struct ChatKeyboardDismiss: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content.scrollDismissesKeyboard(.immediately)
+        } else {
+            content
         }
     }
 }

@@ -18,9 +18,9 @@ enum ChatIco {
 
     static func camera(_ tint: Color, side: CGFloat) -> some View {
         VectorCanvas([
-            .data("M3 7h16a1 1 0 011 1v10a1 1 0 01-1 1H3a1 1 0 01-1-1V8a1 1 0 011-1z", .stroke(tint, 1.5)),
-            .circle(11, 13, 3, .stroke(tint, 1.4)),
-            .data("M8 7l1.5-2h3L14 7", .stroke(tint, 1.4)),
+            .box(2, 5, 18, 14, 2.5, .stroke(tint, 1.6)),
+            .circle(11, 13, 4, .stroke(tint, 1.6)),
+            .data("M7.5 5l1.8-2.2h3.4L14.5 5", .stroke(tint, 1.6)),
         ], viewport: 22, side: side)
     }
 
@@ -40,6 +40,36 @@ enum ChatIco {
         VectorCanvas([.data("M5 3L19 11 5 19z", .fill(tint))], viewport: 22, side: side)
     }
 
+    static func play(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([.data("M4 2L20 11 4 20z", .fill(tint))], viewport: 22, side: side)
+    }
+
+    static func forwardFill(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([.data("M2.5 8.5L7 4v3c5 0 7.5 3 7.5 7.5C12.5 11 10 9.5 7 9.5v3L2.5 8.5z", .fill(tint))], viewport: 17, side: side)
+    }
+
+    static func restrict(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .circle(9, 9, 7, .stroke(tint, 1.4)),
+            .line(3, 3, 15, 15, .stroke(tint, 1.4)),
+        ], viewport: 18, side: side)
+    }
+
+    static func blockUser(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .circle(9, 9, 7, .stroke(tint, 1.4)),
+            .data("M6 6h6M6 9h6M6 12h4", .stroke(tint, 1.3)),
+            .line(3, 3, 15, 15, .stroke(tint, 1.4)),
+        ], viewport: 18, side: side)
+    }
+
+    static func exportChat(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .box(4, 10, 10, 8, 2, .stroke(tint, 1.4)),
+            .data("M9 10V3M6 6l3-3 3 3", .stroke(tint, 1.4)),
+        ], viewport: 18, side: side)
+    }
+
     static func phone(_ tint: Color, side: CGFloat) -> some View {
         VectorCanvas([
             .data("M3.5 3.5C5 2 6.5 3.5 6.5 3.5L8 5c0.7 0.7 0.7 1.8 0 2.5L7 8.5C7.8 9.8 9.2 11.2 10.5 12l1-0.9c0.7-0.7 1.8-0.7 2.5 0l1.5 1.5c1.5 1.5 0 3 0 3C8 19.5-0.5 11 3.5 3.5z", .fill(tint)),
@@ -48,11 +78,11 @@ enum ChatIco {
 
     static func video(_ tint: Color, side: CGFloat, off: Bool = false) -> some View {
         var shapes: [VShape] = [
-            .box(1, 5, 13, 12, 2.5, .fill(tint, alpha: off ? 0.35 : 0.9)),
-            .data("M14 9l7-4v12l-7-4V9z", .fill(tint, alpha: off ? 0.35 : 0.9)),
+            .box(2, 7, 15, 12, 3, .fill(tint, alpha: off ? 0.35 : 1)),
+            .data("M17 11l7-4v12l-7-4V11Z", .fill(tint, alpha: off ? 0.35 : 1)),
         ]
-        if off { shapes.append(.line(1, 21, 21, 1, .stroke(tint, 2))) }
-        return VectorCanvas(shapes, viewport: 22, side: side)
+        if off { shapes.append(.line(2, 24, 24, 2, .stroke(tint, 2))) }
+        return VectorCanvas(shapes, viewport: 26, side: side)
     }
 
     static func hangup(_ tint: Color = .white, side: CGFloat) -> some View {
@@ -63,28 +93,28 @@ enum ChatIco {
 
     static func speaker(_ tint: Color, side: CGFloat, dim: Bool = false) -> some View {
         VectorCanvas([
-            .data("M3 8H7L13 3v16L7 14H3V8Z", .fill(tint, alpha: dim ? 0.55 : 1)),
-            .data("M16 8C17.5 9.5 17.5 12.5 16 14", .stroke(tint, 1.7)),
-            .data("M19 5C22 7.5 22 14.5 19 17", .stroke(tint, 1.7)),
-        ], viewport: 22, side: side)
+            .data("M4 9H8L14 4v18L8 17H4V9Z", .fill(tint, alpha: dim ? 0.6 : 1)),
+            .data("M17 9C18.5 10.5 18.5 15.5 17 17", .stroke(tint, 1.8)),
+            .data("M20 6C23 8.5 23 17.5 20 20", .stroke(tint, 1.8)),
+        ], viewport: 26, side: side)
     }
 
     static func mute(_ tint: Color, side: CGFloat, muted: Bool = false) -> some View {
         var shapes: [VShape] = [
-            .box(7.5, 2, 7, 12, 3.5, .fill(tint, alpha: muted ? 0.35 : 0.9)),
-            .data("M4 11C4 15.4 7.1 19 11 19C14.9 19 18 15.4 18 11", .stroke(tint, 1.7)),
-            .line(11, 19, 11, 21, .stroke(tint, 1.7)),
+            .box(9, 2, 8, 14, 4, .fill(tint, alpha: muted ? 0.4 : 1)),
+            .data("M5 13C5 17.4 8.6 21 13 21C17.4 21 21 17.4 21 13", .stroke(tint, 2)),
+            .line(13, 21, 13, 24, .stroke(tint, 2)),
         ]
-        if muted { shapes.append(.line(2, 2, 20, 20, .stroke(tint, 2.2))) }
-        return VectorCanvas(shapes, viewport: 22, side: side)
+        if muted { shapes.append(.line(3, 3, 23, 23, .stroke(tint, 2.2))) }
+        return VectorCanvas(shapes, viewport: 26, side: side)
     }
 
     static func moreH(_ tint: Color, side: CGFloat) -> some View {
         VectorCanvas([
-            .circle(5.5, 11, 1.8, .fill(tint, alpha: 0.85)),
-            .circle(11, 11, 1.8, .fill(tint, alpha: 0.85)),
-            .circle(16.5, 11, 1.8, .fill(tint, alpha: 0.85)),
-        ], viewport: 22, side: side)
+            .circle(7, 13, 2.2, .fill(tint, alpha: 0.7)),
+            .circle(13, 13, 2.2, .fill(tint, alpha: 0.7)),
+            .circle(19, 13, 2.2, .fill(tint, alpha: 0.7)),
+        ], viewport: 26, side: side)
     }
 
     static func moreV(_ tint: Color, side: CGFloat) -> some View {
@@ -126,7 +156,20 @@ enum ChatIco {
     }
 
     static func trash(_ tint: Color, side: CGFloat) -> some View {
-        VectorCanvas([.data("M4 6h14M9 6V4h4v2M8 10v7M14 10v7M5 6l1 13h10L17 6", .stroke(tint, 1.7))], viewport: 22, side: side)
+        VectorCanvas([
+            .line(4, 6, 18, 6, .stroke(tint, 1.8)),
+            .box(8.5, 3, 5, 3, 1, .stroke(tint, 1.6)),
+            .box(5.5, 6, 11, 13, 2, .stroke(tint, 1.6)),
+            .line(9, 9, 9, 16, .stroke(tint, 1.5)),
+            .line(13, 9, 13, 16, .stroke(tint, 1.5)),
+        ], viewport: 22, side: side)
+    }
+
+    static func unsend(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M7 6H3v4", .stroke(tint, 1.7)),
+            .data("M3 10c2.2-4.2 9.5-4.6 12 1.2 2 4.6-2.4 8.8-7.2 8", .stroke(tint, 1.7)),
+        ], viewport: 22, side: side)
     }
 
     static func pause(_ tint: Color, side: CGFloat) -> some View {
@@ -146,6 +189,95 @@ enum ChatIco {
             .data("M1 5l3 3 5-7", .stroke(c, 1.5)),
             .data("M5 5l3 3 5-7", .stroke(c, 1.5)),
         ], viewport: 16, side: side)
+    }
+
+    static func plus(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .line(9, 3, 9, 15, .stroke(tint, 2)),
+            .line(3, 9, 15, 9, .stroke(tint, 2)),
+        ], viewport: 18, side: side)
+    }
+
+    static func reply(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M3 14l1.5-4L12 3l3 3-7.5 7.5L3 14z", .stroke(tint, 1.4)),
+            .data("M10 5l3 3", .stroke(tint, 1.4)),
+        ], viewport: 18, side: side)
+    }
+
+    static func forward(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([.data("M2 9l5-5v3c4 0 8 2.5 9 8-2-3.5-5-5-9-5v3L2 9z", .stroke(tint, 1.4))], viewport: 18, side: side)
+    }
+
+    static func copyLines(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .box(3, 3, 12, 12, 2, .stroke(tint, 1.4)),
+            .data("M6 7h6M6 10h4", .stroke(tint, 1.3)),
+        ], viewport: 18, side: side)
+    }
+
+    static func pin(_ tint: Color, side: CGFloat, filled: Bool = false) -> some View {
+        VectorCanvas([
+            .box(8, 2, 2, 8, 1, filled ? .fill(tint) : .stroke(tint, 1.4)),
+            .data("M5 10h8l-1 3H6L5 10z", filled ? .fill(tint) : .stroke(tint, 1.4)),
+            .line(9, 13, 9, 17, .stroke(tint, 1.6)),
+        ], viewport: 18, side: side)
+    }
+
+    static func imagesGrid(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .box(1, 1, 6, 6, 1, .stroke(tint, 1.3)),
+            .box(9, 1, 6, 6, 1, .stroke(tint, 1.3)),
+            .box(1, 9, 6, 6, 1, .stroke(tint, 1.3)),
+            .box(9, 9, 6, 6, 1, .stroke(tint, 1.3)),
+        ], viewport: 16, side: side)
+    }
+
+    static func doc(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .box(3, 1, 10, 14, 1.5, .stroke(tint, 1.3)),
+            .line(6, 6, 10, 6, .stroke(tint, 1.2)),
+            .line(6, 9, 10, 9, .stroke(tint, 1.2)),
+        ], viewport: 16, side: side)
+    }
+
+    static func link(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M7 9H5C3.3 9 2 7.7 2 6C2 4.3 3.3 3 5 3h3", .stroke(tint, 1.4)),
+            .data("M9 7h2c1.7 0 3 1.3 3 3s-1.3 3-3 3H9", .stroke(tint, 1.4)),
+        ], viewport: 16, side: side)
+    }
+
+    static func info(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .circle(9, 9, 7, .stroke(tint, 1.4)),
+            .data("M9 8v5M9 6v.5", .stroke(tint, 1.6)),
+        ], viewport: 18, side: side)
+    }
+
+    static func translate(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .box(2, 3, 14, 12, 2, .stroke(tint, 1.4)),
+            .data("M6 8h2l1.5 4L11 6l1.5 6H15", .stroke(tint, 1.2)),
+        ], viewport: 18, side: side)
+    }
+
+    static func report(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M3.5 15.5h11l-5.5-12-5.5 12z", .stroke(tint, 1.4)),
+            .data("M9 5v5M9 13v.5", .stroke(tint, 1.8)),
+        ], viewport: 18, side: side)
+    }
+
+    static func download(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M9 3v9M6 9l3 3 3-3", .stroke(tint, 1.4)),
+            .data("M3 15h12", .stroke(tint, 1.4)),
+        ], viewport: 18, side: side)
+    }
+
+    static func tick(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([.data("M1 4l3 3 5-6", .stroke(tint, 1.5))], viewport: 10, side: side)
     }
 
     static func clock(_ tint: Color, side: CGFloat) -> some View {
@@ -268,6 +400,5 @@ struct VanishProgressRing: View {
             }
         }
         .frame(width: 40, height: 40)
-        .shadow(color: progress > 0 ? accent.opacity(0.5) : .clear, radius: 6)
     }
 }

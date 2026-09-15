@@ -1,10 +1,13 @@
 import SwiftUI
+import CoreLocation
 
 struct ChatComposer: View {
     @ObservedObject var inbox: InboxController
     let chat: InboxChat
     let vanish: Bool
     @Binding var reply: ChatMessage?
+    var focused: FocusState<Bool>.Binding
+    @Binding var injectPaste: String?
     @Environment(\.uiScale) private var scale
 
     @State private var draft = ""
@@ -14,8 +17,12 @@ struct ChatComposer: View {
     @State private var secs = 0
     @State private var camera = false
     @State private var gallery = false
+    @State private var contacts = false
+    @State private var emojiPad = false
     @State private var docs = false
     @State private var recorder = VoiceRecorder()
+    @State private var pending: PendingAttach?
+    @State private var locator = LocationPin()
 
     private var iconTint: Color { vanish ? Color.white.opacity(0.5) : Color(rgb: 0x888888) }
 
@@ -36,22 +43,83 @@ struct ChatComposer: View {
                 .padding(.horizontal, 12 * scale)
                 .padding(.vertical, 8 * scale)
             }
+            if let hold = pending {
+                HStack(spacing: 10 * scale) {
+                    if let url = hold.url, hold.kind == .image || hold.kind == .video || hold.kind == .ai {
+                        LocalThumb(url: url, fallback: 0x8B5CF6)
+                            .frame(width: 48 * scale, height: 48 * scale)
+                            .clipShape(RoundedRectangle(cornerRadius: 8 * scale))
+                    } else if hold.kind == .contact {
+                        Group {
+                            if let url = hold.url {
+                                LocalThumb(url: url, fallback: 0x8B5CF6)
+                            } else {
+                                Dark.primary.opacity(0.18)
+                            }
+                        }
+                        .frame(width: 52 * scale, height: 52 * scale)
+                        .clipShape(Circle())
+                        .overlay {
+                            if hold.url == nil {
+                                AppText(String((hold.label.isEmpty ? "C" : hold.label).prefix(1)).uppercased(), style: Type.labelBold, color: Dark.primary, sizeOverride: 18)
+                            }
+                        }
+                    } else {
+                        Circle().fill(Color(rgb: 0xF3F4F6)).frame(width: 48 * scale, height: 48 * scale)
+                            .overlay(ChatIco.attach(4, side: 22 * scale))
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        AppText(
+                            hold.kind == .video ? Copy.t(.inboxVideo)
+                            : hold.kind == .document ? Copy.t(.inboxDocument)
+                            : hold.kind == .contact ? (hold.label.isEmpty ? Copy.t(.inboxContact) : hold.label)
+                            : Copy.t(.inboxPhoto),
+                            style: Type.labelBold,
+                            color: Dark.primary,
+                            sizeOverride: 12
+                        )
+                        AppText(Copy.t(.inboxWriteMsg), style: Type.caption, color: vanish ? Color.white.opacity(0.7) : Light.sub, lineLimit: 1)
+                    }
+                    Spacer()
+                    Button { pending = nil } label: {
+                        Circle().fill(Color(rgb: 0xE5E7EB)).frame(width: 28 * scale, height: 28 * scale)
+                            .overlay(ChatIco.close(Color(rgb: 0x555555), side: 14 * scale))
+                    }
+                }
+                .padding(.horizontal, 12 * scale)
+                .padding(.vertical, 8 * scale)
+            }
             if recording {
                 voiceBar
             } else {
                 HStack(alignment: .bottom, spacing: 8 * scale) {
                     HStack(spacing: 6 * scale) {
-                        ChatIco.emoji(iconTint, side: 22 * scale)
+                        Button {
+                            focused.wrappedValue = false
+                            emojiPad.toggle()
+                            attach = false
+                        } label: {
+                            ChatIco.emoji(emojiPad ? Dark.primary : iconTint, side: 22 * scale)
+                        }
+                        .buttonStyle(PressScaleStyle())
                         TextField(Copy.t(.inboxTypeMessage), text: $draft)
                             .font(.system(size: 15 * scale, weight: .medium))
                             .foregroundColor(vanish ? .white : Light.text)
                             .submitLabel(.send)
-                            .onSubmit(sendText)
-                        Button { attach.toggle() } label: {
+                            .textInputAutocapitalization(.sentences)
+                            .textSelection(.enabled)
+                            .focused(focused)
+                            .onSubmit(sendNow)
+                            .onChange(of: injectPaste) { val in
+                                guard let t = val, !t.isEmpty else { return }
+                                draft += t
+                                injectPaste = nil
+                            }
+                        Button { attach.toggle(); emojiPad = false; focused.wrappedValue = false } label: {
                             ChatIco.paperclip(attach ? Dark.primary : iconTint, side: 22 * scale)
                         }
                         .buttonStyle(PressScaleStyle())
-                        if draft.trimmingCharacters(in: .whitespaces).isEmpty {
+                        if draft.trimmingCharacters(in: .whitespaces).isEmpty && pending == nil {
                             Button {
                                 camera = true
                                 attach = false
@@ -67,25 +135,16 @@ struct ChatComposer: View {
                     .background(vanish ? Color.white.opacity(0.06) : Color(rgb: 0xF0F0F0))
                     .clipShape(RoundedRectangle(cornerRadius: 26 * scale, style: .continuous))
                     Button {
-                        if draft.trimmingCharacters(in: .whitespaces).isEmpty {
-                            if recorder.start() {
-                                recording = true
-                                paused = false
-                                secs = 0
-                                attach = false
-                            }
-                        } else {
-                            sendText()
-                        }
+                        sendNow()
                     } label: {
                         Circle()
                             .fill(Gradients.brand)
                             .frame(width: 46 * scale, height: 46 * scale)
                             .overlay {
-                                if draft.trimmingCharacters(in: .whitespaces).isEmpty {
-                                    ChatIco.mic(.white, side: 22 * scale)
-                                } else {
+                                if pending != nil || !draft.trimmingCharacters(in: .whitespaces).isEmpty {
                                     ChatIco.send(.white, side: 18 * scale)
+                                } else {
+                                    ChatIco.mic(.white, side: 22 * scale)
                                 }
                             }
                             .shadow(color: Dark.primary.opacity(0.35), radius: 8 * scale, y: 2 * scale)
@@ -96,30 +155,81 @@ struct ChatComposer: View {
                 .padding(.vertical, 8 * scale)
             }
             if attach && !recording { attachSheet }
+            if emojiPad && !recording { emojiPadView }
         }
         .background(vanish ? Color(rgb: 0x0D0D12) : Color.white)
         .sheet(isPresented: $camera) {
-            MediaPicker(source: .camera) { url in
-                inbox.send(chatId: chat.id, text: "", kind: .image, media: url, replyTo: reply?.id)
-                reply = nil
-            }
+            ChatCameraSheet(
+                onShot: { url in
+                    pending = PendingAttach(kind: .image, url: url)
+                    camera = false
+                    attach = false
+                },
+                onGallery: {
+                    camera = false
+                    gallery = true
+                },
+                onClose: { camera = false }
+            )
         }
         .sheet(isPresented: $gallery) {
-            MediaPicker(source: .photoLibrary) { url in
-                inbox.send(chatId: chat.id, text: "", kind: .image, media: url, replyTo: reply?.id)
-                reply = nil
-            }
+            DeviceGalleryView(
+                onPick: { url in
+                    pending = PendingAttach(kind: .image, url: url)
+                    gallery = false
+                    attach = false
+                },
+                onClose: { gallery = false }
+            )
+        }
+        .sheet(isPresented: $contacts) {
+            ContactPickView(
+                onPick: { name, url in
+                    pending = PendingAttach(kind: .contact, url: url, label: name)
+                    contacts = false
+                    attach = false
+                },
+                onClose: { contacts = false }
+            )
         }
         .sheet(isPresented: $docs) {
             DocumentPick { url in
-                inbox.send(chatId: chat.id, text: url.lastPathComponent, kind: .document, media: url, replyTo: reply?.id)
-                reply = nil
+                pending = PendingAttach(kind: .document, url: url)
+                attach = false
             }
         }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             if recording && !paused { secs += 1 }
         }
         .onDisappear { recorder.cancel() }
+    }
+
+    private func sendNow() {
+        let cap = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let p = pending {
+            let body: String
+            if p.kind == .contact {
+                body = [p.label, cap].filter { !$0.isEmpty }.joined(separator: "\n")
+            } else {
+                body = cap
+            }
+            inbox.send(chatId: chat.id, text: body, kind: p.kind, media: p.url, replyTo: reply?.id)
+            pending = nil
+            draft = ""
+            reply = nil
+            attach = false
+            return
+        }
+        if !cap.isEmpty {
+            sendText()
+            return
+        }
+        if recorder.start() {
+            recording = true
+            paused = false
+            secs = 0
+            attach = false
+        }
     }
 
     private func sendText() {
@@ -132,14 +242,44 @@ struct ChatComposer: View {
     }
 
     private var voiceBar: some View {
-        VStack(spacing: 8 * scale) {
-            HStack(spacing: 8 * scale) {
-                Circle().fill(Color(rgb: 0xEF4444)).frame(width: 8 * scale, height: 8 * scale)
-                AppText(String(format: "%02d:%02d", secs / 60, secs % 60), style: Type.labelBold, color: vanish ? .white : Light.text)
-                Spacer()
+        let waves: [CGFloat] = [14, 22, 10, 28, 18, 32, 12, 26, 20, 16, 30, 8, 24, 34, 14, 20, 28, 10, 18, 24]
+        let stamp = String(format: "%02d:%02d", secs / 60, secs % 60)
+        let ink: Color = vanish ? .white : Color(rgb: 0x111111)
+        return VStack(spacing: 6 * scale) {
+            HStack(spacing: 10 * scale) {
+                if paused {
+                    Button(action: { paused = false }) { ChatIco.play(ink, side: 22 * scale) }
+                    Circle().fill(Dark.primary).frame(width: 8 * scale, height: 8 * scale)
+                } else {
+                    AppText(stamp, style: Type.labelBold, color: ink, sizeOverride: 14)
+                }
+                TimelineView(.animation(minimumInterval: 0.05)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    HStack(spacing: 1.5 * scale) {
+                        ForEach(waves.indices, id: \.self) { i in
+                            let live: CGFloat = paused
+                                ? waves[i] * 0.7
+                                : waves[i] * (0.42 + 0.58 * abs(sin(t * 3.2 + Double(i) * 0.13)))
+                            Capsule()
+                                .fill(paused && i >= 10 ? Color(rgb: 0xD1D5DB) : Dark.primary)
+                                .frame(width: 3 * scale, height: max(6, live) * scale)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 36 * scale)
+                }
+                if paused {
+                    AppText(stamp, style: Type.labelBold, color: ink, sizeOverride: 14)
+                } else {
+                    Text("1×")
+                        .font(.system(size: 10 * scale, weight: .bold))
+                        .foregroundColor(Color(rgb: 0x888888))
+                        .frame(width: 26 * scale, height: 26 * scale)
+                        .overlay(Circle().stroke(Color(rgb: 0x888888), lineWidth: 1.5))
+                }
             }
             .padding(.horizontal, 16 * scale)
-            HStack(spacing: 12 * scale) {
+            .padding(.top, 8 * scale)
+            HStack {
                 Button {
                     recorder.cancel()
                     recording = false
@@ -150,15 +290,16 @@ struct ChatComposer: View {
                 }
                 Button { paused.toggle() } label: {
                     HStack(spacing: 8 * scale) {
-                        if paused { ChatIco.mic(Light.text, side: 18 * scale) }
-                        else { ChatIco.pause(Light.text, side: 16 * scale) }
-                        AppText(paused ? Copy.t(.inboxResume) : Copy.t(.inboxPause), style: Type.labelBold, color: Light.text, sizeOverride: 15)
+                        if paused { ChatIco.mic(ink, side: 18 * scale) }
+                        else { ChatIco.pause(ink, side: 16 * scale) }
+                        AppText(paused ? Copy.t(.inboxResume) : Copy.t(.inboxPause), style: Type.labelBold, color: ink, sizeOverride: 15)
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 46 * scale)
-                    .background(Color(rgb: 0xF5F5F5))
+                    .background(vanish ? Color.white.opacity(0.08) : Color(rgb: 0xF5F5F5))
                     .clipShape(Capsule())
                 }
+                .padding(.horizontal, 14 * scale)
                 Button {
                     let url = recorder.stop()
                     recording = false
@@ -167,21 +308,26 @@ struct ChatComposer: View {
                     inbox.send(chatId: chat.id, text: "\(Copy.t(.inboxVoiceHint)) · \(label)", kind: .voice, media: url, replyTo: reply?.id)
                     reply = nil
                 } label: {
-                    Circle().fill(Color(rgb: 0x111111)).frame(width: 52 * scale, height: 52 * scale)
-                        .overlay(ChatIco.sendTri(.white, side: 18 * scale))
+                    Circle().fill(Gradients.brand).frame(width: 46 * scale, height: 46 * scale)
+                        .overlay(ChatIco.send(.white, side: 18 * scale))
                 }
             }
-            .padding(.horizontal, 16 * scale)
+            .padding(.horizontal, 20 * scale)
+            .padding(.bottom, 8 * scale)
         }
-        .padding(.vertical, 10 * scale)
     }
 
     private var attachSheet: some View {
         let items: [(CopyKey, Int, () -> Void)] = [
             (.inboxGallery, 0, { gallery = true; attach = false }),
             (.inboxCamera, 1, { camera = true; attach = false }),
-            (.inboxContact, 2, { inbox.send(chatId: chat.id, text: "Contact card", kind: .contact); attach = false }),
-            (.inboxLocation, 3, { inbox.send(chatId: chat.id, text: "Shared location", kind: .location); attach = false }),
+            (.inboxContact, 2, { contacts = true; attach = false }),
+            (.inboxLocation, 3, {
+                locator.request { link in
+                    inbox.send(chatId: chat.id, text: link, kind: .location)
+                    attach = false
+                }
+            }),
             (.inboxDocument, 4, { docs = true; attach = false }),
             (.inboxPoll, 5, { inbox.send(chatId: chat.id, text: "Weekend practice?", kind: .poll); attach = false }),
             (.inboxEvent, 6, { inbox.send(chatId: chat.id, text: "Collab shoot · Sat 3pm", kind: .event); attach = false }),
@@ -214,5 +360,70 @@ struct ChatComposer: View {
         }
         .padding(.horizontal, 8 * scale)
         .background(vanish ? Color(rgb: 0x0D0D12) : Color.white)
+        .padding(.bottom, 4 * scale)
+    }
+
+    private var emojiPadView: some View {
+        let emojis = ["😀", "😂", "🥰", "😍", "🤩", "😘", "😊", "😉", "😭", "😡", "🤯", "🤔", "🙌", "👏", "🙏", "👍", "👎", "🔥", "❤️", "💯", "✨", "🎉", "😎", "💀"]
+        return VStack(spacing: 8 * scale) {
+            Capsule().fill(Color(rgb: 0xE0E0E0)).frame(width: 36 * scale, height: 4 * scale).padding(.top, 8 * scale)
+            ForEach(0..<((emojis.count + 7) / 8), id: \.self) { row in
+                HStack(spacing: 0) {
+                    ForEach(0..<8, id: \.self) { col in
+                        let i = row * 8 + col
+                        if i < emojis.count {
+                            Button {
+                                draft += emojis[i]
+                            } label: {
+                                AppText(emojis[i], style: Type.label, sizeOverride: 26)
+                                    .frame(maxWidth: .infinity, minHeight: 40 * scale)
+                            }
+                        } else {
+                            Spacer().frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+            .padding(.bottom, 8 * scale)
+        }
+        .background(vanish ? Color(rgb: 0x0D0D12) : Color.white)
+    }
+}
+
+final class LocationPin: NSObject, CLLocationManagerDelegate {
+    private let mgr = CLLocationManager()
+    private var onFix: ((String) -> Void)?
+
+    override init() {
+        super.init()
+        mgr.delegate = self
+        mgr.desiredAccuracy = kCLLocationAccuracyHundredMeters
+    }
+
+    func request(_ done: @escaping (String) -> Void) {
+        onFix = done
+        let status: CLAuthorizationStatus
+        if #available(iOS 14.0, *) { status = mgr.authorizationStatus }
+        else { status = CLLocationManager.authorizationStatus() }
+        switch status {
+        case .authorizedWhenInUse, .authorizedAlways: mgr.requestLocation()
+        default: mgr.requestWhenInUseAuthorization()
+        }
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        if manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways {
+            manager.requestLocation()
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let c = locations.last?.coordinate else { return }
+        onFix?("https://maps.google.com/?q=\(c.latitude),\(c.longitude)")
+        onFix = nil
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        onFix?("📍 Location")
+        onFix = nil
     }
 }

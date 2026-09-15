@@ -104,7 +104,7 @@ struct VideoCallView: View {
     var body: some View {
         ZStack {
             if camOk && !camOff {
-                CameraPreview(front: !front, enabled: true).ignoresSafeArea()
+                CameraPreview(front: front, enabled: true).ignoresSafeArea()
             } else {
                 Color(rgb: chat.color).opacity(0.18).ignoresSafeArea()
             }
@@ -115,9 +115,10 @@ struct VideoCallView: View {
                         AppText(Copy.t(.inboxEncrypted), style: Type.micro, color: Color.white.opacity(0.5), sizeOverride: 11)
                     }
                     Spacer()
-                    CameraPreview(front: front, enabled: camOk && !camOff)
+                    Color(rgb: chat.color)
                         .frame(width: 80 * scale, height: 112 * scale)
                         .clipShape(RoundedRectangle(cornerRadius: 14 * scale))
+                        .overlay(AppText(chat.initials, style: Type.labelBold, color: .white, sizeOverride: 16))
                         .overlay(RoundedRectangle(cornerRadius: 14 * scale).stroke(Color.white.opacity(0.18), lineWidth: 2))
                         .onTapGesture { front.toggle() }
                 }
@@ -133,7 +134,7 @@ struct VideoCallView: View {
                     videoBtn { muted.toggle() } icon: { ChatIco.mute(.white, side: 22 * scale, muted: muted) }
                     Button(action: onEnd) {
                         Circle().fill(Color(rgb: 0xEF4444)).frame(width: 52 * scale, height: 52 * scale)
-                            .overlay(ChatIco.hangup(.white, side: 22 * scale))
+                            .overlay(ChatIco.hangup(.white, side: 26 * scale))
                     }
                 }
                 .padding(12 * scale)

@@ -30,6 +30,13 @@ enum CopyKey: String {
     case inboxHoldMic, inboxEncryptedHint
     case inboxVanishHintOn, inboxVanishHintOff, inboxProfile, inboxOptions
     case inboxCreateGroup, inboxCreateGroupSub, inboxMediaVis, inboxSavingMedia, inboxNotSavingMedia
+    case inboxMsgPin, inboxMsgUnpin, inboxDownload, inboxTranslate, inboxForwarding
+    case inboxWriteMsg, inboxYourReactions, inboxCustomize, inboxSearchShort, inboxSendBtn
+    case inboxJustNow, inboxMinutesAgo
+    case inboxPaste, inboxSelectAll, inboxImages, inboxReels, inboxCopied, inboxDocs, inboxLinks
+    case inboxAllowPhotos
+    case inboxWallpaper, inboxBubbleColor, inboxApply, inboxContacts, inboxAllowContacts
+    case inboxDeleteMsg, inboxRemove
 }
 
 enum Copy {
@@ -113,6 +120,18 @@ private let En: [CopyKey: String] = [
     .inboxMediaVis: "Media Visibility",
     .inboxSavingMedia: "Saving media to gallery",
     .inboxNotSavingMedia: "Not saving to gallery",
+    .inboxMsgPin: "Pin", .inboxMsgUnpin: "Unpin", .inboxDownload: "Download",
+    .inboxTranslate: "Translate", .inboxForwarding: "Forwarding",
+    .inboxWriteMsg: "Write a message...", .inboxYourReactions: "Your reactions",
+    .inboxCustomize: "Customize", .inboxSearchShort: "Search", .inboxSendBtn: "Send",
+    .inboxJustNow: "Just now", .inboxMinutesAgo: "{n} minutes ago",
+    .inboxPaste: "Paste", .inboxSelectAll: "Select all",
+    .inboxImages: "Images", .inboxReels: "Reels",
+    .inboxCopied: "Copied", .inboxDocs: "Docs", .inboxLinks: "Links",
+    .inboxAllowPhotos: "Allow photos",
+    .inboxWallpaper: "Wallpaper", .inboxBubbleColor: "Bubble color", .inboxApply: "Select",
+    .inboxContacts: "Contacts", .inboxAllowContacts: "Allow contacts",
+    .inboxDeleteMsg: "Delete", .inboxRemove: "Remove",
 ]
 
 private let Zh: [CopyKey: String] = [

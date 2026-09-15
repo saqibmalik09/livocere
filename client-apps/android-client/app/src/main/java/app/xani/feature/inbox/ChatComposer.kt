@@ -1,6 +1,11 @@
 package app.xani.feature.inbox
 
+import android.Manifest
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -9,6 +14,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,14 +41,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import kotlin.math.abs
+import kotlin.math.sin
 import app.xani.core.device.DeviceClass
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
@@ -59,26 +78,82 @@ fun ChatComposer(
     reply: ChatMessage?,
     onClearReply: () -> Unit,
     onSend: (String) -> Unit,
-    onMedia: (Uri, MsgKind) -> Unit,
+    onMedia: (Uri, MsgKind, String) -> Unit,
     onAttachKind: (MsgKind, String) -> Unit,
     device: DeviceClass,
     modifier: Modifier = Modifier,
+    injectPaste: String? = null,
+    onInjected: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
-    var draft by remember { mutableStateOf("") }
+    var draft by remember { mutableStateOf(TextFieldValue()) }
+    var editMenu by remember { mutableStateOf(false) }
     var attach by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
     var paused by remember { mutableStateOf(false) }
     var secs by remember { mutableIntStateOf(0) }
+    var pending by remember { mutableStateOf<PendingAttach?>(null) }
+    var cameraOpen by remember { mutableStateOf(false) }
+    var galleryOpen by remember { mutableStateOf(false) }
+    var contactsOpen by remember { mutableStateOf(false) }
+    var emojiPad by remember { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    val fieldFocus = remember { FocusRequester() }
+    fun hideKb() {
+        keyboard?.hide()
+        focus.clearFocus()
+    }
+    val locPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (granted.values.any { it }) {
+            onAttachKind(MsgKind.Location, lastKnownFix(ctx) ?: "📍 Location")
+        }
+        attach = false
+    }
     val voice = remember { VoiceCapture(ctx) }
     val capture = rememberCaptureLaunchers(
-        onPhoto = { onMedia(it, MsgKind.Image) },
+        onPhoto = { pending = PendingAttach(MsgKind.Image, it) },
         onMedia = { uri ->
             val kind = if (uri.toString().contains("video", ignoreCase = true)) MsgKind.Video else MsgKind.Image
-            onMedia(uri, kind)
+            pending = PendingAttach(kind, uri)
         },
-        onDocument = { onMedia(it, MsgKind.Document) },
+        onDocument = { pending = PendingAttach(MsgKind.Document, it) },
     )
+
+    fun fireSend() {
+        val cap = draft.text.trim()
+        val p = pending
+        when {
+            p != null -> {
+                val uri = p.uri
+                val body = if (p.kind == MsgKind.Contact) {
+                    listOf(p.label, cap).filter { it.isNotBlank() }.distinct().joinToString("\n")
+                } else cap
+                if (uri != null) onMedia(uri, p.kind, body)
+                else onAttachKind(p.kind, body.ifBlank { p.label })
+                pending = null
+                draft = TextFieldValue()
+                attach = false
+                editMenu = false
+            }
+            cap.isNotBlank() -> {
+                onSend(cap)
+                draft = TextFieldValue()
+                attach = false
+                editMenu = false
+            }
+            else -> capture.requestMic {
+                if (voice.start()) {
+                    recording = true
+                    paused = false
+                    secs = 0
+                    attach = false
+                    editMenu = false
+                }
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose { voice.cancel() }
@@ -90,6 +165,20 @@ fun ChatComposer(
             delay(1_000)
             secs += 1
         }
+    }
+    LaunchedEffect(reply?.id) {
+        if (reply != null) {
+            fieldFocus.requestFocus()
+            keyboard?.show()
+        }
+    }
+    LaunchedEffect(injectPaste) {
+        val t = injectPaste ?: return@LaunchedEffect
+        val start = draft.selection.min
+        val end = draft.selection.max
+        val next = draft.text.replaceRange(start, end, t).take(4000)
+        draft = TextFieldValue(next, TextRange((start + t.length).coerceAtMost(next.length)))
+        onInjected()
     }
 
     val bg = if (vanish) Color(0xFF0D0D12) else Color.White
@@ -140,6 +229,55 @@ fun ChatComposer(
             }
         }
 
+        val hold = pending
+        if (hold != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = rdp(12), vertical = rdp(8)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(if (hold.kind == MsgKind.Contact) rdp(52) else rdp(48))
+                        .clip(if (hold.kind == MsgKind.Contact) CircleShape else RoundedCornerShape(rdp(8)))
+                        .background(if (hold.kind == MsgKind.Contact) Dark.Primary.copy(alpha = 0.18f) else Color(0xFFF0F0F0)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val uri = hold.uri
+                    if (uri != null && (hold.kind == MsgKind.Image || hold.kind == MsgKind.Video || hold.kind == MsgKind.Ai || hold.kind == MsgKind.Contact)) {
+                        LocalThumb(uri = uri.toString(), modifier = Modifier.fillMaxSize(), fallback = Dark.Primary)
+                    } else if (hold.kind == MsgKind.Contact) {
+                        XaniText(hold.label.take(1).uppercase(), Type.LabelBold, color = Dark.Primary, fontSizeOverride = 18f)
+                    } else {
+                        when (hold.kind) {
+                            MsgKind.Location -> ChatIco.AttachLocation()
+                            else -> ChatIco.Doc(Dark.Primary, rdp(22))
+                        }
+                    }
+                }
+                Column(Modifier.weight(1f).padding(horizontal = rdp(10))) {
+                    XaniText(
+                        when (hold.kind) {
+                            MsgKind.Video -> copy.t(Copy.InboxVideo)
+                            MsgKind.Document -> copy.t(Copy.InboxDocument)
+                            MsgKind.Contact -> hold.label.ifBlank { copy.t(Copy.InboxContact) }
+                            MsgKind.Location -> copy.t(Copy.InboxLocation)
+                            else -> copy.t(Copy.InboxPhoto)
+                        },
+                        Type.LabelBold,
+                        color = Dark.Primary,
+                        fontSizeOverride = 12f,
+                    )
+                    XaniText(copy.t(Copy.InboxWriteMsg), Type.Caption, color = if (vanish) Color.White.copy(alpha = 0.7f) else Color(0xFF555555), maxLines = 1)
+                }
+                Box(
+                    Modifier.size(rdp(28)).clip(CircleShape).background(Color(0xFFE5E7EB)).pressable { pending = null },
+                    contentAlignment = Alignment.Center,
+                ) { ChatIco.Close(Color(0xFF555555), rdp(14)) }
+            }
+        }
+
         if (recording) {
             VoiceBar(
                 copy = copy,
@@ -160,11 +298,34 @@ fun ChatComposer(
                     paused = false
                     val label = "%02d:%02d".format(secs / 60, secs % 60)
                     secs = 0
-                    if (file != null) onMedia(Uri.fromFile(file), MsgKind.Voice)
+                    if (file != null) onMedia(Uri.fromFile(file), MsgKind.Voice, label)
                     else onAttachKind(MsgKind.Voice, copy.t(Copy.InboxVoiceHint) + " · " + label)
                 },
             )
         } else {
+            val hasSel = draft.selection.length > 0
+            val hasText = draft.text.isNotEmpty()
+            if (editMenu && (hasSel || hasText)) {
+                Row(
+                    Modifier
+                        .padding(start = rdp(14), top = rdp(6))
+                        .clip(RoundedCornerShape(rdp(10)))
+                        .background(Color.White)
+                        .border(rdp(1), Color(0xFFE5E7EB), RoundedCornerShape(rdp(10))),
+                ) {
+                    if (hasSel) {
+                        EditChip(copy.t(Copy.InboxCopyAction)) {
+                            clipboard.setText(AnnotatedString(draft.text.substring(draft.selection.min, draft.selection.max)))
+                            editMenu = false
+                        }
+                    }
+                    if (hasText) {
+                        EditChip(copy.t(Copy.InboxSelectAll)) {
+                            draft = draft.copy(selection = TextRange(0, draft.text.length))
+                        }
+                    }
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -184,31 +345,31 @@ fun ChatComposer(
                     Box(
                         Modifier
                             .size(rdp(28))
-                            .pressable { },
+                            .pressable {
+                                hideKb()
+                                emojiPad = !emojiPad
+                                attach = false
+                            },
                         contentAlignment = Alignment.Center,
-                    ) { ChatIco.Emoji(icon) }
+                    ) { ChatIco.Emoji(if (emojiPad) Dark.Primary else icon, rdp(22)) }
                     BasicTextField(
                         value = draft,
-                        onValueChange = { if (it.length <= 4000) draft = it },
-                        modifier = Modifier.weight(1f),
+                        onValueChange = { if (it.text.length <= 4000) { draft = it; editMenu = false } },
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(fieldFocus),
                         textStyle = Type.Label.copy(color = textColor),
                         cursorBrush = SolidColor(Dark.Primary),
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Sentences,
                             imeAction = ImeAction.Send,
                         ),
-                        keyboardActions = KeyboardActions(onSend = {
-                            if (draft.isNotBlank()) {
-                                onSend(draft)
-                                draft = ""
-                                attach = false
-                            }
-                        }),
+                        keyboardActions = KeyboardActions(onSend = { fireSend() }),
                         singleLine = false,
                         maxLines = 5,
                         decorationBox = { inner ->
                             Box {
-                                if (draft.isEmpty()) {
+                                if (draft.text.isEmpty()) {
                                     XaniText(copy.t(Copy.InboxTypeMessage), Type.Label, color = hint)
                                 }
                                 inner()
@@ -218,21 +379,27 @@ fun ChatComposer(
                     Box(
                         Modifier
                             .size(rdp(28))
-                            .pressable { attach = !attach },
+                            .pressable {
+                                hideKb()
+                                attach = !attach
+                                emojiPad = false
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         ChatIco.Paperclip(if (attach) Dark.Primary else icon)
                     }
-                    if (draft.isBlank()) {
+                    if (draft.text.isBlank() && pending == null) {
                         Box(
                             Modifier
                                 .size(rdp(28))
                                 .pressable {
-                                    capture.requestCamera { capture.takePhoto() }
+                                    hideKb()
+                                    capture.requestCamera { cameraOpen = true }
                                     attach = false
+                                    emojiPad = false
                                 },
                             contentAlignment = Alignment.Center,
-                        ) { ChatIco.Camera(icon) }
+                        ) { ChatIco.Camera(icon, rdp(22)) }
                     }
                 }
                 Box(
@@ -240,26 +407,11 @@ fun ChatComposer(
                         .size(rdp(46))
                         .clip(CircleShape)
                         .background(Brush.linearGradient(listOf(Dark.Primary, Dark.Accent)))
-                        .pressable(pressedScale = 0.9f) {
-                            if (draft.isBlank()) {
-                                capture.requestMic {
-                                    if (voice.start()) {
-                                        recording = true
-                                        paused = false
-                                        secs = 0
-                                        attach = false
-                                    }
-                                }
-                            } else {
-                                onSend(draft)
-                                draft = ""
-                                attach = false
-                            }
-                        },
+                        .pressable(pressedScale = 0.9f) { fireSend() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (draft.isBlank()) ChatIco.Mic(Color.White, rdp(22))
-                    else ChatIco.Send(Color.White, rdp(18))
+                    if (pending != null || draft.text.isNotBlank()) ChatIco.Send(Color.White, rdp(18))
+                    else ChatIco.Mic(Color.White, rdp(22))
                 }
             }
         }
@@ -268,20 +420,125 @@ fun ChatComposer(
             AttachSheet(
                 copy = copy,
                 vanish = vanish,
-                onGallery = { capture.pickMedia(); attach = false },
-                onCamera = {
-                    capture.requestCamera { capture.takePhoto() }
+                onGallery = {
+                    hideKb()
+                    galleryOpen = true
                     attach = false
                 },
-                onContact = { onAttachKind(MsgKind.Contact, "Contact card"); attach = false },
-                onLocation = { onAttachKind(MsgKind.Location, "Shared location"); attach = false },
+                onCamera = {
+                    hideKb()
+                    capture.requestCamera { cameraOpen = true }
+                    attach = false
+                },
+                onContact = {
+                    hideKb()
+                    contactsOpen = true
+                    attach = false
+                },
+                onLocation = {
+                    val fine = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) ==
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                    val coarse = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                    if (fine || coarse) {
+                        onAttachKind(MsgKind.Location, lastKnownFix(ctx) ?: "📍 Location")
+                        attach = false
+                    } else {
+                        locPerm.launch(
+                            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                        )
+                    }
+                },
                 onDocument = { capture.pickDocument(); attach = false },
                 onPoll = { onAttachKind(MsgKind.Poll, "Weekend practice?"); attach = false },
                 onEvent = { onAttachKind(MsgKind.Event, "Collab shoot · Sat 3pm"); attach = false },
                 onAi = { onAttachKind(MsgKind.Ai, "AI image"); attach = false },
             )
         }
+        if (emojiPad && !recording) {
+            ComposerEmojiPad(
+                vanish = vanish,
+                onPick = { em ->
+                    val start = draft.selection.min
+                    val end = draft.selection.max
+                    val next = draft.text.replaceRange(start, end, em).take(4000)
+                    draft = TextFieldValue(next, TextRange((start + em.length).coerceAtMost(next.length)))
+                },
+            )
+        }
     }
+    if (cameraOpen) {
+        Dialog(
+            onDismissRequest = { cameraOpen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            ChatCameraSheet(
+                copy = copy,
+                onClose = { cameraOpen = false },
+                onShot = { uri ->
+                    pending = PendingAttach(MsgKind.Image, uri)
+                    cameraOpen = false
+                    attach = false
+                },
+                onGallery = {
+                    cameraOpen = false
+                    galleryOpen = true
+                },
+            )
+        }
+    }
+    if (galleryOpen) {
+        Dialog(
+            onDismissRequest = { galleryOpen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            DeviceGallerySheet(
+                copy = copy,
+                onClose = { galleryOpen = false },
+                onPick = { uri ->
+                    val kind = if (uri.toString().contains("video", ignoreCase = true)) MsgKind.Video else MsgKind.Image
+                    pending = PendingAttach(kind, uri)
+                    galleryOpen = false
+                    attach = false
+                },
+            )
+        }
+    }
+    if (contactsOpen) {
+        Dialog(
+            onDismissRequest = { contactsOpen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            ContactPickSheet(
+                copy = copy,
+                onClose = { contactsOpen = false },
+                onPick = { c ->
+                    pending = PendingAttach(
+                        MsgKind.Contact,
+                        uri = c.photo?.let { Uri.parse(it) },
+                        label = c.name,
+                    )
+                    contactsOpen = false
+                    attach = false
+                },
+            )
+        }
+    }
+}
+
+private val WaveHeights = intArrayOf(14, 22, 10, 28, 18, 32, 12, 26, 20, 16, 30, 8, 24, 34, 14, 20, 28, 10, 18, 24)
+
+@Composable
+private fun EditChip(label: String, onClick: () -> Unit) {
+    XaniText(
+        label,
+        Type.LabelStrong,
+        color = Color(0xFF111111),
+        fontSizeOverride = 13f,
+        modifier = Modifier
+            .pressable(onClick = onClick)
+            .padding(horizontal = rdp(12), vertical = rdp(8)),
+    )
 }
 
 @Composable
@@ -295,51 +552,72 @@ private fun VoiceBar(
     onCancel: () -> Unit,
     onSend: () -> Unit,
 ) {
-    val pulse by rememberInfiniteTransition(label = "voice").animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(700, easing = LinearEasing), RepeatMode.Reverse),
-        label = "pulse",
+    val ink = if (vanish) Color.White else Color(0xFF111111)
+    val phase by rememberInfiniteTransition(label = "wave").animateFloat(
+        initialValue = 0f,
+        targetValue = (Math.PI * 2).toFloat(),
+        animationSpec = infiniteRepeatable(tween(1_200, easing = LinearEasing), RepeatMode.Restart),
+        label = "phase",
     )
-    val bars = remember { intArrayOf(10, 18, 8, 22, 14, 26, 10, 20, 16, 12, 24, 8, 18, 28, 12, 16, 22, 9, 14, 20) }
-    Column(Modifier.fillMaxWidth().padding(top = rdp(8), bottom = rdp(12))) {
+    val stamp = "%02d:%02d".format(secs / 60, secs % 60)
+    Column(Modifier.fillMaxWidth().padding(top = rdp(6), bottom = rdp(10))) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = rdp(16), vertical = rdp(6)),
+                .padding(start = rdp(16), end = rdp(16), top = rdp(8), bottom = rdp(6)),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+            horizontalArrangement = Arrangement.spacedBy(rdp(10)),
         ) {
-            Box(
-                Modifier
-                    .size(rdp(8))
-                    .clip(CircleShape)
-                    .background(Color(0xFFEF4444).copy(alpha = if (paused || !animate) 1f else pulse)),
-            )
-            XaniText("%02d:%02d".format(secs / 60, secs % 60), Type.LabelBold, color = if (vanish) Color.White else Color(0xFF111111))
+            if (paused) {
+                Box(Modifier.size(rdp(22)).pressable { onPause() }, contentAlignment = Alignment.Center) {
+                    ChatIco.Play(ink, rdp(22))
+                }
+                Box(Modifier.size(rdp(8)).clip(CircleShape).background(Dark.Primary))
+            } else {
+                XaniText(stamp, Type.LabelBold, color = ink, fontSizeOverride = 14f)
+            }
             Row(
-                Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(rdp(2)),
+                Modifier.weight(1f).height(rdp(36)),
+                horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                bars.forEachIndexed { i, h ->
-                    val scale = if (animate && !paused) (0.4f + ((secs + i) % 5) * 0.12f) else 0.55f
+                WaveHeights.forEachIndexed { i, h ->
+                    val live = when {
+                        animate && !paused -> {
+                            val wobble = 0.42f + 0.58f * abs(sin((phase + i * 0.13f).toDouble())).toFloat()
+                            (h * wobble).toInt().coerceIn(6, 36)
+                        }
+                        paused -> (h * 0.7f).toInt().coerceAtLeast(6)
+                        else -> h
+                    }
                     Box(
                         Modifier
                             .width(rdp(3))
-                            .height(rdp((h * scale).toInt().coerceAtLeast(6)))
+                            .height(rdp(live))
                             .clip(RoundedCornerShape(rdp(2)))
-                            .background(Dark.Primary.copy(alpha = 0.7f)),
+                            .background(if (paused && i >= 10) Color(0xFFD1D5DB) else Dark.Primary),
                     )
+                }
+            }
+            if (paused) {
+                XaniText(stamp, Type.LabelBold, color = ink, fontSizeOverride = 14f)
+            } else {
+                Box(
+                    Modifier
+                        .size(rdp(26))
+                        .clip(CircleShape)
+                        .border(rdp(1.5f), Color(0xFF888888), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    XaniText("1×", Type.LabelBold, color = Color(0xFF888888), fontSizeOverride = 10f)
                 }
             }
         }
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = rdp(16), vertical = rdp(4)),
+                .padding(horizontal = rdp(20), vertical = rdp(4)),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(rdp(12)),
         ) {
             Box(
                 Modifier
@@ -348,10 +626,11 @@ private fun VoiceBar(
                     .background(Color(0xFFFEE2E2))
                     .pressable { onCancel() },
                 contentAlignment = Alignment.Center,
-            ) { ChatIco.Trash(Color(0xFFEF4444)) }
+            ) { ChatIco.Trash(Color(0xFFEF4444), rdp(22)) }
             Box(
                 Modifier
                     .weight(1f)
+                    .padding(horizontal = rdp(14))
                     .height(rdp(46))
                     .clip(RoundedCornerShape(rdp(23)))
                     .background(if (vanish) Color.White.copy(alpha = 0.08f) else Color(0xFFF5F5F5))
@@ -359,24 +638,18 @@ private fun VoiceBar(
                 contentAlignment = Alignment.Center,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(8))) {
-                    if (paused) ChatIco.Mic(if (vanish) Color.White else Color(0xFF111111), rdp(18))
-                    else ChatIco.Pause(if (vanish) Color.White else Color(0xFF111111), rdp(16))
-                    XaniText(
-                        if (paused) copy.t(Copy.InboxResume) else copy.t(Copy.InboxPause),
-                        Type.LabelBold,
-                        fontSizeOverride = 15f,
-                        color = if (vanish) Color.White else Color(0xFF111111),
-                    )
+                    if (paused) ChatIco.Mic(ink, rdp(18)) else ChatIco.Pause(ink, rdp(16))
+                    XaniText(if (paused) copy.t(Copy.InboxResume) else copy.t(Copy.InboxPause), Type.LabelBold, fontSizeOverride = 15f, color = ink)
                 }
             }
             Box(
                 Modifier
-                    .size(rdp(52))
+                    .size(rdp(46))
                     .clip(CircleShape)
-                    .background(Color(0xFF111111))
+                    .background(Brush.linearGradient(listOf(Dark.Primary, Dark.Accent)))
                     .pressable { onSend() },
                 contentAlignment = Alignment.Center,
-            ) { ChatIco.SendTri(Color.White, rdp(18)) }
+            ) { ChatIco.Send(Color.White, rdp(18)) }
         }
     }
 }
@@ -478,6 +751,47 @@ private fun AttachSheet(
                 fontSizeOverride = 12f,
                 modifier = Modifier.pressable(onClick = onGallery),
             )
+        }
+    }
+}
+
+private val ComposerEmojis = listOf(
+    "😀", "😂", "🥰", "😍", "🤩", "😘", "😊", "😉",
+    "😭", "😡", "🤯", "🤔", "🙌", "👏", "🙏", "👍",
+    "👎", "🔥", "❤️", "💯", "✨", "🎉", "😎", "💀",
+)
+
+@Composable
+private fun ComposerEmojiPad(
+    vanish: Boolean,
+    onPick: (String) -> Unit,
+) {
+    val bg = if (vanish) Color(0xFF0D0D12) else Color.White
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(bg)
+            .padding(bottom = rdp(8)),
+    ) {
+        Box(Modifier.fillMaxWidth().padding(top = rdp(8), bottom = rdp(4)), contentAlignment = Alignment.Center) {
+            Box(Modifier.width(rdp(36)).height(rdp(4)).clip(RoundedCornerShape(rdp(2))).background(Color(0xFFE0E0E0)))
+        }
+        ComposerEmojis.chunked(8).forEach { row ->
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = rdp(8), vertical = rdp(4)),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                row.forEach { em ->
+                    Box(
+                        Modifier
+                            .size(rdp(40))
+                            .pressable { onPick(em) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        XaniText(em, Type.Label, fontSizeOverride = 26f)
+                    }
+                }
+            }
         }
     }
 }

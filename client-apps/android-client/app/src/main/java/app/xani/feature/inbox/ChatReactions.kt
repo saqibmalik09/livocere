@@ -1,0 +1,618 @@
+package app.xani.feature.inbox
+
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import app.xani.i18n.Copy
+import app.xani.ui.components.XaniText
+import app.xani.ui.components.pressable
+import app.xani.ui.theme.Dark
+import app.xani.ui.theme.Type
+import app.xani.ui.theme.rdp
+
+private val EmojiSmileys = listOf(
+    "😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "😊", "😍", "🥰",
+    "😘", "🤩", "🥳", "😏", "😒", "😞", "😔", "😢", "😭", "😤", "😠", "😡",
+)
+private val EmojiGestures = listOf(
+    "👋", "🤚", "🖐", "✋", "🤙", "👌", "✌️", "🤞", "🤟", "🤘", "👍", "👎",
+    "👏", "🙌", "🫶", "🤝", "🙏", "💪",
+)
+private val EmojiRecent = listOf("🤔", "😏", "🙌", "🙏", "😎", "🤩", "💀", "😢", "🥹", "❤️", "😂", "👍")
+private val EmojiCats = listOf(EmojiRecent, EmojiSmileys, EmojiGestures)
+
+@Composable
+internal fun MessageActionOverlay(
+    copy: Copy,
+    msg: ChatMessage,
+    vanish: Boolean,
+    selectedEmoji: String?,
+    onReact: (String) -> Unit,
+    onPlus: () -> Unit,
+    onReply: () -> Unit,
+    onForward: () -> Unit,
+    onCopy: () -> Unit,
+    onDownload: () -> Unit,
+    onMore: () -> Unit,
+    onDelete: () -> Unit,
+    onUnsend: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val ink = if (vanish) Color.White else Color(0xFF111111)
+    val icon = Color(0xFF333333)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.45f))
+            .pressable(onClick = onDismiss),
+    ) {
+        Column(
+            modifier = Modifier
+                .align(if (msg.mine) Alignment.CenterEnd else Alignment.CenterStart)
+                .padding(horizontal = rdp(10))
+                .width(rdp(280)),
+            horizontalAlignment = if (msg.mine) Alignment.End else Alignment.Start,
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(rdp(40)))
+                    .background(Color.White.copy(alpha = 0.97f))
+                    .padding(horizontal = rdp(6), vertical = rdp(4)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                QuickReactions.forEach { em ->
+                    val on = selectedEmoji == em
+                    Box(
+                        Modifier
+                            .size(rdp(40))
+                            .clip(CircleShape)
+                            .background(if (on) Color(0xFFF3E8FF) else Color.Transparent)
+                            .pressable { onReact(em) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        XaniText(em, Type.Label, fontSizeOverride = 26f)
+                    }
+                }
+                Box(
+                    Modifier
+                        .size(rdp(40))
+                        .clip(CircleShape)
+                        .background(Color(0xFFF0F0F0))
+                        .pressable(onClick = onPlus),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ChatIco.Plus(Color(0xFF555555), rdp(18))
+                }
+            }
+            Spacer(Modifier.height(rdp(6)))
+            Column(
+                Modifier
+                    .width(rdp(210))
+                    .clip(RoundedCornerShape(rdp(16)))
+                    .background(Color.White),
+            ) {
+                ActionRow(copy.t(Copy.InboxReply), { ChatIco.Reply(icon) }, ink, onReply)
+                ActionRow(copy.t(Copy.InboxForward), { ChatIco.Forward(icon) }, ink, onForward)
+                ActionRow(copy.t(Copy.InboxCopyAction), { ChatIco.CopyLines(icon) }, ink, onCopy)
+                if (msg.kind == MsgKind.Image || msg.kind == MsgKind.Video) {
+                    ActionRow(copy.t(Copy.InboxDownload), { ChatIco.Download(icon) }, ink, onDownload)
+                }
+                ActionRow(copy.t(Copy.InboxMore), { ChatIco.MoreH(icon, rdp(18)) }, ink, onMore, last = !msg.mine)
+                if (msg.mine) {
+                    ActionRow(copy.t(Copy.InboxDeleteMsg), { ChatIco.Trash(Color(0xFFEF4444), rdp(18)) }, Color(0xFFEF4444), onDelete)
+                    ActionRow(copy.t(Copy.InboxUnsend), { ChatIco.Unsend(Color(0xFFEF4444), rdp(18)) }, Color(0xFFEF4444), onUnsend, last = true)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MsgMoreSheet(
+    copy: Copy,
+    msg: ChatMessage,
+    pinned: Boolean,
+    onPin: () -> Unit,
+    onInfo: () -> Unit,
+    onReport: () -> Unit,
+    onTranslate: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val icon = Color(0xFF333333)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.4f))
+            .pressable(onClick = onDismiss),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(topStart = rdp(24), topEnd = rdp(24)))
+                .background(Color.White)
+                .navigationBarsPadding()
+                .pressable { },
+        ) {
+            Box(Modifier.fillMaxWidth().padding(top = rdp(10), bottom = rdp(6)), contentAlignment = Alignment.Center) {
+                Box(Modifier.width(rdp(40)).height(rdp(4)).clip(RoundedCornerShape(rdp(2))).background(Color(0xFFE0E0E0)))
+            }
+            ActionRow(
+                copy.t(if (pinned) Copy.InboxMsgUnpin else Copy.InboxMsgPin),
+                { ChatIco.Pin(if (pinned) Dark.Primary else icon, filled = pinned) },
+                Color(0xFF111111),
+                onPin,
+            )
+            if (msg.mine) {
+                ActionRow(copy.t(Copy.InboxInfo), { ChatIco.Info(icon) }, Color(0xFF111111), onInfo)
+            }
+            ActionRow(copy.t(Copy.InboxReport), { ChatIco.Report(Color(0xFFEF4444)) }, Color(0xFFEF4444), onReport)
+            ActionRow(copy.t(Copy.InboxTranslate), { ChatIco.Translate(icon) }, Color(0xFF111111), onTranslate, last = true)
+            Spacer(Modifier.height(rdp(8)))
+        }
+    }
+}
+
+@Composable
+private fun ActionRow(
+    label: String,
+    icon: @Composable () -> Unit,
+    color: Color,
+    onClick: () -> Unit,
+    last: Boolean = false,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .pressable(role = Role.Button, onClick = onClick)
+            .then(if (last) Modifier else Modifier.border(rdp(1), Color(0xFFF5F5F5), RoundedCornerShape(0)))
+            .padding(horizontal = rdp(16), vertical = rdp(12)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(rdp(18)), contentAlignment = Alignment.Center) { icon() }
+        Spacer(Modifier.width(rdp(12)))
+        XaniText(label, Type.LabelStrong, color = color, fontSizeOverride = 14f)
+    }
+}
+
+@Composable
+internal fun EmojiPickSheet(
+    copy: Copy,
+    selected: String?,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var cat by remember { mutableIntStateOf(0) }
+    val pool = if (query.isBlank()) EmojiCats[cat.coerceIn(EmojiCats.indices)]
+    else (EmojiRecent + EmojiSmileys + EmojiGestures).distinct()
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.5f))
+            .pressable(onClick = onDismiss),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = rdp(520))
+                .clip(RoundedCornerShape(topStart = rdp(24), topEnd = rdp(24)))
+                .background(Color.White)
+                .navigationBarsPadding()
+                .pressable { },
+        ) {
+            Box(Modifier.fillMaxWidth().padding(top = rdp(10), bottom = rdp(6)), contentAlignment = Alignment.Center) {
+                Box(Modifier.width(rdp(40)).height(rdp(4)).clip(RoundedCornerShape(rdp(2))).background(Color(0xFFE0E0E0)))
+            }
+            Row(
+                Modifier
+                    .padding(horizontal = rdp(16), vertical = rdp(6))
+                    .clip(RoundedCornerShape(rdp(20)))
+                    .background(Color(0xFFF3F4F6))
+                    .padding(horizontal = rdp(14), vertical = rdp(9)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ChatIco.Search(Color(0xFF9CA3AF), rdp(16))
+                Spacer(Modifier.width(rdp(8)))
+                BasicTextField(
+                    value = query,
+                    onValueChange = { query = it.take(40) },
+                    modifier = Modifier.weight(1f),
+                    textStyle = Type.Label.copy(color = Color(0xFF111111)),
+                    cursorBrush = SolidColor(Dark.Primary),
+                    singleLine = true,
+                    decorationBox = { inner ->
+                        Box {
+                            if (query.isEmpty()) XaniText(copy.t(Copy.InboxSearchShort), Type.Label, color = Color(0xFF9CA3AF))
+                            inner()
+                        }
+                    },
+                )
+            }
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = rdp(16))) {
+                if (query.isEmpty()) {
+                    Row(Modifier.fillMaxWidth().padding(bottom = rdp(10)), verticalAlignment = Alignment.CenterVertically) {
+                        XaniText(copy.t(Copy.InboxYourReactions), Type.LabelBold, color = Color(0xFF111111), modifier = Modifier.weight(1f), fontSizeOverride = 15f)
+                        XaniText(copy.t(Copy.InboxCustomize), Type.LabelBold, color = Color(0xFF3B82F6), fontSizeOverride = 13f)
+                    }
+                    Row(Modifier.fillMaxWidth().padding(bottom = rdp(16)), horizontalArrangement = Arrangement.spacedBy(rdp(8))) {
+                        QuickReactions.forEach { em ->
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(rdp(16)))
+                                    .background(if (selected == em) Color(0xFFF3E8FF) else Color(0xFFF9FAFB))
+                                    .pressable { onPick(em) }
+                                    .padding(vertical = rdp(8)),
+                                contentAlignment = Alignment.Center,
+                            ) { XaniText(em, Type.Label, fontSizeOverride = 28f) }
+                        }
+                    }
+                }
+                val cells = pool.chunked(6)
+                cells.forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        row.forEach { em ->
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .pressable { onPick(em) }
+                                    .padding(vertical = rdp(6)),
+                                contentAlignment = Alignment.Center,
+                            ) { XaniText(em, Type.Label, fontSizeOverride = 26f) }
+                        }
+                        repeat(6 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                Spacer(Modifier.height(rdp(8)))
+            }
+            Row(Modifier.fillMaxWidth().padding(bottom = rdp(10))) {
+                listOf("🕒", "😊", "🤟").forEachIndexed { i, mark ->
+                    Column(
+                        Modifier.weight(1f).pressable { cat = i; query = "" },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        XaniText(mark, Type.Label, fontSizeOverride = 20f)
+                        Box(
+                            Modifier
+                                .width(rdp(20))
+                                .height(rdp(2))
+                                .clip(RoundedCornerShape(rdp(1)))
+                                .background(if (cat == i && query.isEmpty()) Dark.Primary else Color.Transparent),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ForwardPickSheet(
+    inbox: InboxController,
+    copy: Copy,
+    preview: String,
+    onDismiss: () -> Unit,
+    onSend: (List<InboxChat>, String) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var frac by remember { mutableFloatStateOf(0.52f) }
+    val picked = remember { mutableStateListOf<Int>() }
+    val people = inbox.chats.filter { !it.group && (query.isBlank() || it.name.contains(query, true) || it.handle.contains(query, true)) }
+    val density = LocalDensity.current
+    val screenPx = with(density) { LocalConfiguration.current.screenHeightDp * density.density }
+    val shown = remember(people, frac) {
+        val extra = ((frac - 0.48f) / 0.44f * 18f).toInt().coerceAtLeast(0)
+        people.take((6 + extra).coerceAtMost(people.size))
+    }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    LaunchedEffect(Unit) {
+        keyboard?.hide()
+        focus.clearFocus()
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.45f))
+            .pressable(onClick = onDismiss),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(frac)
+                .clip(RoundedCornerShape(topStart = rdp(24), topEnd = rdp(24)))
+                .background(Color.White)
+                .imePadding()
+                .navigationBarsPadding()
+                .pressable { },
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = rdp(10), bottom = rdp(4))
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures { _, amount ->
+                            frac = (frac - amount / screenPx).coerceIn(0.46f, 0.92f)
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.width(rdp(40)).height(rdp(4)).clip(RoundedCornerShape(rdp(2))).background(Color(0xFFE0E0E0)))
+            }
+            Row(
+                Modifier.padding(horizontal = rdp(16), vertical = rdp(8)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                XaniText(copy.t(Copy.InboxForward), Type.LabelBold, color = Color(0xFF111111), modifier = Modifier.weight(1f), fontSizeOverride = 16f)
+                Box(Modifier.size(rdp(32)).pressable(onClick = onDismiss), contentAlignment = Alignment.Center) {
+                    ChatIco.Close(Color(0xFF999999), rdp(16))
+                }
+            }
+            Column(
+                Modifier
+                    .padding(horizontal = rdp(16))
+                    .clip(RoundedCornerShape(rdp(12)))
+                    .background(Color(0xFFF8F8FF))
+                    .padding(horizontal = rdp(12), vertical = rdp(10)),
+            ) {
+                XaniText(copy.t(Copy.InboxForwarding), Type.LabelBold, color = Dark.Primary, fontSizeOverride = 12f)
+                XaniText(preview, Type.Caption, color = Color(0xFF555555), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Row(
+                Modifier
+                    .padding(horizontal = rdp(16), vertical = rdp(10))
+                    .clip(RoundedCornerShape(rdp(20)))
+                    .background(Color(0xFFF3F4F6))
+                    .padding(horizontal = rdp(14), vertical = rdp(8)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ChatIco.Search(Color(0xFF888888), rdp(16))
+                Spacer(Modifier.width(rdp(8)))
+                BasicTextField(
+                    value = query,
+                    onValueChange = { query = it.take(40) },
+                    modifier = Modifier.weight(1f),
+                    textStyle = Type.Label.copy(color = Color(0xFF111111)),
+                    cursorBrush = SolidColor(Dark.Primary),
+                    singleLine = true,
+                    decorationBox = { inner ->
+                        Box {
+                            if (query.isEmpty()) XaniText(copy.t(Copy.InboxSearchShort), Type.Label, color = Color(0xFF888888))
+                            inner()
+                        }
+                    },
+                )
+            }
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier.weight(1f).padding(horizontal = rdp(12)),
+                contentPadding = PaddingValues(bottom = rdp(8)),
+                verticalArrangement = Arrangement.spacedBy(rdp(16)),
+                horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+            ) {
+                items(shown, key = { it.id }) { c ->
+                    val on = c.id in picked
+                    Column(
+                        Modifier.pressable {
+                            if (on) picked.remove(c.id) else picked.add(c.id)
+                        },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box {
+                            Box(
+                                Modifier
+                                    .size(rdp(64))
+                                    .clip(CircleShape)
+                                    .background(c.tint)
+                                    .border(rdp(3), if (on) c.tint else Color.Transparent, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) { XaniText(c.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 18f) }
+                            if (on) {
+                                Box(
+                                    Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(rdp(20))
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF3B82F6))
+                                        .border(rdp(2), Color.White, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) { ChatIco.Tick(Color.White, rdp(10)) }
+                            }
+                        }
+                        Spacer(Modifier.height(rdp(6)))
+                        XaniText(c.name, Type.Micro, color = Color(0xFF333333), fontSizeOverride = 11f, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            Column(Modifier.padding(horizontal = rdp(16), vertical = rdp(10))) {
+                BasicTextField(
+                    value = note,
+                    onValueChange = { note = it.take(200) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(rdp(12)))
+                        .background(Color(0xFFF3F4F6))
+                        .padding(horizontal = rdp(14), vertical = rdp(10)),
+                    textStyle = Type.Label.copy(color = Color(0xFF111111)),
+                    cursorBrush = SolidColor(Dark.Primary),
+                    decorationBox = { inner ->
+                        Box {
+                            if (note.isEmpty()) XaniText(copy.t(Copy.InboxWriteMsg), Type.Label, color = Color(0xFF888888))
+                            inner()
+                        }
+                    },
+                )
+                Spacer(Modifier.height(rdp(10)))
+                val ready = picked.isNotEmpty()
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(rdp(48))
+                        .clip(RoundedCornerShape(rdp(24)))
+                        .then(
+                            if (ready) Modifier.background(Brush.linearGradient(listOf(Dark.Primary, Dark.Accent)))
+                            else Modifier.background(Color(0xFFE5E7EB)),
+                        )
+                        .pressable(enabled = ready) {
+                            onSend(inbox.chats.filter { it.id in picked }, note.trim())
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val label = if (ready) "${copy.t(Copy.InboxSendBtn)} (${picked.size})" else copy.t(Copy.InboxSendBtn)
+                    XaniText(label, Type.LabelBold, color = if (ready) Color.White else Color(0xFF9CA3AF), fontSizeOverride = 16f)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MessageInfoSheet(
+    copy: Copy,
+    msg: ChatMessage,
+    theme: ChatTheme,
+    onDismiss: () -> Unit,
+) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xFFF0F0F0))
+            .pressable(onClick = onDismiss),
+    ) {
+        Column(Modifier.fillMaxSize().background(Color.White)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = rdp(8), vertical = rdp(12)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BackChevron(onDismiss)
+                XaniText(copy.t(Copy.InboxInfo), Type.LabelBold, color = Color(0xFF111111), fontSizeOverride = 17f)
+            }
+            Box(
+                Modifier
+                    .padding(horizontal = rdp(16), vertical = rdp(12))
+                    .clip(RoundedCornerShape(rdp(16)))
+                    .border(rdp(2), Color(0xFF22C55E), RoundedCornerShape(rdp(16)))
+                    .padding(rdp(14)),
+            ) {
+                val media = msg.kind == MsgKind.Image || msg.kind == MsgKind.Video || msg.kind == MsgKind.Ai
+                Column(
+                    Modifier
+                        .clip(RoundedCornerShape(rdp(14)))
+                        .then(
+                            if (media) Modifier.background(Color(0xFF111111))
+                            else Modifier.background(Brush.linearGradient(listOf(Color(theme.start), Color(theme.end)))),
+                        )
+                        .padding(if (media) rdp(0) else rdp(10)),
+                ) {
+                    if (media) {
+                        Box {
+                            LocalThumb(
+                                uri = msg.mediaUri,
+                                modifier = Modifier.fillMaxWidth().height(rdp(280)),
+                                fallback = Color(theme.start),
+                            )
+                            if (msg.kind == MsgKind.Video) {
+                                Box(
+                                    Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.22f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        Modifier.size(rdp(52)).clip(CircleShape).background(Color.White.copy(alpha = 0.92f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) { ChatIco.Play(Color(0xFF111111), rdp(20)) }
+                                }
+                            }
+                        }
+                    } else {
+                        XaniText(msg.text.ifBlank { previewOf(msg) }, Type.Label, color = Color.White)
+                    }
+                    Row(
+                        Modifier
+                            .align(Alignment.End)
+                            .padding(horizontal = rdp(10), vertical = rdp(6)),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        XaniText(msg.time, Type.Micro, color = Color.White.copy(alpha = 0.7f), fontSizeOverride = 10f)
+                        Spacer(Modifier.width(rdp(4)))
+                        ChatIco.DoubleTick(true)
+                    }
+                }
+            }
+            Column(
+                Modifier
+                    .padding(horizontal = rdp(16))
+                    .clip(RoundedCornerShape(rdp(16)))
+                    .background(Color.White)
+                    .border(rdp(1), Color(0xFFF0F0F0), RoundedCornerShape(rdp(16))),
+            ) {
+                InfoLine(copy.t(Copy.InboxSeen), copy.t(Copy.InboxJustNow), true)
+                InfoLine(copy.t(Copy.InboxDelivered), copy.t(Copy.InboxMinutesAgo, "n" to "4"), false)
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoLine(title: String, sub: String, seen: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = rdp(18), vertical = rdp(16)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ChatIco.DoubleTick(seen)
+        Spacer(Modifier.width(rdp(12)))
+        Column {
+            XaniText(title, Type.LabelBold, color = Color(0xFF111111), fontSizeOverride = 15f)
+            XaniText(sub, Type.Caption, color = Color(0xFF888888), fontSizeOverride = 12f)
+        }
+    }
+}

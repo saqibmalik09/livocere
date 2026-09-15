@@ -46,9 +46,9 @@ object ChatIco {
     @Composable
     fun Camera(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
         listOf(
-            VShape.D("M3 7h16a1 1 0 011 1v10a1 1 0 01-1 1H3a1 1 0 01-1-1V8a1 1 0 011-1z", stroke(tint, 1.5f)),
-            VShape.Circle(11f, 13f, 3f, stroke(tint, 1.4f)),
-            VShape.D("M8 7l1.5-2h3L14 7", stroke(tint, 1.4f)),
+            VShape.Box(2f, 5f, 18f, 14f, 2.5f, stroke(tint, 1.6f)),
+            VShape.Circle(11f, 13f, 4f, stroke(tint, 1.6f)),
+            VShape.D("M7.5 5l1.8-2.2h3.4L14.5 5", stroke(tint, 1.6f)),
         ),
         22f,
         Modifier.size(size),
@@ -80,6 +80,52 @@ object ChatIco {
     )
 
     @Composable
+    fun Play(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        listOf(VShape.D("M4 2L20 11 4 20z", fill(tint))),
+        22f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun ForwardFill(tint: Color, size: Dp = rdp(17)) = VectorCanvas(
+        listOf(VShape.D("M2.5 8.5L7 4v3c5 0 7.5 3 7.5 7.5C12.5 11 10 9.5 7 9.5v3L2.5 8.5z", fill(tint))),
+        17f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun Restrict(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        listOf(
+            VShape.Circle(9f, 9f, 7f, stroke(tint, 1.4f)),
+            VShape.Line(3f, 3f, 15f, 15f, stroke(tint, 1.4f)),
+        ),
+        18f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun BlockUser(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        listOf(
+            VShape.Circle(9f, 9f, 7f, stroke(tint, 1.4f)),
+            VShape.D("M6 6h6M6 9h6M6 12h4", stroke(tint, 1.3f)),
+            VShape.Line(3f, 3f, 15f, 15f, stroke(tint, 1.4f)),
+        ),
+        18f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun Export(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        listOf(
+            VShape.Box(2f, 3f, 14f, 12f, 2f, stroke(tint, 1.4f)),
+            VShape.D("M6 7h6M6 10h4", stroke(tint, 1.3f)),
+            VShape.D("M12 10v4M10 12l2 2 2-2", stroke(tint, 1.3f)),
+        ),
+        18f,
+        Modifier.size(size),
+    )
+
+    @Composable
     fun Phone(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
         listOf(
             VShape.D(
@@ -92,18 +138,18 @@ object ChatIco {
     )
 
     @Composable
-    fun Video(tint: Color, size: Dp = rdp(18), off: Boolean = false) = VectorCanvas(
+    fun Video(tint: Color, size: Dp = rdp(26), off: Boolean = false) = VectorCanvas(
         buildList {
-            add(VShape.Box(1f, 5f, 13f, 12f, 2.5f, fill(tint, if (off) 0.35f else 0.9f)))
-            add(VShape.D("M14 9l7-4v12l-7-4V9z", fill(tint, if (off) 0.35f else 0.9f)))
-            if (off) add(VShape.Line(1f, 21f, 21f, 1f, stroke(tint, 2f)))
+            add(VShape.Box(2f, 7f, 15f, 12f, 3f, fill(tint, if (off) 0.35f else 1f)))
+            add(VShape.D("M17 11l7-4v12l-7-4V11Z", fill(tint, if (off) 0.35f else 1f)))
+            if (off) add(VShape.Line(2f, 24f, 24f, 2f, stroke(tint, 2f)))
         },
-        22f,
+        26f,
         Modifier.size(size),
     )
 
     @Composable
-    fun Hangup(tint: Color = Color.White, size: Dp = rdp(22)) = VectorCanvas(
+    fun Hangup(tint: Color = Color.White, size: Dp = rdp(28)) = VectorCanvas(
         listOf(
             VShape.D(
                 "M2 16.5C5.5 10 11 6 14 6C17 6 22.5 10 26 16.5L23 19C22.5 19.5 21.5 19.5 21 18.5L19.5 15.5C19 14.5 19.5 13.5 20.5 13C19 11 16.5 9.5 14 9.5C11.5 9.5 9 11 7.5 13C8.5 13.5 9 14.5 8.5 15.5L7 18.5C6.5 19.5 5.5 19.5 5 19L2 16.5Z",
@@ -115,39 +161,39 @@ object ChatIco {
     )
 
     @Composable
-    fun Speaker(tint: Color, size: Dp = rdp(22), dim: Boolean = false) {
-        val a = if (dim) 0.55f else 1f
+    fun Speaker(tint: Color, size: Dp = rdp(26), dim: Boolean = false) {
+        val a = if (dim) 0.6f else 1f
         VectorCanvas(
             listOf(
-                VShape.D("M3 8H7L13 3v16L7 14H3V8Z", fill(tint, a)),
-                VShape.D("M16 8C17.5 9.5 17.5 12.5 16 14", stroke(tint, 1.7f, if (dim) 0.5f else 1f)),
-                VShape.D("M19 5C22 7.5 22 14.5 19 17", stroke(tint, 1.7f, if (dim) 0.35f else 0.85f)),
+                VShape.D("M4 9H8L14 4v18L8 17H4V9Z", fill(tint, a)),
+                VShape.D("M17 9C18.5 10.5 18.5 15.5 17 17", stroke(tint, 1.8f, if (dim) 0.5f else 1f)),
+                VShape.D("M20 6C23 8.5 23 17.5 20 20", stroke(tint, 1.8f, if (dim) 0.35f else 0.85f)),
             ),
-            22f,
+            26f,
             Modifier.size(size),
         )
     }
 
     @Composable
-    fun Mute(tint: Color, size: Dp = rdp(22), muted: Boolean = false) = VectorCanvas(
+    fun Mute(tint: Color, size: Dp = rdp(26), muted: Boolean = false) = VectorCanvas(
         buildList {
-            add(VShape.Box(7.5f, 2f, 7f, 12f, 3.5f, fill(tint, if (muted) 0.35f else 0.9f)))
-            add(VShape.D("M4 11C4 15.4 7.1 19 11 19C14.9 19 18 15.4 18 11", stroke(tint, 1.7f, if (muted) 0.35f else 0.9f)))
-            add(VShape.Line(11f, 19f, 11f, 21f, stroke(tint, 1.7f, if (muted) 0.35f else 0.9f)))
-            if (muted) add(VShape.Line(2f, 2f, 20f, 20f, stroke(tint, 2.2f)))
+            add(VShape.Box(9f, 2f, 8f, 14f, 4f, fill(tint, if (muted) 0.4f else 1f)))
+            add(VShape.D("M5 13C5 17.4 8.6 21 13 21C17.4 21 21 17.4 21 13", stroke(tint, 2f, if (muted) 0.4f else 1f)))
+            add(VShape.Line(13f, 21f, 13f, 24f, stroke(tint, 2f, if (muted) 0.4f else 1f)))
+            if (muted) add(VShape.Line(3f, 3f, 23f, 23f, stroke(tint, 2.2f)))
         },
-        22f,
+        26f,
         Modifier.size(size),
     )
 
     @Composable
-    fun MoreH(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+    fun MoreH(tint: Color, size: Dp = rdp(26)) = VectorCanvas(
         listOf(
-            VShape.Circle(5.5f, 11f, 1.8f, fill(tint, 0.85f)),
-            VShape.Circle(11f, 11f, 1.8f, fill(tint, 0.85f)),
-            VShape.Circle(16.5f, 11f, 1.8f, fill(tint, 0.85f)),
+            VShape.Circle(7f, 13f, 2.2f, fill(tint, 0.7f)),
+            VShape.Circle(13f, 13f, 2.2f, fill(tint, 0.7f)),
+            VShape.Circle(19f, 13f, 2.2f, fill(tint, 0.7f)),
         ),
-        22f,
+        26f,
         Modifier.size(size),
     )
 
@@ -163,7 +209,7 @@ object ChatIco {
     )
 
     @Composable
-    fun Share(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+    fun Share(tint: Color, size: Dp = rdp(26)) = VectorCanvas(
         listOf(
             VShape.D("M13 3V17M8 8l5-5 5 5", stroke(tint, 2f, 0.75f)),
             VShape.D("M5 14V21H21V14", stroke(tint, 2f, 0.75f)),
@@ -206,7 +252,21 @@ object ChatIco {
     @Composable
     fun Trash(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
         listOf(
-            VShape.D("M4 6h14M9 6V4h4v2M8 10v7M14 10v7M5 6l1 13h10L17 6", stroke(tint, 1.7f)),
+            VShape.Line(4f, 6f, 18f, 6f, stroke(tint, 1.8f)),
+            VShape.Box(8.5f, 3f, 5f, 3f, 1f, stroke(tint, 1.6f)),
+            VShape.Box(5.5f, 6f, 11f, 13f, 2f, stroke(tint, 1.6f)),
+            VShape.Line(9f, 9f, 9f, 16f, stroke(tint, 1.5f)),
+            VShape.Line(13f, 9f, 13f, 16f, stroke(tint, 1.5f)),
+        ),
+        22f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun Unsend(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        listOf(
+            VShape.D("M7 6H3v4", stroke(tint, 1.7f)),
+            VShape.D("M3 10c2.2-4.2 9.5-4.6 12 1.2 2 4.6-2.4 8.8-7.2 8", stroke(tint, 1.7f)),
         ),
         22f,
         Modifier.size(size),
@@ -405,6 +465,134 @@ object ChatIco {
         22f,
         Modifier.size(size),
     )
+
+    @Composable
+    fun Plus(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        listOf(
+            VShape.Line(9f, 3f, 9f, 15f, stroke(tint, 2f)),
+            VShape.Line(3f, 9f, 15f, 9f, stroke(tint, 2f)),
+        ),
+        18f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun Reply(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        listOf(
+            VShape.D("M3 14l1.5-4L12 3l3 3-7.5 7.5L3 14z", stroke(tint, 1.4f)),
+            VShape.D("M10 5l3 3", stroke(tint, 1.4f)),
+        ),
+        18f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun Forward(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        listOf(VShape.D("M2 9l5-5v3c4 0 8 2.5 9 8-2-3.5-5-5-9-5v3L2 9z", stroke(tint, 1.4f))),
+        18f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun CopyLines(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        listOf(
+            VShape.Box(3f, 3f, 12f, 12f, 2f, stroke(tint, 1.4f)),
+            VShape.D("M6 7h6M6 10h4", stroke(tint, 1.3f)),
+        ),
+        18f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun Pin(tint: Color, size: Dp = rdp(18), filled: Boolean = false) = VectorCanvas(
+        listOf(
+            VShape.Box(8f, 2f, 2f, 8f, 1f, if (filled) fill(tint) else stroke(tint, 1.4f)),
+            VShape.D("M5 10h8l-1 3H6L5 10z", if (filled) fill(tint) else stroke(tint, 1.4f)),
+            VShape.Line(9f, 13f, 9f, 17f, stroke(tint, 1.6f)),
+        ),
+        18f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun ImagesGrid(tint: Color, size: Dp = rdp(16)) = VectorCanvas(
+        listOf(
+            VShape.Box(1f, 1f, 6f, 6f, 1f, stroke(tint, 1.3f)),
+            VShape.Box(9f, 1f, 6f, 6f, 1f, stroke(tint, 1.3f)),
+            VShape.Box(1f, 9f, 6f, 6f, 1f, stroke(tint, 1.3f)),
+            VShape.Box(9f, 9f, 6f, 6f, 1f, stroke(tint, 1.3f)),
+        ),
+        16f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun Doc(tint: Color, size: Dp = rdp(16)) = VectorCanvas(
+        listOf(
+            VShape.Box(3f, 1f, 10f, 14f, 1.5f, stroke(tint, 1.3f)),
+            VShape.Line(6f, 6f, 10f, 6f, stroke(tint, 1.2f)),
+            VShape.Line(6f, 9f, 10f, 9f, stroke(tint, 1.2f)),
+        ),
+        16f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun Link(tint: Color, size: Dp = rdp(16)) = VectorCanvas(
+        listOf(
+            VShape.D("M7 9H5C3.3 9 2 7.7 2 6C2 4.3 3.3 3 5 3h3", stroke(tint, 1.4f)),
+            VShape.D("M9 7h2c1.7 0 3 1.3 3 3s-1.3 3-3 3H9", stroke(tint, 1.4f)),
+        ),
+        16f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun Info(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        listOf(
+            VShape.Circle(9f, 9f, 7f, stroke(tint, 1.4f)),
+            VShape.D("M9 8v5M9 6v0.5", stroke(tint, 1.6f)),
+        ),
+        18f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun Translate(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        listOf(
+            VShape.Box(2f, 3f, 14f, 12f, 2f, stroke(tint, 1.4f)),
+            VShape.D("M6 8h2l1.5 4L11 6l1.5 6H15", stroke(tint, 1.2f)),
+        ),
+        18f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun Report(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        listOf(
+            VShape.D("M3.5 15.5h11l-5.5-12-5.5 12z", stroke(tint, 1.4f)),
+            VShape.D("M9 5v5M9 13v0.5", stroke(tint, 1.8f)),
+        ),
+        18f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun Download(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        listOf(
+            VShape.D("M9 3v9M6 9l3 3 3-3", stroke(tint, 1.4f)),
+            VShape.D("M3 15h12", stroke(tint, 1.4f)),
+        ),
+        18f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun Tick(tint: Color, size: Dp = rdp(10)) = VectorCanvas(
+        listOf(VShape.D("M1 4l3 3 5-6", stroke(tint, 1.5f))),
+        10f,
+        Modifier.size(size),
+    )
 }
 
 @Composable
@@ -435,18 +623,18 @@ fun VanishProgressRing(
         val k = size.minDimension / 40f
         if (progress >= 1f) {
             val check = androidx.compose.ui.graphics.Path().apply {
-                moveTo(13f * k, 20f * k)
-                lineTo(17f * k, 24f * k)
-                lineTo(27f * k, 16f * k)
+                moveTo(c.x - 7f * k, c.y)
+                lineTo(c.x - 2.5f * k, c.y + 4.5f * k)
+                lineTo(c.x + 8f * k, c.y - 5f * k)
             }
-            drawPath(check, accent, style = Stroke(width = 2f * k, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(check, accent, style = Stroke(width = 2.4f * k, cap = StrokeCap.Round, join = StrokeJoin.Round))
         } else {
             val arrow = androidx.compose.ui.graphics.Path().apply {
-                moveTo(20f * k, 24f * k)
-                lineTo(20f * k, 16f * k)
-                moveTo(16f * k, 20f * k)
-                lineTo(20f * k, 16f * k)
-                lineTo(24f * k, 20f * k)
+                moveTo(c.x, c.y + 4f * k)
+                lineTo(c.x, c.y - 4f * k)
+                moveTo(c.x - 4f * k, c.y)
+                lineTo(c.x, c.y - 4f * k)
+                lineTo(c.x + 4f * k, c.y)
             }
             drawPath(arrow, glyph, style = Stroke(width = 1.8f * k, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }

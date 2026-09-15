@@ -241,7 +241,7 @@ fun VideoCallScreen(
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (camReady && !camOff) {
-            CameraPreview(Modifier.fillMaxSize(), front = !front, enabled = true, fallback = Color(0xFF050505))
+            CameraPreview(Modifier.fillMaxSize(), front = front, enabled = true, fallback = Color(0xFF050505))
         } else {
             Box(
                 Modifier
@@ -293,15 +293,11 @@ fun VideoCallScreen(
                             .width(rdp(80))
                             .height(rdp(112))
                             .clip(RoundedCornerShape(rdp(14)))
-                            .border(rdp(2), Color.White.copy(alpha = 0.18f), RoundedCornerShape(rdp(14))),
+                            .border(rdp(2), Color.White.copy(alpha = 0.18f), RoundedCornerShape(rdp(14)))
+                            .background(chat.tint),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        if (camReady && !camOff) {
-                            CameraPreview(Modifier.fillMaxSize(), front = front, enabled = true)
-                        } else {
-                            Box(Modifier.fillMaxSize().background(Color(0xFF1A1A1A)), contentAlignment = Alignment.Center) {
-                                XaniText(if (camOff) " " else "ME", Type.LabelBold, color = Color.White)
-                            }
-                        }
+                        XaniText(chat.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 18f)
                     }
                 }
             }
@@ -330,7 +326,7 @@ fun VideoCallScreen(
                         .pressable(role = Role.Button, onClick = onEnd),
                     contentAlignment = Alignment.Center,
                 ) {
-                    ChatIco.Hangup(Color.White, rdp(22))
+                    ChatIco.Hangup(Color.White, rdp(26))
                 }
             }
         }

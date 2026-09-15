@@ -1,10 +1,13 @@
 package app.xani.feature.inbox
 
 import android.Manifest
+import android.content.ContentUris
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
@@ -14,21 +17,55 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.provider.ContactsContract
+import android.provider.MediaStore
+import android.util.Size
 import android.view.Surface
 import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
@@ -38,7 +75,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import app.xani.core.isolate.runFeature
+import app.xani.i18n.Copy
+import app.xani.ui.components.XaniText
+import app.xani.ui.components.pressable
+import app.xani.ui.theme.Dark
+import app.xani.ui.theme.Type
+import app.xani.ui.theme.rdp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -228,8 +272,44 @@ private fun decodeSampled(context: Context, uri: Uri, maxEdge: Int): Bitmap? = r
     }
 }
 
+class TextureHolder {
+    @Volatile var view: TextureView? = null
+}
+
+internal fun mediaReadPerms(): Array<String> =
+    if (Build.VERSION.SDK_INT >= 33) {
+        arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+    } else {
+        arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+internal fun hasMediaRead(context: Context): Boolean =
+    mediaReadPerms().any {
+        ContextCompat.checkSelfPermission(context, it) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
+internal fun loadRecentUris(context: Context, limit: Int = 80): List<Uri> = runFeature(emptyList()) {
+    val out = ArrayList<Uri>(limit)
+    val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+    context.contentResolver.query(
+        collection,
+        arrayOf(MediaStore.Images.Media._ID),
+        null,
+        null,
+        "${MediaStore.Images.Media.DATE_ADDED} DESC",
+    )?.use { c ->
+        val idCol = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+        var n = 0
+        while (c.moveToNext() && n < limit) {
+            out.add(ContentUris.withAppendedId(collection, c.getLong(idCol)))
+            n += 1
+        }
+    }
+    out
+}
+
 /**
- * Camera2 preview for the video-call surface only. Open/close on a dedicated
+ * Camera2 preview for the video-call surface and in-chat camera. Open/close on a dedicated
  * handler thread; a failure paints the fallback color instead of crashing chat.
  */
 @Composable
@@ -238,6 +318,7 @@ fun CameraPreview(
     front: Boolean = true,
     enabled: Boolean = true,
     fallback: Color = Color(0xFF1A1A1A),
+    holder: TextureHolder? = null,
 ) {
     val context = LocalContext.current
     val session = remember { Camera2Session() }
@@ -252,11 +333,14 @@ fun CameraPreview(
         modifier = modifier,
         factory = { ctx ->
             TextureView(ctx).apply {
+                holder?.view = this
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                        session.open(context, st, w, h, front)
+                        session.open(context, this@apply, front)
                     }
-                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) = Unit
+                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                        session.relayout(this@apply)
+                    }
                     override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
                         session.close()
                         return true
@@ -266,8 +350,8 @@ fun CameraPreview(
             }
         },
         update = { view ->
-            val st = view.surfaceTexture
-            if (enabled && st != null && view.isAvailable) session.open(context, st, view.width, view.height, front)
+            holder?.view = view
+            if (enabled && view.isAvailable) session.open(context, view, front)
         },
     )
 }
@@ -277,16 +361,37 @@ private class Camera2Session {
     private var handler: Handler? = null
     private var device: CameraDevice? = null
     private var capture: android.hardware.camera2.CameraCaptureSession? = null
+    private var openedKey: String? = null
+    private var previewW = 1
+    private var previewH = 1
+    private var facingFront = false
+    private var displayRot = Surface.ROTATION_0
 
-    fun open(context: Context, texture: SurfaceTexture, width: Int, height: Int, front: Boolean) {
-        close()
+    fun open(context: Context, view: TextureView, front: Boolean) {
         val mgr = context.getSystemService(CameraManager::class.java) ?: return
         val id = pick(mgr, front) ?: return
+        val vw = view.width.coerceAtLeast(1)
+        val vh = view.height.coerceAtLeast(1)
+        val size = chooseSize(mgr, id, vw, vh)
+        val rot = view.display?.rotation ?: Surface.ROTATION_0
+        val key = "$id-${size.width}x${size.height}-$front-$rot"
+        if (openedKey == key && device != null) {
+            relayout(view)
+            return
+        }
+        close()
+        openedKey = key
+        previewW = size.width
+        previewH = size.height
+        facingFront = front
+        displayRot = rot
         val ht = HandlerThread("chat-cam").also { it.start() }
         thread = ht
         val h = Handler(ht.looper)
         handler = h
-        texture.setDefaultBufferSize(width.coerceAtLeast(1), height.coerceAtLeast(1))
+        val texture = view.surfaceTexture ?: return
+        texture.setDefaultBufferSize(size.width, size.height)
+        view.setTransform(fillCenter(vw, vh, size.width, size.height, rot, front))
         val surface = Surface(texture)
         runFeature(Unit) {
             mgr.openCamera(id, object : CameraDevice.StateCallback() {
@@ -311,7 +416,15 @@ private class Camera2Session {
         }
     }
 
+    fun relayout(view: TextureView) {
+        val vw = view.width.coerceAtLeast(1)
+        val vh = view.height.coerceAtLeast(1)
+        val rot = view.display?.rotation ?: displayRot
+        view.setTransform(fillCenter(vw, vh, previewW, previewH, rot, facingFront))
+    }
+
     fun close() {
+        openedKey = null
         runFeature(Unit) { capture?.close() }
         runFeature(Unit) { device?.close() }
         capture = null
@@ -326,5 +439,434 @@ private class Camera2Session {
         mgr.cameraIdList.firstOrNull { id ->
             mgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == want
         } ?: mgr.cameraIdList.firstOrNull()
+    }
+
+    private fun chooseSize(mgr: CameraManager, id: String, viewW: Int, viewH: Int): Size {
+        val map = mgr.getCameraCharacteristics(id).get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?: return Size(viewW, viewH)
+        val sizes = map.getOutputSizes(SurfaceTexture::class.java) ?: return Size(viewW, viewH)
+        val target = maxOf(viewW, viewH).toFloat() / minOf(viewW, viewH).coerceAtLeast(1)
+        return sizes
+            .filter { maxOf(it.width, it.height) in 720..1920 }
+            .minByOrNull {
+                val br = maxOf(it.width, it.height).toFloat() / minOf(it.width, it.height).coerceAtLeast(1)
+                kotlin.math.abs(br - target)
+            }
+            ?: sizes.first()
+    }
+}
+
+private fun fillCenter(viewW: Int, viewH: Int, bufW: Int, bufH: Int, rotation: Int, front: Boolean): Matrix {
+    val matrix = Matrix()
+    if (viewW <= 0 || viewH <= 0 || bufW <= 0 || bufH <= 0) return matrix
+    val scale = maxOf(viewW.toFloat() / bufW, viewH.toFloat() / bufH)
+    val dx = (viewW - bufW * scale) * 0.5f
+    val dy = (viewH - bufH * scale) * 0.5f
+    matrix.setScale(scale, scale)
+    matrix.postTranslate(dx, dy)
+    if (front) matrix.postScale(-1f, 1f, viewW / 2f, viewH / 2f)
+    return matrix
+}
+
+internal fun lastKnownFix(context: Context): String? {
+    val lm = context.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+    val loc = listOf(
+        android.location.LocationManager.GPS_PROVIDER,
+        android.location.LocationManager.NETWORK_PROVIDER,
+        android.location.LocationManager.PASSIVE_PROVIDER,
+    ).firstNotNullOfOrNull { p ->
+        runFeature(null) {
+            if (lm.isProviderEnabled(p)) lm.getLastKnownLocation(p) else null
+        }
+    }
+    return loc?.let { "https://maps.google.com/?q=${it.latitude},${it.longitude}" }
+}
+
+@Composable
+fun ChatCameraSheet(
+    copy: Copy,
+    onClose: () -> Unit,
+    onShot: (Uri) -> Unit,
+    onGallery: () -> Unit,
+) {
+    val context = LocalContext.current
+    val holder = remember { TextureHolder() }
+    val scope = rememberCoroutineScope()
+    var front by remember { mutableStateOf(false) }
+    var recents by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var allowed by remember { mutableStateOf(hasMediaRead(context)) }
+    val mediaPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        allowed = granted.values.any { it }
+        if (allowed) {
+            scope.launch {
+                recents = withContext(Dispatchers.IO) { loadRecentUris(context) }
+            }
+        }
+    }
+    LaunchedEffect(allowed) {
+        if (allowed) recents = withContext(Dispatchers.IO) { loadRecentUris(context) }
+    }
+    fun snap() {
+        val view = holder.view
+        if (view == null || !view.isAvailable) return
+        view.post {
+            val bmp = view.bitmap ?: return@post
+            scope.launch(Dispatchers.IO) {
+                val uri = newCaptureUri(context)
+                val ok = runFeature(false) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                    } != null
+                }
+                bmp.recycle()
+                if (ok) withContext(Dispatchers.Main) { onShot(uri) }
+            }
+        }
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        CameraPreview(
+            modifier = Modifier.fillMaxSize(),
+            front = front,
+            enabled = true,
+            holder = holder,
+        )
+        Box(
+            Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(rdp(12))
+                .size(rdp(40))
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.45f))
+                .pressable(onClick = onClose),
+            contentAlignment = Alignment.Center,
+        ) {
+            ChatIco.Close(Color.White, rdp(16))
+        }
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))))
+                .navigationBarsPadding()
+                .padding(bottom = rdp(16)),
+        ) {
+            if (recents.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = rdp(12)),
+                    horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+                ) {
+                    items(recents, key = { it.toString() }) { uri ->
+                        LocalThumb(
+                            uri = uri.toString(),
+                            modifier = Modifier
+                                .size(rdp(56))
+                                .clip(RoundedCornerShape(rdp(8)))
+                                .pressable { onShot(uri) },
+                            fallback = Color(0xFF333333),
+                        )
+                    }
+                }
+            } else if (!allowed) {
+                Row(
+                    Modifier
+                        .padding(horizontal = rdp(16), vertical = rdp(8))
+                        .clip(RoundedCornerShape(rdp(20)))
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .pressable { mediaPerm.launch(mediaReadPerms()) }
+                        .padding(horizontal = rdp(14), vertical = rdp(8)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ChatIco.AttachGallery()
+                    Spacer(Modifier.width(rdp(8)))
+                    XaniText(copy.t(Copy.InboxAllowPhotos), Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+                }
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = rdp(28), vertical = rdp(14)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Box(
+                    Modifier
+                        .size(rdp(52))
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .pressable(onClick = onGallery),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ChatIco.AttachGallery()
+                }
+                Box(
+                    Modifier
+                        .size(rdp(76))
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .pressable(onClick = { snap() }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier
+                            .size(rdp(64))
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .then(Modifier),
+                    )
+                    Box(
+                        Modifier
+                            .size(rdp(66))
+                            .clip(CircleShape)
+                            .background(Color.Transparent),
+                    )
+                    Box(
+                        Modifier
+                            .size(rdp(64))
+                            .clip(CircleShape)
+                            .background(Color(0xFFF3F4F6)),
+                    )
+                }
+                Box(
+                    Modifier
+                        .size(rdp(52))
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .pressable { front = !front },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ChatIco.Camera(Color.White, rdp(22))
+                }
+            }
+        }
+    }
+}
+
+data class DeviceContact(
+    val id: Long,
+    val name: String,
+    val number: String,
+    val photo: String?,
+)
+
+internal fun hasContactsRead(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+
+internal fun loadDeviceContacts(context: Context): List<DeviceContact> = runFeature(emptyList()) {
+    val out = ArrayList<DeviceContact>(64)
+    val seen = HashSet<String>()
+    context.contentResolver.query(
+        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+        arrayOf(
+            ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            ContactsContract.CommonDataKinds.Phone.NUMBER,
+            ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI,
+        ),
+        null,
+        null,
+        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " COLLATE LOCALIZED ASC",
+    )?.use { c ->
+        val idCol = c.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
+        val nameCol = c.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+        val numCol = c.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
+        val photoCol = c.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI)
+        while (c.moveToNext()) {
+            val name = c.getString(nameCol)?.trim().orEmpty()
+            val number = c.getString(numCol)?.trim().orEmpty()
+            if (name.isEmpty() && number.isEmpty()) continue
+            val key = name.lowercase() + "|" + number.filter { it.isDigit() }
+            if (!seen.add(key)) continue
+            out.add(
+                DeviceContact(
+                    id = c.getLong(idCol),
+                    name = name.ifBlank { number },
+                    number = number,
+                    photo = c.getString(photoCol),
+                ),
+            )
+        }
+    }
+    out
+}
+
+@Composable
+fun DeviceGallerySheet(
+    copy: Copy,
+    onClose: () -> Unit,
+    onPick: (Uri) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var uris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var allowed by remember { mutableStateOf(hasMediaRead(context)) }
+    val mediaPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        allowed = granted.values.any { it }
+        if (allowed) scope.launch { uris = withContext(Dispatchers.IO) { loadRecentUris(context, 80) } }
+    }
+    LaunchedEffect(allowed) {
+        if (allowed) uris = withContext(Dispatchers.IO) { loadRecentUris(context, 80) }
+        else mediaPerm.launch(mediaReadPerms())
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .fillMaxHeight()
+            .background(Color.White)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = rdp(8), vertical = rdp(8)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(rdp(36)).pressable(onClick = onClose), contentAlignment = Alignment.Center) {
+                ChatIco.Close(Color(0xFF111111), rdp(16))
+            }
+            XaniText(copy.t(Copy.InboxGallery), Type.LabelBold, color = Color(0xFF111111), fontSizeOverride = 16f, modifier = Modifier.weight(1f))
+        }
+        if (!allowed) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(rdp(20)))
+                        .background(Color(0xFFF3E8FF))
+                        .pressable { mediaPerm.launch(mediaReadPerms()) }
+                        .padding(horizontal = rdp(16), vertical = rdp(10)),
+                ) {
+                    XaniText(copy.t(Copy.InboxAllowPhotos), Type.LabelBold, color = Dark.Primary)
+                }
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(rdp(4)),
+                horizontalArrangement = Arrangement.spacedBy(rdp(4)),
+                verticalArrangement = Arrangement.spacedBy(rdp(4)),
+            ) {
+                items(uris, key = { it.toString() }) { uri ->
+                    LocalThumb(
+                        uri = uri.toString(),
+                        modifier = Modifier
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(rdp(6)))
+                            .pressable { onPick(uri) },
+                        fallback = Color(0xFFE5E7EB),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ContactPickSheet(
+    copy: Copy,
+    onClose: () -> Unit,
+    onPick: (DeviceContact) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var people by remember { mutableStateOf<List<DeviceContact>>(emptyList()) }
+    var allowed by remember { mutableStateOf(hasContactsRead(context)) }
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val contactPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        allowed = ok
+        if (ok) scope.launch { people = withContext(Dispatchers.IO) { loadDeviceContacts(context) } }
+    }
+    LaunchedEffect(allowed) {
+        if (allowed) people = withContext(Dispatchers.IO) { loadDeviceContacts(context) }
+        else contactPerm.launch(Manifest.permission.READ_CONTACTS)
+    }
+    val shown = remember(people, query) {
+        if (query.isBlank()) people
+        else people.filter { it.name.contains(query, true) || it.number.contains(query, true) }
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .fillMaxHeight()
+            .background(Color.White)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = rdp(8), vertical = rdp(8)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(rdp(36)).pressable(onClick = onClose), contentAlignment = Alignment.Center) {
+                ChatIco.Close(Color(0xFF111111), rdp(16))
+            }
+            if (searching) {
+                BasicTextField(
+                    value = query,
+                    onValueChange = { query = it.take(40) },
+                    modifier = Modifier.weight(1f).padding(horizontal = rdp(8)),
+                    textStyle = Type.Label.copy(color = Color(0xFF111111)),
+                    cursorBrush = SolidColor(Dark.Primary),
+                    singleLine = true,
+                    decorationBox = { inner ->
+                        Box {
+                            if (query.isEmpty()) XaniText(copy.t(Copy.InboxSearchShort), Type.Label, color = Color(0xFF9CA3AF))
+                            inner()
+                        }
+                    },
+                )
+            } else {
+                XaniText(copy.t(Copy.InboxContacts), Type.LabelBold, color = Color(0xFF111111), fontSizeOverride = 16f, modifier = Modifier.weight(1f))
+            }
+            Box(Modifier.size(rdp(36)).pressable { searching = !searching }, contentAlignment = Alignment.Center) {
+                ChatIco.Search(Color(0xFF555555), rdp(18))
+            }
+        }
+        if (!allowed) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(rdp(20)))
+                        .background(Color(0xFFF3E8FF))
+                        .pressable { contactPerm.launch(Manifest.permission.READ_CONTACTS) }
+                        .padding(horizontal = rdp(16), vertical = rdp(10)),
+                ) {
+                    XaniText(copy.t(Copy.InboxAllowContacts), Type.LabelBold, color = Dark.Primary)
+                }
+            }
+        } else {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = rdp(16))) {
+                items(shown, key = { it.id.toString() + it.number }) { c ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .pressable { onPick(c) }
+                            .padding(horizontal = rdp(16), vertical = rdp(8)),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.size(rdp(44)).clip(CircleShape).background(Dark.Primary.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (c.photo != null) {
+                                LocalThumb(c.photo, Modifier.fillMaxSize(), fallback = Dark.Primary)
+                            } else {
+                                XaniText(c.name.take(1).uppercase(), Type.LabelBold, color = Dark.Primary, fontSizeOverride = 16f)
+                            }
+                        }
+                        Column(Modifier.weight(1f).padding(start = rdp(12))) {
+                            XaniText(c.name, Type.LabelStrong, color = Color(0xFF111111), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (c.number.isNotBlank()) {
+                                XaniText(c.number, Type.Caption, color = Color(0xFF888888), maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

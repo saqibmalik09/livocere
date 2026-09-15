@@ -96,5 +96,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         NSCameraUsageDescription: Take photos and video for chats, stories, and calls.
         NSMicrophoneUsageDescription: Record voice messages and talk on calls.
+        NSLocationWhenInUseUsageDescription: Share your current location in chats.
         NSPhotoLibraryUsageDescription: Share photos and videos from your library in chats.
         NSPhotoLibraryAddUsageDescription: Save photos you capture in chats.
+        NSContactsUsageDescription: Choose a contact from your phone to send in chats.

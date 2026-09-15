@@ -126,7 +126,7 @@ struct InboxView: View {
         let archivedChats = inbox.chats.filter { archived.contains($0.id) }
         return ZStack(alignment: .bottomTrailing) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     storiesRow
                     if filtered.contains(where: { pinned.contains($0.id) }) {
                         AppText(Copy.t(.inboxPinned), style: Type.micro, color: Light.muted, sizeOverride: 11)

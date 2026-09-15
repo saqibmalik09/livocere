@@ -34,6 +34,8 @@ class InboxController(snapshot: InboxSnapshot) {
     val archived = mutableStateOf(emptySet<Int>())
     val nicknames = mutableStateMapOf<String, String>()
     val themeIndex = mutableIntStateOf(0)
+    val wallpapers = mutableStateMapOf<Int, String>()
+    val bubbleColors = mutableStateMapOf<Int, Long>()
     val vanish = mutableStateOf(VanishTimer.Off)
     val mediaVisibility = mutableStateOf(true)
     val readReceipts = mutableStateOf(true)
@@ -173,15 +175,15 @@ class InboxController(snapshot: InboxSnapshot) {
 }
 
 internal fun previewOf(msg: ChatMessage): String = when (msg.kind) {
-    MsgKind.Image -> "📷 Photo"
-    MsgKind.Video -> "🎥 Video"
+    MsgKind.Image -> msg.text.ifBlank { "📷 Photo" }
+    MsgKind.Video -> msg.text.ifBlank { "🎥 Video" }
     MsgKind.Voice -> "🎤 ${msg.text.ifBlank { "Voice message" }}"
-    MsgKind.Contact -> "👤 Contact"
-    MsgKind.Location -> "📍 Location"
-    MsgKind.Document -> "📄 Document"
+    MsgKind.Contact -> if (msg.text.isNotBlank()) msg.text else "👤 Contact"
+    MsgKind.Location -> "📍 ${msg.text.ifBlank { "Location" }}"
+    MsgKind.Document -> if (msg.text.isNotBlank()) msg.text else "📄 Document"
     MsgKind.Poll -> "📊 ${msg.text}"
     MsgKind.Event -> "📅 ${msg.text}"
-    MsgKind.Ai -> "✨ AI image"
+    MsgKind.Ai -> msg.text.ifBlank { "✨ AI image" }
     MsgKind.Text -> msg.text
 }
 

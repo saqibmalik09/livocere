@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -292,30 +294,31 @@ private fun ChatList(
         contentPadding = PaddingValues(bottom = bottom + rdp(72)),
     ) {
         item(key = "stories") {
-            Row(
-                Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = rdp(20), vertical = rdp(10)),
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = rdp(20), vertical = rdp(10)),
                 horizontalArrangement = Arrangement.spacedBy(rdp(12)),
             ) {
-                Column(
-                    modifier = Modifier.pressable(onClick = onStory),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(
-                        Modifier
-                            .size(rdp(52))
-                            .clip(CircleShape)
-                            .border(rdp(2), Dark.Primary.copy(alpha = 0.35f), CircleShape)
-                            .background(Dark.Primary.copy(alpha = 0.08f)),
-                        contentAlignment = Alignment.Center,
+                item(key = "my-story") {
+                    Column(
+                        modifier = Modifier.pressable(onClick = onStory),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        XaniText("+", Type.H1, color = Dark.Primary, fontSizeOverride = 22f)
+                        Box(
+                            Modifier
+                                .size(rdp(52))
+                                .clip(CircleShape)
+                                .border(rdp(2), Dark.Primary.copy(alpha = 0.35f), CircleShape)
+                                .background(Dark.Primary.copy(alpha = 0.08f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            XaniText("+", Type.H1, color = Dark.Primary, fontSizeOverride = 22f)
+                        }
+                        Spacer(Modifier.height(rdp(4)))
+                        XaniText(copy.t(Copy.InboxMyStory), Type.Micro, color = Colors.Sub, fontSizeOverride = 10f)
                     }
-                    Spacer(Modifier.height(rdp(4)))
-                    XaniText(copy.t(Copy.InboxMyStory), Type.Micro, color = Colors.Sub, fontSizeOverride = 10f)
                 }
-                inbox.stories.forEach { c ->
+                items(inbox.stories, key = { it.id }) { c ->
                     Column(
                         modifier = Modifier.pressable { onViewStory(c.id) },
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -411,7 +414,12 @@ private fun ChatRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onOpen, onLongClick = onContext)
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onOpen,
+                onLongClick = onContext,
+            )
             .padding(horizontal = rdp(20), vertical = rdp(11)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -688,11 +696,13 @@ private fun StoryCreator(copy: Copy, onClose: () -> Unit, onShare: (String) -> U
     var type by remember { mutableStateOf<String?>(null) }
     var text by remember { mutableStateOf("") }
     var bg by remember { mutableIntStateOf(0) }
+    var galleryOpen by remember { mutableStateOf(false) }
     val capture = rememberCaptureLaunchers(
         onPhoto = { onShare(it.toString()) },
         onMedia = { onShare(it.toString()) },
         onDocument = {},
     )
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier
             .fillMaxSize()
@@ -822,7 +832,7 @@ private fun StoryCreator(copy: Copy, onClose: () -> Unit, onShare: (String) -> U
                         .clip(RoundedCornerShape(rdp(24)))
                         .background(Color.White.copy(alpha = 0.12f))
                         .border(rdp(1), Color.White.copy(alpha = 0.2f), RoundedCornerShape(rdp(24)))
-                        .pressable { capture.pickMedia() }
+                        .pressable { galleryOpen = true }
                         .padding(horizontal = rdp(28), vertical = rdp(12)),
                 ) {
                     XaniText(copy.t(Copy.InboxChooseGallery), Type.LabelStrong, color = Color.White)
@@ -830,6 +840,17 @@ private fun StoryCreator(copy: Copy, onClose: () -> Unit, onShare: (String) -> U
                 Spacer(Modifier.weight(1f))
             }
         }
+    }
+    if (galleryOpen) {
+        DeviceGallerySheet(
+            copy = copy,
+            onClose = { galleryOpen = false },
+            onPick = { uri ->
+                onShare(uri.toString())
+                galleryOpen = false
+            },
+        )
+    }
     }
 }
 

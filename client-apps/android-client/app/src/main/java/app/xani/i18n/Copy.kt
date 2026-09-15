@@ -147,6 +147,8 @@ class Copy(private val lang: String) {
         const val InboxCopyAction = "inbox.copy"
         const val InboxInfo = "inbox.info"
         const val InboxUnsend = "inbox.unsend"
+        const val InboxDeleteMsg = "inbox.delete_msg"
+        const val InboxRemove = "inbox.remove"
         const val InboxPhotoStory = "inbox.photo_story"
         const val InboxVideoStory = "inbox.video_story"
         const val InboxOpenCamera = "inbox.open_camera"
@@ -165,6 +167,31 @@ class Copy(private val lang: String) {
         const val InboxMediaVis = "inbox.media_vis"
         const val InboxSavingMedia = "inbox.saving_media"
         const val InboxNotSavingMedia = "inbox.not_saving_media"
+        const val InboxMsgPin = "inbox.msg_pin"
+        const val InboxMsgUnpin = "inbox.msg_unpin"
+        const val InboxDownload = "inbox.download"
+        const val InboxTranslate = "inbox.translate"
+        const val InboxForwarding = "inbox.forwarding"
+        const val InboxWriteMsg = "inbox.write_msg"
+        const val InboxYourReactions = "inbox.your_reactions"
+        const val InboxCustomize = "inbox.customize"
+        const val InboxSearchShort = "inbox.search_short"
+        const val InboxSendBtn = "inbox.send_btn"
+        const val InboxJustNow = "inbox.just_now"
+        const val InboxMinutesAgo = "inbox.minutes_ago"
+        const val InboxPaste = "inbox.paste"
+        const val InboxSelectAll = "inbox.select_all"
+        const val InboxImages = "inbox.images"
+        const val InboxReels = "inbox.reels"
+        const val InboxCopied = "inbox.copied"
+        const val InboxAllowPhotos = "inbox.allow_photos"
+        const val InboxWallpaper = "inbox.wallpaper"
+        const val InboxBubbleColor = "inbox.bubble_color"
+        const val InboxApply = "inbox.apply"
+        const val InboxContacts = "inbox.contacts_title"
+        const val InboxAllowContacts = "inbox.allow_contacts"
+        const val InboxDocs = "inbox.docs"
+        const val InboxLinks = "inbox.links"
     }
 }
 
@@ -311,6 +338,8 @@ private val En = mapOf(
     Copy.InboxCopyAction to "Copy",
     Copy.InboxInfo to "Info",
     Copy.InboxUnsend to "Unsend",
+    Copy.InboxDeleteMsg to "Delete",
+    Copy.InboxRemove to "Remove",
     Copy.InboxPhotoStory to "Photo Story",
     Copy.InboxVideoStory to "Video Story",
     Copy.InboxOpenCamera to "Open Camera",
@@ -329,6 +358,31 @@ private val En = mapOf(
     Copy.InboxMediaVis to "Media Visibility",
     Copy.InboxSavingMedia to "Saving media to gallery",
     Copy.InboxNotSavingMedia to "Not saving to gallery",
+    Copy.InboxMsgPin to "Pin",
+    Copy.InboxMsgUnpin to "Unpin",
+    Copy.InboxDownload to "Download",
+    Copy.InboxTranslate to "Translate",
+    Copy.InboxForwarding to "Forwarding",
+    Copy.InboxWriteMsg to "Write a message...",
+    Copy.InboxYourReactions to "Your reactions",
+    Copy.InboxCustomize to "Customize",
+    Copy.InboxSearchShort to "Search",
+    Copy.InboxSendBtn to "Send",
+    Copy.InboxJustNow to "Just now",
+    Copy.InboxMinutesAgo to "{n} minutes ago",
+    Copy.InboxPaste to "Paste",
+    Copy.InboxSelectAll to "Select all",
+    Copy.InboxImages to "Images",
+    Copy.InboxReels to "Reels",
+    Copy.InboxCopied to "Copied",
+    Copy.InboxAllowPhotos to "Allow photos",
+    Copy.InboxWallpaper to "Wallpaper",
+    Copy.InboxBubbleColor to "Bubble color",
+    Copy.InboxApply to "Select",
+    Copy.InboxContacts to "Contacts",
+    Copy.InboxAllowContacts to "Allow contacts",
+    Copy.InboxDocs to "Docs",
+    Copy.InboxLinks to "Links",
 )
 
 private val Zh = mapOf(

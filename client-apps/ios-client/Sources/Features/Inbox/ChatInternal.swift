@@ -12,7 +12,7 @@ struct ChatProfileView: View {
     var body: some View {
         switch pane {
         case .search: SearchChatView(chat: chat, inbox: inbox, onBack: onBack)
-        case .theme: ThemePickerView(inbox: inbox, onBack: onBack)
+        case .theme: ThemePickerView(chat: chat, inbox: inbox, onBack: onBack)
         case .nicknames: NicknamesView(chat: chat, inbox: inbox, onBack: onBack)
         case .disappear: DisappearView(inbox: inbox, onBack: onBack)
         case .media: ChatMediaView(chat: chat, inbox: inbox, onBack: onBack)
@@ -20,57 +20,83 @@ struct ChatProfileView: View {
         }
     }
 
+    @State private var showOptions = false
+
     private var main: some View {
-        VStack(spacing: 0) {
-            HStack {
-                back
-                Spacer()
-            }
-            .padding(.horizontal, 12 * scale)
-            .padding(.top, insets.top)
-            VStack(spacing: 12 * scale) {
-                initials(chat.initials, color: chat.color, group: chat.group, size: 96 * scale)
-                AppText(inbox.displayName(chat), style: Type.h2, color: Light.text, sizeOverride: 22)
-                AppText(chat.group ? Copy.t(.inboxOnlineShort, ["n": "\(max(chat.members.count, 1))"]) : chat.handle, style: Type.caption, color: Light.sub)
-            }
-            .padding(.top, 16 * scale)
-            HStack {
-                profileAction(Copy.t(.inboxProfile), { }) { ChatIco.person(Light.text, side: 22 * scale) }
-                profileAction("Search", { pane = .search }) { ChatIco.search(Light.text, side: 22 * scale) }
-                profileAction(inbox.muted.contains(chat.id) ? Copy.t(.inboxUnmute) : Copy.t(.inboxMute), { inbox.toggleMute(chat.id) }) {
-                    ChatIco.bell(inbox.muted.contains(chat.id) ? Color(rgb: 0xEF4444) : Light.text, side: 22 * scale, muted: inbox.muted.contains(chat.id))
-                }
-                profileAction(Copy.t(.inboxOptions), { }) { ChatIco.moreH(Color(rgb: 0x444444), side: 22 * scale) }
-            }
-            .padding(.vertical, 20 * scale)
-            row(Copy.t(.inboxMedia)) { pane = .media }
-            row(Copy.t(.inboxNicknames)) { pane = .nicknames }
-            row(Copy.t(.inboxDisappear)) { pane = .disappear }
-            HStack(spacing: 14 * scale) {
-                Circle().fill(Color(rgb: 0xF0FFF4)).frame(width: 38 * scale, height: 38 * scale)
-                    .overlay(ChatIco.mediaVis(Color(rgb: 0x10B981), side: 18 * scale))
-                VStack(alignment: .leading, spacing: 2) {
-                    AppText(Copy.t(.inboxMediaVis), style: Type.labelStrong, color: Light.text, sizeOverride: 14)
-                    AppText(Copy.t(inbox.mediaVisibility ? .inboxSavingMedia : .inboxNotSavingMedia), style: Type.caption, color: Light.sub, sizeOverride: 12)
-                }
-                Spacer()
-                Button { inbox.mediaVisibility.toggle() } label: {
-                    Capsule().fill(inbox.mediaVisibility ? Color(rgb: 0x10B981) : Color(rgb: 0xD1D5DB))
-                        .frame(width: 44 * scale, height: 26 * scale)
-                        .overlay(alignment: inbox.mediaVisibility ? .trailing : .leading) {
-                            Circle().fill(Color.white).frame(width: 20 * scale, height: 20 * scale).padding(3 * scale)
+        ZStack(alignment: .topTrailing) {
+            ScrollView {
+                VStack(spacing: 0) {
+                    HStack {
+                        back
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12 * scale)
+                    .padding(.top, insets.top)
+                    VStack(spacing: 12 * scale) {
+                        initials(chat.initials, color: chat.color, group: chat.group, size: 96 * scale)
+                        AppText(inbox.displayName(chat), style: Type.h2, color: Light.text, sizeOverride: 22)
+                        AppText(chat.group ? Copy.t(.inboxOnlineShort, ["n": "\(max(chat.members.count, 1))"]) : chat.handle, style: Type.caption, color: Light.sub)
+                    }
+                    .padding(.top, 16 * scale)
+                    HStack {
+                        profileAction(Copy.t(.inboxProfile), { }) { ChatIco.person(Light.text, side: 22 * scale) }
+                        profileAction("Search", { pane = .search }) { ChatIco.search(Light.text, side: 22 * scale) }
+                        profileAction(inbox.muted.contains(chat.id) ? Copy.t(.inboxUnmute) : Copy.t(.inboxMute), { inbox.toggleMute(chat.id) }) {
+                            ChatIco.bell(inbox.muted.contains(chat.id) ? Color(rgb: 0xEF4444) : Light.text, side: 22 * scale, muted: inbox.muted.contains(chat.id))
                         }
+                        profileAction(Copy.t(.inboxOptions), { showOptions.toggle() }) { ChatIco.moreH(Color(rgb: 0x444444), side: 22 * scale) }
+                    }
+                    .padding(.vertical, 20 * scale)
+                    row(Copy.t(.inboxMedia)) { pane = .media }
+                    row(Copy.t(.inboxNicknames)) { pane = .nicknames }
+                    row(Copy.t(.inboxDisappear)) { pane = .disappear }
+                    HStack(spacing: 14 * scale) {
+                        Circle().fill(Color(rgb: 0xF0FFF4)).frame(width: 38 * scale, height: 38 * scale)
+                            .overlay(ChatIco.mediaVis(Color(rgb: 0x10B981), side: 18 * scale))
+                        VStack(alignment: .leading, spacing: 2) {
+                            AppText(Copy.t(.inboxMediaVis), style: Type.labelStrong, color: Light.text, sizeOverride: 14)
+                            AppText(Copy.t(inbox.mediaVisibility ? .inboxSavingMedia : .inboxNotSavingMedia), style: Type.caption, color: Light.sub, sizeOverride: 12)
+                        }
+                        Spacer()
+                        Button { inbox.mediaVisibility.toggle() } label: {
+                            Capsule().fill(inbox.mediaVisibility ? Color(rgb: 0x10B981) : Color(rgb: 0xD1D5DB))
+                                .frame(width: 44 * scale, height: 26 * scale)
+                                .overlay(alignment: inbox.mediaVisibility ? .trailing : .leading) {
+                                    Circle().fill(Color.white).frame(width: 20 * scale, height: 20 * scale).padding(3 * scale)
+                                }
+                        }
+                    }
+                    .padding(.horizontal, 16 * scale)
+                    .padding(.vertical, 13 * scale)
+                    if !chat.group {
+                        row(Copy.t(.inboxCreateGroup)) { }
+                    }
+                    SharedMediaTabs(chat: chat, inbox: inbox)
                 }
             }
-            .padding(.horizontal, 16 * scale)
-            .padding(.vertical, 13 * scale)
-            if !chat.group {
-                row(Copy.t(.inboxCreateGroup)) { }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Light.background.ignoresSafeArea())
+            if showOptions {
+                Color.black.opacity(0.01)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea()
+                    .onTapGesture { showOptions = false }
+                VStack(alignment: .leading, spacing: 0) {
+                    profileMenuRow(Copy.t(.inboxRestrict), Color(rgb: 0x111111)) { ChatIco.restrict(Color(rgb: 0x555555), side: 18 * scale) }
+                    profileMenuRow(Copy.t(.inboxBlock), Color(rgb: 0x111111)) { ChatIco.blockUser(Color(rgb: 0x555555), side: 18 * scale) }
+                    profileMenuRow(Copy.t(.inboxReport), Color(rgb: 0xEF4444)) { ChatIco.report(Color(rgb: 0xEF4444), side: 18 * scale) }
+                    profileMenuRow(Copy.t(.inboxShareProfile), Color(rgb: 0x111111)) { ChatIco.share(Color(rgb: 0x555555), side: 18 * scale) }
+                    profileMenuRow(Copy.t(.inboxExportChat), Color(rgb: 0x111111)) { ChatIco.exportChat(Color(rgb: 0x555555), side: 18 * scale) }
+                    profileMenuRow(Copy.t(.inboxClearChat), Color(rgb: 0xEF4444), last: true) { ChatIco.trash(Color(rgb: 0xEF4444), side: 18 * scale) }
+                }
+                .frame(width: 210 * scale, alignment: .leading)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16 * scale).stroke(Color(rgb: 0xEBEBEB), lineWidth: 1))
+                .padding(.top, insets.top + 300 * scale)
+                .padding(.trailing, 12 * scale)
             }
-            Spacer()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Light.background.ignoresSafeArea())
     }
 
     private var back: some View {
@@ -104,6 +130,25 @@ struct ChatProfileView: View {
             .padding(.horizontal, 20 * scale)
             .padding(.vertical, 16 * scale)
         }
+    }
+
+    private func profileMenuRow<V: View>(_ label: String, _ color: Color, last: Bool = false, @ViewBuilder icon: () -> V) -> some View {
+        Button {
+            if label == Copy.t(.inboxClearChat) { inbox.clear(chatId: chat.id) }
+            showOptions = false
+        } label: {
+            HStack(spacing: 12 * scale) {
+                icon()
+                AppText(label, style: Type.labelStrong, color: color, sizeOverride: 14)
+                Spacer()
+            }
+            .padding(.horizontal, 16 * scale)
+            .padding(.vertical, 13 * scale)
+            .overlay(alignment: .bottom) {
+                if !last { Color(rgb: 0xF5F5F5).frame(height: 1) }
+            }
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -152,34 +197,126 @@ struct SearchChatView: View {
     }
 }
 
+let bubbleSolids: [UInt32] = [0x8B5CF6, 0xEC4899, 0x10B981, 0x0EA5E9, 0xF59E0B, 0xEF4444, 0x3B82F6, 0x111111]
+
 struct ThemePickerView: View {
+    let chat: InboxChat
     @ObservedObject var inbox: InboxController
     let onBack: () -> Void
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
+    @State private var previewWall: String?
+    @State private var previewBubble: UInt32?
+    @State private var gallery = false
+    @State private var tab = 0
 
     var body: some View {
         let sel = min(inbox.themeIndex, chatThemes.count - 1)
         let theme = chatThemes[sel]
-        VStack(alignment: .leading, spacing: 12 * scale) {
+        let wall = previewWall ?? inbox.wallpapers[chat.id]
+        let bubble = previewBubble ?? inbox.bubbleColors[chat.id]
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12 * scale) {
             header(Copy.t(.inboxChatTheme))
-            RoundedRectangle(cornerRadius: 16 * scale)
-                .fill(Color(rgb: theme.bg))
-                .frame(height: 140 * scale)
-                .overlay(
-                    VStack(alignment: .trailing) {
-                        Spacer()
-                        AppText("Hey, looking great! 👋", style: Type.caption, color: .white)
-                            .padding(8 * scale)
-                            .background(LinearGradient(colors: [Color(rgb: theme.start), Color(rgb: theme.end)], startPoint: .leading, endPoint: .trailing))
-                            .clipShape(RoundedRectangle(cornerRadius: 14 * scale))
+            ZStack(alignment: .bottomLeading) {
+                Color(rgb: theme.bg)
+                if let wall, let url = URL(string: wall) {
+                    LocalThumb(url: url, fallback: theme.bg).clipped()
+                }
+                VStack(alignment: .trailing, spacing: 8 * scale) {
+                    AppText("Hey, looking great! 👋", style: Type.caption, color: .white)
+                        .padding(8 * scale)
+                        .background {
+                            if let bubble {
+                                Color(rgb: bubble)
+                            } else {
+                                LinearGradient(colors: [Color(rgb: theme.start), Color(rgb: theme.end)], startPoint: .leading, endPoint: .trailing)
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 14 * scale))
+                }
+                .padding(12 * scale)
+            }
+            .frame(height: 160 * scale)
+            .clipShape(RoundedRectangle(cornerRadius: 16 * scale))
+            .padding(.horizontal, 16 * scale)
+            HStack(spacing: 0) {
+                ForEach(["Wallpaper", "Bubble", "Theme"].indices, id: \.self) { i in
+                    let labels = [Copy.t(.inboxWallpaper), Copy.t(.inboxBubbleColor), Copy.t(.inboxChatTheme)]
+                    Button { tab = i } label: {
+                        AppText(labels[i], style: Type.micro, color: tab == i ? .white : Light.sub, sizeOverride: 11)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8 * scale)
+                            .background(tab == i ? Dark.primary : Color.clear)
+                            .clipShape(Capsule())
                     }
-                    .padding(12 * scale)
-                )
+                }
+            }
+            .padding(3 * scale)
+            .background(Color(rgb: 0xF3F4F6))
+            .clipShape(Capsule())
+            .padding(.horizontal, 16 * scale)
+            if tab == 0 {
+            HStack {
+                AppText(Copy.t(.inboxWallpaper), style: Type.labelBold, color: Light.text, sizeOverride: 14)
+                Spacer()
+                Button { gallery = true } label: {
+                    AppText(Copy.t(.inboxGallery), style: Type.labelBold, color: Dark.primary, sizeOverride: 12)
+                        .padding(.horizontal, 12 * scale).padding(.vertical, 8 * scale)
+                        .background(Color(rgb: 0xF3E8FF)).clipShape(Capsule())
+                }
+                if let wall {
+                    Button { inbox.wallpapers[chat.id] = wall } label: {
+                        Circle().fill(Dark.primary).frame(width: 32 * scale, height: 32 * scale)
+                            .overlay(ChatIco.tick(.white, side: 14 * scale))
+                    }
+                    Button {
+                        inbox.wallpapers[chat.id] = nil
+                        previewWall = nil
+                    } label: {
+                        AppText(Copy.t(.inboxRemove), style: Type.labelBold, color: Color(rgb: 0xEF4444), sizeOverride: 12)
+                            .padding(.horizontal, 12 * scale).padding(.vertical, 8 * scale)
+                            .background(Color(rgb: 0xFEE2E2)).clipShape(Capsule())
+                    }
+                }
+            }
+            .padding(.horizontal, 16 * scale)
+            }
+            if tab == 1 {
+            AppText(Copy.t(.inboxBubbleColor), style: Type.labelBold, color: Light.text, sizeOverride: 14)
                 .padding(.horizontal, 16 * scale)
+            HStack(spacing: 10 * scale) {
+                ForEach(bubbleSolids, id: \.self) { color in
+                    Button { previewBubble = color } label: {
+                        Circle().fill(Color(rgb: color)).frame(width: 32 * scale, height: 32 * scale)
+                            .overlay(Circle().stroke(previewBubble == color || bubble == color ? Color(rgb: 0x111111) : Color.clear, lineWidth: 3))
+                    }
+                }
+            }
+            .padding(.horizontal, 16 * scale)
+            if let bubble {
+                HStack(spacing: 8 * scale) {
+                    Button { inbox.bubbleColors[chat.id] = bubble } label: {
+                        AppText(Copy.t(.inboxApply), style: Type.labelBold, color: .white, sizeOverride: 13)
+                            .padding(.horizontal, 16 * scale).padding(.vertical, 8 * scale)
+                            .background(Dark.primary).clipShape(Capsule())
+                    }
+                    Button { inbox.bubbleColors[chat.id] = nil; previewBubble = nil } label: {
+                        AppText(Copy.t(.inboxRemove), style: Type.labelBold, color: Light.sub, sizeOverride: 13)
+                            .padding(.horizontal, 16 * scale).padding(.vertical, 8 * scale)
+                            .background(Color(rgb: 0xF3F4F6)).clipShape(Capsule())
+                    }
+                }
+                .padding(.horizontal, 16 * scale)
+            }
+            }
+            if tab == 2 {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 14 * scale) {
                 ForEach(Array(chatThemes.enumerated()), id: \.offset) { i, t in
-                    Button { inbox.themeIndex = i } label: {
+                    Button {
+                        inbox.themeIndex = i
+                        if i == 0 { inbox.bubbleColors[chat.id] = nil; previewBubble = nil }
+                    } label: {
                         VStack {
                             RoundedRectangle(cornerRadius: 14 * scale)
                                 .fill(LinearGradient(colors: [Color(rgb: t.start), Color(rgb: t.end)], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -191,9 +328,21 @@ struct ThemePickerView: View {
                 }
             }
             .padding(16 * scale)
-            Spacer()
-        }
+            .padding(.bottom, 24 * scale)
+            }
+                }
+            }
         .background(Light.background.ignoresSafeArea())
+        .sheet(isPresented: $gallery) {
+            DeviceGalleryView { url in
+                previewWall = url.absoluteString
+                gallery = false
+            } onClose: { gallery = false }
+        }
+        .onAppear {
+            previewWall = inbox.wallpapers[chat.id]
+            previewBubble = inbox.bubbleColors[chat.id]
+        }
     }
 
     private func header(_ title: String) -> some View {
@@ -253,31 +402,47 @@ struct NicknamesView: View {
             Spacer()
         }
         .background(Light.background.ignoresSafeArea())
-        .sheet(item: $editing) { m in
-            VStack(spacing: 14 * scale) {
-                initials(m.initials, color: m.color, group: false, size: 48 * scale)
-                AppText(m.name, style: Type.labelBold, color: Light.text, sizeOverride: 15)
-                TextField(Copy.t(.inboxAddNick), text: $draft)
-                    .padding(14 * scale)
-                    .background(Color(rgb: 0xF5F5F5))
-                    .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
-                HStack {
-                    Button(Copy.t(.inboxCancel)) { editing = nil }
-                        .frame(maxWidth: .infinity, minHeight: 46 * scale)
-                        .background(Color(rgb: 0xF0F0F0))
-                        .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
-                    Button(Copy.t(.profileSave)) {
-                        let t = draft.trimmingCharacters(in: .whitespaces)
-                        if t.isEmpty { inbox.nicknames[m.handle] = nil } else { inbox.nicknames[m.handle] = t }
-                        editing = nil
+        .overlay {
+            if let m = editing {
+                ZStack(alignment: .bottom) {
+                    Color.black.opacity(0.35).ignoresSafeArea().onTapGesture { editing = nil }
+                    VStack(spacing: 14 * scale) {
+                        Capsule().fill(Color(rgb: 0xE0E0E0)).frame(width: 36 * scale, height: 4 * scale)
+                        HStack {
+                            initials(m.initials, color: m.color, group: false, size: 48 * scale)
+                            VStack(alignment: .leading) {
+                                AppText(m.name, style: Type.labelBold, color: Light.text, sizeOverride: 15)
+                                AppText(Copy.t(.inboxAddNick), style: Type.caption, color: Light.sub)
+                            }
+                            Spacer()
+                        }
+                        TextField(Copy.t(.inboxAddNick), text: $draft)
+                            .padding(14 * scale)
+                            .background(Color(rgb: 0xF5F5F5))
+                            .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
+                            .textInputAutocapitalization(.words)
+                        HStack {
+                            Button(Copy.t(.inboxCancel)) { editing = nil }
+                                .frame(maxWidth: .infinity, minHeight: 46 * scale)
+                                .background(Color(rgb: 0xF0F0F0))
+                                .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
+                            Button(Copy.t(.profileSave)) {
+                                let t = draft.trimmingCharacters(in: .whitespaces)
+                                if t.isEmpty { inbox.nicknames[m.handle] = nil } else { inbox.nicknames[m.handle] = t }
+                                editing = nil
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 46 * scale)
+                            .foregroundColor(.white)
+                            .background(Gradients.brand)
+                            .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
+                        }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 46 * scale)
-                    .foregroundColor(.white)
-                    .background(Gradients.brand)
-                    .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
+                    .padding(20 * scale)
+                    .background(Light.background)
+                    .clipShape(RoundedRectangle(cornerRadius: 20 * scale, style: .continuous))
                 }
+                .ignoresSafeArea(.container, edges: .bottom)
             }
-            .padding(20 * scale)
         }
     }
 }
@@ -341,7 +506,6 @@ struct ChatMediaView: View {
     @Environment(\.systemSafeInsets) private var insets
 
     var body: some View {
-        let media = (inbox.threads[chat.id] ?? []).filter { $0.kind == .image || $0.kind == .video || $0.mediaURL != nil }
         VStack {
             HStack {
                 Button(action: onBack) {
@@ -352,15 +516,109 @@ struct ChatMediaView: View {
             }
             .padding(.horizontal, 12 * scale)
             .padding(.top, insets.top)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
-                ForEach(media) { msg in
-                    LocalThumb(url: msg.mediaURL, fallback: chat.color)
-                        .aspectRatio(1, contentMode: .fill)
-                        .clipped()
-                }
-            }
+            SharedMediaTabs(chat: chat, inbox: inbox)
             Spacer()
         }
         .background(Light.background.ignoresSafeArea())
+    }
+}
+
+struct SharedMediaTabs: View {
+    let chat: InboxChat
+    @ObservedObject var inbox: InboxController
+    @State private var tab = 0
+    @Environment(\.uiScale) private var scale
+
+    var body: some View {
+        let thread = inbox.threads[chat.id] ?? []
+        let images = thread.filter { $0.kind == .image }
+        let docs = thread.filter { $0.kind == .document }
+        let links = thread.filter { $0.kind == .location || $0.text.contains("http://") || $0.text.contains("https://") }
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                tabBtn(0, Copy.t(.inboxImages), grid: true)
+                tabBtn(1, Copy.t(.inboxDocs), grid: false)
+                tabBtn(2, Copy.t(.inboxLinks), grid: false)
+            }
+            Color(rgb: 0xF0F0F0).frame(height: 1)
+            if tab == 0 {
+                if images.isEmpty {
+                    ForEach(0..<2, id: \.self) { _ in
+                        HStack(spacing: 2) {
+                            ForEach(0..<3, id: \.self) { _ in
+                                Color(rgb: chat.color).opacity(0.18).aspectRatio(1, contentMode: .fit)
+                            }
+                        }
+                    }
+                } else {
+                    let rows = stride(from: 0, to: images.count, by: 3).map { Array(images[$0..<min($0 + 3, images.count)]) }
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        HStack(spacing: 2) {
+                            ForEach(row) { msg in
+                                LocalThumb(url: msg.mediaURL, fallback: chat.color).aspectRatio(1, contentMode: .fill).clipped()
+                            }
+                            if row.count < 3 {
+                                ForEach(0..<(3 - row.count), id: \.self) { i in
+                                    Color.clear.aspectRatio(1, contentMode: .fit).id(i)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if tab == 1 {
+                if docs.isEmpty {
+                    AppText(Copy.t(.inboxDocs), style: Type.caption, color: Light.sub).frame(maxWidth: .infinity).padding(24 * scale)
+                } else {
+                    ForEach(docs) { msg in
+                        HStack(spacing: 12 * scale) {
+                            RoundedRectangle(cornerRadius: 10 * scale).fill(Color(rgb: 0xEEF2FF)).frame(width: 40 * scale, height: 40 * scale)
+                                .overlay(ChatIco.doc(Dark.primary, side: 18 * scale))
+                            VStack(alignment: .leading) {
+                                AppText(msg.text.isEmpty ? Copy.t(.inboxDocument) : msg.text, style: Type.labelStrong, color: Light.text, lineLimit: 1)
+                                AppText(msg.time, style: Type.caption, color: Light.sub)
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 16 * scale)
+                        .padding(.vertical, 12 * scale)
+                    }
+                }
+            } else {
+                if links.isEmpty {
+                    AppText(Copy.t(.inboxLinks), style: Type.caption, color: Light.sub).frame(maxWidth: .infinity).padding(24 * scale)
+                } else {
+                    ForEach(links) { msg in
+                        HStack(spacing: 12 * scale) {
+                            RoundedRectangle(cornerRadius: 10 * scale).fill(Color(rgb: 0xECFDF5)).frame(width: 40 * scale, height: 40 * scale)
+                                .overlay(ChatIco.link(Color(rgb: 0x10B981), side: 18 * scale))
+                            VStack(alignment: .leading) {
+                                AppText(msg.text.isEmpty ? Copy.t(.inboxLocation) : msg.text, style: Type.labelStrong, color: Light.text, lineLimit: 1)
+                                AppText(msg.time, style: Type.caption, color: Light.sub)
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 16 * scale)
+                        .padding(.vertical, 12 * scale)
+                    }
+                }
+            }
+        }
+    }
+
+    private func tabBtn(_ id: Int, _ label: String, grid: Bool) -> some View {
+        let on = tab == id
+        return Button { tab = id } label: {
+            VStack(spacing: 6 * scale) {
+                HStack(spacing: 6 * scale) {
+                    if id == 0 { ChatIco.imagesGrid(on ? Dark.primary : Color(rgb: 0x888888), side: 16 * scale) }
+                    else if id == 1 { ChatIco.doc(on ? Dark.primary : Color(rgb: 0x888888), side: 16 * scale) }
+                    else { ChatIco.link(on ? Dark.primary : Color(rgb: 0x888888), side: 16 * scale) }
+                    AppText(label, style: Type.labelStrong, color: on ? Dark.primary : Color(rgb: 0x888888), sizeOverride: 13)
+                }
+                .frame(maxWidth: .infinity, minHeight: 36 * scale)
+                Rectangle().fill(on ? Dark.primary : Color.clear).frame(height: 2)
+            }
+        }
+        .buttonStyle(.plain)
     }
 }
