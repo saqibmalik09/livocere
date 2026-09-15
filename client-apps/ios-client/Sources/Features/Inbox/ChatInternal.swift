@@ -1,4 +1,5 @@
 import SwiftUI
+import Photos
 
 struct ChatProfileView: View {
     let chat: InboxChat
@@ -209,6 +210,8 @@ struct ThemePickerView: View {
     @State private var previewBubble: UInt32?
     @State private var gallery = false
     @State private var tab = 0
+    @State private var recents: [RecentThumb] = []
+    @State private var pickedRecent: String?
 
     var body: some View {
         let sel = min(inbox.themeIndex, chatThemes.count - 1)
@@ -257,26 +260,47 @@ struct ThemePickerView: View {
             .clipShape(Capsule())
             .padding(.horizontal, 16 * scale)
             if tab == 0 {
-            HStack {
-                AppText(Copy.t(.inboxWallpaper), style: Type.labelBold, color: Light.text, sizeOverride: 14)
-                Spacer()
-                Button { gallery = true } label: {
-                    AppText(Copy.t(.inboxGallery), style: Type.labelBold, color: Dark.primary, sizeOverride: 12)
-                        .padding(.horizontal, 12 * scale).padding(.vertical, 8 * scale)
-                        .background(Color(rgb: 0xF3E8FF)).clipShape(Capsule())
-                }
-                if let wall {
-                    Button { inbox.wallpapers[chat.id] = wall } label: {
-                        Circle().fill(Dark.primary).frame(width: 32 * scale, height: 32 * scale)
-                            .overlay(ChatIco.tick(.white, side: 14 * scale))
+            VStack(alignment: .leading, spacing: 10 * scale) {
+                if !recents.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8 * scale) {
+                            ForEach(recents) { item in
+                                Button {
+                                    pickedRecent = item.id
+                                    exportWall(item.asset)
+                                } label: {
+                                    ZStack(alignment: .topTrailing) {
+                                        Image(uiImage: item.image)
+                                            .resizable().scaledToFill()
+                                            .frame(width: 64 * scale, height: 64 * scale)
+                                            .clipped()
+                                            .clipShape(RoundedRectangle(cornerRadius: 10 * scale))
+                                        if pickedRecent == item.id {
+                                            Circle().fill(Dark.primary).frame(width: 18 * scale, height: 18 * scale)
+                                                .overlay(ChatIco.tick(.white, side: 10 * scale))
+                                                .padding(4 * scale)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
-                    Button {
-                        inbox.wallpapers[chat.id] = nil
-                        previewWall = nil
-                    } label: {
-                        AppText(Copy.t(.inboxRemove), style: Type.labelBold, color: Color(rgb: 0xEF4444), sizeOverride: 12)
+                }
+                HStack {
+                    Button { gallery = true } label: {
+                        AppText(Copy.t(.inboxSeeAll), style: Type.labelBold, color: Dark.primary, sizeOverride: 12)
                             .padding(.horizontal, 12 * scale).padding(.vertical, 8 * scale)
-                            .background(Color(rgb: 0xFEE2E2)).clipShape(Capsule())
+                            .background(Color(rgb: 0xF3E8FF)).clipShape(Capsule())
+                    }
+                    if wall != nil {
+                        Button {
+                            inbox.wallpapers[chat.id] = nil
+                            previewWall = nil
+                        } label: {
+                            AppText(Copy.t(.inboxRemove), style: Type.labelBold, color: Color(rgb: 0xEF4444), sizeOverride: 12)
+                                .padding(.horizontal, 12 * scale).padding(.vertical, 8 * scale)
+                                .background(Color(rgb: 0xFEE2E2)).clipShape(Capsule())
+                        }
                     }
                 }
             }
@@ -334,14 +358,20 @@ struct ThemePickerView: View {
             }
         .background(Light.background.ignoresSafeArea())
         .sheet(isPresented: $gallery) {
-            DeviceGalleryView { url in
-                previewWall = url.absoluteString
-                gallery = false
-            } onClose: { gallery = false }
+            DeviceGalleryView(
+                onPick: { url in
+                    previewWall = url.absoluteString
+                    inbox.wallpapers[chat.id] = url.absoluteString
+                    gallery = false
+                },
+                onClose: { gallery = false },
+                confirmPick: true
+            )
         }
         .onAppear {
             previewWall = inbox.wallpapers[chat.id]
             previewBubble = inbox.bubbleColors[chat.id]
+            fetchRecentThumbs(limit: 8) { recents = $0 }
         }
     }
 
@@ -355,6 +385,13 @@ struct ThemePickerView: View {
         }
         .padding(.horizontal, 12 * scale)
         .padding(.top, insets.top)
+    }
+
+    private func exportWall(_ asset: PHAsset) {
+        exportPhotoAsset(asset) { url in
+            previewWall = url.absoluteString
+            inbox.wallpapers[chat.id] = url.absoluteString
+        }
     }
 }
 

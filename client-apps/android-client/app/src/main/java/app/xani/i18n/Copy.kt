@@ -149,6 +149,11 @@ class Copy(private val lang: String) {
         const val InboxUnsend = "inbox.unsend"
         const val InboxDeleteMsg = "inbox.delete_msg"
         const val InboxRemove = "inbox.remove"
+        const val InboxFromYou = "inbox.from_you"
+        const val InboxCreatePoll = "inbox.create_poll"
+        const val InboxAskQuestion = "inbox.ask_question"
+        const val InboxLeavePoll = "inbox.leave_poll"
+        const val InboxMultiple = "inbox.multiple"
         const val InboxPhotoStory = "inbox.photo_story"
         const val InboxVideoStory = "inbox.video_story"
         const val InboxOpenCamera = "inbox.open_camera"
@@ -340,6 +345,11 @@ private val En = mapOf(
     Copy.InboxUnsend to "Unsend",
     Copy.InboxDeleteMsg to "Delete",
     Copy.InboxRemove to "Remove",
+    Copy.InboxFromYou to "From you",
+    Copy.InboxCreatePoll to "Create poll",
+    Copy.InboxAskQuestion to "Ask a question",
+    Copy.InboxLeavePoll to "Leave poll",
+    Copy.InboxMultiple to "Allow multiple answers",
     Copy.InboxPhotoStory to "Photo Story",
     Copy.InboxVideoStory to "Video Story",
     Copy.InboxOpenCamera to "Open Camera",

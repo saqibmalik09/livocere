@@ -137,17 +137,21 @@ internal fun MessageActionOverlay(
                     .clip(RoundedCornerShape(rdp(16)))
                     .background(Color.White),
             ) {
+                var expandDel by remember { mutableStateOf(false) }
                 ActionRow(copy.t(Copy.InboxReply), { ChatIco.Reply(icon) }, ink, onReply)
                 ActionRow(copy.t(Copy.InboxForward), { ChatIco.Forward(icon) }, ink, onForward)
+                ActionRow(copy.t(Copy.InboxDeleteMsg), { ChatIco.Trash(Color(0xFFEF4444), rdp(18)) }, Color(0xFFEF4444), { expandDel = !expandDel })
+                if (expandDel) {
+                    ActionRow(copy.t(Copy.InboxFromYou), { ChatIco.Trash(icon, rdp(16)) }, ink, onDelete)
+                    if (msg.mine) {
+                        ActionRow(copy.t(Copy.InboxEveryone), { ChatIco.Unsend(Color(0xFFEF4444), rdp(16)) }, Color(0xFFEF4444), onUnsend)
+                    }
+                }
                 ActionRow(copy.t(Copy.InboxCopyAction), { ChatIco.CopyLines(icon) }, ink, onCopy)
                 if (msg.kind == MsgKind.Image || msg.kind == MsgKind.Video) {
                     ActionRow(copy.t(Copy.InboxDownload), { ChatIco.Download(icon) }, ink, onDownload)
                 }
-                ActionRow(copy.t(Copy.InboxMore), { ChatIco.MoreH(icon, rdp(18)) }, ink, onMore, last = !msg.mine)
-                if (msg.mine) {
-                    ActionRow(copy.t(Copy.InboxDeleteMsg), { ChatIco.Trash(Color(0xFFEF4444), rdp(18)) }, Color(0xFFEF4444), onDelete)
-                    ActionRow(copy.t(Copy.InboxUnsend), { ChatIco.Unsend(Color(0xFFEF4444), rdp(18)) }, Color(0xFFEF4444), onUnsend, last = true)
-                }
+                ActionRow(copy.t(Copy.InboxMore), { ChatIco.MoreH(icon, rdp(18)) }, ink, onMore, last = true)
             }
         }
     }

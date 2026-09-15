@@ -27,6 +27,7 @@ struct ChatThreadView: View {
     @State private var moreOpen = false
     @State private var injectPaste: String?
     @State private var scrolledAway = false
+    @State private var viewMedia: ChatMessage?
     @FocusState private var composerFocus: Bool
 
     var body: some View {
@@ -151,13 +152,13 @@ struct ChatThreadView: View {
                     scrolledAway = minY > UIScreen.main.bounds.height - 80
                 }
                 .onChange(of: msgs.count) { _ in
-                    if !scrolledAway, let last = msgs.last?.id {
-                        proxy.scrollTo(last, anchor: .bottom)
+                    if let last = msgs.last, last.mine || !scrolledAway {
+                        proxy.scrollTo(last.id, anchor: .bottom)
                     }
                 }
             }
             .overlay(alignment: .bottom) {
-                if !scrolledAway || swipe > 4 {
+                if msgs.isEmpty {
                     vanishHint
                 }
             }
@@ -178,6 +179,7 @@ struct ChatThreadView: View {
         .overlay(emojiOverlay)
         .overlay(forwardOverlay)
         .overlay(infoOverlay)
+        .overlay(mediaOverlay)
         .overlay(alignment: .bottom) {
             if copied {
                 AppText(Copy.t(.inboxCopied), style: Type.labelBold, color: .white, sizeOverride: 13)
@@ -245,6 +247,7 @@ struct ChatThreadView: View {
                             ZStack(alignment: .bottomTrailing) {
                                 LocalThumb(url: msg.mediaURL, fallback: chat.color)
                                     .frame(width: 220 * scale, height: 160 * scale)
+                                    .onTapGesture { viewMedia = msg }
                                 if msg.kind == .video {
                                     Circle().fill(Color.white.opacity(0.9)).frame(width: 48 * scale, height: 48 * scale)
                                         .overlay(ChatIco.play(Color(rgb: 0x111111), side: 18 * scale))
@@ -359,7 +362,25 @@ struct ChatThreadView: View {
             .frame(width: 210 * scale, alignment: .leading)
         case .location: AppText("📍 \(msg.text)", style: Type.label, color: color)
         case .document: AppText("📄 \(msg.text)", style: Type.label, color: color)
-        case .poll: AppText("📊 \(msg.text)", style: Type.label, color: color)
+        case .poll:
+            let lines = msg.text.split(whereSeparator: \.isNewline).map(String.init)
+            let question = lines.first ?? ""
+            let opts = Array(lines.dropFirst()).filter { $0 != "#multi" && !$0.isEmpty }
+            VStack(alignment: .leading, spacing: 6 * scale) {
+                if !question.isEmpty {
+                    AppText(question, style: Type.labelBold, color: color, sizeOverride: 14)
+                }
+                ForEach(opts, id: \.self) { opt in
+                    HStack(spacing: 8 * scale) {
+                        Circle().stroke(color.opacity(0.55), lineWidth: 1.5).frame(width: 16 * scale, height: 16 * scale)
+                        AppText(opt, style: Type.label, color: color, sizeOverride: 13)
+                    }
+                    .padding(.horizontal, 10 * scale)
+                    .padding(.vertical, 8 * scale)
+                    .background((msg.mine ? Color.white.opacity(0.16) : Color.black.opacity(0.05)))
+                    .clipShape(RoundedRectangle(cornerRadius: 10 * scale))
+                }
+            }
         case .event: AppText("📅 \(msg.text)", style: Type.label, color: color)
         case .text: AppText(msg.text, style: Type.label, color: color)
         }
@@ -390,10 +411,16 @@ struct ChatThreadView: View {
     }
 
     private var vanishHint: some View {
-        VanishProgressRing(progress: min(1, swipe / 90), vanish: vanish)
-            .frame(width: 44 * scale, height: 44 * scale)
-            .contentShape(Rectangle())
-            .gesture(
+        ZStack(alignment: .bottom) {
+            Color.clear
+            VanishProgressRing(progress: min(1, swipe / 90), vanish: vanish)
+                .frame(width: 44 * scale, height: 44 * scale)
+                .padding(.bottom, 6 * scale)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 96 * scale)
+        .contentShape(Rectangle())
+        .gesture(
             DragGesture(minimumDistance: 8)
                 .onChanged { v in
                     let next = max(0, min(90, -v.translation.height))
@@ -536,6 +563,23 @@ struct ChatThreadView: View {
     private var infoOverlay: some View {
         if let info = infoMsg {
             MessageInfoSheet(msg: info, theme: theme, onDismiss: { infoMsg = nil })
+        }
+    }
+
+    @ViewBuilder
+    private var mediaOverlay: some View {
+        if let m = viewMedia {
+            ZStack(alignment: .topLeading) {
+                Color.black.ignoresSafeArea()
+                LocalThumb(url: m.mediaURL, fallback: 0x111111)
+                    .ignoresSafeArea()
+                Button { viewMedia = nil } label: {
+                    Circle().fill(Color.black.opacity(0.45)).frame(width: 40 * scale, height: 40 * scale)
+                        .overlay(ChatIco.close(.white, side: 16 * scale))
+                }
+                .padding(.top, insets.top)
+                .padding(12 * scale)
+            }
         }
     }
 }

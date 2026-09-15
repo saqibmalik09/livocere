@@ -7,7 +7,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
-import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
@@ -58,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -337,9 +337,10 @@ fun CameraPreview(
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
                         session.open(context, this@apply, front)
+                        if (w < 32 || h < 32) post { session.open(context, this@apply, front) }
                     }
                     override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                        session.relayout(this@apply)
+                        session.open(context, this@apply, front)
                     }
                     override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
                         session.close()
@@ -372,6 +373,7 @@ private class Camera2Session {
         val id = pick(mgr, front) ?: return
         val vw = view.width.coerceAtLeast(1)
         val vh = view.height.coerceAtLeast(1)
+        if (vw < 32 || vh < 32) return
         val size = chooseSize(mgr, id, vw, vh)
         val rot = view.display?.rotation ?: Surface.ROTATION_0
         val key = "$id-${size.width}x${size.height}-$front-$rot"
@@ -459,11 +461,12 @@ private class Camera2Session {
 private fun fillCenter(viewW: Int, viewH: Int, bufW: Int, bufH: Int, rotation: Int, front: Boolean): Matrix {
     val matrix = Matrix()
     if (viewW <= 0 || viewH <= 0 || bufW <= 0 || bufH <= 0) return matrix
-    val scale = maxOf(viewW.toFloat() / bufW, viewH.toFloat() / bufH)
-    val dx = (viewW - bufW * scale) * 0.5f
-    val dy = (viewH - bufH * scale) * 0.5f
+    val swap = viewH > viewW && bufW > bufH
+    val srcW = if (swap) bufH.toFloat() else bufW.toFloat()
+    val srcH = if (swap) bufW.toFloat() else bufH.toFloat()
+    val scale = maxOf(viewW / srcW, viewH / srcH)
     matrix.setScale(scale, scale)
-    matrix.postTranslate(dx, dy)
+    matrix.postTranslate((viewW - srcW * scale) * 0.5f, (viewH - srcH * scale) * 0.5f)
     if (front) matrix.postScale(-1f, 1f, viewW / 2f, viewH / 2f)
     return matrix
 }
@@ -700,11 +703,13 @@ fun DeviceGallerySheet(
     copy: Copy,
     onClose: () -> Unit,
     onPick: (Uri) -> Unit,
+    confirmPick: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var uris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var allowed by remember { mutableStateOf(hasMediaRead(context)) }
+    var selected by remember { mutableStateOf<Uri?>(null) }
     val mediaPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         allowed = granted.values.any { it }
         if (allowed) scope.launch { uris = withContext(Dispatchers.IO) { loadRecentUris(context, 80) } }
@@ -729,6 +734,16 @@ fun DeviceGallerySheet(
                 ChatIco.Close(Color(0xFF111111), rdp(16))
             }
             XaniText(copy.t(Copy.InboxGallery), Type.LabelBold, color = Color(0xFF111111), fontSizeOverride = 16f, modifier = Modifier.weight(1f))
+            if (confirmPick && selected != null) {
+                Box(
+                    Modifier
+                        .size(rdp(36))
+                        .clip(CircleShape)
+                        .background(Dark.Primary)
+                        .pressable { selected?.let(onPick) },
+                    contentAlignment = Alignment.Center,
+                ) { ChatIco.Tick(Color.White, rdp(14)) }
+            }
         }
         if (!allowed) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -751,14 +766,30 @@ fun DeviceGallerySheet(
                 verticalArrangement = Arrangement.spacedBy(rdp(4)),
             ) {
                 items(uris, key = { it.toString() }) { uri ->
-                    LocalThumb(
-                        uri = uri.toString(),
-                        modifier = Modifier
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(rdp(6)))
-                            .pressable { onPick(uri) },
-                        fallback = Color(0xFFE5E7EB),
-                    )
+                    val on = selected == uri
+                    Box {
+                        LocalThumb(
+                            uri = uri.toString(),
+                            modifier = Modifier
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(rdp(6)))
+                                .pressable {
+                                    if (confirmPick) selected = uri else onPick(uri)
+                                },
+                            fallback = Color(0xFFE5E7EB),
+                        )
+                        if (confirmPick && on) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(rdp(6))
+                                    .size(rdp(22))
+                                    .clip(CircleShape)
+                                    .background(Dark.Primary),
+                                contentAlignment = Alignment.Center,
+                            ) { ChatIco.Tick(Color.White, rdp(12)) }
+                        }
+                    }
                 }
             }
         }
@@ -769,7 +800,7 @@ fun DeviceGallerySheet(
 fun ContactPickSheet(
     copy: Copy,
     onClose: () -> Unit,
-    onPick: (DeviceContact) -> Unit,
+    onPick: (List<DeviceContact>) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -777,6 +808,7 @@ fun ContactPickSheet(
     var allowed by remember { mutableStateOf(hasContactsRead(context)) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    val picked = remember { mutableStateListOf<Long>() }
     val contactPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         allowed = ok
         if (ok) scope.launch { people = withContext(Dispatchers.IO) { loadDeviceContacts(context) } }
@@ -825,6 +857,16 @@ fun ContactPickSheet(
             Box(Modifier.size(rdp(36)).pressable { searching = !searching }, contentAlignment = Alignment.Center) {
                 ChatIco.Search(Color(0xFF555555), rdp(18))
             }
+            if (picked.isNotEmpty()) {
+                Box(
+                    Modifier
+                        .size(rdp(36))
+                        .clip(CircleShape)
+                        .background(Dark.Primary)
+                        .pressable { onPick(people.filter { it.id in picked }) },
+                    contentAlignment = Alignment.Center,
+                ) { ChatIco.Tick(Color.White, rdp(14)) }
+            }
         }
         if (!allowed) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -841,10 +883,13 @@ fun ContactPickSheet(
         } else {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = rdp(16))) {
                 items(shown, key = { it.id.toString() + it.number }) { c ->
+                    val on = c.id in picked
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .pressable { onPick(c) }
+                            .pressable {
+                                if (on) picked.remove(c.id) else picked.add(c.id)
+                            }
                             .padding(horizontal = rdp(16), vertical = rdp(8)),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -864,9 +909,16 @@ fun ContactPickSheet(
                                 XaniText(c.number, Type.Caption, color = Color(0xFF888888), maxLines = 1)
                             }
                         }
+                        if (on) {
+                            Box(
+                                Modifier.size(rdp(22)).clip(CircleShape).background(Dark.Primary),
+                                contentAlignment = Alignment.Center,
+                            ) { ChatIco.Tick(Color.White, rdp(12)) }
+                        }
                     }
                 }
             }
         }
     }
 }
+

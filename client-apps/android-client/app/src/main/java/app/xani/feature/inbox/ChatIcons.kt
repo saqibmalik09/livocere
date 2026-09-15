@@ -477,6 +477,13 @@ object ChatIco {
     )
 
     @Composable
+    fun Minus(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        listOf(VShape.Line(3f, 9f, 15f, 9f, stroke(tint, 2f))),
+        18f,
+        Modifier.size(size),
+    )
+
+    @Composable
     fun Reply(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
         listOf(
             VShape.D("M3 14l1.5-4L12 3l3 3-7.5 7.5L3 14z", stroke(tint, 1.4f)),

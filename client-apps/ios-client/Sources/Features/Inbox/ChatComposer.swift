@@ -20,6 +20,7 @@ struct ChatComposer: View {
     @State private var contacts = false
     @State private var emojiPad = false
     @State private var docs = false
+    @State private var poll = false
     @State private var recorder = VoiceRecorder()
     @State private var pending: PendingAttach?
     @State private var locator = LocationPin()
@@ -158,7 +159,7 @@ struct ChatComposer: View {
             if emojiPad && !recording { emojiPadView }
         }
         .background(vanish ? Color(rgb: 0x0D0D12) : Color.white)
-        .sheet(isPresented: $camera) {
+        .fullScreenCover(isPresented: $camera) {
             ChatCameraSheet(
                 onShot: { url in
                     pending = PendingAttach(kind: .image, url: url)
@@ -184,8 +185,12 @@ struct ChatComposer: View {
         }
         .sheet(isPresented: $contacts) {
             ContactPickView(
-                onPick: { name, url in
-                    pending = PendingAttach(kind: .contact, url: url, label: name)
+                onPick: { names in
+                    if names.count == 1 {
+                        pending = PendingAttach(kind: .contact, url: nil, label: names[0])
+                    } else {
+                        for name in names { inbox.send(chatId: chat.id, text: name, kind: .contact) }
+                    }
                     contacts = false
                     attach = false
                 },
@@ -197,6 +202,15 @@ struct ChatComposer: View {
                 pending = PendingAttach(kind: .document, url: url)
                 attach = false
             }
+        }
+        .fullScreenCover(isPresented: $poll) {
+            CreatePollView(
+                onLeave: { poll = false },
+                onSend: { body in
+                    inbox.send(chatId: chat.id, text: body, kind: .poll)
+                    poll = false
+                }
+            )
         }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             if recording && !paused { secs += 1 }
@@ -329,7 +343,7 @@ struct ChatComposer: View {
                 }
             }),
             (.inboxDocument, 4, { docs = true; attach = false }),
-            (.inboxPoll, 5, { inbox.send(chatId: chat.id, text: "Weekend practice?", kind: .poll); attach = false }),
+            (.inboxPoll, 5, { poll = true; attach = false }),
             (.inboxEvent, 6, { inbox.send(chatId: chat.id, text: "Collab shoot · Sat 3pm", kind: .event); attach = false }),
             (.inboxAi, 7, { inbox.send(chatId: chat.id, text: "AI image", kind: .ai); attach = false }),
         ]
@@ -425,5 +439,86 @@ final class LocationPin: NSObject, CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         onFix?("📍 Location")
         onFix = nil
+    }
+}
+
+struct CreatePollView: View {
+    var onLeave: () -> Void
+    var onSend: (String) -> Void
+    @Environment(\.uiScale) private var scale
+    @State private var question = ""
+    @State private var options = ["", ""]
+    @State private var multi = false
+
+    private var ready: Bool { !question.trimmingCharacters(in: .whitespaces).isEmpty && options.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count >= 2 }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button(action: onLeave) { ChatIco.close(Color(rgb: 0x111111), side: 16 * scale) }
+                    .frame(width: 36 * scale, height: 36 * scale)
+                AppText(Copy.t(.inboxLeavePoll), style: Type.labelStrong, color: Color(rgb: 0x555555), sizeOverride: 13)
+                Spacer()
+                Button {
+                    let opts = options.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                    var body = question.trimmingCharacters(in: .whitespacesAndNewlines)
+                    for o in opts { body += "\n" + o }
+                    if multi { body += "\n#multi" }
+                    onSend(body)
+                } label: {
+                    AppText(Copy.t(.inboxSendBtn), style: Type.labelBold, color: ready ? .white : Color(rgb: 0x9CA3AF), sizeOverride: 13)
+                        .padding(.horizontal, 14 * scale).padding(.vertical, 8 * scale)
+                        .background(ready ? Dark.primary : Color(rgb: 0xE5E7EB))
+                        .clipShape(Capsule())
+                }
+                .disabled(!ready)
+            }
+            .padding(8 * scale)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12 * scale) {
+                    AppText(Copy.t(.inboxCreatePoll), style: Type.labelBold, color: Color(rgb: 0x111111), sizeOverride: 22)
+                    AppText(Copy.t(.inboxAskQuestion), style: Type.labelStrong, color: Color(rgb: 0x555555), sizeOverride: 13)
+                    TextField(Copy.t(.inboxAskQuestion), text: $question)
+                        .padding(12 * scale)
+                        .background(Color(rgb: 0xF5F5F5))
+                        .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
+                    HStack {
+                        AppText(Copy.t(.inboxOptions), style: Type.labelStrong, color: Color(rgb: 0x555555), sizeOverride: 13)
+                        Spacer()
+                        Button { if options.count < 12 { options.append("") } } label: {
+                            ChatIco.plus(Dark.primary, side: 18 * scale)
+                        }
+                    }
+                    ForEach(options.indices, id: \.self) { i in
+                        HStack {
+                            TextField("\(Copy.t(.inboxOptions)) \(i + 1)", text: $options[i])
+                                .padding(12 * scale)
+                                .background(Color(rgb: 0xF5F5F5))
+                                .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
+                            if i >= 2 {
+                                Button { options.remove(at: i) } label: {
+                                    ChatIco.minus(Color(rgb: 0xEF4444), side: 16 * scale)
+                                }
+                                .frame(width: 36 * scale, height: 36 * scale)
+                            }
+                        }
+                    }
+                    HStack {
+                        AppText(Copy.t(.inboxMultiple), style: Type.labelStrong, color: Color(rgb: 0x111111), sizeOverride: 14)
+                        Spacer()
+                        Button { multi.toggle() } label: {
+                            Capsule().fill(multi ? Dark.primary : Color(rgb: 0xE5E7EB))
+                                .frame(width: 44 * scale, height: 26 * scale)
+                                .overlay(alignment: multi ? .trailing : .leading) {
+                                    Circle().fill(Color.white).frame(width: 20 * scale, height: 20 * scale).padding(3 * scale)
+                                }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16 * scale)
+                .padding(.bottom, 24 * scale)
+            }
+        }
+        .background(Color.white.ignoresSafeArea())
     }
 }

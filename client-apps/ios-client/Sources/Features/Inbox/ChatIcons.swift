@@ -198,6 +198,10 @@ enum ChatIco {
         ], viewport: 18, side: side)
     }
 
+    static func minus(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([.line(3, 9, 15, 9, .stroke(tint, 2))], viewport: 18, side: side)
+    }
+
     static func reply(_ tint: Color, side: CGFloat) -> some View {
         VectorCanvas([
             .data("M3 14l1.5-4L12 3l3 3-7.5 7.5L3 14z", .stroke(tint, 1.4)),

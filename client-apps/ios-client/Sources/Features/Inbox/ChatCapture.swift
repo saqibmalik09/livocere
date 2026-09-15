@@ -326,10 +326,51 @@ struct ChatCameraSheet: View {
     }
 }
 
-private struct RecentThumb: Identifiable {
+struct RecentThumb: Identifiable {
     let id: String
     let image: UIImage
     let asset: PHAsset
+}
+
+func fetchRecentThumbs(limit: Int, done: @escaping ([RecentThumb]) -> Void) {
+    PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
+        guard status == .authorized || status == .limited else {
+            DispatchQueue.main.async { done([]) }
+            return
+        }
+        let opts = PHFetchOptions()
+        opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        opts.fetchLimit = limit
+        let result = PHAsset.fetchAssets(with: .image, options: opts)
+        let mgr = PHImageManager.default()
+        var out: [RecentThumb] = []
+        let lock = NSLock()
+        let group = DispatchGroup()
+        result.enumerateObjects { asset, _, _ in
+            group.enter()
+            mgr.requestImage(for: asset, targetSize: CGSize(width: 240, height: 240), contentMode: .aspectFill, options: nil) { image, _ in
+                if let image {
+                    lock.lock()
+                    out.append(RecentThumb(id: asset.localIdentifier, image: image, asset: asset))
+                    lock.unlock()
+                }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) { done(out) }
+    }
+}
+
+func exportPhotoAsset(_ asset: PHAsset, done: @escaping (URL) -> Void) {
+    let opts = PHImageRequestOptions()
+    opts.deliveryMode = .highQualityFormat
+    opts.isNetworkAccessAllowed = false
+    PHImageManager.default().requestImageDataAndOrientation(for: asset, options: opts) { data, _, _, _ in
+        guard let data else { return }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("cap_\(UUID().uuidString).jpg")
+        try? data.write(to: url, options: .atomic)
+        DispatchQueue.main.async { done(url) }
+    }
 }
 
 struct LocalThumb: View {
@@ -357,9 +398,11 @@ struct LocalThumb: View {
 struct DeviceGalleryView: View {
     var onPick: (URL) -> Void
     var onClose: () -> Void
+    var confirmPick: Bool = false
     @Environment(\.uiScale) private var scale
     @State private var recents: [RecentThumb] = []
     @State private var allowed = false
+    @State private var selected: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -368,6 +411,16 @@ struct DeviceGalleryView: View {
                     .frame(width: 36 * scale, height: 36 * scale)
                 AppText(Copy.t(.inboxGallery), style: Type.labelBold, color: Color(rgb: 0x111111), sizeOverride: 16)
                 Spacer()
+                if confirmPick, selected != nil {
+                    Button {
+                        if let id = selected, let item = recents.first(where: { $0.id == id }) {
+                            exportAsset(item.asset)
+                        }
+                    } label: {
+                        Circle().fill(Dark.primary).frame(width: 36 * scale, height: 36 * scale)
+                            .overlay(ChatIco.tick(.white, side: 14 * scale))
+                    }
+                }
             }
             .padding(12 * scale)
             if recents.isEmpty && !allowed {
@@ -383,12 +436,21 @@ struct DeviceGalleryView: View {
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4 * scale), count: 3), spacing: 4 * scale) {
                         ForEach(recents) { item in
-                            Button { exportAsset(item.asset) } label: {
-                                Image(uiImage: item.image)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .aspectRatio(1, contentMode: .fill)
-                                    .clipped()
+                            Button {
+                                if confirmPick { selected = item.id } else { exportAsset(item.asset) }
+                            } label: {
+                                ZStack(alignment: .topTrailing) {
+                                    Image(uiImage: item.image)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .aspectRatio(1, contentMode: .fill)
+                                        .clipped()
+                                    if confirmPick && selected == item.id {
+                                        Circle().fill(Dark.primary).frame(width: 22 * scale, height: 22 * scale)
+                                            .overlay(ChatIco.tick(.white, side: 12 * scale))
+                                            .padding(6 * scale)
+                                    }
+                                }
                             }
                         }
                     }
@@ -441,13 +503,14 @@ struct DeviceGalleryView: View {
 }
 
 struct ContactPickView: View {
-    var onPick: (String, URL?) -> Void
+    var onPick: ([String]) -> Void
     var onClose: () -> Void
     @Environment(\.uiScale) private var scale
     @State private var people: [(id: String, name: String, number: String)] = []
     @State private var allowed = false
     @State private var searching = false
     @State private var query = ""
+    @State private var picked: Set<String> = []
 
     var body: some View {
         let shown = query.isEmpty ? people : people.filter { $0.name.localizedCaseInsensitiveContains(query) || $0.number.contains(query) }
@@ -465,6 +528,12 @@ struct ContactPickView: View {
                     ChatIco.search(Color(rgb: 0x555555), side: 18 * scale)
                 }
                 .frame(width: 36 * scale, height: 36 * scale)
+                if !picked.isEmpty {
+                    Button { onPick(people.filter { picked.contains($0.id) }.map(\.name)) } label: {
+                        Circle().fill(Dark.primary).frame(width: 36 * scale, height: 36 * scale)
+                            .overlay(ChatIco.tick(.white, side: 14 * scale))
+                    }
+                }
             }
             .padding(12 * scale)
             if !allowed {
@@ -478,7 +547,9 @@ struct ContactPickView: View {
                 Spacer()
             } else {
                 List(shown, id: \.id) { c in
-                    Button { onPick(c.name, nil) } label: {
+                    Button {
+                        if picked.contains(c.id) { picked.remove(c.id) } else { picked.insert(c.id) }
+                    } label: {
                         HStack(spacing: 12 * scale) {
                             Circle().fill(Dark.primary.opacity(0.18)).frame(width: 44 * scale, height: 44 * scale)
                                 .overlay(AppText(String(c.name.prefix(1)).uppercased(), style: Type.labelBold, color: Dark.primary, sizeOverride: 16))
@@ -489,6 +560,10 @@ struct ContactPickView: View {
                                 }
                             }
                             Spacer()
+                            if picked.contains(c.id) {
+                                Circle().fill(Dark.primary).frame(width: 22 * scale, height: 22 * scale)
+                                    .overlay(ChatIco.tick(.white, side: 12 * scale))
+                            }
                         }
                     }
                 }

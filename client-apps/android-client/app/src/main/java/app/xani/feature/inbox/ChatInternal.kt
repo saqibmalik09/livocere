@@ -1,5 +1,6 @@
 package app.xani.feature.inbox
 
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -29,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -58,6 +62,8 @@ import app.xani.ui.theme.rdp
 import app.xani.ui.vector.VShape
 import app.xani.ui.vector.VectorCanvas
 import app.xani.ui.vector.stroke
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun ChatProfileScreen(
@@ -470,6 +476,13 @@ fun ThemePickerScreen(chat: InboxChat, inbox: InboxController, copy: Copy, onBac
     var previewBubble by remember { mutableStateOf(inbox.bubbleColors[chat.id]) }
     var galleryOpen by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }
+    val ctx = LocalContext.current
+    var recents by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    LaunchedEffect(tab) {
+        if (tab == 0 && hasMediaRead(ctx)) {
+            recents = withContext(Dispatchers.IO) { loadRecentUris(ctx, 8) }
+        }
+    }
     val wall = previewWall
     val bubble = previewBubble
     if (galleryOpen) {
@@ -482,8 +495,10 @@ fun ThemePickerScreen(chat: InboxChat, inbox: InboxController, copy: Copy, onBac
                 onClose = { galleryOpen = false },
                 onPick = { uri ->
                     previewWall = uri.toString()
+                    inbox.wallpapers[chat.id] = uri.toString()
                     galleryOpen = false
                 },
+                confirmPick = true,
             )
         }
         return
@@ -552,41 +567,63 @@ fun ThemePickerScreen(chat: InboxChat, inbox: InboxController, copy: Copy, onBac
         }
         when (tab) {
             0 -> {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = rdp(16), vertical = rdp(8)),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(rdp(16)))
-                            .background(Color(0xFFF3E8FF))
-                            .pressable { galleryOpen = true }
-                            .padding(horizontal = rdp(12), vertical = rdp(8)),
-                    ) {
-                        XaniText(copy.t(Copy.InboxGallery), Type.LabelBold, color = Dark.Primary, fontSizeOverride = 12f)
+                Column(Modifier.fillMaxWidth().padding(horizontal = rdp(16), vertical = rdp(8))) {
+                    if (recents.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(rdp(8))) {
+                            items(recents, key = { it.toString() }) { uri ->
+                                val on = wall == uri.toString()
+                                Box {
+                                    LocalThumb(
+                                        uri = uri.toString(),
+                                        modifier = Modifier
+                                            .size(rdp(64))
+                                            .clip(RoundedCornerShape(rdp(10)))
+                                            .pressable {
+                                                previewWall = uri.toString()
+                                                inbox.wallpapers[chat.id] = uri.toString()
+                                            },
+                                        fallback = Color(0xFFE5E7EB),
+                                    )
+                                    if (on) {
+                                        Box(
+                                            Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(rdp(4))
+                                                .size(rdp(18))
+                                                .clip(CircleShape)
+                                                .background(Dark.Primary),
+                                            contentAlignment = Alignment.Center,
+                                        ) { ChatIco.Tick(Color.White, rdp(10)) }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(rdp(10)))
                     }
-                    Spacer(Modifier.width(rdp(8)))
-                    if (wall != null) {
-                        Box(
-                            Modifier
-                                .size(rdp(32))
-                                .clip(CircleShape)
-                                .background(Dark.Primary)
-                                .pressable { inbox.wallpapers[chat.id] = wall },
-                            contentAlignment = Alignment.Center,
-                        ) { ChatIco.Tick(Color.White, rdp(14)) }
-                        Spacer(Modifier.width(rdp(8)))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             Modifier
                                 .clip(RoundedCornerShape(rdp(16)))
-                                .background(Color(0xFFFEE2E2))
-                                .pressable {
-                                    inbox.wallpapers.remove(chat.id)
-                                    previewWall = null
-                                }
+                                .background(Color(0xFFF3E8FF))
+                                .pressable { galleryOpen = true }
                                 .padding(horizontal = rdp(12), vertical = rdp(8)),
                         ) {
-                            XaniText(copy.t(Copy.InboxRemove), Type.LabelBold, color = Color(0xFFEF4444), fontSizeOverride = 12f)
+                            XaniText(copy.t(Copy.InboxSeeAll), Type.LabelBold, color = Dark.Primary, fontSizeOverride = 12f)
+                        }
+                        Spacer(Modifier.width(rdp(8)))
+                        if (wall != null) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(rdp(16)))
+                                    .background(Color(0xFFFEE2E2))
+                                    .pressable {
+                                        inbox.wallpapers.remove(chat.id)
+                                        previewWall = null
+                                    }
+                                    .padding(horizontal = rdp(12), vertical = rdp(8)),
+                            ) {
+                                XaniText(copy.t(Copy.InboxRemove), Type.LabelBold, color = Color(0xFFEF4444), fontSizeOverride = 12f)
+                            }
                         }
                     }
                 }

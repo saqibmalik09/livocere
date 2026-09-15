@@ -34,7 +34,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -103,10 +102,12 @@ fun ChatThread(
     var copied by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
     var injectPaste by remember { mutableStateOf<String?>(null) }
+    var viewMedia by remember { mutableStateOf<ChatMessage?>(null) }
 
     BackHandler {
         when {
             pane != ThreadPane.Chat -> pane = ThreadPane.Chat
+            viewMedia != null -> viewMedia = null
             moreOpen -> moreOpen = false
             emojiOpen -> emojiOpen = false
             infoMsg != null -> infoMsg = null
@@ -151,12 +152,7 @@ fun ChatThread(
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current
-    val atLatest by remember {
-        derivedStateOf {
-            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 80
-        }
-    }
-    val showVanish = atLatest || swipe > 2f
+    val showVanish = msgs.isEmpty()
     var vanishArmed by remember { mutableStateOf(false) }
     val nav = WindowInsets.navigationBars.getBottom(density)
     val floor = LocalSystemNav.current.bottomFloorPx
@@ -333,7 +329,11 @@ fun ChatThread(
                         onTap = {
                             keyboard?.hide()
                             focus.clearFocus()
-                            flashId = msg.id
+                            if ((msg.kind == MsgKind.Image || msg.kind == MsgKind.Video || msg.kind == MsgKind.Ai) && !msg.mediaUri.isNullOrBlank()) {
+                                viewMedia = msg
+                            } else {
+                                flashId = msg.id
+                            }
                         },
                         onHold = {
                             keyboard?.hide()
@@ -360,8 +360,8 @@ fun ChatThread(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = rdp(6))
-                        .size(rdp(44))
+                        .fillMaxWidth()
+                        .height(rdp(96))
                         .pointerInput(vanishOn) {
                             detectVerticalDragGestures(
                                 onDragStart = { vanishArmed = false },
@@ -384,9 +384,13 @@ fun ChatThread(
                                 },
                             )
                         },
-                    contentAlignment = Alignment.Center,
+                    contentAlignment = Alignment.BottomCenter,
                 ) {
-                    VanishProgressRing(progress = swipe / 90f, vanish = vanishOn)
+                    VanishProgressRing(
+                        progress = swipe / 90f,
+                        vanish = vanishOn,
+                        modifier = Modifier.padding(bottom = rdp(6)).size(rdp(44)),
+                    )
                 }
             }
         }
@@ -399,14 +403,17 @@ fun ChatThread(
             onSend = { text ->
                 inbox.send(chat.id, text, replyTo = reply?.id)
                 reply = null
+                scope.launch { listState.scrollToItem(0) }
             },
             onMedia = { uri, kind, caption ->
                 inbox.send(chat.id, caption, kind = kind, mediaUri = uri.toString(), replyTo = reply?.id)
                 reply = null
+                scope.launch { listState.scrollToItem(0) }
             },
             onAttachKind = { kind, text ->
                 inbox.send(chat.id, text, kind = kind, replyTo = reply?.id)
                 reply = null
+                scope.launch { listState.scrollToItem(0) }
             },
             device = device,
             modifier = Modifier.imePadding().padding(bottom = navPad),
@@ -551,6 +558,26 @@ fun ChatThread(
                 .padding(horizontal = rdp(16), vertical = rdp(8)),
         ) {
             XaniText(copy.t(Copy.InboxCopied), Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+        }
+    }
+    viewMedia?.let { m ->
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+        ) {
+            LocalThumb(uri = m.mediaUri, modifier = Modifier.fillMaxSize(), fallback = Color.Black)
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(rdp(12))
+                    .size(rdp(40))
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .pressable { viewMedia = null },
+                contentAlignment = Alignment.Center,
+            ) { ChatIco.Close(Color.White, rdp(16)) }
         }
     }
     }
@@ -744,7 +771,7 @@ private fun MessageBubble(
                     MsgKind.Contact -> ContactCard(msg, mine, if (mine) Color.White else theirText)
                     MsgKind.Location -> XaniText("📍 ${msg.text}", Type.Label, color = if (mine) Color.White else theirText)
                     MsgKind.Document -> XaniText("📄 ${msg.text.ifBlank { "Document" }}", Type.Label, color = if (mine) Color.White else theirText)
-                    MsgKind.Poll -> XaniText("📊 ${msg.text}", Type.Label, color = if (mine) Color.White else theirText)
+                    MsgKind.Poll -> PollBubble(msg, mine, if (mine) Color.White else theirText)
                     MsgKind.Event -> XaniText("📅 ${msg.text}", Type.Label, color = if (mine) Color.White else theirText)
                     else -> if (msg.text.isNotBlank()) {
                         XaniText(msg.text, Type.Label, color = if (mine) Color.White else theirText)
@@ -772,6 +799,34 @@ private fun MessageBubble(
                 }
             }
         }
+        }
+    }
+}
+
+@Composable
+private fun PollBubble(msg: ChatMessage, mine: Boolean, ink: Color) {
+    val lines = msg.text.lines()
+    val question = lines.firstOrNull().orEmpty()
+    val opts = lines.drop(1).filter { it.isNotBlank() && it != "#multi" }
+    Column(verticalArrangement = Arrangement.spacedBy(rdp(6))) {
+        if (question.isNotBlank()) XaniText(question, Type.LabelBold, color = ink, fontSizeOverride = 14f)
+        opts.forEach { opt ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(rdp(10)))
+                    .background(if (mine) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.05f))
+                    .padding(horizontal = rdp(10), vertical = rdp(8)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(rdp(16))
+                        .border(rdp(1.5f), ink.copy(alpha = 0.55f), CircleShape),
+                )
+                Spacer(Modifier.width(rdp(8)))
+                XaniText(opt, Type.Label, color = ink, fontSizeOverride = 13f)
+            }
         }
     }
 }

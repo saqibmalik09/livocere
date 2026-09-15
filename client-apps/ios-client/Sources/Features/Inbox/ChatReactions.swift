@@ -27,6 +27,7 @@ struct MessageActionOverlay: View {
     let onUnsend: () -> Void
     let onDismiss: () -> Void
     @Environment(\.uiScale) private var scale
+    @State private var expandDel = false
 
     var body: some View {
         ZStack(alignment: msg.mine ? .trailing : .leading) {
@@ -56,15 +57,18 @@ struct MessageActionOverlay: View {
                 VStack(spacing: 0) {
                     action(Copy.t(.inboxReply), { ChatIco.reply(Color(rgb: 0x333333), side: 18 * scale) }, onReply)
                     action(Copy.t(.inboxForward), { ChatIco.forward(Color(rgb: 0x333333), side: 18 * scale) }, onForward)
+                    action(Copy.t(.inboxDeleteMsg), { ChatIco.trash(Color(rgb: 0xEF4444), side: 18 * scale) }, { expandDel.toggle() }, red: true)
+                    if expandDel {
+                        action(Copy.t(.inboxFromYou), { ChatIco.trash(Color(rgb: 0x333333), side: 16 * scale) }, onDelete)
+                        if msg.mine {
+                            action(Copy.t(.inboxEveryone), { ChatIco.unsend(Color(rgb: 0xEF4444), side: 16 * scale) }, onUnsend, red: true)
+                        }
+                    }
                     action(Copy.t(.inboxCopyAction), { ChatIco.copyLines(Color(rgb: 0x333333), side: 18 * scale) }, onCopy)
                     if msg.kind == .image || msg.kind == .video {
                         action(Copy.t(.inboxDownload), { ChatIco.download(Color(rgb: 0x333333), side: 18 * scale) }, onDownload)
                     }
-                    action(Copy.t(.inboxMore), { ChatIco.moreH(Color(rgb: 0x333333), side: 18 * scale) }, onMore, last: !msg.mine)
-                    if msg.mine {
-                        action(Copy.t(.inboxDeleteMsg), { ChatIco.trash(Color(rgb: 0xEF4444), side: 18 * scale) }, onDelete, red: true)
-                        action(Copy.t(.inboxUnsend), { ChatIco.unsend(Color(rgb: 0xEF4444), side: 18 * scale) }, onUnsend, red: true, last: true)
-                    }
+                    action(Copy.t(.inboxMore), { ChatIco.moreH(Color(rgb: 0x333333), side: 18 * scale) }, onMore, last: true)
                 }
                 .frame(width: 210 * scale, alignment: .leading)
                 .background(Color.white)

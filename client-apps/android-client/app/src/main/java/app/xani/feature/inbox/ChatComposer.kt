@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -20,21 +21,26 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -97,6 +103,7 @@ fun ChatComposer(
     var cameraOpen by remember { mutableStateOf(false) }
     var galleryOpen by remember { mutableStateOf(false) }
     var contactsOpen by remember { mutableStateOf(false) }
+    var pollOpen by remember { mutableStateOf(false) }
     var emojiPad by remember { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
@@ -450,7 +457,11 @@ fun ChatComposer(
                     }
                 },
                 onDocument = { capture.pickDocument(); attach = false },
-                onPoll = { onAttachKind(MsgKind.Poll, "Weekend practice?"); attach = false },
+                onPoll = {
+                    hideKb()
+                    pollOpen = true
+                    attach = false
+                },
                 onEvent = { onAttachKind(MsgKind.Event, "Collab shoot · Sat 3pm"); attach = false },
                 onAi = { onAttachKind(MsgKind.Ai, "AI image"); attach = false },
             )
@@ -472,19 +483,21 @@ fun ChatComposer(
             onDismissRequest = { cameraOpen = false },
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         ) {
-            ChatCameraSheet(
-                copy = copy,
-                onClose = { cameraOpen = false },
-                onShot = { uri ->
-                    pending = PendingAttach(MsgKind.Image, uri)
-                    cameraOpen = false
-                    attach = false
-                },
-                onGallery = {
-                    cameraOpen = false
-                    galleryOpen = true
-                },
-            )
+            Box(Modifier.fillMaxSize()) {
+                ChatCameraSheet(
+                    copy = copy,
+                    onClose = { cameraOpen = false },
+                    onShot = { uri ->
+                        pending = PendingAttach(MsgKind.Image, uri)
+                        cameraOpen = false
+                        attach = false
+                    },
+                    onGallery = {
+                        cameraOpen = false
+                        galleryOpen = true
+                    },
+                )
+            }
         }
     }
     if (galleryOpen) {
@@ -512,14 +525,34 @@ fun ChatComposer(
             ContactPickSheet(
                 copy = copy,
                 onClose = { contactsOpen = false },
-                onPick = { c ->
-                    pending = PendingAttach(
-                        MsgKind.Contact,
-                        uri = c.photo?.let { Uri.parse(it) },
-                        label = c.name,
-                    )
+                onPick = { list ->
+                    if (list.size == 1) {
+                        val c = list.first()
+                        pending = PendingAttach(
+                            MsgKind.Contact,
+                            uri = c.photo?.let { Uri.parse(it) },
+                            label = c.name,
+                        )
+                    } else {
+                        list.forEach { onAttachKind(MsgKind.Contact, it.name) }
+                    }
                     contactsOpen = false
                     attach = false
+                },
+            )
+        }
+    }
+    if (pollOpen) {
+        Dialog(
+            onDismissRequest = { pollOpen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            CreatePollSheet(
+                copy = copy,
+                onLeave = { pollOpen = false },
+                onSend = { body ->
+                    onAttachKind(MsgKind.Poll, body)
+                    pollOpen = false
                 },
             )
         }
@@ -795,3 +828,153 @@ private fun ComposerEmojiPad(
         }
     }
 }
+
+@Composable
+private fun CreatePollSheet(
+    copy: Copy,
+    onLeave: () -> Unit,
+    onSend: (String) -> Unit,
+) {
+    val question = remember { mutableStateOf("") }
+    val options = remember { mutableStateListOf("", "") }
+    var multi by remember { mutableStateOf(false) }
+    val ready = question.value.isNotBlank() && options.count { it.isNotBlank() } >= 2
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Color.White)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding(),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = rdp(8), vertical = rdp(8)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(rdp(36)).pressable(onClick = onLeave), contentAlignment = Alignment.Center) {
+                ChatIco.Close(Color(0xFF111111), rdp(16))
+            }
+            XaniText(copy.t(Copy.InboxLeavePoll), Type.LabelStrong, color = Color(0xFF555555), fontSizeOverride = 13f)
+            Spacer(Modifier.weight(1f))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(rdp(16)))
+                    .background(if (ready) Dark.Primary else Color(0xFFE5E7EB))
+                    .pressable(enabled = ready) {
+                        val opts = options.map { it.trim() }.filter { it.isNotBlank() }
+                        val body = buildString {
+                            append(question.value.trim())
+                            opts.forEach { append('\n').append(it) }
+                            if (multi) append("\n#multi")
+                        }
+                        onSend(body)
+                    }
+                    .padding(horizontal = rdp(14), vertical = rdp(8)),
+            ) {
+                XaniText(copy.t(Copy.InboxSendBtn), Type.LabelBold, color = if (ready) Color.White else Color(0xFF9CA3AF), fontSizeOverride = 13f)
+            }
+        }
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = rdp(16)),
+        ) {
+            XaniText(copy.t(Copy.InboxCreatePoll), Type.LabelBold, color = Color(0xFF111111), fontSizeOverride = 22f)
+            Spacer(Modifier.height(rdp(16)))
+            XaniText(copy.t(Copy.InboxAskQuestion), Type.LabelStrong, color = Color(0xFF555555), fontSizeOverride = 13f)
+            Spacer(Modifier.height(rdp(8)))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(rdp(12)))
+                    .background(Color(0xFFF5F5F5))
+                    .padding(horizontal = rdp(12), vertical = rdp(12)),
+            ) {
+                BasicTextField(
+                    value = question.value,
+                    onValueChange = { question.value = it.take(120) },
+                    textStyle = Type.Label.copy(color = Color(0xFF111111)),
+                    cursorBrush = SolidColor(Dark.Primary),
+                    modifier = Modifier.fillMaxWidth(),
+                    decorationBox = { inner ->
+                        Box {
+                            if (question.value.isEmpty()) {
+                                XaniText(copy.t(Copy.InboxAskQuestion), Type.Label, color = Color(0xFF9CA3AF))
+                            }
+                            inner()
+                        }
+                    },
+                )
+            }
+            Spacer(Modifier.height(rdp(20)))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                XaniText(copy.t(Copy.InboxOptions), Type.LabelStrong, color = Color(0xFF555555), fontSizeOverride = 13f, modifier = Modifier.weight(1f))
+                Box(Modifier.size(rdp(32)).pressable { if (options.size < 12) options.add("") }, contentAlignment = Alignment.Center) {
+                    ChatIco.Plus(Dark.Primary, rdp(18))
+                }
+            }
+            Spacer(Modifier.height(rdp(8)))
+            options.forEachIndexed { i, value ->
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = rdp(8)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(rdp(12)))
+                            .background(Color(0xFFF5F5F5))
+                            .padding(horizontal = rdp(12), vertical = rdp(12)),
+                    ) {
+                        BasicTextField(
+                            value = value,
+                            onValueChange = { options[i] = it.take(80) },
+                            textStyle = Type.Label.copy(color = Color(0xFF111111)),
+                            cursorBrush = SolidColor(Dark.Primary),
+                            modifier = Modifier.fillMaxWidth(),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (value.isEmpty()) {
+                                        XaniText("${copy.t(Copy.InboxOptions)} ${i + 1}", Type.Label, color = Color(0xFF9CA3AF))
+                                    }
+                                    inner()
+                                }
+                            },
+                        )
+                    }
+                    if (i >= 2) {
+                        Box(Modifier.size(rdp(36)).pressable { options.removeAt(i) }, contentAlignment = Alignment.Center) {
+                            ChatIco.Minus(Color(0xFFEF4444), rdp(16))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(rdp(12)))
+            Row(
+                Modifier.fillMaxWidth().pressable { multi = !multi }.padding(vertical = rdp(8)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                XaniText(copy.t(Copy.InboxMultiple), Type.LabelStrong, color = Color(0xFF111111), fontSizeOverride = 14f, modifier = Modifier.weight(1f))
+                Box(
+                    Modifier
+                        .width(rdp(44))
+                        .height(rdp(26))
+                        .clip(CircleShape)
+                        .background(if (multi) Dark.Primary else Color(0xFFE5E7EB)),
+                ) {
+                    Box(
+                        Modifier
+                            .align(if (multi) Alignment.CenterEnd else Alignment.CenterStart)
+                            .padding(rdp(3))
+                            .size(rdp(20))
+                            .clip(CircleShape)
+                            .background(Color.White),
+                    )
+                }
+            }
+            Spacer(Modifier.height(rdp(24)))
+        }
+    }
+}
+
