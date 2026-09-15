@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
@@ -32,14 +33,6 @@ fun XaniTheme(content: @Composable () -> Unit) {
             backgroundColor = Dark.Primary.copy(alpha = 0.28f),
         )
     }
-    val view = LocalView.current
-    if (!view.isInEditMode) {
-        val window = (view.context as? Activity)?.window
-        val bg = colors.Background.toArgb()
-        SideEffect {
-            window?.setBackgroundDrawable(ColorDrawable(bg))
-        }
-    }
 
     CompositionLocalProvider(
         LocalUiScale provides scale,
@@ -47,6 +40,21 @@ fun XaniTheme(content: @Composable () -> Unit) {
         LocalXaniColors provides colors,
     ) {
         ProvideSystemNav(content)
+    }
+}
+
+/**
+ * Paints the window the same colour as the current screen so status and gesture
+ * strips never flash a leftover black or white behind a transparent bar.
+ */
+@Composable
+fun MatchWindowTo(color: Color) {
+    val view = LocalView.current
+    if (view.isInEditMode) return
+    val window = (view.context as? Activity)?.window ?: return
+    val argb = color.toArgb()
+    SideEffect {
+        window.setBackgroundDrawable(ColorDrawable(argb))
     }
 }
 

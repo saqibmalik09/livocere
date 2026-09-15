@@ -21,10 +21,8 @@ struct RootView: View {
                 .environment(\.uiScale, Layout.scale(forWidth: geometry.size.width))
                 .environment(\.brand, .current)
                 .environment(\.systemSafeInsets, safeInsets)
-                .systemSafeViewport(safeInsets)
                 .frame(width: geometry.size.width, height: geometry.size.height)
         }
-        .background(Light.background)
         .ignoresSafeArea()
         .overlay(
             SystemSafeProbe(insets: $safeInsets)

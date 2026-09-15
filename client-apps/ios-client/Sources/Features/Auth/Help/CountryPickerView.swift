@@ -7,6 +7,7 @@ struct CountryPickerView: View {
     let onClose: () -> Void
 
     @Environment(\.uiScale) private var scale
+    @Environment(\.systemSafeInsets) private var insets
     @State private var query = ""
 
     private var sections: [CountrySection] { DialCountries.grouped(query: query) }
@@ -48,7 +49,9 @@ struct CountryPickerView: View {
                 .ignoresSafeArea(.keyboard, edges: .bottom)
             }
         }
-        .background(Light.background)
+        .padding(insets)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Light.background.ignoresSafeArea())
         .statusBar()
     }
 

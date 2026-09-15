@@ -61,9 +61,11 @@ import app.xani.ui.components.SearchIcon
 import app.xani.ui.components.XaniText
 import app.xani.ui.theme.Dark
 import app.xani.ui.theme.Colors
+import app.xani.ui.theme.MatchWindowTo
 import app.xani.ui.theme.SystemBarIcons
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
+import app.xani.ui.system.systemContentInsets
 
 private const val ColorText = 0xFF111111.toInt()
 private const val ColorSub = 0xFF888888.toInt()
@@ -122,12 +124,13 @@ fun CountryPickerSheet(
         if (!dragging) scrubLetter = null
     }
 
+    MatchWindowTo(Colors.Background)
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Colors.Background),
     ) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().systemContentInsets()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

@@ -22,7 +22,6 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Density
@@ -64,10 +63,10 @@ private val NavGlobalUris = arrayOf(
 )
 
 /**
- * Owns detection and the safe viewport for the whole tree under
- * [app.xani.ui.theme.XaniTheme]. Does not read Compose [WindowInsets] for
- * detection: that would recompose the app on every IME frame. Padding itself
- * is measure-time via [systemSafeViewport].
+ * Owns detection for the whole tree under [app.xani.ui.theme.XaniTheme].
+ * Does not read Compose [WindowInsets] for detection: that would recompose the
+ * app on every IME frame. Screens paint edge-to-edge; content pads via
+ * [systemContentInsets].
  */
 @Composable
 fun ProvideSystemNav(content: @Composable () -> Unit) {
@@ -118,23 +117,18 @@ fun ProvideSystemNav(content: @Composable () -> Unit) {
     }
 
     CompositionLocalProvider(LocalSystemNav provides navState.value) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .systemSafeViewport(),
-        ) {
+        Box(Modifier.fillMaxSize()) {
             content()
         }
     }
 }
 
 /**
- * Sizes the app to the safe rect at the window root: below the status/cutout and
- * above the nav bar / IME. Consumes the insets so children do not double-pad.
- * Clip keeps glow, scrims, and native views from painting into the bars.
+ * Pads interactive content below the status/cutout and above the nav bar / IME.
+ * Backgrounds must paint the full window; only content uses this.
  */
 @Composable
-fun Modifier.systemSafeViewport(): Modifier {
+fun Modifier.systemContentInsets(): Modifier {
     val floor = LocalSystemNav.current.bottomFloorPx
     val drawing = WindowInsets.safeDrawing
     val navBars = WindowInsets.navigationBars
@@ -142,11 +136,7 @@ fun Modifier.systemSafeViewport(): Modifier {
     val insets = remember(drawing, navBars, ime, floor) {
         ViewportInsets(drawing, navBars, ime, floor)
     }
-    return this.then(
-        Modifier
-            .windowInsetsPadding(insets)
-            .clipToBounds(),
-    )
+    return this.then(Modifier.windowInsetsPadding(insets))
 }
 
 private class ViewportInsets(

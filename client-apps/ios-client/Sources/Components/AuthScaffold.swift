@@ -1,20 +1,24 @@
 import SwiftUI
 
-/// Shared frame for every auth screen. Safe areas are consumed at RootView, so
-/// the background fills only the safe rect. Keyboard handled here; content is
-/// capped in width so iPads and landscape phones keep phone-like line lengths.
+/// Shared frame for every auth screen. Colour fills the display, including under
+/// the status bar and home indicator. Interactive content is inset. Keyboard
+/// handled here; width is capped on iPads and landscape phones.
 struct AuthScaffold<Content: View>: View {
     let background: Color
     var glow: Bool = false
     var scrollable: Bool = true
     @ViewBuilder var content: () -> Content
 
+    @Environment(\.systemSafeInsets) private var insets
+
     var body: some View {
         ZStack {
             background
+                .ignoresSafeArea()
 
             if glow {
                 Gradients.darkGlow
+                    .ignoresSafeArea()
                     .allowsHitTesting(false)
             }
 
@@ -22,6 +26,7 @@ struct AuthScaffold<Content: View>: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     frame
                 }
+                .padding(insets)
                 .modifier(InteractiveKeyboardDismiss())
             } else {
                 // Only the non-scrolling branch gets an unbounded height, so a
@@ -29,6 +34,7 @@ struct AuthScaffold<Content: View>: View {
                 // try to fill an infinite scroll extent.
                 frame
                     .frame(maxHeight: .infinity)
+                    .padding(insets)
             }
         }
     }

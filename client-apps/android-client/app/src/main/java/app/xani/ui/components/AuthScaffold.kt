@@ -16,14 +16,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import app.xani.ui.system.systemContentInsets
 import app.xani.ui.theme.ContentMaxWidthDp
 import app.xani.ui.theme.Dark
+import app.xani.ui.theme.MatchWindowTo
 
 /**
- * Shared frame for every auth screen. System insets are consumed at the window
- * root, so `fillMaxSize` here is already the safe rect (below status/cutout,
- * above the nav bar). Content is capped in width so tablets and unfolded
- * foldables keep phone-like line lengths instead of stretching.
+ * Shared frame for every auth screen. The colour fills the display, including
+ * under the status bar and gesture / button nav. Interactive content is inset
+ * so it does not sit under the bars. Width is capped on tablets and foldables.
  *
  * `scrollable` screens must not use `Modifier.weight`, since a scrolling column has
  * no bounded height to distribute.
@@ -36,6 +37,7 @@ fun AuthScaffold(
     scrollable: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    MatchWindowTo(background)
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -51,6 +53,7 @@ fun AuthScaffold(
         }
 
         val width = Modifier
+            .systemContentInsets()
             .fillMaxWidth()
             .widthIn(max = ContentMaxWidthDp.dp)
 

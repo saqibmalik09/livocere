@@ -2,9 +2,9 @@ import SwiftUI
 import UIKit
 
 /// Live home-indicator / home-button inset. The window root ignores the system
-/// safe area so it can measure the full display, then [systemSafeViewport] pads
-/// and clips the app into the safe rect. `safeAreaInsetsDidChange` covers
-/// rotation, Split View, Stage Manager, and chrome changes.
+/// safe area so screens can paint edge-to-edge; interactive content pads with
+/// [systemSafeInsets]. `safeAreaInsetsDidChange` covers rotation, Split View,
+/// Stage Manager, and chrome changes.
 private struct SystemSafeInsetsKey: EnvironmentKey {
     static let defaultValue = EdgeInsets()
 }
@@ -75,12 +75,9 @@ struct SystemSafeProbe: UIViewRepresentable {
 }
 
 extension View {
-    /// Pads and clips so the view sits inside [insets]. Applied at RootView so
-    /// screens inherit the safe rect without per-screen padding.
-    func systemSafeViewport(_ insets: EdgeInsets) -> some View {
-        self
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-            .padding(insets)
+    /// Pads interactive content inside the safe rect. Backgrounds ignore the
+    /// safe area so status and home-indicator strips match the screen colour.
+    func systemContentInsets(_ insets: EdgeInsets) -> some View {
+        self.padding(insets)
     }
 }
