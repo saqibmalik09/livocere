@@ -94,3 +94,7 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        NSCameraUsageDescription: Take photos and video for chats, stories, and calls.
+        NSMicrophoneUsageDescription: Record voice messages and talk on calls.
+        NSPhotoLibraryUsageDescription: Share photos and videos from your library in chats.
+        NSPhotoLibraryAddUsageDescription: Save photos you capture in chats.

@@ -10,6 +10,26 @@ enum CopyKey: String {
     case profileCoins, profileDiamonds, profileEdit, profileShare
     case profileLatest, profilePopular, profileSearch, profileName, profileStatus, profileBio
     case profileSave, featureUnavailable, youHandle
+    case inboxChats, inboxNotifications, inboxActivity, inboxSearch, inboxPinned, inboxAll
+    case inboxArchived, inboxNewGroup, inboxCreate, inboxCancel, inboxMyStory, inboxMessage
+    case inboxOnline, inboxMembers, inboxVanish, inboxGallery, inboxCamera, inboxContact
+    case inboxLocation, inboxDocument, inboxPoll, inboxEvent, inboxAi, inboxMute, inboxUnmute
+    case inboxPin, inboxUnpin, inboxArchive, inboxUnarchive, inboxDelete, inboxTheme
+    case inboxNicknames, inboxDisappear, inboxChatInfo, inboxCalling, inboxEnd, inboxSpeaker
+    case inboxVideo, inboxEncrypted, inboxFollow, inboxNewFollowers, inboxSystem
+    case inboxTypeSearch, inboxNoResults, inboxSeen, inboxDelivered, inboxRecents, inboxSeeAll
+    case inboxPause, inboxResume, inboxShare, inboxReadReceipts, inboxMedia, inboxMarkRead
+    case inboxOnlineShort, inboxCreateStory, inboxShareStory, inboxSearchChat, inboxPinnedMessage
+    case inboxMuteNotifs, inboxShareProfile, inboxExportChat, inboxClearChat, inboxRestrict
+    case inboxBlock, inboxReport, inboxEveryone, inboxFriends, inboxOnlyMe, inboxPhoto
+    case inboxVideoType, inboxText, inboxAddNick, inboxConnecting, inboxMore, inboxChooseType
+    case inboxAudience, inboxChatTheme, inboxOff, inboxOnceSeen, inboxHours, inboxDays
+    case inboxMakeVanish, inboxTimer, inboxFollowedYou, inboxTypeMessage, inboxReply, inboxForward
+    case inboxCopyAction, inboxInfo, inboxUnsend, inboxPhotoStory, inboxVideoStory
+    case inboxOpenCamera, inboxChooseGallery, inboxYourStory, inboxBackground, inboxVoiceHint
+    case inboxHoldMic, inboxEncryptedHint
+    case inboxVanishHintOn, inboxVanishHintOff, inboxProfile, inboxOptions
+    case inboxCreateGroup, inboxCreateGroupSub, inboxMediaVis, inboxSavingMedia, inboxNotSavingMedia
 }
 
 enum Copy {
@@ -54,6 +74,45 @@ private let En: [CopyKey: String] = [
     .profileStatus: "Living the moment", .profileBio: "Creator · Dancer · Dreamer",
     .profileSave: "Save", .featureUnavailable: "This section is temporarily unavailable.",
     .youHandle: "@you_{wordmark}",
+    .inboxChats: "Chats", .inboxNotifications: "Notifications", .inboxActivity: "Activity",
+    .inboxSearch: "Search users, sounds, videos…", .inboxPinned: "PINNED", .inboxAll: "ALL MESSAGES",
+    .inboxArchived: "Archived", .inboxNewGroup: "New Group", .inboxCreate: "Create", .inboxCancel: "Cancel",
+    .inboxMyStory: "My story", .inboxMessage: "Message", .inboxOnline: "Online", .inboxMembers: "members",
+    .inboxVanish: "Vanish Mode · Messages disappear after seen", .inboxGallery: "Gallery",
+    .inboxCamera: "Camera", .inboxContact: "Contact", .inboxLocation: "Location", .inboxDocument: "Document",
+    .inboxPoll: "Poll", .inboxEvent: "Event", .inboxAi: "AI Images", .inboxMute: "Mute", .inboxUnmute: "Unmute",
+    .inboxPin: "Pin Chat", .inboxUnpin: "Unpin Chat", .inboxArchive: "Archive", .inboxUnarchive: "Unarchive",
+    .inboxDelete: "Delete Chat", .inboxTheme: "Theme", .inboxNicknames: "Nicknames",
+    .inboxDisappear: "Disappearing Messages", .inboxChatInfo: "Chat Info", .inboxCalling: "Calling…",
+    .inboxEnd: "End", .inboxSpeaker: "Speaker", .inboxVideo: "Video", .inboxEncrypted: "End-to-end encrypted",
+    .inboxFollow: "Follow", .inboxNewFollowers: "NEW FOLLOWERS", .inboxSystem: "SYSTEM",
+    .inboxTypeSearch: "Type to search messages", .inboxNoResults: "No results for \"{q}\"",
+    .inboxSeen: "Seen", .inboxDelivered: "Delivered", .inboxRecents: "Recents", .inboxSeeAll: "See all",
+    .inboxPause: "Pause", .inboxResume: "Resume", .inboxShare: "Share", .inboxReadReceipts: "Read Receipts",
+    .inboxMedia: "Media, Links & Docs", .inboxMarkRead: "Mark as Read", .inboxOnlineShort: "{n} members",
+    .inboxCreateStory: "Create Story", .inboxShareStory: "Share Story", .inboxSearchChat: "Search in conversation…",
+    .inboxPinnedMessage: "Pinned Message", .inboxMuteNotifs: "Mute Notifications",
+    .inboxShareProfile: "Share Profile", .inboxExportChat: "Export Chat", .inboxClearChat: "Clear Chat",
+    .inboxRestrict: "Restrict", .inboxBlock: "Block", .inboxReport: "Report", .inboxEveryone: "Everyone",
+    .inboxFriends: "Friends", .inboxOnlyMe: "Only me", .inboxPhoto: "Photo", .inboxVideoType: "Video",
+    .inboxText: "Text", .inboxAddNick: "Add nickname", .inboxConnecting: "Connecting…", .inboxMore: "More",
+    .inboxChooseType: "CHOOSE TYPE", .inboxAudience: "AUDIENCE", .inboxChatTheme: "Chat Theme",
+    .inboxOff: "Off", .inboxOnceSeen: "Once they're seen", .inboxHours: "24 hours", .inboxDays: "7 days",
+    .inboxMakeVanish: "Make messages disappear", .inboxTimer: "Message timer",
+    .inboxFollowedYou: "started following you", .inboxTypeMessage: "Message", .inboxReply: "Reply",
+    .inboxForward: "Forward", .inboxCopyAction: "Copy", .inboxInfo: "Info", .inboxUnsend: "Unsend",
+    .inboxPhotoStory: "Photo Story", .inboxVideoStory: "Video Story", .inboxOpenCamera: "Open Camera",
+    .inboxChooseGallery: "Choose from Gallery", .inboxYourStory: "Your story goes here",
+    .inboxBackground: "Background", .inboxVoiceHint: "Voice message", .inboxHoldMic: "Hold to record",
+    .inboxEncryptedHint: "End-to-end encrypted",
+    .inboxVanishHintOn: "Swipe up to turn on disappearing messages",
+    .inboxVanishHintOff: "Swipe up to turn off disappearing messages",
+    .inboxProfile: "Profile", .inboxOptions: "Options",
+    .inboxCreateGroup: "Create a group chat",
+    .inboxCreateGroupSub: "Add {name} and others",
+    .inboxMediaVis: "Media Visibility",
+    .inboxSavingMedia: "Saving media to gallery",
+    .inboxNotSavingMedia: "Not saving to gallery",
 ]
 
 private let Zh: [CopyKey: String] = [

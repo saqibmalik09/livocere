@@ -34,16 +34,19 @@ fun MainShell() {
     val device = rememberDeviceClass()
     val copy = rememberCopy()
     var tab by rememberSaveable { mutableStateOf(MainTab.Home) }
+    var inboxImmersive by rememberSaveable { mutableStateOf(false) }
+    var inboxUnread by rememberSaveable { mutableStateOf(0) }
     val reserve = feedBottomReserve()
 
     SystemBarIcons(lightBackground = tab.lightSurface)
     MatchWindowTo(if (tab.lightSurface) Colors.Background else Dark.Background)
 
-    BackHandler(enabled = tab != MainTab.Home) {
+    BackHandler(enabled = tab != MainTab.Home && !inboxImmersive) {
         tab = MainTab.Home
     }
 
     val pinHome = device.pinHomeOffTab || tab == MainTab.Home
+    val hideBar = tab == MainTab.Inbox && inboxImmersive
 
     CompositionLocalProvider(LocalFeedBottomReserve provides reserve) {
         Box(Modifier.fillMaxSize()) {
@@ -58,19 +61,30 @@ fun MainShell() {
                     when (tab) {
                         MainTab.Games -> GamesScreen(copy)
                         MainTab.Create -> CreateScreen(copy)
-                        MainTab.Inbox -> InboxScreen(copy)
+                        MainTab.Inbox -> InboxScreen(
+                            copy = copy,
+                            device = device,
+                            onImmersive = { inboxImmersive = it },
+                            onUnread = { inboxUnread = it },
+                        )
                         MainTab.Profile -> ProfileScreen(copy = copy, device = device)
                         MainTab.Home -> Unit
                     }
                 }
             }
 
-            MainBottomBar(
-                tab = tab,
-                onTab = { tab = it },
-                copy = copy,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
+            if (!hideBar) {
+                MainBottomBar(
+                    tab = tab,
+                    onTab = {
+                        inboxImmersive = false
+                        tab = it
+                    },
+                    copy = copy,
+                    inboxUnread = inboxUnread,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
         }
     }
 }

@@ -1,0 +1,126 @@
+package app.xani.feature.inbox
+
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.Color
+
+enum class InboxLane { Chats, Notifications, Activity }
+
+enum class MsgKind { Text, Image, Video, Voice, Contact, Location, Document, Poll, Event, Ai }
+
+enum class Delivery { Sending, Sent, Delivered, Seen }
+
+enum class VanishTimer { Off, Seen, Hours, Days }
+
+enum class ThreadPane { Chat, Profile, Search, Theme, Nicknames, Disappear, Media, AudioCall, VideoCall }
+
+enum class InboxOverlay { None, NewGroup, StoryCreate, StoryView, Context }
+
+@Immutable
+data class InboxChat(
+    val id: Int,
+    val name: String,
+    val handle: String,
+    val preview: String,
+    val time: String,
+    val unread: Int,
+    val initials: String,
+    val color: Long,
+    val group: Boolean = false,
+    val members: List<Member> = emptyList(),
+) {
+    val tint: Color get() = Color(color)
+}
+
+@Immutable
+data class Member(
+    val name: String,
+    val handle: String,
+    val initials: String,
+    val color: Long,
+)
+
+@Immutable
+data class ChatMessage(
+    val id: Long,
+    val chatId: Int,
+    val mine: Boolean,
+    val from: String,
+    val initials: String,
+    val color: Long,
+    val text: String,
+    val time: String,
+    val kind: MsgKind = MsgKind.Text,
+    val mediaUri: String? = null,
+    val replyTo: Long? = null,
+    val reaction: String? = null,
+    val delivery: Delivery = Delivery.Sent,
+)
+
+@Immutable
+data class ActivityItem(
+    val id: Int,
+    val type: String,
+    val user: String,
+    val handle: String,
+    val msg: String,
+    val time: String,
+    val initials: String,
+    val color: Long,
+)
+
+@Immutable
+data class FollowNotice(
+    val name: String,
+    val handle: String,
+    val initials: String,
+    val color: Long,
+    val time: String,
+)
+
+@Immutable
+data class SystemNotice(
+    val title: String,
+    val msg: String,
+    val time: String,
+    val glyph: String,
+)
+
+@Immutable
+data class ChatTheme(
+    val label: String,
+    val bg: Long,
+    val start: Long,
+    val end: Long,
+)
+
+@Immutable
+data class InboxSnapshot(
+    val chats: List<InboxChat>,
+    val activity: List<ActivityItem>,
+    val followers: List<FollowNotice>,
+    val system: List<SystemNotice>,
+    val stories: List<InboxChat>,
+)
+
+val ChatThemes = listOf(
+    ChatTheme("Default", 0xFFFFFFFF, 0xFF8B5CF6, 0xFFEC4899),
+    ChatTheme("Midnight", 0xFF0F0F1A, 0xFF1A1A3E, 0xFF6D28D9),
+    ChatTheme("Sunset", 0xFFFFF5F0, 0xFFF97316, 0xFFEC4899),
+    ChatTheme("Forest", 0xFFF0FDF4, 0xFF059669, 0xFF10B981),
+    ChatTheme("Ocean", 0xFFF0F9FF, 0xFF0284C7, 0xFF38BDF8),
+    ChatTheme("Rose", 0xFFFFF1F2, 0xFFF43F5E, 0xFFFB7185),
+    ChatTheme("Gold", 0xFFFFFBEB, 0xFFD97706, 0xFFF59E0B),
+    ChatTheme("Lavender", 0xFFFAF5FF, 0xFF7C3AED, 0xFFA78BFA),
+    ChatTheme("Slate", 0xFFF8FAFC, 0xFF475569, 0xFF94A3B8),
+)
+
+val StoryBgs = longArrayOf(
+    0xFF8B5CF6, 0xFF0EA5E9, 0xFFF59E0B, 0xFF10B981, 0xFFEC4899, 0xFF111111,
+)
+
+val StoryBgEnds = longArrayOf(
+    0xFFEC4899, 0xFF6366F1, 0xFFEF4444, 0xFF0EA5E9, 0xFFF59E0B, 0xFF374151,
+)
+
+internal const val MessageWindow = 80
+internal val QuickReactions = listOf("❤️", "😂", "🔥", "😍", "😮", "😢", "👍")

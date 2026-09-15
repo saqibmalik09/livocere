@@ -55,6 +55,7 @@ fun MainBottomBar(
     onTab: (MainTab) -> Unit,
     copy: Copy,
     modifier: Modifier = Modifier,
+    inboxUnread: Int = 0,
 ) {
     val density = LocalDensity.current
     val floor = LocalSystemNav.current.bottomFloorPx
@@ -102,6 +103,7 @@ fun MainBottomBar(
                 label = copy.t(Copy.TabInbox),
                 active = tab == MainTab.Inbox,
                 onClick = { onTab(MainTab.Inbox) },
+                badge = inboxUnread,
             ) { tint, _ -> InboxGlyph(tint) }
 
             NavItem(
@@ -119,6 +121,7 @@ private fun NavItem(
     label: String,
     active: Boolean,
     onClick: () -> Unit,
+    badge: Int = 0,
     icon: @Composable (Color, Boolean) -> Unit,
 ) {
     val tint = if (active) Color.White else Color.White.copy(alpha = 0.4f)
@@ -132,6 +135,23 @@ private fun NavItem(
     ) {
         Box(Modifier.size(rdp(24)), contentAlignment = Alignment.Center) {
             icon(tint, active)
+            if (badge > 0) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .size(rdp(14))
+                        .clip(RoundedCornerShape(rdp(7)))
+                        .background(Dark.Accent),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    XaniText(
+                        text = if (badge > 9) "9+" else badge.toString(),
+                        style = Type.LabelBold,
+                        color = Color.White,
+                        fontSizeOverride = 8f,
+                    )
+                }
+            }
         }
         XaniText(
             text = label,

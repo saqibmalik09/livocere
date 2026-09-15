@@ -9,5 +9,5 @@ enum class MainTab {
     ;
 
     val lightSurface: Boolean
-        get() = this == Profile
+        get() = this == Profile || this == Inbox
 }

@@ -3,7 +3,7 @@ import SwiftUI
 enum MainTab: String, CaseIterable {
     case home, games, create, inbox, profile
 
-    var lightSurface: Bool { self == .profile }
+    var lightSurface: Bool { self == .profile || self == .inbox }
 }
 
 struct MainShell: View {
@@ -11,6 +11,8 @@ struct MainShell: View {
     @Environment(\.uiScale) private var scale
 
     @SceneStorage("main.tab") private var stored = MainTab.home.rawValue
+    @State private var inboxImmersive = false
+    @State private var inboxUnread = 0
     private let device = DeviceClass.current()
 
     private var tab: MainTab { MainTab(rawValue: stored) ?? .home }
@@ -18,6 +20,7 @@ struct MainShell: View {
     var body: some View {
         let reserve = 76 * scale + insets.bottom
         let pinHome = device.pinHomeOffTab || tab == .home
+        let hideBar = tab == .inbox && inboxImmersive
 
         ZStack {
             (tab.lightSurface ? Light.background : Dark.background)
@@ -34,16 +37,21 @@ struct MainShell: View {
                     switch tab {
                     case .games: GamesView()
                     case .create: CreateView()
-                    case .inbox: InboxView()
+                    case .inbox: InboxView(
+                        onImmersive: { inboxImmersive = $0 },
+                        onUnread: { inboxUnread = $0 }
+                    )
                     case .profile: ProfileView(device: device)
                     case .home: EmptyView()
                     }
                 }
             }
 
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                MainBottomBar(tab: tab) { stored = $0.rawValue }
+            if !hideBar {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    MainBottomBar(tab: tab, inboxUnread: inboxUnread) { stored = $0.rawValue }
+                }
             }
         }
         .environment(\.feedBottomReserve, reserve)
@@ -53,6 +61,7 @@ struct MainShell: View {
 
 struct MainBottomBar: View {
     let tab: MainTab
+    var inboxUnread: Int = 0
     let onTab: (MainTab) -> Void
 
     @Environment(\.uiScale) private var scale
@@ -65,7 +74,7 @@ struct MainBottomBar: View {
                 nav(.home, Copy.t(.tabHome)) { HomeGlyph(on: tab == .home, side: 24 * scale) }
                 nav(.games, Copy.t(.tabGames)) { GamesGlyph(on: tab == .games, side: 24 * scale) }
                 createItem
-                nav(.inbox, Copy.t(.tabInbox)) { InboxGlyph(on: tab == .inbox, side: 24 * scale) }
+                nav(.inbox, Copy.t(.tabInbox), badge: inboxUnread) { InboxGlyph(on: tab == .inbox, side: 24 * scale) }
                 nav(.profile, Copy.t(.tabProfile)) { ProfileGlyph(on: tab == .profile, side: 24 * scale) }
             }
             .frame(height: 76 * scale)
@@ -76,12 +85,23 @@ struct MainBottomBar: View {
         .background(Dark.background.opacity(0.96))
     }
 
-    private func nav<G: View>(_ item: MainTab, _ label: String, @ViewBuilder glyph: () -> G) -> some View {
+    private func nav<G: View>(_ item: MainTab, _ label: String, badge: Int = 0, @ViewBuilder glyph: () -> G) -> some View {
         let on = tab == item
         let tint = on ? Color.white : Color.white.opacity(0.4)
         return Button(action: { onTab(item) }) {
             VStack(spacing: 3 * scale) {
-                glyph()
+                ZStack(alignment: .topTrailing) {
+                    glyph()
+                    if badge > 0 {
+                        Text(badge > 9 ? "9+" : "\(badge)")
+                            .font(.system(size: 8 * scale, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 14 * scale, height: 14 * scale)
+                            .background(Dark.accent)
+                            .clipShape(Circle())
+                            .offset(x: 4 * scale, y: -4 * scale)
+                    }
+                }
                 AppText(label, style: on ? Type.labelBold : Type.label, color: tint, sizeOverride: 10)
             }
             .frame(minWidth: 44, minHeight: 44)

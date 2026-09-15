@@ -57,6 +57,114 @@ class Copy(private val lang: String) {
         const val ProfileSave = "profile.save"
         const val FeatureUnavailable = "feature.unavailable"
         const val YouHandle = "profile.handle"
+        const val InboxChats = "inbox.chats"
+        const val InboxNotifications = "inbox.notifications"
+        const val InboxActivity = "inbox.activity"
+        const val InboxSearch = "inbox.search"
+        const val InboxPinned = "inbox.pinned"
+        const val InboxAll = "inbox.all"
+        const val InboxArchived = "inbox.archived"
+        const val InboxNewGroup = "inbox.new_group"
+        const val InboxCreate = "inbox.create"
+        const val InboxCancel = "inbox.cancel"
+        const val InboxMyStory = "inbox.my_story"
+        const val InboxMessage = "inbox.message"
+        const val InboxOnline = "inbox.online"
+        const val InboxMembers = "inbox.members"
+        const val InboxVanish = "inbox.vanish"
+        const val InboxGallery = "inbox.gallery"
+        const val InboxCamera = "inbox.camera"
+        const val InboxContact = "inbox.contact"
+        const val InboxLocation = "inbox.location"
+        const val InboxDocument = "inbox.document"
+        const val InboxPoll = "inbox.poll"
+        const val InboxEvent = "inbox.event"
+        const val InboxAi = "inbox.ai"
+        const val InboxMute = "inbox.mute"
+        const val InboxUnmute = "inbox.unmute"
+        const val InboxPin = "inbox.pin"
+        const val InboxUnpin = "inbox.unpin"
+        const val InboxArchive = "inbox.archive"
+        const val InboxUnarchive = "inbox.unarchive"
+        const val InboxDelete = "inbox.delete"
+        const val InboxTheme = "inbox.theme"
+        const val InboxNicknames = "inbox.nicknames"
+        const val InboxDisappear = "inbox.disappear"
+        const val InboxChatInfo = "inbox.chat_info"
+        const val InboxCalling = "inbox.calling"
+        const val InboxEnd = "inbox.end"
+        const val InboxSpeaker = "inbox.speaker"
+        const val InboxVideo = "inbox.video"
+        const val InboxEncrypted = "inbox.encrypted"
+        const val InboxFollow = "inbox.follow"
+        const val InboxNewFollowers = "inbox.new_followers"
+        const val InboxSystem = "inbox.system"
+        const val InboxTypeSearch = "inbox.type_search"
+        const val InboxNoResults = "inbox.no_results"
+        const val InboxSeen = "inbox.seen"
+        const val InboxDelivered = "inbox.delivered"
+        const val InboxRecents = "inbox.recents"
+        const val InboxSeeAll = "inbox.see_all"
+        const val InboxPause = "inbox.pause"
+        const val InboxResume = "inbox.resume"
+        const val InboxShare = "inbox.share"
+        const val InboxReadReceipts = "inbox.read_receipts"
+        const val InboxMedia = "inbox.media"
+        const val InboxMarkRead = "inbox.mark_read"
+        const val InboxOnlineShort = "inbox.members_n"
+        const val InboxCreateStory = "inbox.create_story"
+        const val InboxShareStory = "inbox.share_story"
+        const val InboxSearchChat = "inbox.search_chat"
+        const val InboxPinnedMessage = "inbox.pinned_msg"
+        const val InboxMuteNotifs = "inbox.mute_notifs"
+        const val InboxShareProfile = "inbox.share_profile"
+        const val InboxExportChat = "inbox.export_chat"
+        const val InboxClearChat = "inbox.clear_chat"
+        const val InboxRestrict = "inbox.restrict"
+        const val InboxBlock = "inbox.block"
+        const val InboxReport = "inbox.report"
+        const val InboxEveryone = "inbox.everyone"
+        const val InboxFriends = "inbox.friends"
+        const val InboxOnlyMe = "inbox.only_me"
+        const val InboxPhoto = "inbox.photo"
+        const val InboxText = "inbox.text"
+        const val InboxAddNick = "inbox.add_nick"
+        const val InboxConnecting = "inbox.connecting"
+        const val InboxMore = "inbox.more"
+        const val InboxChooseType = "inbox.choose_type"
+        const val InboxAudience = "inbox.audience"
+        const val InboxChatTheme = "inbox.chat_theme"
+        const val InboxOff = "inbox.off"
+        const val InboxOnceSeen = "inbox.once_seen"
+        const val InboxHours = "inbox.24h"
+        const val InboxDays = "inbox.7d"
+        const val InboxMakeVanish = "inbox.make_vanish"
+        const val InboxTimer = "inbox.timer"
+        const val InboxFollowedYou = "inbox.followed_you"
+        const val InboxTypeMessage = "inbox.type_message"
+        const val InboxReply = "inbox.reply"
+        const val InboxForward = "inbox.forward"
+        const val InboxCopyAction = "inbox.copy"
+        const val InboxInfo = "inbox.info"
+        const val InboxUnsend = "inbox.unsend"
+        const val InboxPhotoStory = "inbox.photo_story"
+        const val InboxVideoStory = "inbox.video_story"
+        const val InboxOpenCamera = "inbox.open_camera"
+        const val InboxChooseGallery = "inbox.choose_gallery"
+        const val InboxYourStory = "inbox.your_story"
+        const val InboxBackground = "inbox.background"
+        const val InboxVoiceHint = "inbox.voice_hint"
+        const val InboxHoldMic = "inbox.hold_mic"
+        const val InboxEncryptedHint = "inbox.encrypted_hint"
+        const val InboxVanishHintOn = "inbox.vanish_hint_on"
+        const val InboxVanishHintOff = "inbox.vanish_hint_off"
+        const val InboxProfile = "inbox.profile"
+        const val InboxOptions = "inbox.options"
+        const val InboxCreateGroup = "inbox.create_group"
+        const val InboxCreateGroupSub = "inbox.create_group_sub"
+        const val InboxMediaVis = "inbox.media_vis"
+        const val InboxSavingMedia = "inbox.saving_media"
+        const val InboxNotSavingMedia = "inbox.not_saving_media"
     }
 }
 
@@ -113,6 +221,114 @@ private val En = mapOf(
     Copy.ProfileSave to "Save",
     Copy.FeatureUnavailable to "This section is temporarily unavailable.",
     Copy.YouHandle to "@you_{wordmark}",
+    Copy.InboxChats to "Chats",
+    Copy.InboxNotifications to "Notifications",
+    Copy.InboxActivity to "Activity",
+    Copy.InboxSearch to "Search users, sounds, videos…",
+    Copy.InboxPinned to "PINNED",
+    Copy.InboxAll to "ALL MESSAGES",
+    Copy.InboxArchived to "Archived",
+    Copy.InboxNewGroup to "New Group",
+    Copy.InboxCreate to "Create",
+    Copy.InboxCancel to "Cancel",
+    Copy.InboxMyStory to "My story",
+    Copy.InboxMessage to "Message",
+    Copy.InboxOnline to "Online",
+    Copy.InboxMembers to "members",
+    Copy.InboxVanish to "Vanish Mode · Messages disappear after seen",
+    Copy.InboxGallery to "Gallery",
+    Copy.InboxCamera to "Camera",
+    Copy.InboxContact to "Contact",
+    Copy.InboxLocation to "Location",
+    Copy.InboxDocument to "Document",
+    Copy.InboxPoll to "Poll",
+    Copy.InboxEvent to "Event",
+    Copy.InboxAi to "AI Images",
+    Copy.InboxMute to "Mute",
+    Copy.InboxUnmute to "Unmute",
+    Copy.InboxPin to "Pin Chat",
+    Copy.InboxUnpin to "Unpin Chat",
+    Copy.InboxArchive to "Archive",
+    Copy.InboxUnarchive to "Unarchive",
+    Copy.InboxDelete to "Delete Chat",
+    Copy.InboxTheme to "Theme",
+    Copy.InboxNicknames to "Nicknames",
+    Copy.InboxDisappear to "Disappearing Messages",
+    Copy.InboxChatInfo to "Chat Info",
+    Copy.InboxCalling to "Calling…",
+    Copy.InboxEnd to "End",
+    Copy.InboxSpeaker to "Speaker",
+    Copy.InboxVideo to "Video",
+    Copy.InboxEncrypted to "End-to-end encrypted",
+    Copy.InboxFollow to "Follow",
+    Copy.InboxNewFollowers to "NEW FOLLOWERS",
+    Copy.InboxSystem to "SYSTEM",
+    Copy.InboxTypeSearch to "Type to search messages",
+    Copy.InboxNoResults to "No results for \"{q}\"",
+    Copy.InboxSeen to "Seen",
+    Copy.InboxDelivered to "Delivered",
+    Copy.InboxRecents to "Recents",
+    Copy.InboxSeeAll to "See all",
+    Copy.InboxPause to "Pause",
+    Copy.InboxResume to "Resume",
+    Copy.InboxShare to "Share",
+    Copy.InboxReadReceipts to "Read Receipts",
+    Copy.InboxMedia to "Media, Links & Docs",
+    Copy.InboxMarkRead to "Mark as Read",
+    Copy.InboxOnlineShort to "{n} members",
+    Copy.InboxCreateStory to "Create Story",
+    Copy.InboxShareStory to "Share Story",
+    Copy.InboxSearchChat to "Search in conversation…",
+    Copy.InboxPinnedMessage to "Pinned Message",
+    Copy.InboxMuteNotifs to "Mute Notifications",
+    Copy.InboxShareProfile to "Share Profile",
+    Copy.InboxExportChat to "Export Chat",
+    Copy.InboxClearChat to "Clear Chat",
+    Copy.InboxRestrict to "Restrict",
+    Copy.InboxBlock to "Block",
+    Copy.InboxReport to "Report",
+    Copy.InboxEveryone to "Everyone",
+    Copy.InboxFriends to "Friends",
+    Copy.InboxOnlyMe to "Only me",
+    Copy.InboxPhoto to "Photo",
+    Copy.InboxText to "Text",
+    Copy.InboxAddNick to "Add nickname",
+    Copy.InboxConnecting to "Connecting…",
+    Copy.InboxMore to "More",
+    Copy.InboxChooseType to "CHOOSE TYPE",
+    Copy.InboxAudience to "AUDIENCE",
+    Copy.InboxChatTheme to "Chat Theme",
+    Copy.InboxOff to "Off",
+    Copy.InboxOnceSeen to "Once they're seen",
+    Copy.InboxHours to "24 hours",
+    Copy.InboxDays to "7 days",
+    Copy.InboxMakeVanish to "Make messages disappear",
+    Copy.InboxTimer to "Message timer",
+    Copy.InboxFollowedYou to "started following you",
+    Copy.InboxTypeMessage to "Message",
+    Copy.InboxReply to "Reply",
+    Copy.InboxForward to "Forward",
+    Copy.InboxCopyAction to "Copy",
+    Copy.InboxInfo to "Info",
+    Copy.InboxUnsend to "Unsend",
+    Copy.InboxPhotoStory to "Photo Story",
+    Copy.InboxVideoStory to "Video Story",
+    Copy.InboxOpenCamera to "Open Camera",
+    Copy.InboxChooseGallery to "Choose from Gallery",
+    Copy.InboxYourStory to "Your story goes here",
+    Copy.InboxBackground to "Background",
+    Copy.InboxVoiceHint to "Voice message",
+    Copy.InboxHoldMic to "Hold to record",
+    Copy.InboxEncryptedHint to "End-to-end encrypted",
+    Copy.InboxVanishHintOn to "Swipe up to turn on disappearing messages",
+    Copy.InboxVanishHintOff to "Swipe up to turn off disappearing messages",
+    Copy.InboxProfile to "Profile",
+    Copy.InboxOptions to "Options",
+    Copy.InboxCreateGroup to "Create a group chat",
+    Copy.InboxCreateGroupSub to "Add {name} and others",
+    Copy.InboxMediaVis to "Media Visibility",
+    Copy.InboxSavingMedia to "Saving media to gallery",
+    Copy.InboxNotSavingMedia to "Not saving to gallery",
 )
 
 private val Zh = mapOf(
