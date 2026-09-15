@@ -9,9 +9,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import app.xani.feature.auth.help.DialCountries
 import app.xani.ui.components.AppleIcon
 import app.xani.ui.components.AuthScaffold
 import app.xani.ui.components.ChevronDownIcon
@@ -42,6 +45,8 @@ fun AuthChoiceScreen(
     onHelp: () -> Unit,
 ) {
     SystemBarIcons()
+    val context = LocalContext.current
+    val country = remember(context) { DialCountries.suggested(context).name }
 
     AuthScaffold(background = Colors.Background) {
         Row(
@@ -92,6 +97,14 @@ fun AuthChoiceScreen(
                     .revealUp(delayMillis = 120),
             )
 
+            Spacer(Modifier.height(rdp(8)))
+            XaniText(
+                text = "You're in $country",
+                style = Type.Caption,
+                color = Colors.Muted,
+                align = TextAlign.Center,
+            )
+
             Spacer(Modifier.height(rdp(32)))
 
             Column(
@@ -134,9 +147,9 @@ fun AuthChoiceScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             XaniText(
-                text = "By continuing, you agree to our Terms of Service and acknowledge " +
-                    "that you have read our Privacy Policy to learn how we collect, use, " +
-                    "and share your data.",
+                text = "By continuing, you confirm you are located in $country and agree " +
+                    "to our Terms of Service and acknowledge that you have read our " +
+                    "Privacy Policy.",
                 style = Type.Micro,
                 color = Colors.Muted,
                 align = TextAlign.Center,

@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -91,7 +92,8 @@ fun LookupPhoneScreen(
     onBack: () -> Unit,
     onSearchByEmail: () -> Unit,
 ) {
-    val suggested = remember { DialCountries.suggested() }
+    val context = LocalContext.current
+    val suggested = remember(context) { DialCountries.suggested(context) }
     var iso by rememberSaveable { mutableStateOf(suggested.iso) }
     var number by rememberSaveable { mutableStateOf("") }
     var searched by rememberSaveable { mutableStateOf(false) }

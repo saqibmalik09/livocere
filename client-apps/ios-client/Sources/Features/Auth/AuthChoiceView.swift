@@ -9,6 +9,8 @@ struct AuthChoiceView: View {
     @Environment(\.brand) private var brand
     @Environment(\.uiScale) private var scale
 
+    private var country: String { DialCountries.suggested().name }
+
     var body: some View {
         AuthScaffold(background: Light.background) {
             HStack {
@@ -49,6 +51,14 @@ struct AuthChoiceView: View {
                 .padding(.top, 10 * scale)
                 .revealUp(delayMillis: 120)
 
+                AppText(
+                    "You're in \(country)",
+                    style: Type.caption,
+                    color: Light.muted,
+                    alignment: .center
+                )
+                .padding(.top, 8 * scale)
+
                 VStack(spacing: 10 * scale) {
                     PrimaryCta(title: "Continue with Email", enabled: true, leading: {
                         Icon.mail(20 * scale)
@@ -81,9 +91,9 @@ struct AuthChoiceView: View {
 
             VStack(spacing: 16 * scale) {
                 AppText(
-                    "By continuing, you agree to our Terms of Service and acknowledge "
-                        + "that you have read our Privacy Policy to learn how we collect, use, "
-                        + "and share your data.",
+                    "By continuing, you confirm you are located in \(country) and agree "
+                        + "to our Terms of Service and acknowledge that you have read our "
+                        + "Privacy Policy.",
                     style: Type.micro,
                     color: Light.muted,
                     alignment: .center

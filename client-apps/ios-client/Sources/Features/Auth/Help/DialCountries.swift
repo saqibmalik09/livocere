@@ -29,8 +29,20 @@ enum DialCountries {
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }()
 
+    /// Region setting, not GPS. No location permission and no network call.
+    static func deviceIso() -> String {
+        if #available(iOS 16.0, *),
+           let iso = Locale.current.region?.identifier, iso.count == 2 {
+            return iso.uppercased()
+        }
+        if let iso = Locale.current.regionCode, iso.count == 2 {
+            return iso.uppercased()
+        }
+        return "US"
+    }
+
     static func suggested() -> DialCountry {
-        let iso = Locale.current.regionCode ?? "US"
+        let iso = deviceIso()
         return all.first { $0.iso.caseInsensitiveCompare(iso) == .orderedSame }
             ?? all.first { $0.iso == "US" }!
     }

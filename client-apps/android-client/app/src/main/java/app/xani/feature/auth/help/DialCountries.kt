@@ -28,8 +28,22 @@ object DialCountries {
             .toList()
     }
 
-    fun suggested(): DialCountry {
-        val iso = Locale.getDefault().country.ifBlank { "US" }
+    /**
+     * Carrier MCC, then SIM, then locale region. No location permission and no
+     * network call — GPS-off still returns a country.
+     */
+    fun deviceIso(context: android.content.Context): String {
+        val tm = context.getSystemService(android.content.Context.TELEPHONY_SERVICE)
+            as? android.telephony.TelephonyManager
+        return sequenceOf(tm?.networkCountryIso, tm?.simCountryIso, Locale.getDefault().country)
+            .map { it?.trim().orEmpty() }
+            .firstOrNull { it.length == 2 }
+            ?.uppercase(Locale.US)
+            ?: "US"
+    }
+
+    fun suggested(context: android.content.Context): DialCountry {
+        val iso = deviceIso(context)
         return all.firstOrNull { it.iso.equals(iso, ignoreCase = true) }
             ?: all.first { it.iso == "US" }
     }
