@@ -41,7 +41,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.xani.ui.theme.Dark
-import app.xani.ui.theme.Light
+import app.xani.ui.theme.Colors
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 import app.xani.ui.theme.responsive
@@ -68,9 +68,9 @@ fun LightField(
     val atLimit = value.length >= maxChars
     val borderColor by animateColorAsState(
         targetValue = when {
-            atLimit && focused -> Light.Error
+            atLimit && focused -> Colors.Error
             focused -> Dark.Primary
-            else -> Light.BorderStrong
+            else -> Colors.BorderStrong
         },
         label = "fieldBorder",
     )
@@ -82,9 +82,9 @@ fun LightField(
             onValueChange(if (incoming.length <= maxChars) incoming else incoming.take(maxChars))
         },
         modifier = modifier.fillMaxWidth(),
-        textStyle = Type.Body.responsive().copy(color = Light.Text),
+        textStyle = Type.Body.responsive().copy(color = Colors.Text),
         singleLine = true,
-        cursorBrush = SolidColor(if (atLimit) Light.Error else Dark.Primary),
+        cursorBrush = SolidColor(if (atLimit) Colors.Error else Dark.Primary),
         keyboardOptions = KeyboardOptions(
             capitalization = capitalization,
             keyboardType = keyboardType,
@@ -98,7 +98,7 @@ fun LightField(
                     .fillMaxWidth()
                     .height(rdp(52))
                     .clip(shape)
-                    .background(Light.Input)
+                    .background(Colors.Input)
                     .border(rdp(1.5f), borderColor, shape)
                     .padding(horizontal = rdp(16)),
                 verticalAlignment = Alignment.CenterVertically,
@@ -107,14 +107,14 @@ fun LightField(
                     Box(Modifier.padding(end = rdp(8))) { it() }
                 }
                 if (prefix != null) {
-                    XaniText(text = prefix, style = Type.Body, color = Light.Sub)
+                    XaniText(text = prefix, style = Type.Body, color = Colors.Sub)
                 }
                 Box(Modifier.weight(1f)) {
                     if (value.isEmpty()) {
                         XaniText(
                             text = placeholder,
                             style = Type.Body,
-                            color = Light.Muted,
+                            color = Colors.Muted,
                             maxLines = 1,
                         )
                     }
@@ -172,7 +172,7 @@ fun CountedField(
                 XaniText(
                     text = left,
                     style = Type.Micro,
-                    color = if (atLimit) Light.Error else Light.Hint,
+                    color = if (atLimit) Colors.Error else Colors.Hint,
                     modifier = Modifier.weight(1f),
                 )
             } else {
@@ -181,7 +181,7 @@ fun CountedField(
             XaniText(
                 text = "${value.length}/$maxChars",
                 style = Type.Micro,
-                color = if (atLimit) Light.Error else Light.Hint,
+                color = if (atLimit) Colors.Error else Colors.Hint,
                 align = TextAlign.End,
             )
         }
@@ -232,9 +232,9 @@ fun PasswordField(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (revealed) {
-                        EyeOffIcon(size = rdp(20), tint = Light.Muted)
+                        EyeOffIcon(size = rdp(20), tint = Colors.Muted)
                     } else {
-                        EyeIcon(size = rdp(20), tint = Light.Muted)
+                        EyeIcon(size = rdp(20), tint = Colors.Muted)
                     }
                 }
             },
@@ -256,7 +256,7 @@ fun PasswordField(
                             .weight(1f)
                             .height(rdp(3))
                             .clip(RoundedCornerShape(rdp(2)))
-                            .background(if (index <= strength) color else Light.Border),
+                            .background(if (index <= strength) color else Colors.Border),
                     )
                 }
                 XaniText(

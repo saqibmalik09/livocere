@@ -20,7 +20,7 @@ import app.xani.ui.components.ChevronRightIcon
 import app.xani.ui.components.CircleIconButton
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
-import app.xani.ui.theme.Light
+import app.xani.ui.theme.Colors
 import app.xani.ui.theme.SystemBarIcons
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
@@ -32,14 +32,14 @@ fun FaqScreen(
     onLoggedOut: () -> Unit,
     onSocial: () -> Unit,
 ) {
-    SystemBarIcons(lightBackground = true)
-    AuthScaffold(background = Light.Background) {
+    SystemBarIcons()
+    AuthScaffold(background = Colors.Background) {
         HelpTopBar(onBack = onBack)
         Column(Modifier.padding(horizontal = rdp(20))) {
             XaniText(
                 text = "Frequently asked questions",
                 style = Type.H2,
-                color = Light.Text,
+                color = Colors.Text,
             )
             Spacer(Modifier.height(rdp(20)))
             FaqRow(title = "Recover your account", onClick = onRecover)
@@ -59,13 +59,13 @@ fun FaqArticleScreen(
     body: String,
     onBack: () -> Unit,
 ) {
-    SystemBarIcons(lightBackground = true)
-    AuthScaffold(background = Light.Background) {
+    SystemBarIcons()
+    AuthScaffold(background = Colors.Background) {
         HelpTopBar(onBack = onBack)
         Column(Modifier.padding(horizontal = rdp(20))) {
-            XaniText(text = title, style = Type.H2, color = Light.Text)
+            XaniText(text = title, style = Type.H2, color = Colors.Text)
             Spacer(Modifier.height(rdp(16)))
-            XaniText(text = body, style = Type.Body, color = Light.TextSoft)
+            XaniText(text = body, style = Type.Body, color = Colors.TextSoft)
         }
     }
 }
@@ -83,7 +83,7 @@ internal fun HelpTopBar(
     ) {
         CircleIconButton(
             diameter = rdp(36),
-            borderColor = Light.BorderIcon,
+            borderColor = Colors.BorderIcon,
             onClick = onBack,
             contentDescription = "Back",
         ) {
@@ -112,17 +112,17 @@ private fun FaqRow(
             XaniText(
                 text = title,
                 style = Type.Body,
-                color = Light.Text,
+                color = Colors.Text,
                 modifier = Modifier.weight(1f),
             )
-            ChevronRightIcon(size = rdp(14), tint = Light.Muted)
+            ChevronRightIcon(size = rdp(14), tint = Colors.Muted)
         }
         if (divider) {
             Box(
                 Modifier
                     .fillMaxWidth()
                     .height(rdp(1))
-                    .background(Light.Divider),
+                    .background(Colors.Divider),
             )
         }
     }

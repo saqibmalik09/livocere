@@ -26,7 +26,7 @@ struct FaqView: View {
             }
             .padding(.horizontal, 20 * scale)
         }
-        .statusBar(lightBackground: true)
+        .statusBar()
     }
 }
 
@@ -46,7 +46,7 @@ struct FaqArticleView: View {
             }
             .padding(.horizontal, 20 * scale)
         }
-        .statusBar(lightBackground: true)
+        .statusBar()
     }
 }
 

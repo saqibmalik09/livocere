@@ -1,5 +1,7 @@
 package app.xani.ui.components
 
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.os.Build
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -12,8 +14,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
-import app.xani.ui.theme.Light
+import app.xani.ui.theme.Colors
 import app.xani.ui.theme.rdp
 
 private val MonthLabels = arrayOf(
@@ -39,14 +42,15 @@ fun BirthdayPicker(
 ) {
     val days = daysInMonth(month, year)
     val shape = RoundedCornerShape(rdp(6))
+    val ink = Colors.Text.toArgb()
 
     AndroidView(
         modifier = modifier
             .fillMaxWidth()
             .height(rdp(180))
             .clip(shape)
-            .background(Light.Input)
-            .border(rdp(1.5f), Light.BorderStrong, shape),
+            .background(Colors.Input)
+            .border(rdp(1.5f), Colors.BorderStrong, shape),
         factory = { context ->
             BirthdayHost(context).also { host ->
                 host.month.minValue = 0
@@ -81,6 +85,7 @@ fun BirthdayPicker(
             host.onMonth = onMonthChange
             host.onDay = onDayChange
             host.onYear = onYearChange
+            host.applyInk(ink)
             host.publishing = true
             try {
                 val monthIndex = (month - 1).coerceIn(0, 11)
@@ -110,12 +115,31 @@ private class BirthdayHost(context: android.content.Context) : LinearLayout(cont
     var onDay: (Int) -> Unit = {}
     var onYear: (Int) -> Unit = {}
     var publishing = false
+    private val highlight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x148B5CF6.toInt()
+    }
+
+    fun applyInk(color: Int) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            month.textColor = color
+            day.textColor = color
+            year.textColor = color
+        }
+    }
 
     init {
         orientation = HORIZONTAL
+        setWillNotDraw(false)
         addView(month, LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.15f))
         addView(day, LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.85f))
         addView(year, LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.15f))
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        val strip = 36f * resources.displayMetrics.density
+        val top = (height - strip) / 2f
+        canvas.drawRect(0f, top, width.toFloat(), top + strip, highlight)
     }
 }
 

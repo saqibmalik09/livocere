@@ -4,14 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -24,9 +20,10 @@ import app.xani.ui.theme.ContentMaxWidthDp
 import app.xani.ui.theme.Dark
 
 /**
- * Shared frame for every auth screen: system insets respected, keyboard handled, and
- * content capped in width so tablets and unfolded foldables keep phone-like line
- * lengths instead of stretching the layout.
+ * Shared frame for every auth screen. System insets are consumed at the window
+ * root, so `fillMaxSize` here is already the safe rect (below status/cutout,
+ * above the nav bar). Content is capped in width so tablets and unfolded
+ * foldables keep phone-like line lengths instead of stretching.
  *
  * `scrollable` screens must not use `Modifier.weight`, since a scrolling column has
  * no bounded height to distribute.
@@ -43,6 +40,7 @@ fun AuthScaffold(
         modifier = modifier
             .fillMaxSize()
             .background(background),
+        contentAlignment = Alignment.TopCenter,
     ) {
         glow?.let {
             Box(
@@ -52,28 +50,20 @@ fun AuthScaffold(
             )
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .imePadding(),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            val width = Modifier
-                .fillMaxWidth()
-                .widthIn(max = ContentMaxWidthDp.dp)
+        val width = Modifier
+            .fillMaxWidth()
+            .widthIn(max = ContentMaxWidthDp.dp)
 
-            if (scrollable) {
-                Column(
-                    modifier = width.verticalScroll(rememberScrollState()),
-                    content = content,
-                )
-            } else {
-                Column(
-                    modifier = width.fillMaxHeight(),
-                    content = content,
-                )
-            }
+        if (scrollable) {
+            Column(
+                modifier = width.verticalScroll(rememberScrollState()),
+                content = content,
+            )
+        } else {
+            Column(
+                modifier = width.fillMaxHeight(),
+                content = content,
+            )
         }
     }
 }

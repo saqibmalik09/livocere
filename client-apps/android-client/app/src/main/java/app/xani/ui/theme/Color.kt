@@ -1,5 +1,9 @@
 package app.xani.ui.theme
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
@@ -44,3 +48,69 @@ object Light {
 
 val BrandGradient = Brush.linearGradient(listOf(Dark.Primary, Dark.Accent))
 val WordmarkGradient = Brush.linearGradient(listOf(Dark.WordmarkStart, Dark.WordmarkEnd))
+
+/**
+ * Surfaces that used to be the static [Light] palette. Follows the device
+ * appearance; [LightColors] is the default when night mode is off or unset.
+ */
+@Immutable
+data class XaniColors(
+    val isDark: Boolean,
+    val Background: Color,
+    val Surface: Color,
+    val Input: Color,
+    val Text: Color,
+    val TextSoft: Color,
+    val Sub: Color,
+    val Hint: Color,
+    val Muted: Color,
+    val Border: Color,
+    val BorderStrong: Color,
+    val BorderIcon: Color,
+    val Disabled: Color,
+    val Divider: Color,
+    val Error: Color,
+)
+
+val LightColors = XaniColors(
+    isDark = false,
+    Background = Light.Background,
+    Surface = Light.Surface,
+    Input = Light.Input,
+    Text = Light.Text,
+    TextSoft = Light.TextSoft,
+    Sub = Light.Sub,
+    Hint = Light.Hint,
+    Muted = Light.Muted,
+    Border = Light.Border,
+    BorderStrong = Light.BorderStrong,
+    BorderIcon = Light.BorderIcon,
+    Disabled = Light.Disabled,
+    Divider = Light.Divider,
+    Error = Light.Error,
+)
+
+val NightColors = XaniColors(
+    isDark = true,
+    Background = Dark.Background,
+    Surface = Dark.Card,
+    Input = Dark.Secondary,
+    Text = Dark.Foreground,
+    TextSoft = Color(0xFFC4C4DC),
+    Sub = Dark.MutedFg,
+    Hint = Dark.Dim,
+    Muted = Dark.Faint,
+    Border = Color(0xFF252542),
+    BorderStrong = Color(0xFF3D3D5C),
+    BorderIcon = Dark.Faint,
+    Disabled = Dark.Secondary,
+    Divider = Color(0xFF252542),
+    Error = Light.Error,
+)
+
+val LocalXaniColors = staticCompositionLocalOf { LightColors }
+
+val Colors: XaniColors
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalXaniColors.current

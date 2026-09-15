@@ -116,6 +116,6 @@ struct LogInView: View {
             .padding(.top, 20 * scale)
             .padding(.bottom, 40 * scale)
         }
-        .statusBar(lightBackground: true)
+        .statusBar()
     }
 }

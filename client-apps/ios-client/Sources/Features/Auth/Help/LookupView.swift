@@ -37,7 +37,7 @@ struct LookupAccountView: View {
             }
             .onChange(of: query) { _ in searched = false }
         }
-        .statusBar(lightBackground: true)
+        .statusBar()
     }
 }
 
@@ -72,7 +72,7 @@ struct LookupPhoneView: View {
             )
             .onChange(of: number) { _ in searched = false }
         }
-        .statusBar(lightBackground: true)
+        .statusBar()
         .fullScreenCover(isPresented: $picking) {
             CountryPickerView(
                 selectedIso: country.iso,
@@ -214,7 +214,7 @@ struct ClearFieldButton: View {
         Group {
             if visible {
                 Button(action: action) {
-                    Icon.close(10 * scale, tint: Light.background)
+                    Icon.close(10 * scale, tint: .white)
                         .frame(width: 22 * scale, height: 22 * scale)
                         .background(Light.borderStrong)
                         .clipShape(Circle())

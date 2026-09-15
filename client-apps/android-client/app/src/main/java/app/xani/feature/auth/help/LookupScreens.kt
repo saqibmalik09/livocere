@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -39,7 +40,7 @@ import app.xani.ui.components.TextLink
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Dark
-import app.xani.ui.theme.Light
+import app.xani.ui.theme.Colors
 import app.xani.ui.theme.SystemBarIcons
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
@@ -147,17 +148,17 @@ private fun LookupScaffold(
     onAlt: () -> Unit,
     field: @Composable () -> Unit,
 ) {
-    SystemBarIcons(lightBackground = true)
-    AuthScaffold(background = Light.Background, scrollable = false) {
+    SystemBarIcons()
+    AuthScaffold(background = Colors.Background, scrollable = false) {
         HelpTopBar(onBack = onBack)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = rdp(20)),
         ) {
-            XaniText(text = title, style = Type.H2, color = Light.Text)
+            XaniText(text = title, style = Type.H2, color = Colors.Text)
             Spacer(Modifier.height(rdp(8)))
-            XaniText(text = message, style = Type.Caption, color = Light.Sub)
+            XaniText(text = message, style = Type.Caption, color = Colors.Sub)
             Spacer(Modifier.height(rdp(24)))
             field()
         }
@@ -211,13 +212,13 @@ private fun PhoneLookupField(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(rdp(4)),
             ) {
-                XaniText(text = country.label, style = Type.Body, color = Light.Text)
-                ChevronDownIcon(size = rdp(10), tint = Light.Sub)
+                XaniText(text = country.label, style = Type.Body, color = Colors.Text)
+                ChevronDownIcon(size = rdp(10), tint = Colors.Sub)
                 Box(
                     Modifier
                         .padding(horizontal = rdp(8))
                         .size(width = rdp(1), height = rdp(18))
-                        .background(Light.BorderStrong),
+                        .background(Colors.BorderStrong),
                 )
             }
         },
@@ -241,16 +242,16 @@ private fun NoResultsState(
             modifier = Modifier
                 .size(rdp(72))
                 .clip(CircleShape)
-                .background(Light.Surface),
+                .background(Colors.Surface),
             contentAlignment = Alignment.Center,
         ) {
-            SearchIcon(size = rdp(28), tint = Light.Muted)
+            SearchIcon(size = rdp(28), tint = Colors.Muted)
         }
         Spacer(Modifier.height(rdp(16)))
         XaniText(
             text = "No results",
             style = Type.H2,
-            color = Light.Text,
+            color = Colors.Text,
             align = TextAlign.Center,
             fontSizeOverride = 20f,
         )
@@ -258,7 +259,7 @@ private fun NoResultsState(
         XaniText(
             text = "Try again or can't find account?",
             style = Type.Caption,
-            color = Light.Sub,
+            color = Colors.Sub,
             align = TextAlign.Center,
         )
         Spacer(Modifier.height(rdp(16)))
@@ -280,11 +281,11 @@ internal fun ClearFieldButton(
             modifier = Modifier
                 .size(rdp(22))
                 .clip(CircleShape)
-                .background(Light.BorderStrong)
+                .background(Colors.BorderStrong)
                 .pressable(role = Role.Button, onClick = onClear),
             contentAlignment = Alignment.Center,
         ) {
-            CloseIcon(size = rdp(10), tint = Light.Background)
+            CloseIcon(size = rdp(10), tint = Color.White)
         }
     }
 }

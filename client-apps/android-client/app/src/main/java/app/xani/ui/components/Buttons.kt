@@ -26,7 +26,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import app.xani.ui.theme.BrandGradient
 import app.xani.ui.theme.Dark
-import app.xani.ui.theme.Light
+import app.xani.ui.theme.Colors
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 import androidx.compose.foundation.clickable
@@ -65,7 +65,7 @@ fun PrimaryCta(
             .clip(shape)
             .then(
                 if (enabled) Modifier.background(BrandGradient)
-                else Modifier.background(Light.Disabled),
+                else Modifier.background(Colors.Disabled),
             )
             .clickable(
                 interactionSource = interaction,
@@ -86,12 +86,12 @@ fun PrimaryCta(
                 XaniText(
                     text = text,
                     style = Type.LabelStrong,
-                    color = if (enabled) Color.White else Light.Muted,
+                    color = if (enabled) Color.White else Colors.Muted,
                 )
                 if (trailingArrow) {
                     ArrowRightIcon(
                         size = rdp(16),
-                        tint = if (enabled) Color.White else Light.Muted,
+                        tint = if (enabled) Color.White else Colors.Muted,
                     )
                 }
             }
@@ -174,8 +174,8 @@ fun ProviderButton(
                 scaleY = scale
             }
             .clip(shape)
-            .background(Light.Background)
-            .border(rdp(1.5f), Light.BorderStrong, shape)
+            .background(Colors.Background)
+            .border(rdp(1.5f), Colors.BorderStrong, shape)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -189,7 +189,7 @@ fun ProviderButton(
         XaniText(
             text = label,
             style = Type.Label.copy(fontWeight = Type.LabelStrong.fontWeight),
-            color = Light.Text,
+            color = Colors.Text,
             align = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -215,8 +215,8 @@ fun ProviderTile(
                 scaleY = scale
             }
             .clip(shape)
-            .background(Light.Background)
-            .border(rdp(1.5f), Light.BorderStrong, shape)
+            .background(Colors.Background)
+            .border(rdp(1.5f), Colors.BorderStrong, shape)
             .clickable(
                 interactionSource = interaction,
                 indication = null,

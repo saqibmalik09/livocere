@@ -116,7 +116,7 @@ struct SignUpView: View {
             .padding(.top, 20 * scale)
             .padding(.bottom, 40 * scale)
         }
-        .statusBar(lightBackground: true)
+        .statusBar()
     }
 
     private var progressBar: some View {
@@ -156,6 +156,12 @@ struct SignUpView: View {
             .clipped()
             .background(Light.input)
             .clipShape(RoundedRectangle(cornerRadius: 6 * scale, style: .continuous))
+            .overlay(alignment: .center) {
+                Rectangle()
+                    .fill(Dark.primary.opacity(0.08))
+                    .frame(height: 36 * scale)
+                    .allowsHitTesting(false)
+            }
             .overlay(
                 RoundedRectangle(cornerRadius: 6 * scale, style: .continuous)
                     .strokeBorder(Light.borderStrong, lineWidth: 1.5 * scale)
@@ -167,7 +173,7 @@ struct SignUpView: View {
                     "Sorry. Looks like you're not eligible for \(brand.name) "
                         + "... but thanks for checking us out!",
                     style: Type.micro,
-                    color: Light.textSoft
+                    color: Light.error
                 )
                 .padding(.top, 8 * scale)
             }

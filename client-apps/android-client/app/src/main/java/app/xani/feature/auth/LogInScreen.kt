@@ -35,7 +35,7 @@ import app.xani.ui.components.TextLink
 import app.xani.ui.components.XaniMark
 import app.xani.ui.components.XaniText
 import app.xani.ui.theme.Dark
-import app.xani.ui.theme.Light
+import app.xani.ui.theme.Colors
 import app.xani.ui.theme.SystemBarIcons
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
@@ -50,7 +50,7 @@ fun LogInScreen(
     onProvider: (String) -> Unit,
     onSuccess: (identifier: String) -> Unit,
 ) {
-    SystemBarIcons(lightBackground = true)
+    SystemBarIcons()
 
     var identifier by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
@@ -58,7 +58,7 @@ fun LogInScreen(
 
     val valid = identifier.trim().length > 3 && password.length >= 6
 
-    AuthScaffold(background = Light.Background) {
+    AuthScaffold(background = Colors.Background) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -68,7 +68,7 @@ fun LogInScreen(
         ) {
             CircleIconButton(
                 diameter = rdp(36),
-                borderColor = Light.BorderIcon,
+                borderColor = Colors.BorderIcon,
                 onClick = onBack,
                 contentDescription = "Back",
             ) {
@@ -76,7 +76,7 @@ fun LogInScreen(
             }
             CircleIconButton(
                 diameter = rdp(36),
-                borderColor = Light.BorderIcon,
+                borderColor = Colors.BorderIcon,
                 onClick = onHelp,
                 contentDescription = "Help",
             ) {
@@ -97,7 +97,7 @@ fun LogInScreen(
             XaniText(
                 text = "Log in to $appName",
                 style = Type.H2,
-                color = Light.Text,
+                color = Colors.Text,
                 align = TextAlign.Center,
             )
 
@@ -106,7 +106,7 @@ fun LogInScreen(
             XaniText(
                 text = "Enter your details to continue",
                 style = Type.Caption,
-                color = Light.Hint,
+                color = Colors.Hint,
             )
 
             Spacer(Modifier.height(rdp(28)))
@@ -158,14 +158,14 @@ fun LogInScreen(
                         Modifier
                             .weight(1f)
                             .height(rdp(1))
-                            .background(Light.Divider),
+                            .background(Colors.Divider),
                     )
-                    XaniText(text = "or", style = Type.Micro, color = Light.Muted)
+                    XaniText(text = "or", style = Type.Micro, color = Colors.Muted)
                     Box(
                         Modifier
                             .weight(1f)
                             .height(rdp(1))
-                            .background(Light.Divider),
+                            .background(Colors.Divider),
                     )
                 }
 
@@ -201,7 +201,7 @@ fun LogInScreen(
             XaniText(
                 text = "Don't have an account?",
                 style = Type.Label,
-                color = Light.TextSoft,
+                color = Colors.TextSoft,
             )
             Spacer(Modifier.padding(horizontal = rdp(2)))
             TextLink(text = "Sign up", onClick = onSignUp, color = Dark.Primary)

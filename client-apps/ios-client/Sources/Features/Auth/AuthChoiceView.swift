@@ -98,6 +98,6 @@ struct AuthChoiceView: View {
             .padding(.top, 24 * scale)
             .padding(.bottom, 36 * scale)
         }
-        .statusBar(lightBackground: true)
+        .statusBar()
     }
 }

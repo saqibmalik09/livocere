@@ -22,7 +22,7 @@ struct HelpFlow: View {
 
     var body: some View {
         content
-            .statusBar(lightBackground: true)
+            .statusBar()
     }
 
     @ViewBuilder

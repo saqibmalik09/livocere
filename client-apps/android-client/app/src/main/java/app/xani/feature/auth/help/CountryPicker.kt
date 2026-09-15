@@ -7,8 +7,10 @@ import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.AbsListView
 import android.widget.BaseAdapter
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
@@ -20,8 +22,10 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,9 +33,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -41,7 +42,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -49,12 +54,13 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import app.xani.ui.components.CloseIcon
 import app.xani.ui.components.LightField
 import app.xani.ui.components.SearchIcon
 import app.xani.ui.components.XaniText
 import app.xani.ui.theme.Dark
-import app.xani.ui.theme.Light
+import app.xani.ui.theme.Colors
 import app.xani.ui.theme.SystemBarIcons
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
@@ -83,7 +89,7 @@ fun CountryPickerSheet(
     onSelect: (DialCountry) -> Unit,
     onClose: () -> Unit,
 ) {
-    SystemBarIcons(lightBackground = true)
+    SystemBarIcons()
     BackHandler(onBack = onClose)
 
     var query by remember { mutableStateOf("") }
@@ -119,10 +125,15 @@ fun CountryPickerSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Light.Background)
-            .windowInsetsPadding(WindowInsets.safeDrawing),
+            .background(Colors.Background),
     ) {
         Column(Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Colors.Background)
+                    .zIndex(1f),
+            ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -147,7 +158,7 @@ fun CountryPickerSheet(
                 XaniText(
                     text = "Select country/region",
                     style = Type.LabelStrong,
-                    color = Light.Text,
+                    color = Colors.Text,
                     align = TextAlign.Center,
                     modifier = Modifier.align(Alignment.Center),
                 )
@@ -160,21 +171,52 @@ fun CountryPickerSheet(
                 imeAction = ImeAction.Search,
                 maxChars = 40,
                 modifier = Modifier.padding(horizontal = rdp(16), vertical = rdp(8)),
-                leading = { SearchIcon(size = rdp(18), tint = Light.Muted) },
+                leading = { SearchIcon(size = rdp(18), tint = Colors.Muted) },
                 trailing = {
                     ClearFieldButton(visible = query.isNotEmpty()) { query = "" }
                 },
             )
+            }
 
-            Box(Modifier.weight(1f)) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clipToBounds()
+                    .zIndex(0f),
+            ) {
                 if (rows.isEmpty()) {
-                    XaniText(
-                        text = "No results",
-                        style = Type.Caption,
-                        color = Light.Sub,
-                        align = TextAlign.Center,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = rdp(32)),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(rdp(72))
+                                .clip(CircleShape)
+                                .background(Colors.Surface),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            SearchIcon(size = rdp(28), tint = Colors.Muted)
+                        }
+                        Spacer(Modifier.height(rdp(16)))
+                        XaniText(
+                            text = "No results",
+                            style = Type.H2,
+                            color = Colors.Text,
+                            align = TextAlign.Center,
+                            fontSizeOverride = 20f,
+                        )
+                        Spacer(Modifier.height(rdp(8)))
+                        XaniText(
+                            text = "Try a different country or region.",
+                            style = Type.Caption,
+                            color = Colors.Sub,
+                            align = TextAlign.Center,
+                        )
+                    }
                 } else {
                     NativeCountryList(
                         rows = rows,
@@ -207,7 +249,7 @@ fun CountryPickerSheet(
                         XaniText(
                             text = scrubLetter.toString(),
                             style = Type.H2,
-                            color = Light.Background,
+                            color = androidx.compose.ui.graphics.Color.White,
                             align = TextAlign.Center,
                         )
                     }
@@ -229,26 +271,54 @@ private fun NativeCountryList(
     onReady: (ListView) -> Unit,
 ) {
     val endPad = with(LocalDensity.current) { rdp(22).toPx().toInt() }
+    val bg = Colors.Background.toArgb()
+    val text = Colors.Text.toArgb()
+    val sub = Colors.Sub.toArgb()
     AndroidView(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .graphicsLayer {
+                clip = true
+                compositingStrategy = CompositingStrategy.Offscreen
+            },
         factory = { context ->
-            ListView(context).apply {
+            val list = ListView(context).apply {
                 adapter = CountryAdapter(context)
                 divider = null
                 dividerHeight = 0
                 selector = ColorDrawable(Color.TRANSPARENT)
-                cacheColorHint = Color.WHITE
-                setBackgroundColor(Color.WHITE)
-                isNestedScrollingEnabled = true
-                overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+                cacheColorHint = bg
+                setBackgroundColor(bg)
+                isNestedScrollingEnabled = false
+                isScrollingCacheEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
                 setPadding(0, 0, endPad, 0)
-                clipToPadding = false
+                clipToPadding = true
+                clipChildren = true
+                outlineProvider = ViewOutlineProvider.BOUNDS
+                clipToOutline = true
                 isVerticalFadingEdgeEnabled = false
                 onReady(this)
             }
+            FrameLayout(context).apply {
+                clipChildren = true
+                clipToPadding = true
+                addView(
+                    list,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+            }
         },
-        update = { list ->
-            (list.adapter as CountryAdapter).bind(rows, selectedIso, onSelect)
+        update = { host ->
+            host.setBackgroundColor(bg)
+            val list = host.getChildAt(0) as ListView
+            list.cacheColorHint = bg
+            list.setBackgroundColor(bg)
+            (list.adapter as CountryAdapter).bind(rows, selectedIso, onSelect, bg, text, sub)
         },
     )
 }
@@ -265,14 +335,30 @@ private class CountryAdapter(
     private var rows: List<CountryRow> = emptyList()
     private var selectedIso: String = ""
     private var onSelect: (DialCountry) -> Unit = {}
+    private var bg = android.graphics.Color.WHITE
+    private var text = ColorText
+    private var sub = ColorSub
 
-    fun bind(rows: List<CountryRow>, selectedIso: String, onSelect: (DialCountry) -> Unit) {
+    fun bind(
+        rows: List<CountryRow>,
+        selectedIso: String,
+        onSelect: (DialCountry) -> Unit,
+        bg: Int,
+        text: Int,
+        sub: Int,
+    ) {
         this.onSelect = onSelect
-        if (this.rows !== rows || this.selectedIso != selectedIso) {
-            this.rows = rows
-            this.selectedIso = selectedIso
-            notifyDataSetChanged()
-        }
+        val changed = this.rows !== rows
+            || this.selectedIso != selectedIso
+            || this.bg != bg
+            || this.text != text
+            || this.sub != sub
+        this.rows = rows
+        this.selectedIso = selectedIso
+        this.bg = bg
+        this.text = text
+        this.sub = sub
+        if (changed) notifyDataSetChanged()
     }
 
     override fun getCount(): Int = rows.size
@@ -300,6 +386,8 @@ private class CountryAdapter(
             setPadding(hPad, headerPadTop, hPad, headerPadBottom)
             setBackgroundColor(Color.WHITE)
         }
+        view.setTextColor(sub)
+        view.setBackgroundColor(bg)
         view.text = row.letter.toString()
         return view
     }
@@ -330,7 +418,7 @@ private class CountryAdapter(
                 gravity = Gravity.CENTER_VERTICAL
                 layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowHeight)
                 setPadding(hPad, 0, hPad, 0)
-                setBackgroundColor(Color.WHITE)
+                setBackgroundColor(bg)
                 addView(name)
                 addView(dial)
                 tag = holder
@@ -341,10 +429,11 @@ private class CountryAdapter(
         }
         holder.country = row.country
         val selected = row.country.iso == selectedIso
+        root.setBackgroundColor(bg)
         holder.name.text = row.country.name
-        holder.name.setTextColor(if (selected) ColorPrimary else ColorText)
+        holder.name.setTextColor(if (selected) ColorPrimary else text)
         holder.dial.text = row.country.label
-        holder.dial.setTextColor(if (selected) ColorPrimary else ColorSub)
+        holder.dial.setTextColor(if (selected) ColorPrimary else sub)
         return root
     }
 
@@ -361,9 +450,9 @@ private fun LetterReel(
     modifier: Modifier = Modifier,
     onScrub: (Char, dragging: Boolean) -> Unit,
 ) {
+    val letterColor = Colors.Sub.toArgb()
     val paint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = ColorSub
             textAlign = Paint.Align.CENTER
             typeface = Typeface.DEFAULT_BOLD
         }
@@ -391,6 +480,7 @@ private fun LetterReel(
                 }
             },
     ) {
+        paint.color = letterColor
         paint.textSize = 10.sp.toPx()
         val slot = size.height / letters.size.coerceAtLeast(1)
         val x = size.width / 2f

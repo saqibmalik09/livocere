@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Shared frame for every auth screen: safe areas respected, keyboard handled, and
-/// content capped in width so iPads and landscape phones keep phone-like line
-/// lengths instead of stretching the layout across the display.
+/// Shared frame for every auth screen. Safe areas are consumed at RootView, so
+/// the background fills only the safe rect. Keyboard handled here; content is
+/// capped in width so iPads and landscape phones keep phone-like line lengths.
 struct AuthScaffold<Content: View>: View {
     let background: Color
     var glow: Bool = false
@@ -11,11 +11,10 @@ struct AuthScaffold<Content: View>: View {
 
     var body: some View {
         ZStack {
-            background.ignoresSafeArea()
+            background
 
             if glow {
                 Gradients.darkGlow
-                    .ignoresSafeArea()
                     .allowsHitTesting(false)
             }
 
@@ -28,7 +27,8 @@ struct AuthScaffold<Content: View>: View {
                 // Only the non-scrolling branch gets an unbounded height, so a
                 // Spacer inside a scrolling column can never collapse or, worse,
                 // try to fill an infinite scroll extent.
-                frame.frame(maxHeight: .infinity)
+                frame
+                    .frame(maxHeight: .infinity)
             }
         }
     }
@@ -55,19 +55,23 @@ private struct InteractiveKeyboardDismiss: ViewModifier {
     }
 }
 
-/// The design pins each screen to a fixed light or dark surface rather than
-/// following the system appearance, so the status bar has to be told explicitly.
+/// Omit `lightBackground` to follow the device. Cinematic screens pass `false`
+/// so splash, onboarding, and OTP stay on the dark brand surface.
 struct StatusBarStyle: ViewModifier {
-    let lightBackground: Bool
+    var lightBackground: Bool?
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content
-            .preferredColorScheme(lightBackground ? .light : .dark)
+        if let lightBackground {
+            content.preferredColorScheme(lightBackground ? .light : .dark)
+        } else {
+            content
+        }
     }
 }
 
 extension View {
-    func statusBar(lightBackground: Bool) -> some View {
+    func statusBar(lightBackground: Bool? = nil) -> some View {
         modifier(StatusBarStyle(lightBackground: lightBackground))
     }
 }

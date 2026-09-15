@@ -1,10 +1,12 @@
 package app.xani
 
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.core.view.ViewCompat
 import app.xani.feature.auth.AuthFlow
 import app.xani.ui.brand.Brand
 import app.xani.ui.brand.LocalBrand
@@ -33,6 +35,21 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * `configChanges` swallows rotation and density so Compose keeps its state. The
+     * window must still re-apply insets — otherwise gesture ↔ 3-button switches
+     * (and fold/unfold) leave the previous bottom inset on screen.
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        ViewCompat.requestApplyInsets(window.decorView)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ViewCompat.requestApplyInsets(window.decorView)
     }
 
     /**

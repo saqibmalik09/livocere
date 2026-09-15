@@ -41,7 +41,7 @@ import app.xani.ui.components.daysInMonth
 import app.xani.ui.components.sanitizeUsername
 import app.xani.ui.theme.BrandGradient
 import app.xani.ui.theme.Dark
-import app.xani.ui.theme.Light
+import app.xani.ui.theme.Colors
 import app.xani.ui.theme.SystemBarIcons
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
@@ -61,7 +61,7 @@ fun SignUpScreen(
     onHelp: () -> Unit,
     onContinue: (email: String) -> Unit,
 ) {
-    SystemBarIcons(lightBackground = true)
+    SystemBarIcons()
 
     var fullName by rememberSaveable { mutableStateOf("") }
     var username by rememberSaveable { mutableStateOf("") }
@@ -85,7 +85,7 @@ fun SignUpScreen(
         password.length >= 6 &&
         age != null && age >= MinimumAgeYears
 
-    AuthScaffold(background = Light.Background) {
+    AuthScaffold(background = Colors.Background) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -95,7 +95,7 @@ fun SignUpScreen(
         ) {
             CircleIconButton(
                 diameter = rdp(36),
-                borderColor = Light.BorderIcon,
+                borderColor = Colors.BorderIcon,
                 onClick = onBack,
                 contentDescription = "Back",
             ) {
@@ -103,7 +103,7 @@ fun SignUpScreen(
             }
             CircleIconButton(
                 diameter = rdp(36),
-                borderColor = Light.BorderIcon,
+                borderColor = Colors.BorderIcon,
                 onClick = onHelp,
                 contentDescription = "Help",
             ) {
@@ -124,7 +124,7 @@ fun SignUpScreen(
             XaniText(
                 text = "Create your account",
                 style = Type.H2,
-                color = Light.Text,
+                color = Colors.Text,
                 align = TextAlign.Center,
             )
 
@@ -133,7 +133,7 @@ fun SignUpScreen(
             XaniText(
                 text = "Step 1 of 2 · Basic info",
                 style = Type.Caption,
-                color = Light.Hint,
+                color = Colors.Hint,
             )
 
             Spacer(Modifier.height(rdp(12)))
@@ -144,7 +144,7 @@ fun SignUpScreen(
                     .fillMaxWidth()
                     .height(rdp(3))
                     .clip(RoundedCornerShape(rdp(2)))
-                    .background(Light.Border),
+                    .background(Colors.Border),
             ) {
                 Box(
                     Modifier
@@ -205,13 +205,13 @@ fun SignUpScreen(
                     XaniText(
                         text = "When's your birthday?",
                         style = Type.LabelStrong,
-                        color = Light.Text,
+                        color = Colors.Text,
                     )
                     Spacer(Modifier.height(rdp(4)))
                     XaniText(
                         text = "Your birthday won't be shown publicly.",
                         style = Type.Caption,
-                        color = Light.Hint,
+                        color = Colors.Hint,
                     )
                     Spacer(Modifier.height(rdp(10)))
                     BirthdayPicker(
@@ -235,7 +235,7 @@ fun SignUpScreen(
                         XaniText(
                             text = "Sorry. Looks like you're not eligible for $appName ... but thanks for checking us out!",
                             style = Type.Micro,
-                            color = Light.TextSoft,
+                            color = Colors.Error,
                         )
                     }
                 }
@@ -265,7 +265,7 @@ fun SignUpScreen(
                 XaniText(
                     text = "Already have an account?",
                     style = Type.Label,
-                    color = Light.TextSoft,
+                    color = Colors.TextSoft,
                 )
                 TextLink(text = "Log in", onClick = onBack, color = Dark.Primary)
             }

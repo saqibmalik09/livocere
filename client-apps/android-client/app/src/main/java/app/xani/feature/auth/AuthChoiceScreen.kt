@@ -28,7 +28,7 @@ import app.xani.ui.components.XaniText
 import app.xani.ui.components.revealScale
 import app.xani.ui.components.revealUp
 import app.xani.ui.theme.Dark
-import app.xani.ui.theme.Light
+import app.xani.ui.theme.Colors
 import app.xani.ui.theme.SystemBarIcons
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
@@ -41,9 +41,9 @@ fun AuthChoiceScreen(
     onLogIn: () -> Unit,
     onHelp: () -> Unit,
 ) {
-    SystemBarIcons(lightBackground = true)
+    SystemBarIcons()
 
-    AuthScaffold(background = Light.Background) {
+    AuthScaffold(background = Colors.Background) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -52,7 +52,7 @@ fun AuthChoiceScreen(
         ) {
             CircleIconButton(
                 diameter = rdp(30),
-                borderColor = Light.BorderIcon,
+                borderColor = Colors.BorderIcon,
                 onClick = onHelp,
                 contentDescription = "Help",
             ) {
@@ -75,7 +75,7 @@ fun AuthChoiceScreen(
             XaniText(
                 text = "Log in to $appName",
                 style = Type.H1,
-                color = Light.Text,
+                color = Colors.Text,
                 align = TextAlign.Center,
                 modifier = Modifier.revealUp(delayMillis = 50),
             )
@@ -85,7 +85,7 @@ fun AuthChoiceScreen(
             XaniText(
                 text = "Watch videos, go LIVE, and connect with millions of creators.",
                 style = Type.Label,
-                color = Light.Sub,
+                color = Colors.Sub,
                 align = TextAlign.Center,
                 modifier = Modifier
                     .widthIn(max = rdp(270))
@@ -121,7 +121,7 @@ fun AuthChoiceScreen(
 
             Spacer(Modifier.height(rdp(24)))
 
-            ChevronDownIcon(size = rdp(16), tint = Light.Muted)
+            ChevronDownIcon(size = rdp(16), tint = Colors.Muted)
         }
 
         Spacer(Modifier.height(rdp(24)))
@@ -138,7 +138,7 @@ fun AuthChoiceScreen(
                     "that you have read our Privacy Policy to learn how we collect, use, " +
                     "and share your data.",
                 style = Type.Micro,
-                color = Light.Muted,
+                color = Colors.Muted,
                 align = TextAlign.Center,
             )
 
@@ -149,7 +149,7 @@ fun AuthChoiceScreen(
                 XaniText(
                     text = "Already have an account?",
                     style = Type.Label,
-                    color = Light.TextSoft,
+                    color = Colors.TextSoft,
                 )
                 TextLink(text = "Log in", onClick = onLogIn, color = Dark.Primary)
             }
