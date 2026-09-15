@@ -4,6 +4,7 @@ struct AuthChoiceView: View {
     let onEmail: () -> Void
     let onProvider: (String) -> Void
     let onLogIn: () -> Void
+    let onHelp: () -> Void
 
     @Environment(\.brand) private var brand
     @Environment(\.uiScale) private var scale
@@ -16,7 +17,7 @@ struct AuthChoiceView: View {
                     diameter: 30 * scale,
                     borderColor: Light.borderIcon,
                     accessibilityName: "Help",
-                    action: { onProvider("help") }
+                    action: onHelp
                 ) {
                     Icon.help(14 * scale)
                 }
@@ -49,15 +50,9 @@ struct AuthChoiceView: View {
                 .revealUp(delayMillis: 120)
 
                 VStack(spacing: 10 * scale) {
-                    ZStack {
-                        PrimaryCta(title: "Continue with Email", enabled: true, action: onEmail)
-                        HStack {
-                            Icon.mail(20 * scale)
-                                .padding(.leading, 16 * scale)
-                            Spacer(minLength: 0)
-                        }
-                        .allowsHitTesting(false)
-                    }
+                    PrimaryCta(title: "Continue with Email", enabled: true, leading: {
+                        Icon.mail(20 * scale)
+                    }, action: onEmail)
 
                     ProviderButton(label: "Continue with Google") {
                         onProvider("google")
@@ -78,7 +73,6 @@ struct AuthChoiceView: View {
                     }
                 }
                 .padding(.top, 32 * scale)
-                .revealUp(delayMillis: 200)
 
                 Icon.chevronDown(16 * scale, tint: Light.muted)
                     .padding(.top, 24 * scale)

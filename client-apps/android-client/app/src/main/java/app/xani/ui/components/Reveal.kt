@@ -23,8 +23,8 @@ private val FigmaEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
  */
 fun Modifier.revealUp(
     delayMillis: Int = 0,
-    fromOffset: Dp = 22.dp,
-    durationMillis: Int = 450,
+    fromOffset: Dp = 14.dp,
+    durationMillis: Int = 280,
 ): Modifier = composed {
     val density = LocalDensity.current
     val progress = remember { Animatable(0f) }
@@ -44,7 +44,7 @@ fun Modifier.revealUp(
 fun Modifier.revealScale(
     delayMillis: Int = 0,
     fromScale: Float = 0.9f,
-    durationMillis: Int = 400,
+    durationMillis: Int = 260,
 ): Modifier = composed {
     val progress = remember { Animatable(0f) }
 

@@ -21,7 +21,7 @@ private struct Reveal: ViewModifier {
                     return
                 }
                 await sleepMillis(delayMillis)
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.9)) {
                     shown = true
                 }
             }
@@ -47,6 +47,6 @@ struct PressScaleStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed && enabled ? pressedScale : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }

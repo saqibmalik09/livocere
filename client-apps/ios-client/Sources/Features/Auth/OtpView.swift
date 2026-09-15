@@ -12,36 +12,46 @@ struct OtpView: View {
     @State private var code = ""
     @State private var secondsLeft = resendSeconds
     @State private var resendCycle = 0
+    @FocusState private var codeFocused: Bool
 
     private var complete: Bool { code.count == codeLength }
 
     var body: some View {
         AuthScaffold(background: Dark.background, glow: true) {
             VStack(spacing: 0) {
-                Icon.otpBadge(36 * scale)
-                    .frame(width: 80 * scale, height: 80 * scale)
-                    .background(Dark.primary.opacity(0.08))
-                    .clipShape(RoundedRectangle(cornerRadius: 24 * scale, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 24 * scale, style: .continuous)
-                            .strokeBorder(Dark.primary.opacity(0.20), lineWidth: 1 * scale)
+                VStack(spacing: 0) {
+                    Icon.otpBadge(36 * scale)
+                        .frame(width: 80 * scale, height: 80 * scale)
+                        .background(Dark.primary.opacity(0.08))
+                        .clipShape(RoundedRectangle(cornerRadius: 24 * scale, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 24 * scale, style: .continuous)
+                                .strokeBorder(Dark.primary.opacity(0.20), lineWidth: 1 * scale)
+                        )
+
+                    AppText("Enter the code", style: Type.h2, color: Dark.foreground, alignment: .center)
+                        .padding(.top, 28 * scale)
+
+                    AppText(
+                        destination.isEmpty
+                            ? "We sent a \(codeLength)-digit code to your inbox"
+                            : "Sent to \(destination)",
+                        style: Type.label,
+                        color: Dark.dim,
+                        alignment: .center
                     )
+                    .padding(.top, 8 * scale)
 
-                AppText("Enter the code", style: Type.h2, color: Dark.foreground, alignment: .center)
-                    .padding(.top, 28 * scale)
-
-                AppText(
-                    destination.isEmpty
-                        ? "We sent a \(codeLength)-digit code to your inbox"
-                        : "Sent to \(destination)",
-                    style: Type.label,
-                    color: Dark.dim,
-                    alignment: .center
-                )
-                .padding(.top, 8 * scale)
-
-                OtpInput(code: $code, length: codeLength, verified: complete)
+                    OtpInput(
+                        code: $code,
+                        length: codeLength,
+                        verified: complete,
+                        focused: $codeFocused
+                    )
                     .padding(.top, 36 * scale)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { codeFocused = true }
 
                 if complete {
                     HStack(spacing: 8 * scale) {
@@ -80,8 +90,6 @@ struct OtpView: View {
             .padding(.vertical, 40 * scale)
         }
         .statusBar(lightBackground: false)
-        // One task for the whole countdown; it is cancelled with the view rather than
-        // leaving a Combine timer publishing into a dead hierarchy.
         .task(id: resendCycle) {
             while secondsLeft > 0, !Task.isCancelled {
                 await sleepMillis(1_000)

@@ -7,6 +7,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import app.xani.feature.auth.help.HelpFlow
+import app.xani.feature.auth.help.HelpRoute
 import app.xani.ui.brand.LocalBrand
 
 /**
@@ -26,9 +28,18 @@ fun AuthFlow(
 
     var route by rememberSaveable { mutableStateOf(AuthRoute.Splash) }
     var otpDestination by rememberSaveable { mutableStateOf("") }
+    var help by rememberSaveable { mutableStateOf("") }
 
     LaunchedEffect(route != AuthRoute.Splash) {
         if (route != AuthRoute.Splash) onInteractive()
+    }
+
+    if (help.isNotEmpty()) {
+        HelpFlow(
+            start = HelpRoute.entries.find { it.name == help } ?: HelpRoute.Faq,
+            onClose = { help = "" },
+        )
+        return
     }
 
     val backTarget = when (route) {
@@ -53,11 +64,13 @@ fun AuthFlow(
             onEmail = { route = AuthRoute.SignUp },
             onProvider = { },
             onLogIn = { route = AuthRoute.LogIn },
+            onHelp = { help = HelpRoute.Faq.name },
         )
 
         AuthRoute.SignUp -> SignUpScreen(
             appName = brand.name,
             onBack = { route = AuthRoute.Choice },
+            onHelp = { help = HelpRoute.Faq.name },
             onContinue = { email ->
                 otpDestination = maskDestination(email)
                 route = AuthRoute.VerifyOtp
@@ -68,6 +81,8 @@ fun AuthFlow(
             appName = brand.name,
             onBack = { route = AuthRoute.Choice },
             onSignUp = { route = AuthRoute.SignUp },
+            onHelp = { help = HelpRoute.Faq.name },
+            onRecover = { help = HelpRoute.LookupEmail.name },
             onProvider = { },
             onSuccess = { identifier ->
                 otpDestination = maskDestination(identifier)

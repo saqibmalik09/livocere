@@ -26,6 +26,7 @@ import app.xani.ui.components.BackIcon
 import app.xani.ui.components.CircleIconButton
 import app.xani.ui.components.FacebookIcon
 import app.xani.ui.components.GoogleIcon
+import app.xani.ui.components.HelpIcon
 import app.xani.ui.components.LightField
 import app.xani.ui.components.PasswordField
 import app.xani.ui.components.PrimaryCta
@@ -33,8 +34,6 @@ import app.xani.ui.components.ProviderTile
 import app.xani.ui.components.TextLink
 import app.xani.ui.components.XaniMark
 import app.xani.ui.components.XaniText
-import app.xani.ui.components.revealScale
-import app.xani.ui.components.revealUp
 import app.xani.ui.theme.Dark
 import app.xani.ui.theme.Light
 import app.xani.ui.theme.SystemBarIcons
@@ -46,6 +45,8 @@ fun LogInScreen(
     appName: String,
     onBack: () -> Unit,
     onSignUp: () -> Unit,
+    onHelp: () -> Unit,
+    onRecover: () -> Unit,
     onProvider: (String) -> Unit,
     onSuccess: (identifier: String) -> Unit,
 ) {
@@ -62,6 +63,8 @@ fun LogInScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = rdp(20), vertical = rdp(12)),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             CircleIconButton(
                 diameter = rdp(36),
@@ -71,6 +74,14 @@ fun LogInScreen(
             ) {
                 BackIcon(size = rdp(16))
             }
+            CircleIconButton(
+                diameter = rdp(36),
+                borderColor = Light.BorderIcon,
+                onClick = onHelp,
+                contentDescription = "Help",
+            ) {
+                HelpIcon(size = rdp(16))
+            }
         }
 
         Column(
@@ -79,7 +90,7 @@ fun LogInScreen(
                 .padding(horizontal = rdp(28)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            XaniMark(size = rdp(60), modifier = Modifier.revealScale())
+            XaniMark(size = rdp(60))
 
             Spacer(Modifier.height(rdp(18)))
 
@@ -110,7 +121,6 @@ fun LogInScreen(
                     placeholder = "Email or phone",
                     keyboardType = KeyboardType.Email,
                     maxChars = 254,
-                    modifier = Modifier.revealUp(delayMillis = 50),
                 )
 
                 PasswordField(
@@ -120,7 +130,6 @@ fun LogInScreen(
                     revealed = revealed,
                     onToggleReveal = { revealed = !revealed },
                     imeAction = ImeAction.Done,
-                    modifier = Modifier.revealUp(delayMillis = 120),
                 )
 
                 Row(
@@ -129,7 +138,7 @@ fun LogInScreen(
                 ) {
                     TextLink(
                         text = "Forgot password?",
-                        onClick = { onProvider("recover") },
+                        onClick = onRecover,
                         color = Dark.Primary,
                     )
                 }
@@ -138,7 +147,6 @@ fun LogInScreen(
                     text = "Log in",
                     enabled = valid,
                     onClick = { onSuccess(identifier) },
-                    modifier = Modifier.revealUp(delayMillis = 200),
                 )
 
                 Row(

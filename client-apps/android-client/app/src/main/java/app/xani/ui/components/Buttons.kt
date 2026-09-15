@@ -40,6 +40,7 @@ fun PrimaryCta(
     modifier: Modifier = Modifier,
     loading: Boolean = false,
     trailingArrow: Boolean = false,
+    leading: (@Composable () -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val scale = rememberPressScale(interaction, enabled && !loading)
@@ -92,6 +93,15 @@ fun PrimaryCta(
                         size = rdp(16),
                         tint = if (enabled) Color.White else Light.Muted,
                     )
+                }
+            }
+            if (leading != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = rdp(16)),
+                ) {
+                    leading()
                 }
             }
         }

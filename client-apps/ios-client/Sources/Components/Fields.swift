@@ -6,6 +6,7 @@ enum FieldKind {
     case email
     case password
     case username
+    case phone
 }
 
 struct LightField<Trailing: View>: View {
@@ -113,6 +114,7 @@ struct LightField<Trailing: View>: View {
         switch kind {
         case .email: return .emailAddress
         case .username: return .asciiCapable
+        case .phone: return .phonePad
         case .password, .text: return .default
         }
     }
@@ -122,6 +124,7 @@ struct LightField<Trailing: View>: View {
         case .email: return .emailAddress
         case .password: return .newPassword
         case .username: return .username
+        case .phone: return .telephoneNumber
         case .text: return .name
         }
     }
@@ -167,6 +170,7 @@ struct CountedField: View {
     let maxCharacters: Int
     var kind: FieldKind = .text
     var prefix: String? = nil
+    var footnote: String? = nil
     var sanitize: ((String) -> String)? = nil
 
     @Environment(\.uiScale) private var scale
@@ -193,6 +197,9 @@ struct CountedField: View {
             HStack(alignment: .firstTextBaseline, spacing: 8 * scale) {
                 if atLimit {
                     AppText(limitReached, style: Type.micro, color: Light.error)
+                    Spacer(minLength: 8 * scale)
+                } else if let footnote {
+                    AppText(footnote, style: Type.micro, color: Light.hint)
                     Spacer(minLength: 8 * scale)
                 } else {
                     Spacer(minLength: 0)
@@ -294,41 +301,39 @@ func passwordStrength(_ value: String) -> Int {
     }
 }
 
-/// One real text field behind six painted cells. A single field means the whole code
-/// can be pasted or filled by the system's one-time-code suggestion, and there is no
-/// cross-field focus juggling to get wrong.
+/// One real field, caret pinned to the end, so digits always fill left to right
+/// into the next empty cell. The system caret and Cut/Copy menu stay hidden.
 struct OtpInput: View {
     @Binding private var code: String
     private let length: Int
     private let verified: Bool
+    var focused: FocusState<Bool>.Binding
 
     @Environment(\.uiScale) private var scale
-    @FocusState private var focused: Bool
 
-    init(code: Binding<String>, length: Int, verified: Bool) {
+    init(
+        code: Binding<String>,
+        length: Int,
+        verified: Bool,
+        focused: FocusState<Bool>.Binding
+    ) {
         self._code = code
         self.length = length
         self.verified = verified
+        self.focused = focused
+    }
+
+    private var activeIndex: Int {
+        if verified { return -1 }
+        if code.count >= length { return length - 1 }
+        return code.count
     }
 
     var body: some View {
-        let digits = Binding(
-            get: { code },
-            set: { next in
-                code = String(next.filter(\.isNumber).prefix(length))
-            }
-        )
-
-        ZStack {
-            // The real field stays in the hierarchy (effectively invisible) so focus,
-            // paste and one-time-code autofill keep working; the cells paint on top.
-            TextField("", text: digits)
-                .keyboardType(.numberPad)
-                .textContentType(.oneTimeCode)
-                .focused($focused)
-                .foregroundStyle(Color.clear)
-                .tint(.clear)
-                .opacity(0.02)
+        ZStack(alignment: .topLeading) {
+            HiddenOtpField(code: $code, length: length, isFocused: focused)
+                .frame(width: 1, height: 1)
+                .offset(x: -4000)
                 .accessibilityLabel("Verification code")
 
             HStack(spacing: 10 * scale) {
@@ -336,19 +341,16 @@ struct OtpInput: View {
                     OtpCell(
                         digit: digit(at: index),
                         verified: verified,
-                        active: focused && index == min(code.count, length - 1)
+                        active: index == activeIndex && focused.wrappedValue
                     )
                 }
             }
-            .allowsHitTesting(false)
         }
         .contentShape(Rectangle())
-        .onTapGesture { focused = true }
+        .onTapGesture { focused.wrappedValue = true }
         .task {
-            // Focus requests issued in the same pass as the first layout are dropped
-            // by UIKit; one frame later is reliable and still feels instant.
             await sleepMillis(50)
-            focused = true
+            focused.wrappedValue = true
         }
     }
 
@@ -356,6 +358,79 @@ struct OtpInput: View {
         guard index < code.count else { return "" }
         return String(Array(code)[index])
     }
+}
+
+/// UIKit field so we can pin the insertion point to the end and suppress the
+/// caret / edit menu that SwiftUI's TextField paints over cell 0.
+private struct HiddenOtpField: UIViewRepresentable {
+    @Binding var code: String
+    var length: Int
+    var isFocused: FocusState<Bool>.Binding
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UITextField {
+        let field = OtpPinField()
+        field.keyboardType = .numberPad
+        field.textContentType = .oneTimeCode
+        field.tintColor = .clear
+        field.textColor = .clear
+        field.backgroundColor = .clear
+        field.borderStyle = .none
+        field.delegate = context.coordinator
+        context.coordinator.onChange = { next in
+            let digits = String(next.filter(\.isNumber).prefix(length))
+            if code != digits { code = digits }
+        }
+        field.addTarget(context.coordinator, action: #selector(Coordinator.editingChanged), for: .editingChanged)
+        return field
+    }
+
+    func updateUIView(_ field: UITextField, context: Context) {
+        context.coordinator.length = length
+        context.coordinator.onChange = { next in
+            let digits = String(next.filter(\.isNumber).prefix(length))
+            if code != digits { code = digits }
+        }
+        if field.text != code {
+            field.text = code
+        }
+        DispatchQueue.main.async {
+            if self.isFocused.wrappedValue {
+                if !field.isFirstResponder { field.becomeFirstResponder() }
+            } else if field.isFirstResponder {
+                field.resignFirstResponder()
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var length = 6
+        var onChange: (String) -> Void = { _ in }
+
+        @objc func editingChanged(_ field: UITextField) {
+            let digits = String((field.text ?? "").filter(\.isNumber).prefix(length))
+            if field.text != digits { field.text = digits }
+            onChange(digits)
+        }
+
+        func textFieldDidBeginEditing(_ textField: UITextField) {
+            let end = textField.endOfDocument
+            textField.selectedTextRange = textField.textRange(from: end, to: end)
+        }
+    }
+}
+
+private final class OtpPinField: UITextField {
+    override var selectedTextRange: UITextRange? {
+        get { super.selectedTextRange }
+        set { super.selectedTextRange = textRange(from: endOfDocument, to: endOfDocument) }
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool { false }
+    override func caretRect(for position: UITextPosition) -> CGRect { .zero }
+    override func selectionRects(for range: UITextRange) -> [UITextSelectionRect] { [] }
+    override func closestPosition(to point: CGPoint) -> UITextPosition? { endOfDocument }
 }
 
 private struct OtpCell: View {
@@ -369,8 +444,14 @@ private struct OtpCell: View {
         let filled = !digit.isEmpty
         let border: Color = {
             if verified { return Dark.success }
-            if filled || active { return Dark.primary.opacity(0.7) }
+            if active { return Dark.primary }
+            if filled { return Dark.primary.opacity(0.7) }
             return Dark.primary.opacity(0.18)
+        }()
+        let fill: Color = {
+            if verified || filled { return Dark.primary.opacity(0.14) }
+            if active { return Dark.primary.opacity(0.10) }
+            return Color.white.opacity(0.04)
         }()
 
         ZStack {
@@ -379,7 +460,7 @@ private struct OtpCell: View {
             }
         }
         .frame(width: 46 * scale, height: 58 * scale)
-        .background(filled ? Dark.primary.opacity(0.14) : Color.white.opacity(0.04))
+        .background(fill)
         .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14 * scale, style: .continuous)

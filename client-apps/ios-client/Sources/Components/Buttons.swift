@@ -2,29 +2,52 @@ import SwiftUI
 import UIKit
 
 /// Light-surface CTA: 52pt tall, 6pt corners, brand gradient, greys out when invalid.
-struct PrimaryCta: View {
+struct PrimaryCta<Leading: View>: View {
     let title: String
     let enabled: Bool
     var trailingArrow: Bool = false
+    private let leading: Leading
     let action: () -> Void
 
     @Environment(\.uiScale) private var scale
+
+    init(
+        title: String,
+        enabled: Bool,
+        trailingArrow: Bool = false,
+        @ViewBuilder leading: () -> Leading,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.enabled = enabled
+        self.trailingArrow = trailingArrow
+        self.leading = leading()
+        self.action = action
+    }
 
     var body: some View {
         Button(action: {
             Haptics.tap()
             action()
         }) {
-            HStack(spacing: 8 * scale) {
-                AppText(
-                    title,
-                    style: Type.labelStrong,
-                    color: enabled ? .white : Light.muted,
-                    alignment: .center
-                )
-                if trailingArrow {
-                    Icon.arrowRight(16 * scale, tint: enabled ? .white : Light.muted)
+            ZStack {
+                HStack(spacing: 8 * scale) {
+                    AppText(
+                        title,
+                        style: Type.labelStrong,
+                        color: enabled ? .white : Light.muted,
+                        alignment: .center
+                    )
+                    if trailingArrow {
+                        Icon.arrowRight(16 * scale, tint: enabled ? .white : Light.muted)
+                    }
                 }
+                HStack {
+                    leading
+                        .padding(.leading, 16 * scale)
+                    Spacer(minLength: 0)
+                }
+                .allowsHitTesting(false)
             }
             .frame(maxWidth: .infinity)
             .frame(height: 52 * scale)
@@ -46,6 +69,23 @@ struct PrimaryCta: View {
         }
         .buttonStyle(PressScaleStyle(enabled: enabled))
         .disabled(!enabled)
+    }
+}
+
+extension PrimaryCta where Leading == EmptyView {
+    init(
+        title: String,
+        enabled: Bool,
+        trailingArrow: Bool = false,
+        action: @escaping () -> Void
+    ) {
+        self.init(
+            title: title,
+            enabled: enabled,
+            trailingArrow: trailingArrow,
+            leading: { EmptyView() },
+            action: action
+        )
     }
 }
 

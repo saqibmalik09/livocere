@@ -1,7 +1,6 @@
 package app.xani.feature.auth
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,6 +39,7 @@ fun AuthChoiceScreen(
     onEmail: () -> Unit,
     onProvider: (String) -> Unit,
     onLogIn: () -> Unit,
+    onHelp: () -> Unit,
 ) {
     SystemBarIcons(lightBackground = true)
 
@@ -53,7 +53,7 @@ fun AuthChoiceScreen(
             CircleIconButton(
                 diameter = rdp(30),
                 borderColor = Light.BorderIcon,
-                onClick = { onProvider("help") },
+                onClick = onHelp,
                 contentDescription = "Help",
             ) {
                 HelpIcon(size = rdp(14))
@@ -95,25 +95,15 @@ fun AuthChoiceScreen(
             Spacer(Modifier.height(rdp(32)))
 
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .revealUp(delayMillis = 200),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(rdp(10)),
             ) {
-                Box {
-                    PrimaryCta(
-                        text = "Continue with Email",
-                        enabled = true,
-                        onClick = onEmail,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .padding(start = rdp(16)),
-                    ) {
-                        MailIcon(size = rdp(20))
-                    }
-                }
+                PrimaryCta(
+                    text = "Continue with Email",
+                    enabled = true,
+                    onClick = onEmail,
+                    leading = { MailIcon(size = rdp(20)) },
+                )
 
                 ProviderButton(label = "Continue with Google", onClick = { onProvider("google") }) {
                     GoogleIcon(size = rdp(20))

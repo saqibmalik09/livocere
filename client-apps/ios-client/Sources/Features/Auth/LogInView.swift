@@ -3,6 +3,8 @@ import SwiftUI
 struct LogInView: View {
     let onBack: () -> Void
     let onSignUp: () -> Void
+    let onHelp: () -> Void
+    let onRecover: () -> Void
     let onProvider: (String) -> Void
     let onSuccess: (String) -> Void
 
@@ -28,13 +30,20 @@ struct LogInView: View {
                     Icon.back(16 * scale)
                 }
                 Spacer(minLength: 0)
+                CircleIconButton(
+                    diameter: 36 * scale,
+                    borderColor: Light.borderIcon,
+                    accessibilityName: "Help",
+                    action: onHelp
+                ) {
+                    Icon.help(16 * scale)
+                }
             }
             .padding(.horizontal, 20 * scale)
             .padding(.vertical, 12 * scale)
 
             VStack(spacing: 0) {
                 BrandMark(side: 60 * scale)
-                    .revealScale()
 
                 AppText(
                     "Log in to \(brand.name)",
@@ -54,7 +63,6 @@ struct LogInView: View {
                         kind: .email,
                         maxCharacters: 254
                     )
-                    .revealUp(delayMillis: 50)
 
                     PasswordField(
                         value: $password,
@@ -62,17 +70,15 @@ struct LogInView: View {
                         submitLabel: .done,
                         onSubmit: { if valid { onSuccess(identifier) } }
                     )
-                    .revealUp(delayMillis: 120)
 
                     HStack {
                         Spacer(minLength: 0)
-                        TextLink(title: "Forgot password?") { onProvider("recover") }
+                        TextLink(title: "Forgot password?") { onRecover() }
                     }
 
                     PrimaryCta(title: "Log in", enabled: valid) {
                         onSuccess(identifier)
                     }
-                    .revealUp(delayMillis: 200)
 
                     HStack(spacing: 12 * scale) {
                         Rectangle().fill(Light.divider).frame(height: 1 * scale)

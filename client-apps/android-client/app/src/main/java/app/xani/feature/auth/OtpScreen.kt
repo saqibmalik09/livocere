@@ -2,6 +2,8 @@ package app.xani.feature.auth
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,10 +61,12 @@ fun OtpScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val complete = code.length == CodeLength
 
-    LaunchedEffect(Unit) {
+    fun grabFocus() {
         runCatching { focus.requestFocus() }
         keyboard?.show()
     }
+
+    LaunchedEffect(Unit) { grabFocus() }
 
     // One coroutine for the whole countdown instead of restarting an effect per tick.
     LaunchedEffect(resendCycle) {
@@ -82,7 +86,12 @@ fun OtpScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .revealUp(),
+                    .revealUp()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { grabFocus() },
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(

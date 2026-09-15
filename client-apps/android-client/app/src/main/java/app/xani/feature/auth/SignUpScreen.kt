@@ -30,6 +30,7 @@ import app.xani.ui.components.BackIcon
 import app.xani.ui.components.BirthdayPicker
 import app.xani.ui.components.CircleIconButton
 import app.xani.ui.components.CountedField
+import app.xani.ui.components.HelpIcon
 import app.xani.ui.components.LightField
 import app.xani.ui.components.PasswordField
 import app.xani.ui.components.PrimaryCta
@@ -37,8 +38,6 @@ import app.xani.ui.components.TextLink
 import app.xani.ui.components.XaniMark
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.daysInMonth
-import app.xani.ui.components.revealScale
-import app.xani.ui.components.revealUp
 import app.xani.ui.components.sanitizeUsername
 import app.xani.ui.theme.BrandGradient
 import app.xani.ui.theme.Dark
@@ -59,6 +58,7 @@ private const val UsernameMin = 2
 fun SignUpScreen(
     appName: String,
     onBack: () -> Unit,
+    onHelp: () -> Unit,
     onContinue: (email: String) -> Unit,
 ) {
     SystemBarIcons(lightBackground = true)
@@ -90,6 +90,8 @@ fun SignUpScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = rdp(20), vertical = rdp(12)),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             CircleIconButton(
                 diameter = rdp(36),
@@ -99,6 +101,14 @@ fun SignUpScreen(
             ) {
                 BackIcon(size = rdp(16))
             }
+            CircleIconButton(
+                diameter = rdp(36),
+                borderColor = Light.BorderIcon,
+                onClick = onHelp,
+                contentDescription = "Help",
+            ) {
+                HelpIcon(size = rdp(16))
+            }
         }
 
         Column(
@@ -107,7 +117,7 @@ fun SignUpScreen(
                 .padding(horizontal = rdp(28)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            XaniMark(size = rdp(56), modifier = Modifier.revealScale())
+            XaniMark(size = rdp(56))
 
             Spacer(Modifier.height(rdp(16)))
 
@@ -157,7 +167,6 @@ fun SignUpScreen(
                     placeholder = "Full name",
                     maxChars = FullNameMax,
                     capitalization = KeyboardCapitalization.Words,
-                    modifier = Modifier.revealUp(delayMillis = 50),
                 )
 
                 CountedField(
@@ -168,7 +177,7 @@ fun SignUpScreen(
                     prefix = "@",
                     keyboardType = KeyboardType.Ascii,
                     sanitize = ::sanitizeUsername,
-                    modifier = Modifier.revealUp(delayMillis = 90),
+                    footnote = "You can change your username after 30 days.",
                 )
 
                 LightField(
@@ -177,7 +186,6 @@ fun SignUpScreen(
                     placeholder = "Email address",
                     keyboardType = KeyboardType.Email,
                     maxChars = 254,
-                    modifier = Modifier.revealUp(delayMillis = 130),
                 )
 
                 PasswordField(
@@ -188,13 +196,10 @@ fun SignUpScreen(
                     onToggleReveal = { revealed = !revealed },
                     showStrength = true,
                     imeAction = ImeAction.Done,
-                    modifier = Modifier.revealUp(delayMillis = 170),
                 )
 
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .revealUp(delayMillis = 280),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.Start,
                 ) {
                     XaniText(

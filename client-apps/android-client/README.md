@@ -6,11 +6,19 @@ and the shared tokens in `../design-tokens.json`.
 
 ## Build
 
+From `client-apps`:
+
+```powershell
+.\android.bat
+```
+
+That installs a debug APK on the USB phone. `JAVA_HOME` defaults to Android Studio's JBR.
+
+Or, from this folder:
+
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
-.\gradlew.bat :app:assembleDebug        # installable, unoptimised
-.\gradlew.bat :app:assembleRelease      # what users get
-.\gradlew.bat :app:assembleBenchmark    # what you measure
+.\gradlew.bat :app:installDebug
 ```
 
 Toolchain: Gradle 9.4.1, AGP 9.2.1, Kotlin 2.2.10, compileSdk 37, minSdk 26.

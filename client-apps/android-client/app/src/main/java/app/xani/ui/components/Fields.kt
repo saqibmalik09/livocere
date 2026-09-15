@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -26,12 +28,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import app.xani.ui.theme.Dark
 import app.xani.ui.theme.Light
 import app.xani.ui.theme.Type
@@ -52,6 +60,7 @@ fun LightField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     maxChars: Int = 120,
     prefix: String? = null,
+    leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -94,6 +103,9 @@ fun LightField(
                     .padding(horizontal = rdp(16)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                leading?.let {
+                    Box(Modifier.padding(end = rdp(8))) { it() }
+                }
                 if (prefix != null) {
                     XaniText(text = prefix, style = Type.Body, color = Light.Sub)
                 }
@@ -131,9 +143,11 @@ fun CountedField(
     imeAction: ImeAction = ImeAction.Next,
     capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
     prefix: String? = null,
+    footnote: String? = null,
     sanitize: ((String) -> String)? = null,
 ) {
     val atLimit = value.length >= maxChars
+    val left = if (atLimit) LimitReached else footnote
     Column(modifier) {
         LightField(
             value = value,
@@ -154,11 +168,11 @@ fun CountedField(
                 .padding(top = rdp(6)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (atLimit) {
+            if (left != null) {
                 XaniText(
-                    text = LimitReached,
+                    text = left,
                     style = Type.Micro,
-                    color = Light.Error,
+                    color = if (atLimit) Light.Error else Light.Hint,
                     modifier = Modifier.weight(1f),
                 )
             } else {
@@ -266,9 +280,9 @@ fun passwordStrength(value: String): Int = when {
 }
 
 /**
- * One real text field behind six painted cells. A single field means the whole code
- * can be pasted or filled by the SMS suggestion strip, and there is no cross-field
- * focus juggling to get wrong.
+ * One real text field, caret pinned to the end, so digits always fill left to right
+ * into the next empty cell. The field itself is a 1dp hit-target; the painted cells
+ * sit on top and a tap anywhere on a cell just focuses the field.
  */
 @Composable
 fun OtpInput(
@@ -278,39 +292,50 @@ fun OtpInput(
     verified: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    BasicTextField(
-        value = code,
-        onValueChange = { raw -> onCodeChange(raw.filter(Char::isDigit).take(length)) },
-        modifier = modifier,
-        textStyle = Type.Otp.responsive().copy(color = Color.Transparent),
-        singleLine = true,
-        cursorBrush = SolidColor(Color.Transparent),
-        keyboardOptions = KeyboardOptions(
-            keyboardType = KeyboardType.NumberPassword,
-            imeAction = ImeAction.Done,
-        ),
-        decorationBox = { innerTextField ->
-            Box {
-                innerTextField()
-                Row(horizontalArrangement = Arrangement.spacedBy(rdp(10))) {
-                    repeat(length) { index ->
-                        OtpCell(
-                            digit = code.getOrNull(index)?.toString().orEmpty(),
-                            verified = verified,
-                        )
-                    }
-                }
+    val activeIndex = when {
+        verified -> -1
+        code.length >= length -> length - 1
+        else -> code.length
+    }
+
+    Box {
+        CompositionLocalProvider(LocalTextToolbar provides DisabledTextToolbar) {
+            BasicTextField(
+                value = TextFieldValue(code, TextRange(code.length)),
+                onValueChange = { incoming ->
+                    onCodeChange(incoming.text.filter(Char::isDigit).take(length))
+                },
+                modifier = modifier
+                    .offset(x = (-4000).dp)
+                    .size(1.dp),
+                textStyle = Type.Otp.responsive().copy(color = Color.Transparent),
+                singleLine = true,
+                cursorBrush = SolidColor(Color.Transparent),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done,
+                ),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(rdp(10))) {
+            repeat(length) { index ->
+                OtpCell(
+                    digit = code.getOrNull(index)?.toString().orEmpty(),
+                    verified = verified,
+                    active = index == activeIndex,
+                )
             }
-        },
-    )
+        }
+    }
 }
 
 @Composable
-private fun OtpCell(digit: String, verified: Boolean) {
+private fun OtpCell(digit: String, verified: Boolean, active: Boolean) {
     val filled = digit.isNotEmpty()
     val shape = RoundedCornerShape(rdp(14))
     val border = when {
         verified -> Dark.Success
+        active -> Dark.Primary
         filled -> Dark.Primary.copy(alpha = 0.7f)
         else -> Dark.Primary.copy(alpha = 0.18f)
     }
@@ -321,7 +346,11 @@ private fun OtpCell(digit: String, verified: Boolean) {
             .height(rdp(58))
             .clip(shape)
             .background(
-                if (filled) Dark.Primary.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f),
+                when {
+                    verified || filled -> Dark.Primary.copy(alpha = 0.14f)
+                    active -> Dark.Primary.copy(alpha = 0.10f)
+                    else -> Color.White.copy(alpha = 0.04f)
+                },
             )
             .border(rdp(1.5f), border, shape),
         contentAlignment = Alignment.Center,
@@ -330,4 +359,16 @@ private fun OtpCell(digit: String, verified: Boolean) {
             XaniText(text = digit, style = Type.Otp, color = Dark.Foreground)
         }
     }
+}
+
+private object DisabledTextToolbar : TextToolbar {
+    override val status: TextToolbarStatus = TextToolbarStatus.Hidden
+    override fun hide() = Unit
+    override fun showMenu(
+        rect: androidx.compose.ui.geometry.Rect,
+        onCopyRequested: (() -> Unit)?,
+        onPasteRequested: (() -> Unit)?,
+        onCutRequested: (() -> Unit)?,
+        onSelectAllRequested: (() -> Unit)?,
+    ) = Unit
 }

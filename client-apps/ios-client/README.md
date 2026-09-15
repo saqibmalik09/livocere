@@ -6,6 +6,15 @@ Android client.
 
 ## Build
 
+From `client-apps` on a Mac, with the iPhone plugged in and trusted:
+
+```bash
+chmod +x ios.sh   # once
+./ios.sh
+```
+
+Or:
+
 ```bash
 brew install xcodegen        # once
 cd client-apps/ios-client

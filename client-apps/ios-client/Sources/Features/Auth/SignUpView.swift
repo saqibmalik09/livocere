@@ -7,6 +7,7 @@ private let usernameMin = 2
 
 struct SignUpView: View {
     let onBack: () -> Void
+    let onHelp: () -> Void
     let onContinue: (String) -> Void
 
     @Environment(\.brand) private var brand
@@ -40,13 +41,20 @@ struct SignUpView: View {
                     Icon.back(16 * scale)
                 }
                 Spacer(minLength: 0)
+                CircleIconButton(
+                    diameter: 36 * scale,
+                    borderColor: Light.borderIcon,
+                    accessibilityName: "Help",
+                    action: onHelp
+                ) {
+                    Icon.help(16 * scale)
+                }
             }
             .padding(.horizontal, 20 * scale)
             .padding(.vertical, 12 * scale)
 
             VStack(spacing: 0) {
                 BrandMark(side: 56 * scale)
-                    .revealScale()
 
                 AppText("Create your account", style: Type.h2, color: Light.text, alignment: .center)
                     .padding(.top, 16 * scale)
@@ -63,7 +71,6 @@ struct SignUpView: View {
                         placeholder: "Full name",
                         maxCharacters: fullNameMax
                     )
-                    .revealUp(delayMillis: 50)
 
                     CountedField(
                         value: $username,
@@ -71,9 +78,9 @@ struct SignUpView: View {
                         maxCharacters: usernameMax,
                         kind: .username,
                         prefix: "@",
+                        footnote: "You can change your username after 30 days.",
                         sanitize: sanitizeUsername
                     )
-                    .revealUp(delayMillis: 90)
 
                     LightField(
                         value: $email,
@@ -81,7 +88,6 @@ struct SignUpView: View {
                         kind: .email,
                         maxCharacters: 254
                     )
-                    .revealUp(delayMillis: 130)
 
                     PasswordField(
                         value: $password,
@@ -89,10 +95,8 @@ struct SignUpView: View {
                         showStrength: true,
                         submitLabel: .done
                     )
-                    .revealUp(delayMillis: 170)
 
                     birthdaySection
-                        .revealUp(delayMillis: 280)
                 }
                 .padding(.top, 24 * scale)
             }

@@ -9,6 +9,7 @@ struct AuthFlow: View {
     @Environment(\.brand) private var brand
 
     @SceneStorage("auth.route") private var storedRoute: String = AuthRoute.splash.rawValue
+    @SceneStorage("auth.help") private var help: String = ""
     @State private var otpDestination = ""
 
     private var route: AuthRoute {
@@ -16,8 +17,14 @@ struct AuthFlow: View {
     }
 
     var body: some View {
-        content
-            .animation(nil, value: storedRoute)
+        Group {
+            if let helpRoute = HelpRoute(rawValue: help) {
+                HelpFlow(start: helpRoute, onClose: { help = "" })
+            } else {
+                content
+            }
+        }
+        .animation(nil, value: storedRoute)
     }
 
     @ViewBuilder
@@ -33,12 +40,14 @@ struct AuthFlow: View {
             AuthChoiceView(
                 onEmail: { go(.signUp) },
                 onProvider: { _ in },
-                onLogIn: { go(.logIn) }
+                onLogIn: { go(.logIn) },
+                onHelp: { help = HelpRoute.faq.rawValue }
             )
 
         case .signUp:
             SignUpView(
                 onBack: { go(.choice) },
+                onHelp: { help = HelpRoute.faq.rawValue },
                 onContinue: { email in
                     otpDestination = maskDestination(email)
                     go(.verifyOtp)
@@ -49,6 +58,8 @@ struct AuthFlow: View {
             LogInView(
                 onBack: { go(.choice) },
                 onSignUp: { go(.signUp) },
+                onHelp: { help = HelpRoute.faq.rawValue },
+                onRecover: { help = HelpRoute.lookupEmail.rawValue },
                 onProvider: { _ in },
                 onSuccess: { identifier in
                     otpDestination = maskDestination(identifier)

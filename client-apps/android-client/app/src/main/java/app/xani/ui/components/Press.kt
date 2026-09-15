@@ -28,7 +28,7 @@ fun Modifier.pressable(
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed && enabled) pressedScale else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 1400f),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 1800f),
         label = "pressScale",
     )
     graphicsLayer {
@@ -48,7 +48,7 @@ fun rememberPressScale(interaction: MutableInteractionSource, enabled: Boolean):
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed && enabled) 0.97f else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 1400f),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 1800f),
         label = "pressScale",
     )
     return scale

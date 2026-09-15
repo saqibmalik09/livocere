@@ -19,23 +19,30 @@ import app.xani.ui.vector.VShape
 import app.xani.ui.vector.VectorCanvas
 import app.xani.ui.vector.fill
 import app.xani.ui.vector.stroke
+import app.xani.ui.vector.strokedFill
+
+/** Official 48×48 G. Same-colour hairline stroke closes anti-alias gaps between slices. */
+private fun googleSlice(data: String, color: Color) = VShape.D(
+    data,
+    strokedFill(color, color, 0.7f),
+)
 
 private val Google = listOf(
-    VShape.D(
-        "M19.6 10.23c0-.68-.06-1.36-.18-2H10v3.79h5.44a4.65 4.65 0 01-2.02 3.05v2.53h3.27c1.91-1.76 3.01-4.36 3.01-7.37z",
-        fill(Color(0xFF4285F4)),
+    googleSlice(
+        "M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 4.96 2.56 12.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z",
+        Color(0xFFEA4335),
     ),
-    VShape.D(
-        "M10 20c2.7 0 4.97-.9 6.62-2.4l-3.27-2.53c-.9.6-2.06.96-3.35.96-2.58 0-4.77-1.74-5.55-4.08H1.07v2.61A9.99 9.99 0 0010 20z",
-        fill(Color(0xFF34A853)),
+    googleSlice(
+        "M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z",
+        Color(0xFF4285F4),
     ),
-    VShape.D(
-        "M4.45 11.95A6.01 6.01 0 014.14 10c0-.68.12-1.34.31-1.95V5.44H1.07A9.99 9.99 0 000 10c0 1.61.39 3.13 1.07 4.56l3.38-2.61z",
-        fill(Color(0xFFFBBC05)),
+    googleSlice(
+        "M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z",
+        Color(0xFFFBBC05),
     ),
-    VShape.D(
-        "M10 3.97c1.47 0 2.79.5 3.83 1.5l2.87-2.87C14.96.99 12.69 0 10 0A9.99 9.99 0 001.07 5.44l3.38 2.61C5.23 5.71 7.42 3.97 10 3.97z",
-        fill(Color(0xFFEA4335)),
+    googleSlice(
+        "M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 43.04 14.62 48 24 48z",
+        Color(0xFF34A853),
     ),
 )
 
@@ -53,7 +60,7 @@ private val Facebook = listOf(
     ),
 )
 
-@Composable fun GoogleIcon(size: Dp) = VectorCanvas(Google, 20f, Modifier.size(size))
+@Composable fun GoogleIcon(size: Dp) = VectorCanvas(Google, 48f, Modifier.size(size))
 
 @Composable fun AppleIcon(size: Dp) = VectorCanvas(Apple, 20f, Modifier.size(size))
 
@@ -139,6 +146,33 @@ fun CheckIcon(size: Dp, tint: Color) = VectorCanvas(
 fun ChevronDownIcon(size: Dp, tint: Color) = VectorCanvas(
     shapes = listOf(VShape.D("M1 1l7 7 7-7", stroke(tint, 1.8f))),
     viewport = 16f,
+    modifier = Modifier.size(size),
+)
+
+@Composable
+fun ChevronRightIcon(size: Dp, tint: Color) = VectorCanvas(
+    shapes = listOf(VShape.D("M6 3l5 5-5 5", stroke(tint, 1.8f))),
+    viewport = 16f,
+    modifier = Modifier.size(size),
+)
+
+@Composable
+fun CloseIcon(size: Dp, tint: Color = Color(0xFF333333)) = VectorCanvas(
+    shapes = listOf(
+        VShape.D("M4 4l12 12", stroke(tint, 1.8f)),
+        VShape.D("M16 4L4 16", stroke(tint, 1.8f)),
+    ),
+    viewport = 20f,
+    modifier = Modifier.size(size),
+)
+
+@Composable
+fun SearchIcon(size: Dp, tint: Color) = VectorCanvas(
+    shapes = listOf(
+        VShape.Circle(8.5f, 8.5f, 5.5f, stroke(tint, 1.6f)),
+        VShape.D("M12.6 12.6L17 17", stroke(tint, 1.6f)),
+    ),
+    viewport = 20f,
     modifier = Modifier.size(size),
 )
 

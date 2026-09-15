@@ -5,20 +5,20 @@ import SwiftUI
 
 private let googleShapes: [VShape] = [
     .data(
-        "M19.6 10.23c0-.68-.06-1.36-.18-2H10v3.79h5.44a4.65 4.65 0 01-2.02 3.05v2.53h3.27c1.91-1.76 3.01-4.36 3.01-7.37z",
-        .fill(Color(rgb: 0x4285F4))
+        "M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 4.96 2.56 12.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z",
+        .strokedFill(Color(rgb: 0xEA4335), Color(rgb: 0xEA4335), 0.7)
     ),
     .data(
-        "M10 20c2.7 0 4.97-.9 6.62-2.4l-3.27-2.53c-.9.6-2.06.96-3.35.96-2.58 0-4.77-1.74-5.55-4.08H1.07v2.61A9.99 9.99 0 0010 20z",
-        .fill(Color(rgb: 0x34A853))
+        "M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z",
+        .strokedFill(Color(rgb: 0x4285F4), Color(rgb: 0x4285F4), 0.7)
     ),
     .data(
-        "M4.45 11.95A6.01 6.01 0 014.14 10c0-.68.12-1.34.31-1.95V5.44H1.07A9.99 9.99 0 000 10c0 1.61.39 3.13 1.07 4.56l3.38-2.61z",
-        .fill(Color(rgb: 0xFBBC05))
+        "M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z",
+        .strokedFill(Color(rgb: 0xFBBC05), Color(rgb: 0xFBBC05), 0.7)
     ),
     .data(
-        "M10 3.97c1.47 0 2.79.5 3.83 1.5l2.87-2.87C14.96.99 12.69 0 10 0A9.99 9.99 0 001.07 5.44l3.38 2.61C5.23 5.71 7.42 3.97 10 3.97z",
-        .fill(Color(rgb: 0xEA4335))
+        "M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 43.04 14.62 48 24 48z",
+        .strokedFill(Color(rgb: 0x34A853), Color(rgb: 0x34A853), 0.7)
     ),
 ]
 
@@ -38,7 +38,7 @@ private let facebookShapes: [VShape] = [
 
 enum Icon {
     static func google(_ side: CGFloat) -> VectorCanvas {
-        VectorCanvas(googleShapes, viewport: 20, side: side)
+        VectorCanvas(googleShapes, viewport: 48, side: side)
     }
 
     static func apple(_ side: CGFloat) -> VectorCanvas {
@@ -122,6 +122,32 @@ enum Icon {
 
     static func chevronDown(_ side: CGFloat, tint: Color) -> VectorCanvas {
         VectorCanvas([.data("M1 1l7 7 7-7", .stroke(tint, 1.8))], viewport: 16, side: side)
+    }
+
+    static func chevronRight(_ side: CGFloat, tint: Color) -> VectorCanvas {
+        VectorCanvas([.data("M6 3l5 5-5 5", .stroke(tint, 1.8))], viewport: 16, side: side)
+    }
+
+    static func close(_ side: CGFloat, tint: Color = Color(rgb: 0x333333)) -> VectorCanvas {
+        VectorCanvas(
+            [
+                .data("M4 4l12 12", .stroke(tint, 1.8)),
+                .data("M16 4L4 16", .stroke(tint, 1.8)),
+            ],
+            viewport: 20,
+            side: side
+        )
+    }
+
+    static func search(_ side: CGFloat, tint: Color) -> VectorCanvas {
+        VectorCanvas(
+            [
+                .circle(8.5, 8.5, 5.5, .stroke(tint, 1.6)),
+                .data("M12.6 12.6L17 17", .stroke(tint, 1.6)),
+            ],
+            viewport: 20,
+            side: side
+        )
     }
 
     static func otpBadge(_ side: CGFloat) -> VectorCanvas {
