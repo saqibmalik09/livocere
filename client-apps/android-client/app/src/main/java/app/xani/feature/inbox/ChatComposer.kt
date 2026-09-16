@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -104,6 +106,9 @@ fun ChatComposer(
     var galleryOpen by remember { mutableStateOf(false) }
     var contactsOpen by remember { mutableStateOf(false) }
     var pollOpen by remember { mutableStateOf(false) }
+    var eventOpen by remember { mutableStateOf(false) }
+    var peekUri by remember { mutableStateOf<Uri?>(null) }
+    val mediaQueue = remember { mutableStateListOf<Uri>() }
     var emojiPad by remember { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
@@ -120,16 +125,26 @@ fun ChatComposer(
     }
     val voice = remember { VoiceCapture(ctx) }
     val capture = rememberCaptureLaunchers(
-        onPhoto = { pending = PendingAttach(MsgKind.Image, it) },
+        onPhoto = { mediaQueue.add(it) },
         onMedia = { uri ->
-            val kind = if (uri.toString().contains("video", ignoreCase = true)) MsgKind.Video else MsgKind.Image
-            pending = PendingAttach(kind, uri)
+            mediaQueue.add(uri)
         },
         onDocument = { pending = PendingAttach(MsgKind.Document, it) },
     )
 
     fun fireSend() {
         val cap = draft.text.trim()
+        if (mediaQueue.isNotEmpty()) {
+            mediaQueue.forEachIndexed { i, uri ->
+                onMedia(uri, MsgKind.Image, if (i == 0) cap else "")
+            }
+            mediaQueue.clear()
+            pending = null
+            draft = TextFieldValue()
+            attach = false
+            editMenu = false
+            return
+        }
         val p = pending
         when {
             p != null -> {
@@ -237,7 +252,35 @@ fun ChatComposer(
         }
 
         val hold = pending
-        if (hold != null) {
+        if (mediaQueue.isNotEmpty()) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = rdp(12), vertical = rdp(8)),
+                horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+            ) {
+                items(mediaQueue, key = { it.toString() }) { uri ->
+                    Box {
+                        LocalThumb(
+                            uri = uri.toString(),
+                            modifier = Modifier
+                                .size(rdp(64))
+                                .clip(RoundedCornerShape(rdp(10)))
+                                .pressable { peekUri = uri },
+                            fallback = Color(0xFFF0F0F0),
+                        )
+                        Box(
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(rdp(2))
+                                .size(rdp(20))
+                                .clip(CircleShape)
+                                .background(Color(0xE6111111))
+                                .pressable { mediaQueue.remove(uri) },
+                            contentAlignment = Alignment.Center,
+                        ) { ChatIco.Close(Color.White, rdp(10)) }
+                    }
+                }
+            }
+        } else if (hold != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -253,7 +296,15 @@ fun ChatComposer(
                 ) {
                     val uri = hold.uri
                     if (uri != null && (hold.kind == MsgKind.Image || hold.kind == MsgKind.Video || hold.kind == MsgKind.Ai || hold.kind == MsgKind.Contact)) {
-                        LocalThumb(uri = uri.toString(), modifier = Modifier.fillMaxSize(), fallback = Dark.Primary)
+                        LocalThumb(
+                            uri = uri.toString(),
+                            modifier = Modifier.fillMaxSize().then(
+                                if (hold.kind == MsgKind.Image || hold.kind == MsgKind.Video || hold.kind == MsgKind.Ai) {
+                                    Modifier.pressable { peekUri = uri }
+                                } else Modifier
+                            ),
+                            fallback = Dark.Primary,
+                        )
                     } else if (hold.kind == MsgKind.Contact) {
                         XaniText(hold.label.take(1).uppercase(), Type.LabelBold, color = Dark.Primary, fontSizeOverride = 18f)
                     } else {
@@ -395,7 +446,7 @@ fun ChatComposer(
                     ) {
                         ChatIco.Paperclip(if (attach) Dark.Primary else icon)
                     }
-                    if (draft.text.isBlank() && pending == null) {
+                    if (draft.text.isBlank() && pending == null && mediaQueue.isEmpty()) {
                         Box(
                             Modifier
                                 .size(rdp(28))
@@ -417,7 +468,7 @@ fun ChatComposer(
                         .pressable(pressedScale = 0.9f) { fireSend() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (pending != null || draft.text.isNotBlank()) ChatIco.Send(Color.White, rdp(18))
+                    if (pending != null || mediaQueue.isNotEmpty() || draft.text.isNotBlank()) ChatIco.Send(Color.White, rdp(18))
                     else ChatIco.Mic(Color.White, rdp(22))
                 }
             }
@@ -462,7 +513,11 @@ fun ChatComposer(
                     pollOpen = true
                     attach = false
                 },
-                onEvent = { onAttachKind(MsgKind.Event, "Collab shoot · Sat 3pm"); attach = false },
+                onEvent = {
+                    hideKb()
+                    eventOpen = true
+                    attach = false
+                },
                 onAi = { onAttachKind(MsgKind.Ai, "AI image"); attach = false },
             )
         }
@@ -488,13 +543,18 @@ fun ChatComposer(
                     copy = copy,
                     onClose = { cameraOpen = false },
                     onShot = { uri ->
-                        pending = PendingAttach(MsgKind.Image, uri)
+                        mediaQueue.add(uri)
                         cameraOpen = false
                         attach = false
                     },
                     onGallery = {
                         cameraOpen = false
                         galleryOpen = true
+                    },
+                    onPicked = { uris ->
+                        mediaQueue.addAll(uris)
+                        cameraOpen = false
+                        attach = false
                     },
                 )
             }
@@ -509,8 +569,7 @@ fun ChatComposer(
                 copy = copy,
                 onClose = { galleryOpen = false },
                 onPick = { uri ->
-                    val kind = if (uri.toString().contains("video", ignoreCase = true)) MsgKind.Video else MsgKind.Image
-                    pending = PendingAttach(kind, uri)
+                    mediaQueue.add(uri)
                     galleryOpen = false
                     attach = false
                 },
@@ -555,6 +614,42 @@ fun ChatComposer(
                     pollOpen = false
                 },
             )
+        }
+    }
+    if (eventOpen) {
+        Dialog(
+            onDismissRequest = { eventOpen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            CreateEventSheet(
+                copy = copy,
+                onLeave = { eventOpen = false },
+                onSend = { body ->
+                    onAttachKind(MsgKind.Event, body)
+                    eventOpen = false
+                },
+            )
+        }
+    }
+    peekUri?.let { uri ->
+        Dialog(
+            onDismissRequest = { peekUri = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                LocalThumb(uri = uri.toString(), modifier = Modifier.fillMaxSize(), fallback = Color.Black)
+                Box(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(rdp(12))
+                        .size(rdp(40))
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .pressable { peekUri = null },
+                    contentAlignment = Alignment.Center,
+                ) { ChatIco.Close(Color.White, rdp(16)) }
+            }
         }
     }
 }
@@ -977,4 +1072,216 @@ private fun CreatePollSheet(
         }
     }
 }
+
+@Composable
+internal fun CreateEventSheet(
+    copy: Copy,
+    seed: EventPayload? = null,
+    canEdit: Boolean = true,
+    onLeave: () -> Unit,
+    onSend: (String) -> Unit,
+) {
+    val ctx = LocalContext.current
+    var name by remember { mutableStateOf(seed?.name.orEmpty()) }
+    var desc by remember { mutableStateOf(seed?.desc.orEmpty()) }
+    var loc by remember { mutableStateOf(seed?.loc.orEmpty()) }
+    var at by remember { mutableStateOf(seed?.at?.takeIf { it > 0 } ?: System.currentTimeMillis()) }
+    var reminder by remember { mutableIntStateOf(seed?.reminder ?: 60) }
+    val ready = name.isNotBlank()
+    val whenLabel = remember(at) {
+        java.text.SimpleDateFormat("EEE, d MMM yyyy · HH:mm", java.util.Locale.getDefault()).format(java.util.Date(at))
+    }
+    fun pickDate() {
+        val c = java.util.Calendar.getInstance().apply { timeInMillis = at }
+        android.app.DatePickerDialog(ctx, { _, y, m, d ->
+            c.set(java.util.Calendar.YEAR, y)
+            c.set(java.util.Calendar.MONTH, m)
+            c.set(java.util.Calendar.DAY_OF_MONTH, d)
+            at = c.timeInMillis
+        }, c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH), c.get(java.util.Calendar.DAY_OF_MONTH)).show()
+    }
+    fun pickTime() {
+        val c = java.util.Calendar.getInstance().apply { timeInMillis = at }
+        android.app.TimePickerDialog(ctx, { _, h, min ->
+            c.set(java.util.Calendar.HOUR_OF_DAY, h)
+            c.set(java.util.Calendar.MINUTE, min)
+            at = c.timeInMillis
+        }, c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE), true).show()
+    }
+    fun words(s: String) = s.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Color.White)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding(),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = rdp(8), vertical = rdp(8)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(rdp(36)).pressable(onClick = onLeave), contentAlignment = Alignment.Center) {
+                ChatIco.Close(Color(0xFF111111), rdp(16))
+            }
+            XaniText(copy.t(Copy.InboxLeaveEvent), Type.LabelStrong, color = Color(0xFF555555), fontSizeOverride = 13f)
+            Spacer(Modifier.weight(1f))
+            if (canEdit) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(rdp(16)))
+                        .background(if (ready) Dark.Primary else Color(0xFFE5E7EB))
+                        .pressable(enabled = ready) { onSend(encodeEvent(name, desc, at, loc, reminder)) }
+                        .padding(horizontal = rdp(14), vertical = rdp(8)),
+                ) {
+                    XaniText(copy.t(Copy.InboxSendBtn), Type.LabelBold, color = if (ready) Color.White else Color(0xFF9CA3AF), fontSizeOverride = 13f)
+                }
+            } else {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(rdp(16)))
+                        .background(Dark.Primary)
+                        .pressable { openCalendar(ctx, parseEvent(encodeEvent(name, desc, at, loc, reminder))) }
+                        .padding(horizontal = rdp(14), vertical = rdp(8)),
+                ) {
+                    XaniText(copy.t(Copy.InboxAddCalendar), Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+                }
+            }
+        }
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = rdp(16)),
+        ) {
+            XaniText(
+                copy.t(if (canEdit && seed != null) Copy.InboxEditEvent else Copy.InboxCreateEvent),
+                Type.LabelBold,
+                color = Color(0xFF111111),
+                fontSizeOverride = 22f,
+            )
+            Spacer(Modifier.height(rdp(16)))
+            XaniText(copy.t(Copy.InboxEventName), Type.LabelStrong, color = Color(0xFF555555), fontSizeOverride = 13f)
+            Spacer(Modifier.height(rdp(8)))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(rdp(12)))
+                    .background(Color(0xFFF5F5F5))
+                    .padding(horizontal = rdp(12), vertical = rdp(12)),
+            ) {
+                BasicTextField(
+                    value = name,
+                    onValueChange = { if (canEdit) name = it.take(80) },
+                    enabled = canEdit,
+                    textStyle = Type.Label.copy(color = Color(0xFF111111)),
+                    cursorBrush = SolidColor(Dark.Primary),
+                    modifier = Modifier.fillMaxWidth(),
+                    decorationBox = { inner ->
+                        Box {
+                            if (name.isEmpty()) XaniText(copy.t(Copy.InboxEventName), Type.Label, color = Color(0xFF9CA3AF))
+                            inner()
+                        }
+                    },
+                )
+            }
+            Spacer(Modifier.height(rdp(14)))
+            XaniText(copy.t(Copy.InboxEventDesc), Type.LabelStrong, color = Color(0xFF555555), fontSizeOverride = 13f)
+            Spacer(Modifier.height(rdp(8)))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(rdp(12)))
+                    .background(Color(0xFFF5F5F5))
+                    .padding(horizontal = rdp(12), vertical = rdp(12)),
+            ) {
+                BasicTextField(
+                    value = desc,
+                    onValueChange = { if (canEdit && words(it) <= 100) desc = it },
+                    enabled = canEdit,
+                    textStyle = Type.Label.copy(color = Color(0xFF111111)),
+                    cursorBrush = SolidColor(Dark.Primary),
+                    modifier = Modifier.fillMaxWidth().height(rdp(88)),
+                    decorationBox = { inner ->
+                        Box {
+                            if (desc.isEmpty()) XaniText(copy.t(Copy.InboxEventDesc), Type.Label, color = Color(0xFF9CA3AF))
+                            inner()
+                        }
+                    },
+                )
+            }
+            Spacer(Modifier.height(rdp(14)))
+            XaniText(copy.t(Copy.InboxEventWhen), Type.LabelStrong, color = Color(0xFF555555), fontSizeOverride = 13f)
+            Spacer(Modifier.height(rdp(8)))
+            Row(horizontalArrangement = Arrangement.spacedBy(rdp(8))) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(rdp(12)))
+                        .background(Color(0xFFF5F5F5))
+                        .pressable(enabled = canEdit) { pickDate() }
+                        .padding(horizontal = rdp(12), vertical = rdp(12)),
+                ) { XaniText(whenLabel.substringBefore("·").trim(), Type.Label, color = Color(0xFF111111)) }
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(rdp(12)))
+                        .background(Color(0xFFF5F5F5))
+                        .pressable(enabled = canEdit) { pickTime() }
+                        .padding(horizontal = rdp(12), vertical = rdp(12)),
+                ) { XaniText(whenLabel.substringAfter("·").trim(), Type.Label, color = Color(0xFF111111)) }
+            }
+            Spacer(Modifier.height(rdp(14)))
+            XaniText(copy.t(Copy.InboxLocation), Type.LabelStrong, color = Color(0xFF555555), fontSizeOverride = 13f)
+            Spacer(Modifier.height(rdp(8)))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(rdp(12)))
+                    .background(Color(0xFFF5F5F5))
+                    .padding(horizontal = rdp(12), vertical = rdp(12)),
+            ) {
+                BasicTextField(
+                    value = loc,
+                    onValueChange = { if (canEdit) loc = it.take(80) },
+                    enabled = canEdit,
+                    textStyle = Type.Label.copy(color = Color(0xFF111111)),
+                    cursorBrush = SolidColor(Dark.Primary),
+                    modifier = Modifier.fillMaxWidth(),
+                    decorationBox = { inner ->
+                        Box {
+                            if (loc.isEmpty()) XaniText(copy.t(Copy.InboxLocation), Type.Label, color = Color(0xFF9CA3AF))
+                            inner()
+                        }
+                    },
+                )
+            }
+            Spacer(Modifier.height(rdp(16)))
+            XaniText(copy.t(Copy.InboxReminder), Type.LabelStrong, color = Color(0xFF555555), fontSizeOverride = 13f)
+            Spacer(Modifier.height(rdp(8)))
+            val reminders = listOf(60 to Copy.InboxHourBefore, 30 to Copy.InboxMinBefore, 1440 to Copy.InboxDayBefore, 0 to Copy.InboxNever)
+            reminders.forEach { (mins, key) ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .pressable(enabled = canEdit) { reminder = mins }
+                        .padding(vertical = rdp(8)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    XaniText(copy.t(key), Type.Label, color = Color(0xFF111111), modifier = Modifier.weight(1f))
+                    Box(
+                        Modifier
+                            .size(rdp(20))
+                            .clip(CircleShape)
+                            .border(rdp(2), if (reminder == mins) Dark.Primary else Color(0xFFD1D5DB), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (reminder == mins) Box(Modifier.size(rdp(10)).clip(CircleShape).background(Dark.Primary))
+                    }
+                }
+            }
+            Spacer(Modifier.height(rdp(24)))
+        }
+    }
+}
+
 

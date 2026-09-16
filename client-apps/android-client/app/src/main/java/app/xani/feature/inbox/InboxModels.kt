@@ -21,6 +21,36 @@ data class PendingAttach(
     val label: String = "",
 )
 
+data class EventPayload(
+    val name: String,
+    val desc: String,
+    val at: Long,
+    val loc: String,
+    val reminder: Int,
+)
+
+fun encodeEvent(name: String, desc: String, at: Long, loc: String, reminder: Int): String =
+    listOf(name.trim(), desc.trim().replace('\n', ' '), at.toString(), loc.trim().replace('\n', ' '), reminder.toString())
+        .joinToString("\n")
+
+fun parseEvent(text: String): EventPayload {
+    val p = text.split('\n')
+    return EventPayload(
+        name = p.getOrElse(0) { "" },
+        desc = p.getOrElse(1) { "" },
+        at = p.getOrElse(2) { "0" }.toLongOrNull() ?: 0L,
+        loc = p.getOrElse(3) { "" },
+        reminder = p.getOrElse(4) { "60" }.toIntOrNull() ?: 60,
+    )
+}
+
+fun pollQuestion(text: String): String = text.lineSequence().firstOrNull().orEmpty()
+
+fun pollOptions(text: String): List<String> =
+    text.lines().drop(1).filter { it.isNotBlank() && it != "#multi" }
+
+fun pollMulti(text: String): Boolean = text.lines().any { it == "#multi" }
+
 @Immutable
 data class InboxChat(
     val id: Int,

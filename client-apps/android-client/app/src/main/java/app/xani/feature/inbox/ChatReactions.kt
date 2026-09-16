@@ -383,10 +383,10 @@ internal fun ForwardPickSheet(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .padding(top = rdp(10), bottom = rdp(4))
+                    .height(rdp(36))
                     .pointerInput(Unit) {
                         detectVerticalDragGestures { _, amount ->
-                            frac = (frac - amount / screenPx).coerceIn(0.46f, 0.92f)
+                            frac = (frac - amount / screenPx).coerceIn(0.42f, 0.90f)
                         }
                     },
                 contentAlignment = Alignment.Center,

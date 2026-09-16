@@ -3,6 +3,7 @@ package app.xani.feature.inbox
 import android.Manifest
 import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
@@ -16,6 +17,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.util.Size
@@ -23,6 +25,7 @@ import android.view.Surface
 import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +34,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -57,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +70,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -485,12 +492,31 @@ internal fun lastKnownFix(context: Context): String? {
     return loc?.let { "https://maps.google.com/?q=${it.latitude},${it.longitude}" }
 }
 
+internal fun openMaps(context: Context, text: String) {
+    val raw = text.removePrefix("📍 ").trim()
+    val q = if (raw.startsWith("http://") || raw.startsWith("https://")) raw
+    else "https://maps.google.com/?q=${Uri.encode(raw.ifBlank { "Location" })}"
+    runFeature(Unit) { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(q))) }
+}
+
+internal fun openCalendar(context: Context, ev: EventPayload) {
+    val intent = Intent(Intent.ACTION_INSERT).apply {
+        data = CalendarContract.Events.CONTENT_URI
+        putExtra(CalendarContract.Events.TITLE, ev.name)
+        putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, ev.at)
+        putExtra(CalendarContract.Events.EVENT_LOCATION, ev.loc)
+        putExtra(CalendarContract.Events.DESCRIPTION, ev.desc)
+    }
+    runFeature(Unit) { context.startActivity(intent) }
+}
+
 @Composable
 fun ChatCameraSheet(
     copy: Copy,
     onClose: () -> Unit,
     onShot: (Uri) -> Unit,
     onGallery: () -> Unit,
+    onPicked: (List<Uri>) -> Unit = { list -> list.firstOrNull()?.let(onShot) },
 ) {
     val context = LocalContext.current
     val holder = remember { TextureHolder() }
@@ -498,6 +524,8 @@ fun ChatCameraSheet(
     var front by remember { mutableStateOf(false) }
     var recents by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var allowed by remember { mutableStateOf(hasMediaRead(context)) }
+    var lift by remember { mutableFloatStateOf(0f) }
+    val picked = remember { mutableStateListOf<Uri>() }
     val mediaPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         allowed = granted.values.any { it }
         if (allowed) {
@@ -559,19 +587,127 @@ fun ChatCameraSheet(
                 .padding(bottom = rdp(16)),
         ) {
             if (recents.isNotEmpty()) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = rdp(12)),
-                    horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+                val open = lift > 0.12f
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .then(if (open) Modifier.fillMaxHeight(0.72f) else Modifier)
+                        .pointerInput(Unit) {
+                            detectVerticalDragGestures { _, amount ->
+                                lift = (lift - amount / 900f).coerceIn(0f, 1f)
+                            }
+                        },
                 ) {
-                    items(recents, key = { it.toString() }) { uri ->
-                        LocalThumb(
-                            uri = uri.toString(),
-                            modifier = Modifier
-                                .size(rdp(56))
-                                .clip(RoundedCornerShape(rdp(8)))
-                                .pressable { onShot(uri) },
-                            fallback = Color(0xFF333333),
-                        )
+                    Box(
+                        Modifier.fillMaxWidth().padding(bottom = rdp(6)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(rdp(28))
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.22f))
+                                .pressable { lift = if (open) 0f else 1f },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(Modifier.graphicsLayer { rotationZ = if (open) 90f else -90f }) {
+                                ChatIco.Chevron(Color.White, rdp(14))
+                            }
+                        }
+                    }
+                    if (open) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(4),
+                            modifier = Modifier.weight(1f).padding(horizontal = rdp(8)),
+                            contentPadding = PaddingValues(rdp(4)),
+                            horizontalArrangement = Arrangement.spacedBy(rdp(4)),
+                            verticalArrangement = Arrangement.spacedBy(rdp(4)),
+                        ) {
+                            items(recents, key = { it.toString() }) { uri ->
+                                val on = uri in picked
+                                Box {
+                                    LocalThumb(
+                                        uri = uri.toString(),
+                                        modifier = Modifier
+                                            .aspectRatio(1f)
+                                            .clip(RoundedCornerShape(rdp(6)))
+                                            .pressable {
+                                                if (on) picked.remove(uri) else picked.add(uri)
+                                            },
+                                        fallback = Color(0xFF333333),
+                                    )
+                                    if (on) {
+                                        Box(
+                                            Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(rdp(4))
+                                                .size(rdp(18))
+                                                .clip(CircleShape)
+                                                .background(Dark.Primary),
+                                            contentAlignment = Alignment.Center,
+                                        ) { ChatIco.Tick(Color.White, rdp(10)) }
+                                    }
+                                }
+                            }
+                        }
+                        if (picked.isNotEmpty()) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.End)
+                                    .padding(rdp(12))
+                                    .clip(RoundedCornerShape(rdp(18)))
+                                    .background(Dark.Primary)
+                                    .pressable { onPicked(picked.toList()) }
+                                    .padding(horizontal = rdp(16), vertical = rdp(8)),
+                            ) {
+                                XaniText(copy.t(Copy.InboxSendBtn), Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+                            }
+                        }
+                    } else {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = rdp(12)),
+                            horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+                        ) {
+                            items(recents.take(12), key = { it.toString() }) { uri ->
+                                val on = uri in picked
+                                Box {
+                                    LocalThumb(
+                                        uri = uri.toString(),
+                                        modifier = Modifier
+                                            .size(rdp(56))
+                                            .clip(RoundedCornerShape(rdp(8)))
+                                            .pressable {
+                                                if (on) picked.remove(uri) else picked.add(uri)
+                                            },
+                                        fallback = Color(0xFF333333),
+                                    )
+                                    if (on) {
+                                        Box(
+                                            Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(rdp(3))
+                                                .size(rdp(16))
+                                                .clip(CircleShape)
+                                                .background(Dark.Primary),
+                                            contentAlignment = Alignment.Center,
+                                        ) { ChatIco.Tick(Color.White, rdp(9)) }
+                                    }
+                                }
+                            }
+                        }
+                        if (picked.isNotEmpty()) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.End)
+                                    .padding(end = rdp(12), top = rdp(8))
+                                    .clip(RoundedCornerShape(rdp(18)))
+                                    .background(Dark.Primary)
+                                    .pressable { onPicked(picked.toList()) }
+                                    .padding(horizontal = rdp(16), vertical = rdp(8)),
+                            ) {
+                                XaniText(copy.t(Copy.InboxSendBtn), Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+                            }
+                        }
                     }
                 }
             } else if (!allowed) {

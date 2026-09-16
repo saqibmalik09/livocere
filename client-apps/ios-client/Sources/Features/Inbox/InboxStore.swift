@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import UIKit
 
 enum InboxLane: String, CaseIterable {
     case chats, notifications, activity
@@ -112,6 +113,8 @@ final class InboxController: ObservableObject {
     @Published var readReceipts = true
     @Published var followingBack: Set<String> = []
     @Published var myStory: String?
+    @Published var pollMine: [Int64: Set<Int>] = [:]
+    @Published var pollTally: [Int64: [Int]] = [:]
 
     let activity: [ActivityItem]
     let followers: [FollowNotice]
@@ -157,6 +160,10 @@ final class InboxController: ObservableObject {
         list.append(msg)
         if list.count > 80 { list.removeFirst(list.count - 80) }
         threads[chatId] = list
+        if kind == .poll {
+            pollMine[msg.id] = []
+            pollTally[msg.id] = Array(repeating: 0, count: pollOptions(trimmed).count)
+        }
         if let i = chats.firstIndex(where: { $0.id == chatId }) {
             chats[i].preview = preview(of: msg)
             chats[i].time = "now"
@@ -170,6 +177,34 @@ final class InboxController: ObservableObject {
         guard var list = threads[chatId], let i = list.firstIndex(where: { $0.id == msgId }) else { return }
         list[i].reaction = list[i].reaction == emoji ? nil : emoji
         threads[chatId] = list
+    }
+
+    func patch(chatId: Int, msgId: Int64, text: String) {
+        guard var list = threads[chatId], let i = list.firstIndex(where: { $0.id == msgId }) else { return }
+        list[i].text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        threads[chatId] = list
+    }
+
+    func votePoll(msgId: Int64, index: Int, optionCount: Int, multi: Bool) {
+        guard index >= 0, index < optionCount else { return }
+        var mine = pollMine[msgId] ?? []
+        var counts = pollTally[msgId] ?? Array(repeating: 0, count: optionCount)
+        while counts.count < optionCount { counts.append(0) }
+        if multi {
+            if mine.contains(index) {
+                mine.remove(index)
+                counts[index] = max(0, counts[index] - 1)
+            } else {
+                mine.insert(index)
+                counts[index] += 1
+            }
+        } else {
+            mine.forEach { counts[$0] = max(0, counts[$0] - 1) }
+            mine = [index]
+            counts[index] += 1
+        }
+        pollMine[msgId] = mine
+        pollTally[msgId] = counts
     }
 
     func unsend(chatId: Int, msgId: Int64) {
@@ -214,6 +249,49 @@ func preview(of msg: ChatMessage) -> String {
     case .event: return "📅 \(msg.text)"
     case .ai: return msg.text.isEmpty ? "✨ AI image" : msg.text
     case .text: return msg.text
+    }
+}
+
+struct EventPayload {
+    var name: String
+    var desc: String
+    var at: TimeInterval
+    var loc: String
+    var reminder: Int
+}
+
+func encodeEvent(_ e: EventPayload) -> String {
+    [e.name, e.desc.replacingOccurrences(of: "\n", with: " "), String(Int64(e.at * 1000)), e.loc.replacingOccurrences(of: "\n", with: " "), String(e.reminder)].joined(separator: "\n")
+}
+
+func parseEvent(_ text: String) -> EventPayload {
+    let p = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    let ms = Double(p.count > 2 ? p[2] : "0") ?? 0
+    return EventPayload(name: p.first ?? "", desc: p.count > 1 ? p[1] : "", at: ms / 1000, loc: p.count > 3 ? p[3] : "", reminder: Int(p.count > 4 ? p[4] : "60") ?? 60)
+}
+
+func pollQuestion(_ text: String) -> String { text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "" }
+
+func pollOptions(_ text: String) -> [String] {
+    text.split(whereSeparator: \.isNewline).dropFirst().map(String.init).filter { !$0.isEmpty && $0 != "#multi" }
+}
+
+func pollMulti(_ text: String) -> Bool { text.split(whereSeparator: \.isNewline).contains { $0 == "#multi" } }
+
+func openMaps(_ text: String) {
+    let raw = text.replacingOccurrences(of: "📍 ", with: "")
+    let q = raw.hasPrefix("http") ? raw : "https://maps.google.com/?q=\(raw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? raw)"
+    if let url = URL(string: q) { UIApplication.shared.open(url) }
+}
+
+func openCalendar(_ e: EventPayload) {
+    let name = e.name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? e.name
+    let loc = e.loc.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? e.loc
+    let desc = e.desc.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? e.desc
+    let df = DateFormatter(); df.dateFormat = "yyyyMMdd'T'HHmmss'Z'"; df.timeZone = TimeZone(secondsFromGMT: 0)
+    let start = df.string(from: Date(timeIntervalSince1970: e.at))
+    if let url = URL(string: "https://calendar.google.com/calendar/render?action=TEMPLATE&text=\(name)&dates=\(start)/\(start)&details=\(desc)&location=\(loc)") {
+        UIApplication.shared.open(url)
     }
 }
 

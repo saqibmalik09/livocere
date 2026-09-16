@@ -32,5 +32,5 @@ extension EnvironmentValues {
 }
 
 private struct FeedBottomReserveKey: EnvironmentKey {
-    static let defaultValue: CGFloat = 76
+    static let defaultValue: CGFloat = 72
 }

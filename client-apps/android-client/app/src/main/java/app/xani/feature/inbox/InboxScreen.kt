@@ -2,6 +2,9 @@ package app.xani.feature.inbox
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -43,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,32 +89,36 @@ fun InboxScreen(
     var archivedOpen by rememberSaveable { mutableStateOf(false) }
 
     val openChat = openId?.let { inbox.chat(it) }
-    val immersive = openChat != null || overlay != InboxOverlay.None || storyId != null
+    var heldChat by remember { mutableStateOf<InboxChat?>(null) }
+    if (openChat != null) heldChat = openChat
+    val slide by animateFloatAsState(
+        targetValue = if (openId != null) 0f else 1f,
+        animationSpec = tween(220, easing = FastOutSlowInEasing),
+        finishedListener = { if (openId == null) heldChat = null },
+        label = "chatSlide",
+    )
+    val showingThread = heldChat != null
+    val immersive = showingThread || overlay != InboxOverlay.None || storyId != null
     LaunchedEffect(immersive) { onImmersive(immersive) }
     LaunchedEffect(inbox.unreadTotal, inbox.chats.size, inbox.muted.value) { onUnread(inbox.unreadTotal) }
     DisposableEffect(Unit) { onDispose { onImmersive(false) } }
 
     BackHandler(enabled = immersive) {
         when {
-            openChat != null -> openId = null
+            openId != null -> openId = null
             overlay != InboxOverlay.None -> overlay = InboxOverlay.None
             storyId != null -> storyId = null
             contextId != null -> contextId = null
         }
     }
 
-    if (openChat != null) {
-        ChatThread(openChat, inbox, copy, device, onBack = { openId = null })
-        return
-    }
-
     val bottom = LocalFeedBottomReserve.current
     Box(
         Modifier
             .fillMaxSize()
-            .background(Colors.Background)
-            .statusBarsPadding(),
+            .background(Colors.Background),
     ) {
+        Box(Modifier.fillMaxSize().statusBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier
@@ -263,6 +271,17 @@ fun InboxScreen(
         val storyChat = storyId?.let { inbox.chat(it) ?: inbox.stories.firstOrNull { s -> s.id == it } }
         if (storyChat != null) {
             StoryViewer(storyChat, onClose = { storyId = null })
+        }
+        }
+        heldChat?.let { chat ->
+            Box(Modifier.fillMaxSize())
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { translationX = slide * size.width },
+            ) {
+                ChatThread(chat, inbox, copy, device, onBack = { openId = null })
+            }
         }
     }
 }

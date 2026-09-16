@@ -237,6 +237,7 @@ struct ForwardPickSheet: View {
     @State private var picked: Set<Int> = []
 
     @State private var frac: CGFloat = 0.52
+    @State private var startFrac: CGFloat = 0.52
 
     private var people: [InboxChat] {
         inbox.chats.filter { !$0.group && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.handle.localizedCaseInsensitiveContains(query)) }
@@ -251,16 +252,18 @@ struct ForwardPickSheet: View {
         ZStack(alignment: .bottom) {
             Color.black.opacity(0.45).ignoresSafeArea().onTapGesture(perform: onDismiss)
             VStack(spacing: 0) {
-                Capsule().fill(Color(rgb: 0xE0E0E0)).frame(width: 40 * scale, height: 4 * scale).padding(.top, 10 * scale)
-                    .padding(.bottom, 4 * scale)
+                Color.clear.frame(height: 28 * scale)
+                    .overlay(Capsule().fill(Color(rgb: 0xE0E0E0)).frame(width: 40 * scale, height: 4 * scale))
                     .contentShape(Rectangle())
                     .gesture(
-                        DragGesture()
+                        DragGesture(minimumDistance: 2)
                             .onChanged { v in
                                 let h = UIScreen.main.bounds.height
-                                frac = min(0.92, max(0.46, 0.52 - v.translation.height / h))
+                                frac = min(0.90, max(0.42, startFrac - v.translation.height / h))
                             }
+                            .onEnded { _ in startFrac = frac }
                     )
+                    .onAppear { startFrac = frac }
                 HStack {
                     AppText(Copy.t(.inboxForward), style: Type.labelBold, color: Color(rgb: 0x111111), sizeOverride: 16)
                     Spacer()

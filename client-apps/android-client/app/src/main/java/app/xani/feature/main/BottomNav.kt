@@ -30,6 +30,7 @@ import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.system.LocalSystemNav
 import app.xani.ui.theme.Dark
+import app.xani.ui.theme.Light
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 import app.xani.ui.vector.VShape
@@ -38,7 +39,7 @@ import app.xani.ui.vector.fill
 import app.xani.ui.vector.stroke
 import app.xani.ui.vector.strokedFill
 
-val LocalFeedBottomReserve = compositionLocalOf { 76.dp }
+val LocalFeedBottomReserve = compositionLocalOf { 72.dp }
 
 @Composable
 fun feedBottomReserve(): Dp {
@@ -46,7 +47,7 @@ fun feedBottomReserve(): Dp {
     val floor = LocalSystemNav.current.bottomFloorPx
     val nav = WindowInsets.navigationBars.getBottom(density)
     val inset = with(density) { maxOf(nav, floor).toDp() }
-    return rdp(76) + inset
+    return rdp(72) + inset
 }
 
 @Composable
@@ -61,47 +62,52 @@ fun MainBottomBar(
     val floor = LocalSystemNav.current.bottomFloorPx
     val nav = WindowInsets.navigationBars.getBottom(density)
     val inset = with(density) { maxOf(nav, floor).toDp() }
+    val light = tab.lightSurface
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Dark.Background.copy(alpha = 0.96f)),
+            .background((if (light) Light.Background else Dark.Background).copy(alpha = 0.96f)),
     ) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(Color.White.copy(alpha = 0.07f)),
+                .background(if (light) Light.Divider else Color.White.copy(alpha = 0.07f)),
         )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(rdp(76))
-                .padding(start = rdp(6), end = rdp(6), bottom = rdp(8)),
+                .height(rdp(72))
+                .padding(start = rdp(6), end = rdp(6), bottom = rdp(4)),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceAround,
         ) {
             NavItem(
                 label = copy.t(Copy.TabHome),
                 active = tab == MainTab.Home,
+                light = light,
                 onClick = { onTab(MainTab.Home) },
             ) { tint, on -> HomeGlyph(tint, on) }
 
             NavItem(
                 label = copy.t(Copy.TabGames),
                 active = tab == MainTab.Games,
+                light = light,
                 onClick = { onTab(MainTab.Games) },
             ) { tint, _ -> GamesGlyph(tint) }
 
             CreateItem(
                 label = copy.t(Copy.TabCreate),
                 active = tab == MainTab.Create,
+                light = light,
                 onClick = { onTab(MainTab.Create) },
             )
 
             NavItem(
                 label = copy.t(Copy.TabInbox),
                 active = tab == MainTab.Inbox,
+                light = light,
                 onClick = { onTab(MainTab.Inbox) },
                 badge = inboxUnread,
             ) { tint, _ -> InboxGlyph(tint) }
@@ -109,6 +115,7 @@ fun MainBottomBar(
             NavItem(
                 label = copy.t(Copy.TabProfile),
                 active = tab == MainTab.Profile,
+                light = light,
                 onClick = { onTab(MainTab.Profile) },
             ) { tint, _ -> ProfileGlyph(tint) }
         }
@@ -120,11 +127,13 @@ fun MainBottomBar(
 private fun NavItem(
     label: String,
     active: Boolean,
+    light: Boolean,
     onClick: () -> Unit,
     badge: Int = 0,
     icon: @Composable (Color, Boolean) -> Unit,
 ) {
-    val tint = if (active) Color.White else Color.White.copy(alpha = 0.4f)
+    val on = if (light) Light.Text else Color.White
+    val tint = if (active) on else on.copy(alpha = 0.4f)
     Column(
         modifier = Modifier
             .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
@@ -166,8 +175,10 @@ private fun NavItem(
 private fun CreateItem(
     label: String,
     active: Boolean,
+    light: Boolean,
     onClick: () -> Unit,
 ) {
+    val on = if (light) Light.Text else Color.White
     Column(
         modifier = Modifier
             .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
@@ -214,7 +225,7 @@ private fun CreateItem(
         XaniText(
             text = label,
             style = if (active) Type.LabelBold else Type.Label,
-            color = if (active) Color.White else Color.White.copy(alpha = 0.4f),
+            color = if (active) on else on.copy(alpha = 0.4f),
             fontSizeOverride = 10f,
         )
     }

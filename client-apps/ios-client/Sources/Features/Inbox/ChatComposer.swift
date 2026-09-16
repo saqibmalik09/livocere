@@ -21,6 +21,9 @@ struct ChatComposer: View {
     @State private var emojiPad = false
     @State private var docs = false
     @State private var poll = false
+    @State private var eventOpen = false
+    @State private var peek: URL?
+    @State private var mediaQueue: [URL] = []
     @State private var recorder = VoiceRecorder()
     @State private var pending: PendingAttach?
     @State private var locator = LocationPin()
@@ -44,12 +47,33 @@ struct ChatComposer: View {
                 .padding(.horizontal, 12 * scale)
                 .padding(.vertical, 8 * scale)
             }
-            if let hold = pending {
+            if !mediaQueue.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8 * scale) {
+                        ForEach(mediaQueue, id: \.self) { url in
+                            ZStack(alignment: .topTrailing) {
+                                LocalThumb(url: url, fallback: 0x8B5CF6)
+                                    .frame(width: 64 * scale, height: 64 * scale)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10 * scale))
+                                    .onTapGesture { peek = url }
+                                Button { mediaQueue.removeAll { $0 == url } } label: {
+                                    Circle().fill(Color.black.opacity(0.7)).frame(width: 20 * scale, height: 20 * scale)
+                                        .overlay(ChatIco.close(.white, side: 10 * scale))
+                                }
+                                .padding(2 * scale)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 12 * scale)
+                    .padding(.vertical, 8 * scale)
+                }
+            } else if let hold = pending {
                 HStack(spacing: 10 * scale) {
                     if let url = hold.url, hold.kind == .image || hold.kind == .video || hold.kind == .ai {
                         LocalThumb(url: url, fallback: 0x8B5CF6)
                             .frame(width: 48 * scale, height: 48 * scale)
                             .clipShape(RoundedRectangle(cornerRadius: 8 * scale))
+                            .onTapGesture { peek = url }
                     } else if hold.kind == .contact {
                         Group {
                             if let url = hold.url {
@@ -120,7 +144,7 @@ struct ChatComposer: View {
                             ChatIco.paperclip(attach ? Dark.primary : iconTint, side: 22 * scale)
                         }
                         .buttonStyle(PressScaleStyle())
-                        if draft.trimmingCharacters(in: .whitespaces).isEmpty && pending == nil {
+                        if draft.trimmingCharacters(in: .whitespaces).isEmpty && pending == nil && mediaQueue.isEmpty {
                             Button {
                                 camera = true
                                 attach = false
@@ -142,7 +166,7 @@ struct ChatComposer: View {
                             .fill(Gradients.brand)
                             .frame(width: 46 * scale, height: 46 * scale)
                             .overlay {
-                                if pending != nil || !draft.trimmingCharacters(in: .whitespaces).isEmpty {
+                                if pending != nil || !mediaQueue.isEmpty || !draft.trimmingCharacters(in: .whitespaces).isEmpty {
                                     ChatIco.send(.white, side: 18 * scale)
                                 } else {
                                     ChatIco.mic(.white, side: 22 * scale)
@@ -162,7 +186,7 @@ struct ChatComposer: View {
         .fullScreenCover(isPresented: $camera) {
             ChatCameraSheet(
                 onShot: { url in
-                    pending = PendingAttach(kind: .image, url: url)
+                    mediaQueue.append(url)
                     camera = false
                     attach = false
                 },
@@ -170,13 +194,18 @@ struct ChatComposer: View {
                     camera = false
                     gallery = true
                 },
-                onClose: { camera = false }
+                onClose: { camera = false },
+                onPicked: { urls in
+                    mediaQueue.append(contentsOf: urls)
+                    camera = false
+                    attach = false
+                }
             )
         }
         .sheet(isPresented: $gallery) {
             DeviceGalleryView(
                 onPick: { url in
-                    pending = PendingAttach(kind: .image, url: url)
+                    mediaQueue.append(url)
                     gallery = false
                     attach = false
                 },
@@ -212,6 +241,29 @@ struct ChatComposer: View {
                 }
             )
         }
+        .fullScreenCover(isPresented: $eventOpen) {
+            CreateEventView(
+                onLeave: { eventOpen = false },
+                onSend: { body in
+                    inbox.send(chatId: chat.id, text: body, kind: .event)
+                    eventOpen = false
+                }
+            )
+        }
+        .fullScreenCover(item: Binding(
+            get: { peek.map { IdentifiedURL(url: $0) } },
+            set: { peek = $0?.url }
+        )) { item in
+            ZStack(alignment: .topLeading) {
+                Color.black.ignoresSafeArea()
+                LocalThumb(url: item.url, fallback: 0x111111).ignoresSafeArea()
+                Button { peek = nil } label: {
+                    Circle().fill(Color.black.opacity(0.45)).frame(width: 40 * scale, height: 40 * scale)
+                        .overlay(ChatIco.close(.white, side: 16 * scale))
+                }
+                .padding(16 * scale)
+            }
+        }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             if recording && !paused { secs += 1 }
         }
@@ -220,6 +272,17 @@ struct ChatComposer: View {
 
     private func sendNow() {
         let cap = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !mediaQueue.isEmpty {
+            for (i, url) in mediaQueue.enumerated() {
+                inbox.send(chatId: chat.id, text: i == 0 ? cap : "", kind: .image, media: url, replyTo: reply?.id)
+            }
+            mediaQueue = []
+            pending = nil
+            draft = ""
+            reply = nil
+            attach = false
+            return
+        }
         if let p = pending {
             let body: String
             if p.kind == .contact {
@@ -344,7 +407,7 @@ struct ChatComposer: View {
             }),
             (.inboxDocument, 4, { docs = true; attach = false }),
             (.inboxPoll, 5, { poll = true; attach = false }),
-            (.inboxEvent, 6, { inbox.send(chatId: chat.id, text: "Collab shoot · Sat 3pm", kind: .event); attach = false }),
+            (.inboxEvent, 6, { eventOpen = true; attach = false }),
             (.inboxAi, 7, { inbox.send(chatId: chat.id, text: "AI image", kind: .ai); attach = false }),
         ]
         return VStack(spacing: 8 * scale) {
@@ -520,5 +583,100 @@ struct CreatePollView: View {
             }
         }
         .background(Color.white.ignoresSafeArea())
+    }
+}
+
+private struct IdentifiedURL: Identifiable {
+    let url: URL
+    var id: String { url.absoluteString }
+}
+
+struct CreateEventView: View {
+    var seed: EventPayload? = nil
+    var canEdit: Bool = true
+    var onLeave: () -> Void
+    var onSend: (String) -> Void
+    @Environment(\.uiScale) private var scale
+    @State private var name = ""
+    @State private var desc = ""
+    @State private var loc = ""
+    @State private var at = Date()
+    @State private var reminder = 60
+
+    private var ready: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button(action: onLeave) { ChatIco.close(Color(rgb: 0x111111), side: 16 * scale) }
+                    .frame(width: 36 * scale, height: 36 * scale)
+                AppText(Copy.t(.inboxLeaveEvent), style: Type.labelStrong, color: Color(rgb: 0x555555), sizeOverride: 13)
+                Spacer()
+                if canEdit {
+                    Button {
+                        onSend(encodeEvent(EventPayload(name: name, desc: desc, at: at.timeIntervalSince1970, loc: loc, reminder: reminder)))
+                    } label: {
+                        AppText(Copy.t(.inboxSendBtn), style: Type.labelBold, color: ready ? .white : Color(rgb: 0x9CA3AF), sizeOverride: 13)
+                            .padding(.horizontal, 14 * scale).padding(.vertical, 8 * scale)
+                            .background(ready ? Dark.primary : Color(rgb: 0xE5E7EB))
+                            .clipShape(Capsule())
+                    }
+                    .disabled(!ready)
+                } else {
+                    Button {
+                        openCalendar(EventPayload(name: name, desc: desc, at: at.timeIntervalSince1970, loc: loc, reminder: reminder))
+                    } label: {
+                        AppText(Copy.t(.inboxAddCalendar), style: Type.labelBold, color: .white, sizeOverride: 13)
+                            .padding(.horizontal, 14 * scale).padding(.vertical, 8 * scale)
+                            .background(Dark.primary).clipShape(Capsule())
+                    }
+                }
+            }
+            .padding(8 * scale)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12 * scale) {
+                    AppText(Copy.t(canEdit && seed != nil ? .inboxEditEvent : .inboxCreateEvent), style: Type.labelBold, color: Color(rgb: 0x111111), sizeOverride: 22)
+                    AppText(Copy.t(.inboxEventName), style: Type.labelStrong, color: Color(rgb: 0x555555), sizeOverride: 13)
+                    TextField(Copy.t(.inboxEventName), text: $name).disabled(!canEdit)
+                        .padding(12 * scale).background(Color(rgb: 0xF5F5F5)).clipShape(RoundedRectangle(cornerRadius: 12 * scale))
+                    AppText(Copy.t(.inboxEventDesc), style: Type.labelStrong, color: Color(rgb: 0x555555), sizeOverride: 13)
+                    TextField(Copy.t(.inboxEventDesc), text: $desc).disabled(!canEdit)
+                        .onChange(of: desc) { v in
+                            let n = v.split(whereSeparator: \.isWhitespace).count
+                            if n > 100 { desc = v.split(whereSeparator: \.isWhitespace).prefix(100).joined(separator: " ") }
+                        }
+                        .padding(12 * scale).background(Color(rgb: 0xF5F5F5)).clipShape(RoundedRectangle(cornerRadius: 12 * scale))
+                    AppText(Copy.t(.inboxEventWhen), style: Type.labelStrong, color: Color(rgb: 0x555555), sizeOverride: 13)
+                    DatePicker("", selection: $at).labelsHidden().disabled(!canEdit)
+                    AppText(Copy.t(.inboxLocation), style: Type.labelStrong, color: Color(rgb: 0x555555), sizeOverride: 13)
+                    TextField(Copy.t(.inboxLocation), text: $loc).disabled(!canEdit)
+                        .padding(12 * scale).background(Color(rgb: 0xF5F5F5)).clipShape(RoundedRectangle(cornerRadius: 12 * scale))
+                    AppText(Copy.t(.inboxReminder), style: Type.labelStrong, color: Color(rgb: 0x555555), sizeOverride: 13)
+                    ForEach([(60, CopyKey.inboxHourBefore), (30, .inboxMinBefore), (1440, .inboxDayBefore), (0, .inboxNever)], id: \.0) { item in
+                        Button { if canEdit { reminder = item.0 } } label: {
+                            HStack {
+                                AppText(Copy.t(item.1), style: Type.label, color: Color(rgb: 0x111111), sizeOverride: 14)
+                                Spacer()
+                                Circle().stroke(reminder == item.0 ? Dark.primary : Color(rgb: 0xD1D5DB), lineWidth: 2)
+                                    .frame(width: 20 * scale, height: 20 * scale)
+                                    .overlay { if reminder == item.0 { Circle().fill(Dark.primary).frame(width: 10 * scale, height: 10 * scale) } }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16 * scale)
+                .padding(.bottom, 24 * scale)
+            }
+        }
+        .background(Color.white.ignoresSafeArea())
+        .onAppear {
+            if let seed {
+                name = seed.name
+                desc = seed.desc
+                loc = seed.loc
+                reminder = seed.reminder
+                if seed.at > 0 { at = Date(timeIntervalSince1970: seed.at) }
+            }
+        }
     }
 }

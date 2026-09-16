@@ -54,6 +54,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -64,6 +65,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.xani.core.device.DeviceClass
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
@@ -103,11 +106,14 @@ fun ChatThread(
     var moreOpen by remember { mutableStateOf(false) }
     var injectPaste by remember { mutableStateOf<String?>(null) }
     var viewMedia by remember { mutableStateOf<ChatMessage?>(null) }
+    var editEvent by remember { mutableStateOf<ChatMessage?>(null) }
+    val ctx = LocalContext.current
 
     BackHandler {
         when {
             pane != ThreadPane.Chat -> pane = ThreadPane.Chat
             viewMedia != null -> viewMedia = null
+            editEvent != null -> editEvent = null
             moreOpen -> moreOpen = false
             emojiOpen -> emojiOpen = false
             infoMsg != null -> infoMsg = null
@@ -319,6 +325,8 @@ fun ChatThread(
                     MessageBubble(
                         msg = msg,
                         chat = chat,
+                        inbox = inbox,
+                        copy = copy,
                         vanish = vanishOn,
                         theme = theme,
                         bubbleSolid = bubbleSolid,
@@ -329,10 +337,11 @@ fun ChatThread(
                         onTap = {
                             keyboard?.hide()
                             focus.clearFocus()
-                            if ((msg.kind == MsgKind.Image || msg.kind == MsgKind.Video || msg.kind == MsgKind.Ai) && !msg.mediaUri.isNullOrBlank()) {
-                                viewMedia = msg
-                            } else {
-                                flashId = msg.id
+                            when {
+                                (msg.kind == MsgKind.Image || msg.kind == MsgKind.Video || msg.kind == MsgKind.Ai) && !msg.mediaUri.isNullOrBlank() -> viewMedia = msg
+                                msg.kind == MsgKind.Location -> openMaps(ctx, msg.text)
+                                msg.kind == MsgKind.Event -> editEvent = msg
+                                else -> flashId = msg.id
                             }
                         },
                         onHold = {
@@ -359,9 +368,7 @@ fun ChatThread(
             if (showVanish) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(rdp(96))
+                        .fillMaxSize()
                         .pointerInput(vanishOn) {
                             detectVerticalDragGestures(
                                 onDragStart = { vanishArmed = false },
@@ -580,6 +587,23 @@ fun ChatThread(
             ) { ChatIco.Close(Color.White, rdp(16)) }
         }
     }
+    editEvent?.let { ev ->
+        Dialog(
+            onDismissRequest = { editEvent = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            CreateEventSheet(
+                copy = copy,
+                seed = parseEvent(ev.text),
+                canEdit = ev.mine,
+                onLeave = { editEvent = null },
+                onSend = { body ->
+                    if (ev.mine) inbox.patch(chat.id, ev.id, body)
+                    editEvent = null
+                },
+            )
+        }
+    }
     }
 }
 
@@ -587,6 +611,8 @@ fun ChatThread(
 private fun MessageBubble(
     msg: ChatMessage,
     chat: InboxChat,
+    inbox: InboxController,
+    copy: Copy,
     vanish: Boolean,
     theme: ChatTheme,
     bubbleSolid: Long? = null,
@@ -602,6 +628,7 @@ private fun MessageBubble(
     reply: ChatMessage?,
 ) {
     val mine = msg.mine
+    val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val drag = remember { Animatable(0f) }
     Box(Modifier.fillMaxWidth()) {
@@ -769,10 +796,17 @@ private fun MessageBubble(
                 when (msg.kind) {
                     MsgKind.Voice -> VoiceChip(msg, mine, if (mine) Color.White else theirText)
                     MsgKind.Contact -> ContactCard(msg, mine, if (mine) Color.White else theirText)
-                    MsgKind.Location -> XaniText("📍 ${msg.text}", Type.Label, color = if (mine) Color.White else theirText)
+                    MsgKind.Location -> {
+                        XaniText(
+                            "📍 ${msg.text.removePrefix("📍 ").ifBlank { copy.t(Copy.InboxLocation) }}",
+                            Type.Label,
+                            color = if (mine) Color.White else theirText,
+                            modifier = Modifier.pressable { openMaps(ctx, msg.text) },
+                        )
+                    }
                     MsgKind.Document -> XaniText("📄 ${msg.text.ifBlank { "Document" }}", Type.Label, color = if (mine) Color.White else theirText)
-                    MsgKind.Poll -> PollBubble(msg, mine, if (mine) Color.White else theirText)
-                    MsgKind.Event -> XaniText("📅 ${msg.text}", Type.Label, color = if (mine) Color.White else theirText)
+                    MsgKind.Poll -> PollBubble(msg, mine, if (mine) Color.White else theirText, inbox)
+                    MsgKind.Event -> EventBubble(msg, mine, if (mine) Color.White else theirText, copy)
                     else -> if (msg.text.isNotBlank()) {
                         XaniText(msg.text, Type.Label, color = if (mine) Color.White else theirText)
                     }
@@ -804,28 +838,89 @@ private fun MessageBubble(
 }
 
 @Composable
-private fun PollBubble(msg: ChatMessage, mine: Boolean, ink: Color) {
-    val lines = msg.text.lines()
-    val question = lines.firstOrNull().orEmpty()
-    val opts = lines.drop(1).filter { it.isNotBlank() && it != "#multi" }
+private fun PollBubble(msg: ChatMessage, mine: Boolean, ink: Color, inbox: InboxController) {
+    val opts = pollOptions(msg.text)
+    val multi = pollMulti(msg.text)
+    val mineSet = inbox.pollMine[msg.id] ?: emptySet()
+    val counts = inbox.pollTally[msg.id] ?: List(opts.size) { 0 }
     Column(verticalArrangement = Arrangement.spacedBy(rdp(6))) {
-        if (question.isNotBlank()) XaniText(question, Type.LabelBold, color = ink, fontSizeOverride = 14f)
-        opts.forEach { opt ->
+        val q = pollQuestion(msg.text)
+        if (q.isNotBlank()) XaniText(q, Type.LabelBold, color = ink, fontSizeOverride = 14f)
+        opts.forEachIndexed { i, opt ->
+            val on = i in mineSet
+            val n = counts.getOrElse(i) { 0 }
             Row(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(rdp(10)))
-                    .background(if (mine) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.05f))
+                    .background(
+                        when {
+                            on && mine -> Color.White.copy(alpha = 0.28f)
+                            on -> Dark.Primary.copy(alpha = 0.12f)
+                            mine -> Color.White.copy(alpha = 0.16f)
+                            else -> Color.Black.copy(alpha = 0.05f)
+                        },
+                    )
+                    .pressable { inbox.votePoll(msg.id, i, opts.size, multi) }
                     .padding(horizontal = rdp(10), vertical = rdp(8)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     Modifier
-                        .size(rdp(16))
-                        .border(rdp(1.5f), ink.copy(alpha = 0.55f), CircleShape),
-                )
+                        .size(rdp(18))
+                        .clip(CircleShape)
+                        .border(rdp(1.5f), if (on) Dark.Primary else ink.copy(alpha = 0.55f), CircleShape)
+                        .background(if (on) Dark.Primary else Color.Transparent),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (on) ChatIco.Tick(Color.White, rdp(10))
+                }
                 Spacer(Modifier.width(rdp(8)))
-                XaniText(opt, Type.Label, color = ink, fontSizeOverride = 13f)
+                XaniText(opt, Type.Label, color = ink, fontSizeOverride = 13f, modifier = Modifier.weight(1f))
+                XaniText(n.toString(), Type.LabelBold, color = ink.copy(alpha = 0.8f), fontSizeOverride = 12f)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EventBubble(msg: ChatMessage, mine: Boolean, ink: Color, copy: Copy) {
+    val ctx = LocalContext.current
+    val ev = parseEvent(msg.text)
+    val whenStr = if (ev.at > 0L) {
+        java.text.SimpleDateFormat("EEE, d MMM · HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ev.at))
+    } else copy.t(Copy.InboxEventWhen)
+    Column(Modifier.width(rdp(220)), verticalArrangement = Arrangement.spacedBy(rdp(4))) {
+        XaniText(ev.name.ifBlank { copy.t(Copy.InboxEvent) }, Type.LabelBold, color = ink, fontSizeOverride = 14f)
+        XaniText(whenStr, Type.Caption, color = ink.copy(alpha = 0.8f))
+        if (ev.loc.isNotBlank()) {
+            XaniText(
+                ev.loc,
+                Type.Caption,
+                color = ink.copy(alpha = 0.8f),
+                modifier = Modifier.pressable { openMaps(ctx, ev.loc) },
+            )
+        }
+        if (ev.desc.isNotBlank()) XaniText(ev.desc, Type.Caption, color = ink.copy(alpha = 0.75f), maxLines = 3)
+        Row(horizontalArrangement = Arrangement.spacedBy(rdp(8))) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(rdp(12)))
+                    .background(if (mine) Color.White.copy(alpha = 0.2f) else Dark.Primary.copy(alpha = 0.12f))
+                    .pressable { openCalendar(ctx, ev) }
+                    .padding(horizontal = rdp(10), vertical = rdp(6)),
+            ) {
+                XaniText(copy.t(Copy.InboxAddCalendar), Type.Micro, color = if (mine) Color.White else Dark.Primary, fontSizeOverride = 11f)
+            }
+            if (mine) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(rdp(12)))
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .padding(horizontal = rdp(10), vertical = rdp(6)),
+                ) {
+                    XaniText(copy.t(Copy.InboxEditEvent), Type.Micro, color = ink, fontSizeOverride = 11f)
+                }
             }
         }
     }

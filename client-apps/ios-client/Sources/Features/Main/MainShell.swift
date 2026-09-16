@@ -18,7 +18,7 @@ struct MainShell: View {
     private var tab: MainTab { MainTab(rawValue: stored) ?? .home }
 
     var body: some View {
-        let reserve = 76 * scale + insets.bottom
+        let reserve = 72 * scale + insets.bottom
         let pinHome = device.pinHomeOffTab || tab == .home
         let hideBar = tab == .inbox && inboxImmersive
 
@@ -67,27 +67,34 @@ struct MainBottomBar: View {
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
 
+    private var light: Bool { tab.lightSurface }
+
     var body: some View {
         VStack(spacing: 0) {
-            Dark.background.opacity(0.07).frame(height: 1)
+            (light ? Light.divider : Color.white.opacity(0.07)).frame(height: 1)
             HStack {
-                nav(.home, Copy.t(.tabHome)) { HomeGlyph(on: tab == .home, side: 24 * scale) }
-                nav(.games, Copy.t(.tabGames)) { GamesGlyph(on: tab == .games, side: 24 * scale) }
+                nav(.home, Copy.t(.tabHome)) { HomeGlyph(on: tab == .home, light: light, side: 24 * scale) }
+                nav(.games, Copy.t(.tabGames)) { GamesGlyph(on: tab == .games, light: light, side: 24 * scale) }
                 createItem
-                nav(.inbox, Copy.t(.tabInbox), badge: inboxUnread) { InboxGlyph(on: tab == .inbox, side: 24 * scale) }
-                nav(.profile, Copy.t(.tabProfile)) { ProfileGlyph(on: tab == .profile, side: 24 * scale) }
+                nav(.inbox, Copy.t(.tabInbox), badge: inboxUnread) { InboxGlyph(on: tab == .inbox, light: light, side: 24 * scale) }
+                nav(.profile, Copy.t(.tabProfile)) { ProfileGlyph(on: tab == .profile, light: light, side: 24 * scale) }
             }
-            .frame(height: 76 * scale)
+            .frame(height: 72 * scale)
             .padding(.horizontal, 6 * scale)
-            .padding(.bottom, 8 * scale)
+            .padding(.bottom, 4 * scale)
             Color.clear.frame(height: insets.bottom)
         }
-        .background(Dark.background.opacity(0.96))
+        .background((light ? Color(rgb: 0xFFFFFF) : Dark.background).opacity(0.96))
+    }
+
+    private func tabTint(_ on: Bool) -> Color {
+        let ink = light ? Color(rgb: 0x111111) : Color.white
+        return on ? ink : ink.opacity(0.4)
     }
 
     private func nav<G: View>(_ item: MainTab, _ label: String, badge: Int = 0, @ViewBuilder glyph: () -> G) -> some View {
         let on = tab == item
-        let tint = on ? Color.white : Color.white.opacity(0.4)
+        let tint = tabTint(on)
         return Button(action: { onTab(item) }) {
             VStack(spacing: 3 * scale) {
                 ZStack(alignment: .topTrailing) {
@@ -130,7 +137,7 @@ struct MainBottomBar: View {
                 AppText(
                     Copy.t(.tabCreate),
                     style: on ? Type.labelBold : Type.label,
-                    color: on ? .white : Color.white.opacity(0.4),
+                    color: tabTint(on),
                     sizeOverride: 10
                 )
             }
@@ -143,9 +150,11 @@ struct MainBottomBar: View {
 
 struct HomeGlyph: View {
     let on: Bool
+    var light: Bool = false
     var side: CGFloat = 24
     var body: some View {
-        let tint: Color = on ? .white : .white.opacity(0.4)
+        let ink = light ? Color(rgb: 0x111111) : Color.white
+        let tint: Color = on ? ink : ink.opacity(0.4)
         VectorCanvas(
             [.data("M3 12L12 4L21 12V21H15V16H9V21H3V12Z", on ? .strokedFill(tint, tint, 2) : .stroke(tint, 1.5))],
             viewport: 24,
@@ -156,9 +165,11 @@ struct HomeGlyph: View {
 
 struct GamesGlyph: View {
     let on: Bool
+    var light: Bool = false
     var side: CGFloat = 24
     var body: some View {
-        let tint: Color = on ? .white : .white.opacity(0.4)
+        let ink = light ? Color(rgb: 0x111111) : Color.white
+        let tint: Color = on ? ink : ink.opacity(0.4)
         VectorCanvas(
             [
                 .box(2, 7, 20, 12, 4, .stroke(tint, 1.5)),
@@ -174,9 +185,11 @@ struct GamesGlyph: View {
 
 struct InboxGlyph: View {
     let on: Bool
+    var light: Bool = false
     var side: CGFloat = 24
     var body: some View {
-        let tint: Color = on ? .white : .white.opacity(0.4)
+        let ink = light ? Color(rgb: 0x111111) : Color.white
+        let tint: Color = on ? ink : ink.opacity(0.4)
         VectorCanvas(
             [
                 .data("M4 4h16v12H4z", .stroke(tint, 1.5)),
@@ -190,9 +203,11 @@ struct InboxGlyph: View {
 
 struct ProfileGlyph: View {
     let on: Bool
+    var light: Bool = false
     var side: CGFloat = 24
     var body: some View {
-        let tint: Color = on ? .white : .white.opacity(0.4)
+        let ink = light ? Color(rgb: 0x111111) : Color.white
+        let tint: Color = on ? ink : ink.opacity(0.4)
         VectorCanvas(
             [
                 .circle(12, 8, 4, .stroke(tint, 1.5)),

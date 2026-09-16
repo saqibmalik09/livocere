@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct InboxView: View {
     @Environment(\.brand) private var brand
@@ -12,6 +13,8 @@ struct InboxView: View {
     @State private var query = ""
     @State private var showSearch = false
     @State private var openId: Int?
+    @State private var shown: InboxChat?
+    @State private var slide: CGFloat = 1
     @State private var newGroup = false
     @State private var storyCreate = false
     @State private var context: InboxChat?
@@ -27,20 +30,24 @@ struct InboxView: View {
     }
 
     var body: some View {
-        let immersive = openId != nil || newGroup || storyCreate || storyId != nil
+        let immersive = shown != nil || newGroup || storyCreate || storyId != nil
         return ZStack {
             Light.background.ignoresSafeArea()
-            if let id = openId, let chat = inbox.chat(id) {
-                ChatThreadView(chat: chat, inbox: inbox, onBack: { openId = nil })
-            } else if newGroup {
+            list
+                .allowsHitTesting(shown == nil && !newGroup && !storyCreate)
+            if newGroup {
                 NewGroupView(inbox: inbox, onClose: { newGroup = false }) { created in
                     newGroup = false
-                    openId = created.id
+                    openChat(created.id)
                 }
             } else if storyCreate {
                 StoryCreateView(onClose: { storyCreate = false }, onShare: { _ in storyCreate = false })
-            } else {
-                list
+            }
+            if let chat = shown {
+                ChatThreadView(chat: chat, inbox: inbox, onBack: { closeChat() })
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .offset(x: slide * UIScreen.main.bounds.width)
+                    .zIndex(2)
             }
         }
         .onAppear { onUnread(inbox.unreadTotal) }
@@ -48,11 +55,28 @@ struct InboxView: View {
         .onChange(of: immersive) { v in onImmersive(v) }
         .overlay {
             if let chat = context {
-                ContextMenu(chat: chat, inbox: inbox, onOpen: { openId = chat.id; context = nil }, onDismiss: { context = nil })
+                ContextMenu(chat: chat, inbox: inbox, onOpen: { openChat(chat.id); context = nil }, onDismiss: { context = nil })
             }
         }
         .fullScreenCover(item: storyBinding) { chat in
             StoryViewer(chat: chat, onClose: { storyId = nil })
+        }
+    }
+
+    private func openChat(_ id: Int) {
+        shown = inbox.chat(id)
+        slide = 1
+        openId = id
+        DispatchQueue.main.async {
+            withAnimation(.easeOut(duration: 0.22)) { slide = 0 }
+        }
+    }
+
+    private func closeChat() {
+        openId = nil
+        withAnimation(.easeOut(duration: 0.22)) { slide = 1 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
+            if openId == nil { shown = nil }
         }
     }
 
@@ -200,7 +224,7 @@ struct InboxView: View {
         let muted = inbox.muted.contains(chat.id)
         return Button {
             inbox.markRead(chat.id)
-            openId = chat.id
+            openChat(chat.id)
         } label: {
             HStack(spacing: 14 * scale) {
                 initials(chat.initials, color: chat.color, group: chat.group, size: 50 * scale)

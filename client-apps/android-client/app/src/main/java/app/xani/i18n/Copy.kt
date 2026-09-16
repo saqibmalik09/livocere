@@ -154,6 +154,18 @@ class Copy(private val lang: String) {
         const val InboxAskQuestion = "inbox.ask_question"
         const val InboxLeavePoll = "inbox.leave_poll"
         const val InboxMultiple = "inbox.multiple"
+        const val InboxCreateEvent = "inbox.create_event"
+        const val InboxEventName = "inbox.event_name"
+        const val InboxEventDesc = "inbox.event_desc"
+        const val InboxEventWhen = "inbox.event_when"
+        const val InboxReminder = "inbox.reminder"
+        const val InboxHourBefore = "inbox.hour_before"
+        const val InboxMinBefore = "inbox.min_before"
+        const val InboxDayBefore = "inbox.day_before"
+        const val InboxNever = "inbox.never"
+        const val InboxAddCalendar = "inbox.add_calendar"
+        const val InboxEditEvent = "inbox.edit_event"
+        const val InboxLeaveEvent = "inbox.leave_event"
         const val InboxPhotoStory = "inbox.photo_story"
         const val InboxVideoStory = "inbox.video_story"
         const val InboxOpenCamera = "inbox.open_camera"
@@ -350,6 +362,18 @@ private val En = mapOf(
     Copy.InboxAskQuestion to "Ask a question",
     Copy.InboxLeavePoll to "Leave poll",
     Copy.InboxMultiple to "Allow multiple answers",
+    Copy.InboxCreateEvent to "Create event",
+    Copy.InboxEventName to "Event name",
+    Copy.InboxEventDesc to "Description (optional)",
+    Copy.InboxEventWhen to "Date and time",
+    Copy.InboxReminder to "Reminder",
+    Copy.InboxHourBefore to "1 hour before",
+    Copy.InboxMinBefore to "30 minutes before",
+    Copy.InboxDayBefore to "1 day before",
+    Copy.InboxNever to "Never",
+    Copy.InboxAddCalendar to "Add to calendar",
+    Copy.InboxEditEvent to "Edit event",
+    Copy.InboxLeaveEvent to "Leave event",
     Copy.InboxPhotoStory to "Photo Story",
     Copy.InboxVideoStory to "Video Story",
     Copy.InboxOpenCamera to "Open Camera",

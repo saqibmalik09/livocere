@@ -205,10 +205,13 @@ struct ChatCameraSheet: View {
     let onShot: (URL) -> Void
     let onGallery: () -> Void
     let onClose: () -> Void
+    var onPicked: ([URL]) -> Void = { _ in }
     @Environment(\.uiScale) private var scale
     @StateObject private var snap = CameraSnap()
     @State private var recents: [RecentThumb] = []
     @State private var allowed = false
+    @State private var lift = false
+    @State private var picked: Set<String> = []
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -225,23 +228,91 @@ struct ChatCameraSheet: View {
                 .padding(.top, 12 * scale)
                 Spacer()
                 if !recents.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8 * scale) {
-                            ForEach(recents) { item in
-                                Button {
-                                    exportAsset(item.asset)
-                                } label: {
-                                    Image(uiImage: item.image)
-                                        .resizable()
-                                        .scaledToFill()
-                                        .frame(width: 56 * scale, height: 56 * scale)
-                                        .clipped()
-                                        .clipShape(RoundedRectangle(cornerRadius: 8 * scale))
+                    VStack(spacing: 8 * scale) {
+                        Button { lift.toggle() } label: {
+                            Image(systemName: "chevron.up")
+                                .foregroundColor(.white)
+                                .font(.system(size: 13 * scale, weight: .semibold))
+                                .rotationEffect(.degrees(lift ? 180 : 0))
+                                .frame(width: 28 * scale, height: 28 * scale)
+                                .background(Color.white.opacity(0.22))
+                                .clipShape(Circle())
+                        }
+                        if lift {
+                            ScrollView {
+                                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4 * scale), count: 4), spacing: 4 * scale) {
+                                    ForEach(recents) { item in
+                                        Button {
+                                            if picked.contains(item.id) { picked.remove(item.id) } else { picked.insert(item.id) }
+                                        } label: {
+                                            ZStack(alignment: .topTrailing) {
+                                                Image(uiImage: item.image).resizable().scaledToFill().aspectRatio(1, contentMode: .fill).clipped()
+                                                if picked.contains(item.id) {
+                                                    Circle().fill(Dark.primary).frame(width: 18 * scale, height: 18 * scale)
+                                                        .overlay(ChatIco.tick(.white, side: 10 * scale))
+                                                        .padding(4 * scale)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
+                                .padding(4 * scale)
+                            }
+                            .frame(height: 280 * scale)
+                            if !picked.isEmpty {
+                                Button {
+                                    exportPicked()
+                                } label: {
+                                    AppText(Copy.t(.inboxSendBtn), style: Type.labelBold, color: .white, sizeOverride: 13)
+                                        .padding(.horizontal, 16 * scale).padding(.vertical, 8 * scale)
+                                        .background(Dark.primary).clipShape(Capsule())
+                                }
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                                .padding(.horizontal, 12 * scale)
+                            }
+                        } else {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8 * scale) {
+                                    ForEach(recents.prefix(12)) { item in
+                                        Button {
+                                            if picked.contains(item.id) { picked.remove(item.id) } else { picked.insert(item.id) }
+                                        } label: {
+                                            ZStack(alignment: .topTrailing) {
+                                                Image(uiImage: item.image)
+                                                    .resizable()
+                                                    .scaledToFill()
+                                                    .frame(width: 56 * scale, height: 56 * scale)
+                                                    .clipped()
+                                                    .clipShape(RoundedRectangle(cornerRadius: 8 * scale))
+                                                if picked.contains(item.id) {
+                                                    Circle().fill(Dark.primary).frame(width: 16 * scale, height: 16 * scale)
+                                                        .overlay(ChatIco.tick(.white, side: 9 * scale))
+                                                        .padding(3 * scale)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                .padding(.horizontal, 12 * scale)
+                            }
+                            if !picked.isEmpty {
+                                Button(action: exportPicked) {
+                                    AppText(Copy.t(.inboxSendBtn), style: Type.labelBold, color: .white, sizeOverride: 13)
+                                        .padding(.horizontal, 16 * scale).padding(.vertical, 8 * scale)
+                                        .background(Dark.primary).clipShape(Capsule())
+                                }
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                                .padding(.horizontal, 12 * scale)
                             }
                         }
-                        .padding(.horizontal, 12 * scale)
                     }
+                    .gesture(
+                        DragGesture(minimumDistance: 12)
+                            .onEnded { v in
+                                if v.translation.height < -40 { lift = true }
+                                if v.translation.height > 40 { lift = false }
+                            }
+                    )
                 } else if !allowed {
                     Button(action: requestPhotos) {
                         HStack(spacing: 8 * scale) {
@@ -282,6 +353,20 @@ struct ChatCameraSheet: View {
         }
         .background(Color.black.ignoresSafeArea())
         .onAppear(perform: requestPhotos)
+    }
+
+    private func exportPicked() {
+        let assets = recents.filter { picked.contains($0.id) }.map(\.asset)
+        var urls: [URL] = []
+        let group = DispatchGroup()
+        for a in assets {
+            group.enter()
+            exportPhotoAsset(a) { url in
+                urls.append(url)
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) { onPicked(urls) }
     }
 
     private func requestPhotos() {

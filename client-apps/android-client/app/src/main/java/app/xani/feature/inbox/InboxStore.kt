@@ -42,6 +42,8 @@ class InboxController(snapshot: InboxSnapshot) {
     val followingBack = mutableStateOf(emptySet<String>())
     val myStory = mutableStateOf<String?>(null)
     val seq = mutableLongStateOf(0L)
+    val pollMine = mutableStateMapOf<Long, Set<Int>>()
+    val pollTally = mutableStateMapOf<Long, List<Int>>()
 
     val unreadTotal: Int
         get() {
@@ -113,6 +115,42 @@ class InboxController(snapshot: InboxSnapshot) {
         trim(list)
         bumpPreview(chatId, previewOf(msg))
         seq.longValue = id
+        if (kind == MsgKind.Poll) {
+            pollMine[id] = emptySet()
+            pollTally[id] = List(pollOptions(trimmed).size) { 0 }
+        }
+    }
+
+    fun patch(chatId: Int, msgId: Long, text: String) {
+        val list = thread(chatId)
+        val i = list.indexOfFirst { it.id == msgId }
+        if (i >= 0) {
+            list[i] = list[i].copy(text = text.trim())
+            bumpPreview(chatId, previewOf(list[i]))
+        }
+    }
+
+    fun votePoll(msgId: Long, index: Int, optionCount: Int, multi: Boolean) {
+        if (index !in 0 until optionCount) return
+        val mine = (pollMine[msgId] ?: emptySet()).toMutableSet()
+        val counts = (pollTally[msgId] ?: List(optionCount) { 0 }).toMutableList()
+        while (counts.size < optionCount) counts.add(0)
+        if (multi) {
+            if (index in mine) {
+                mine.remove(index)
+                counts[index] = (counts[index] - 1).coerceAtLeast(0)
+            } else {
+                mine.add(index)
+                counts[index] += 1
+            }
+        } else {
+            mine.forEach { counts[it] = (counts[it] - 1).coerceAtLeast(0) }
+            mine.clear()
+            mine.add(index)
+            counts[index] += 1
+        }
+        pollMine[msgId] = mine
+        pollTally[msgId] = counts
     }
 
     fun react(chatId: Int, msgId: Long, emoji: String) {

@@ -37,6 +37,8 @@ enum CopyKey: String {
     case inboxAllowPhotos
     case inboxWallpaper, inboxBubbleColor, inboxApply, inboxContacts, inboxAllowContacts
     case inboxDeleteMsg, inboxRemove, inboxFromYou, inboxCreatePoll, inboxAskQuestion, inboxLeavePoll, inboxMultiple
+    case inboxCreateEvent, inboxEventName, inboxEventDesc, inboxEventWhen, inboxReminder
+    case inboxHourBefore, inboxMinBefore, inboxDayBefore, inboxNever, inboxAddCalendar, inboxEditEvent, inboxLeaveEvent
 }
 
 enum Copy {
@@ -135,6 +137,12 @@ private let En: [CopyKey: String] = [
     .inboxFromYou: "From you", .inboxCreatePoll: "Create poll",
     .inboxAskQuestion: "Ask a question", .inboxLeavePoll: "Leave poll",
     .inboxMultiple: "Allow multiple answers",
+    .inboxCreateEvent: "Create event", .inboxEventName: "Event name",
+    .inboxEventDesc: "Description (optional)", .inboxEventWhen: "Date and time",
+    .inboxReminder: "Reminder", .inboxHourBefore: "1 hour before",
+    .inboxMinBefore: "30 minutes before", .inboxDayBefore: "1 day before",
+    .inboxNever: "Never", .inboxAddCalendar: "Add to calendar",
+    .inboxEditEvent: "Edit event", .inboxLeaveEvent: "Leave event",
 ]
 
 private let Zh: [CopyKey: String] = [

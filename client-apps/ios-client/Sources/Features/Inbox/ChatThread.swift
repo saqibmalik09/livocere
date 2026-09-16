@@ -28,6 +28,7 @@ struct ChatThreadView: View {
     @State private var injectPaste: String?
     @State private var scrolledAway = false
     @State private var viewMedia: ChatMessage?
+    @State private var editEvent: ChatMessage?
     @FocusState private var composerFocus: Bool
 
     var body: some View {
@@ -157,10 +158,8 @@ struct ChatThreadView: View {
                     }
                 }
             }
-            .overlay(alignment: .bottom) {
-                if msgs.isEmpty {
-                    vanishHint
-                }
+            .overlay {
+                if msgs.isEmpty { vanishHint }
             }
             ChatComposer(inbox: inbox, chat: chat, vanish: vanish, reply: $reply, focused: $composerFocus, injectPaste: $injectPaste)
         }
@@ -180,6 +179,7 @@ struct ChatThreadView: View {
         .overlay(forwardOverlay)
         .overlay(infoOverlay)
         .overlay(mediaOverlay)
+        .overlay(eventOverlay)
         .overlay(alignment: .bottom) {
             if copied {
                 AppText(Copy.t(.inboxCopied), style: Type.labelBold, color: .white, sizeOverride: 13)
@@ -360,28 +360,69 @@ struct ChatThreadView: View {
                 }
             }
             .frame(width: 210 * scale, alignment: .leading)
-        case .location: AppText("📍 \(msg.text)", style: Type.label, color: color)
+        case .location:
+            Button { openMaps(msg.text) } label: {
+                AppText("📍 \(msg.text)", style: Type.label, color: color)
+            }
         case .document: AppText("📄 \(msg.text)", style: Type.label, color: color)
         case .poll:
-            let lines = msg.text.split(whereSeparator: \.isNewline).map(String.init)
-            let question = lines.first ?? ""
-            let opts = Array(lines.dropFirst()).filter { $0 != "#multi" && !$0.isEmpty }
+            let opts = pollOptions(msg.text)
+            let multi = pollMulti(msg.text)
+            let mine = inbox.pollMine[msg.id] ?? []
+            let counts = inbox.pollTally[msg.id] ?? Array(repeating: 0, count: opts.count)
             VStack(alignment: .leading, spacing: 6 * scale) {
-                if !question.isEmpty {
-                    AppText(question, style: Type.labelBold, color: color, sizeOverride: 14)
-                }
-                ForEach(opts, id: \.self) { opt in
-                    HStack(spacing: 8 * scale) {
-                        Circle().stroke(color.opacity(0.55), lineWidth: 1.5).frame(width: 16 * scale, height: 16 * scale)
-                        AppText(opt, style: Type.label, color: color, sizeOverride: 13)
+                let q = pollQuestion(msg.text)
+                if !q.isEmpty { AppText(q, style: Type.labelBold, color: color, sizeOverride: 14) }
+                ForEach(opts.indices, id: \.self) { i in
+                    let on = mine.contains(i)
+                    Button { inbox.votePoll(msgId: msg.id, index: i, optionCount: opts.count, multi: multi) } label: {
+                        HStack(spacing: 8 * scale) {
+                            Circle()
+                                .stroke(on ? Dark.primary : color.opacity(0.55), lineWidth: 1.5)
+                                .frame(width: 18 * scale, height: 18 * scale)
+                                .overlay { if on { ChatIco.tick(.white, side: 10 * scale) } }
+                                .background(on ? Dark.primary : Color.clear)
+                                .clipShape(Circle())
+                            AppText(opts[i], style: Type.label, color: color, sizeOverride: 13)
+                            Spacer(minLength: 0)
+                            AppText("\(counts.indices.contains(i) ? counts[i] : 0)", style: Type.labelBold, color: color.opacity(0.8), sizeOverride: 12)
+                        }
+                        .padding(.horizontal, 10 * scale)
+                        .padding(.vertical, 8 * scale)
+                        .background(on ? (msg.mine ? Color.white.opacity(0.28) : Dark.primary.opacity(0.12)) : (msg.mine ? Color.white.opacity(0.16) : Color.black.opacity(0.05)))
+                        .clipShape(RoundedRectangle(cornerRadius: 10 * scale))
                     }
-                    .padding(.horizontal, 10 * scale)
-                    .padding(.vertical, 8 * scale)
-                    .background((msg.mine ? Color.white.opacity(0.16) : Color.black.opacity(0.05)))
-                    .clipShape(RoundedRectangle(cornerRadius: 10 * scale))
                 }
             }
-        case .event: AppText("📅 \(msg.text)", style: Type.label, color: color)
+        case .event:
+            let ev = parseEvent(msg.text)
+            let when = ev.at > 0 ? {
+                let f = DateFormatter(); f.dateFormat = "EEE, d MMM · HH:mm"
+                return f.string(from: Date(timeIntervalSince1970: ev.at))
+            }() : Copy.t(.inboxEventWhen)
+            VStack(alignment: .leading, spacing: 4 * scale) {
+                AppText(ev.name.isEmpty ? Copy.t(.inboxEvent) : ev.name, style: Type.labelBold, color: color, sizeOverride: 14)
+                AppText(when, style: Type.caption, color: color.opacity(0.8))
+                if !ev.loc.isEmpty {
+                    Button { openMaps(ev.loc) } label: { AppText(ev.loc, style: Type.caption, color: color.opacity(0.8)) }
+                }
+                if !ev.desc.isEmpty { AppText(ev.desc, style: Type.caption, color: color.opacity(0.75), sizeOverride: 12) }
+                HStack(spacing: 8 * scale) {
+                    Button { openCalendar(ev) } label: {
+                        AppText(Copy.t(.inboxAddCalendar), style: Type.micro, color: msg.mine ? .white : Dark.primary, sizeOverride: 11)
+                            .padding(.horizontal, 10 * scale).padding(.vertical, 6 * scale)
+                            .background(msg.mine ? Color.white.opacity(0.2) : Dark.primary.opacity(0.12))
+                            .clipShape(Capsule())
+                    }
+                    if msg.mine {
+                        Button { editEvent = msg } label: {
+                            AppText(Copy.t(.inboxEditEvent), style: Type.micro, color: color, sizeOverride: 11)
+                                .padding(.horizontal, 10 * scale).padding(.vertical, 6 * scale)
+                        }
+                    }
+                }
+            }
+            .frame(width: 220 * scale, alignment: .leading)
         case .text: AppText(msg.text, style: Type.label, color: color)
         }
     }
@@ -417,8 +458,7 @@ struct ChatThreadView: View {
                 .frame(width: 44 * scale, height: 44 * scale)
                 .padding(.bottom, 6 * scale)
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 96 * scale)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 8)
@@ -580,6 +620,21 @@ struct ChatThreadView: View {
                 .padding(.top, insets.top)
                 .padding(12 * scale)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var eventOverlay: some View {
+        if let ev = editEvent {
+            CreateEventView(
+                seed: parseEvent(ev.text),
+                canEdit: ev.mine,
+                onLeave: { editEvent = nil },
+                onSend: { body in
+                    if ev.mine { inbox.patch(chatId: chat.id, msgId: ev.id, text: body) }
+                    editEvent = nil
+                }
+            )
         }
     }
 }
