@@ -2,7 +2,8 @@ package app.xani.feature.inbox
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -23,7 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -96,10 +96,13 @@ fun InboxScreen(
     var heldChat by remember { mutableStateOf<InboxChat?>(null) }
     val shownChat = openChat ?: heldChat
     val widthPx = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
-    val chatEase = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
     val slide by animateFloatAsState(
         targetValue = if (openId != null) 0f else 1f,
-        animationSpec = tween(440, easing = chatEase),
+        animationSpec = if (openId != null) {
+            tween(260, easing = FastOutSlowInEasing)
+        } else {
+            tween(180, easing = FastOutLinearInEasing)
+        },
         finishedListener = { if (openId == null) heldChat = null },
         label = "chatSlide",
     )
@@ -249,24 +252,28 @@ fun InboxScreen(
                     .size(rdp(52))
                     .clip(CircleShape)
                     .background(Brush.linearGradient(listOf(Dark.Primary, Dark.Accent)))
-                    .pressable { overlay = InboxOverlay.NewGroup },
+                    .pressable { overlay = InboxOverlay.NewChat },
                 contentAlignment = Alignment.Center,
             ) {
-                VectorCanvas(
-                    shapes = listOf(
-                        VShape.Circle(7f, 8f, 3f, stroke(Color.White, 1.6f)),
-                        VShape.Circle(15f, 8f, 3f, stroke(Color.White, 1.6f)),
-                        VShape.D("M1 18c0-3 2.7-5 6-5", stroke(Color.White, 1.6f)),
-                        VShape.D("M21 18c0-3-2.7-5-6-5", stroke(Color.White, 1.6f)),
-                        VShape.D("M11 13v6M8 16h6", stroke(Color.White, 1.6f)),
-                    ),
-                    viewport = 22f,
-                    modifier = Modifier.size(rdp(22)),
-                )
+                ChatIco.ChatBubble(Color.White, rdp(22))
             }
         }
 
         when (overlay) {
+            InboxOverlay.NewChat -> NewChatScreen(
+                inbox = inbox,
+                copy = copy,
+                onClose = { overlay = InboxOverlay.None },
+                onNewGroup = { overlay = InboxOverlay.NewGroup },
+                onPick = { person ->
+                    overlay = InboxOverlay.None
+                    val next = inbox.openDirect(person.name)
+                    onImmersive(true)
+                    inbox.markRead(next.id)
+                    heldChat = next
+                    openId = next.id
+                },
+            )
             InboxOverlay.NewGroup -> NewGroupScreen(inbox, copy, onClose = { overlay = InboxOverlay.None }) { created ->
                 overlay = InboxOverlay.None
                 onImmersive(true)
@@ -394,31 +401,31 @@ private fun ChatList(
         contentPadding = PaddingValues(bottom = bottom + rdp(72)),
     ) {
         item(key = "stories") {
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = rdp(20), vertical = rdp(10)),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = rdp(20), vertical = rdp(10)),
                 horizontalArrangement = Arrangement.spacedBy(rdp(12)),
             ) {
-                item(key = "my-story") {
-                    Column(
-                        modifier = Modifier.pressable(onClick = onStory),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                Column(
+                    modifier = Modifier.pressable(onClick = onStory),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        Modifier
+                            .size(rdp(52))
+                            .clip(CircleShape)
+                            .border(rdp(2), Dark.Primary.copy(alpha = 0.35f), CircleShape)
+                            .background(Dark.Primary.copy(alpha = 0.08f)),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Box(
-                            Modifier
-                                .size(rdp(52))
-                                .clip(CircleShape)
-                                .border(rdp(2), Dark.Primary.copy(alpha = 0.35f), CircleShape)
-                                .background(Dark.Primary.copy(alpha = 0.08f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            XaniText("+", Type.H1, color = Dark.Primary, fontSizeOverride = 22f)
-                        }
-                        Spacer(Modifier.height(rdp(4)))
-                        XaniText(copy.t(Copy.InboxMyStory), Type.Micro, color = Colors.Sub, fontSizeOverride = 10f)
+                        XaniText("+", Type.H1, color = Dark.Primary, fontSizeOverride = 22f)
                     }
+                    Spacer(Modifier.height(rdp(4)))
+                    XaniText(copy.t(Copy.InboxMyStory), Type.Micro, color = Colors.Sub, fontSizeOverride = 10f)
                 }
-                items(inbox.stories, key = { it.id }) { c ->
+                inbox.stories.forEach { c ->
                     Column(
                         modifier = Modifier.pressable { onViewStory(c.id) },
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -453,10 +460,10 @@ private fun ChatList(
                 XaniText(copy.t(Copy.InboxPinned), Type.Micro, color = Colors.Muted, modifier = Modifier.padding(horizontal = rdp(20), vertical = rdp(6)), fontSizeOverride = 11f)
             }
         }
-        itemsIndexed(filtered, key = { _, c -> c.id }) { idx, chat ->
+        itemsIndexed(filtered, key = { _, c -> c.id }, contentType = { _, _ -> "chat" }) { idx, chat ->
             val isPinned = chat.id in pinned
             val prevPinned = idx > 0 && filtered[idx - 1].id in pinned
-            Column(Modifier.animateItem()) {
+            Column {
                 if (!isPinned && prevPinned) {
                     XaniText(copy.t(Copy.InboxAll), Type.Micro, color = Colors.Muted, modifier = Modifier.padding(horizontal = rdp(20), vertical = rdp(6)), fontSizeOverride = 11f)
                 }
@@ -669,6 +676,110 @@ private fun ActivityList(inbox: InboxController, copy: Copy, bottom: androidx.co
 }
 
 @Composable
+internal fun NewChatScreen(
+    inbox: InboxController,
+    copy: Copy,
+    onClose: () -> Unit,
+    onNewGroup: () -> Unit,
+    onPick: (InboxChat) -> Unit,
+) {
+    var q by remember { mutableStateOf("") }
+    val people = inbox.chats.filter {
+        !it.group && (q.isBlank() || it.name.contains(q, true) || it.handle.contains(q, true))
+    }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Colors.Background)
+            .statusBarsPadding(),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = rdp(16), vertical = rdp(12)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            XaniText(copy.t(Copy.InboxCancel), Type.LabelStrong, color = Dark.Primary, modifier = Modifier.pressable(onClick = onClose))
+            XaniText(copy.t(Copy.InboxNewChat), Type.LabelBold, color = Colors.Text, modifier = Modifier.weight(1f), align = TextAlign.Center, fontSizeOverride = 16f)
+            Spacer(Modifier.width(rdp(52)))
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .pressable(onClick = onNewGroup)
+                .padding(horizontal = rdp(20), vertical = rdp(12)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(rdp(46)).clip(CircleShape).background(Brush.linearGradient(listOf(Dark.Primary, Dark.Accent))),
+                contentAlignment = Alignment.Center,
+            ) {
+                ChatIco.AddPerson(Color.White, rdp(22))
+            }
+            Spacer(Modifier.width(rdp(14)))
+            Column(Modifier.weight(1f)) {
+                XaniText(copy.t(Copy.InboxNewGroup), Type.LabelStrong, color = Colors.Text)
+                XaniText(copy.t(Copy.InboxCreateGroup), Type.Caption, color = Colors.Sub)
+            }
+        }
+        Row(
+            Modifier
+                .padding(horizontal = rdp(20), vertical = rdp(8))
+                .clip(RoundedCornerShape(rdp(12)))
+                .background(Colors.Input)
+                .padding(rdp(12)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SearchIcon(rdp(15), Colors.TextSoft)
+            Spacer(Modifier.width(rdp(10)))
+            BasicTextField(
+                value = q,
+                onValueChange = { q = it.take(80) },
+                textStyle = Type.Label.copy(color = Colors.Text),
+                cursorBrush = SolidColor(Dark.Primary),
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+                decorationBox = { inner ->
+                    Box {
+                        if (q.isEmpty()) XaniText(copy.t(Copy.InboxSearchShort), Type.Label, color = Colors.Hint)
+                        inner()
+                    }
+                },
+            )
+        }
+        if (q.isBlank()) {
+            XaniText(
+                copy.t(Copy.InboxRecents),
+                Type.Micro,
+                color = Colors.Muted,
+                modifier = Modifier.padding(horizontal = rdp(20), vertical = rdp(8)),
+                fontSizeOverride = 11f,
+            )
+        }
+        LazyColumn {
+            items(people, key = { it.id }) { chat ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .pressable { onPick(chat) }
+                        .padding(horizontal = rdp(20), vertical = rdp(12)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(rdp(46)).clip(CircleShape).background(chat.tint), contentAlignment = Alignment.Center) {
+                        XaniText(chat.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 15f)
+                    }
+                    Spacer(Modifier.width(rdp(14)))
+                    Column(Modifier.weight(1f)) {
+                        XaniText(chat.name, Type.LabelStrong, color = Colors.Text)
+                        XaniText(chat.handle, Type.Caption, color = Colors.Sub)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun NewGroupScreen(
     inbox: InboxController,
     copy: Copy,
@@ -676,8 +787,13 @@ internal fun NewGroupScreen(
     onCreated: (InboxChat) -> Unit,
 ) {
     var q by remember { mutableStateOf("") }
+    var groupName by remember { mutableStateOf("") }
     val selected = remember { androidx.compose.runtime.mutableStateListOf<Int>() }
     val people = inbox.chats.filter { !it.group && (q.isBlank() || it.name.contains(q, true) || it.handle.contains(q, true)) }
+    val brand = LocalBrand.current
+    val nextId = (inbox.chats.maxOfOrNull { it.id } ?: 0) + 1
+    val link = "https://${brand.wordmark}.app/g/$nextId"
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     Column(
         Modifier
             .fillMaxSize()
@@ -699,12 +815,58 @@ internal fun NewGroupScreen(
                     .background(if (enabled) Brush.linearGradient(listOf(Dark.Primary, Dark.Accent)) else Brush.linearGradient(listOf(Colors.Surface, Colors.Surface)))
                     .pressable(enabled = enabled) {
                         val members = inbox.chats.filter { it.id in selected }
-                        val name = members.joinToString(", ") { it.name.substringBefore(' ') }.ifBlank { copy.t(Copy.InboxNewGroup) }
+                        val name = groupName.trim().ifBlank {
+                            members.joinToString(", ") { it.name.substringBefore(' ') }.ifBlank { copy.t(Copy.InboxNewGroup) }
+                        }
                         onCreated(inbox.createGroup(name, members))
                     }
                     .padding(horizontal = rdp(14), vertical = rdp(6)),
             ) {
                 XaniText(copy.t(Copy.InboxCreate), Type.LabelBold, color = if (enabled) Color.White else Colors.Muted, fontSizeOverride = 13f)
+            }
+        }
+        Column(Modifier.padding(horizontal = rdp(20), vertical = rdp(8))) {
+            XaniText(copy.t(Copy.InboxGroupName), Type.Micro, color = Colors.Muted, fontSizeOverride = 11f)
+            Spacer(Modifier.height(rdp(6)))
+            BasicTextField(
+                value = groupName,
+                onValueChange = { groupName = it.take(40) },
+                textStyle = Type.Label.copy(color = Colors.Text),
+                cursorBrush = SolidColor(Dark.Primary),
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(rdp(12)))
+                    .background(Colors.Input)
+                    .padding(rdp(12)),
+                decorationBox = { inner ->
+                    Box {
+                        if (groupName.isEmpty()) XaniText(copy.t(Copy.InboxGroupName), Type.Label, color = Colors.Hint)
+                        inner()
+                    }
+                },
+            )
+            Spacer(Modifier.height(rdp(12)))
+            XaniText(copy.t(Copy.InboxInviteLink), Type.Micro, color = Colors.Muted, fontSizeOverride = 11f)
+            Spacer(Modifier.height(rdp(6)))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(rdp(12)))
+                    .background(Colors.Input)
+                    .padding(horizontal = rdp(12), vertical = rdp(10)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                XaniText(link, Type.Caption, color = Dark.Primary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                XaniText(
+                    copy.t(Copy.InboxCopyAction),
+                    Type.LabelBold,
+                    color = Dark.Primary,
+                    fontSizeOverride = 12f,
+                    modifier = Modifier.pressable {
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(link))
+                    },
+                )
             }
         }
         if (selected.isNotEmpty()) {

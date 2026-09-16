@@ -214,7 +214,7 @@ struct ThemePickerView: View {
     @State private var pickedRecent: String?
 
     var body: some View {
-        let sel = min(inbox.themeIndex, chatThemes.count - 1)
+        let sel = inbox.themeIndex(for: chat.id)
         let theme = chatThemes[sel]
         let wall = previewWall ?? inbox.wallpapers[chat.id]
         let bubble = previewBubble ?? inbox.bubbleColors[chat.id]
@@ -338,7 +338,7 @@ struct ThemePickerView: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 14 * scale) {
                 ForEach(Array(chatThemes.enumerated()), id: \.offset) { i, t in
                     Button {
-                        inbox.themeIndex = i
+                        inbox.themes[chat.id] = i
                         if i == 0 { inbox.bubbleColors[chat.id] = nil; previewBubble = nil }
                     } label: {
                         VStack {

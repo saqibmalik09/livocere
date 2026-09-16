@@ -175,10 +175,10 @@ private fun ProfileMain(
             ProfileAction(copy.t(Copy.InboxOptions), false, { optionsMenu = !optionsMenu; menu = false }) { ChatIco.MoreH(Colors.Text) }
         }
         SettingRow(
-            iconBg = Brush.linearGradient(ChatThemes[inbox.themeIndex.intValue.coerceIn(ChatThemes.indices)].let { listOf(Color(it.start), Color(it.end)) }),
+            iconBg = Brush.linearGradient(ChatThemes[inbox.themeOf(chat.id)].let { listOf(Color(it.start), Color(it.end)) }),
             icon = { },
             label = copy.t(Copy.InboxTheme),
-            sub = ChatThemes[inbox.themeIndex.intValue.coerceIn(ChatThemes.indices)].label,
+            sub = ChatThemes[inbox.themeOf(chat.id)].label,
             onClick = { onPane(ThreadPane.Theme) },
         )
         SettingRow(
@@ -470,7 +470,7 @@ private fun highlight(text: String, query: String) = buildAnnotatedString {
 
 @Composable
 fun ThemePickerScreen(chat: InboxChat, inbox: InboxController, copy: Copy, onBack: () -> Unit) {
-    val sel = inbox.themeIndex.intValue
+    val sel = inbox.themeOf(chat.id)
     val theme = ChatThemes[sel.coerceIn(ChatThemes.indices)]
     var previewWall by remember { mutableStateOf(inbox.wallpapers[chat.id]) }
     var previewBubble by remember { mutableStateOf(inbox.bubbleColors[chat.id]) }
@@ -687,7 +687,7 @@ fun ThemePickerScreen(chat: InboxChat, inbox: InboxController, copy: Copy, onBac
             itemsIndexed(ChatThemes, key = { _, t -> t.label }) { i, t ->
                 Column(
                     modifier = Modifier.pressable {
-                        inbox.themeIndex.intValue = i
+                        inbox.themes[chat.id] = i
                         if (i == 0) {
                             inbox.bubbleColors.remove(chat.id)
                             previewBubble = null

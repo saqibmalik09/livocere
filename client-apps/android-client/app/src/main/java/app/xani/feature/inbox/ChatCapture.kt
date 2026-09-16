@@ -105,6 +105,33 @@ internal fun newCaptureUri(context: Context, suffix: String = ".jpg"): Uri {
 internal fun newVoiceFile(context: Context): File =
     File(captureDir(context), "voice_${System.nanoTime()}.m4a")
 
+internal fun copyShareUri(context: Context, raw: String, video: Boolean): Uri? {
+    val src = Uri.parse(raw)
+    val ext = if (video) ".mp4" else ".jpg"
+    val out = File(captureDir(context), "share_${System.nanoTime()}$ext")
+    val copied = runCatching {
+        context.contentResolver.openInputStream(src)?.use { input ->
+            out.outputStream().use { input.copyTo(it) }
+        } ?: run {
+            val file = File(src.path ?: raw)
+            if (file.exists()) file.copyTo(out, overwrite = true) else null
+        }
+        out.exists() && out.length() > 0L
+    }.getOrDefault(false)
+    if (copied) return FileProvider.getUriForFile(context, "${context.packageName}.files", out)
+    return when (src.scheme) {
+        "content" -> src
+        "file" -> {
+            val file = File(src.path ?: return null)
+            if (!file.exists()) null else FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        }
+        else -> {
+            val file = File(raw)
+            if (!file.exists()) null else FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        }
+    }
+}
+
 class VoiceCapture(private val context: Context) {
     private var recorder: MediaRecorder? = null
     private var file: File? = null

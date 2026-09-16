@@ -1,6 +1,5 @@
 package app.xani.feature.inbox
 
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -33,7 +32,7 @@ class InboxController(snapshot: InboxSnapshot) {
     val muted = mutableStateOf(emptySet<Int>())
     val archived = mutableStateOf(emptySet<Int>())
     val nicknames = mutableStateMapOf<String, String>()
-    val themeIndex = mutableIntStateOf(0)
+    val themes = mutableStateMapOf<Int, Int>()
     val wallpapers = mutableStateMapOf<Int, String>()
     val bubbleColors = mutableStateMapOf<Int, Long>()
     val vanish = mutableStateOf(VanishTimer.Off)
@@ -64,6 +63,8 @@ class InboxController(snapshot: InboxSnapshot) {
 
     fun displayName(chat: InboxChat): String =
         nicknames[chat.handle]?.takeIf { it.isNotBlank() } ?: chat.name
+
+    fun themeOf(chatId: Int): Int = (themes[chatId] ?: 0).coerceIn(ChatThemes.indices)
 
     fun pin(id: Int) {
         pinned.value = if (id in pinned.value) pinned.value - id else pinned.value + id
@@ -124,10 +125,12 @@ class InboxController(snapshot: InboxSnapshot) {
     fun patch(chatId: Int, msgId: Long, text: String) {
         val list = thread(chatId)
         val i = list.indexOfFirst { it.id == msgId }
-        if (i >= 0) {
-            list[i] = list[i].copy(text = text.trim(), edited = true)
-            bumpPreview(chatId, previewOf(list[i]))
-        }
+        if (i < 0) return
+        val next = text.trim()
+        val cur = list[i]
+        if (next == cur.text) return
+        list[i] = cur.copy(text = next, edited = true)
+        bumpPreview(chatId, previewOf(list[i]))
     }
 
     fun votePoll(msgId: Long, index: Int, optionCount: Int, multi: Boolean) {
@@ -158,7 +161,19 @@ class InboxController(snapshot: InboxSnapshot) {
         val i = list.indexOfFirst { it.id == msgId }
         if (i < 0) return
         val cur = list[i]
-        list[i] = cur.copy(reaction = if (cur.reaction == emoji) null else emoji)
+        val others = cur.reactors.filterNot { it.mine }
+        val mine = cur.reactors.firstOrNull { it.mine }
+        val next = if (mine?.emoji == emoji) others
+        else others + MsgReactor("You", "ME", 0xFF8B5CF6, emoji, mine = true)
+        list[i] = cur.copy(reactors = next, reaction = next.lastOrNull()?.emoji)
+    }
+
+    fun clearMineReaction(chatId: Int, msgId: Long) {
+        val list = thread(chatId)
+        val i = list.indexOfFirst { it.id == msgId }
+        if (i < 0) return
+        val next = list[i].reactors.filterNot { it.mine }
+        list[i] = list[i].copy(reactors = next, reaction = next.lastOrNull()?.emoji)
     }
 
     fun unsend(chatId: Int, msgId: Long) {

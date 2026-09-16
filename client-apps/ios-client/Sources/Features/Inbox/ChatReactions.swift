@@ -25,6 +25,7 @@ struct MessageActionOverlay: View {
     let onMore: () -> Void
     let onDelete: () -> Void
     let onUnsend: () -> Void
+    var onEdit: () -> Void = {}
     let onDismiss: () -> Void
     @Environment(\.uiScale) private var scale
     @State private var expandDel = false
@@ -56,6 +57,9 @@ struct MessageActionOverlay: View {
 
                 VStack(spacing: 0) {
                     action(Copy.t(.inboxReply), { ChatIco.reply(Color(rgb: 0x333333), side: 18 * scale) }, onReply)
+                    if msg.mine && msg.kind == .text {
+                        action(Copy.t(.inboxEdit), { ChatIco.pencil(Color(rgb: 0x333333), side: 18 * scale) }, onEdit)
+                    }
                     action(Copy.t(.inboxForward), { ChatIco.forward(Color(rgb: 0x333333), side: 18 * scale) }, onForward)
                     action(Copy.t(.inboxDeleteMsg), { ChatIco.trash(Color(rgb: 0xEF4444), side: 18 * scale) }, { expandDel.toggle() }, red: true)
                     if expandDel {
@@ -104,12 +108,22 @@ struct MsgMoreSheet: View {
     let onTranslate: () -> Void
     let onDismiss: () -> Void
     @Environment(\.uiScale) private var scale
+    @State private var y: CGFloat = UIScreen.main.bounds.height
+    @State private var origin: CGFloat?
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Color.black.opacity(0.4).ignoresSafeArea().onTapGesture(perform: onDismiss)
+        let screen = UIScreen.main.bounds.height
+        return ZStack(alignment: .bottom) {
+            Color.black.opacity(0.4 * Double(max(0, 1 - y / screen))).ignoresSafeArea()
+                .onTapGesture {
+                    guard origin == nil else { return }
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) { y = screen }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: onDismiss)
+                }
             VStack(spacing: 0) {
-                Capsule().fill(Color(rgb: 0xE0E0E0)).frame(width: 40 * scale, height: 4 * scale).padding(.top, 10 * scale)
+                Capsule().fill(Color(rgb: 0xE0E0E0)).frame(width: 40 * scale, height: 4 * scale)
+                    .padding(.top, 12 * scale)
+                    .padding(.bottom, 8 * scale)
                 moreRow(Copy.t(pinned ? .inboxMsgUnpin : .inboxMsgPin), { ChatIco.pin(pinned ? Dark.primary : Color(rgb: 0x333333), side: 18 * scale, filled: pinned) }, onPin)
                 if msg.mine {
                     moreRow(Copy.t(.inboxInfo), { ChatIco.info(Color(rgb: 0x333333), side: 18 * scale) }, onInfo)
@@ -120,6 +134,28 @@ struct MsgMoreSheet: View {
             .padding(.bottom, 12 * scale)
             .background(Color.white)
             .clipShape(RoundedRectangle(cornerRadius: 24 * scale, style: .continuous))
+            .offset(y: y)
+            .gesture(
+                DragGesture(minimumDistance: 4)
+                    .onChanged { v in
+                        if origin == nil { origin = y }
+                        y = max(0, (origin ?? y) + v.translation.height)
+                    }
+                    .onEnded { _ in
+                        let close = y > 140
+                        origin = nil
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                            y = close ? screen : 0
+                        }
+                        if close {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: onDismiss)
+                        }
+                    }
+            )
+        }
+        .onAppear {
+            y = screen
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { y = 0 }
         }
     }
 
@@ -229,83 +265,93 @@ struct EmojiPickSheet: View {
 struct ForwardPickSheet: View {
     let inbox: InboxController
     let preview: String
+    var mediaURL: URL? = nil
+    var kind: MsgKind = .text
     let onDismiss: () -> Void
     let onSend: ([InboxChat], String) -> Void
     @Environment(\.uiScale) private var scale
+    @Environment(\.brand) private var brand
     @State private var query = ""
     @State private var note = ""
     @State private var picked: Set<Int> = []
-
-    @State private var frac: CGFloat = 0.52
-    @State private var startFrac: CGFloat = 0.52
+    @State private var frac: CGFloat = 0.04
+    @State private var origin: CGFloat?
+    @State private var hint: String?
 
     private var people: [InboxChat] {
-        inbox.chats.filter { !$0.group && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.handle.localizedCaseInsensitiveContains(query)) }
+        inbox.chats.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.handle.localizedCaseInsensitiveContains(query) }
     }
 
-    private var shown: [InboxChat] {
-        let extra = Int(((frac - 0.48) / 0.44) * 18)
-        return Array(people.prefix(max(6, 6 + extra)))
-    }
+    private var shareLink: String { "https://\(brand.wordmark).app/s" }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Color.black.opacity(0.45).ignoresSafeArea().onTapGesture(perform: onDismiss)
-            VStack(spacing: 0) {
-                Color.clear.frame(height: 28 * scale)
-                    .overlay(Capsule().fill(Color(rgb: 0xE0E0E0)).frame(width: 40 * scale, height: 4 * scale))
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 2)
-                            .onChanged { v in
-                                let h = UIScreen.main.bounds.height
-                                frac = min(0.90, max(0.42, startFrac - v.translation.height / h))
+        GeometryReader { geo in
+            ZStack(alignment: .bottom) {
+                Color.black.opacity(0.45 * Double(min(1, max(0, frac)))).ignoresSafeArea()
+                    .onTapGesture {
+                        guard origin == nil else { return }
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) { frac = 0.02 }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: onDismiss)
+                    }
+                VStack(spacing: 0) {
+                    Capsule().fill(Color(rgb: 0xE0E0E0)).frame(width: 40 * scale, height: 4 * scale)
+                        .padding(.top, 12 * scale)
+                        .padding(.bottom, 8 * scale)
+                    HStack {
+                        AppText(Copy.t(.inboxForward), style: Type.labelBold, color: Color(rgb: 0x111111), sizeOverride: 16)
+                        Spacer()
+                        Button {
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) { frac = 0.02 }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: onDismiss)
+                        } label: { ChatIco.close(Color(rgb: 0x999999), side: 16 * scale) }
+                    }
+                    .padding(.horizontal, 16 * scale)
+                    HStack(alignment: .center, spacing: 10 * scale) {
+                        if let mediaURL, kind == .image || kind == .video || kind == .ai {
+                            ZStack {
+                                LocalThumb(url: mediaURL, fallback: 0x8B5CF6)
+                                if kind == .video {
+                                    Color.black.opacity(0.22)
+                                    ChatIco.play(.white, side: 16 * scale)
+                                }
                             }
-                            .onEnded { _ in startFrac = frac }
-                    )
-                    .onAppear { startFrac = frac }
-                HStack {
-                    AppText(Copy.t(.inboxForward), style: Type.labelBold, color: Color(rgb: 0x111111), sizeOverride: 16)
-                    Spacer()
-                    Button(action: onDismiss) { ChatIco.close(Color(rgb: 0x999999), side: 16 * scale) }
-                }
-                .padding(.horizontal, 16 * scale)
-                .padding(.vertical, 8 * scale)
-                VStack(alignment: .leading, spacing: 2 * scale) {
-                    AppText(Copy.t(.inboxForwarding), style: Type.labelBold, color: Dark.primary, sizeOverride: 12)
-                    AppText(preview, style: Type.caption, color: Color(rgb: 0x555555), sizeOverride: 13, lineLimit: 1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12 * scale)
-                .padding(.vertical, 10 * scale)
-                .background(Color(rgb: 0xF8F8FF))
-                .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
-                .padding(.horizontal, 16 * scale)
-                HStack(spacing: 8 * scale) {
-                    ChatIco.search(Color(rgb: 0x888888), side: 16 * scale)
-                    TextField(Copy.t(.inboxSearchShort), text: $query)
-                        .font(.system(size: 14 * scale))
-                }
-                .padding(.horizontal, 14 * scale)
-                .padding(.vertical, 8 * scale)
-                .background(Color(rgb: 0xF3F4F6))
-                .clipShape(Capsule())
-                .padding(16 * scale)
+                            .frame(width: 56 * scale, height: 56 * scale)
+                            .clipShape(RoundedRectangle(cornerRadius: 10 * scale, style: .continuous))
+                        }
+                        VStack(alignment: .leading, spacing: 2 * scale) {
+                            AppText(Copy.t(.inboxForwarding), style: Type.labelBold, color: Dark.primary, sizeOverride: 12)
+                            AppText(preview, style: Type.caption, color: Color(rgb: 0x555555), sizeOverride: 13, lineLimit: 2)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10 * scale)
+                    .padding(.vertical, 8 * scale)
+                    .background(Color(rgb: 0xF8F8FF))
+                    .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
+                    .padding(.horizontal, 16 * scale)
+                    .padding(.top, 8 * scale)
+                    HStack(spacing: 8 * scale) {
+                        ChatIco.search(Color(rgb: 0x888888), side: 16 * scale)
+                        TextField(Copy.t(.inboxSearchShort), text: $query)
+                            .font(.system(size: 14 * scale))
+                    }
+                    .padding(.horizontal, 14 * scale)
+                    .padding(.vertical, 8 * scale)
+                    .background(Color(rgb: 0xF3F4F6))
+                    .clipShape(Capsule())
+                    .padding(.horizontal, 16 * scale)
+                    .padding(.vertical, 8 * scale)
 
-                ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 16 * scale) {
-                        ForEach(shown) { c in
-                            let on = picked.contains(c.id)
-                            Button {
-                                if on { picked.remove(c.id) } else { picked.insert(c.id) }
-                            } label: {
+                    ScrollView {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 16 * scale) {
+                            ForEach(people) { c in
+                                let on = picked.contains(c.id)
                                 VStack(spacing: 6 * scale) {
                                     ZStack(alignment: .bottomTrailing) {
-                                        Circle()
+                                        RoundedRectangle(cornerRadius: c.group ? 18 * scale : 32 * scale, style: .continuous)
                                             .fill(Color(rgb: c.color))
                                             .frame(width: 64 * scale, height: 64 * scale)
                                             .overlay(AppText(c.initials, style: Type.labelBold, color: .white, sizeOverride: 18))
-                                            .overlay(Circle().stroke(on ? Color(rgb: c.color) : Color.clear, lineWidth: 3))
                                         if on {
                                             Circle()
                                                 .fill(Color(rgb: 0x3B82F6))
@@ -316,46 +362,156 @@ struct ForwardPickSheet: View {
                                     }
                                     AppText(c.name, style: Type.micro, color: Color(rgb: 0x333333), sizeOverride: 11, lineLimit: 1)
                                 }
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    if on { picked.remove(c.id) } else { picked.insert(c.id) }
+                                }
                             }
                         }
+                        .padding(.horizontal, 12 * scale)
                     }
-                    .padding(.horizontal, 12 * scale)
-                }
-                .frame(maxHeight: .infinity)
+                    .scrollDisabled(false)
+                    .frame(maxHeight: .infinity)
 
-                VStack(spacing: 10 * scale) {
-                    TextField(Copy.t(.inboxWriteMsg), text: $note)
-                        .padding(.horizontal, 14 * scale)
+                    if picked.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 14 * scale) {
+                                shareChip(Copy.t(.inboxAddToStory), Color(rgb: 0x111111), { ChatIco.shareStory(.white, side: 22 * scale) }) {
+                                    inbox.myStory = preview
+                                    hint = Copy.t(.inboxAddToStory)
+                                }
+                                shareChip(Copy.t(.inboxWhatsApp), Color(rgb: 0x25D366), { ChatIco.shareWhatsApp(.white, side: 22 * scale) }) {
+                                    presentShare()
+                                }
+                                shareChip(Copy.t(.inboxCopyLink), Color(rgb: 0x6B7280), { ChatIco.link(.white, side: 18 * scale) }) {
+                                    UIPasteboard.general.string = shareLink
+                                    hint = Copy.t(.inboxCopied)
+                                }
+                                shareChip(Copy.t(.inboxWhatsAppStatus), Color(rgb: 0x128C7E), { ChatIco.shareStatus(.white, side: 22 * scale) }) {
+                                    presentShare()
+                                }
+                                shareChip(Copy.t(.inboxSnapchat), Color(rgb: 0xFFFC00), { ChatIco.shareSnap(Color(rgb: 0x111111), side: 22 * scale) }) {
+                                    presentShare()
+                                }
+                                shareChip(Copy.t(.inboxDownload), Color(rgb: 0x8B5CF6), { ChatIco.download(.white, side: 20 * scale) }) {
+                                    presentShare()
+                                }
+                                shareChip(Copy.t(.inboxMessenger), Color(rgb: 0x006AFF), { ChatIco.shareMessenger(.white, side: 22 * scale) }) {
+                                    presentShare()
+                                }
+                                shareChip(Copy.t(.inboxSms), Color(rgb: 0x34C759), { ChatIco.shareSms(.white, side: 22 * scale) }) {
+                                    let encoded = preview.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+                                    if let url = URL(string: "sms:&body=\(encoded)") { UIApplication.shared.open(url) }
+                                }
+                                shareChip(Copy.t(.inboxLink), Color(rgb: 0x2563EB), { ChatIco.link(.white, side: 18 * scale) }) {
+                                    presentShare(shareLink)
+                                }
+                                shareChip(Copy.t(.inboxFacebook), Color(rgb: 0x1877F2), { ChatIco.shareFacebook(.white, side: 22 * scale) }) {
+                                    presentShare()
+                                }
+                            }
+                            .padding(.horizontal, 16 * scale)
+                            .padding(.vertical, 12 * scale)
+                        }
+                    } else {
+                        VStack(spacing: 10 * scale) {
+                            TextField(Copy.t(.inboxWriteMsg), text: $note)
+                                .padding(.horizontal, 14 * scale)
+                                .padding(.vertical, 10 * scale)
+                                .background(Color(rgb: 0xF3F4F6))
+                                .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
+                            Button {
+                                onSend(inbox.chats.filter { picked.contains($0.id) }, note.trimmingCharacters(in: .whitespacesAndNewlines))
+                            } label: {
+                                AppText(
+                                    "\(Copy.t(.inboxSendBtn)) (\(picked.count))",
+                                    style: Type.labelBold,
+                                    color: .white,
+                                    sizeOverride: 16
+                                )
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 48 * scale)
+                                .background(Gradients.brand)
+                                .clipShape(Capsule())
+                            }
+                        }
+                        .padding(.horizontal, 16 * scale)
                         .padding(.vertical, 10 * scale)
-                        .background(Color(rgb: 0xF3F4F6))
-                        .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
-                    let ready = !picked.isEmpty
-                    Button {
-                        onSend(inbox.chats.filter { picked.contains($0.id) }, note.trimmingCharacters(in: .whitespacesAndNewlines))
-                    } label: {
-                        AppText(
-                            ready ? "\(Copy.t(.inboxSendBtn)) (\(picked.count))" : Copy.t(.inboxSendBtn),
-                            style: Type.labelBold,
-                            color: ready ? .white : Color(rgb: 0x9CA3AF),
-                            sizeOverride: 16
-                        )
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 48 * scale)
-                        .background(ready ? AnyShapeStyle(Gradients.brand) : AnyShapeStyle(Color(rgb: 0xE5E7EB)))
-                        .clipShape(Capsule())
                     }
-                    .disabled(!ready)
+                    if let hint {
+                        AppText(hint, style: Type.micro, color: .white, sizeOverride: 12)
+                            .padding(.horizontal, 14 * scale)
+                            .padding(.vertical, 6 * scale)
+                            .background(Color.black.opacity(0.9))
+                            .clipShape(Capsule())
+                            .padding(.bottom, 8 * scale)
+                            .onAppear {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { self.hint = nil }
+                            }
+                    }
                 }
-                .padding(.horizontal, 16 * scale)
-                .padding(.vertical, 10 * scale)
+                .frame(height: geo.size.height * frac)
+                .frame(maxWidth: .infinity)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 24 * scale, style: .continuous))
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 10)
+                        .onChanged { v in
+                            if origin == nil { origin = frac }
+                            frac = min(0.92, max(0.20, (origin ?? frac) - v.translation.height / geo.size.height))
+                        }
+                        .onEnded { _ in
+                            let close = frac < 0.22
+                            origin = nil
+                            withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                                frac = close ? 0.02 : min(0.92, max(0.42, frac))
+                            }
+                            if close {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.32, execute: onDismiss)
+                            }
+                        }
+                )
             }
-            .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 24 * scale, style: .continuous))
-            .frame(maxHeight: UIScreen.main.bounds.height * frac)
         }
+        .ignoresSafeArea()
         .onAppear {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            frac = 0.04
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) { frac = 0.62 }
         }
+    }
+
+    private func shareItems() -> [Any] {
+        guard let mediaURL else { return [preview] }
+        if kind == .image || kind == .ai, let data = try? Data(contentsOf: mediaURL), let img = UIImage(data: data) {
+            return [img]
+        }
+        return [mediaURL]
+    }
+
+    private func presentShare(_ extra: Any? = nil) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let payload = extra.map { [$0] } ?? self.shareItems()
+            DispatchQueue.main.async {
+                let ac = UIActivityViewController(activityItems: payload, applicationActivities: nil)
+                guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+                      let root = scene.windows.first(where: \.isKeyWindow)?.rootViewController else { return }
+                var top = root
+                while let shown = top.presentedViewController { top = shown }
+                top.present(ac, animated: true)
+            }
+        }
+    }
+
+    private func shareChip<V: View>(_ label: String, _ bg: Color, _ icon: () -> V, _ tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            VStack(spacing: 6 * scale) {
+                Circle().fill(bg).frame(width: 52 * scale, height: 52 * scale).overlay(icon())
+                AppText(label, style: Type.micro, color: Color(rgb: 0x333333), sizeOverride: 10, lineLimit: 2)
+                    .frame(width: 72 * scale)
+            }
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -422,3 +578,103 @@ struct MessageInfoSheet: View {
         .padding(.vertical, 16 * scale)
     }
 }
+
+struct ReactorsSheet: View {
+    let msg: ChatMessage
+    let onDismiss: () -> Void
+    let onRemoveMine: () -> Void
+    @Environment(\.uiScale) private var scale
+    @Environment(\.systemSafeInsets) private var insets
+
+    @State private var frac: CGFloat = 0.04
+    @State private var origin: CGFloat?
+
+    private var rows: [MsgReactor] {
+        if !msg.reactors.isEmpty { return msg.reactors }
+        if let emoji = msg.reaction {
+            return [MsgReactor(name: Copy.t(.inboxYou), initials: "ME", color: 0xFF8B5CF6, emoji: emoji, mine: true)]
+        }
+        return []
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .bottom) {
+                Color.black.opacity(0.38 * Double(min(1, max(0, frac)))).ignoresSafeArea()
+                    .onTapGesture {
+                        guard origin == nil else { return }
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) { frac = 0.02 }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: onDismiss)
+                    }
+                VStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        Capsule().fill(Color(rgb: 0xE0E0E0)).frame(width: 40 * scale, height: 4 * scale).padding(.top, 10 * scale)
+                        AppText(Copy.t(.inboxReactions), style: Type.labelBold, color: Color(rgb: 0x111111), sizeOverride: 16)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8 * scale)
+                    }
+                    .frame(maxWidth: .infinity)
+                    }
+                    .contentShape(Rectangle())
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                                Button(action: { if row.mine { onRemoveMine() } }) {
+                                    HStack(spacing: 12 * scale) {
+                                        Text(row.initials)
+                                            .font(.system(size: 13 * scale, weight: .bold))
+                                            .foregroundColor(.white)
+                                            .frame(width: 42 * scale, height: 42 * scale)
+                                            .background(Color(rgb: row.color))
+                                            .clipShape(Circle())
+                                        VStack(alignment: .leading, spacing: 2 * scale) {
+                                            AppText(row.mine ? Copy.t(.inboxYou) : row.name, style: Type.labelStrong, color: Color(rgb: 0x111111), sizeOverride: 15)
+                                            if row.mine {
+                                                AppText(Copy.t(.inboxTapToRemove), style: Type.caption, color: Color(rgb: 0x8B8B8B), sizeOverride: 12)
+                                            }
+                                        }
+                                        Spacer(minLength: 0)
+                                        Text(row.emoji).font(.system(size: 22 * scale))
+                                    }
+                                    .padding(.horizontal, 18 * scale)
+                                    .padding(.vertical, 10 * scale)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(!row.mine)
+                            }
+                        }
+                    }
+                }
+                .frame(height: geo.size.height * frac)
+                .frame(maxWidth: .infinity)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 22 * scale, style: .continuous))
+                .padding(.bottom, insets.bottom)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 10)
+                        .onChanged { v in
+                            if origin == nil { origin = frac }
+                            frac = min(0.92, max(0.20, (origin ?? frac) - v.translation.height / geo.size.height))
+                        }
+                        .onEnded { _ in
+                            let close = frac < 0.22
+                            origin = nil
+                            withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) {
+                                frac = close ? 0.02 : min(0.92, max(0.42, frac))
+                            }
+                            if close {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.32, execute: onDismiss)
+                            }
+                        }
+                )
+            }
+        }
+        .ignoresSafeArea()
+        .onAppear {
+            frac = 0.04
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.9)) { frac = 0.58 }
+        }
+    }
+}
+

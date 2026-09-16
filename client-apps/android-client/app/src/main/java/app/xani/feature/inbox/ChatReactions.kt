@@ -1,6 +1,13 @@
 package app.xani.feature.inbox
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,26 +43,43 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Intent
+import android.net.Uri
 import app.xani.i18n.Copy
+import app.xani.ui.brand.LocalBrand
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Dark
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
+import kotlinx.coroutines.launch
 
 private val EmojiSmileys = listOf(
     "😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "😊", "😍", "🥰",
@@ -173,22 +198,64 @@ internal fun MsgMoreSheet(
     onDismiss: () -> Unit,
 ) {
     val icon = Color(0xFF333333)
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.4f))
-            .pressable(onClick = onDismiss),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
+    val density = LocalDensity.current
+    val screenPx = with(density) { LocalConfiguration.current.screenHeightDp * density.density }
+    var dragging by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf(false) }
+    var targetY by remember { mutableFloatStateOf(screenPx) }
+    LaunchedEffect(Unit) { targetY = 0f }
+    val y by animateFloatAsState(
+        targetValue = targetY,
+        animationSpec = if (dragging) snap() else spring(dampingRatio = 0.88f, stiffness = 380f),
+        finishedListener = { if (closing) onDismiss() },
+        label = "moreY",
+    )
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = (0.4f * (1f - (y / screenPx).coerceIn(0f, 1f)))))
+                .pressable(onClick = {
+                    if (dragging) return@pressable
+                    closing = true
+                    targetY = screenPx
+                }),
+        )
+        val sheetDrag = Modifier.pointerInput(Unit) {
+            detectVerticalDragGestures(
+                onDragStart = { dragging = true },
+                onDragEnd = {
+                    dragging = false
+                    if (targetY > 140f) {
+                        closing = true
+                        targetY = screenPx
+                    } else {
+                        targetY = 0f
+                    }
+                },
+                onDragCancel = {
+                    dragging = false
+                    targetY = 0f
+                },
+                onVerticalDrag = { change, amount ->
+                    change.consume()
+                    targetY = (targetY + amount).coerceIn(0f, screenPx * 0.85f)
+                },
+            )
+        }
         Column(
             Modifier
                 .fillMaxWidth()
+                .offset { IntOffset(0, y.toInt()) }
                 .clip(RoundedCornerShape(topStart = rdp(24), topEnd = rdp(24)))
                 .background(Color.White)
                 .navigationBarsPadding()
-                .pressable { },
+                .then(sheetDrag),
         ) {
-            Box(Modifier.fillMaxWidth().padding(top = rdp(10), bottom = rdp(6)), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.fillMaxWidth().height(rdp(36)),
+                contentAlignment = Alignment.Center,
+            ) {
                 Box(Modifier.width(rdp(40)).height(rdp(4)).clip(RoundedCornerShape(rdp(2))).background(Color(0xFFE0E0E0)))
             }
             ActionRow(
@@ -347,78 +414,160 @@ internal fun ForwardPickSheet(
     inbox: InboxController,
     copy: Copy,
     preview: String,
+    mediaUri: String? = null,
+    kind: MsgKind = MsgKind.Text,
     onDismiss: () -> Unit,
     onSend: (List<InboxChat>, String) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
-    var frac by remember { mutableFloatStateOf(0.52f) }
+    var dragging by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf(false) }
+    var target by remember { mutableFloatStateOf(0.04f) }
+    var hint by remember { mutableStateOf<String?>(null) }
     val picked = remember { mutableStateListOf<Int>() }
-    val people = inbox.chats.filter { !it.group && (query.isBlank() || it.name.contains(query, true) || it.handle.contains(query, true)) }
+    val people = inbox.chats.filter {
+        query.isBlank() || it.name.contains(query, true) || it.handle.contains(query, true)
+    }
     val density = LocalDensity.current
     val screenPx = with(density) { LocalConfiguration.current.screenHeightDp * density.density }
-    val shown = remember(people, frac) {
-        val extra = ((frac - 0.48f) / 0.44f * 18f).toInt().coerceAtLeast(0)
-        people.take((6 + extra).coerceAtMost(people.size))
-    }
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
+    val context = LocalContext.current
+    val brand = LocalBrand.current
+    val clipboard = LocalClipboardManager.current
+    val shareLink = "https://${brand.wordmark}.app/s"
+    val scope = rememberCoroutineScope()
+    val isMedia = kind == MsgKind.Image || kind == MsgKind.Video || kind == MsgKind.Ai
     LaunchedEffect(Unit) {
         keyboard?.hide()
         focus.clearFocus()
+        target = 0.62f
     }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.45f))
-            .pressable(onClick = onDismiss),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
+    val frac by animateFloatAsState(
+        targetValue = target,
+        animationSpec = if (dragging) snap() else spring(dampingRatio = 0.9f, stiffness = 260f),
+        finishedListener = { if (closing && it < 0.06f) onDismiss() },
+        label = "fwdH",
+    )
+    fun settle() {
+        dragging = false
+        if (target < 0.22f) {
+            closing = true
+            target = 0.02f
+        } else {
+            closing = false
+            target = target.coerceIn(0.42f, 0.92f)
+        }
+    }
+    val nested = object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+            if (available.y < 0f && target < 0.92f) {
+                dragging = true
+                closing = false
+                val next = (target - available.y / screenPx).coerceIn(0.20f, 0.92f)
+                val used = (target - next) * screenPx
+                target = next
+                return Offset(0f, -used)
+            }
+            return Offset.Zero
+        }
+        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+            if (available.y > 0f) {
+                dragging = true
+                closing = false
+                val next = (target - available.y / screenPx).coerceIn(0.20f, 0.92f)
+                val used = (target - next) * screenPx
+                target = next
+                return Offset(0f, used)
+            }
+            return Offset.Zero
+        }
+        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+            settle()
+            return Velocity.Zero
+        }
+    }
+    val sheetDrag = Modifier.pointerInput(Unit) {
+        detectVerticalDragGestures(
+            onDragStart = { dragging = true; closing = false },
+            onDragEnd = { settle() },
+            onDragCancel = { settle() },
+            onVerticalDrag = { change, amount ->
+                change.consume()
+                target = (target - amount / screenPx).coerceIn(0.20f, 0.92f)
+            },
+        )
+    }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = (0.45f * frac.coerceIn(0f, 1f))))
+                .pressable(onClick = {
+                    if (dragging) return@pressable
+                    closing = true
+                    target = 0.02f
+                }),
+        )
         Column(
             Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(frac)
+                .fillMaxHeight(frac.coerceAtLeast(0.04f))
                 .clip(RoundedCornerShape(topStart = rdp(24), topEnd = rdp(24)))
                 .background(Color.White)
                 .imePadding()
                 .navigationBarsPadding()
-                .pressable { },
+                .nestedScroll(nested)
+                .then(sheetDrag),
         ) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(rdp(36))
-                    .pointerInput(Unit) {
-                        detectVerticalDragGestures { _, amount ->
-                            frac = (frac - amount / screenPx).coerceIn(0.42f, 0.90f)
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
+            Box(Modifier.fillMaxWidth().height(rdp(28)), contentAlignment = Alignment.Center) {
                 Box(Modifier.width(rdp(40)).height(rdp(4)).clip(RoundedCornerShape(rdp(2))).background(Color(0xFFE0E0E0)))
             }
             Row(
-                Modifier.padding(horizontal = rdp(16), vertical = rdp(8)),
+                Modifier.padding(horizontal = rdp(16), vertical = rdp(4)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 XaniText(copy.t(Copy.InboxForward), Type.LabelBold, color = Color(0xFF111111), modifier = Modifier.weight(1f), fontSizeOverride = 16f)
-                Box(Modifier.size(rdp(32)).pressable(onClick = onDismiss), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(rdp(32)).pressable(onClick = {
+                    closing = true
+                    target = 0.02f
+                }), contentAlignment = Alignment.Center) {
                     ChatIco.Close(Color(0xFF999999), rdp(16))
                 }
             }
-            Column(
+            Row(
                 Modifier
-                    .padding(horizontal = rdp(16))
+                    .padding(horizontal = rdp(16), vertical = rdp(6))
                     .clip(RoundedCornerShape(rdp(12)))
                     .background(Color(0xFFF8F8FF))
-                    .padding(horizontal = rdp(12), vertical = rdp(10)),
+                    .padding(horizontal = rdp(10), vertical = rdp(8)),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                XaniText(copy.t(Copy.InboxForwarding), Type.LabelBold, color = Dark.Primary, fontSizeOverride = 12f)
-                XaniText(preview, Type.Caption, color = Color(0xFF555555), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (isMedia && !mediaUri.isNullOrBlank()) {
+                    Box(
+                        Modifier
+                            .size(rdp(56))
+                            .clip(RoundedCornerShape(rdp(10)))
+                            .background(Color(0xFF111111)),
+                    ) {
+                        LocalThumb(uri = mediaUri, modifier = Modifier.fillMaxSize(), fallback = Dark.Primary, maxEdge = 160)
+                        if (kind == MsgKind.Video) {
+                            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) {
+                                ChatIco.Play(Color.White, rdp(16))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(rdp(10)))
+                }
+                Column(Modifier.weight(1f)) {
+                    XaniText(copy.t(Copy.InboxForwarding), Type.LabelBold, color = Dark.Primary, fontSizeOverride = 12f)
+                    XaniText(preview, Type.Caption, color = Color(0xFF555555), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
             Row(
                 Modifier
-                    .padding(horizontal = rdp(16), vertical = rdp(10))
+                    .padding(horizontal = rdp(16), vertical = rdp(8))
                     .clip(RoundedCornerShape(rdp(20)))
                     .background(Color(0xFFF3F4F6))
                     .padding(horizontal = rdp(14), vertical = rdp(8)),
@@ -448,11 +597,13 @@ internal fun ForwardPickSheet(
                 verticalArrangement = Arrangement.spacedBy(rdp(16)),
                 horizontalArrangement = Arrangement.spacedBy(rdp(8)),
             ) {
-                items(shown, key = { it.id }) { c ->
+                items(people, key = { it.id }) { c ->
                     val on = c.id in picked
                     Column(
-                        Modifier.pressable {
-                            if (on) picked.remove(c.id) else picked.add(c.id)
+                        Modifier.pointerInput(c.id, on) {
+                            detectTapGestures {
+                                if (on) picked.remove(c.id) else picked.add(c.id)
+                            }
                         },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -460,9 +611,8 @@ internal fun ForwardPickSheet(
                             Box(
                                 Modifier
                                     .size(rdp(64))
-                                    .clip(CircleShape)
-                                    .background(c.tint)
-                                    .border(rdp(3), if (on) c.tint else Color.Transparent, CircleShape),
+                                    .clip(if (c.group) RoundedCornerShape(rdp(18)) else CircleShape)
+                                    .background(c.tint),
                                 contentAlignment = Alignment.Center,
                             ) { XaniText(c.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 18f) }
                             if (on) {
@@ -482,45 +632,173 @@ internal fun ForwardPickSheet(
                     }
                 }
             }
-            Column(Modifier.padding(horizontal = rdp(16), vertical = rdp(10))) {
-                BasicTextField(
-                    value = note,
-                    onValueChange = { note = it.take(200) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(rdp(12)))
-                        .background(Color(0xFFF3F4F6))
-                        .padding(horizontal = rdp(14), vertical = rdp(10)),
-                    textStyle = Type.Label.copy(color = Color(0xFF111111)),
-                    cursorBrush = SolidColor(Dark.Primary),
-                    decorationBox = { inner ->
-                        Box {
-                            if (note.isEmpty()) XaniText(copy.t(Copy.InboxWriteMsg), Type.Label, color = Color(0xFF888888))
-                            inner()
-                        }
-                    },
-                )
-                Spacer(Modifier.height(rdp(10)))
-                val ready = picked.isNotEmpty()
-                Box(
+            if (picked.isEmpty()) {
+                Row(
                     Modifier
                         .fillMaxWidth()
-                        .height(rdp(48))
-                        .clip(RoundedCornerShape(rdp(24)))
-                        .then(
-                            if (ready) Modifier.background(Brush.linearGradient(listOf(Dark.Primary, Dark.Accent)))
-                            else Modifier.background(Color(0xFFE5E7EB)),
-                        )
-                        .pressable(enabled = ready) {
-                            onSend(inbox.chats.filter { it.id in picked }, note.trim())
-                        },
-                    contentAlignment = Alignment.Center,
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = rdp(16), vertical = rdp(12)),
+                    horizontalArrangement = Arrangement.spacedBy(rdp(14)),
                 ) {
-                    val label = if (ready) "${copy.t(Copy.InboxSendBtn)} (${picked.size})" else copy.t(Copy.InboxSendBtn)
-                    XaniText(label, Type.LabelBold, color = if (ready) Color.White else Color(0xFF9CA3AF), fontSizeOverride = 16f)
+                    FwdShareChip(copy.t(Copy.InboxAddToStory), Color(0xFF111111), { ChatIco.ShareStory(Color.White, rdp(22)) }) {
+                        inbox.myStory.value = preview
+                        hint = copy.t(Copy.InboxAddToStory)
+                    }
+                    FwdShareChip(copy.t(Copy.InboxWhatsApp), Color(0xFF25D366), { ChatIco.ShareWhatsApp(Color.White, rdp(22)) }) {
+                        scope.launch { launchShare(context, preview, mediaUri, kind, "com.whatsapp") }
+                    }
+                    FwdShareChip(copy.t(Copy.InboxCopyLink), Color(0xFF6B7280), { ChatIco.Link(Color.White, rdp(18)) }) {
+                        clipboard.setText(AnnotatedString(shareLink))
+                        hint = copy.t(Copy.InboxCopied)
+                    }
+                    FwdShareChip(copy.t(Copy.InboxWhatsAppStatus), Color(0xFF128C7E), { ChatIco.ShareStatus(Color.White, rdp(22)) }) {
+                        scope.launch { launchShare(context, preview, mediaUri, kind, "com.whatsapp") }
+                    }
+                    FwdShareChip(copy.t(Copy.InboxSnapchat), Color(0xFFFFFC00), { ChatIco.ShareSnap(Color(0xFF111111), rdp(22)) }) {
+                        scope.launch { launchShare(context, preview, mediaUri, kind, "com.snapchat.android") }
+                    }
+                    FwdShareChip(copy.t(Copy.InboxDownload), Color(0xFF8B5CF6), { ChatIco.Download(Color.White, rdp(20)) }) {
+                        if (!mediaUri.isNullOrBlank()) scope.launch { launchShare(context, preview, mediaUri, kind, null) }
+                        else {
+                            clipboard.setText(AnnotatedString(preview))
+                            hint = copy.t(Copy.InboxCopied)
+                        }
+                    }
+                    FwdShareChip(copy.t(Copy.InboxMessenger), Color(0xFF006AFF), { ChatIco.ShareMessenger(Color.White, rdp(22)) }) {
+                        scope.launch { launchShare(context, preview, mediaUri, kind, "com.facebook.orca") }
+                    }
+                    FwdShareChip(copy.t(Copy.InboxSms), Color(0xFF34C759), { ChatIco.ShareSms(Color.White, rdp(22)) }) {
+                        val sms = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")).putExtra("sms_body", preview)
+                        try {
+                            context.startActivity(sms)
+                        } catch (_: ActivityNotFoundException) {
+                            scope.launch { launchShare(context, preview, mediaUri, kind, null) }
+                        }
+                    }
+                    FwdShareChip(copy.t(Copy.InboxLink), Color(0xFF2563EB), { ChatIco.Link(Color.White, rdp(18)) }) {
+                        scope.launch { launchShare(context, shareLink, null, MsgKind.Text, null) }
+                    }
+                    FwdShareChip(copy.t(Copy.InboxFacebook), Color(0xFF1877F2), { ChatIco.ShareFacebook(Color.White, rdp(22)) }) {
+                        scope.launch { launchShare(context, preview, mediaUri, kind, "com.facebook.katana") }
+                    }
+                }
+            } else {
+                Column(Modifier.padding(horizontal = rdp(16), vertical = rdp(10))) {
+                    BasicTextField(
+                        value = note,
+                        onValueChange = { note = it.take(200) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(rdp(12)))
+                            .background(Color(0xFFF3F4F6))
+                            .padding(horizontal = rdp(14), vertical = rdp(10)),
+                        textStyle = Type.Label.copy(color = Color(0xFF111111)),
+                        cursorBrush = SolidColor(Dark.Primary),
+                        decorationBox = { inner ->
+                            Box {
+                                if (note.isEmpty()) XaniText(copy.t(Copy.InboxWriteMsg), Type.Label, color = Color(0xFF888888))
+                                inner()
+                            }
+                        },
+                    )
+                    Spacer(Modifier.height(rdp(10)))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(rdp(48))
+                            .clip(RoundedCornerShape(rdp(24)))
+                            .background(Brush.linearGradient(listOf(Dark.Primary, Dark.Accent)))
+                            .pressable {
+                                onSend(inbox.chats.filter { it.id in picked }, note.trim())
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        XaniText("${copy.t(Copy.InboxSendBtn)} (${picked.size})", Type.LabelBold, color = Color.White, fontSizeOverride = 16f)
+                    }
+                }
+            }
+            hint?.let { msg ->
+                LaunchedEffect(msg) {
+                    kotlinx.coroutines.delay(1400)
+                    hint = null
+                }
+                Box(
+                    Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(bottom = rdp(8))
+                        .clip(RoundedCornerShape(rdp(16)))
+                        .background(Color(0xE6111111))
+                        .padding(horizontal = rdp(14), vertical = rdp(6)),
+                ) {
+                    XaniText(msg, Type.Micro, color = Color.White, fontSizeOverride = 12f)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FwdShareChip(
+    label: String,
+    bg: Color,
+    icon: @Composable () -> Unit,
+    onClick: () -> Unit,
+) {
+    Column(
+        Modifier.pressable(onClick = onClick).width(rdp(72)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(rdp(52)).clip(CircleShape).background(bg),
+            contentAlignment = Alignment.Center,
+        ) { icon() }
+        Spacer(Modifier.height(rdp(6)))
+        XaniText(label, Type.Micro, color = Color(0xFF333333), fontSizeOverride = 10f, maxLines = 2)
+    }
+}
+
+private suspend fun launchShare(
+    context: android.content.Context,
+    text: String,
+    mediaUri: String?,
+    kind: MsgKind,
+    pkg: String?,
+) {
+    val video = kind == MsgKind.Video
+    val stream = if (mediaUri.isNullOrBlank()) {
+        null
+    } else {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            copyShareUri(context, mediaUri, video)
+        }
+    }
+    val mime = when {
+        stream == null -> "text/plain"
+        video -> "video/mp4"
+        kind == MsgKind.Image || kind == MsgKind.Ai -> "image/jpeg"
+        else -> "*/*"
+    }
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = mime
+        if (stream != null) {
+            putExtra(Intent.EXTRA_STREAM, stream)
+            clipData = ClipData.newUri(context.contentResolver, "media", stream)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (!pkg.isNullOrBlank()) {
+                context.grantUriPermission(pkg, stream, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else {
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        if (!pkg.isNullOrBlank()) setPackage(pkg)
+    }
+    try {
+        context.startActivity(send)
+    } catch (_: ActivityNotFoundException) {
+        send.setPackage(null)
+        val chooser = Intent.createChooser(send, null).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        chooser.clipData = send.clipData
+        context.startActivity(chooser)
     }
 }
 
@@ -605,6 +883,139 @@ internal fun MessageInfoSheet(
             ) {
                 InfoLine(copy.t(Copy.InboxSeen), copy.t(Copy.InboxJustNow), true)
                 InfoLine(copy.t(Copy.InboxDelivered), copy.t(Copy.InboxMinutesAgo, "n" to "4"), false)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ReactorsSheet(
+    copy: Copy,
+    msg: ChatMessage,
+    onDismiss: () -> Unit,
+    onRemoveMine: () -> Unit,
+) {
+    val rows = msg.reactors.ifEmpty {
+        msg.reaction?.let { listOf(MsgReactor(copy.t(Copy.InboxYou), "ME", 0xFF8B5CF6, it, true)) }.orEmpty()
+    }
+    var dragging by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf(false) }
+    var target by remember { mutableFloatStateOf(0.04f) }
+    LaunchedEffect(Unit) { target = 0.58f }
+    val frac by animateFloatAsState(
+        targetValue = target,
+        animationSpec = if (dragging) snap() else spring(dampingRatio = 0.9f, stiffness = 260f),
+        finishedListener = { if (closing && it < 0.06f) onDismiss() },
+        label = "reactorsH",
+    )
+    val density = LocalDensity.current
+    val screenPx = with(density) { LocalConfiguration.current.screenHeightDp * density.density }
+    fun settle() {
+        dragging = false
+        if (target < 0.22f) {
+            closing = true
+            target = 0.02f
+        } else {
+            closing = false
+            target = target.coerceIn(0.42f, 0.92f)
+        }
+    }
+    val nested = object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+            if (available.y < 0f && target < 0.92f) {
+                dragging = true
+                closing = false
+                val next = (target - available.y / screenPx).coerceIn(0.20f, 0.92f)
+                val used = (target - next) * screenPx
+                target = next
+                return Offset(0f, -used)
+            }
+            return Offset.Zero
+        }
+        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+            if (available.y > 0f) {
+                dragging = true
+                closing = false
+                val next = (target - available.y / screenPx).coerceIn(0.20f, 0.92f)
+                val used = (target - next) * screenPx
+                target = next
+                return Offset(0f, used)
+            }
+            return Offset.Zero
+        }
+        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+            settle()
+            return Velocity.Zero
+        }
+    }
+    val sheetDrag = Modifier.pointerInput(Unit) {
+        detectVerticalDragGestures(
+            onDragStart = { dragging = true; closing = false },
+            onDragEnd = { settle() },
+            onDragCancel = { settle() },
+            onVerticalDrag = { change, amount ->
+                change.consume()
+                target = (target - amount / screenPx).coerceIn(0.20f, 0.92f)
+            },
+        )
+    }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = (0.38f * frac.coerceIn(0f, 1f))))
+                .pressable(onClick = {
+                    if (dragging) return@pressable
+                    closing = true
+                    target = 0.02f
+                }),
+        )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(frac.coerceAtLeast(0.04f))
+                .clip(RoundedCornerShape(topStart = rdp(22), topEnd = rdp(22)))
+                .background(Color.White)
+                .navigationBarsPadding()
+                .nestedScroll(nested)
+                .then(sheetDrag),
+        ) {
+            Box(Modifier.fillMaxWidth().height(rdp(28)), contentAlignment = Alignment.Center) {
+                Box(Modifier.width(rdp(40)).height(rdp(4)).clip(RoundedCornerShape(rdp(2))).background(Color(0xFFE0E0E0)))
+            }
+            Box(Modifier.fillMaxWidth().padding(bottom = rdp(8)), contentAlignment = Alignment.Center) {
+                XaniText(copy.t(Copy.InboxReactions), Type.LabelBold, color = Color(0xFF111111), fontSizeOverride = 16f)
+            }
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                rows.forEach { row ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .then(if (row.mine) Modifier.pressable(onClick = onRemoveMine) else Modifier)
+                            .padding(horizontal = rdp(18), vertical = rdp(10)),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.size(rdp(42)).clip(CircleShape).background(Color(row.color)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            XaniText(row.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+                        }
+                        Spacer(Modifier.width(rdp(12)))
+                        Column(Modifier.weight(1f)) {
+                            XaniText(
+                                if (row.mine) copy.t(Copy.InboxYou) else row.name,
+                                Type.LabelStrong,
+                                color = Color(0xFF111111),
+                                fontSizeOverride = 15f,
+                            )
+                            if (row.mine) {
+                                XaniText(copy.t(Copy.InboxTapToRemove), Type.Caption, color = Color(0xFF8B8B8B), fontSizeOverride = 12f)
+                            }
+                        }
+                        XaniText(row.emoji, Type.Label, fontSizeOverride = 22f)
+                    }
+                }
             }
         }
     }

@@ -200,6 +200,12 @@ fun ChatComposer(
             secs += 1
         }
     }
+    LaunchedEffect(reply?.id) {
+        if (reply != null) {
+            fieldFocus.requestFocus()
+            keyboard?.show()
+        }
+    }
     LaunchedEffect(edit?.id) {
         val t = edit?.text ?: return@LaunchedEffect
         draft = TextFieldValue(t, TextRange(t.length))
@@ -265,37 +271,15 @@ fun ChatComposer(
                 }
             }
         } else if (reply != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = rdp(12), vertical = rdp(8)),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier
-                        .width(rdp(3))
-                        .height(rdp(28))
-                        .clip(RoundedCornerShape(rdp(2)))
-                        .background(Brush.verticalGradient(listOf(Dark.Primary, Dark.Accent))),
+            Box(Modifier.padding(horizontal = rdp(12), vertical = rdp(8))) {
+                ChatReplyCite(
+                    quoted = reply,
+                    vanish = vanish,
+                    onClick = { },
+                    onClear = onClearReply,
+                    title = copy.t(Copy.InboxReply),
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                Column(Modifier.weight(1f).padding(horizontal = rdp(10))) {
-                    XaniText(copy.t(Copy.InboxReply), Type.LabelBold, color = Dark.Primary, fontSizeOverride = 11f)
-                    XaniText(
-                        reply.text.ifBlank { previewOf(reply) },
-                        Type.Caption,
-                        color = if (vanish) Color.White.copy(alpha = 0.7f) else Colors.TextSoft,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Box(
-                    Modifier
-                        .size(rdp(28))
-                        .pressable { onClearReply() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    ChatIco.Close(icon, rdp(14))
-                }
             }
         }
 

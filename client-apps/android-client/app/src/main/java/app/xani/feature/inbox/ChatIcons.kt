@@ -290,14 +290,14 @@ object ChatIco {
     )
 
     @Composable
-    fun DoubleTick(read: Boolean, size: Dp = rdp(16)) {
+    fun DoubleTick(read: Boolean, size: Dp = rdp(13)) {
         val c = if (read) Color(0xFF3B82F6) else Color(0xFF9CA3AF)
         VectorCanvas(
             listOf(
-                VShape.D("M1 5l3 3 5-7", stroke(c, 1.5f)),
-                VShape.D("M5 5l3 3 5-7", stroke(c, 1.5f)),
+                VShape.D("M2.5 10.2l3.4 3.3 6.6-8.2", stroke(c, 1.45f)),
+                VShape.D("M7.2 10.2l3.4 3.3 6.6-8.2", stroke(c, 1.45f)),
             ),
-            16f,
+            18f,
             Modifier.size(size),
         )
     }
@@ -319,6 +319,16 @@ object ChatIco {
             VShape.D("M2 15h14", stroke(tint, 1.3f)),
         ),
         18f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun ChatBubble(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        listOf(
+            VShape.D("M4 5.5h14c1.4 0 2.5 1.1 2.5 2.5v7c0 1.4-1.1 2.5-2.5 2.5H9.2L4 21.2V8c0-1.4 1.1-2.5 2.5-2.5H4z", stroke(tint, 1.6f)),
+            VShape.D("M8 10.2h8M8 13.2h5", stroke(tint, 1.4f)),
+        ),
+        22f,
         Modifier.size(size),
     )
 
@@ -598,6 +608,76 @@ object ChatIco {
     fun Tick(tint: Color, size: Dp = rdp(10)) = VectorCanvas(
         listOf(VShape.D("M1 4l3 3 5-6", stroke(tint, 1.5f))),
         10f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun ShareStory(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        listOf(
+            VShape.Box(4f, 3f, 14f, 16f, 3.5f, stroke(tint, 1.6f)),
+            VShape.D("M11 8v6M8 11h6", stroke(tint, 1.7f)),
+        ),
+        22f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun ShareWhatsApp(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        listOf(
+            VShape.Circle(11f, 11f, 8.2f, stroke(tint, 1.6f)),
+            VShape.D("M6.8 15.6l.6-2.2c-1-1.2-1.5-2.6-1.5-4.1C5.9 6.5 8.4 4 11.5 4S17 6.5 17 9.3c0 2.8-2.5 5.3-5.5 5.3-1 0-2-.3-2.8-.8L6.8 15.6z", stroke(tint, 1.45f)),
+            VShape.D("M9.2 8.2c.2 1.6 1.4 3 2.8 3.6", stroke(tint, 1.4f)),
+        ),
+        22f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun ShareStatus(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        listOf(
+            VShape.D("M11 3.6a7.4 7.4 0 1 1-6.5 3.8", stroke(tint, 1.6f)),
+            VShape.Circle(11f, 11f, 3.2f, fill(tint)),
+        ),
+        22f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun ShareSnap(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        listOf(
+            VShape.D("M11 4c2.8 0 4.8 2.2 4.8 5.1 0 2.2-.8 3.4-1.2 4.2.9.4 1.9 1 1.9 1.8 0 .7-.8 1.1-1.8 1.1-.6 0-1.1-.1-1.6-.3-.5 1.2-1.3 1.8-2.1 1.8s-1.6-.6-2.1-1.8c-.5.2-1 .3-1.6.3-1 0-1.8-.4-1.8-1.1 0-.8 1-1.4 1.9-1.8-.4-.8-1.2-2-1.2-4.2C6.2 6.2 8.2 4 11 4z", fill(tint)),
+        ),
+        22f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun ShareMessenger(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        listOf(
+            VShape.D("M11 3.5C6.8 3.5 3.5 6.5 3.5 10.2c0 2.2 1.1 4.1 2.8 5.4V19l2.6-1.4c.7.2 1.4.3 2.1.3 4.2 0 7.5-3 7.5-6.7S15.2 3.5 11 3.5z", stroke(tint, 1.5f)),
+            VShape.D("M7.5 11.5L10 9l2 2 2.5-2.5", stroke(tint, 1.5f)),
+        ),
+        22f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun ShareSms(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        listOf(
+            VShape.Box(3.5f, 4.5f, 15f, 10f, 2.5f, stroke(tint, 1.55f)),
+            VShape.D("M8 14.5L6 18.2l4-2.4", stroke(tint, 1.5f)),
+            VShape.D("M8 9.5h6", stroke(tint, 1.4f)),
+        ),
+        22f,
+        Modifier.size(size),
+    )
+
+    @Composable
+    fun ShareFacebook(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        listOf(
+            VShape.D("M13.2 4H11c-2 0-3.4 1.4-3.4 3.5V10H5.8v2.8h1.8V20h3V12.8h2.4l.5-2.8h-2.9V7.6c0-.6.4-1 1-1h2.6V4z", fill(tint)),
+        ),
+        22f,
         Modifier.size(size),
     )
 }

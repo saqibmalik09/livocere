@@ -67,6 +67,9 @@ class Copy(private val lang: String) {
         const val InboxAll = "inbox.all"
         const val InboxArchived = "inbox.archived"
         const val InboxNewGroup = "inbox.new_group"
+        const val InboxNewChat = "inbox.new_chat"
+        const val InboxGroupName = "inbox.group_name"
+        const val InboxInviteLink = "inbox.invite_link"
         const val InboxCreate = "inbox.create"
         const val InboxCancel = "inbox.cancel"
         const val InboxMyStory = "inbox.my_story"
@@ -145,6 +148,8 @@ class Copy(private val lang: String) {
         const val InboxFollowedYou = "inbox.followed_you"
         const val InboxTypeMessage = "inbox.type_message"
         const val InboxReply = "inbox.reply"
+        const val InboxYouReplied = "inbox.you_replied"
+        const val InboxRepliedToYou = "inbox.replied_to_you"
         const val InboxEdit = "inbox.edit"
         const val InboxEdited = "inbox.edited"
         const val InboxForward = "inbox.forward"
@@ -194,8 +199,20 @@ class Copy(private val lang: String) {
         const val InboxDownload = "inbox.download"
         const val InboxTranslate = "inbox.translate"
         const val InboxForwarding = "inbox.forwarding"
+        const val InboxAddToStory = "inbox.add_to_story"
+        const val InboxWhatsApp = "inbox.whatsapp"
+        const val InboxCopyLink = "inbox.copy_link"
+        const val InboxWhatsAppStatus = "inbox.whatsapp_status"
+        const val InboxSnapchat = "inbox.snapchat"
+        const val InboxMessenger = "inbox.messenger"
+        const val InboxSms = "inbox.sms"
+        const val InboxLink = "inbox.link"
+        const val InboxFacebook = "inbox.facebook"
         const val InboxWriteMsg = "inbox.write_msg"
         const val InboxYourReactions = "inbox.your_reactions"
+        const val InboxReactions = "inbox.reactions"
+        const val InboxTapToRemove = "inbox.tap_to_remove"
+        const val InboxYou = "inbox.you"
         const val InboxCustomize = "inbox.customize"
         const val InboxSearchShort = "inbox.search_short"
         const val InboxSendBtn = "inbox.send_btn"
@@ -280,6 +297,9 @@ private val En = mapOf(
     Copy.InboxAll to "ALL MESSAGES",
     Copy.InboxArchived to "Archived",
     Copy.InboxNewGroup to "New Group",
+    Copy.InboxNewChat to "New Chat",
+    Copy.InboxGroupName to "Group name",
+    Copy.InboxInviteLink to "Invite link",
     Copy.InboxCreate to "Create",
     Copy.InboxCancel to "Cancel",
     Copy.InboxMyStory to "My story",
@@ -358,6 +378,8 @@ private val En = mapOf(
     Copy.InboxFollowedYou to "started following you",
     Copy.InboxTypeMessage to "Message",
     Copy.InboxReply to "Reply",
+    Copy.InboxYouReplied to "You replied",
+    Copy.InboxRepliedToYou to "Replied to you",
     Copy.InboxEdit to "Edit",
     Copy.InboxEdited to "edited",
     Copy.InboxForward to "Forward",
@@ -407,8 +429,20 @@ private val En = mapOf(
     Copy.InboxDownload to "Download",
     Copy.InboxTranslate to "Translate",
     Copy.InboxForwarding to "Forwarding",
+    Copy.InboxAddToStory to "Add to story",
+    Copy.InboxWhatsApp to "WhatsApp",
+    Copy.InboxCopyLink to "Copy link",
+    Copy.InboxWhatsAppStatus to "WhatsApp Status",
+    Copy.InboxSnapchat to "Snapchat",
+    Copy.InboxMessenger to "Messenger",
+    Copy.InboxSms to "SMS",
+    Copy.InboxLink to "Link",
+    Copy.InboxFacebook to "Facebook",
     Copy.InboxWriteMsg to "Write a message...",
     Copy.InboxYourReactions to "Your reactions",
+    Copy.InboxReactions to "Reactions",
+    Copy.InboxTapToRemove to "Tap to remove",
+    Copy.InboxYou to "You",
     Copy.InboxCustomize to "Customize",
     Copy.InboxSearchShort to "Search",
     Copy.InboxSendBtn to "Send",

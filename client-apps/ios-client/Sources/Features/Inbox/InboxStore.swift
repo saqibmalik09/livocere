@@ -31,6 +31,14 @@ struct InboxChat: Identifiable, Equatable {
     var members: [InboxMember] = []
 }
 
+struct MsgReactor: Equatable {
+    let name: String
+    let initials: String
+    let color: UInt32
+    let emoji: String
+    var mine: Bool = false
+}
+
 struct ChatMessage: Identifiable, Equatable {
     let id: Int64
     let chatId: Int
@@ -44,6 +52,7 @@ struct ChatMessage: Identifiable, Equatable {
     var mediaURL: URL? = nil
     var replyTo: Int64? = nil
     var reaction: String? = nil
+    var reactors: [MsgReactor] = []
     var edited: Bool = false
 }
 
@@ -106,7 +115,7 @@ final class InboxController: ObservableObject {
     @Published var muted: Set<Int> = []
     @Published var archived: Set<Int> = []
     @Published var nicknames: [String: String] = [:]
-    @Published var themeIndex = 0
+    @Published var themes: [Int: Int] = [:]
     @Published var wallpapers: [Int: String] = [:]
     @Published var bubbleColors: [Int: UInt32] = [:]
     @Published var vanish: VanishTimer = .off
@@ -149,6 +158,10 @@ final class InboxController: ObservableObject {
         nicknames[chat.handle] ?? chat.name
     }
 
+    func themeIndex(for id: Int) -> Int {
+        min(max(themes[id] ?? 0, 0), chatThemes.count - 1)
+    }
+
     func send(chatId: Int, text: String, kind: MsgKind = .text, media: URL? = nil, replyTo: Int64? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || media != nil || kind != .text else { return }
@@ -176,13 +189,32 @@ final class InboxController: ObservableObject {
 
     func react(chatId: Int, msgId: Int64, emoji: String) {
         guard var list = threads[chatId], let i = list.firstIndex(where: { $0.id == msgId }) else { return }
-        list[i].reaction = list[i].reaction == emoji ? nil : emoji
+        let others = list[i].reactors.filter { !$0.mine }
+        let mine = list[i].reactors.first(where: { $0.mine })
+        let next: [MsgReactor]
+        if mine?.emoji == emoji {
+            next = others
+        } else {
+            next = others + [MsgReactor(name: "You", initials: "ME", color: 0xFF8B5CF6, emoji: emoji, mine: true)]
+        }
+        list[i].reactors = next
+        list[i].reaction = next.last?.emoji
+        threads[chatId] = list
+    }
+
+    func clearMineReaction(chatId: Int, msgId: Int64) {
+        guard var list = threads[chatId], let i = list.firstIndex(where: { $0.id == msgId }) else { return }
+        let next = list[i].reactors.filter { !$0.mine }
+        list[i].reactors = next
+        list[i].reaction = next.last?.emoji
         threads[chatId] = list
     }
 
     func patch(chatId: Int, msgId: Int64, text: String) {
         guard var list = threads[chatId], let i = list.firstIndex(where: { $0.id == msgId }) else { return }
-        list[i].text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let next = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if next == list[i].text { return }
+        list[i].text = next
         list[i].edited = true
         threads[chatId] = list
     }

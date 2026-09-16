@@ -13,7 +13,7 @@ enum class VanishTimer { Off, Seen, Hours, Days }
 
 enum class ThreadPane { Chat, Profile, Search, Theme, Nicknames, Disappear, Media, AudioCall, VideoCall }
 
-enum class InboxOverlay { None, NewGroup, StoryCreate, StoryView, Context }
+enum class InboxOverlay { None, NewChat, NewGroup, StoryCreate, StoryView, Context }
 
 data class PendingAttach(
     val kind: MsgKind,
@@ -83,6 +83,15 @@ data class Member(
 )
 
 @Immutable
+data class MsgReactor(
+    val name: String,
+    val initials: String,
+    val color: Long,
+    val emoji: String,
+    val mine: Boolean = false,
+)
+
+@Immutable
 data class ChatMessage(
     val id: Long,
     val chatId: Int,
@@ -96,6 +105,7 @@ data class ChatMessage(
     val mediaUri: String? = null,
     val replyTo: Long? = null,
     val reaction: String? = null,
+    val reactors: List<MsgReactor> = emptyList(),
     val delivery: Delivery = Delivery.Sent,
     val edited: Boolean = false,
 )

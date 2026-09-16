@@ -209,6 +209,7 @@ struct ChatCameraSheet: View {
     @Environment(\.uiScale) private var scale
     @StateObject private var snap = CameraSnap()
     @State private var recents: [RecentThumb] = []
+    @State private var assets: [AssetRef] = []
     @State private var allowed = false
     @State private var lift = false
     @State private var picked: Set<String> = []
@@ -241,12 +242,14 @@ struct ChatCameraSheet: View {
                         if lift {
                             ScrollView {
                                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4 * scale), count: 4), spacing: 4 * scale) {
-                                    ForEach(recents) { item in
+                                    ForEach(assets) { item in
                                         Button {
                                             if picked.contains(item.id) { picked.remove(item.id) } else { picked.insert(item.id) }
                                         } label: {
                                             ZStack(alignment: .topTrailing) {
-                                                Image(uiImage: item.image).resizable().scaledToFill().aspectRatio(1, contentMode: .fill).clipped()
+                                                GalleryThumbView(asset: item.asset, edge: 160)
+                                                    .aspectRatio(1, contentMode: .fill)
+                                                    .clipped()
                                                 if picked.contains(item.id) {
                                                     Circle().fill(Dark.primary).frame(width: 18 * scale, height: 18 * scale)
                                                         .overlay(ChatIco.tick(.white, side: 10 * scale))
@@ -356,10 +359,10 @@ struct ChatCameraSheet: View {
     }
 
     private func exportPicked() {
-        let assets = recents.filter { picked.contains($0.id) }.map(\.asset)
+        let chosen = assets.filter { picked.contains($0.id) }.map(\.asset)
         var urls: [URL] = []
         let group = DispatchGroup()
-        for a in assets {
+        for a in chosen {
             group.enter()
             exportPhotoAsset(a) { url in
                 urls.append(url)
@@ -381,15 +384,27 @@ struct ChatCameraSheet: View {
     }
 
     private func loadRecents() {
-        let opts = PHFetchOptions()
-        opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        opts.fetchLimit = 12
-        let result = PHAsset.fetchAssets(with: .image, options: opts)
-        let mgr = PHImageManager.default()
-        let size = CGSize(width: 120, height: 120)
+        let fetch = PHFetchOptions()
+        fetch.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        fetch.fetchLimit = 120
+        let result = PHAsset.fetchAssets(with: .image, options: fetch)
+        var refs: [AssetRef] = []
+        refs.reserveCapacity(result.count)
         result.enumerateObjects { asset, _, _ in
-            mgr.requestImage(for: asset, targetSize: size, contentMode: .aspectFill, options: nil) { image, _ in
+            refs.append(AssetRef(asset: asset))
+        }
+        DispatchQueue.main.async { assets = refs }
+        let opts = PHImageRequestOptions()
+        opts.deliveryMode = .fastFormat
+        opts.resizeMode = .fast
+        opts.isNetworkAccessAllowed = false
+        let mgr = PHCachingImageManager()
+        let size = CGSize(width: 120, height: 120)
+        for asset in refs.prefix(12).map(\.asset) {
+            mgr.requestImage(for: asset, targetSize: size, contentMode: .aspectFill, options: opts) { image, info in
                 guard let image else { return }
+                let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+                if degraded { return }
                 DispatchQueue.main.async {
                     if recents.contains(where: { $0.id == asset.localIdentifier }) { return }
                     recents.append(RecentThumb(id: asset.localIdentifier, image: image, asset: asset))
@@ -415,6 +430,57 @@ struct RecentThumb: Identifiable {
     let id: String
     let image: UIImage
     let asset: PHAsset
+}
+
+struct AssetRef: Identifiable {
+    var id: String { asset.localIdentifier }
+    let asset: PHAsset
+}
+
+enum PhotoThumbCache {
+    static let images = NSCache<NSString, UIImage>()
+    static let mgr = PHCachingImageManager()
+    static func key(_ id: String, _ size: Int) -> NSString { "\(id)_\(size)" as NSString }
+}
+
+struct GalleryThumbView: View {
+    let asset: PHAsset
+    var edge: CGFloat = 160
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Color(white: 0.18)
+            }
+        }
+        .onAppear(perform: load)
+    }
+
+    private func load() {
+        let k = PhotoThumbCache.key(asset.localIdentifier, Int(edge))
+        if let hit = PhotoThumbCache.images.object(forKey: k) {
+            image = hit
+            return
+        }
+        let opts = PHImageRequestOptions()
+        opts.deliveryMode = .fastFormat
+        opts.resizeMode = .fast
+        opts.isNetworkAccessAllowed = false
+        PhotoThumbCache.mgr.requestImage(
+            for: asset,
+            targetSize: CGSize(width: edge, height: edge),
+            contentMode: .aspectFill,
+            options: opts
+        ) { img, info in
+            guard let img else { return }
+            let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+            if !degraded { PhotoThumbCache.images.setObject(img, forKey: k) }
+            DispatchQueue.main.async { image = img }
+        }
+    }
 }
 
 func fetchRecentThumbs(limit: Int, done: @escaping ([RecentThumb]) -> Void) {
@@ -488,6 +554,7 @@ struct DeviceGalleryView: View {
     @State private var recents: [RecentThumb] = []
     @State private var allowed = false
     @State private var selected: String?
+    @State private var assets: [AssetRef] = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -498,7 +565,7 @@ struct DeviceGalleryView: View {
                 Spacer()
                 if confirmPick, selected != nil {
                     Button {
-                        if let id = selected, let item = recents.first(where: { $0.id == id }) {
+                        if let id = selected, let item = assets.first(where: { $0.id == id }) {
                             exportAsset(item.asset)
                         }
                     } label: {
@@ -508,7 +575,7 @@ struct DeviceGalleryView: View {
                 }
             }
             .padding(12 * scale)
-            if recents.isEmpty && !allowed {
+            if assets.isEmpty && !allowed {
                 Button(action: requestPhotos) {
                     AppText(Copy.t(.inboxAllowPhotos), style: Type.labelBold, color: Dark.primary)
                         .padding(12 * scale)
@@ -520,14 +587,12 @@ struct DeviceGalleryView: View {
             } else {
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4 * scale), count: 3), spacing: 4 * scale) {
-                        ForEach(recents) { item in
+                        ForEach(assets) { item in
                             Button {
                                 if confirmPick { selected = item.id } else { exportAsset(item.asset) }
                             } label: {
                                 ZStack(alignment: .topTrailing) {
-                                    Image(uiImage: item.image)
-                                        .resizable()
-                                        .scaledToFill()
+                                    GalleryThumbView(asset: item.asset, edge: 180)
                                         .aspectRatio(1, contentMode: .fill)
                                         .clipped()
                                     if confirmPick && selected == item.id {
@@ -560,18 +625,14 @@ struct DeviceGalleryView: View {
     private func loadRecents() {
         let opts = PHFetchOptions()
         opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        opts.fetchLimit = 80
+        opts.fetchLimit = 200
         let result = PHAsset.fetchAssets(with: .image, options: opts)
-        let mgr = PHImageManager.default()
+        var out: [AssetRef] = []
+        out.reserveCapacity(result.count)
         result.enumerateObjects { asset, _, _ in
-            mgr.requestImage(for: asset, targetSize: CGSize(width: 240, height: 240), contentMode: .aspectFill, options: nil) { image, _ in
-                guard let image else { return }
-                DispatchQueue.main.async {
-                    if recents.contains(where: { $0.id == asset.localIdentifier }) { return }
-                    recents.append(RecentThumb(id: asset.localIdentifier, image: image, asset: asset))
-                }
-            }
+            out.append(AssetRef(asset: asset))
         }
+        DispatchQueue.main.async { assets = out }
     }
 
     private func exportAsset(_ asset: PHAsset) {

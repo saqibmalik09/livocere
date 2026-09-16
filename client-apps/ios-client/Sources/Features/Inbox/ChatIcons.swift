@@ -186,9 +186,9 @@ enum ChatIco {
     static func doubleTick(read: Bool, side: CGFloat) -> some View {
         let c = read ? Color(rgb: 0x3B82F6) : Color(rgb: 0x9CA3AF)
         return VectorCanvas([
-            .data("M1 5l3 3 5-7", .stroke(c, 1.5)),
-            .data("M5 5l3 3 5-7", .stroke(c, 1.5)),
-        ], viewport: 16, side: side)
+            .data("M2.5 10.2l3.4 3.3 6.6-8.2", .stroke(c, 1.45)),
+            .data("M7.2 10.2l3.4 3.3 6.6-8.2", .stroke(c, 1.45)),
+        ], viewport: 18, side: side)
     }
 
     static func plus(_ tint: Color, side: CGFloat) -> some View {
@@ -282,6 +282,55 @@ enum ChatIco {
 
     static func tick(_ tint: Color, side: CGFloat) -> some View {
         VectorCanvas([.data("M1 4l3 3 5-6", .stroke(tint, 1.5))], viewport: 10, side: side)
+    }
+
+    static func shareStory(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .box(4, 3, 14, 16, 3.5, .stroke(tint, 1.6)),
+            .data("M11 8v6M8 11h6", .stroke(tint, 1.7)),
+        ], viewport: 22, side: side)
+    }
+
+    static func shareWhatsApp(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .circle(11, 11, 8.2, .stroke(tint, 1.6)),
+            .data("M6.8 15.6l.6-2.2c-1-1.2-1.5-2.6-1.5-4.1C5.9 6.5 8.4 4 11.5 4S17 6.5 17 9.3c0 2.8-2.5 5.3-5.5 5.3-1 0-2-.3-2.8-.8L6.8 15.6z", .stroke(tint, 1.45)),
+            .data("M9.2 8.2c.2 1.6 1.4 3 2.8 3.6", .stroke(tint, 1.4)),
+        ], viewport: 22, side: side)
+    }
+
+    static func shareStatus(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M11 3.6a7.4 7.4 0 1 1-6.5 3.8", .stroke(tint, 1.6)),
+            .circle(11, 11, 3.2, .fill(tint)),
+        ], viewport: 22, side: side)
+    }
+
+    static func shareSnap(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M11 4c2.8 0 4.8 2.2 4.8 5.1 0 2.2-.8 3.4-1.2 4.2.9.4 1.9 1 1.9 1.8 0 .7-.8 1.1-1.8 1.1-.6 0-1.1-.1-1.6-.3-.5 1.2-1.3 1.8-2.1 1.8s-1.6-.6-2.1-1.8c-.5.2-1 .3-1.6.3-1 0-1.8-.4-1.8-1.1 0-.8 1-1.4 1.9-1.8-.4-.8-1.2-2-1.2-4.2C6.2 6.2 8.2 4 11 4z", .fill(tint)),
+        ], viewport: 22, side: side)
+    }
+
+    static func shareMessenger(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M11 3.5C6.8 3.5 3.5 6.5 3.5 10.2c0 2.2 1.1 4.1 2.8 5.4V19l2.6-1.4c.7.2 1.4.3 2.1.3 4.2 0 7.5-3 7.5-6.7S15.2 3.5 11 3.5z", .stroke(tint, 1.5)),
+            .data("M7.5 11.5L10 9l2 2 2.5-2.5", .stroke(tint, 1.5)),
+        ], viewport: 22, side: side)
+    }
+
+    static func shareSms(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .box(3.5, 4.5, 15, 10, 2.5, .stroke(tint, 1.55)),
+            .data("M8 14.5L6 18.2l4-2.4", .stroke(tint, 1.5)),
+            .data("M8 9.5h6", .stroke(tint, 1.4)),
+        ], viewport: 22, side: side)
+    }
+
+    static func shareFacebook(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M13.2 4H11c-2 0-3.4 1.4-3.4 3.5V10H5.8v2.8h1.8V20h3V12.8h2.4l.5-2.8h-2.9V7.6c0-.6.4-1 1-1h2.6V4z", .fill(tint)),
+        ], viewport: 22, side: side)
     }
 
     static func clock(_ tint: Color, side: CGFloat) -> some View {

@@ -2,6 +2,7 @@ package app.xani.feature.inbox
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
@@ -10,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
@@ -46,7 +48,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,7 +67,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -91,6 +91,8 @@ import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.ui.graphics.TransformOrigin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -123,12 +125,22 @@ fun ChatThread(
     var viewMedia by remember { mutableStateOf<ChatMessage?>(null) }
     var editEvent by remember { mutableStateOf<ChatMessage?>(null) }
     var pulseId by remember { mutableLongStateOf(-1L) }
+    var reactorsOf by remember { mutableStateOf<ChatMessage?>(null) }
     val ctx = LocalContext.current
+    LaunchedEffect(pane) {
+        if (pane != ThreadPane.Chat) pulseId = -1L
+    }
+    LaunchedEffect(pulseId) {
+        if (pulseId < 0) return@LaunchedEffect
+        delay(680)
+        pulseId = -1L
+    }
 
     BackHandler {
         when {
             pane != ThreadPane.Chat -> pane = ThreadPane.Chat
             viewMedia != null -> viewMedia = null
+            reactorsOf != null -> reactorsOf = null
             editEvent != null -> editEvent = null
             moreOpen -> moreOpen = false
             emojiOpen -> emojiOpen = false
@@ -159,7 +171,7 @@ fun ChatThread(
         ThreadPane.Chat -> Unit
     }
 
-    val theme = ChatThemes[inbox.themeIndex.intValue.coerceIn(ChatThemes.indices)]
+    val theme = ChatThemes[inbox.themeOf(chat.id)]
     val sysBg = Colors.Background
     val bg = if (vanishOn) Color(0xFF0D0D12) else if (theme.label == "Default") sysBg else Color(theme.bg)
     val nameColor = if (vanishOn) Color.White else Colors.Text
@@ -177,50 +189,46 @@ fun ChatThread(
     val keyboard = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current
     var vanishArmed by remember { mutableStateOf(false) }
-    val swipeState = remember { mutableFloatStateOf(0f) }
-    var swipe by swipeState
+    var swipe by remember { mutableFloatStateOf(0f) }
+    val vanishMax = 248f
+    val vanishToggle = 128f
     val view = LocalView.current
     val settleVanish: () -> Unit = {
-        if (swipe >= 90f) {
+        val crossed = swipe >= vanishToggle
+        val from = swipe
+        vanishArmed = false
+        if (crossed) {
             vanishOn = !vanishOn
             inbox.vanish.value = if (vanishOn) VanishTimer.Seen else VanishTimer.Off
             vanishHaptic(view)
         }
-        vanishArmed = false
-        swipe = 0f
+        scope.launch {
+            val anim = Animatable(from)
+            anim.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 520f)) {
+                swipe = value
+            }
+        }
+    }
+    val dragVanish: (Float) -> Unit = { amount ->
+        val next = (swipe - amount).coerceIn(0f, vanishMax)
+        swipe = next
+        if (next >= vanishToggle && !vanishArmed) {
+            vanishArmed = true
+            vanishHaptic(view)
+        }
     }
     val nav = WindowInsets.navigationBars.getBottom(density)
     val floor = LocalSystemNav.current.bottomFloorPx
     val navPad = with(density) { maxOf(nav, floor).toDp() }
 
-    val settleHold = rememberUpdatedState(settleVanish)
-    val hideOnScroll = remember(keyboard, focus, view) {
+    val hideOnScroll = remember(keyboard, focus) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && kotlin.math.abs(available.y) > 1.5f) {
+                if (source == NestedScrollSource.UserInput && kotlin.math.abs(available.y) > 8f) {
                     keyboard?.hide()
                     focus.clearFocus()
                 }
-                if (source == NestedScrollSource.UserInput && swipeState.floatValue > 0f && available.y > 0f) {
-                    val next = (swipeState.floatValue - available.y).coerceIn(0f, 90f)
-                    val used = swipeState.floatValue - next
-                    swipeState.floatValue = next
-                    return Offset(0f, used)
-                }
                 return Offset.Zero
-            }
-
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput || available.y >= 0f) return Offset.Zero
-                val next = (swipeState.floatValue - available.y).coerceIn(0f, 90f)
-                swipeState.floatValue = next
-                if (next >= 90f) vanishHaptic(view)
-                return Offset(0f, available.y)
-            }
-
-            override fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                settleHold.value()
-                return Velocity.Zero
             }
         }
     }
@@ -251,11 +259,11 @@ fun ChatThread(
     ) {
         if (swipe > 4f) {
             Column(
-                Modifier.padding(bottom = rdp(96)),
+                Modifier.padding(bottom = rdp(24)),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 VanishProgressRing(
-                    progress = swipe / 90f,
+                    progress = (swipe / vanishMax).coerceIn(0f, 1f),
                     vanish = vanishOn,
                     modifier = Modifier.size(rdp(48)),
                 )
@@ -275,7 +283,7 @@ fun ChatThread(
     Column(
         Modifier
             .fillMaxSize()
-            .graphicsLayer { translationY = -swipe * 3.2f }
+            .graphicsLayer { translationY = -swipe }
             .background(if (wall != null && !vanishOn) Color.Transparent else bg)
             .statusBarsPadding(),
     ) {
@@ -301,11 +309,7 @@ fun ChatThread(
                         onDragEnd = settleVanish,
                         onVerticalDrag = { change, amount ->
                             change.consume()
-                            swipe = (swipe - amount).coerceIn(0f, 90f)
-                            if (swipe >= 90f && !vanishArmed) {
-                                vanishArmed = true
-                                vanishHaptic(view)
-                            }
+                            dragVanish(amount)
                         },
                     )
                 }
@@ -399,7 +403,6 @@ fun ChatThread(
             }
         }
 
-        val view = androidx.compose.ui.platform.LocalView.current
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
@@ -407,16 +410,38 @@ fun ChatThread(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = rdp(12), vertical = rdp(8))
-                    .nestedScroll(hideOnScroll),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                    top = rdp(if (showVanishEmpty) 8 else 26),
-                    bottom = rdp(8),
-                ),
+                    .nestedScroll(hideOnScroll)
+                    .pointerInput(vanishOn) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { vanishArmed = false },
+                            onDragEnd = { settleVanish() },
+                            onDragCancel = { settleVanish() },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                dragVanish(amount.y)
+                            },
+                        )
+                    }
+                    .then(
+                        if (msgs.isEmpty()) {
+                            Modifier.pointerInput(vanishOn) {
+                                detectVerticalDragGestures(
+                                    onDragStart = { vanishArmed = false },
+                                    onDragEnd = settleVanish,
+                                    onVerticalDrag = { change, amount ->
+                                        change.consume()
+                                        dragVanish(amount)
+                                    },
+                                )
+                            }
+                        } else Modifier,
+                    ),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = rdp(8)),
                 verticalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
                 itemsIndexed(msgs.asReversed(), key = { _, m -> m.id }) { _, msg ->
                     MessageBubble(
-                        modifier = Modifier.animateItem(),
+                        modifier = Modifier,
                         msg = msg,
                         chat = chat,
                         inbox = inbox,
@@ -429,6 +454,7 @@ fun ChatThread(
                         blink = blinkId == msg.id,
                         flash = flashId == msg.id,
                         pulse = pulseId == msg.id,
+                        onReaction = { reactorsOf = msg },
                         onTap = {
                             keyboard?.hide()
                             focus.clearFocus()
@@ -436,10 +462,6 @@ fun ChatThread(
                                 (msg.kind == MsgKind.Image || msg.kind == MsgKind.Video || msg.kind == MsgKind.Ai) && !msg.mediaUri.isNullOrBlank() -> viewMedia = msg
                                 msg.kind == MsgKind.Location -> openMaps(ctx, msg.text)
                                 msg.kind == MsgKind.Event -> editEvent = msg
-                                msg.kind == MsgKind.Contact -> {
-                                    val name = msg.text.substringBefore('\n').trim()
-                                    if (name.isNotBlank()) onOpenContact(name)
-                                }
                                 else -> flashId = msg.id
                             }
                         },
@@ -464,75 +486,31 @@ fun ChatThread(
                             forward = msg
                         },
                         reply = msg.replyTo?.let { id -> msgs.firstOrNull { it.id == id } },
-                    )
-                }
-            }
-            if (swipe > 0f) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.42f * (swipe / 90f))),
-                )
-            }
-            if (showVanishEmpty) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(vanishOn) {
-                            detectVerticalDragGestures(
-                                onDragStart = { vanishArmed = false },
-                                onDragEnd = {
-                                    if (swipe >= 90f) {
-                                        vanishOn = !vanishOn
-                                        inbox.vanish.value = if (vanishOn) VanishTimer.Seen else VanishTimer.Off
-                                        vanishHaptic(view)
-                                    }
-                                    vanishArmed = false
-                                    swipe = 0f
-                                },
-                                onVerticalDrag = { change, amount ->
-                                    change.consume()
-                                    swipe = (swipe - amount).coerceIn(0f, 90f)
-                                    if (swipe >= 90f && !vanishArmed) {
-                                        vanishArmed = true
-                                        vanishHaptic(view)
-                                    }
-                                },
-                            )
+                        onJumpReply = { id ->
+                            val idx = msgs.asReversed().indexOfFirst { it.id == id }
+                            if (idx >= 0) scope.launch { listState.animateScrollToItem(idx) }
+                            blinkId = id
                         },
-                    contentAlignment = Alignment.BottomCenter,
-                ) {
-                    VanishProgressRing(
-                        progress = swipe / 90f,
-                        vanish = vanishOn,
-                        modifier = Modifier.padding(bottom = rdp(6)).size(rdp(44)),
+                        onOpenContact = onOpenContact,
                     )
                 }
-            } else {
-                VanishPullSheet(
-                    swipe = swipe,
-                    vanish = vanishOn,
-                    copy = copy,
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                    onDragStart = { vanishArmed = false },
-                    onDrag = { amount ->
-                        swipe = (swipe - amount).coerceIn(0f, 90f)
-                        if (swipe >= 90f && !vanishArmed) {
-                            vanishArmed = true
-                            vanishHaptic(view)
-                        }
-                    },
-                    onEnd = {
-                        if (swipe >= 90f) {
-                            vanishOn = !vanishOn
-                            inbox.vanish.value = if (vanishOn) VanishTimer.Seen else VanishTimer.Off
-                            vanishHaptic(view)
-                        }
-                        vanishArmed = false
-                        swipe = 0f
-                    },
-                )
             }
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(rdp(28))
+                    .pointerInput(vanishOn) {
+                        detectVerticalDragGestures(
+                            onDragStart = { vanishArmed = false },
+                            onDragEnd = settleVanish,
+                            onVerticalDrag = { change, amount ->
+                                change.consume()
+                                dragVanish(amount)
+                            },
+                        )
+                    },
+            )
         }
 
         ChatComposer(
@@ -540,10 +518,19 @@ fun ChatThread(
             vanish = vanishOn,
             reply = reply,
             onClearReply = { reply = null },
+            edit = edit,
+            onClearEdit = { edit = null },
             onSend = { text ->
                 inbox.send(chat.id, text, replyTo = reply?.id)
                 reply = null
                 scope.launch { listState.animateScrollToItem(0) }
+            },
+            onEditSend = { text ->
+                val target = edit
+                if (target != null) {
+                    inbox.patch(chat.id, target.id, text)
+                    edit = null
+                }
             },
             onMedia = { uri, kind, caption ->
                 inbox.send(chat.id, caption, kind = kind, mediaUri = uri.toString(), replyTo = reply?.id)
@@ -556,7 +543,20 @@ fun ChatThread(
                 scope.launch { listState.animateScrollToItem(0) }
             },
             device = device,
-            modifier = Modifier.imePadding().padding(bottom = navPad),
+            modifier = Modifier
+                .imePadding()
+                .padding(bottom = navPad)
+                .pointerInput(vanishOn) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { vanishArmed = false },
+                        onDragEnd = { settleVanish() },
+                        onDragCancel = { settleVanish() },
+                        onDrag = { change, amount ->
+                            change.consume()
+                            dragVanish(amount.y)
+                        },
+                    )
+                },
             injectPaste = injectPaste,
             onInjected = { injectPaste = null },
         )
@@ -595,6 +595,12 @@ fun ChatThread(
             onPlus = { emojiOpen = true },
             onReply = {
                 reply = actionMsg
+                edit = null
+                longPress = -1
+            },
+            onEdit = {
+                edit = actionMsg
+                reply = null
                 longPress = -1
             },
             onForward = {
@@ -681,6 +687,8 @@ fun ChatThread(
             inbox = inbox,
             copy = copy,
             preview = fwd.text.ifBlank { previewOf(fwd) },
+            mediaUri = fwd.mediaUri,
+            kind = fwd.kind,
             onDismiss = { forward = null },
         ) { targets, note ->
             targets.forEach { dest ->
@@ -701,6 +709,23 @@ fun ChatThread(
         ) {
             XaniText(copy.t(Copy.InboxCopied), Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
         }
+    }
+    val liveReactors = reactorsOf?.let { open -> msgs.firstOrNull { it.id == open.id } }
+    LaunchedEffect(liveReactors?.id, liveReactors?.reactors, liveReactors?.reaction, reactorsOf?.id) {
+        if (reactorsOf != null && (liveReactors == null || (liveReactors.reactors.isEmpty() && liveReactors.reaction == null))) {
+            reactorsOf = null
+        }
+    }
+    if (liveReactors != null && (liveReactors.reactors.isNotEmpty() || liveReactors.reaction != null)) {
+        ReactorsSheet(
+            copy = copy,
+            msg = liveReactors,
+            onDismiss = { reactorsOf = null },
+            onRemoveMine = {
+                inbox.clearMineReaction(chat.id, liveReactors.id)
+                pulseId = -1L
+            },
+        )
     }
     viewMedia?.let { m ->
         Box(
@@ -757,12 +782,15 @@ private fun MessageBubble(
     blink: Boolean,
     flash: Boolean,
     pulse: Boolean,
+    onReaction: () -> Unit,
     onTap: () -> Unit,
     onHold: () -> Unit,
     onHeart: () -> Unit,
     onReplySwipe: () -> Unit,
     onForward: () -> Unit,
     reply: ChatMessage?,
+    onJumpReply: (Long) -> Unit,
+    onOpenContact: (String) -> Unit,
 ) {
     val mine = msg.mine
     val ctx = LocalContext.current
@@ -828,10 +856,25 @@ private fun MessageBubble(
         }
         Column(
             modifier = Modifier
-                .widthIn(max = rdp(320))
+                .widthIn(max = rdp(280))
                 .padding(bottom = if (msg.reaction != null) rdp(10) else 0.dp),
             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
         ) {
+            if (reply != null) {
+                XaniText(
+                    copy.t(if (mine) Copy.InboxYouReplied else if (reply.mine) Copy.InboxRepliedToYou else Copy.InboxReply),
+                    Type.Micro,
+                    color = if (vanish) Color.White.copy(alpha = 0.55f) else Color(0xFF7C6AA8),
+                    fontSizeOverride = 11f,
+                )
+                Spacer(Modifier.height(rdp(4)))
+                ChatReplyCite(
+                    quoted = reply,
+                    vanish = vanish,
+                    onClick = { onJumpReply(reply.id) },
+                )
+                Spacer(Modifier.height(rdp(6)))
+            }
             Box {
             Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
             if (!mine && chat.group) {
@@ -876,13 +919,13 @@ private fun MessageBubble(
                             }
                             if (!hasCaption) {
                                 Row(
-                                    Modifier.align(Alignment.BottomEnd).padding(end = rdp(8), bottom = rdp(6)),
+                                    Modifier.align(Alignment.BottomEnd).padding(end = rdp(10), bottom = rdp(8)),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     XaniText(msg.time, Type.Micro, color = Color.White.copy(alpha = 0.9f), fontSizeOverride = 10f)
                                     if (mine) {
                                         Spacer(Modifier.width(rdp(3)))
-                                        ChatIco.DoubleTick(msg.delivery == Delivery.Seen || msg.delivery == Delivery.Delivered)
+                                        ChatIco.DoubleTick(msg.delivery == Delivery.Seen || msg.delivery == Delivery.Delivered, rdp(12))
                                     }
                                 }
                             }
@@ -898,8 +941,8 @@ private fun MessageBubble(
                                         fontSizeOverride = 10f,
                                     )
                                     if (mine) {
-                                        Spacer(Modifier.width(rdp(4)))
-                                        ChatIco.DoubleTick(msg.delivery == Delivery.Seen || msg.delivery == Delivery.Delivered)
+                                        Spacer(Modifier.width(rdp(3)))
+                                        ChatIco.DoubleTick(msg.delivery == Delivery.Seen || msg.delivery == Delivery.Delivered, rdp(12))
                                     }
                                 }
                             }
@@ -926,21 +969,17 @@ private fun MessageBubble(
                             else -> Modifier.background(theirBg)
                         },
                     )
-                    .padding(horizontal = rdp(12), vertical = rdp(8)),
+                    .padding(start = rdp(12), end = rdp(12), top = rdp(8), bottom = rdp(8)),
             ) {
-                if (reply != null) {
-                    XaniText(
-                        reply.text.ifBlank { previewOf(reply) },
-                        Type.Micro,
-                        color = if (mine) Color.White.copy(alpha = 0.8f) else Dark.Primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(rdp(4)))
-                }
                 when (msg.kind) {
                     MsgKind.Voice -> VoiceChip(msg, mine, if (mine) Color.White else theirText)
-                    MsgKind.Contact -> ContactCard(msg, mine, if (mine) Color.White else theirText, copy)
+                    MsgKind.Contact -> ContactCard(
+                        msg, mine, if (mine) Color.White else theirText, copy,
+                        onMessage = {
+                            val name = msg.text.substringBefore('\n').trim()
+                            if (name.isNotBlank()) onOpenContact(name)
+                        },
+                    )
                     MsgKind.Location -> {
                         XaniText(
                             "📍 ${msg.text.removePrefix("📍 ").ifBlank { copy.t(Copy.InboxLocation) }}",
@@ -964,10 +1003,14 @@ private fun MessageBubble(
                     }
                 }
                 Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                    if (msg.edited) {
+                        XaniText(copy.t(Copy.InboxEdited), Type.Micro, color = if (mine) Color.White.copy(alpha = 0.55f) else Colors.Muted, fontSizeOverride = 9f)
+                        Spacer(Modifier.width(rdp(4)))
+                    }
                     XaniText(msg.time, Type.Micro, color = if (mine) Color.White.copy(alpha = 0.7f) else Colors.Sub, fontSizeOverride = 10f)
                     if (mine) {
-                        Spacer(Modifier.width(rdp(4)))
-                        ChatIco.DoubleTick(msg.delivery == Delivery.Seen || msg.delivery == Delivery.Delivered)
+                        Spacer(Modifier.width(rdp(3)))
+                        ChatIco.DoubleTick(msg.delivery == Delivery.Seen || msg.delivery == Delivery.Delivered, rdp(12))
                     }
                 }
             }
@@ -977,6 +1020,8 @@ private fun MessageBubble(
                 ReactionIcon(
                     emoji = msg.reaction,
                     play = pulse,
+                    count = msg.reactors.size.coerceAtLeast(1),
+                    onClick = onReaction,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .offset(
@@ -1020,33 +1065,140 @@ private fun ChatBodyText(text: String, color: Color, link: Color) {
 }
 
 @Composable
-private fun ReactionIcon(emoji: String, play: Boolean, modifier: Modifier = Modifier) {
+private fun ReactionIcon(
+    emoji: String,
+    play: Boolean,
+    count: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val view = androidx.compose.ui.platform.LocalView.current
     val scale = remember { Animatable(1f) }
-    val lift = remember { Animatable(6f) }
+    val lift = remember { Animatable(0f) }
+    var played by remember(emoji) { mutableStateOf(false) }
     LaunchedEffect(play, emoji) {
         if (!play) {
+            played = false
             scale.snapTo(1f)
-            lift.snapTo(6f)
+            lift.snapTo(0f)
             return@LaunchedEffect
         }
-        scale.snapTo(0.7f)
+        if (played) {
+            scale.snapTo(1f)
+            lift.snapTo(0f)
+            return@LaunchedEffect
+        }
+        played = true
+        scale.snapTo(0.82f)
         lift.snapTo(0f)
-        lift.animateTo(-58f, spring(dampingRatio = 0.42f, stiffness = 380f))
-        scale.animateTo(1.85f, spring(dampingRatio = 0.38f, stiffness = 420f))
-        scale.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 340f))
-        lift.animateTo(6f, spring(dampingRatio = 0.62f, stiffness = 380f))
+        val rise = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+        val fall = CubicBezierEasing(0.33f, 0f, 0.2f, 1f)
+        coroutineScope {
+            launch { lift.animateTo(-52f, tween(420, easing = rise)) }
+            launch { scale.animateTo(1.32f, tween(420, easing = rise)) }
+        }
+        vanishHaptic(view)
+        scale.animateTo(1.44f, tween(90))
+        coroutineScope {
+            launch { scale.animateTo(1f, tween(500, easing = fall)) }
+            launch { lift.animateTo(0f, tween(500, easing = fall)) }
+        }
     }
-    Box(modifier, contentAlignment = Alignment.Center) {
+    Box(modifier) {
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(rdp(14)))
+                .background(Color(0xFFEDE8F5))
+                .border(rdp(0.5f), Color(0xFFD4CCE4), RoundedCornerShape(rdp(14)))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClick,
+                )
+                .padding(horizontal = rdp(6), vertical = rdp(3)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            XaniText(emoji, Type.LabelBold, fontSizeOverride = 14f, modifier = Modifier.graphicsLayer { alpha = 0f })
+            if (count > 1) {
+                Spacer(Modifier.width(rdp(3)))
+                XaniText(count.toString(), Type.Micro, color = Color(0xFF5B4B73), fontSizeOverride = 10f)
+            }
+        }
         XaniText(
             emoji,
             Type.LabelBold,
-            fontSizeOverride = 18f,
-            modifier = Modifier.graphicsLayer {
-                translationY = lift.value
-                scaleX = scale.value
-                scaleY = scale.value
-            },
+            fontSizeOverride = 14f,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = rdp(6))
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(0.5f, 0.5f)
+                    translationY = lift.value
+                    scaleX = scale.value
+                    scaleY = scale.value
+                },
         )
+    }
+}
+
+@Composable
+internal fun ChatReplyCite(
+    quoted: ChatMessage,
+    vanish: Boolean,
+    onClick: () -> Unit,
+    onClear: (() -> Unit)? = null,
+    title: String? = null,
+    modifier: Modifier = Modifier,
+) {
+    val media = quoted.kind == MsgKind.Image || quoted.kind == MsgKind.Video || quoted.kind == MsgKind.Ai
+    Row(
+        modifier
+            .widthIn(max = rdp(260))
+            .clip(RoundedCornerShape(rdp(10)))
+            .background(if (vanish) Color.White.copy(alpha = 0.08f) else Color(0xFFF3EEF8))
+            .pressable(onClick = onClick)
+            .padding(horizontal = rdp(8), vertical = rdp(6)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .width(rdp(3))
+                .height(rdp(36))
+                .clip(RoundedCornerShape(rdp(2)))
+                .background(Brush.verticalGradient(listOf(Dark.Primary, Dark.Accent))),
+        )
+        Column(Modifier.weight(1f).padding(horizontal = rdp(8))) {
+            if (title != null) {
+                XaniText(title, Type.LabelBold, color = Dark.Primary, fontSizeOverride = 11f)
+            }
+            XaniText(
+                quoted.text.ifBlank { previewOf(quoted) },
+                Type.Caption,
+                color = if (vanish) Color.White.copy(alpha = 0.55f) else Color(0xFF6B6578),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.graphicsLayer { alpha = 0.78f },
+            )
+        }
+        if (media) {
+            Box(
+                Modifier
+                    .size(rdp(40))
+                    .clip(RoundedCornerShape(rdp(8)))
+                    .graphicsLayer { alpha = 0.82f },
+            ) {
+                LocalThumb(uri = quoted.mediaUri, modifier = Modifier.fillMaxSize(), fallback = Color(quoted.color), maxEdge = 160)
+            }
+            Spacer(Modifier.width(rdp(6)))
+        }
+        if (onClear != null) {
+            Box(
+                Modifier.size(rdp(28)).pressable(onClick = onClear),
+                contentAlignment = Alignment.Center,
+            ) {
+                ChatIco.Close(if (vanish) Color.White.copy(alpha = 0.5f) else Color(0xFF888888), rdp(14))
+            }
+        }
     }
 }
 
@@ -1161,98 +1313,61 @@ private fun EventBubble(msg: ChatMessage, mine: Boolean, ink: Color, copy: Copy)
 }
 
 @Composable
-private fun VanishPullSheet(
-    swipe: Float,
-    vanish: Boolean,
+private fun ContactCard(
+    msg: ChatMessage,
+    mine: Boolean,
+    ink: Color,
     copy: Copy,
-    onDragStart: () -> Unit,
-    onDrag: (Float) -> Unit,
-    onEnd: () -> Unit,
-    modifier: Modifier = Modifier,
+    onMessage: () -> Unit,
 ) {
-    val extra = rdp(168f * (swipe / 90f))
-    Column(
-        modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = rdp(18), topEnd = rdp(18)))
-            .background(if (vanish) Color(0xFF16162A) else Colors.Surface)
-            .pointerInput(vanish) {
-                detectVerticalDragGestures(
-                    onDragStart = { onDragStart() },
-                    onDragEnd = onEnd,
-                    onVerticalDrag = { change, amount ->
-                        change.consume()
-                        onDrag(amount)
-                    },
-                )
-            }
-            .padding(top = rdp(8), bottom = rdp(8)),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier
-                .width(rdp(40))
-                .height(rdp(4))
-                .clip(RoundedCornerShape(rdp(2)))
-                .background(if (vanish) Color.White.copy(alpha = 0.28f) else Colors.Muted),
-        )
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(extra),
-            contentAlignment = Alignment.Center,
+    val name = msg.text.substringBefore('\n').ifBlank { copy.t(Copy.InboxContact) }
+    val note = msg.text.substringAfter('\n', missingDelimiterValue = "").trim()
+    Column(Modifier.width(rdp(210))) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(rdp(10)),
         ) {
-            if (swipe > 6f) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    VanishProgressRing(
-                        progress = swipe / 90f,
-                        vanish = vanish,
-                        modifier = Modifier.size(rdp(44)),
-                    )
-                    Spacer(Modifier.height(rdp(8)))
+            Box(
+                Modifier
+                    .size(rdp(52))
+                    .clip(CircleShape)
+                    .background(if (mine) Color.White.copy(alpha = 0.22f) else Color(msg.color)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (msg.mediaUri != null) {
+                    LocalThumb(uri = msg.mediaUri, modifier = Modifier.fillMaxSize(), fallback = Color(msg.color))
+                } else {
+                    XaniText(name.take(1).uppercase(), Type.LabelBold, color = Color.White, fontSizeOverride = 18f)
+                }
+            }
+            Column(Modifier.weight(1f)) {
+                XaniText(name, Type.LabelBold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSizeOverride = 14f)
+                if (note.isNotBlank()) {
                     XaniText(
-                        copy.t(if (vanish) Copy.InboxVanishHintOff else Copy.InboxVanishHintOn),
+                        note,
                         Type.Caption,
-                        color = if (vanish) Color.White.copy(alpha = 0.8f) else Colors.Sub,
-                        fontSizeOverride = 12f,
+                        color = ink.copy(alpha = 0.75f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ContactCard(msg: ChatMessage, mine: Boolean, ink: Color, copy: Copy) {
-    val name = msg.text.substringBefore('\n').ifBlank { copy.t(Copy.InboxContact) }
-    val note = msg.text.substringAfter('\n', missingDelimiterValue = "").trim()
-    Row(
-        Modifier.width(rdp(210)),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(rdp(10)),
-    ) {
+        Spacer(Modifier.height(rdp(8)))
         Box(
             Modifier
-                .size(rdp(52))
-                .clip(CircleShape)
-                .background(if (mine) Color.White.copy(alpha = 0.22f) else Color(msg.color)),
+                .fillMaxWidth()
+                .height(rdp(34))
+                .clip(RoundedCornerShape(rdp(10)))
+                .background(if (mine) Color.White.copy(alpha = 0.22f) else Dark.Primary.copy(alpha = 0.14f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onMessage,
+                ),
             contentAlignment = Alignment.Center,
         ) {
-            if (msg.mediaUri != null) {
-                LocalThumb(uri = msg.mediaUri, modifier = Modifier.fillMaxSize(), fallback = Color(msg.color))
-            } else {
-                XaniText(name.take(1).uppercase(), Type.LabelBold, color = Color.White, fontSizeOverride = 18f)
-            }
-        }
-        Column(Modifier.weight(1f)) {
-            XaniText(name, Type.LabelBold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSizeOverride = 14f)
-            XaniText(
-                note.ifBlank { copy.t(Copy.InboxContact) },
-                Type.Caption,
-                color = ink.copy(alpha = 0.75f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            XaniText(copy.t(Copy.InboxTypeMessage), Type.LabelBold, color = ink, fontSizeOverride = 13f)
         }
     }
 }

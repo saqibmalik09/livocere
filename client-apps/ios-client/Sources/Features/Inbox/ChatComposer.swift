@@ -6,6 +6,7 @@ struct ChatComposer: View {
     let chat: InboxChat
     let vanish: Bool
     @Binding var reply: ChatMessage?
+    @Binding var edit: ChatMessage?
     var focused: FocusState<Bool>.Binding
     @Binding var injectPaste: String?
     @Environment(\.uiScale) private var scale
@@ -32,20 +33,41 @@ struct ChatComposer: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let reply {
+            if let edit {
                 HStack {
                     RoundedRectangle(cornerRadius: 2 * scale).fill(Gradients.brand).frame(width: 3 * scale, height: 28 * scale)
                     VStack(alignment: .leading, spacing: 2) {
-                        AppText(Copy.t(.inboxReply), style: Type.labelBold, color: Dark.primary, sizeOverride: 11)
-                        AppText(reply.text.isEmpty ? preview(of: reply) : reply.text, style: Type.caption, color: vanish ? Color.white.opacity(0.7) : Light.sub, lineLimit: 1)
+                        AppText(Copy.t(.inboxEdit), style: Type.labelBold, color: Dark.primary, sizeOverride: 11)
+                        AppText(edit.text, style: Type.caption, color: vanish ? Color.white.opacity(0.7) : Light.sub, lineLimit: 1)
                     }
                     Spacer()
+                    Button { self.edit = nil; draft = "" } label: {
+                        AppText("×", style: Type.labelBold, color: Light.sub, sizeOverride: 18)
+                    }
+                }
+                .padding(.horizontal, 12 * scale)
+                .padding(.vertical, 8 * scale)
+            } else if let reply {
+                HStack(spacing: 8 * scale) {
+                    RoundedRectangle(cornerRadius: 2 * scale).fill(Gradients.brand).frame(width: 3 * scale, height: 36 * scale)
+                    VStack(alignment: .leading, spacing: 2) {
+                        AppText(Copy.t(.inboxReply), style: Type.labelBold, color: Dark.primary, sizeOverride: 11)
+                        AppText(reply.text.isEmpty ? preview(of: reply) : reply.text, style: Type.caption, color: vanish ? Color.white.opacity(0.55) : Light.sub, lineLimit: 2)
+                    }
+                    Spacer(minLength: 0)
+                    if reply.kind == .image || reply.kind == .video || reply.kind == .ai {
+                        LocalThumb(url: reply.mediaURL, fallback: reply.color)
+                            .frame(width: 40 * scale, height: 40 * scale)
+                            .clipShape(RoundedRectangle(cornerRadius: 8 * scale))
+                            .opacity(0.82)
+                    }
                     Button { self.reply = nil } label: {
                         AppText("×", style: Type.labelBold, color: Light.sub, sizeOverride: 18)
                     }
                 }
                 .padding(.horizontal, 12 * scale)
                 .padding(.vertical, 8 * scale)
+                .background(vanish ? Color.white.opacity(0.08) : Color(rgb: 0xF3EEF8))
             }
             if !mediaQueue.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -268,10 +290,25 @@ struct ChatComposer: View {
             if recording && !paused { secs += 1 }
         }
         .onDisappear { recorder.cancel() }
+        .onChange(of: edit?.id) { _ in
+            if let edit {
+                draft = edit.text
+                focused.wrappedValue = true
+            }
+        }
     }
 
     private func sendNow() {
         let cap = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let editing = edit {
+            if !cap.isEmpty {
+                inbox.patch(chatId: chat.id, msgId: editing.id, text: cap)
+            }
+            edit = nil
+            draft = ""
+            attach = false
+            return
+        }
         if !mediaQueue.isEmpty {
             for (i, url) in mediaQueue.enumerated() {
                 inbox.send(chatId: chat.id, text: i == 0 ? cap : "", kind: .image, media: url, replyTo: reply?.id)

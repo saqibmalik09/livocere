@@ -16,6 +16,7 @@ struct InboxView: View {
     @State private var shown: InboxChat?
     @State private var slide: CGFloat = 1
     @State private var newGroup = false
+    @State private var newChat = false
     @State private var storyCreate = false
     @State private var context: InboxChat?
     @State private var storyId: Int?
@@ -31,13 +32,18 @@ struct InboxView: View {
     }
 
     var body: some View {
-        let immersive = shown != nil || newGroup || storyCreate || storyId != nil
+        let immersive = shown != nil || newGroup || newChat || storyCreate || storyId != nil
         return ZStack {
             Light.background.ignoresSafeArea()
             list
                 .offset(x: (slide - 1) * UIScreen.main.bounds.width * 0.3)
-                .allowsHitTesting(shown == nil && !newGroup && !storyCreate)
-            if newGroup {
+                .allowsHitTesting(shown == nil && !newGroup && !newChat && !storyCreate)
+            if newChat {
+                NewChatView(inbox: inbox, onClose: { newChat = false }, onNewGroup: { newChat = false; newGroup = true }) { person in
+                    newChat = false
+                    openChat(inbox.openDirect(person.name).id)
+                }
+            } else if newGroup {
                 NewGroupView(inbox: inbox, onClose: { newGroup = false }) { created in
                     newGroup = false
                     openChat(created.id)
@@ -82,15 +88,15 @@ struct InboxView: View {
         slide = 1
         openId = id
         DispatchQueue.main.async {
-            withAnimation(.timingCurve(0.32, 0.72, 0, 1, duration: 0.44)) { slide = 0 }
+            withAnimation(.easeOut(duration: 0.24)) { slide = 0 }
         }
     }
 
     private func closeChat() {
         openId = nil
-        if !newGroup && !storyCreate && storyId == nil { onImmersive(false) }
-        withAnimation(.timingCurve(0.32, 0.72, 0, 1, duration: 0.42)) { slide = 1 }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.44) {
+        if !newGroup && !newChat && !storyCreate && storyId == nil { onImmersive(false) }
+        withAnimation(.easeIn(duration: 0.18)) { slide = 1 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
             if openId == nil { shown = nil }
         }
     }
@@ -198,10 +204,10 @@ struct InboxView: View {
                     Color.clear.frame(height: reserve + 72 * scale)
                 }
             }
-            .scrollBounceBehavior(.basedOnSize)
-            Button { newGroup = true } label: {
+            .scrollBounceBehavior(.always)
+            Button { newChat = true } label: {
                 Circle().fill(Gradients.brand).frame(width: 52 * scale, height: 52 * scale)
-                    .overlay(Image(systemName: "person.2.fill").foregroundColor(.white))
+                    .overlay(Image(systemName: "bubble.left.and.bubble.right.fill").foregroundColor(.white))
             }
             .padding(.trailing, 16 * scale)
             .padding(.bottom, reserve + 12 * scale)
@@ -336,17 +342,92 @@ struct InboxView: View {
     }
 }
 
+struct NewChatView: View {
+    @ObservedObject var inbox: InboxController
+    let onClose: () -> Void
+    let onNewGroup: () -> Void
+    let onPick: (InboxChat) -> Void
+    @State private var q = ""
+    @Environment(\.uiScale) private var scale
+    @Environment(\.systemSafeInsets) private var insets
+
+    var body: some View {
+        let people = inbox.chats.filter {
+            !$0.group && (q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) || $0.handle.localizedCaseInsensitiveContains(q))
+        }
+        VStack(spacing: 0) {
+            HStack {
+                Button(Copy.t(.inboxCancel), action: onClose).foregroundColor(Dark.primary)
+                Spacer()
+                AppText(Copy.t(.inboxNewChat), style: Type.labelBold, color: Light.text, sizeOverride: 16)
+                Spacer()
+                Color.clear.frame(width: 52 * scale)
+            }
+            .padding(.horizontal, 16 * scale)
+            .padding(.top, insets.top + 8 * scale)
+            Button(action: onNewGroup) {
+                HStack(spacing: 14 * scale) {
+                    Circle().fill(Gradients.brand).frame(width: 46 * scale, height: 46 * scale)
+                        .overlay(Image(systemName: "person.badge.plus").foregroundColor(.white))
+                    VStack(alignment: .leading, spacing: 2 * scale) {
+                        AppText(Copy.t(.inboxNewGroup), style: Type.labelStrong, color: Light.text)
+                        AppText(Copy.t(.inboxCreateGroup), style: Type.caption, color: Light.sub)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 20 * scale)
+                .padding(.vertical, 12 * scale)
+            }
+            TextField(Copy.t(.inboxSearchShort), text: $q)
+                .padding(12 * scale)
+                .background(Light.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
+                .padding(.horizontal, 20 * scale)
+                .padding(.vertical, 8 * scale)
+            if q.isEmpty {
+                AppText(Copy.t(.inboxRecents), style: Type.micro, color: Light.muted, sizeOverride: 11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20 * scale)
+                    .padding(.vertical, 8 * scale)
+            }
+            ScrollView {
+                ForEach(people) { chat in
+                    Button { onPick(chat) } label: {
+                        HStack(spacing: 14 * scale) {
+                            initials(chat.initials, color: chat.color, group: false, size: 46 * scale)
+                            VStack(alignment: .leading, spacing: 2 * scale) {
+                                AppText(chat.name, style: Type.labelStrong, color: Light.text)
+                                AppText(chat.handle, style: Type.caption, color: Light.sub)
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 20 * scale)
+                        .padding(.vertical, 12 * scale)
+                    }
+                }
+            }
+        }
+        .background(Light.background.ignoresSafeArea())
+    }
+}
+
 struct NewGroupView: View {
     @ObservedObject var inbox: InboxController
     let onClose: () -> Void
     let onCreated: (InboxChat) -> Void
     @State private var q = ""
+    @State private var groupName = ""
     @State private var selected: Set<Int> = []
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
+    @Environment(\.brand) private var brand
 
     var body: some View {
-        let people = inbox.chats.filter { !$0.group && (q.isEmpty || $0.name.localizedCaseInsensitiveContains(q)) }
+        let people = inbox.chats.filter {
+            !$0.group && (q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) || $0.handle.localizedCaseInsensitiveContains(q))
+        }
+        let nextId = (inbox.chats.map(\.id).max() ?? 0) + 1
+        let link = "https://\(brand.wordmark).app/g/\(nextId)"
         VStack(spacing: 0) {
             HStack {
                 Button(Copy.t(.inboxCancel), action: onClose).foregroundColor(Dark.primary)
@@ -355,8 +436,9 @@ struct NewGroupView: View {
                 Spacer()
                 Button(Copy.t(.inboxCreate)) {
                     let members = inbox.chats.filter { selected.contains($0.id) }
-                    let name = members.map { $0.name.split(separator: " ").first.map(String.init) ?? $0.name }.joined(separator: ", ")
-                    onCreated(inbox.createGroup(name: name.isEmpty ? Copy.t(.inboxNewGroup) : name, members: members))
+                    let fallback = members.map { $0.name.split(separator: " ").first.map(String.init) ?? $0.name }.joined(separator: ", ")
+                    let name = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    onCreated(inbox.createGroup(name: name.isEmpty ? (fallback.isEmpty ? Copy.t(.inboxNewGroup) : fallback) : name, members: members))
                 }
                 .disabled(selected.isEmpty)
                 .foregroundColor(selected.isEmpty ? Light.muted : .white)
@@ -371,6 +453,27 @@ struct NewGroupView: View {
             }
             .padding(.horizontal, 16 * scale)
             .padding(.top, insets.top + 8 * scale)
+            VStack(alignment: .leading, spacing: 6 * scale) {
+                AppText(Copy.t(.inboxGroupName), style: Type.micro, color: Light.muted, sizeOverride: 11)
+                TextField(Copy.t(.inboxGroupName), text: $groupName)
+                    .padding(12 * scale)
+                    .background(Light.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
+                AppText(Copy.t(.inboxInviteLink), style: Type.micro, color: Light.muted, sizeOverride: 11)
+                    .padding(.top, 6 * scale)
+                HStack {
+                    AppText(link, style: Type.caption, color: Dark.primary, sizeOverride: 13, lineLimit: 1)
+                    Spacer()
+                    Button(Copy.t(.inboxCopyAction)) { UIPasteboard.general.string = link }
+                        .font(.system(size: 12 * scale, weight: .semibold))
+                        .foregroundColor(Dark.primary)
+                }
+                .padding(12 * scale)
+                .background(Light.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
+            }
+            .padding(.horizontal, 20 * scale)
+            .padding(.top, 8 * scale)
             TextField(Copy.t(.inboxSearch), text: $q)
                 .padding(12 * scale)
                 .background(Light.surface)
