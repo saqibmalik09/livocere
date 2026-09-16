@@ -145,6 +145,8 @@ class Copy(private val lang: String) {
         const val InboxFollowedYou = "inbox.followed_you"
         const val InboxTypeMessage = "inbox.type_message"
         const val InboxReply = "inbox.reply"
+        const val InboxEdit = "inbox.edit"
+        const val InboxEdited = "inbox.edited"
         const val InboxForward = "inbox.forward"
         const val InboxCopyAction = "inbox.copy"
         const val InboxInfo = "inbox.info"
@@ -356,6 +358,8 @@ private val En = mapOf(
     Copy.InboxFollowedYou to "started following you",
     Copy.InboxTypeMessage to "Message",
     Copy.InboxReply to "Reply",
+    Copy.InboxEdit to "Edit",
+    Copy.InboxEdited to "edited",
     Copy.InboxForward to "Forward",
     Copy.InboxCopyAction to "Copy",
     Copy.InboxInfo to "Info",

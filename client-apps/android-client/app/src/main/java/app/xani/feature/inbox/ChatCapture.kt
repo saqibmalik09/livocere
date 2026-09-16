@@ -20,6 +20,7 @@ import android.os.HandlerThread
 import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.provider.MediaStore
+import android.util.LruCache
 import android.util.Size
 import android.view.Surface
 import android.view.TextureView
@@ -237,12 +238,26 @@ fun LocalThumb(
     modifier: Modifier = Modifier,
     fallback: Color = Color(0xFF8B5CF6),
     contentScale: ContentScale = ContentScale.Crop,
+    maxEdge: Int = 480,
 ) {
     val context = LocalContext.current
-    var bitmap by remember(uri) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(uri) {
-        bitmap = if (uri.isNullOrBlank()) null else withContext(Dispatchers.Default) {
-            decodeSampled(context, Uri.parse(uri), 480)
+    val key = if (uri.isNullOrBlank()) "" else "$uri#$maxEdge"
+    var bitmap by remember(key) { mutableStateOf(if (key.isEmpty()) null else ThumbMem.get(key)) }
+    LaunchedEffect(key) {
+        if (key.isEmpty()) {
+            bitmap = null
+            return@LaunchedEffect
+        }
+        ThumbMem.get(key)?.let {
+            bitmap = it
+            return@LaunchedEffect
+        }
+        val decoded = withContext(Dispatchers.IO) {
+            decodeSampled(context, Uri.parse(uri), maxEdge)
+        }
+        if (decoded != null) {
+            ThumbMem.put(key, decoded)
+            bitmap = decoded
         }
     }
     val bmp = bitmap
@@ -258,6 +273,18 @@ fun LocalThumb(
     }
 }
 
+private object ThumbMem {
+    private val lru = object : LruCache<String, Bitmap>(32 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+    }
+
+    fun get(key: String): Bitmap? = synchronized(this) { lru.get(key) }
+
+    fun put(key: String, bmp: Bitmap) {
+        synchronized(this) { lru.put(key, bmp) }
+    }
+}
+
 private fun decodeSampled(context: Context, uri: Uri, maxEdge: Int): Bitmap? = runFeature(null) {
     if (Build.VERSION.SDK_INT >= 28) {
         val source = ImageDecoder.createSource(context.contentResolver, uri)
@@ -266,7 +293,6 @@ private fun decodeSampled(context: Context, uri: Uri, maxEdge: Int): Bitmap? = r
             val h = info.size.height.coerceAtLeast(1)
             val sample = maxOf(1, maxOf(w, h) / maxEdge)
             decoder.setTargetSampleSize(sample)
-            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
     } else {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -539,7 +565,7 @@ fun ChatCameraSheet(
         }
     }
     LaunchedEffect(allowed) {
-        if (allowed) recents = withContext(Dispatchers.IO) { loadRecentUris(context) }
+        if (allowed && recents.isEmpty()) recents = withContext(Dispatchers.IO) { loadRecentUris(context) }
     }
     fun snap() {
         val view = holder.view
@@ -627,7 +653,7 @@ fun ChatCameraSheet(
                             horizontalArrangement = Arrangement.spacedBy(rdp(4)),
                             verticalArrangement = Arrangement.spacedBy(rdp(4)),
                         ) {
-                            items(recents, key = { it.toString() }) { uri ->
+                            items(recents, key = { it.toString() }, contentType = { "thumb" }) { uri ->
                                 val on = uri in picked
                                 Box {
                                     LocalThumb(
@@ -639,6 +665,7 @@ fun ChatCameraSheet(
                                                 if (on) picked.remove(uri) else picked.add(uri)
                                             },
                                         fallback = Color(0xFF333333),
+                                        maxEdge = 160,
                                     )
                                     if (on) {
                                         Box(
@@ -672,7 +699,7 @@ fun ChatCameraSheet(
                             contentPadding = PaddingValues(horizontal = rdp(12)),
                             horizontalArrangement = Arrangement.spacedBy(rdp(8)),
                         ) {
-                            items(recents.take(12), key = { it.toString() }) { uri ->
+                            items(recents.take(12), key = { it.toString() }, contentType = { "thumb" }) { uri ->
                                 val on = uri in picked
                                 Box {
                                     LocalThumb(
@@ -684,6 +711,7 @@ fun ChatCameraSheet(
                                                 if (on) picked.remove(uri) else picked.add(uri)
                                             },
                                         fallback = Color(0xFF333333),
+                                        maxEdge = 160,
                                     )
                                     if (on) {
                                         Box(
@@ -855,7 +883,7 @@ fun DeviceGallerySheet(
         if (allowed) scope.launch { uris = withContext(Dispatchers.IO) { loadRecentUris(context, 80) } }
     }
     LaunchedEffect(allowed) {
-        if (allowed) uris = withContext(Dispatchers.IO) { loadRecentUris(context, 80) }
+        if (allowed) uris = withContext(Dispatchers.IO) { loadRecentUris(context, 120) }
         else mediaPerm.launch(mediaReadPerms())
     }
     Column(
@@ -905,7 +933,7 @@ fun DeviceGallerySheet(
                 horizontalArrangement = Arrangement.spacedBy(rdp(4)),
                 verticalArrangement = Arrangement.spacedBy(rdp(4)),
             ) {
-                items(uris, key = { it.toString() }) { uri ->
+                items(uris, key = { it.toString() }, contentType = { "thumb" }) { uri ->
                     val on = selected == uri
                     Box {
                         LocalThumb(
@@ -917,6 +945,7 @@ fun DeviceGallerySheet(
                                     if (confirmPick) selected = uri else onPick(uri)
                                 },
                             fallback = Color(0xFFE5E7EB),
+                            maxEdge = 180,
                         )
                         if (confirmPick && on) {
                             Box(

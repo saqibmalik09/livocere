@@ -44,6 +44,7 @@ struct ChatMessage: Identifiable, Equatable {
     var mediaURL: URL? = nil
     var replyTo: Int64? = nil
     var reaction: String? = nil
+    var edited: Bool = false
 }
 
 struct ActivityItem: Identifiable {
@@ -182,6 +183,7 @@ final class InboxController: ObservableObject {
     func patch(chatId: Int, msgId: Int64, text: String) {
         guard var list = threads[chatId], let i = list.firstIndex(where: { $0.id == msgId }) else { return }
         list[i].text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        list[i].edited = true
         threads[chatId] = list
     }
 

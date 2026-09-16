@@ -86,7 +86,10 @@ fun ChatComposer(
     vanish: Boolean,
     reply: ChatMessage?,
     onClearReply: () -> Unit,
+    edit: ChatMessage? = null,
+    onClearEdit: () -> Unit = {},
     onSend: (String) -> Unit,
+    onEditSend: (String) -> Unit = {},
     onMedia: (Uri, MsgKind, String) -> Unit,
     onAttachKind: (MsgKind, String) -> Unit,
     device: DeviceClass,
@@ -135,6 +138,14 @@ fun ChatComposer(
 
     fun fireSend() {
         val cap = draft.text.trim()
+        val editing = edit
+        if (editing != null) {
+            if (cap.isNotBlank()) onEditSend(cap)
+            draft = TextFieldValue()
+            attach = false
+            editMenu = false
+            return
+        }
         if (mediaQueue.isNotEmpty()) {
             mediaQueue.forEachIndexed { i, uri ->
                 onMedia(uri, MsgKind.Image, if (i == 0) cap else "")
@@ -189,11 +200,11 @@ fun ChatComposer(
             secs += 1
         }
     }
-    LaunchedEffect(reply?.id) {
-        if (reply != null) {
-            fieldFocus.requestFocus()
-            keyboard?.show()
-        }
+    LaunchedEffect(edit?.id) {
+        val t = edit?.text ?: return@LaunchedEffect
+        draft = TextFieldValue(t, TextRange(t.length))
+        fieldFocus.requestFocus()
+        keyboard?.show()
     }
     LaunchedEffect(injectPaste) {
         val t = injectPaste ?: return@LaunchedEffect
@@ -217,7 +228,43 @@ fun ChatComposer(
             .background(bg)
             .border(rdp(1), border, RoundedCornerShape(0)),
     ) {
-        if (reply != null) {
+        if (edit != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = rdp(12), vertical = rdp(8)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .width(rdp(3))
+                        .height(rdp(28))
+                        .clip(RoundedCornerShape(rdp(2)))
+                        .background(Brush.verticalGradient(listOf(Dark.Primary, Dark.Accent))),
+                )
+                Column(Modifier.weight(1f).padding(horizontal = rdp(10))) {
+                    XaniText(copy.t(Copy.InboxEdit), Type.LabelBold, color = Dark.Primary, fontSizeOverride = 11f)
+                    XaniText(
+                        edit.text,
+                        Type.Caption,
+                        color = if (vanish) Color.White.copy(alpha = 0.7f) else Colors.TextSoft,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Box(
+                    Modifier
+                        .size(rdp(28))
+                        .pressable {
+                            draft = TextFieldValue()
+                            onClearEdit()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ChatIco.Close(icon, rdp(14))
+                }
+            }
+        } else if (reply != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

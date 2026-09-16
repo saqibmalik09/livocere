@@ -125,7 +125,7 @@ class InboxController(snapshot: InboxSnapshot) {
         val list = thread(chatId)
         val i = list.indexOfFirst { it.id == msgId }
         if (i >= 0) {
-            list[i] = list[i].copy(text = text.trim())
+            list[i] = list[i].copy(text = text.trim(), edited = true)
             bumpPreview(chatId, previewOf(list[i]))
         }
     }

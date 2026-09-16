@@ -97,6 +97,7 @@ data class ChatMessage(
     val replyTo: Long? = null,
     val reaction: String? = null,
     val delivery: Delivery = Delivery.Sent,
+    val edited: Boolean = false,
 )
 
 @Immutable

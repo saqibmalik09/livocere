@@ -82,6 +82,7 @@ internal fun MessageActionOverlay(
     onMore: () -> Unit,
     onDelete: () -> Unit,
     onUnsend: () -> Unit,
+    onEdit: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val ink = if (vanish) Color.White else Color(0xFF111111)
@@ -139,6 +140,9 @@ internal fun MessageActionOverlay(
             ) {
                 var expandDel by remember { mutableStateOf(false) }
                 ActionRow(copy.t(Copy.InboxReply), { ChatIco.Reply(icon) }, ink, onReply)
+                if (msg.mine && msg.kind == MsgKind.Text) {
+                    ActionRow(copy.t(Copy.InboxEdit), { ChatIco.Pencil(icon) }, ink, onEdit)
+                }
                 ActionRow(copy.t(Copy.InboxForward), { ChatIco.Forward(icon) }, ink, onForward)
                 ActionRow(copy.t(Copy.InboxDeleteMsg), { ChatIco.Trash(Color(0xFFEF4444), rdp(18)) }, Color(0xFFEF4444), { expandDel = !expandDel })
                 if (expandDel) {

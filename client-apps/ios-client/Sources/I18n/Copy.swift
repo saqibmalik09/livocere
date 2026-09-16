@@ -24,7 +24,7 @@ enum CopyKey: String {
     case inboxBlock, inboxReport, inboxEveryone, inboxFriends, inboxOnlyMe, inboxPhoto
     case inboxVideoType, inboxText, inboxAddNick, inboxConnecting, inboxMore, inboxChooseType
     case inboxAudience, inboxChatTheme, inboxOff, inboxOnceSeen, inboxHours, inboxDays
-    case inboxMakeVanish, inboxTimer, inboxFollowedYou, inboxTypeMessage, inboxReply, inboxForward
+    case inboxMakeVanish, inboxTimer, inboxFollowedYou, inboxTypeMessage, inboxReply, inboxEdit, inboxEdited, inboxForward
     case inboxCopyAction, inboxInfo, inboxUnsend, inboxPhotoStory, inboxVideoStory
     case inboxOpenCamera, inboxChooseGallery, inboxYourStory, inboxBackground, inboxVoiceHint
     case inboxHoldMic, inboxEncryptedHint
@@ -110,6 +110,7 @@ private let En: [CopyKey: String] = [
     .inboxOff: "Off", .inboxOnceSeen: "Once they're seen", .inboxHours: "24 hours", .inboxDays: "7 days",
     .inboxMakeVanish: "Make messages disappear", .inboxTimer: "Message timer",
     .inboxFollowedYou: "started following you", .inboxTypeMessage: "Message", .inboxReply: "Reply",
+    .inboxEdit: "Edit", .inboxEdited: "edited",
     .inboxForward: "Forward", .inboxCopyAction: "Copy", .inboxInfo: "Info", .inboxUnsend: "Unsend",
     .inboxPhotoStory: "Photo Story", .inboxVideoStory: "Video Story", .inboxOpenCamera: "Open Camera",
     .inboxChooseGallery: "Choose from Gallery", .inboxYourStory: "Your story goes here",

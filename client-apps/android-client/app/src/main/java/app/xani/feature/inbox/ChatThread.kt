@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +66,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -108,7 +110,6 @@ fun ChatThread(
     var longPress by remember { mutableLongStateOf(-1L) }
     val pins = remember { mutableStateListOf<Long>() }
     var pinShow by remember { mutableIntStateOf(0) }
-    var swipe by remember { mutableFloatStateOf(0f) }
     var share by remember { mutableStateOf(false) }
     var forward by remember { mutableStateOf<ChatMessage?>(null) }
     var emojiOpen by remember { mutableStateOf(false) }
@@ -118,6 +119,7 @@ fun ChatThread(
     var copied by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
     var injectPaste by remember { mutableStateOf<String?>(null) }
+    var edit by remember { mutableStateOf<ChatMessage?>(null) }
     var viewMedia by remember { mutableStateOf<ChatMessage?>(null) }
     var editEvent by remember { mutableStateOf<ChatMessage?>(null) }
     var pulseId by remember { mutableLongStateOf(-1L) }
@@ -136,6 +138,7 @@ fun ChatThread(
             share -> share = false
             forward != null -> forward = null
             vanishOn -> vanishOn = false
+            edit != null -> edit = null
             else -> onBack()
         }
     }
@@ -173,20 +176,51 @@ fun ChatThread(
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current
-    val showVanishEmpty = msgs.isEmpty()
     var vanishArmed by remember { mutableStateOf(false) }
+    val swipeState = remember { mutableFloatStateOf(0f) }
+    var swipe by swipeState
+    val view = LocalView.current
+    val settleVanish: () -> Unit = {
+        if (swipe >= 90f) {
+            vanishOn = !vanishOn
+            inbox.vanish.value = if (vanishOn) VanishTimer.Seen else VanishTimer.Off
+            vanishHaptic(view)
+        }
+        vanishArmed = false
+        swipe = 0f
+    }
     val nav = WindowInsets.navigationBars.getBottom(density)
     val floor = LocalSystemNav.current.bottomFloorPx
     val navPad = with(density) { maxOf(nav, floor).toDp() }
 
-    val hideOnScroll = remember(keyboard, focus) {
+    val settleHold = rememberUpdatedState(settleVanish)
+    val hideOnScroll = remember(keyboard, focus, view) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput && kotlin.math.abs(available.y) > 1.5f) {
                     keyboard?.hide()
                     focus.clearFocus()
                 }
+                if (source == NestedScrollSource.UserInput && swipeState.floatValue > 0f && available.y > 0f) {
+                    val next = (swipeState.floatValue - available.y).coerceIn(0f, 90f)
+                    val used = swipeState.floatValue - next
+                    swipeState.floatValue = next
+                    return Offset(0f, used)
+                }
                 return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y >= 0f) return Offset.Zero
+                val next = (swipeState.floatValue - available.y).coerceIn(0f, 90f)
+                swipeState.floatValue = next
+                if (next >= 90f) vanishHaptic(view)
+                return Offset(0f, available.y)
+            }
+
+            override fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                settleHold.value()
+                return Velocity.Zero
             }
         }
     }
@@ -209,12 +243,39 @@ fun ChatThread(
     val wall = inbox.wallpapers[chat.id]
     val bubbleSolid = inbox.bubbleColors[chat.id]
     Box(Modifier.fillMaxSize()) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0D0D12)),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        if (swipe > 4f) {
+            Column(
+                Modifier.padding(bottom = rdp(96)),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                VanishProgressRing(
+                    progress = swipe / 90f,
+                    vanish = vanishOn,
+                    modifier = Modifier.size(rdp(48)),
+                )
+                Spacer(Modifier.height(rdp(8)))
+                XaniText(
+                    copy.t(if (vanishOn) Copy.InboxVanishHintOff else Copy.InboxVanishHintOn),
+                    Type.Caption,
+                    color = Color.White.copy(alpha = 0.82f),
+                    fontSizeOverride = 12f,
+                )
+            }
+        }
+    }
     if (wall != null && !vanishOn) {
         LocalThumb(uri = wall, modifier = Modifier.fillMaxSize(), fallback = Color(theme.bg))
     }
     Column(
         Modifier
             .fillMaxSize()
+            .graphicsLayer { translationY = -swipe * 3.2f }
             .background(if (wall != null && !vanishOn) Color.Transparent else bg)
             .statusBarsPadding(),
     ) {
@@ -234,6 +295,20 @@ fun ChatThread(
             Modifier
                 .fillMaxWidth()
                 .background(bg)
+                .pointerInput(vanishOn) {
+                    detectVerticalDragGestures(
+                        onDragStart = { vanishArmed = false },
+                        onDragEnd = settleVanish,
+                        onVerticalDrag = { change, amount ->
+                            change.consume()
+                            swipe = (swipe - amount).coerceIn(0f, 90f)
+                            if (swipe >= 90f && !vanishArmed) {
+                                vanishArmed = true
+                                vanishHaptic(view)
+                            }
+                        },
+                    )
+                }
                 .padding(horizontal = rdp(8), vertical = rdp(8)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
