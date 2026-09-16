@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,9 +62,9 @@ fun HomeScreen(
         mutableStateOf(listOf("@maya_creates", "@leo_street"))
     }
 
-    val likedSet = liked.toSet()
-    val savedSet = saved.toSet()
-    val followedSet = followed.toSet()
+    val likedSet = remember(liked) { liked.toSet() }
+    val savedSet = remember(saved) { saved.toSet() }
+    val followedSet = remember(followed) { followed.toSet() }
 
     val feed: Envelope<FeedPage> = when (lane) {
         HomeLane.Live -> Envelope.empty()

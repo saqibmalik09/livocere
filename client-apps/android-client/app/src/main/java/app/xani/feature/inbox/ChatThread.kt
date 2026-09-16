@@ -96,6 +96,7 @@ import app.xani.ui.theme.Dark
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.ui.graphics.TransformOrigin
 import kotlinx.coroutines.coroutineScope
@@ -227,10 +228,11 @@ fun ChatThread(
     val floor = LocalSystemNav.current.bottomFloorPx
     val navPad = with(density) { maxOf(nav, floor).toDp() }
 
-    val hideOnScroll = remember(keyboard, focus) {
+    val imeOpen = WindowInsets.ime.getBottom(density) > 40
+    val hideOnScroll = remember(keyboard, focus, imeOpen) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && kotlin.math.abs(available.y) > 8f) {
+                if (imeOpen && source == NestedScrollSource.UserInput && kotlin.math.abs(available.y) > 10f) {
                     keyboard?.hide()
                     focus.clearFocus()
                 }
@@ -341,7 +343,7 @@ fun ChatThread(
                 }
                 Spacer(Modifier.width(rdp(10)))
                 Column(Modifier.weight(1f)) {
-                    XaniText(inbox.displayName(chat), Type.LabelBold, color = nameColor, fontSizeOverride = 15f, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    XaniText(inbox.displayName(chat), Type.LabelBold, color = nameColor, fontSizeOverride = 17f, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     XaniText(
                         when {
                             chat.group -> copy.t(Copy.InboxOnlineShort, "n" to chat.members.size.coerceAtLeast(1).toString())
@@ -445,7 +447,11 @@ fun ChatThread(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = rdp(8)),
                 verticalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
-                itemsIndexed(msgs.asReversed(), key = { _, m -> m.id }) { _, msg ->
+                itemsIndexed(
+                    msgs.asReversed(),
+                    key = { _, m -> m.id },
+                    contentType = { _, m -> m.kind },
+                ) { _, msg ->
                     MessageBubble(
                         modifier = Modifier,
                         msg = msg,
@@ -792,15 +798,14 @@ private fun MessageBubble(
     val mine = msg.mine
     val ctx = LocalContext.current
     val view = LocalView.current
-    val scope = rememberCoroutineScope()
-    val drag = remember { Animatable(0f) }
+    var dragX by remember { mutableFloatStateOf(0f) }
     val poll = msg.kind == MsgKind.Poll
     Box(modifier.fillMaxWidth()) {
         Box(
             Modifier
                 .align(Alignment.CenterStart)
                 .padding(start = rdp(4))
-                .graphicsLayer { alpha = (drag.value / 48f).coerceIn(0f, 1f) },
+                .graphicsLayer { alpha = (dragX / 48f).coerceIn(0f, 1f) },
         ) { ChatIco.Reply(Dark.Primary, rdp(16)) }
         Row(
             Modifier
@@ -812,15 +817,15 @@ private fun MessageBubble(
                         else -> Modifier
                     },
                 )
-                .offset { IntOffset(drag.value.toInt(), 0) }
+                .offset { IntOffset(dragX.toInt(), 0) }
                 .draggable(
                     orientation = Orientation.Horizontal,
                     state = rememberDraggableState { delta ->
-                        scope.launch { drag.snapTo((drag.value + delta).coerceIn(0f, 72f)) }
+                        dragX = (dragX + delta).coerceIn(0f, 72f)
                     },
                     onDragStopped = {
-                        if (drag.value > 48f) onReplySwipe()
-                        scope.launch { drag.animateTo(0f, spring(stiffness = 700f)) }
+                        if (dragX > 48f) onReplySwipe()
+                        dragX = 0f
                     },
                 )
                 .then(
@@ -1004,7 +1009,7 @@ private fun MessageBubble(
                         XaniText(copy.t(Copy.InboxEdited), Type.Micro, color = if (mine) Color.White.copy(alpha = 0.55f) else Colors.Muted, fontSizeOverride = 9f)
                         Spacer(Modifier.width(rdp(4)))
                     }
-                    XaniText(msg.time, Type.Micro, color = if (mine) Color.White.copy(alpha = 0.7f) else Colors.Sub, fontSizeOverride = 10f)
+                    XaniText(msg.time, Type.Micro, color = if (mine) Color.White.copy(alpha = 0.7f) else Colors.Sub, fontSizeOverride = 11f)
                     if (mine) {
                         Spacer(Modifier.width(rdp(3)))
                         ChatIco.DoubleTick(msg.delivery == Delivery.Seen || msg.delivery == Delivery.Delivered, rdp(12))

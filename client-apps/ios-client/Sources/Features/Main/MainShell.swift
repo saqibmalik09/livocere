@@ -13,6 +13,7 @@ struct MainShell: View {
     @Environment(\.colorScheme) private var scheme
 
     @SceneStorage("main.tab") private var stored = MainTab.home.rawValue
+    @State private var visited: Set<MainTab> = [.home]
     @State private var inboxImmersive = false
     @State private var inboxUnread = 0
     private let device = DeviceClass.current()
@@ -21,45 +22,78 @@ struct MainShell: View {
 
     var body: some View {
         let reserve = 70 * scale + insets.bottom
-        let pinHome = device.pinHomeOffTab || tab == .home
+        let pinOff = device.pinHomeOffTab
         let hideBar = tab == .inbox && inboxImmersive
-
         let chromeLight = tab.cinematic ? false : scheme != .dark
 
         ZStack {
             (chromeLight ? Light.background : Dark.background)
                 .ignoresSafeArea()
 
-            if pinHome {
-                FeatureGate(light: false) {
-                    HomeView(active: tab == .home, device: device)
+            if pinOff || tab == .home {
+                alive(.home) {
+                    FeatureGate(light: false) {
+                        HomeView(active: tab == .home, device: device)
+                    }
                 }
             }
-
-            if tab != .home {
-                FeatureGate(light: chromeLight) {
-                    switch tab {
-                    case .games: GamesView()
-                    case .create: CreateView()
-                    case .inbox: InboxView(
-                        onImmersive: { inboxImmersive = $0 },
-                        onUnread: { inboxUnread = $0 }
-                    )
-                    case .profile: ProfileView(device: device)
-                    case .home: EmptyView()
+            if keep(.games) {
+                alive(.games) {
+                    FeatureGate(light: chromeLight) { GamesView() }
+                }
+            }
+            if keep(.create) {
+                alive(.create) {
+                    FeatureGate(light: chromeLight) { CreateView() }
+                }
+            }
+            if keep(.inbox) {
+                alive(.inbox) {
+                    FeatureGate(light: chromeLight) {
+                        InboxView(
+                            onImmersive: { inboxImmersive = $0 },
+                            onUnread: { inboxUnread = $0 }
+                        )
                     }
+                }
+            }
+            if keep(.profile) {
+                alive(.profile) {
+                    FeatureGate(light: chromeLight) { ProfileView(device: device) }
                 }
             }
 
             if !hideBar {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    MainBottomBar(tab: tab, inboxUnread: inboxUnread) { stored = $0.rawValue }
+                    MainBottomBar(tab: tab, inboxUnread: inboxUnread) { go($0) }
                 }
+                .zIndex(2)
             }
         }
         .environment(\.feedBottomReserve, reserve)
         .statusBar(lightBackground: tab.cinematic ? false : nil)
+    }
+
+    private func keep(_ t: MainTab) -> Bool {
+        tab == t || (device.pinHomeOffTab && visited.contains(t))
+    }
+
+    private func go(_ next: MainTab) {
+        guard tab != next else { return }
+        inboxImmersive = false
+        visited.insert(next)
+        stored = next.rawValue
+    }
+
+    @ViewBuilder
+    private func alive<V: View>(_ t: MainTab, @ViewBuilder content: () -> V) -> some View {
+        let on = tab == t
+        content()
+            .opacity(on ? 1 : 0)
+            .offset(x: on ? 0 : -10000)
+            .allowsHitTesting(on)
+            .zIndex(on ? 1 : 0)
     }
 }
 
@@ -115,11 +149,11 @@ struct MainBottomBar: View {
                             .offset(x: 4 * scale, y: -4 * scale)
                     }
                 }
-                AppText(label, style: on ? Type.labelBold : Type.label, color: tint, sizeOverride: 10)
+                AppText(label, style: on ? Type.labelBold : Type.label, color: tint, sizeOverride: 11)
             }
             .frame(minWidth: 44, minHeight: 44)
         }
-        .buttonStyle(PressScaleStyle(pressedScale: 0.94))
+        .buttonStyle(.plain)
         .accessibilityLabel(label)
     }
 
@@ -144,12 +178,12 @@ struct MainBottomBar: View {
                     Copy.t(.tabCreate),
                     style: on ? Type.labelBold : Type.label,
                     color: tabTint(on),
-                    sizeOverride: 10
+                    sizeOverride: 11
                 )
             }
             .frame(minWidth: 44, minHeight: 44)
         }
-        .buttonStyle(PressScaleStyle(pressedScale: 0.94))
+        .buttonStyle(.plain)
         .accessibilityLabel(Copy.t(.tabCreate))
     }
 }

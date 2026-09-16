@@ -60,44 +60,44 @@ object Type {
     val Body = TextStyle(
         fontFamily = Outfit,
         fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 23.sp,
+        fontSize = 16.sp,
+        lineHeight = 22.sp,
         lineHeightStyle = Trim,
     )
     val BodyLight = TextStyle(
         fontFamily = Outfit,
         fontWeight = FontWeight.Light,
-        fontSize = 15.sp,
-        lineHeight = 25.sp,
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
         lineHeightStyle = Trim,
     )
     val Label = TextStyle(
         fontFamily = Outfit,
         fontWeight = FontWeight.Medium,
-        fontSize = 14.sp,
+        fontSize = 16.sp,
     )
     val LabelStrong = TextStyle(
         fontFamily = Outfit,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
+        fontSize = 16.sp,
     )
     val LabelBold = TextStyle(
         fontFamily = Outfit,
-        fontWeight = FontWeight.Bold,
-        fontSize = 14.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp,
     )
     val Caption = TextStyle(
         fontFamily = Outfit,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
+        fontSize = 14.sp,
         lineHeight = 20.sp,
         lineHeightStyle = Trim,
     )
     val Micro = TextStyle(
         fontFamily = Outfit,
         fontWeight = FontWeight.Normal,
-        fontSize = 11.sp,
-        lineHeight = 19.sp,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
         lineHeightStyle = Trim,
     )
     val Otp = TextStyle(

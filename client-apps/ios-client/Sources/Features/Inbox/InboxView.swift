@@ -88,14 +88,14 @@ struct InboxView: View {
         slide = 1
         openId = id
         DispatchQueue.main.async {
-            withAnimation(.easeOut(duration: 0.24)) { slide = 0 }
+            withAnimation(.easeOut(duration: 0.18)) { slide = 0 }
         }
     }
 
     private func closeChat() {
         openId = nil
         if !newGroup && !newChat && !storyCreate && storyId == nil { onImmersive(false) }
-        withAnimation(.easeIn(duration: 0.18)) { slide = 1 }
+        withAnimation(.easeIn(duration: 0.14)) { slide = 1 }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
             if openId == nil { shown = nil }
         }
@@ -142,7 +142,7 @@ struct InboxView: View {
                     let on = lane == tab
                     let label: CopyKey = tab == .chats ? .inboxChats : tab == .notifications ? .inboxNotifications : .inboxActivity
                     Button { lane = tab } label: {
-                        AppText(Copy.t(label), style: Type.labelStrong, color: on ? .white : Light.sub, sizeOverride: 12)
+                        AppText(Copy.t(label), style: Type.labelStrong, color: on ? .white : Light.sub, sizeOverride: 13)
                             .frame(maxWidth: .infinity, minHeight: 32 * scale)
                             .background(
                                 Capsule().fill(on ? Color.clear : Light.surface)
@@ -253,11 +253,11 @@ struct InboxView: View {
                     .opacity(muted ? 0.45 : 1)
                 VStack(alignment: .leading, spacing: 3 * scale) {
                     HStack {
-                        AppText(chat.name, style: chat.unread > 0 ? Type.labelBold : Type.label, color: Light.text, sizeOverride: 14)
+                        AppText(chat.name, style: chat.unread > 0 ? Type.labelBold : Type.label, color: Light.text, sizeOverride: 17)
                         if inbox.pinned.contains(chat.id) { AppText("📌", style: Type.micro, sizeOverride: 10) }
                         if muted { AppText("🔕", style: Type.micro, sizeOverride: 10) }
                         Spacer()
-                        AppText(chat.time, style: Type.micro, color: Light.muted, sizeOverride: 11)
+                        AppText(chat.time, style: Type.micro, color: Light.muted, sizeOverride: 12)
                     }
                     AppText(chat.preview, style: Type.caption, color: chat.unread > 0 && !muted ? Color(rgb: 0x7C3AED) : Light.sub, lineLimit: 1)
                 }

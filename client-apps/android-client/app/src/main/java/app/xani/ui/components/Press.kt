@@ -25,10 +25,19 @@ fun Modifier.pressable(
     onClick: () -> Unit,
 ): Modifier = composed {
     val interaction = remember { MutableInteractionSource() }
+    if (pressedScale >= 0.995f) {
+        return@composed clickable(
+            interactionSource = interaction,
+            indication = null,
+            enabled = enabled,
+            role = role,
+            onClick = onClick,
+        )
+    }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed && enabled) pressedScale else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 1800f),
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 2800f),
         label = "pressScale",
     )
     graphicsLayer {

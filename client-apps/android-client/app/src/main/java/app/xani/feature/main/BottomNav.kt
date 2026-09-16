@@ -137,7 +137,7 @@ private fun NavItem(
     Column(
         modifier = Modifier
             .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
-            .pressable(role = Role.Tab, pressedScale = 0.94f, onClick = onClick)
+            .pressable(role = Role.Tab, pressedScale = 1f, onClick = onClick)
             .padding(vertical = rdp(4)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(rdp(3)),
@@ -166,7 +166,7 @@ private fun NavItem(
             text = label,
             style = if (active) Type.LabelBold else Type.Label,
             color = tint,
-            fontSizeOverride = 10f,
+            fontSizeOverride = 11f,
         )
     }
 }
@@ -182,7 +182,7 @@ private fun CreateItem(
     Column(
         modifier = Modifier
             .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
-            .pressable(role = Role.Tab, pressedScale = 0.94f, onClick = onClick)
+            .pressable(role = Role.Tab, pressedScale = 1f, onClick = onClick)
             .padding(vertical = rdp(4)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(rdp(3)),
@@ -226,7 +226,7 @@ private fun CreateItem(
             text = label,
             style = if (active) Type.LabelBold else Type.Label,
             color = if (active) on else on.copy(alpha = 0.4f),
-            fontSizeOverride = 10f,
+            fontSizeOverride = 11f,
         )
     }
 }

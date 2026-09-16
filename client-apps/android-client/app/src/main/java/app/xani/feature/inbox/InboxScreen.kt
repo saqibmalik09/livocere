@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -99,9 +98,9 @@ fun InboxScreen(
     val slide by animateFloatAsState(
         targetValue = if (openId != null) 0f else 1f,
         animationSpec = if (openId != null) {
-            tween(260, easing = FastOutSlowInEasing)
+            tween(180, easing = FastOutSlowInEasing)
         } else {
-            tween(180, easing = FastOutLinearInEasing)
+            tween(140, easing = FastOutLinearInEasing)
         },
         finishedListener = { if (openId == null) heldChat = null },
         label = "chatSlide",
@@ -141,7 +140,7 @@ fun InboxScreen(
                     .padding(start = rdp(20), end = rdp(16), top = rdp(10), bottom = rdp(4)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                XaniText(copy.t(Copy.InboxTitle), Type.H2, color = Colors.Text, fontSizeOverride = 22f, modifier = Modifier.weight(1f))
+                XaniText(copy.t(Copy.InboxTitle), Type.H2, color = Colors.Text, fontSizeOverride = 24f, modifier = Modifier.weight(1f))
                 Box(
                     Modifier
                         .size(rdp(36))
@@ -208,7 +207,7 @@ fun InboxScreen(
                             .pressable { lane = tab },
                         contentAlignment = Alignment.Center,
                     ) {
-                        XaniText(label, Type.LabelStrong, color = if (on) Color.White else Colors.Sub, fontSizeOverride = 12f)
+                        XaniText(label, Type.LabelStrong, color = if (on) Color.White else Colors.Sub, fontSizeOverride = 13f)
                     }
                 }
             }
@@ -311,7 +310,6 @@ fun InboxScreen(
         }
         }
         shownChat?.let { chat ->
-            Box(Modifier.fillMaxSize())
             Box(
                 Modifier
                     .fillMaxSize()
@@ -387,14 +385,17 @@ private fun ChatList(
     onViewStory: (Int) -> Unit,
     bottom: androidx.compose.ui.unit.Dp,
 ) {
+    val seq = inbox.seq.longValue
     val pinned = inbox.pinned.value
     val muted = inbox.muted.value
     val archived = inbox.archived.value
-    val filtered = remember(query, inbox.chats.size, archived, pinned) {
+    val filtered = remember(query, inbox.chats.size, archived, pinned, seq) {
         inbox.chats.filter { it.id !in archived && (query.isBlank() || it.name.contains(query, true) || it.handle.contains(query, true)) }
             .sortedByDescending { if (it.id in pinned) 1 else 0 }
     }
-    val archivedChats = inbox.chats.filter { it.id in archived }
+    val pinnedChats = remember(filtered, pinned) { filtered.filter { it.id in pinned } }
+    val restChats = remember(filtered, pinned) { filtered.filter { it.id !in pinned } }
+    val archivedChats = remember(inbox.chats.size, archived, seq) { inbox.chats.filter { it.id in archived } }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -455,19 +456,20 @@ private fun ChatList(
                 }
             }
         }
-        if (filtered.any { it.id in pinned }) {
+        if (pinnedChats.isNotEmpty()) {
             item(key = "pinned-label") {
-                XaniText(copy.t(Copy.InboxPinned), Type.Micro, color = Colors.Muted, modifier = Modifier.padding(horizontal = rdp(20), vertical = rdp(6)), fontSizeOverride = 11f)
+                XaniText(copy.t(Copy.InboxPinned), Type.Micro, color = Colors.Muted, modifier = Modifier.padding(horizontal = rdp(20), vertical = rdp(6)), fontSizeOverride = 12f)
+            }
+            items(pinnedChats, key = { it.id }, contentType = { "chat" }) { chat ->
+                ChatRow(chat, muted = chat.id in muted, pinned = true, onOpen = { onOpen(chat.id) }, onContext = { onContext(chat.id) })
             }
         }
-        itemsIndexed(filtered, key = { _, c -> c.id }, contentType = { _, _ -> "chat" }) { idx, chat ->
-            val isPinned = chat.id in pinned
-            val prevPinned = idx > 0 && filtered[idx - 1].id in pinned
-            Column {
-                if (!isPinned && prevPinned) {
-                    XaniText(copy.t(Copy.InboxAll), Type.Micro, color = Colors.Muted, modifier = Modifier.padding(horizontal = rdp(20), vertical = rdp(6)), fontSizeOverride = 11f)
-                }
-                ChatRow(chat, muted = chat.id in muted, pinned = isPinned, onOpen = { onOpen(chat.id) }, onContext = { onContext(chat.id) })
+        if (restChats.isNotEmpty()) {
+            item(key = "all-label") {
+                XaniText(copy.t(Copy.InboxAll), Type.Micro, color = Colors.Muted, modifier = Modifier.padding(horizontal = rdp(20), vertical = rdp(6)), fontSizeOverride = 12f)
+            }
+            items(restChats, key = { it.id }, contentType = { "chat" }) { chat ->
+                ChatRow(chat, muted = chat.id in muted, pinned = false, onOpen = { onOpen(chat.id) }, onContext = { onContext(chat.id) })
             }
         }
         if (archivedChats.isNotEmpty()) {
@@ -558,7 +560,7 @@ private fun ChatRow(
                     chat.name,
                     if (chat.unread > 0) Type.LabelBold else Type.Label,
                     color = if (dim) Colors.Sub else Colors.Text,
-                    fontSizeOverride = 14f,
+                    fontSizeOverride = 17f,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
@@ -566,7 +568,7 @@ private fun ChatRow(
                 if (pinned) XaniText(" 📌", Type.Micro, fontSizeOverride = 10f)
                 if (muted) XaniText(" 🔕", Type.Micro, fontSizeOverride = 10f)
                 Spacer(Modifier.weight(1f))
-                XaniText(chat.time, Type.Micro, color = Colors.Muted, fontSizeOverride = 11f)
+                XaniText(chat.time, Type.Micro, color = Colors.Muted, fontSizeOverride = 12f)
             }
             Spacer(Modifier.height(rdp(3)))
             XaniText(
@@ -611,7 +613,7 @@ private fun NotifyList(inbox: InboxController, copy: Copy, bottom: androidx.comp
                 }
                 Spacer(Modifier.width(rdp(12)))
                 Column(Modifier.weight(1f)) {
-                    XaniText(u.name, Type.LabelBold, color = Colors.Text, fontSizeOverride = 13f)
+                    XaniText(u.name, Type.LabelBold, color = Colors.Text, fontSizeOverride = 15f)
                     XaniText("${copy.t(Copy.InboxFollowedYou)} · ${u.time}", Type.Caption, color = Colors.Sub)
                 }
                 Box(
@@ -644,7 +646,7 @@ private fun NotifyList(inbox: InboxController, copy: Copy, bottom: androidx.comp
                 }
                 Spacer(Modifier.width(rdp(12)))
                 Column(Modifier.weight(1f)) {
-                    XaniText(n.title, Type.LabelStrong, color = Colors.Text, fontSizeOverride = 13f)
+                    XaniText(n.title, Type.LabelStrong, color = Colors.Text, fontSizeOverride = 15f)
                     XaniText(n.msg, Type.Caption, color = Colors.Sub)
                 }
                 XaniText(n.time, Type.Micro, color = Colors.Muted, fontSizeOverride = 11f)

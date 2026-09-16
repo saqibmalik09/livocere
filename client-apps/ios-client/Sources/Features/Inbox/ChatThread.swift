@@ -183,12 +183,12 @@ struct ChatThreadView: View {
                 }
                 .onChange(of: msgs.count) { _ in
                     if let last = msgs.last, last.mine || !scrolledAway {
-                        withAnimation(.easeOut(duration: 0.28)) { proxy.scrollTo(last.id, anchor: .bottom) }
+                        withAnimation(.easeOut(duration: 0.16)) { proxy.scrollTo(last.id, anchor: .bottom) }
                     }
                 }
                 .onChange(of: jumpId) { id in
                     guard id >= 0 else { return }
-                    withAnimation(.easeOut(duration: 0.28)) { proxy.scrollTo(id, anchor: .center) }
+                    withAnimation(.easeOut(duration: 0.16)) { proxy.scrollTo(id, anchor: .center) }
                     blinkId = id
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
                         blinkId = -1
@@ -261,7 +261,7 @@ struct ChatThreadView: View {
                 HStack(spacing: 10 * scale) {
                     initials(chat.initials, color: chat.color, group: chat.group, size: 40)
                     VStack(alignment: .leading, spacing: 2) {
-                        AppText(inbox.displayName(chat), style: Type.labelBold, color: vanish ? .white : Light.text, sizeOverride: 15)
+                        AppText(inbox.displayName(chat), style: Type.labelBold, color: vanish ? .white : Light.text, sizeOverride: 17)
                         AppText(
                             chat.group ? Copy.t(.inboxOnlineShort, ["n": "\(max(chat.members.count, 1))"]) : (vanish ? "Vanish mode on" : Copy.t(.inboxOnline)),
                             style: Type.micro,

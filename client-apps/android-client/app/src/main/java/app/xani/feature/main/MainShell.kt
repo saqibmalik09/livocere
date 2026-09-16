@@ -3,14 +3,19 @@ package app.xani.feature.main
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
 import app.xani.core.device.rememberDeviceClass
 import app.xani.core.isolate.FeatureGate
 import app.xani.feature.create.CreateScreen
@@ -25,18 +30,19 @@ import app.xani.ui.theme.MatchWindowTo
 import app.xani.ui.theme.SystemBarIcons
 
 /**
- * Five-tab shell. Home stays composed when the user leaves it on mid/high devices
- * so returning to the feed is a layer change, not a remount. Games, Create and
- * Inbox are reserved slots: a failure there cannot dispose Home.
+ * Five-tab shell. Visited tabs stay composed on mid/high devices so switching
+ * is a layer change, not a remount. A failure in one slot cannot dispose Home.
  */
 @Composable
 fun MainShell() {
     val device = rememberDeviceClass()
     val copy = rememberCopy()
     var tab by rememberSaveable { mutableStateOf(MainTab.Home) }
+    var visited by remember { mutableStateOf(setOf(MainTab.Home)) }
     var inboxImmersive by rememberSaveable { mutableStateOf(false) }
     var inboxUnread by rememberSaveable { mutableStateOf(0) }
     val reserve = feedBottomReserve()
+    val pinOff = device.pinHomeOffTab
 
     val chromeLight = if (tab.cinematic) false else !Colors.isDark
     SystemBarIcons(lightBackground = chromeLight)
@@ -46,30 +52,52 @@ fun MainShell() {
         tab = MainTab.Home
     }
 
-    val pinHome = device.pinHomeOffTab || tab == MainTab.Home
+    fun go(next: MainTab) {
+        if (tab == next) return
+        inboxImmersive = false
+        visited = visited + next
+        tab = next
+    }
+
     val hideBar = tab == MainTab.Inbox && inboxImmersive
+    val showHome = pinOff || tab == MainTab.Home
+    fun keep(t: MainTab) = tab == t || (pinOff && t in visited)
 
     CompositionLocalProvider(LocalFeedBottomReserve provides reserve) {
         Box(Modifier.fillMaxSize()) {
-            if (pinHome) {
-                FeatureGate(name = "home") {
-                    HomeScreen(active = tab == MainTab.Home, device = device, copy = copy)
+            if (showHome) {
+                AlivePane(active = tab == MainTab.Home) {
+                    FeatureGate(name = "home") {
+                        HomeScreen(active = tab == MainTab.Home, device = device, copy = copy)
+                    }
                 }
             }
-
-            if (tab != MainTab.Home) {
-                FeatureGate(name = tab.name.lowercase(), light = chromeLight) {
-                    when (tab) {
-                        MainTab.Games -> GamesScreen(copy)
-                        MainTab.Create -> CreateScreen(copy)
-                        MainTab.Inbox -> InboxScreen(
+            if (keep(MainTab.Games)) {
+                AlivePane(active = tab == MainTab.Games) {
+                    FeatureGate(name = "games", light = chromeLight) { GamesScreen(copy) }
+                }
+            }
+            if (keep(MainTab.Create)) {
+                AlivePane(active = tab == MainTab.Create) {
+                    FeatureGate(name = "create", light = chromeLight) { CreateScreen(copy) }
+                }
+            }
+            if (keep(MainTab.Inbox)) {
+                AlivePane(active = tab == MainTab.Inbox) {
+                    FeatureGate(name = "inbox", light = chromeLight) {
+                        InboxScreen(
                             copy = copy,
                             device = device,
                             onImmersive = { inboxImmersive = it },
                             onUnread = { inboxUnread = it },
                         )
-                        MainTab.Profile -> ProfileScreen(copy = copy, device = device)
-                        MainTab.Home -> Unit
+                    }
+                }
+            }
+            if (keep(MainTab.Profile)) {
+                AlivePane(active = tab == MainTab.Profile) {
+                    FeatureGate(name = "profile", light = chromeLight) {
+                        ProfileScreen(copy = copy, device = device)
                     }
                 }
             }
@@ -77,15 +105,28 @@ fun MainShell() {
             if (!hideBar) {
                 MainBottomBar(
                     tab = tab,
-                    onTab = {
-                        inboxImmersive = false
-                        tab = it
-                    },
+                    onTab = { go(it) },
                     copy = copy,
                     inboxUnread = inboxUnread,
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    modifier = Modifier.align(Alignment.BottomCenter).zIndex(2f),
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun AlivePane(
+    active: Boolean,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .zIndex(if (active) 1f else 0f)
+            .then(if (active) Modifier else Modifier.offset { IntOffset(-10_000, 0) })
+            .graphicsLayer { alpha = if (active) 1f else 0f },
+    ) {
+        content()
     }
 }
