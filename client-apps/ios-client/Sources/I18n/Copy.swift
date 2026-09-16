@@ -32,7 +32,7 @@ enum CopyKey: String {
     case inboxCreateGroup, inboxCreateGroupSub, inboxMediaVis, inboxSavingMedia, inboxNotSavingMedia
     case inboxMsgPin, inboxMsgUnpin, inboxDownload, inboxTranslate, inboxForwarding
     case inboxWriteMsg, inboxYourReactions, inboxReactions, inboxTapToRemove, inboxYou, inboxCustomize, inboxSearchShort, inboxSendBtn
-    case inboxAddToStory, inboxWhatsApp, inboxCopyLink, inboxWhatsAppStatus, inboxSnapchat, inboxMessenger, inboxSms, inboxLink, inboxFacebook
+    case inboxAddToStory, inboxShareStoryShort, inboxWhatsApp, inboxCopyLink, inboxWhatsAppStatus, inboxShareStatusShort, inboxSnapchat, inboxMessenger, inboxSms, inboxLink, inboxFacebook
     case inboxJustNow, inboxMinutesAgo
     case inboxPaste, inboxSelectAll, inboxImages, inboxReels, inboxCopied, inboxDocs, inboxLinks
     case inboxAllowPhotos
@@ -132,8 +132,8 @@ private let En: [CopyKey: String] = [
     .inboxWriteMsg: "Write a message...", .inboxYourReactions: "Your reactions",
     .inboxReactions: "Reactions", .inboxTapToRemove: "Tap to remove", .inboxYou: "You",
     .inboxCustomize: "Customize", .inboxSearchShort: "Search", .inboxSendBtn: "Send",
-    .inboxAddToStory: "Add to story", .inboxWhatsApp: "WhatsApp", .inboxCopyLink: "Copy link",
-    .inboxWhatsAppStatus: "WhatsApp Status", .inboxSnapchat: "Snapchat",
+    .inboxAddToStory: "Add to story", .inboxShareStoryShort: "Story", .inboxWhatsApp: "WhatsApp", .inboxCopyLink: "Copy link",
+    .inboxWhatsAppStatus: "WhatsApp Status", .inboxShareStatusShort: "Status", .inboxSnapchat: "Snapchat",
     .inboxMessenger: "Messenger", .inboxSms: "SMS", .inboxLink: "Link", .inboxFacebook: "Facebook",
     .inboxJustNow: "Just now", .inboxMinutesAgo: "{n} minutes ago",
     .inboxPaste: "Paste", .inboxSelectAll: "Select all",

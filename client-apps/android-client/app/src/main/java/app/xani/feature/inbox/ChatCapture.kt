@@ -132,6 +132,28 @@ internal fun copyShareUri(context: Context, raw: String, video: Boolean): Uri? {
     }
 }
 
+internal fun saveSharedMedia(context: Context, raw: String, video: Boolean): Boolean {
+    val src = copyShareUri(context, raw, video) ?: return false
+    val name = "chat_${System.nanoTime()}${if (video) ".mp4" else ".jpg"}"
+    val values = android.content.ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+        put(MediaStore.MediaColumns.MIME_TYPE, if (video) "video/mp4" else "image/jpeg")
+        if (Build.VERSION.SDK_INT >= 29) {
+            put(
+                MediaStore.MediaColumns.RELATIVE_PATH,
+                if (video) android.os.Environment.DIRECTORY_MOVIES else android.os.Environment.DIRECTORY_PICTURES,
+            )
+        }
+    }
+    val table = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+    val dest = context.contentResolver.insert(table, values) ?: return false
+    return runCatching {
+        context.contentResolver.openInputStream(src)?.use { input ->
+            context.contentResolver.openOutputStream(dest)?.use { output -> input.copyTo(output) }
+        } != null
+    }.getOrDefault(false)
+}
+
 class VoiceCapture(private val context: Context) {
     private var recorder: MediaRecorder? = null
     private var file: File? = null

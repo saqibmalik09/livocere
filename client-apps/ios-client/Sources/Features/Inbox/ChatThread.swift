@@ -221,9 +221,9 @@ struct ChatThreadView: View {
         .overlay(reactOverlay)
         .overlay(moreOverlay)
         .overlay(emojiOverlay)
+        .overlay(mediaOverlay)
         .overlay(forwardOverlay)
         .overlay(infoOverlay)
-        .overlay(mediaOverlay)
         .overlay(eventOverlay)
         .overlay(alignment: .bottom) {
             if copied {
@@ -801,17 +801,14 @@ struct ChatThreadView: View {
     @ViewBuilder
     private var mediaOverlay: some View {
         if let m = viewMedia {
-            ZStack(alignment: .topLeading) {
-                Color.black.ignoresSafeArea()
-                LocalThumb(url: m.mediaURL, fallback: 0x111111)
-                    .ignoresSafeArea()
-                Button { viewMedia = nil } label: {
-                    Circle().fill(Color.black.opacity(0.45)).frame(width: 40 * scale, height: 40 * scale)
-                        .overlay(ChatIco.close(.white, side: 16 * scale))
+            MediaViewer(
+                msg: m,
+                onClose: { viewMedia = nil },
+                onForward: { forward = m },
+                onReply: { text in
+                    inbox.send(chatId: chat.id, text: text, replyTo: m.id)
                 }
-                .padding(.top, insets.top)
-                .padding(12 * scale)
-            }
+            )
         }
     }
 
@@ -842,6 +839,123 @@ private struct ChatKeyboardDismiss: ViewModifier {
             content.scrollDismissesKeyboard(.immediately)
         } else {
             content
+        }
+    }
+}
+
+private struct MediaViewer: View {
+    let msg: ChatMessage
+    let onClose: () -> Void
+    let onForward: () -> Void
+    let onReply: (String) -> Void
+    @Environment(\.uiScale) private var scale
+    @Environment(\.systemSafeInsets) private var insets
+    @State private var chrome = true
+    @State private var draft = ""
+    @State private var hint: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            LocalThumb(url: msg.mediaURL, fallback: 0x111111)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    withAnimation(.easeInOut(duration: 0.22)) { chrome.toggle() }
+                    if !chrome {
+                        focused = false
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                }
+            if chrome {
+                VStack {
+                    HStack(spacing: 10 * scale) {
+                        Button(action: onClose) {
+                            Circle().fill(Color.white.opacity(0.16)).frame(width: 36 * scale, height: 36 * scale)
+                                .overlay(ChatIco.close(.white, side: 16 * scale))
+                        }
+                        Circle()
+                            .fill(Color(rgb: msg.color))
+                            .frame(width: 34 * scale, height: 34 * scale)
+                            .overlay(AppText(msg.initials, style: Type.labelBold, color: .white, sizeOverride: 12))
+                        VStack(alignment: .leading, spacing: 1 * scale) {
+                            AppText(msg.mine ? Copy.t(.inboxYou) : msg.from, style: Type.labelBold, color: .white, sizeOverride: 14)
+                            AppText(msg.time, style: Type.micro, color: .white.opacity(0.72), sizeOverride: 11)
+                        }
+                        Spacer(minLength: 0)
+                        Button(action: save) {
+                            Circle().fill(Color.white.opacity(0.16)).frame(width: 36 * scale, height: 36 * scale)
+                                .overlay(ChatIco.download(.white, side: 16 * scale))
+                        }
+                        Button(action: onForward) {
+                            Circle().fill(Color.white.opacity(0.16)).frame(width: 36 * scale, height: 36 * scale)
+                                .overlay(ChatIco.forward(.white, side: 16 * scale))
+                        }
+                    }
+                    .padding(.horizontal, 10 * scale)
+                    .padding(.top, insets.top + 8 * scale)
+                    .padding(.bottom, 16 * scale)
+                    .background(LinearGradient(colors: [Color.black.opacity(0.58), Color.clear], startPoint: .top, endPoint: .bottom))
+                    Spacer()
+                    if msg.kind == .video {
+                        Circle().fill(Color.white.opacity(0.92)).frame(width: 64 * scale, height: 64 * scale)
+                            .overlay(ChatIco.play(Color(rgb: 0x111111), side: 24 * scale))
+                        Spacer()
+                    }
+                    HStack(spacing: 8 * scale) {
+                        TextField(Copy.t(.inboxWriteMsg), text: $draft)
+                            .focused($focused)
+                            .foregroundColor(.white)
+                            .padding(.leading, 14 * scale)
+                            .padding(.vertical, 10 * scale)
+                        Button {
+                            let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !text.isEmpty else { return }
+                            onReply(text)
+                            draft = ""
+                            focused = false
+                        } label: {
+                            ZStack {
+                                Circle().fill(Color.white.opacity(0.2))
+                                Circle().fill(Gradients.brand).opacity(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0 : 1)
+                                ChatIco.sendTri(.white, side: 18 * scale)
+                            }
+                            .frame(width: 40 * scale, height: 40 * scale)
+                        }
+                        .padding(6 * scale)
+                    }
+                    .background(Color.white.opacity(0.14))
+                    .clipShape(Capsule())
+                    .padding(.horizontal, 12 * scale)
+                    .padding(.bottom, insets.bottom + 10 * scale)
+                    .background(LinearGradient(colors: [Color.clear, Color.black.opacity(0.62)], startPoint: .top, endPoint: .bottom))
+                }
+                .transition(.opacity)
+            }
+            if let hint {
+                AppText(hint, style: Type.micro, color: .white, sizeOverride: 12)
+                    .padding(.horizontal, 14 * scale)
+                    .padding(.vertical, 6 * scale)
+                    .background(Color.black.opacity(0.9))
+                    .clipShape(Capsule())
+                    .padding(.bottom, 88 * scale)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+            }
+        }
+        .animation(.easeInOut(duration: 0.22), value: chrome)
+    }
+
+    private func save() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            var ok = false
+            if let url = msg.mediaURL, let data = try? Data(contentsOf: url), let img = UIImage(data: data) {
+                UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
+                ok = true
+            }
+            DispatchQueue.main.async {
+                hint = Copy.t(ok ? .inboxCopied : .inboxDownload)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { hint = nil }
+            }
         }
     }
 }

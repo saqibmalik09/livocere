@@ -2,6 +2,10 @@ package app.xani.feature.inbox
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -36,6 +40,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -681,23 +687,6 @@ fun ChatThread(
     infoMsg?.let { info ->
         MessageInfoSheet(copy, info, theme, onDismiss = { infoMsg = null })
     }
-    val fwd = forward
-    if (fwd != null) {
-        ForwardPickSheet(
-            inbox = inbox,
-            copy = copy,
-            preview = fwd.text.ifBlank { previewOf(fwd) },
-            mediaUri = fwd.mediaUri,
-            kind = fwd.kind,
-            onDismiss = { forward = null },
-        ) { targets, note ->
-            targets.forEach { dest ->
-                inbox.send(dest.id, fwd.text.ifBlank { previewOf(fwd) }, kind = fwd.kind, mediaUri = fwd.mediaUri)
-                if (note.isNotBlank()) inbox.send(dest.id, note)
-            }
-            forward = null
-        }
-    }
     if (copied) {
         Box(
             Modifier
@@ -728,23 +717,31 @@ fun ChatThread(
         )
     }
     viewMedia?.let { m ->
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black),
-        ) {
-            LocalThumb(uri = m.mediaUri, modifier = Modifier.fillMaxSize(), fallback = Color.Black)
-            Box(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(rdp(12))
-                    .size(rdp(40))
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .pressable { viewMedia = null },
-                contentAlignment = Alignment.Center,
-            ) { ChatIco.Close(Color.White, rdp(16)) }
+        MediaViewer(
+            msg = m,
+            copy = copy,
+            onClose = { viewMedia = null },
+            onForward = { forward = m },
+            onReply = { text ->
+                inbox.send(chat.id, text, replyTo = m.id)
+            },
+        )
+    }
+    val fwd = forward
+    if (fwd != null) {
+        ForwardPickSheet(
+            inbox = inbox,
+            copy = copy,
+            preview = fwd.text.ifBlank { previewOf(fwd) },
+            mediaUri = fwd.mediaUri,
+            kind = fwd.kind,
+            onDismiss = { forward = null },
+        ) { targets, note ->
+            targets.forEach { dest ->
+                inbox.send(dest.id, fwd.text.ifBlank { previewOf(fwd) }, kind = fwd.kind, mediaUri = fwd.mediaUri)
+                if (note.isNotBlank()) inbox.send(dest.id, note)
+            }
+            forward = null
         }
     }
     editEvent?.let { ev ->
@@ -1526,6 +1523,205 @@ private fun ShareSheet(
                     Spacer(Modifier.width(rdp(12)))
                     XaniText(c.name, Type.LabelStrong, color = if (vanish) Color.White else Color(0xFF111111))
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaViewer(
+    msg: ChatMessage,
+    copy: Copy,
+    onClose: () -> Unit,
+    onForward: () -> Unit,
+    onReply: (String) -> Unit,
+) {
+    var chrome by remember { mutableStateOf(true) }
+    var draft by remember { mutableStateOf("") }
+    var hint by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val video = msg.kind == MsgKind.Video
+    Box(Modifier.fillMaxSize().background(Color.Black).imePadding()) {
+        LocalThumb(
+            uri = msg.mediaUri,
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(chrome) {
+                    detectTapGestures {
+                        chrome = !chrome
+                        if (!chrome) {
+                            keyboard?.hide()
+                            focus.clearFocus()
+                        }
+                    }
+                },
+            fallback = Color.Black,
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+        )
+        AnimatedVisibility(
+            visible = chrome,
+            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(220, easing = FastOutSlowInEasing)),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            if (video) {
+                Box(
+                    Modifier
+                        .size(rdp(64))
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.92f)),
+                    contentAlignment = Alignment.Center,
+                ) { ChatIco.Play(Color(0xFF111111), rdp(24)) }
+            }
+        }
+        AnimatedVisibility(
+            visible = chrome,
+            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(220, easing = FastOutSlowInEasing)),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Black.copy(alpha = 0.58f), Color.Transparent),
+                        ),
+                    )
+                    .statusBarsPadding()
+                    .padding(horizontal = rdp(10), vertical = rdp(8)),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(rdp(36))
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .pressable(onClick = onClose),
+                        contentAlignment = Alignment.Center,
+                    ) { ChatIco.Close(Color.White, rdp(16)) }
+                    Spacer(Modifier.width(rdp(10)))
+                    Box(
+                        Modifier.size(rdp(34)).clip(CircleShape).background(Color(msg.color)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        XaniText(msg.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+                    }
+                    Spacer(Modifier.width(rdp(8)))
+                    Column(Modifier.weight(1f)) {
+                        XaniText(
+                            if (msg.mine) copy.t(Copy.InboxYou) else msg.from,
+                            Type.LabelBold,
+                            color = Color.White,
+                            fontSizeOverride = 14f,
+                            maxLines = 1,
+                        )
+                        XaniText(msg.time, Type.Micro, color = Color.White.copy(alpha = 0.72f), fontSizeOverride = 11f)
+                    }
+                    Box(
+                        Modifier
+                            .size(rdp(36))
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .pressable {
+                                val uri = msg.mediaUri
+                                if (uri.isNullOrBlank()) return@pressable
+                                scope.launch {
+                                    val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        saveSharedMedia(context, uri, video)
+                                    }
+                                    hint = copy.t(if (ok) Copy.InboxCopied else Copy.InboxDownload)
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) { ChatIco.Download(Color.White, rdp(16)) }
+                    Spacer(Modifier.width(rdp(8)))
+                    Box(
+                        Modifier
+                            .size(rdp(36))
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .pressable(onClick = onForward),
+                        contentAlignment = Alignment.Center,
+                    ) { ChatIco.Forward(Color.White, rdp(16)) }
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = chrome,
+            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(220, easing = FastOutSlowInEasing)),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.62f)),
+                        ),
+                    )
+                    .navigationBarsPadding()
+                    .padding(horizontal = rdp(12), vertical = rdp(10)),
+            ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(rdp(24)))
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .padding(start = rdp(14), end = rdp(6), top = rdp(6), bottom = rdp(6)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BasicTextField(
+                    value = draft,
+                    onValueChange = { draft = it.take(400) },
+                    modifier = Modifier.weight(1f).padding(vertical = rdp(8)),
+                    textStyle = Type.Label.copy(color = Color.White),
+                    cursorBrush = SolidColor(Color.White),
+                    maxLines = 4,
+                    decorationBox = { inner ->
+                        Box {
+                            if (draft.isEmpty()) {
+                                XaniText(copy.t(Copy.InboxWriteMsg), Type.Label, color = Color.White.copy(alpha = 0.55f))
+                            }
+                            inner()
+                        }
+                    },
+                )
+                val ready = draft.isNotBlank()
+                Box(
+                    Modifier
+                        .size(rdp(40))
+                        .clip(CircleShape)
+                        .background(if (ready) Brush.linearGradient(listOf(Dark.Primary, Dark.Accent)) else Brush.linearGradient(listOf(Color(0x33FFFFFF), Color(0x33FFFFFF))))
+                        .pressable(enabled = chrome && ready) {
+                            onReply(draft.trim())
+                            draft = ""
+                            keyboard?.hide()
+                            focus.clearFocus()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) { ChatIco.SendTri(if (ready) Color.White else Color.White.copy(alpha = 0.45f), rdp(18)) }
+            }
+            }
+        }
+        hint?.let { msgText ->
+            LaunchedEffect(msgText) {
+                kotlinx.coroutines.delay(1200)
+                hint = null
+            }
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = rdp(88))
+                    .clip(RoundedCornerShape(rdp(16)))
+                    .background(Color(0xE6111111))
+                    .padding(horizontal = rdp(14), vertical = rdp(6)),
+            ) {
+                XaniText(msgText, Type.Micro, color = Color.White, fontSizeOverride = 12f)
             }
         }
     }

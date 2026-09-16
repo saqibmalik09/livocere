@@ -200,9 +200,11 @@ class Copy(private val lang: String) {
         const val InboxTranslate = "inbox.translate"
         const val InboxForwarding = "inbox.forwarding"
         const val InboxAddToStory = "inbox.add_to_story"
+        const val InboxFwdStory = "inbox.fwd_story"
         const val InboxWhatsApp = "inbox.whatsapp"
         const val InboxCopyLink = "inbox.copy_link"
         const val InboxWhatsAppStatus = "inbox.whatsapp_status"
+        const val InboxFwdStatus = "inbox.fwd_status"
         const val InboxSnapchat = "inbox.snapchat"
         const val InboxMessenger = "inbox.messenger"
         const val InboxSms = "inbox.sms"
@@ -430,9 +432,11 @@ private val En = mapOf(
     Copy.InboxTranslate to "Translate",
     Copy.InboxForwarding to "Forwarding",
     Copy.InboxAddToStory to "Add to story",
+    Copy.InboxFwdStory to "Story",
     Copy.InboxWhatsApp to "WhatsApp",
     Copy.InboxCopyLink to "Copy link",
     Copy.InboxWhatsAppStatus to "WhatsApp Status",
+    Copy.InboxFwdStatus to "Status",
     Copy.InboxSnapchat to "Snapchat",
     Copy.InboxMessenger to "Messenger",
     Copy.InboxSms to "SMS",

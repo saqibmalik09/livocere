@@ -27,9 +27,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -452,7 +451,7 @@ internal fun ForwardPickSheet(
     )
     fun settle() {
         dragging = false
-        if (target < 0.22f) {
+        if (target < 0.38f) {
             closing = true
             target = 0.02f
         } else {
@@ -465,7 +464,7 @@ internal fun ForwardPickSheet(
             if (available.y < 0f && target < 0.92f) {
                 dragging = true
                 closing = false
-                val next = (target - available.y / screenPx).coerceIn(0.20f, 0.92f)
+                val next = (target - available.y / screenPx).coerceIn(0.04f, 0.92f)
                 val used = (target - next) * screenPx
                 target = next
                 return Offset(0f, -used)
@@ -476,7 +475,7 @@ internal fun ForwardPickSheet(
             if (available.y > 0f) {
                 dragging = true
                 closing = false
-                val next = (target - available.y / screenPx).coerceIn(0.20f, 0.92f)
+                val next = (target - available.y / screenPx).coerceIn(0.04f, 0.92f)
                 val used = (target - next) * screenPx
                 target = next
                 return Offset(0f, used)
@@ -495,7 +494,7 @@ internal fun ForwardPickSheet(
             onDragCancel = { settle() },
             onVerticalDrag = { change, amount ->
                 change.consume()
-                target = (target - amount / screenPx).coerceIn(0.20f, 0.92f)
+                target = (target - amount / screenPx).coerceIn(0.04f, 0.92f)
             },
         )
     }
@@ -518,14 +517,19 @@ internal fun ForwardPickSheet(
                 .background(Color.White)
                 .imePadding()
                 .navigationBarsPadding()
-                .nestedScroll(nested)
-                .then(sheetDrag),
+                .nestedScroll(nested),
         ) {
-            Box(Modifier.fillMaxWidth().height(rdp(28)), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(rdp(28))
+                    .then(sheetDrag),
+                contentAlignment = Alignment.Center,
+            ) {
                 Box(Modifier.width(rdp(40)).height(rdp(4)).clip(RoundedCornerShape(rdp(2))).background(Color(0xFFE0E0E0)))
             }
             Row(
-                Modifier.padding(horizontal = rdp(16), vertical = rdp(4)),
+                Modifier.padding(horizontal = rdp(16), vertical = rdp(2)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 XaniText(copy.t(Copy.InboxForward), Type.LabelBold, color = Color(0xFF111111), modifier = Modifier.weight(1f), fontSizeOverride = 16f)
@@ -590,21 +594,21 @@ internal fun ForwardPickSheet(
                     },
                 )
             }
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                modifier = Modifier.weight(1f).padding(horizontal = rdp(12)),
-                contentPadding = PaddingValues(bottom = rdp(8)),
-                verticalArrangement = Arrangement.spacedBy(rdp(16)),
-                horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+            LazyRow(
+                modifier = Modifier.fillMaxWidth().padding(vertical = rdp(8)),
+                contentPadding = PaddingValues(horizontal = rdp(16)),
+                horizontalArrangement = Arrangement.spacedBy(rdp(16)),
             ) {
                 items(people, key = { it.id }) { c ->
                     val on = c.id in picked
                     Column(
-                        Modifier.pointerInput(c.id, on) {
-                            detectTapGestures {
-                                if (on) picked.remove(c.id) else picked.add(c.id)
-                            }
-                        },
+                        Modifier
+                            .width(rdp(72))
+                            .pointerInput(c.id, on) {
+                                detectTapGestures {
+                                    if (on) picked.remove(c.id) else picked.add(c.id)
+                                }
+                            },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box {
@@ -632,26 +636,28 @@ internal fun ForwardPickSheet(
                     }
                 }
             }
+            Spacer(Modifier.weight(1f))
             if (picked.isEmpty()) {
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = rdp(16), vertical = rdp(12)),
-                    horizontalArrangement = Arrangement.spacedBy(rdp(14)),
+                        .padding(start = rdp(16), end = rdp(16), top = rdp(14), bottom = rdp(22)),
+                    horizontalArrangement = Arrangement.spacedBy(rdp(16)),
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    FwdShareChip(copy.t(Copy.InboxAddToStory), Color(0xFF111111), { ChatIco.ShareStory(Color.White, rdp(22)) }) {
+                    FwdShareChip(copy.t(Copy.InboxFwdStory), Color(0xFF111111), { ChatIco.ShareStory(Color.White, rdp(22)) }) {
                         inbox.myStory.value = preview
                         hint = copy.t(Copy.InboxAddToStory)
                     }
-                    FwdShareChip(copy.t(Copy.InboxWhatsApp), Color(0xFF25D366), { ChatIco.ShareWhatsApp(Color.White, rdp(22)) }) {
+                    FwdShareChip(copy.t(Copy.InboxWhatsApp), Color(0xFF25D366), { ChatIco.ShareWhatsApp(Color.White, rdp(26)) }) {
                         scope.launch { launchShare(context, preview, mediaUri, kind, "com.whatsapp") }
                     }
-                    FwdShareChip(copy.t(Copy.InboxCopyLink), Color(0xFF6B7280), { ChatIco.Link(Color.White, rdp(18)) }) {
+                    FwdShareChip(copy.t(Copy.InboxCopyAction), Color(0xFF6B7280), { ChatIco.Link(Color.White, rdp(18)) }) {
                         clipboard.setText(AnnotatedString(shareLink))
                         hint = copy.t(Copy.InboxCopied)
                     }
-                    FwdShareChip(copy.t(Copy.InboxWhatsAppStatus), Color(0xFF128C7E), { ChatIco.ShareStatus(Color.White, rdp(22)) }) {
+                    FwdShareChip(copy.t(Copy.InboxFwdStatus), Color(0xFF128C7E), { ChatIco.ShareStatus(Color.White, rdp(22)) }) {
                         scope.launch { launchShare(context, preview, mediaUri, kind, "com.whatsapp") }
                     }
                     FwdShareChip(copy.t(Copy.InboxSnapchat), Color(0xFFFFFC00), { ChatIco.ShareSnap(Color(0xFF111111), rdp(22)) }) {
@@ -745,15 +751,22 @@ private fun FwdShareChip(
     onClick: () -> Unit,
 ) {
     Column(
-        Modifier.pressable(onClick = onClick).width(rdp(72)),
+        Modifier.pressable(onClick = onClick).width(rdp(68)),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
-            Modifier.size(rdp(52)).clip(CircleShape).background(bg),
+            Modifier.size(rdp(56)).clip(CircleShape).background(bg),
             contentAlignment = Alignment.Center,
         ) { icon() }
-        Spacer(Modifier.height(rdp(6)))
-        XaniText(label, Type.Micro, color = Color(0xFF333333), fontSizeOverride = 10f, maxLines = 2)
+        Spacer(Modifier.height(rdp(8)))
+        XaniText(
+            label,
+            Type.Micro,
+            color = Color(0xFF333333),
+            fontSizeOverride = 11f,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -912,7 +925,7 @@ internal fun ReactorsSheet(
     val screenPx = with(density) { LocalConfiguration.current.screenHeightDp * density.density }
     fun settle() {
         dragging = false
-        if (target < 0.22f) {
+        if (target < 0.38f) {
             closing = true
             target = 0.02f
         } else {
@@ -925,7 +938,7 @@ internal fun ReactorsSheet(
             if (available.y < 0f && target < 0.92f) {
                 dragging = true
                 closing = false
-                val next = (target - available.y / screenPx).coerceIn(0.20f, 0.92f)
+                val next = (target - available.y / screenPx).coerceIn(0.04f, 0.92f)
                 val used = (target - next) * screenPx
                 target = next
                 return Offset(0f, -used)
@@ -936,7 +949,7 @@ internal fun ReactorsSheet(
             if (available.y > 0f) {
                 dragging = true
                 closing = false
-                val next = (target - available.y / screenPx).coerceIn(0.20f, 0.92f)
+                val next = (target - available.y / screenPx).coerceIn(0.04f, 0.92f)
                 val used = (target - next) * screenPx
                 target = next
                 return Offset(0f, used)
@@ -955,7 +968,7 @@ internal fun ReactorsSheet(
             onDragCancel = { settle() },
             onVerticalDrag = { change, amount ->
                 change.consume()
-                target = (target - amount / screenPx).coerceIn(0.20f, 0.92f)
+                target = (target - amount / screenPx).coerceIn(0.04f, 0.92f)
             },
         )
     }
@@ -977,10 +990,15 @@ internal fun ReactorsSheet(
                 .clip(RoundedCornerShape(topStart = rdp(22), topEnd = rdp(22)))
                 .background(Color.White)
                 .navigationBarsPadding()
-                .nestedScroll(nested)
-                .then(sheetDrag),
+                .nestedScroll(nested),
         ) {
-            Box(Modifier.fillMaxWidth().height(rdp(28)), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(rdp(28))
+                    .then(sheetDrag),
+                contentAlignment = Alignment.Center,
+            ) {
                 Box(Modifier.width(rdp(40)).height(rdp(4)).clip(RoundedCornerShape(rdp(2))).background(Color(0xFFE0E0E0)))
             }
             Box(Modifier.fillMaxWidth().padding(bottom = rdp(8)), contentAlignment = Alignment.Center) {

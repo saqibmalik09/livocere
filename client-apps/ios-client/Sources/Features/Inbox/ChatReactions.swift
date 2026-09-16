@@ -342,8 +342,8 @@ struct ForwardPickSheet: View {
                     .padding(.horizontal, 16 * scale)
                     .padding(.vertical, 8 * scale)
 
-                    ScrollView {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 16 * scale) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 16 * scale) {
                             ForEach(people) { c in
                                 let on = picked.contains(c.id)
                                 VStack(spacing: 6 * scale) {
@@ -361,6 +361,7 @@ struct ForwardPickSheet: View {
                                         }
                                     }
                                     AppText(c.name, style: Type.micro, color: Color(rgb: 0x333333), sizeOverride: 11, lineLimit: 1)
+                                        .frame(width: 72 * scale)
                                 }
                                 .contentShape(Rectangle())
                                 .onTapGesture {
@@ -368,26 +369,25 @@ struct ForwardPickSheet: View {
                                 }
                             }
                         }
-                        .padding(.horizontal, 12 * scale)
+                        .padding(.horizontal, 16 * scale)
+                        .padding(.vertical, 8 * scale)
                     }
-                    .scrollDisabled(false)
-                    .frame(maxHeight: .infinity)
-
+                    Spacer(minLength: 0)
                     if picked.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 14 * scale) {
-                                shareChip(Copy.t(.inboxAddToStory), Color(rgb: 0x111111), { ChatIco.shareStory(.white, side: 22 * scale) }) {
+                            HStack(spacing: 16 * scale) {
+                                shareChip(Copy.t(.inboxShareStoryShort), Color(rgb: 0x111111), { ChatIco.shareStory(.white, side: 22 * scale) }) {
                                     inbox.myStory = preview
                                     hint = Copy.t(.inboxAddToStory)
                                 }
-                                shareChip(Copy.t(.inboxWhatsApp), Color(rgb: 0x25D366), { ChatIco.shareWhatsApp(.white, side: 22 * scale) }) {
+                                shareChip(Copy.t(.inboxWhatsApp), Color(rgb: 0x25D366), { ChatIco.shareWhatsApp(.white, side: 26 * scale) }) {
                                     presentShare()
                                 }
-                                shareChip(Copy.t(.inboxCopyLink), Color(rgb: 0x6B7280), { ChatIco.link(.white, side: 18 * scale) }) {
+                                shareChip(Copy.t(.inboxCopyAction), Color(rgb: 0x6B7280), { ChatIco.link(.white, side: 18 * scale) }) {
                                     UIPasteboard.general.string = shareLink
                                     hint = Copy.t(.inboxCopied)
                                 }
-                                shareChip(Copy.t(.inboxWhatsAppStatus), Color(rgb: 0x128C7E), { ChatIco.shareStatus(.white, side: 22 * scale) }) {
+                                shareChip(Copy.t(.inboxShareStatusShort), Color(rgb: 0x128C7E), { ChatIco.shareStatus(.white, side: 22 * scale) }) {
                                     presentShare()
                                 }
                                 shareChip(Copy.t(.inboxSnapchat), Color(rgb: 0xFFFC00), { ChatIco.shareSnap(Color(rgb: 0x111111), side: 22 * scale) }) {
@@ -411,7 +411,8 @@ struct ForwardPickSheet: View {
                                 }
                             }
                             .padding(.horizontal, 16 * scale)
-                            .padding(.vertical, 12 * scale)
+                            .padding(.top, 14 * scale)
+                            .padding(.bottom, 22 * scale)
                         }
                     } else {
                         VStack(spacing: 10 * scale) {
@@ -458,12 +459,12 @@ struct ForwardPickSheet: View {
                     DragGesture(minimumDistance: 10)
                         .onChanged { v in
                             if origin == nil { origin = frac }
-                            frac = min(0.92, max(0.20, (origin ?? frac) - v.translation.height / geo.size.height))
+                            frac = min(0.92, max(0.04, (origin ?? frac) - v.translation.height / geo.size.height))
                         }
                         .onEnded { _ in
-                            let close = frac < 0.22
+                            let close = frac < 0.38
                             origin = nil
-                            withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                            withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) {
                                 frac = close ? 0.02 : min(0.92, max(0.42, frac))
                             }
                             if close {
@@ -477,7 +478,7 @@ struct ForwardPickSheet: View {
         .onAppear {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             frac = 0.04
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) { frac = 0.62 }
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.9)) { frac = 0.62 }
         }
     }
 
@@ -505,10 +506,10 @@ struct ForwardPickSheet: View {
 
     private func shareChip<V: View>(_ label: String, _ bg: Color, _ icon: () -> V, _ tap: @escaping () -> Void) -> some View {
         Button(action: tap) {
-            VStack(spacing: 6 * scale) {
-                Circle().fill(bg).frame(width: 52 * scale, height: 52 * scale).overlay(icon())
-                AppText(label, style: Type.micro, color: Color(rgb: 0x333333), sizeOverride: 10, lineLimit: 2)
-                    .frame(width: 72 * scale)
+            VStack(spacing: 8 * scale) {
+                Circle().fill(bg).frame(width: 56 * scale, height: 56 * scale).overlay(icon())
+                AppText(label, style: Type.micro, color: Color(rgb: 0x333333), sizeOverride: 11, lineLimit: 1)
+                    .frame(width: 68 * scale)
             }
         }
         .buttonStyle(.plain)
@@ -655,10 +656,10 @@ struct ReactorsSheet: View {
                     DragGesture(minimumDistance: 10)
                         .onChanged { v in
                             if origin == nil { origin = frac }
-                            frac = min(0.92, max(0.20, (origin ?? frac) - v.translation.height / geo.size.height))
+                            frac = min(0.92, max(0.04, (origin ?? frac) - v.translation.height / geo.size.height))
                         }
                         .onEnded { _ in
-                            let close = frac < 0.22
+                            let close = frac < 0.38
                             origin = nil
                             withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) {
                                 frac = close ? 0.02 : min(0.92, max(0.42, frac))
