@@ -20,6 +20,7 @@ struct InboxView: View {
     @State private var context: InboxChat?
     @State private var storyId: Int?
     @State private var archivedOpen = false
+    @State private var chatError = false
     var onImmersive: (Bool) -> Void
     var onUnread: (Int) -> Void
 
@@ -34,6 +35,7 @@ struct InboxView: View {
         return ZStack {
             Light.background.ignoresSafeArea()
             list
+                .offset(x: (slide - 1) * UIScreen.main.bounds.width * 0.3)
                 .allowsHitTesting(shown == nil && !newGroup && !storyCreate)
             if newGroup {
                 NewGroupView(inbox: inbox, onClose: { newGroup = false }) { created in
@@ -52,7 +54,9 @@ struct InboxView: View {
         }
         .onAppear { onUnread(inbox.unreadTotal) }
         .onChange(of: inbox.unreadTotal) { v in onUnread(v) }
-        .onChange(of: immersive) { v in onImmersive(v) }
+        .onChange(of: immersive) { v in
+            if shown == nil { onImmersive(v) }
+        }
         .overlay {
             if let chat = context {
                 ContextMenu(chat: chat, inbox: inbox, onOpen: { openChat(chat.id); context = nil }, onDismiss: { context = nil })
@@ -61,21 +65,30 @@ struct InboxView: View {
         .fullScreenCover(item: storyBinding) { chat in
             StoryViewer(chat: chat, onClose: { storyId = nil })
         }
+        .alert(Copy.t(.inboxChatOpenFail), isPresented: $chatError) {
+            Button(Copy.t(.inboxOk), role: .cancel) { chatError = false }
+        }
     }
 
     private func openChat(_ id: Int) {
-        shown = inbox.chat(id)
+        guard let chat = inbox.chat(id) else {
+            chatError = true
+            return
+        }
+        onImmersive(true)
+        shown = chat
         slide = 1
         openId = id
         DispatchQueue.main.async {
-            withAnimation(.easeOut(duration: 0.22)) { slide = 0 }
+            withAnimation(.timingCurve(0.32, 0.72, 0, 1, duration: 0.44)) { slide = 0 }
         }
     }
 
     private func closeChat() {
         openId = nil
-        withAnimation(.easeOut(duration: 0.22)) { slide = 1 }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
+        if !newGroup && !storyCreate && storyId == nil { onImmersive(false) }
+        withAnimation(.timingCurve(0.32, 0.72, 0, 1, duration: 0.42)) { slide = 1 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.44) {
             if openId == nil { shown = nil }
         }
     }
@@ -183,6 +196,7 @@ struct InboxView: View {
                     Color.clear.frame(height: reserve + 72 * scale)
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
             Button { newGroup = true } label: {
                 Circle().fill(Gradients.brand).frame(width: 52 * scale, height: 52 * scale)
                     .overlay(Image(systemName: "person.2.fill").foregroundColor(.white))

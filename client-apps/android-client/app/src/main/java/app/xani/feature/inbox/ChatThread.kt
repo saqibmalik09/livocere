@@ -3,9 +3,12 @@ package app.xani.feature.inbox
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -30,6 +33,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -62,6 +66,13 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -323,6 +334,7 @@ fun ChatThread(
             ) {
                 itemsIndexed(msgs.asReversed(), key = { _, m -> m.id }) { _, msg ->
                     MessageBubble(
+                        modifier = Modifier.animateItem(),
                         msg = msg,
                         chat = chat,
                         inbox = inbox,
@@ -341,6 +353,7 @@ fun ChatThread(
                                 (msg.kind == MsgKind.Image || msg.kind == MsgKind.Video || msg.kind == MsgKind.Ai) && !msg.mediaUri.isNullOrBlank() -> viewMedia = msg
                                 msg.kind == MsgKind.Location -> openMaps(ctx, msg.text)
                                 msg.kind == MsgKind.Event -> editEvent = msg
+                                msg.kind == MsgKind.Poll -> Unit
                                 else -> flashId = msg.id
                             }
                         },
@@ -410,17 +423,17 @@ fun ChatThread(
             onSend = { text ->
                 inbox.send(chat.id, text, replyTo = reply?.id)
                 reply = null
-                scope.launch { listState.scrollToItem(0) }
+                scope.launch { listState.animateScrollToItem(0) }
             },
             onMedia = { uri, kind, caption ->
                 inbox.send(chat.id, caption, kind = kind, mediaUri = uri.toString(), replyTo = reply?.id)
                 reply = null
-                scope.launch { listState.scrollToItem(0) }
+                scope.launch { listState.animateScrollToItem(0) }
             },
             onAttachKind = { kind, text ->
                 inbox.send(chat.id, text, kind = kind, replyTo = reply?.id)
                 reply = null
-                scope.launch { listState.scrollToItem(0) }
+                scope.launch { listState.animateScrollToItem(0) }
             },
             device = device,
             modifier = Modifier.imePadding().padding(bottom = navPad),
@@ -609,6 +622,7 @@ fun ChatThread(
 
 @Composable
 private fun MessageBubble(
+    modifier: Modifier = Modifier,
     msg: ChatMessage,
     chat: InboxChat,
     inbox: InboxController,
@@ -629,9 +643,11 @@ private fun MessageBubble(
 ) {
     val mine = msg.mine
     val ctx = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val drag = remember { Animatable(0f) }
-    Box(Modifier.fillMaxWidth()) {
+    val poll = msg.kind == MsgKind.Poll
+    Box(modifier.fillMaxWidth()) {
         Box(
             Modifier
                 .align(Alignment.CenterStart)
@@ -659,13 +675,19 @@ private fun MessageBubble(
                         scope.launch { drag.animateTo(0f, spring(stiffness = 700f)) }
                     },
                 )
-                .pointerInput(msg.id) {
-                    detectTapGestures(
-                        onDoubleTap = { onHeart() },
-                        onTap = { onTap() },
-                        onLongPress = { onHold() },
-                    )
-                },
+                .then(
+                    if (poll) Modifier
+                    else Modifier.pointerInput(msg.id) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                vanishHaptic(view)
+                                onHeart()
+                            },
+                            onTap = { onTap() },
+                            onLongPress = { onHold() },
+                        )
+                    },
+                ),
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.Bottom,
     ) {
@@ -685,6 +707,8 @@ private fun MessageBubble(
             modifier = Modifier.widthIn(max = rdp(320)),
             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
         ) {
+            Box {
+            Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
             if (!mine && chat.group) {
                 XaniText(msg.from, Type.Micro, color = Color(msg.color), fontSizeOverride = 10f)
             }
@@ -740,11 +764,7 @@ private fun MessageBubble(
                         }
                         if (hasCaption) {
                             Column(Modifier.padding(horizontal = rdp(10), vertical = rdp(8))) {
-                                XaniText(
-                                    msg.text,
-                                    Type.Label,
-                                    color = if (mine) Color.White else theirText,
-                                )
+                                ChatBodyText(msg.text, if (mine) Color.White else theirText, if (mine) Color(0xFFBFDBFE) else Color(0xFF2563EB))
                                 Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                                     XaniText(
                                         msg.time,
@@ -805,10 +825,17 @@ private fun MessageBubble(
                         )
                     }
                     MsgKind.Document -> XaniText("📄 ${msg.text.ifBlank { "Document" }}", Type.Label, color = if (mine) Color.White else theirText)
-                    MsgKind.Poll -> PollBubble(msg, mine, if (mine) Color.White else theirText, inbox)
+                    MsgKind.Poll -> PollBubble(
+                        msg, mine, if (mine) Color.White else theirText, inbox,
+                        onHeart = {
+                            vanishHaptic(view)
+                            onHeart()
+                        },
+                        onHold = onHold,
+                    )
                     MsgKind.Event -> EventBubble(msg, mine, if (mine) Color.White else theirText, copy)
                     else -> if (msg.text.isNotBlank()) {
-                        XaniText(msg.text, Type.Label, color = if (mine) Color.White else theirText)
+                        ChatBodyText(msg.text, if (mine) Color.White else theirText, if (mine) Color(0xFFBFDBFE) else Color(0xFF2563EB))
                     }
                 }
                 Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
@@ -819,18 +846,16 @@ private fun MessageBubble(
                     }
                 }
             }
+                }
             }
             if (msg.reaction != null) {
-                Box(
-                    Modifier
-                        .padding(top = rdp(2))
-                        .clip(RoundedCornerShape(rdp(10)))
-                        .background(if (vanish) Color.White.copy(alpha = 0.12f) else Color.White)
-                        .border(rdp(1), Color(0xFFE5E5E5), RoundedCornerShape(rdp(10)))
-                        .padding(horizontal = rdp(6), vertical = rdp(2)),
-                ) {
-                    XaniText(msg.reaction, Type.Caption, fontSizeOverride = 13f)
-                }
+                ReactionIcon(
+                    emoji = msg.reaction,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = rdp(-22)),
+                )
+            }
             }
         }
         }
@@ -838,14 +863,86 @@ private fun MessageBubble(
 }
 
 @Composable
-private fun PollBubble(msg: ChatMessage, mine: Boolean, ink: Color, inbox: InboxController) {
+private fun ChatBodyText(text: String, color: Color, link: Color) {
+    val annotated = remember(text, color, link) {
+        runCatching {
+            buildAnnotatedString {
+                var last = 0
+                ChatLinkFind.findAll(text).forEach { match ->
+                    val raw = match.value.trimEnd('.', ',', ';', ')', ']', '!', '?')
+                    val start = match.range.first.coerceIn(0, text.length)
+                    if (start > last) withStyle(SpanStyle(color = color)) { append(text.substring(last, start)) }
+                    val url = httpUrl(raw)
+                    withLink(
+                        LinkAnnotation.Url(
+                            url,
+                            TextLinkStyles(SpanStyle(color = link, textDecoration = TextDecoration.Underline)),
+                        ),
+                    ) { append(raw) }
+                    last = (start + raw.length).coerceAtMost(text.length)
+                }
+                if (last < text.length) withStyle(SpanStyle(color = color)) { append(text.substring(last)) }
+            }
+        }.getOrElse {
+            buildAnnotatedString { withStyle(SpanStyle(color = color)) { append(text) } }
+        }
+    }
+    XaniText(text = annotated, style = Type.Label)
+}
+
+@Composable
+private fun ReactionIcon(emoji: String, modifier: Modifier = Modifier) {
+    val scale = remember { Animatable(1f) }
+    val lift = remember { Animatable(0f) }
+    LaunchedEffect(emoji) {
+        scale.snapTo(0.7f)
+        lift.snapTo(0f)
+        lift.animateTo(-36f, spring(dampingRatio = 0.42f, stiffness = 380f))
+        scale.animateTo(1.85f, spring(dampingRatio = 0.38f, stiffness = 420f))
+        scale.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 340f))
+        lift.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 380f))
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        XaniText(
+            emoji,
+            Type.LabelBold,
+            fontSizeOverride = 18f,
+            modifier = Modifier.graphicsLayer {
+                translationY = lift.value
+                scaleX = scale.value
+                scaleY = scale.value
+            },
+        )
+    }
+}
+
+@Composable
+private fun PollBubble(
+    msg: ChatMessage,
+    mine: Boolean,
+    ink: Color,
+    inbox: InboxController,
+    onHeart: () -> Unit,
+    onHold: () -> Unit,
+) {
     val opts = pollOptions(msg.text)
     val multi = pollMulti(msg.text)
     val mineSet = inbox.pollMine[msg.id] ?: emptySet()
     val counts = inbox.pollTally[msg.id] ?: List(opts.size) { 0 }
+    val mark = if (multi) RoundedCornerShape(rdp(4)) else CircleShape
     Column(verticalArrangement = Arrangement.spacedBy(rdp(6))) {
         val q = pollQuestion(msg.text)
-        if (q.isNotBlank()) XaniText(q, Type.LabelBold, color = ink, fontSizeOverride = 14f)
+        if (q.isNotBlank()) {
+            XaniText(
+                q,
+                Type.LabelBold,
+                color = ink,
+                fontSizeOverride = 14f,
+                modifier = Modifier.pointerInput(msg.id) {
+                    detectTapGestures(onDoubleTap = { onHeart() }, onLongPress = { onHold() })
+                },
+            )
+        }
         opts.forEachIndexed { i, opt ->
             val on = i in mineSet
             val n = counts.getOrElse(i) { 0 }
@@ -861,15 +958,18 @@ private fun PollBubble(msg: ChatMessage, mine: Boolean, ink: Color, inbox: Inbox
                             else -> Color.Black.copy(alpha = 0.05f)
                         },
                     )
-                    .pressable { inbox.votePoll(msg.id, i, opts.size, multi) }
+                    .clickable(
+                        interactionSource = remember(msg.id, i) { MutableInteractionSource() },
+                        indication = null,
+                    ) { inbox.votePoll(msg.id, i, opts.size, multi) }
                     .padding(horizontal = rdp(10), vertical = rdp(8)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     Modifier
                         .size(rdp(18))
-                        .clip(CircleShape)
-                        .border(rdp(1.5f), if (on) Dark.Primary else ink.copy(alpha = 0.55f), CircleShape)
+                        .clip(mark)
+                        .border(rdp(1.5f), if (on) Dark.Primary else ink.copy(alpha = 0.55f), mark)
                         .background(if (on) Dark.Primary else Color.Transparent),
                     contentAlignment = Alignment.Center,
                 ) {

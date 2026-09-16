@@ -51,6 +51,13 @@ fun pollOptions(text: String): List<String> =
 
 fun pollMulti(text: String): Boolean = text.lines().any { it == "#multi" }
 
+internal val ChatLinkFind = Regex("""(?i)((?:https?://|www\.)[^\s<>"]+)""")
+
+internal fun httpUrl(raw: String): String {
+    val trimmed = raw.trimEnd('.', ',', ';', ')', ']', '!', '?')
+    return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) trimmed else "https://$trimmed"
+}
+
 @Immutable
 data class InboxChat(
     val id: Int,

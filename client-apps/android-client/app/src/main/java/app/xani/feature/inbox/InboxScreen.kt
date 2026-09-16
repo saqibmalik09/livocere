@@ -2,7 +2,7 @@ package app.xani.feature.inbox
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -47,7 +47,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import app.xani.core.device.DeviceClass
@@ -87,25 +90,30 @@ fun InboxScreen(
     var contextId by remember { mutableStateOf<Int?>(null) }
     var storyId by remember { mutableStateOf<Int?>(null) }
     var archivedOpen by rememberSaveable { mutableStateOf(false) }
+    var chatError by remember { mutableStateOf(false) }
 
     val openChat = openId?.let { inbox.chat(it) }
     var heldChat by remember { mutableStateOf<InboxChat?>(null) }
-    if (openChat != null) heldChat = openChat
+    val shownChat = openChat ?: heldChat
+    val widthPx = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+    val chatEase = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
     val slide by animateFloatAsState(
         targetValue = if (openId != null) 0f else 1f,
-        animationSpec = tween(220, easing = FastOutSlowInEasing),
+        animationSpec = tween(440, easing = chatEase),
         finishedListener = { if (openId == null) heldChat = null },
         label = "chatSlide",
     )
-    val showingThread = heldChat != null
-    val immersive = showingThread || overlay != InboxOverlay.None || storyId != null
+    val immersive = openId != null || overlay != InboxOverlay.None || storyId != null
     LaunchedEffect(immersive) { onImmersive(immersive) }
     LaunchedEffect(inbox.unreadTotal, inbox.chats.size, inbox.muted.value) { onUnread(inbox.unreadTotal) }
     DisposableEffect(Unit) { onDispose { onImmersive(false) } }
 
     BackHandler(enabled = immersive) {
         when {
-            openId != null -> openId = null
+            openId != null -> {
+                openId = null
+                if (overlay == InboxOverlay.None && storyId == null) onImmersive(false)
+            }
             overlay != InboxOverlay.None -> overlay = InboxOverlay.None
             storyId != null -> storyId = null
             contextId != null -> contextId = null
@@ -119,7 +127,11 @@ fun InboxScreen(
             .background(Colors.Background),
     ) {
         Box(Modifier.fillMaxSize().statusBarsPadding()) {
-        Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { translationX = (slide - 1f) * widthPx * 0.3f },
+        ) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -204,9 +216,20 @@ fun InboxScreen(
                     query = query,
                     archivedOpen = archivedOpen,
                     onArchived = { archivedOpen = !archivedOpen },
-                    onOpen = {
-                        inbox.markRead(it)
-                        openId = it
+                    onOpen = { id ->
+                        try {
+                            val chat = inbox.chat(id)
+                            if (chat == null) {
+                                chatError = true
+                            } else {
+                                onImmersive(true)
+                                inbox.markRead(id)
+                                heldChat = chat
+                                openId = id
+                            }
+                        } catch (_: Throwable) {
+                            chatError = true
+                        }
                     },
                     onContext = { contextId = it },
                     onStory = { overlay = InboxOverlay.StoryCreate },
@@ -246,6 +269,8 @@ fun InboxScreen(
         when (overlay) {
             InboxOverlay.NewGroup -> NewGroupScreen(inbox, copy, onClose = { overlay = InboxOverlay.None }) { created ->
                 overlay = InboxOverlay.None
+                onImmersive(true)
+                heldChat = created
                 openId = created.id
             }
             InboxOverlay.StoryCreate -> StoryCreator(
@@ -264,7 +289,12 @@ fun InboxScreen(
                 chat = ctxChat,
                 inbox = inbox,
                 copy = copy,
-                onOpen = { openId = ctxChat.id; contextId = null },
+                onOpen = {
+                    onImmersive(true)
+                    heldChat = ctxChat
+                    openId = ctxChat.id
+                    contextId = null
+                },
                 onDismiss = { contextId = null },
             )
         }
@@ -273,14 +303,52 @@ fun InboxScreen(
             StoryViewer(storyChat, onClose = { storyId = null })
         }
         }
-        heldChat?.let { chat ->
+        shownChat?.let { chat ->
             Box(Modifier.fillMaxSize())
             Box(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer { translationX = slide * size.width },
+                    .graphicsLayer { translationX = slide * widthPx },
             ) {
-                ChatThread(chat, inbox, copy, device, onBack = { openId = null })
+                ChatThread(chat, inbox, copy, device, onBack = {
+                    openId = null
+                    if (overlay == InboxOverlay.None && storyId == null) onImmersive(false)
+                })
+            }
+        }
+        if (chatError) {
+            ChatErrorModal(copy = copy, onDismiss = { chatError = false })
+        }
+    }
+}
+
+@Composable
+private fun ChatErrorModal(copy: Copy, onDismiss: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.35f))
+            .pressable(onClick = onDismiss),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .width(rdp(280))
+                .clip(RoundedCornerShape(rdp(18)))
+                .background(Colors.Background)
+                .padding(rdp(20)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            XaniText(copy.t(Copy.InboxChatOpenFail), Type.Label, color = Colors.Text, align = TextAlign.Center)
+            Spacer(Modifier.height(rdp(16)))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(rdp(20)))
+                    .background(Brush.linearGradient(listOf(Dark.Primary, Dark.Accent)))
+                    .pressable(onClick = onDismiss)
+                    .padding(horizontal = rdp(28), vertical = rdp(10)),
+            ) {
+                XaniText(copy.t(Copy.InboxOk), Type.LabelBold, color = Color.White, fontSizeOverride = 14f)
             }
         }
     }
@@ -375,7 +443,7 @@ private fun ChatList(
         itemsIndexed(filtered, key = { _, c -> c.id }) { idx, chat ->
             val isPinned = chat.id in pinned
             val prevPinned = idx > 0 && filtered[idx - 1].id in pinned
-            Column {
+            Column(Modifier.animateItem()) {
                 if (!isPinned && prevPinned) {
                     XaniText(copy.t(Copy.InboxAll), Type.Micro, color = Colors.Muted, modifier = Modifier.padding(horizontal = rdp(20), vertical = rdp(6)), fontSizeOverride = 11f)
                 }

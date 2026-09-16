@@ -492,6 +492,10 @@ internal fun lastKnownFix(context: Context): String? {
     return loc?.let { "https://maps.google.com/?q=${it.latitude},${it.longitude}" }
 }
 
+internal fun openHttp(context: Context, url: String) {
+    runFeature(Unit) { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+}
+
 internal fun openMaps(context: Context, text: String) {
     val raw = text.removePrefix("📍 ").trim()
     val q = if (raw.startsWith("http://") || raw.startsWith("https://")) raw

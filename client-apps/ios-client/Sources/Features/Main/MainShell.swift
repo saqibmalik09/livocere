@@ -18,7 +18,7 @@ struct MainShell: View {
     private var tab: MainTab { MainTab(rawValue: stored) ?? .home }
 
     var body: some View {
-        let reserve = 72 * scale + insets.bottom
+        let reserve = 70 * scale + insets.bottom
         let pinHome = device.pinHomeOffTab || tab == .home
         let hideBar = tab == .inbox && inboxImmersive
 
@@ -79,12 +79,12 @@ struct MainBottomBar: View {
                 nav(.inbox, Copy.t(.tabInbox), badge: inboxUnread) { InboxGlyph(on: tab == .inbox, light: light, side: 24 * scale) }
                 nav(.profile, Copy.t(.tabProfile)) { ProfileGlyph(on: tab == .profile, light: light, side: 24 * scale) }
             }
-            .frame(height: 72 * scale)
+            .frame(height: 70 * scale)
             .padding(.horizontal, 6 * scale)
-            .padding(.bottom, 4 * scale)
+            .padding(.bottom, 2 * scale)
             Color.clear.frame(height: insets.bottom)
         }
-        .background((light ? Color(rgb: 0xFFFFFF) : Dark.background).opacity(0.96))
+        .background(light ? Color(rgb: 0xFFFFFF) : Dark.background.opacity(0.96))
     }
 
     private func tabTint(_ on: Bool) -> Color {

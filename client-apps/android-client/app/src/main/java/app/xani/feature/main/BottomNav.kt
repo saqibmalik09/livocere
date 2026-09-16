@@ -39,7 +39,7 @@ import app.xani.ui.vector.fill
 import app.xani.ui.vector.stroke
 import app.xani.ui.vector.strokedFill
 
-val LocalFeedBottomReserve = compositionLocalOf { 72.dp }
+val LocalFeedBottomReserve = compositionLocalOf { 70.dp }
 
 @Composable
 fun feedBottomReserve(): Dp {
@@ -47,7 +47,7 @@ fun feedBottomReserve(): Dp {
     val floor = LocalSystemNav.current.bottomFloorPx
     val nav = WindowInsets.navigationBars.getBottom(density)
     val inset = with(density) { maxOf(nav, floor).toDp() }
-    return rdp(72) + inset
+    return rdp(70) + inset
 }
 
 @Composable
@@ -67,7 +67,7 @@ fun MainBottomBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background((if (light) Light.Background else Dark.Background).copy(alpha = 0.96f)),
+            .background(if (light) Light.Background else Dark.Background.copy(alpha = 0.96f)),
     ) {
         Box(
             Modifier
@@ -78,8 +78,8 @@ fun MainBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(rdp(72))
-                .padding(start = rdp(6), end = rdp(6), bottom = rdp(4)),
+                .height(rdp(70))
+                .padding(start = rdp(6), end = rdp(6), bottom = rdp(2)),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceAround,
         ) {

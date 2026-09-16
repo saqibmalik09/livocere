@@ -600,10 +600,15 @@ struct CreateEventView: View {
     @State private var name = ""
     @State private var desc = ""
     @State private var loc = ""
-    @State private var at = Date()
+    @State private var at = Date().addingTimeInterval(60 * 60)
     @State private var reminder = 60
+    @State private var remindOpen = false
 
     private var ready: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var tooSoon: Bool { at < Date().addingTimeInterval(15 * 60) }
+    private var reminders: [(Int, CopyKey)] {
+        [(60, .inboxHourBefore), (0, .inboxNever), (15, .inboxMinBefore), (1440, .inboxDayBefore)]
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -616,12 +621,12 @@ struct CreateEventView: View {
                     Button {
                         onSend(encodeEvent(EventPayload(name: name, desc: desc, at: at.timeIntervalSince1970, loc: loc, reminder: reminder)))
                     } label: {
-                        AppText(Copy.t(.inboxSendBtn), style: Type.labelBold, color: ready ? .white : Color(rgb: 0x9CA3AF), sizeOverride: 13)
+                        AppText(Copy.t(.inboxSendBtn), style: Type.labelBold, color: ready && !tooSoon ? .white : Color(rgb: 0x9CA3AF), sizeOverride: 13)
                             .padding(.horizontal, 14 * scale).padding(.vertical, 8 * scale)
-                            .background(ready ? Dark.primary : Color(rgb: 0xE5E7EB))
+                            .background(ready && !tooSoon ? Dark.primary : Color(rgb: 0xE5E7EB))
                             .clipShape(Capsule())
                     }
-                    .disabled(!ready)
+                    .disabled(!ready || tooSoon)
                 } else {
                     Button {
                         openCalendar(EventPayload(name: name, desc: desc, at: at.timeIntervalSince1970, loc: loc, reminder: reminder))
@@ -636,32 +641,56 @@ struct CreateEventView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12 * scale) {
                     AppText(Copy.t(canEdit && seed != nil ? .inboxEditEvent : .inboxCreateEvent), style: Type.labelBold, color: Color(rgb: 0x111111), sizeOverride: 22)
-                    AppText(Copy.t(.inboxEventName), style: Type.labelStrong, color: Color(rgb: 0x555555), sizeOverride: 13)
                     TextField(Copy.t(.inboxEventName), text: $name).disabled(!canEdit)
-                        .padding(12 * scale).background(Color(rgb: 0xF5F5F5)).clipShape(RoundedRectangle(cornerRadius: 12 * scale))
+                        .font(.system(size: 28 * scale, weight: .bold))
+                        .foregroundColor(Color(rgb: 0x111111))
                     AppText(Copy.t(.inboxEventDesc), style: Type.labelStrong, color: Color(rgb: 0x555555), sizeOverride: 13)
-                    TextField(Copy.t(.inboxEventDesc), text: $desc).disabled(!canEdit)
+                    TextField(Copy.t(.inboxEventDesc), text: $desc, axis: .vertical).disabled(!canEdit)
+                        .lineLimit(3...6)
                         .onChange(of: desc) { v in
                             let n = v.split(whereSeparator: \.isWhitespace).count
                             if n > 100 { desc = v.split(whereSeparator: \.isWhitespace).prefix(100).joined(separator: " ") }
                         }
                         .padding(12 * scale).background(Color(rgb: 0xF5F5F5)).clipShape(RoundedRectangle(cornerRadius: 12 * scale))
                     AppText(Copy.t(.inboxEventWhen), style: Type.labelStrong, color: Color(rgb: 0x555555), sizeOverride: 13)
-                    DatePicker("", selection: $at).labelsHidden().disabled(!canEdit)
+                    DatePicker("", selection: $at, displayedComponents: [.date, .hourAndMinute]).labelsHidden().disabled(!canEdit)
+                    if tooSoon {
+                        AppText(Copy.t(.inboxEventSoon), style: Type.caption, color: Color(rgb: 0xEF4444), sizeOverride: 12)
+                    }
                     AppText(Copy.t(.inboxLocation), style: Type.labelStrong, color: Color(rgb: 0x555555), sizeOverride: 13)
                     TextField(Copy.t(.inboxLocation), text: $loc).disabled(!canEdit)
                         .padding(12 * scale).background(Color(rgb: 0xF5F5F5)).clipShape(RoundedRectangle(cornerRadius: 12 * scale))
                     AppText(Copy.t(.inboxReminder), style: Type.labelStrong, color: Color(rgb: 0x555555), sizeOverride: 13)
-                    ForEach([(60, CopyKey.inboxHourBefore), (30, .inboxMinBefore), (1440, .inboxDayBefore), (0, .inboxNever)], id: \.0) { item in
-                        Button { if canEdit { reminder = item.0 } } label: {
-                            HStack {
-                                AppText(Copy.t(item.1), style: Type.label, color: Color(rgb: 0x111111), sizeOverride: 14)
-                                Spacer()
-                                Circle().stroke(reminder == item.0 ? Dark.primary : Color(rgb: 0xD1D5DB), lineWidth: 2)
-                                    .frame(width: 20 * scale, height: 20 * scale)
-                                    .overlay { if reminder == item.0 { Circle().fill(Dark.primary).frame(width: 10 * scale, height: 10 * scale) } }
+                    Button { if canEdit { remindOpen.toggle() } } label: {
+                        HStack {
+                            AppText(Copy.t(reminders.first(where: { $0.0 == reminder })?.1 ?? .inboxHourBefore), style: Type.label, color: Color(rgb: 0x111111), sizeOverride: 14)
+                            Spacer()
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 12 * scale, weight: .semibold))
+                                .foregroundColor(Color(rgb: 0x9CA3AF))
+                        }
+                        .padding(12 * scale)
+                        .background(Color(rgb: 0xF5F5F5))
+                        .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
+                    }
+                    if remindOpen && canEdit {
+                        VStack(spacing: 0) {
+                            ForEach(reminders, id: \.0) { item in
+                                Button {
+                                    reminder = item.0
+                                    remindOpen = false
+                                } label: {
+                                    HStack {
+                                        AppText(Copy.t(item.1), style: Type.label, color: Color(rgb: 0x111111), sizeOverride: 14)
+                                        Spacer()
+                                        if reminder == item.0 { ChatIco.tick(Dark.primary, side: 14 * scale) }
+                                    }
+                                    .padding(12 * scale)
+                                }
                             }
                         }
+                        .background(Color(rgb: 0xF5F5F5))
+                        .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
                     }
                 }
                 .padding(.horizontal, 16 * scale)

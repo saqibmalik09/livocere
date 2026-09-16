@@ -9,7 +9,7 @@ enum CopyKey: String {
     case profileCopy, profileVerified, profileFollowing, profileFollowers, profileLikes
     case profileCoins, profileDiamonds, profileEdit, profileShare
     case profileLatest, profilePopular, profileSearch, profileName, profileStatus, profileBio
-    case profileSave, featureUnavailable, youHandle
+    case profileSave, featureUnavailable, youHandle, inboxChatOpenFail, inboxOk
     case inboxChats, inboxNotifications, inboxActivity, inboxSearch, inboxPinned, inboxAll
     case inboxArchived, inboxNewGroup, inboxCreate, inboxCancel, inboxMyStory, inboxMessage
     case inboxOnline, inboxMembers, inboxVanish, inboxGallery, inboxCamera, inboxContact
@@ -38,7 +38,7 @@ enum CopyKey: String {
     case inboxWallpaper, inboxBubbleColor, inboxApply, inboxContacts, inboxAllowContacts
     case inboxDeleteMsg, inboxRemove, inboxFromYou, inboxCreatePoll, inboxAskQuestion, inboxLeavePoll, inboxMultiple
     case inboxCreateEvent, inboxEventName, inboxEventDesc, inboxEventWhen, inboxReminder
-    case inboxHourBefore, inboxMinBefore, inboxDayBefore, inboxNever, inboxAddCalendar, inboxEditEvent, inboxLeaveEvent
+    case inboxHourBefore, inboxMinBefore, inboxDayBefore, inboxNever, inboxAddCalendar, inboxEditEvent, inboxLeaveEvent, inboxEventSoon
 }
 
 enum Copy {
@@ -82,6 +82,7 @@ private let En: [CopyKey: String] = [
     .profileSearch: "Search profile, posts, sounds…", .profileName: "Your Name",
     .profileStatus: "Living the moment", .profileBio: "Creator · Dancer · Dreamer",
     .profileSave: "Save", .featureUnavailable: "This section is temporarily unavailable.",
+    .inboxChatOpenFail: "Couldn't open this chat. Please try again.", .inboxOk: "OK",
     .youHandle: "@you_{wordmark}",
     .inboxChats: "Chats", .inboxNotifications: "Notifications", .inboxActivity: "Activity",
     .inboxSearch: "Search users, sounds, videos…", .inboxPinned: "PINNED", .inboxAll: "ALL MESSAGES",
@@ -140,9 +141,10 @@ private let En: [CopyKey: String] = [
     .inboxCreateEvent: "Create event", .inboxEventName: "Event name",
     .inboxEventDesc: "Description (optional)", .inboxEventWhen: "Date and time",
     .inboxReminder: "Reminder", .inboxHourBefore: "1 hour before",
-    .inboxMinBefore: "30 minutes before", .inboxDayBefore: "1 day before",
+    .inboxMinBefore: "15 minutes before", .inboxDayBefore: "1 day before",
     .inboxNever: "Never", .inboxAddCalendar: "Add to calendar",
     .inboxEditEvent: "Edit event", .inboxLeaveEvent: "Leave event",
+    .inboxEventSoon: "Pick a time at least 15 minutes from now",
 ]
 
 private let Zh: [CopyKey: String] = [

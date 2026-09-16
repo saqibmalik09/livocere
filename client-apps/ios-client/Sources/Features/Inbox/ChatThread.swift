@@ -108,10 +108,14 @@ struct ChatThreadView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
                                 .contentShape(Rectangle())
                                 .onTapGesture(count: 2) {
+                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                                     inbox.react(chatId: chat.id, msgId: msg.id, emoji: "❤️")
                                 }
                                 .onTapGesture(count: 1) {
                                     dismissKeyboard()
+                                    if msg.kind == .poll { return }
+                                    if msg.kind == .event { editEvent = msg; return }
+                                    if msg.kind == .location { openMaps(msg.text); return }
                                     flashId = msg.id
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.52) { flashId = -1 }
                                 }
@@ -146,6 +150,7 @@ struct ChatThreadView: View {
                     .padding(.vertical, 8 * scale)
                     .padding(.bottom, 12 * scale)
                 }
+                .scrollBounceBehavior(.basedOnSize)
                 .coordinateSpace(name: "chatMsgs")
                 .modifier(ChatKeyboardDismiss())
                 .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
@@ -154,7 +159,7 @@ struct ChatThreadView: View {
                 }
                 .onChange(of: msgs.count) { _ in
                     if let last = msgs.last, last.mine || !scrolledAway {
-                        proxy.scrollTo(last.id, anchor: .bottom)
+                        withAnimation(.easeOut(duration: 0.28)) { proxy.scrollTo(last.id, anchor: .bottom) }
                     }
                 }
             }
@@ -234,6 +239,7 @@ struct ChatThreadView: View {
             if !msg.mine {
                 initials(msg.initials, color: msg.color, group: false, size: 28)
             }
+            ZStack(alignment: .leading) {
             VStack(alignment: msg.mine ? .trailing : .leading, spacing: 4 * scale) {
                 if !msg.mine && chat.group {
                     AppText(msg.from, style: Type.micro, color: Color(rgb: msg.color), sizeOverride: 10)
@@ -259,7 +265,9 @@ struct ChatThreadView: View {
                             }
                             if hasCaption {
                                 VStack(alignment: .leading, spacing: 4 * scale) {
-                                    AppText(msg.text, style: Type.label, color: msg.mine ? .white : (vanish ? Color.white.opacity(0.9) : Light.text))
+                                    Text(linkedChatText(msg.text, base: msg.mine ? .white : (vanish ? Color.white.opacity(0.9) : Light.text), link: msg.mine ? Color(rgb: 0xBFDBFE) : Color(rgb: 0x2563EB)))
+                                        .font(.system(size: 15 * scale))
+                                        .tint(msg.mine ? Color(rgb: 0xBFDBFE) : Color(rgb: 0x2563EB))
                                     HStack(spacing: 4 * scale) {
                                         Spacer(minLength: 0)
                                         AppText(msg.time, style: Type.micro, color: msg.mine ? Color.white.opacity(0.7) : Light.muted, sizeOverride: 10)
@@ -312,12 +320,11 @@ struct ChatThreadView: View {
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous))
                 }
-                if let reaction = msg.reaction {
-                    AppText(reaction, style: Type.caption, sizeOverride: 13)
-                        .padding(.horizontal, 6 * scale)
-                        .background(Color.white)
-                        .clipShape(Capsule())
-                }
+            }
+            if let reaction = msg.reaction {
+                ReactionIcon(emoji: reaction)
+                    .offset(x: -22 * scale)
+            }
             }
             if !msg.mine { Spacer(minLength: 40 * scale) }
         }
@@ -377,12 +384,23 @@ struct ChatThreadView: View {
                     let on = mine.contains(i)
                     Button { inbox.votePoll(msgId: msg.id, index: i, optionCount: opts.count, multi: multi) } label: {
                         HStack(spacing: 8 * scale) {
-                            Circle()
-                                .stroke(on ? Dark.primary : color.opacity(0.55), lineWidth: 1.5)
-                                .frame(width: 18 * scale, height: 18 * scale)
-                                .overlay { if on { ChatIco.tick(.white, side: 10 * scale) } }
-                                .background(on ? Dark.primary : Color.clear)
-                                .clipShape(Circle())
+                            Group {
+                                if multi {
+                                    RoundedRectangle(cornerRadius: 4 * scale)
+                                        .stroke(on ? Dark.primary : color.opacity(0.55), lineWidth: 1.5)
+                                        .frame(width: 18 * scale, height: 18 * scale)
+                                        .overlay { if on { ChatIco.tick(.white, side: 10 * scale) } }
+                                        .background(on ? Dark.primary : Color.clear)
+                                        .clipShape(RoundedRectangle(cornerRadius: 4 * scale))
+                                } else {
+                                    Circle()
+                                        .stroke(on ? Dark.primary : color.opacity(0.55), lineWidth: 1.5)
+                                        .frame(width: 18 * scale, height: 18 * scale)
+                                        .overlay { if on { ChatIco.tick(.white, side: 10 * scale) } }
+                                        .background(on ? Dark.primary : Color.clear)
+                                        .clipShape(Circle())
+                                }
+                            }
                             AppText(opts[i], style: Type.label, color: color, sizeOverride: 13)
                             Spacer(minLength: 0)
                             AppText("\(counts.indices.contains(i) ? counts[i] : 0)", style: Type.labelBold, color: color.opacity(0.8), sizeOverride: 12)
@@ -392,6 +410,7 @@ struct ChatThreadView: View {
                         .background(on ? (msg.mine ? Color.white.opacity(0.28) : Dark.primary.opacity(0.12)) : (msg.mine ? Color.white.opacity(0.16) : Color.black.opacity(0.05)))
                         .clipShape(RoundedRectangle(cornerRadius: 10 * scale))
                     }
+                    .buttonStyle(.plain)
                 }
             }
         case .event:
@@ -423,7 +442,10 @@ struct ChatThreadView: View {
                 }
             }
             .frame(width: 220 * scale, alignment: .leading)
-        case .text: AppText(msg.text, style: Type.label, color: color)
+        case .text:
+            Text(linkedChatText(msg.text, base: color, link: msg.mine ? Color(rgb: 0xBFDBFE) : Color(rgb: 0x2563EB)))
+                .font(.system(size: 15 * scale))
+                .tint(msg.mine ? Color(rgb: 0xBFDBFE) : Color(rgb: 0x2563EB))
         }
     }
 
@@ -650,6 +672,37 @@ private struct ChatKeyboardDismiss: ViewModifier {
             content.scrollDismissesKeyboard(.immediately)
         } else {
             content
+        }
+    }
+}
+
+private struct ReactionIcon: View {
+    let emoji: String
+    @Environment(\.uiScale) private var scale
+    @State private var pop: CGFloat = 1
+    @State private var lift: CGFloat = 0
+
+    var body: some View {
+        Text(emoji)
+            .font(.system(size: 18 * scale))
+            .scaleEffect(pop)
+            .offset(y: lift)
+            .onAppear { bounce() }
+            .onChange(of: emoji) { _ in bounce() }
+    }
+
+    private func bounce() {
+        pop = 0.7
+        lift = 0
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.38)) {
+            pop = 1.85
+            lift = -36
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.58)) {
+                pop = 1
+                lift = 0
+            }
         }
     }
 }

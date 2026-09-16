@@ -1085,9 +1085,12 @@ internal fun CreateEventSheet(
     var name by remember { mutableStateOf(seed?.name.orEmpty()) }
     var desc by remember { mutableStateOf(seed?.desc.orEmpty()) }
     var loc by remember { mutableStateOf(seed?.loc.orEmpty()) }
-    var at by remember { mutableStateOf(seed?.at?.takeIf { it > 0 } ?: System.currentTimeMillis()) }
+    var at by remember { mutableStateOf(seed?.at?.takeIf { it > 0 } ?: (System.currentTimeMillis() + 60L * 60_000L)) }
     var reminder by remember { mutableIntStateOf(seed?.reminder ?: 60) }
-    val ready = name.isNotBlank()
+    var remindOpen by remember { mutableStateOf(false) }
+    val minAt = System.currentTimeMillis() + 15L * 60_000L
+    val tooSoon = at < minAt
+    val ready = name.isNotBlank() && !tooSoon
     val whenLabel = remember(at) {
         java.text.SimpleDateFormat("EEE, d MMM yyyy · HH:mm", java.util.Locale.getDefault()).format(java.util.Date(at))
     }
@@ -1160,32 +1163,24 @@ internal fun CreateEventSheet(
                 color = Color(0xFF111111),
                 fontSizeOverride = 22f,
             )
-            Spacer(Modifier.height(rdp(16)))
-            XaniText(copy.t(Copy.InboxEventName), Type.LabelStrong, color = Color(0xFF555555), fontSizeOverride = 13f)
-            Spacer(Modifier.height(rdp(8)))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(rdp(12)))
-                    .background(Color(0xFFF5F5F5))
-                    .padding(horizontal = rdp(12), vertical = rdp(12)),
-            ) {
-                BasicTextField(
-                    value = name,
-                    onValueChange = { if (canEdit) name = it.take(80) },
-                    enabled = canEdit,
-                    textStyle = Type.Label.copy(color = Color(0xFF111111)),
-                    cursorBrush = SolidColor(Dark.Primary),
-                    modifier = Modifier.fillMaxWidth(),
-                    decorationBox = { inner ->
-                        Box {
-                            if (name.isEmpty()) XaniText(copy.t(Copy.InboxEventName), Type.Label, color = Color(0xFF9CA3AF))
-                            inner()
+            Spacer(Modifier.height(rdp(20)))
+            BasicTextField(
+                value = name,
+                onValueChange = { if (canEdit) name = it.take(80) },
+                enabled = canEdit,
+                textStyle = Type.H2.copy(color = Color(0xFF111111)),
+                cursorBrush = SolidColor(Dark.Primary),
+                modifier = Modifier.fillMaxWidth(),
+                decorationBox = { inner ->
+                    Box {
+                        if (name.isEmpty()) {
+                            XaniText(copy.t(Copy.InboxEventName), Type.H2, color = Color(0xFFD1D5DB), fontSizeOverride = 28f)
                         }
-                    },
-                )
-            }
-            Spacer(Modifier.height(rdp(14)))
+                        inner()
+                    }
+                },
+            )
+            Spacer(Modifier.height(rdp(20)))
             XaniText(copy.t(Copy.InboxEventDesc), Type.LabelStrong, color = Color(0xFF555555), fontSizeOverride = 13f)
             Spacer(Modifier.height(rdp(8)))
             Box(
@@ -1230,6 +1225,10 @@ internal fun CreateEventSheet(
                         .padding(horizontal = rdp(12), vertical = rdp(12)),
                 ) { XaniText(whenLabel.substringAfter("·").trim(), Type.Label, color = Color(0xFF111111)) }
             }
+            if (tooSoon) {
+                Spacer(Modifier.height(rdp(6)))
+                XaniText(copy.t(Copy.InboxEventSoon), Type.Caption, color = Color(0xFFEF4444), fontSizeOverride = 12f)
+            }
             Spacer(Modifier.height(rdp(14)))
             XaniText(copy.t(Copy.InboxLocation), Type.LabelStrong, color = Color(0xFF555555), fontSizeOverride = 13f)
             Spacer(Modifier.height(rdp(8)))
@@ -1258,24 +1257,43 @@ internal fun CreateEventSheet(
             Spacer(Modifier.height(rdp(16)))
             XaniText(copy.t(Copy.InboxReminder), Type.LabelStrong, color = Color(0xFF555555), fontSizeOverride = 13f)
             Spacer(Modifier.height(rdp(8)))
-            val reminders = listOf(60 to Copy.InboxHourBefore, 30 to Copy.InboxMinBefore, 1440 to Copy.InboxDayBefore, 0 to Copy.InboxNever)
-            reminders.forEach { (mins, key) ->
-                Row(
+            val reminders = listOf(60 to Copy.InboxHourBefore, 0 to Copy.InboxNever, 15 to Copy.InboxMinBefore, 1440 to Copy.InboxDayBefore)
+            val remindLabel = reminders.firstOrNull { it.first == reminder }?.second ?: Copy.InboxHourBefore
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(rdp(12)))
+                    .background(Color(0xFFF5F5F5))
+                    .pressable(enabled = canEdit) { remindOpen = !remindOpen }
+                    .padding(horizontal = rdp(12), vertical = rdp(12)),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    XaniText(copy.t(remindLabel), Type.Label, color = Color(0xFF111111), modifier = Modifier.weight(1f))
+                    ChatIco.Chevron(Color(0xFF9CA3AF), rdp(14))
+                }
+            }
+            if (remindOpen && canEdit) {
+                Column(
                     Modifier
                         .fillMaxWidth()
-                        .pressable(enabled = canEdit) { reminder = mins }
-                        .padding(vertical = rdp(8)),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .padding(top = rdp(6))
+                        .clip(RoundedCornerShape(rdp(12)))
+                        .background(Color(0xFFF5F5F5)),
                 ) {
-                    XaniText(copy.t(key), Type.Label, color = Color(0xFF111111), modifier = Modifier.weight(1f))
-                    Box(
-                        Modifier
-                            .size(rdp(20))
-                            .clip(CircleShape)
-                            .border(rdp(2), if (reminder == mins) Dark.Primary else Color(0xFFD1D5DB), CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (reminder == mins) Box(Modifier.size(rdp(10)).clip(CircleShape).background(Dark.Primary))
+                    reminders.forEach { (mins, key) ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .pressable {
+                                    reminder = mins
+                                    remindOpen = false
+                                }
+                                .padding(horizontal = rdp(12), vertical = rdp(12)),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            XaniText(copy.t(key), Type.Label, color = Color(0xFF111111), modifier = Modifier.weight(1f))
+                            if (reminder == mins) ChatIco.Tick(Dark.Primary, rdp(14))
+                        }
                     }
                 }
             }

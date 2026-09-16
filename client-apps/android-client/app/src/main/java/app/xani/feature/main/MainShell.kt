@@ -19,8 +19,8 @@ import app.xani.feature.home.HomeScreen
 import app.xani.feature.inbox.InboxScreen
 import app.xani.feature.profile.ProfileScreen
 import app.xani.i18n.rememberCopy
-import app.xani.ui.theme.Colors
 import app.xani.ui.theme.Dark
+import app.xani.ui.theme.Light
 import app.xani.ui.theme.MatchWindowTo
 import app.xani.ui.theme.SystemBarIcons
 
@@ -39,7 +39,7 @@ fun MainShell() {
     val reserve = feedBottomReserve()
 
     SystemBarIcons(lightBackground = tab.lightSurface)
-    MatchWindowTo(if (tab.lightSurface) Colors.Background else Dark.Background)
+    MatchWindowTo(if (tab.lightSurface) Light.Background else Dark.Background)
 
     BackHandler(enabled = tab != MainTab.Home && !inboxImmersive) {
         tab = MainTab.Home

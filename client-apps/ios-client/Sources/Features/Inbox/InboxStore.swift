@@ -278,6 +278,24 @@ func pollOptions(_ text: String) -> [String] {
 
 func pollMulti(_ text: String) -> Bool { text.split(whereSeparator: \.isNewline).contains { $0 == "#multi" } }
 
+private let chatLinkRegex = try! NSRegularExpression(pattern: #"(?i)((?:https?://|www\.)[^\s<>"]+)"#)
+
+func linkedChatText(_ text: String, base: Color, link: Color) -> AttributedString {
+    var out = AttributedString(text)
+    out.foregroundColor = base
+    let ns = text as NSString
+    chatLinkRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)).forEach { m in
+        guard let range = Range(m.range, in: text) else { return }
+        let raw = String(text[range]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;)]!?"))
+        let href = raw.lowercased().hasPrefix("http") ? raw : "https://\(raw)"
+        guard let attrRange = Range(m.range, in: out) else { return }
+        out[attrRange].foregroundColor = link
+        out[attrRange].underlineStyle = .single
+        out[attrRange].link = URL(string: href)
+    }
+    return out
+}
+
 func openMaps(_ text: String) {
     let raw = text.replacingOccurrences(of: "📍 ", with: "")
     let q = raw.hasPrefix("http") ? raw : "https://maps.google.com/?q=\(raw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? raw)"

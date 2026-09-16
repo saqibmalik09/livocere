@@ -56,6 +56,8 @@ class Copy(private val lang: String) {
         const val ProfileBio = "profile.bio"
         const val ProfileSave = "profile.save"
         const val FeatureUnavailable = "feature.unavailable"
+        const val InboxChatOpenFail = "inbox.chat_open_fail"
+        const val InboxOk = "inbox.ok"
         const val YouHandle = "profile.handle"
         const val InboxChats = "inbox.chats"
         const val InboxNotifications = "inbox.notifications"
@@ -166,6 +168,7 @@ class Copy(private val lang: String) {
         const val InboxAddCalendar = "inbox.add_calendar"
         const val InboxEditEvent = "inbox.edit_event"
         const val InboxLeaveEvent = "inbox.leave_event"
+        const val InboxEventSoon = "inbox.event_soon"
         const val InboxPhotoStory = "inbox.photo_story"
         const val InboxVideoStory = "inbox.video_story"
         const val InboxOpenCamera = "inbox.open_camera"
@@ -264,6 +267,8 @@ private val En = mapOf(
     Copy.ProfileBio to "Creator · Dancer · Dreamer",
     Copy.ProfileSave to "Save",
     Copy.FeatureUnavailable to "This section is temporarily unavailable.",
+    Copy.InboxChatOpenFail to "Couldn't open this chat. Please try again.",
+    Copy.InboxOk to "OK",
     Copy.YouHandle to "@you_{wordmark}",
     Copy.InboxChats to "Chats",
     Copy.InboxNotifications to "Notifications",
@@ -368,7 +373,8 @@ private val En = mapOf(
     Copy.InboxEventWhen to "Date and time",
     Copy.InboxReminder to "Reminder",
     Copy.InboxHourBefore to "1 hour before",
-    Copy.InboxMinBefore to "30 minutes before",
+    Copy.InboxMinBefore to "15 minutes before",
+    Copy.InboxEventSoon to "Pick a time at least 15 minutes from now",
     Copy.InboxDayBefore to "1 day before",
     Copy.InboxNever to "Never",
     Copy.InboxAddCalendar to "Add to calendar",
