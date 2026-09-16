@@ -143,7 +143,7 @@ fun InboxScreen(
                     Modifier
                         .size(rdp(36))
                         .clip(CircleShape)
-                        .background(if (showSearch) Dark.Primary.copy(alpha = 0.1f) else Color(0xFFF7F7F7))
+                        .background(if (showSearch) Dark.Primary.copy(alpha = 0.1f) else Colors.Surface)
                         .border(rdp(1), Colors.Border, CircleShape)
                         .pressable {
                             showSearch = !showSearch
@@ -151,7 +151,7 @@ fun InboxScreen(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    SearchIcon(rdp(17), if (showSearch) Dark.Primary else Color(0xFFAAAAAA))
+                    SearchIcon(rdp(17), if (showSearch) Dark.Primary else Colors.TextSoft)
                 }
             }
             if (showSearch) {
@@ -159,7 +159,7 @@ fun InboxScreen(
                     Modifier
                         .padding(horizontal = rdp(20), vertical = rdp(8))
                         .clip(RoundedCornerShape(rdp(12)))
-                        .background(Color(0xFFF7F7F7))
+                        .background(Colors.Input)
                         .border(rdp(1), Colors.BorderStrong, RoundedCornerShape(rdp(12)))
                         .padding(horizontal = rdp(14), vertical = rdp(10)),
                     verticalAlignment = Alignment.CenterVertically,
@@ -200,7 +200,7 @@ fun InboxScreen(
                             .weight(1f)
                             .height(rdp(32))
                             .clip(RoundedCornerShape(rdp(20)))
-                            .background(if (on) Brush.linearGradient(listOf(Dark.Primary, Dark.Accent)) else Brush.linearGradient(listOf(Color(0xFFF7F7F7), Color(0xFFF7F7F7))))
+                            .background(if (on) Brush.linearGradient(listOf(Dark.Primary, Dark.Accent)) else Brush.linearGradient(listOf(Colors.Surface, Colors.Surface)))
                             .then(if (on) Modifier else Modifier.border(rdp(1), Colors.Border, RoundedCornerShape(rdp(20))))
                             .pressable { lane = tab },
                         contentAlignment = Alignment.Center,
@@ -310,10 +310,23 @@ fun InboxScreen(
                     .fillMaxSize()
                     .graphicsLayer { translationX = slide * widthPx },
             ) {
-                ChatThread(chat, inbox, copy, device, onBack = {
-                    openId = null
-                    if (overlay == InboxOverlay.None && storyId == null) onImmersive(false)
-                })
+                ChatThread(
+                    chat = chat,
+                    inbox = inbox,
+                    copy = copy,
+                    device = device,
+                    onBack = {
+                        openId = null
+                        if (overlay == InboxOverlay.None && storyId == null) onImmersive(false)
+                    },
+                    onOpenContact = { name ->
+                        val next = inbox.openDirect(name)
+                        onImmersive(true)
+                        inbox.markRead(next.id)
+                        heldChat = next
+                        openId = next.id
+                    },
+                )
             }
         }
         if (chatError) {
@@ -463,12 +476,12 @@ private fun ChatList(
                         Modifier
                             .size(rdp(44))
                             .clip(CircleShape)
-                            .background(Color(0xFFF7F7F7))
+                            .background(Colors.Surface)
                             .border(rdp(1), Colors.Border, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         VectorCanvas(
-                            shapes = listOf(VShape.Box(2f, 5f, 14f, 10f, 2f, stroke(Color(0xFF888888), 1.4f))),
+                            shapes = listOf(VShape.Box(2f, 5f, 14f, 10f, 2f, stroke(Colors.TextSoft, 1.4f))),
                             viewport = 18f,
                             modifier = Modifier.size(rdp(18)),
                         )
@@ -598,7 +611,7 @@ private fun NotifyList(inbox: InboxController, copy: Copy, bottom: androidx.comp
                     Modifier
                         .clip(RoundedCornerShape(rdp(20)))
                         .then(
-                            if (followed) Modifier.background(Color(0xFFF0F0F0))
+                            if (followed) Modifier.background(Colors.Surface)
                             else Modifier.background(Brush.linearGradient(listOf(Dark.Primary, Dark.Accent))),
                         )
                         .pressable { inbox.follow(u.handle) }
@@ -683,7 +696,7 @@ internal fun NewGroupScreen(
             Box(
                 Modifier
                     .clip(RoundedCornerShape(rdp(20)))
-                    .background(if (enabled) Brush.linearGradient(listOf(Dark.Primary, Dark.Accent)) else Brush.linearGradient(listOf(Color(0xFFF0F0F0), Color(0xFFF0F0F0))))
+                    .background(if (enabled) Brush.linearGradient(listOf(Dark.Primary, Dark.Accent)) else Brush.linearGradient(listOf(Colors.Surface, Colors.Surface)))
                     .pressable(enabled = enabled) {
                         val members = inbox.chats.filter { it.id in selected }
                         val name = members.joinToString(", ") { it.name.substringBefore(' ') }.ifBlank { copy.t(Copy.InboxNewGroup) }
@@ -727,11 +740,11 @@ internal fun NewGroupScreen(
             Modifier
                 .padding(rdp(20))
                 .clip(RoundedCornerShape(rdp(12)))
-                .background(Color(0xFFF7F7F7))
+                .background(Colors.Input)
                 .padding(rdp(12)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SearchIcon(rdp(15), Colors.Muted)
+            SearchIcon(rdp(15), Colors.TextSoft)
             Spacer(Modifier.width(rdp(10)))
             BasicTextField(
                 value = q,
@@ -816,7 +829,7 @@ private fun StoryCreator(copy: Copy, onClose: () -> Unit, onShare: (String) -> U
                         Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(rdp(16)))
-                            .background(Color(0xFFF7F7F7))
+                            .background(Colors.Surface)
                             .border(rdp(1), Colors.Border, RoundedCornerShape(rdp(16)))
                             .pressable { type = key }
                             .padding(vertical = rdp(14)),

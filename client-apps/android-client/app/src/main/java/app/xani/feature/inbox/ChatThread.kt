@@ -83,6 +83,7 @@ import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.system.LocalSystemNav
+import app.xani.ui.theme.Colors
 import app.xani.ui.theme.Dark
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
@@ -98,6 +99,7 @@ fun ChatThread(
     copy: Copy,
     device: DeviceClass,
     onBack: () -> Unit,
+    onOpenContact: (String) -> Unit,
 ) {
     var pane by remember { mutableStateOf(ThreadPane.Chat) }
     var vanishOn by remember { mutableStateOf(false) }
@@ -118,6 +120,7 @@ fun ChatThread(
     var injectPaste by remember { mutableStateOf<String?>(null) }
     var viewMedia by remember { mutableStateOf<ChatMessage?>(null) }
     var editEvent by remember { mutableStateOf<ChatMessage?>(null) }
+    var pulseId by remember { mutableLongStateOf(-1L) }
     val ctx = LocalContext.current
 
     BackHandler {
@@ -154,14 +157,15 @@ fun ChatThread(
     }
 
     val theme = ChatThemes[inbox.themeIndex.intValue.coerceIn(ChatThemes.indices)]
-    val bg = if (vanishOn) Color(0xFF0D0D12) else Color(theme.bg)
-    val nameColor = if (vanishOn) Color.White else Color(0xFF111111)
+    val sysBg = Colors.Background
+    val bg = if (vanishOn) Color(0xFF0D0D12) else if (theme.label == "Default") sysBg else Color(theme.bg)
+    val nameColor = if (vanishOn) Color.White else Colors.Text
     val subColor = if (vanishOn) Color(0xFF34D399) else Color(0xFF10B981)
-    val headerBorder = if (vanishOn) Color.White.copy(alpha = 0.06f) else Color(0xFFEBEBEB)
-    val callBg = if (vanishOn) Color.White.copy(alpha = 0.08f) else Color(0xFFF5F5F5)
-    val callIcon = if (vanishOn) Color.White.copy(alpha = 0.7f) else Color(0xFF555555)
-    val theirBg = if (vanishOn) Color.White.copy(alpha = 0.08f) else Color(0xFFF0F0F0)
-    val theirText = if (vanishOn) Color.White.copy(alpha = 0.9f) else Color(0xFF111111)
+    val headerBorder = if (vanishOn) Color.White.copy(alpha = 0.06f) else Colors.Border
+    val callBg = if (vanishOn) Color.White.copy(alpha = 0.08f) else Colors.Surface
+    val callIcon = if (vanishOn) Color.White.copy(alpha = 0.7f) else Colors.TextSoft
+    val theirBg = if (vanishOn) Color.White.copy(alpha = 0.08f) else Colors.Surface
+    val theirText = if (vanishOn) Color.White.copy(alpha = 0.9f) else Colors.Text
     val msgs = inbox.thread(chat.id)
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -169,7 +173,7 @@ fun ChatThread(
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current
-    val showVanish = msgs.isEmpty()
+    val showVanishEmpty = msgs.isEmpty()
     var vanishArmed by remember { mutableStateOf(false) }
     val nav = WindowInsets.navigationBars.getBottom(density)
     val floor = LocalSystemNav.current.bottomFloorPx
@@ -329,7 +333,10 @@ fun ChatThread(
                     .fillMaxSize()
                     .padding(horizontal = rdp(12), vertical = rdp(8))
                     .nestedScroll(hideOnScroll),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = rdp(8)),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    top = rdp(if (showVanishEmpty) 8 else 26),
+                    bottom = rdp(8),
+                ),
                 verticalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
                 itemsIndexed(msgs.asReversed(), key = { _, m -> m.id }) { _, msg ->
@@ -346,6 +353,7 @@ fun ChatThread(
                         theirText = theirText,
                         blink = blinkId == msg.id,
                         flash = flashId == msg.id,
+                        pulse = pulseId == msg.id,
                         onTap = {
                             keyboard?.hide()
                             focus.clearFocus()
@@ -353,7 +361,10 @@ fun ChatThread(
                                 (msg.kind == MsgKind.Image || msg.kind == MsgKind.Video || msg.kind == MsgKind.Ai) && !msg.mediaUri.isNullOrBlank() -> viewMedia = msg
                                 msg.kind == MsgKind.Location -> openMaps(ctx, msg.text)
                                 msg.kind == MsgKind.Event -> editEvent = msg
-                                msg.kind == MsgKind.Poll -> Unit
+                                msg.kind == MsgKind.Contact -> {
+                                    val name = msg.text.substringBefore('\n').trim()
+                                    if (name.isNotBlank()) onOpenContact(name)
+                                }
                                 else -> flashId = msg.id
                             }
                         },
@@ -364,7 +375,10 @@ fun ChatThread(
                             emojiOpen = false
                             moreOpen = false
                         },
-                        onHeart = { inbox.react(chat.id, msg.id, "❤️") },
+                        onHeart = {
+                            inbox.react(chat.id, msg.id, "❤️")
+                            pulseId = msg.id
+                        },
                         onReplySwipe = {
                             reply = msg
                             longPress = -1
@@ -378,7 +392,14 @@ fun ChatThread(
                     )
                 }
             }
-            if (showVanish) {
+            if (swipe > 0f) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.42f * (swipe / 90f))),
+                )
+            }
+            if (showVanishEmpty) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -412,6 +433,30 @@ fun ChatThread(
                         modifier = Modifier.padding(bottom = rdp(6)).size(rdp(44)),
                     )
                 }
+            } else {
+                VanishPullSheet(
+                    swipe = swipe,
+                    vanish = vanishOn,
+                    copy = copy,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    onDragStart = { vanishArmed = false },
+                    onDrag = { amount ->
+                        swipe = (swipe - amount).coerceIn(0f, 90f)
+                        if (swipe >= 90f && !vanishArmed) {
+                            vanishArmed = true
+                            vanishHaptic(view)
+                        }
+                    },
+                    onEnd = {
+                        if (swipe >= 90f) {
+                            vanishOn = !vanishOn
+                            inbox.vanish.value = if (vanishOn) VanishTimer.Seen else VanishTimer.Off
+                            vanishHaptic(view)
+                        }
+                        vanishArmed = false
+                        swipe = 0f
+                    },
+                )
             }
         }
 
@@ -469,6 +514,7 @@ fun ChatThread(
             selectedEmoji = actionMsg.reaction,
             onReact = {
                 inbox.react(chat.id, actionMsg.id, it)
+                pulseId = actionMsg.id
                 longPress = -1
             },
             onPlus = { emojiOpen = true },
@@ -544,6 +590,7 @@ fun ChatThread(
             selected = actionMsg.reaction,
             onPick = {
                 inbox.react(chat.id, actionMsg.id, it)
+                pulseId = actionMsg.id
                 emojiOpen = false
                 longPress = -1
             },
@@ -634,6 +681,7 @@ private fun MessageBubble(
     theirText: Color,
     blink: Boolean,
     flash: Boolean,
+    pulse: Boolean,
     onTap: () -> Unit,
     onHold: () -> Unit,
     onHeart: () -> Unit,
@@ -704,7 +752,9 @@ private fun MessageBubble(
             Spacer(Modifier.width(rdp(6)))
         }
         Column(
-            modifier = Modifier.widthIn(max = rdp(320)),
+            modifier = Modifier
+                .widthIn(max = rdp(320))
+                .padding(bottom = if (msg.reaction != null) rdp(10) else 0.dp),
             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
         ) {
             Box {
@@ -815,7 +865,7 @@ private fun MessageBubble(
                 }
                 when (msg.kind) {
                     MsgKind.Voice -> VoiceChip(msg, mine, if (mine) Color.White else theirText)
-                    MsgKind.Contact -> ContactCard(msg, mine, if (mine) Color.White else theirText)
+                    MsgKind.Contact -> ContactCard(msg, mine, if (mine) Color.White else theirText, copy)
                     MsgKind.Location -> {
                         XaniText(
                             "📍 ${msg.text.removePrefix("📍 ").ifBlank { copy.t(Copy.InboxLocation) }}",
@@ -839,7 +889,7 @@ private fun MessageBubble(
                     }
                 }
                 Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-                    XaniText(msg.time, Type.Micro, color = if (mine) Color.White.copy(alpha = 0.7f) else Color(0xFF888888), fontSizeOverride = 10f)
+                    XaniText(msg.time, Type.Micro, color = if (mine) Color.White.copy(alpha = 0.7f) else Colors.Sub, fontSizeOverride = 10f)
                     if (mine) {
                         Spacer(Modifier.width(rdp(4)))
                         ChatIco.DoubleTick(msg.delivery == Delivery.Seen || msg.delivery == Delivery.Delivered)
@@ -851,9 +901,13 @@ private fun MessageBubble(
             if (msg.reaction != null) {
                 ReactionIcon(
                     emoji = msg.reaction,
+                    play = pulse,
                     modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .offset(x = rdp(-22)),
+                        .align(Alignment.BottomStart)
+                        .offset(
+                            x = if (mine) rdp(10) else rdp(6),
+                            y = rdp(8),
+                        ),
                 )
             }
             }
@@ -891,16 +945,21 @@ private fun ChatBodyText(text: String, color: Color, link: Color) {
 }
 
 @Composable
-private fun ReactionIcon(emoji: String, modifier: Modifier = Modifier) {
+private fun ReactionIcon(emoji: String, play: Boolean, modifier: Modifier = Modifier) {
     val scale = remember { Animatable(1f) }
-    val lift = remember { Animatable(0f) }
-    LaunchedEffect(emoji) {
+    val lift = remember { Animatable(6f) }
+    LaunchedEffect(play, emoji) {
+        if (!play) {
+            scale.snapTo(1f)
+            lift.snapTo(6f)
+            return@LaunchedEffect
+        }
         scale.snapTo(0.7f)
         lift.snapTo(0f)
-        lift.animateTo(-36f, spring(dampingRatio = 0.42f, stiffness = 380f))
+        lift.animateTo(-58f, spring(dampingRatio = 0.42f, stiffness = 380f))
         scale.animateTo(1.85f, spring(dampingRatio = 0.38f, stiffness = 420f))
         scale.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 340f))
-        lift.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 380f))
+        lift.animateTo(6f, spring(dampingRatio = 0.62f, stiffness = 380f))
     }
     Box(modifier, contentAlignment = Alignment.Center) {
         XaniText(
@@ -1027,8 +1086,71 @@ private fun EventBubble(msg: ChatMessage, mine: Boolean, ink: Color, copy: Copy)
 }
 
 @Composable
-private fun ContactCard(msg: ChatMessage, mine: Boolean, ink: Color) {
-    val name = msg.text.substringBefore('\n').ifBlank { "Contact" }
+private fun VanishPullSheet(
+    swipe: Float,
+    vanish: Boolean,
+    copy: Copy,
+    onDragStart: () -> Unit,
+    onDrag: (Float) -> Unit,
+    onEnd: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extra = rdp(168f * (swipe / 90f))
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = rdp(18), topEnd = rdp(18)))
+            .background(if (vanish) Color(0xFF16162A) else Colors.Surface)
+            .pointerInput(vanish) {
+                detectVerticalDragGestures(
+                    onDragStart = { onDragStart() },
+                    onDragEnd = onEnd,
+                    onVerticalDrag = { change, amount ->
+                        change.consume()
+                        onDrag(amount)
+                    },
+                )
+            }
+            .padding(top = rdp(8), bottom = rdp(8)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .width(rdp(40))
+                .height(rdp(4))
+                .clip(RoundedCornerShape(rdp(2)))
+                .background(if (vanish) Color.White.copy(alpha = 0.28f) else Colors.Muted),
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(extra),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (swipe > 6f) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    VanishProgressRing(
+                        progress = swipe / 90f,
+                        vanish = vanish,
+                        modifier = Modifier.size(rdp(44)),
+                    )
+                    Spacer(Modifier.height(rdp(8)))
+                    XaniText(
+                        copy.t(if (vanish) Copy.InboxVanishHintOff else Copy.InboxVanishHintOn),
+                        Type.Caption,
+                        color = if (vanish) Color.White.copy(alpha = 0.8f) else Colors.Sub,
+                        fontSizeOverride = 12f,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContactCard(msg: ChatMessage, mine: Boolean, ink: Color, copy: Copy) {
+    val name = msg.text.substringBefore('\n').ifBlank { copy.t(Copy.InboxContact) }
+    val note = msg.text.substringAfter('\n', missingDelimiterValue = "").trim()
     Row(
         Modifier.width(rdp(210)),
         verticalAlignment = Alignment.CenterVertically,
@@ -1050,10 +1172,11 @@ private fun ContactCard(msg: ChatMessage, mine: Boolean, ink: Color) {
         Column(Modifier.weight(1f)) {
             XaniText(name, Type.LabelBold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSizeOverride = 14f)
             XaniText(
-                msg.text.substringAfter('\n', missingDelimiterValue = "").ifBlank { "Contact card" },
+                note.ifBlank { copy.t(Copy.InboxContact) },
                 Type.Caption,
                 color = ink.copy(alpha = 0.75f),
-                maxLines = 1,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

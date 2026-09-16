@@ -45,7 +45,7 @@ struct ChatProfileView: View {
                         profileAction(inbox.muted.contains(chat.id) ? Copy.t(.inboxUnmute) : Copy.t(.inboxMute), { inbox.toggleMute(chat.id) }) {
                             ChatIco.bell(inbox.muted.contains(chat.id) ? Color(rgb: 0xEF4444) : Light.text, side: 22 * scale, muted: inbox.muted.contains(chat.id))
                         }
-                        profileAction(Copy.t(.inboxOptions), { showOptions.toggle() }) { ChatIco.moreH(Color(rgb: 0x444444), side: 22 * scale) }
+                        profileAction(Copy.t(.inboxOptions), { showOptions.toggle() }) { ChatIco.moreH(Light.text, side: 22 * scale) }
                     }
                     .padding(.vertical, 20 * scale)
                     row(Copy.t(.inboxMedia)) { pane = .media }
@@ -83,15 +83,15 @@ struct ChatProfileView: View {
                     .ignoresSafeArea()
                     .onTapGesture { showOptions = false }
                 VStack(alignment: .leading, spacing: 0) {
-                    profileMenuRow(Copy.t(.inboxRestrict), Color(rgb: 0x111111)) { ChatIco.restrict(Color(rgb: 0x555555), side: 18 * scale) }
-                    profileMenuRow(Copy.t(.inboxBlock), Color(rgb: 0x111111)) { ChatIco.blockUser(Color(rgb: 0x555555), side: 18 * scale) }
+                    profileMenuRow(Copy.t(.inboxRestrict), Light.text) { ChatIco.restrict(Light.textSoft, side: 18 * scale) }
+                    profileMenuRow(Copy.t(.inboxBlock), Light.text) { ChatIco.blockUser(Light.textSoft, side: 18 * scale) }
                     profileMenuRow(Copy.t(.inboxReport), Color(rgb: 0xEF4444)) { ChatIco.report(Color(rgb: 0xEF4444), side: 18 * scale) }
-                    profileMenuRow(Copy.t(.inboxShareProfile), Color(rgb: 0x111111)) { ChatIco.share(Color(rgb: 0x555555), side: 18 * scale) }
-                    profileMenuRow(Copy.t(.inboxExportChat), Color(rgb: 0x111111)) { ChatIco.exportChat(Color(rgb: 0x555555), side: 18 * scale) }
+                    profileMenuRow(Copy.t(.inboxShareProfile), Light.text) { ChatIco.share(Light.textSoft, side: 18 * scale) }
+                    profileMenuRow(Copy.t(.inboxExportChat), Light.text) { ChatIco.exportChat(Light.textSoft, side: 18 * scale) }
                     profileMenuRow(Copy.t(.inboxClearChat), Color(rgb: 0xEF4444), last: true) { ChatIco.trash(Color(rgb: 0xEF4444), side: 18 * scale) }
                 }
                 .frame(width: 210 * scale, alignment: .leading)
-                .background(Color.white)
+                .background(Light.background)
                 .clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16 * scale).stroke(Color(rgb: 0xEBEBEB), lineWidth: 1))
                 .padding(.top, insets.top + 300 * scale)
@@ -112,7 +112,7 @@ struct ChatProfileView: View {
     private func profileAction<V: View>(_ label: String, _ action: @escaping () -> Void, @ViewBuilder icon: () -> V) -> some View {
         Button(action: action) {
             VStack(spacing: 6 * scale) {
-                Circle().fill(Color(rgb: 0xF5F5F5)).frame(width: 52 * scale, height: 52 * scale)
+                Circle().fill(Light.surface).frame(width: 52 * scale, height: 52 * scale)
                     .overlay(icon())
                 AppText(label, style: Type.micro, color: Light.textSoft, sizeOverride: 11)
             }

@@ -5,6 +5,7 @@ struct ChatThreadView: View {
     let chat: InboxChat
     @ObservedObject var inbox: InboxController
     let onBack: () -> Void
+    var onOpenChat: (InboxChat) -> Void = { _ in }
 
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
@@ -29,6 +30,7 @@ struct ChatThreadView: View {
     @State private var scrolledAway = false
     @State private var viewMedia: ChatMessage?
     @State private var editEvent: ChatMessage?
+    @State private var pulseId: Int64 = -1
     @FocusState private var composerFocus: Bool
 
     var body: some View {
@@ -45,7 +47,10 @@ struct ChatThreadView: View {
     }
 
     private var theme: ChatTheme { chatThemes[min(inbox.themeIndex, chatThemes.count - 1)] }
-    private var bg: Color { vanish ? Color(rgb: 0x0D0D12) : Color(rgb: theme.bg) }
+    private var bg: Color {
+        if vanish { return Color(rgb: 0x0D0D12) }
+        return theme.label == "Default" ? Light.background : Color(rgb: theme.bg)
+    }
     private var msgs: [ChatMessage] { inbox.threads[chat.id] ?? [] }
 
     private var chatBody: some View {
@@ -110,11 +115,18 @@ struct ChatThreadView: View {
                                 .onTapGesture(count: 2) {
                                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                                     inbox.react(chatId: chat.id, msgId: msg.id, emoji: "❤️")
+                                    pulseId = msg.id
                                 }
                                 .onTapGesture(count: 1) {
                                     dismissKeyboard()
                                     if msg.kind == .poll { return }
                                     if msg.kind == .event { editEvent = msg; return }
+                                    if msg.kind == .contact {
+                                        let name = msg.text.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? msg.text
+                                        let trimmed = name.trimmingCharacters(in: .whitespaces)
+                                        if !trimmed.isEmpty { onOpenChat(inbox.openDirect(name: trimmed)) }
+                                        return
+                                    }
                                     if msg.kind == .location { openMaps(msg.text); return }
                                     flashId = msg.id
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.52) { flashId = -1 }
@@ -163,8 +175,20 @@ struct ChatThreadView: View {
                     }
                 }
             }
-            .overlay {
-                if msgs.isEmpty { vanishHint }
+            .overlay(alignment: .bottom) {
+                if msgs.isEmpty {
+                    vanishHint
+                } else {
+                    ZStack(alignment: .bottom) {
+                        if swipe > 0 {
+                            Color.black.opacity(0.42 * Double(swipe / 90))
+                                .ignoresSafeArea()
+                                .allowsHitTesting(false)
+                        }
+                        vanishSheet
+                    }
+                }
+            }
             }
             ChatComposer(inbox: inbox, chat: chat, vanish: vanish, reply: $reply, focused: $composerFocus, injectPaste: $injectPaste)
         }
@@ -239,7 +263,7 @@ struct ChatThreadView: View {
             if !msg.mine {
                 initials(msg.initials, color: msg.color, group: false, size: 28)
             }
-            ZStack(alignment: .leading) {
+            ZStack(alignment: .bottomLeading) {
             VStack(alignment: msg.mine ? .trailing : .leading, spacing: 4 * scale) {
                 if !msg.mine && chat.group {
                     AppText(msg.from, style: Type.micro, color: Color(rgb: msg.color), sizeOverride: 10)
@@ -288,7 +312,7 @@ struct ChatThreadView: View {
                                         LinearGradient(colors: [Color(rgb: theme.start), Color(rgb: theme.end)], startPoint: .leading, endPoint: .trailing)
                                     }
                                 } else {
-                                    (vanish ? Color.white.opacity(0.08) : Color(rgb: 0xF0F0F0))
+                                    (vanish ? Color.white.opacity(0.08) : Light.surface)
                                 }
                             }
                         }
@@ -314,7 +338,7 @@ struct ChatThreadView: View {
                                     LinearGradient(colors: [Color(rgb: theme.start), Color(rgb: theme.end)], startPoint: .leading, endPoint: .trailing)
                                 }
                             } else {
-                                LinearGradient(colors: [vanish ? Color.white.opacity(0.08) : Color(rgb: 0xF0F0F0)], startPoint: .leading, endPoint: .trailing)
+                                LinearGradient(colors: [vanish ? Color.white.opacity(0.08) : Light.surface], startPoint: .leading, endPoint: .trailing)
                             }
                         }
                     )
@@ -322,10 +346,11 @@ struct ChatThreadView: View {
                 }
             }
             if let reaction = msg.reaction {
-                ReactionIcon(emoji: reaction)
-                    .offset(x: -22 * scale)
+                ReactionIcon(emoji: reaction, play: pulseId == msg.id)
+                    .offset(x: msg.mine ? 10 * scale : 6 * scale, y: 8 * scale)
             }
             }
+            .padding(.bottom, msg.reaction != nil ? 10 * scale : 0)
             if !msg.mine { Spacer(minLength: 40 * scale) }
         }
     }
@@ -363,7 +388,8 @@ struct ChatThreadView: View {
                 }
                 VStack(alignment: .leading, spacing: 2 * scale) {
                     AppText(msg.text.split(separator: "\n").first.map(String.init) ?? msg.text, style: Type.labelBold, color: color, sizeOverride: 14)
-                    AppText(Copy.t(.inboxContact), style: Type.caption, color: color.opacity(0.75), sizeOverride: 12)
+                    let note = msg.text.split(separator: "\n", omittingEmptySubsequences: false).dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                    AppText(note.isEmpty ? Copy.t(.inboxContact) : note, style: Type.caption, color: color.opacity(0.75), sizeOverride: 12)
                 }
             }
             .frame(width: 210 * scale, alignment: .leading)
@@ -462,12 +488,12 @@ struct ChatThreadView: View {
         .buttonStyle(.plain)
     }
 
-    private var callIcon: Color { vanish ? Color.white.opacity(0.7) : Color(rgb: 0x555555) }
+    private var callIcon: Color { vanish ? Color.white.opacity(0.7) : Light.textSoft }
 
     private func roundBtn<V: View>(_ action: @escaping () -> Void, @ViewBuilder icon: () -> V) -> some View {
         Button(action: action) {
             Circle()
-                .fill(vanish ? Color.white.opacity(0.08) : Color(rgb: 0xF5F5F5))
+                .fill(vanish ? Color.white.opacity(0.08) : Light.surface)
                 .frame(width: 36 * scale, height: 36 * scale)
                 .overlay(icon())
         }
@@ -481,6 +507,53 @@ struct ChatThreadView: View {
                 .padding(.bottom, 6 * scale)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 8)
+                .onChanged { v in
+                    let next = max(0, min(90, -v.translation.height))
+                    if swipe < 90 && next >= 90 {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    }
+                    swipe = next
+                }
+                .onEnded { _ in
+                    if swipe >= 90 {
+                        vanish.toggle()
+                        inbox.vanish = vanish ? .seen : .off
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    }
+                    swipe = 0
+                }
+        )
+    }
+
+    private var vanishSheet: some View {
+        let extra = 168 * scale * (swipe / 90)
+        return VStack(spacing: 8 * scale) {
+            Capsule()
+                .fill(vanish ? Color.white.opacity(0.28) : Light.muted)
+                .frame(width: 40 * scale, height: 4 * scale)
+                .padding(.top, 8 * scale)
+            ZStack {
+                Color.clear.frame(height: extra)
+                if swipe > 6 {
+                    VStack(spacing: 8 * scale) {
+                        VanishProgressRing(progress: min(1, swipe / 90), vanish: vanish)
+                            .frame(width: 44 * scale, height: 44 * scale)
+                        AppText(
+                            Copy.t(vanish ? .inboxVanishHintOff : .inboxVanishHintOn),
+                            style: Type.caption,
+                            color: vanish ? Color.white.opacity(0.8) : Light.sub,
+                            sizeOverride: 12
+                        )
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .background(vanish ? Color(rgb: 0x16162A) : Light.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 18 * scale, style: .continuous))
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 8)
@@ -545,7 +618,11 @@ struct ChatThreadView: View {
                 msg: target,
                 vanish: vanish,
                 selectedEmoji: target.reaction,
-                onReact: { inbox.react(chatId: chat.id, msgId: target.id, emoji: $0); longPress = -1 },
+                onReact: {
+                    inbox.react(chatId: chat.id, msgId: target.id, emoji: $0)
+                    pulseId = target.id
+                    longPress = -1
+                },
                 onPlus: { emojiOpen = true },
                 onReply: { reply = target; composerFocus = true; longPress = -1 },
                 onForward: { dismissKeyboard(); forward = target; longPress = -1 },
@@ -595,6 +672,7 @@ struct ChatThreadView: View {
                 selected: target.reaction,
                 onPick: {
                     inbox.react(chatId: chat.id, msgId: target.id, emoji: $0)
+                    pulseId = target.id
                     emojiOpen = false
                     longPress = -1
                 },
@@ -678,17 +756,23 @@ private struct ChatKeyboardDismiss: ViewModifier {
 
 private struct ReactionIcon: View {
     let emoji: String
+    var play: Bool = false
     @Environment(\.uiScale) private var scale
     @State private var pop: CGFloat = 1
-    @State private var lift: CGFloat = 0
+    @State private var lift: CGFloat = 6
 
     var body: some View {
         Text(emoji)
             .font(.system(size: 18 * scale))
             .scaleEffect(pop)
             .offset(y: lift)
-            .onAppear { bounce() }
-            .onChange(of: emoji) { _ in bounce() }
+            .onAppear { if play { bounce() } }
+            .onChange(of: play) { v in
+                if v { bounce() }
+            }
+            .onChange(of: emoji) { _ in
+                if play { bounce() }
+            }
     }
 
     private func bounce() {
@@ -696,12 +780,12 @@ private struct ReactionIcon: View {
         lift = 0
         withAnimation(.spring(response: 0.3, dampingFraction: 0.38)) {
             pop = 1.85
-            lift = -36
+            lift = -58
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
             withAnimation(.spring(response: 0.36, dampingFraction: 0.58)) {
                 pop = 1
-                lift = 0
+                lift = 6
             }
         }
     }

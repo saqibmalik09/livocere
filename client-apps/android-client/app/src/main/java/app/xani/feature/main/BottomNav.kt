@@ -29,8 +29,8 @@ import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.system.LocalSystemNav
+import app.xani.ui.theme.Colors
 import app.xani.ui.theme.Dark
-import app.xani.ui.theme.Light
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 import app.xani.ui.vector.VShape
@@ -62,18 +62,18 @@ fun MainBottomBar(
     val floor = LocalSystemNav.current.bottomFloorPx
     val nav = WindowInsets.navigationBars.getBottom(density)
     val inset = with(density) { maxOf(nav, floor).toDp() }
-    val light = tab.lightSurface
+    val light = if (tab.cinematic) false else !Colors.isDark
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(if (light) Light.Background else Dark.Background.copy(alpha = 0.96f)),
+            .background(if (light) Colors.Background else Dark.Background.copy(alpha = 0.96f)),
     ) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(if (light) Light.Divider else Color.White.copy(alpha = 0.07f)),
+                .background(if (light) Colors.Divider else Color.White.copy(alpha = 0.07f)),
         )
         Row(
             modifier = Modifier
@@ -132,7 +132,7 @@ private fun NavItem(
     badge: Int = 0,
     icon: @Composable (Color, Boolean) -> Unit,
 ) {
-    val on = if (light) Light.Text else Color.White
+    val on = if (light) Colors.Text else Color.White
     val tint = if (active) on else on.copy(alpha = 0.4f)
     Column(
         modifier = Modifier
@@ -178,7 +178,7 @@ private fun CreateItem(
     light: Boolean,
     onClick: () -> Unit,
 ) {
-    val on = if (light) Light.Text else Color.White
+    val on = if (light) Colors.Text else Color.White
     Column(
         modifier = Modifier
             .sizeIn(minWidth = 44.dp, minHeight = 44.dp)

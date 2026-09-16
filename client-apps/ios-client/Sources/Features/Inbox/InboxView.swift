@@ -46,7 +46,9 @@ struct InboxView: View {
                 StoryCreateView(onClose: { storyCreate = false }, onShare: { _ in storyCreate = false })
             }
             if let chat = shown {
-                ChatThreadView(chat: chat, inbox: inbox, onBack: { closeChat() })
+                ChatThreadView(chat: chat, inbox: inbox, onBack: { closeChat() }, onOpenChat: { next in
+                    openChat(next.id)
+                })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .offset(x: slide * UIScreen.main.bounds.width)
                     .zIndex(2)
@@ -115,7 +117,7 @@ struct InboxView: View {
                         .overlay(
                             Image(systemName: "magnifyingglass")
                                 .font(.system(size: 14 * scale, weight: .semibold))
-                                .foregroundColor(showSearch ? Dark.primary : Light.muted)
+                                .foregroundColor(showSearch ? Dark.primary : Light.textSoft)
                         )
                 }
             }

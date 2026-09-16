@@ -19,8 +19,8 @@ import app.xani.feature.home.HomeScreen
 import app.xani.feature.inbox.InboxScreen
 import app.xani.feature.profile.ProfileScreen
 import app.xani.i18n.rememberCopy
+import app.xani.ui.theme.Colors
 import app.xani.ui.theme.Dark
-import app.xani.ui.theme.Light
 import app.xani.ui.theme.MatchWindowTo
 import app.xani.ui.theme.SystemBarIcons
 
@@ -38,8 +38,9 @@ fun MainShell() {
     var inboxUnread by rememberSaveable { mutableStateOf(0) }
     val reserve = feedBottomReserve()
 
-    SystemBarIcons(lightBackground = tab.lightSurface)
-    MatchWindowTo(if (tab.lightSurface) Light.Background else Dark.Background)
+    val chromeLight = if (tab.cinematic) false else !Colors.isDark
+    SystemBarIcons(lightBackground = chromeLight)
+    MatchWindowTo(if (chromeLight) Colors.Background else Dark.Background)
 
     BackHandler(enabled = tab != MainTab.Home && !inboxImmersive) {
         tab = MainTab.Home
@@ -57,7 +58,7 @@ fun MainShell() {
             }
 
             if (tab != MainTab.Home) {
-                FeatureGate(name = tab.name.lowercase(), light = tab.lightSurface) {
+                FeatureGate(name = tab.name.lowercase(), light = chromeLight) {
                     when (tab) {
                         MainTab.Games -> GamesScreen(copy)
                         MainTab.Create -> CreateScreen(copy)

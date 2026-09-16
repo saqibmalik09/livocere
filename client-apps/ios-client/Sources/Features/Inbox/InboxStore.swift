@@ -235,6 +235,31 @@ final class InboxController: ObservableObject {
         threads[id] = []
         return chat
     }
+
+    func openDirect(name: String) -> InboxChat {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let existing = chats.first(where: { !$0.group && $0.name.compare(n, options: .caseInsensitive) == .orderedSame }) {
+            return existing
+        }
+        let id = (chats.map(\.id).max() ?? 0) + 1
+        let letters = n.filter { $0.isLetter || $0.isNumber }
+        let initials = String((letters.isEmpty ? n : letters).prefix(2)).uppercased()
+        let handle = "@" + String(n.lowercased().filter { $0.isLetter || $0.isNumber }.prefix(24))
+        let chat = InboxChat(
+            id: id,
+            name: n.isEmpty ? "Chat" : n,
+            handle: handle.isEmpty ? "@user\(id)" : handle,
+            preview: "",
+            time: "now",
+            unread: 0,
+            initials: initials.isEmpty ? "?" : initials,
+            color: 0x7C3AED,
+            group: false
+        )
+        chats.insert(chat, at: 0)
+        threads[id] = []
+        return chat
+    }
 }
 
 func preview(of msg: ChatMessage) -> String {

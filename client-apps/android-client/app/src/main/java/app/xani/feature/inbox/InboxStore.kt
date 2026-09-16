@@ -189,6 +189,28 @@ class InboxController(snapshot: InboxSnapshot) {
         return chat
     }
 
+    fun openDirect(name: String): InboxChat {
+        val n = name.trim()
+        chats.firstOrNull { !it.group && it.name.equals(n, ignoreCase = true) }?.let { return it }
+        val id = (chats.maxOfOrNull { it.id } ?: 0) + 1
+        val initials = n.filter { it.isLetterOrDigit() }.take(2).ifBlank { n.take(2) }.uppercase(Locale.US)
+        val handle = "@" + n.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "").take(24).ifBlank { "user$id" }
+        val chat = InboxChat(
+            id = id,
+            name = n.ifBlank { "Chat" },
+            handle = handle,
+            preview = "",
+            time = "now",
+            unread = 0,
+            initials = initials.ifBlank { "?" },
+            color = 0xFF7C3AED,
+            group = false,
+        )
+        chats.add(0, chat)
+        threads[id] = mutableStateListOf()
+        return chat
+    }
+
     private fun bumpPreview(chatId: Int, preview: String) {
         val i = chats.indexOfFirst { it.id == chatId }
         if (i < 0) return

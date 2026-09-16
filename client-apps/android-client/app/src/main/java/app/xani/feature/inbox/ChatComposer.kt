@@ -74,6 +74,7 @@ import app.xani.core.device.DeviceClass
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
+import app.xani.ui.theme.Colors
 import app.xani.ui.theme.Dark
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
@@ -203,12 +204,12 @@ fun ChatComposer(
         onInjected()
     }
 
-    val bg = if (vanish) Color(0xFF0D0D12) else Color.White
-    val field = if (vanish) Color.White.copy(alpha = 0.06f) else Color(0xFFF0F0F0)
-    val border = if (vanish) Color.White.copy(alpha = 0.1f) else Color(0xFFEBEBEB)
-    val textColor = if (vanish) Color.White else Color(0xFF111111)
-    val hint = if (vanish) Color.White.copy(alpha = 0.3f) else Color(0xFFAAAAAA)
-    val icon = if (vanish) Color.White.copy(alpha = 0.5f) else Color(0xFF888888)
+    val bg = if (vanish) Color(0xFF0D0D12) else Colors.Background
+    val field = if (vanish) Color.White.copy(alpha = 0.06f) else Colors.Surface
+    val border = if (vanish) Color.White.copy(alpha = 0.1f) else Colors.Border
+    val textColor = if (vanish) Color.White else Colors.Text
+    val hint = if (vanish) Color.White.copy(alpha = 0.3f) else Colors.Hint
+    val icon = if (vanish) Color.White.copy(alpha = 0.5f) else Colors.TextSoft
 
     Column(
         modifier = modifier
@@ -235,7 +236,7 @@ fun ChatComposer(
                     XaniText(
                         reply.text.ifBlank { previewOf(reply) },
                         Type.Caption,
-                        color = if (vanish) Color.White.copy(alpha = 0.7f) else Color(0xFF555555),
+                        color = if (vanish) Color.White.copy(alpha = 0.7f) else Colors.TextSoft,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -327,7 +328,7 @@ fun ChatComposer(
                         color = Dark.Primary,
                         fontSizeOverride = 12f,
                     )
-                    XaniText(copy.t(Copy.InboxWriteMsg), Type.Caption, color = if (vanish) Color.White.copy(alpha = 0.7f) else Color(0xFF555555), maxLines = 1)
+                    XaniText(copy.t(Copy.InboxWriteMsg), Type.Caption, color = if (vanish) Color.White.copy(alpha = 0.7f) else Colors.TextSoft, maxLines = 1)
                 }
                 Box(
                     Modifier.size(rdp(28)).clip(CircleShape).background(Color(0xFFE5E7EB)).pressable { pending = null },
@@ -805,8 +806,8 @@ private fun AttachSheet(
         Triple(copy.t(Copy.InboxEvent), 6, onEvent),
         Triple(copy.t(Copy.InboxAi), 7, onAi),
     )
-    val bg = if (vanish) Color(0xFF0D0D12) else Color.White
-    val tile = if (vanish) Color.White.copy(alpha = 0.08f) else Color(0xFFF5F5F5)
+    val bg = if (vanish) Color(0xFF0D0D12) else Colors.Background
+    val tile = if (vanish) Color.White.copy(alpha = 0.08f) else Colors.Surface
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -859,7 +860,7 @@ private fun AttachSheet(
                             }
                         }
                         Spacer(Modifier.height(rdp(6)))
-                        XaniText(label, Type.Micro, color = if (vanish) Color.White.copy(alpha = 0.75f) else Color(0xFF444444), fontSizeOverride = 11f)
+                        XaniText(label, Type.Micro, color = if (vanish) Color.White.copy(alpha = 0.75f) else Colors.TextSoft, fontSizeOverride = 11f)
                     }
                 }
                 repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -894,7 +895,7 @@ private fun ComposerEmojiPad(
     vanish: Boolean,
     onPick: (String) -> Unit,
 ) {
-    val bg = if (vanish) Color(0xFF0D0D12) else Color.White
+    val bg = if (vanish) Color(0xFF0D0D12) else Colors.Background
     Column(
         Modifier
             .fillMaxWidth()

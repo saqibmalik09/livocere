@@ -172,7 +172,7 @@ private fun ProfileMain(
                 muted,
                 { inbox.mute(chat.id) },
             ) { ChatIco.Bell(if (muted) Color(0xFFEF4444) else Colors.Text, muted = muted) }
-            ProfileAction(copy.t(Copy.InboxOptions), false, { optionsMenu = !optionsMenu; menu = false }) { ChatIco.MoreH(Color(0xFF444444)) }
+            ProfileAction(copy.t(Copy.InboxOptions), false, { optionsMenu = !optionsMenu; menu = false }) { ChatIco.MoreH(Colors.Text) }
         }
         SettingRow(
             iconBg = Brush.linearGradient(ChatThemes[inbox.themeIndex.intValue.coerceIn(ChatThemes.indices)].let { listOf(Color(it.start), Color(it.end)) }),
@@ -182,14 +182,14 @@ private fun ProfileMain(
             onClick = { onPane(ThreadPane.Theme) },
         )
         SettingRow(
-            iconBg = Brush.linearGradient(listOf(Color(0xFFF0EEFF), Color(0xFFF0EEFF))),
+            iconBg = Brush.linearGradient(listOf(Colors.Surface, Colors.Surface)),
             icon = { ChatIco.Pencil(Color(0xFF8B5CF6)) },
             label = copy.t(Copy.InboxNicknames),
             sub = "Set nicknames for members",
             onClick = { onPane(ThreadPane.Nicknames) },
         )
         SettingRow(
-            iconBg = Brush.linearGradient(listOf(Color(0xFFFFF7ED), Color(0xFFFFF7ED))),
+            iconBg = Brush.linearGradient(listOf(Colors.Surface, Colors.Surface)),
             icon = { ChatIco.Clock(Color(0xFFF97316)) },
             label = copy.t(Copy.InboxDisappear),
             sub = when (inbox.vanish.value) {
@@ -207,7 +207,7 @@ private fun ProfileMain(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                Modifier.size(rdp(38)).clip(CircleShape).background(Color(0xFFF0FFF4)),
+                Modifier.size(rdp(38)).clip(CircleShape).background(Colors.Surface),
                 contentAlignment = Alignment.Center,
             ) { ChatIco.MediaVis(Color(0xFF10B981)) }
             Column(Modifier.weight(1f).padding(horizontal = rdp(14))) {
@@ -225,7 +225,7 @@ private fun ProfileMain(
                     .width(rdp(44))
                     .height(rdp(26))
                     .clip(RoundedCornerShape(rdp(13)))
-                    .background(if (on) Color(0xFF10B981) else Color(0xFFD1D5DB))
+                    .background(if (on) Color(0xFF10B981) else Colors.Disabled)
                     .pressable { inbox.mediaVisibility.value = !on },
                 contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
             ) {
@@ -263,23 +263,23 @@ private fun ProfileMain(
                         .padding(top = rdp(if (optionsMenu) 300 else 48), end = rdp(12))
                         .width(rdp(210))
                         .clip(RoundedCornerShape(rdp(16)))
-                        .background(Color.White)
-                        .border(rdp(1), Color(0xFFEBEBEB), RoundedCornerShape(rdp(16))),
+                        .background(Colors.Background)
+                        .border(rdp(1), Colors.Border, RoundedCornerShape(rdp(16))),
                 ) {
-                    ProfileMenuRow(copy.t(Copy.InboxRestrict), Color(0xFF111111), { menu = false; optionsMenu = false }) {
-                        ChatIco.Restrict(Color(0xFF555555))
+                    ProfileMenuRow(copy.t(Copy.InboxRestrict), Colors.Text, { menu = false; optionsMenu = false }) {
+                        ChatIco.Restrict(Colors.TextSoft)
                     }
-                    ProfileMenuRow(copy.t(Copy.InboxBlock), Color(0xFF111111), { menu = false; optionsMenu = false }) {
-                        ChatIco.BlockUser(Color(0xFF555555))
+                    ProfileMenuRow(copy.t(Copy.InboxBlock), Colors.Text, { menu = false; optionsMenu = false }) {
+                        ChatIco.BlockUser(Colors.TextSoft)
                     }
                     ProfileMenuRow(copy.t(Copy.InboxReport), Color(0xFFEF4444), { menu = false; optionsMenu = false }) {
                         ChatIco.Report(Color(0xFFEF4444))
                     }
-                    ProfileMenuRow(copy.t(Copy.InboxShareProfile), Color(0xFF111111), { menu = false; optionsMenu = false }) {
-                        ChatIco.Share(Color(0xFF555555), rdp(18))
+                    ProfileMenuRow(copy.t(Copy.InboxShareProfile), Colors.Text, { menu = false; optionsMenu = false }) {
+                        ChatIco.Share(Colors.TextSoft, rdp(18))
                     }
-                    ProfileMenuRow(copy.t(Copy.InboxExportChat), Color(0xFF111111), { menu = false; optionsMenu = false }) {
-                        ChatIco.Export(Color(0xFF555555))
+                    ProfileMenuRow(copy.t(Copy.InboxExportChat), Colors.Text, { menu = false; optionsMenu = false }) {
+                        ChatIco.Export(Colors.TextSoft)
                     }
                     ProfileMenuRow(copy.t(Copy.InboxClearChat), Color(0xFFEF4444), { menu = false; optionsMenu = false; inbox.clear(chat.id) }, last = true) {
                         ChatIco.Trash(Color(0xFFEF4444), rdp(18))
@@ -305,11 +305,11 @@ private fun ProfileAction(
             Modifier
                 .size(rdp(52))
                 .clip(CircleShape)
-                .background(if (danger) Color(0xFFFFF0F0) else Color(0xFFF5F5F5)),
+                .background(if (danger) Color(0xFFFFF0F0) else Colors.Surface),
             contentAlignment = Alignment.Center,
         ) { icon() }
         Spacer(Modifier.height(rdp(5)))
-        XaniText(label, Type.Micro, color = if (danger) Color(0xFFEF4444) else Color(0xFF555555), fontSizeOverride = 11f, maxLines = 1)
+        XaniText(label, Type.Micro, color = if (danger) Color(0xFFEF4444) else Colors.TextSoft, fontSizeOverride = 11f, maxLines = 1)
     }
 }
 
@@ -325,7 +325,7 @@ private fun ProfileMenuRow(
         Modifier
             .fillMaxWidth()
             .pressable(onClick = onClick)
-            .then(if (last) Modifier else Modifier.border(rdp(1), Color(0xFFF5F5F5), RoundedCornerShape(0)))
+            .then(if (last) Modifier else Modifier.border(rdp(1), Colors.Border, RoundedCornerShape(0)))
             .padding(horizontal = rdp(16), vertical = rdp(13)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -358,7 +358,7 @@ private fun SettingRow(
             XaniText(label, Type.LabelStrong, color = Colors.Text, fontSizeOverride = 14f)
             XaniText(sub, Type.Caption, color = Colors.Sub, fontSizeOverride = 12f)
         }
-        ChatIco.Chevron(Color(0xFFCCCCCC))
+        ChatIco.Chevron(Colors.Muted)
     }
 }
 
@@ -387,11 +387,11 @@ fun SearchChatScreen(chat: InboxChat, inbox: InboxController, copy: Copy, onBack
                 Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(rdp(12)))
-                    .background(Color(0xFFF5F5F5))
+                    .background(Colors.Input)
                     .padding(horizontal = rdp(12), vertical = rdp(9)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SearchIcon(rdp(15), Color(0xFF888888))
+                SearchIcon(rdp(15), Colors.TextSoft)
                 Spacer(Modifier.width(rdp(8)))
                 BasicTextField(
                     value = query,
@@ -1051,7 +1051,7 @@ internal fun BackChevron(onBack: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         VectorCanvas(
-            shapes = listOf(VShape.D("M14 4L7 11l7 7", stroke(Colors.Text, 2f))),
+            shapes = listOf(VShape.D("M14 4L7 11l7 7", stroke(Colors.Text, 2.6f))),
             viewport = 22f,
             modifier = Modifier.size(rdp(22)),
         )

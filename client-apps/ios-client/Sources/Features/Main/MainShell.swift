@@ -3,12 +3,14 @@ import SwiftUI
 enum MainTab: String, CaseIterable {
     case home, games, create, inbox, profile
 
+    var cinematic: Bool { self == .home || self == .games || self == .create }
     var lightSurface: Bool { self == .profile || self == .inbox }
 }
 
 struct MainShell: View {
     @Environment(\.systemSafeInsets) private var insets
     @Environment(\.uiScale) private var scale
+    @Environment(\.colorScheme) private var scheme
 
     @SceneStorage("main.tab") private var stored = MainTab.home.rawValue
     @State private var inboxImmersive = false
@@ -22,8 +24,10 @@ struct MainShell: View {
         let pinHome = device.pinHomeOffTab || tab == .home
         let hideBar = tab == .inbox && inboxImmersive
 
+        let chromeLight = tab.cinematic ? false : scheme != .dark
+
         ZStack {
-            (tab.lightSurface ? Light.background : Dark.background)
+            (chromeLight ? Light.background : Dark.background)
                 .ignoresSafeArea()
 
             if pinHome {
@@ -33,7 +37,7 @@ struct MainShell: View {
             }
 
             if tab != .home {
-                FeatureGate(light: tab.lightSurface) {
+                FeatureGate(light: chromeLight) {
                     switch tab {
                     case .games: GamesView()
                     case .create: CreateView()
@@ -55,7 +59,7 @@ struct MainShell: View {
             }
         }
         .environment(\.feedBottomReserve, reserve)
-        .statusBar(lightBackground: tab.lightSurface)
+        .statusBar(lightBackground: tab.cinematic ? false : nil)
     }
 }
 
@@ -67,7 +71,9 @@ struct MainBottomBar: View {
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
 
-    private var light: Bool { tab.lightSurface }
+    @Environment(\.colorScheme) private var scheme
+
+    private var light: Bool { tab.cinematic ? false : scheme != .dark }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -84,11 +90,11 @@ struct MainBottomBar: View {
             .padding(.bottom, 2 * scale)
             Color.clear.frame(height: insets.bottom)
         }
-        .background(light ? Color(rgb: 0xFFFFFF) : Dark.background.opacity(0.96))
+        .background(light ? Light.background : Dark.background.opacity(0.96))
     }
 
     private func tabTint(_ on: Bool) -> Color {
-        let ink = light ? Color(rgb: 0x111111) : Color.white
+        let ink = light ? Light.text : Color.white
         return on ? ink : ink.opacity(0.4)
     }
 

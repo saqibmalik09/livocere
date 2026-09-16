@@ -321,7 +321,7 @@ struct ChatComposer: View {
     private var voiceBar: some View {
         let waves: [CGFloat] = [14, 22, 10, 28, 18, 32, 12, 26, 20, 16, 30, 8, 24, 34, 14, 20, 28, 10, 18, 24]
         let stamp = String(format: "%02d:%02d", secs / 60, secs % 60)
-        let ink: Color = vanish ? .white : Color(rgb: 0x111111)
+        let ink: Color = vanish ? .white : Light.text
         return VStack(spacing: 6 * scale) {
             HStack(spacing: 10 * scale) {
                 if paused {
