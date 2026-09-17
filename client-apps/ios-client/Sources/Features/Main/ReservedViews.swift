@@ -4,11 +4,7 @@ struct GamesView: View {
     var body: some View { ReservedPane(title: Copy.t(.gamesTitle), bodyText: Copy.t(.gamesBody), mark: .games) }
 }
 
-struct CreateView: View {
-    var body: some View { ReservedPane(title: Copy.t(.createTitle), bodyText: Copy.t(.createBody), mark: .create) }
-}
-
-private enum ReservedMark { case games, create, inbox }
+private enum ReservedMark { case games, inbox }
 
 private struct ReservedPane: View {
     let title: String
@@ -44,8 +40,6 @@ private struct ReservedPane: View {
     private var glyph: some View {
         switch mark {
         case .games: GamesGlyph(on: true, side: 52 * scale)
-        case .create:
-            VectorCanvas([.data("M12 5v14M5 12h14", .stroke(Dark.primarySoft, 1.8))], viewport: 24, side: 52 * scale)
         case .inbox: InboxGlyph(on: true, side: 52 * scale)
         }
     }

@@ -23,7 +23,7 @@ struct MainShell: View {
     var body: some View {
         let reserve = 70 * scale + insets.bottom
         let pinOff = device.pinHomeOffTab
-        let hideBar = tab == .inbox && inboxImmersive
+        let hideBar = (tab == .inbox && inboxImmersive) || tab == .create
         let chromeLight = tab.cinematic ? false : scheme != .dark
 
         ZStack {
@@ -44,7 +44,9 @@ struct MainShell: View {
             }
             if keep(.create) {
                 alive(.create) {
-                    FeatureGate(light: chromeLight) { CreateView() }
+                    FeatureGate(light: chromeLight) {
+                        CreateView(active: tab == .create, onClose: { go(.home) })
+                    }
                 }
             }
             if keep(.inbox) {

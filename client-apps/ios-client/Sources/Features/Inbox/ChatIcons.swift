@@ -179,6 +179,15 @@ enum ChatIco {
         ], viewport: 20, side: side)
     }
 
+    static func flipCam(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M4 11C4 7.7 7.1 5 11 5C14.9 5 18 7.7 18 11", .stroke(tint, 1.6)),
+            .data("M18 11C18 14.3 14.9 17 11 17C7.1 17 4 14.3 4 11", .stroke(tint, 1.6)),
+            .data("M15 2l3 3-3 3", .stroke(tint, 1.7)),
+            .data("M7 20l-3-3 3-3", .stroke(tint, 1.7)),
+        ], viewport: 22, side: side)
+    }
+
     static func close(_ tint: Color, side: CGFloat) -> some View {
         VectorCanvas([.data("M4 4l8 8M12 4l-8 8", .stroke(tint, 1.5))], viewport: 16, side: side)
     }

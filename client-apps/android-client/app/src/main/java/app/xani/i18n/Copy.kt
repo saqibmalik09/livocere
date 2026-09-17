@@ -37,6 +37,36 @@ class Copy(private val lang: String) {
         const val ComingSoon = "reserved.badge"
         const val CreateTitle = "create.title"
         const val CreateBody = "create.body"
+        const val CreateAddSound = "create.add_sound"
+        const val CreatePost = "create.post"
+        const val CreateGoLive = "create.go_live"
+        const val CreateGoLiveTitle = "create.go_live_title"
+        const val CreateGoLiveBtn = "create.go_live_btn"
+        const val CreatePhoto = "create.photo"
+        const val CreateText = "create.text"
+        const val CreateTextHint = "create.text_hint"
+        const val Create10m = "create.10m"
+        const val Create60s = "create.60s"
+        const val Create15s = "create.15s"
+        const val CreateCover = "create.cover"
+        const val CreateCoverHint = "create.cover_hint"
+        const val CreateLiveHint = "create.live_hint"
+        const val CreateVideo = "create.video"
+        const val CreateAudioOnly = "create.audio_only"
+        const val CreateRoomSize = "create.room_size"
+        const val CreateSeats = "create.seats"
+        const val CreateSeatsHint = "create.seats_hint"
+        const val CreateSeatLayout = "create.seat_layout"
+        const val CreateOrderSeats = "create.order_seats"
+        const val CreateOrderSeatsHint = "create.order_seats_hint"
+        const val CreateSeatHost = "create.seat_host"
+        const val CreateSeatCount = "create.seat_count"
+        const val CreateDone = "create.done"
+        const val CreateChipCode = "create.chip_code"
+        const val CreateChipAma = "create.chip_ama"
+        const val CreateChipStudy = "create.chip_study"
+        const val CreateSaved = "create.saved"
+        const val CreateEndLive = "create.end_live"
         const val InboxTitle = "inbox.title"
         const val InboxBody = "inbox.body"
         const val ProfileCopy = "profile.copy"
@@ -268,7 +298,37 @@ private val En = mapOf(
     Copy.GamesBody to "Third-party games integration coming soon.",
     Copy.ComingSoon to "COMING SOON",
     Copy.CreateTitle to "Create",
-    Copy.CreateBody to "Photo, text, and video capture arrive next.",
+    Copy.CreateBody to "Shoot, upload, or go live.",
+    Copy.CreateAddSound to "Add sound",
+    Copy.CreatePost to "POST",
+    Copy.CreateGoLive to "Live",
+    Copy.CreateGoLiveTitle to "Live",
+    Copy.CreateGoLiveBtn to "Go LIVE",
+    Copy.CreatePhoto to "PHOTO",
+    Copy.CreateText to "TEXT",
+    Copy.CreateTextHint to "Write something",
+    Copy.Create10m to "10m",
+    Copy.Create60s to "60s",
+    Copy.Create15s to "15s",
+    Copy.CreateCover to "Cover image",
+    Copy.CreateCoverHint to "Select and preview a cover",
+    Copy.CreateLiveHint to "Weekend coding session & Q&A",
+    Copy.CreateVideo to "Video",
+    Copy.CreateAudioOnly to "Audio only",
+    Copy.CreateRoomSize to "Room size",
+    Copy.CreateSeats to "Custom number of seats",
+    Copy.CreateSeatsHint to "e.g. 12",
+    Copy.CreateSeatLayout to "Seat layout",
+    Copy.CreateOrderSeats to "Order seats",
+    Copy.CreateOrderSeatsHint to "Drag a seat into a slot. Empty slots stay open.",
+    Copy.CreateSeatHost to "Host",
+    Copy.CreateSeatCount to "{n} seats",
+    Copy.CreateDone to "Done",
+    Copy.CreateChipCode to "Coding live",
+    Copy.CreateChipAma to "Ask me anything",
+    Copy.CreateChipStudy to "Study with me",
+    Copy.CreateSaved to "Saved",
+    Copy.CreateEndLive to "End LIVE",
     Copy.InboxTitle to "Inbox",
     Copy.InboxBody to "Chats, notifications, and activity arrive next.",
     Copy.ProfileCopy to "Copy",

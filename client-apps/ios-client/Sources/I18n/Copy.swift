@@ -5,6 +5,12 @@ enum CopyKey: String {
     case homeForYou, homeFollowing, homeLive, homeFollowEmpty, liveBadge
     case gamesTitle, gamesBody, comingSoon
     case createTitle, createBody
+    case createAddSound, createPost, createGoLive, createGoLiveTitle, createGoLiveBtn
+    case createPhoto, createText, createTextHint, create10m, create60s, create15s
+    case createCover, createCoverHint, createLiveHint, createVideo, createAudioOnly
+    case createRoomSize, createSeats, createSeatsHint, createChipCode, createChipAma, createChipStudy
+    case createSaved, createEndLive
+    case createSeatLayout, createOrderSeats, createOrderSeatsHint, createSeatHost, createSeatCount, createDone
     case inboxTitle, inboxBody
     case profileCopy, profileVerified, profileFollowing, profileFollowers, profileLikes
     case profileCoins, profileDiamonds, profileEdit, profileShare
@@ -75,7 +81,19 @@ private let En: [CopyKey: String] = [
     .homeForYou: "For You", .homeFollowing: "Following", .homeLive: "Live",
     .homeFollowEmpty: "Follow creators to see their videos", .liveBadge: "LIVE",
     .gamesTitle: "Games", .gamesBody: "Third-party games integration coming soon.", .comingSoon: "COMING SOON",
-    .createTitle: "Create", .createBody: "Photo, text, and video capture arrive next.",
+    .createTitle: "Create", .createBody: "Shoot, upload, or go live.",
+    .createAddSound: "Add sound", .createPost: "POST", .createGoLive: "Live",
+    .createGoLiveTitle: "Live", .createGoLiveBtn: "Go LIVE",
+    .createPhoto: "PHOTO", .createText: "TEXT", .createTextHint: "Write something",
+    .create10m: "10m", .create60s: "60s", .create15s: "15s",
+    .createCover: "Cover image", .createCoverHint: "Select and preview a cover",
+    .createLiveHint: "Weekend coding session & Q&A", .createVideo: "Video", .createAudioOnly: "Audio only",
+    .createRoomSize: "Room size", .createSeats: "Custom number of seats", .createSeatsHint: "e.g. 12",
+    .createChipCode: "Coding live", .createChipAma: "Ask me anything", .createChipStudy: "Study with me",
+    .createSaved: "Saved", .createEndLive: "End LIVE",
+    .createSeatLayout: "Seat layout", .createOrderSeats: "Order seats",
+    .createOrderSeatsHint: "Drag a seat into a slot. Empty slots stay open.", .createSeatHost: "Host",
+    .createSeatCount: "{n} seats", .createDone: "Done",
     .inboxTitle: "Inbox", .inboxBody: "Chats, notifications, and activity arrive next.",
     .profileCopy: "Copy", .profileVerified: "Verified", .profileFollowing: "Following",
     .profileFollowers: "Followers", .profileLikes: "Likes", .profileCoins: "Coins", .profileDiamonds: "Diamonds",

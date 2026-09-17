@@ -59,7 +59,7 @@ fun MainShell() {
         tab = next
     }
 
-    val hideBar = tab == MainTab.Inbox && inboxImmersive
+    val hideBar = (tab == MainTab.Inbox && inboxImmersive) || tab == MainTab.Create
     val showHome = pinOff || tab == MainTab.Home
     fun keep(t: MainTab) = tab == t || (pinOff && t in visited)
 
@@ -79,7 +79,13 @@ fun MainShell() {
             }
             if (keep(MainTab.Create)) {
                 AlivePane(active = tab == MainTab.Create) {
-                    FeatureGate(name = "create", light = chromeLight) { CreateScreen(copy) }
+                    FeatureGate(name = "create", light = chromeLight) {
+                        CreateScreen(
+                            copy = copy,
+                            active = tab == MainTab.Create,
+                            onClose = { go(MainTab.Home) },
+                        )
+                    }
                 }
             }
             if (keep(MainTab.Inbox)) {
