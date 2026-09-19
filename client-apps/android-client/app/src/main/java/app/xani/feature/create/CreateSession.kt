@@ -66,6 +66,5 @@ internal object CreateSession {
 
 internal fun ShootMode.toDraftKind(): CreateDraftKind = when (this) {
     ShootMode.Photo -> CreateDraftKind.Photo
-    ShootMode.Text -> CreateDraftKind.Text
     ShootMode.Fifteen, ShootMode.Sixty, ShootMode.FiveMin -> CreateDraftKind.Video
 }

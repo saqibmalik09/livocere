@@ -29,10 +29,13 @@ private let TitleSuggestions = [
 private let BannerTints: [UInt32] = [0x7C3AED, 0xEC4899, 0x06B6D4, 0xF59E0B, 0x10B981, 0x6366F1]
 
 /// UpdatedFigma Live: lavender setup → seat arrange (audio) → live room.
+///
+/// Navigation contract (Figma + requested UX): closing the setup returns to
+/// the Post camera (onPost), never straight home; ending a live returns to the
+/// setup so back/forth toggles cleanly. Only the Post lane closes Create.
 struct CreateLiveFlow: View {
     var active: Bool
-    var onClose: () -> Void
-    var onPost: () -> Void // reserved: return to Post lane from Live (Figma close returns to Create)
+    var onPost: () -> Void
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
     @State private var step = 0
@@ -85,8 +88,12 @@ struct CreateLiveFlow: View {
                     removal: .move(edge: .leading).combined(with: .opacity)
                 ))
             case 2:
-                LiveRoomView(active: active, config: config(isVideo: broadcast == .video), onEnd: onClose)
-                    .transition(.opacity)
+                LiveRoomView(
+                    active: active,
+                    config: config(isVideo: broadcast == .video),
+                    onEnd: { withAnimation(.easeInOut(duration: 0.32)) { step = 0 } }
+                )
+                .transition(.opacity)
             default:
                 LiveSetupForm(
                     broadcast: $broadcast,
@@ -99,7 +106,7 @@ struct CreateLiveFlow: View {
                     banner: $banner,
                     canGoVideo: canGoVideo,
                     canNextAudio: canNextAudio,
-                    onClose: onClose,
+                    onClose: onPost,
                     onFlipCam: { frontCam.toggle() },
                     onGoLive: { withAnimation(.easeInOut(duration: 0.32)) { step = 2 } },
                     onNextSeats: { withAnimation(.easeInOut(duration: 0.32)) { step = 1 } }
@@ -515,38 +522,91 @@ private struct LiveRoomView: View {
                 CreateIco.cam(Color.white.opacity(0.4), side: 40 * scale, off: true)
             }
 
+            // Figma HUD theming: audio rooms sit on the light lavender wash, video on camera.
+            let light = !config.isVideo
+            let pill = light ? Color.white.opacity(0.72) : CreateTokens.livePill
+            let pillBorder = light ? CreateTokens.liveBorder : Color.white.opacity(0.14)
+            let ink = light ? CreateTokens.liveInk : Color.white
+            let sub = light ? CreateTokens.liveSub : Color.white.opacity(0.6)
+
             VStack(spacing: 0) {
+                // Row 1 — host pill (title + clock) · coins · end (X)
                 HStack(spacing: 8 * scale) {
-                    Button(action: onEnd) {
-                        HStack(spacing: 6 * scale) {
-                            CreateIco.close(.white, side: 14 * scale)
-                            AppText(Copy.t(.createEndLive), style: Type.labelBold, color: .white, sizeOverride: 12)
+                    HStack(spacing: 8 * scale) {
+                        Circle()
+                            .fill(CreateTokens.liveCta)
+                            .frame(width: 34 * scale, height: 34 * scale)
+                            .overlay(CreateIco.users(.white, side: 16 * scale))
+                        VStack(alignment: .leading, spacing: 1) {
+                            AppText(config.title, style: Type.labelBold, color: ink, lineLimit: 1, sizeOverride: 12)
+                            AppText(clock(elapsed), style: Type.micro, color: sub, sizeOverride: 10)
                         }
-                        .padding(.horizontal, 12 * scale)
-                        .padding(.vertical, 8 * scale)
-                        .background(CreateTokens.livePill)
-                        .clipShape(Capsule())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        CreateIco.chevron(sub, side: 12 * scale)
+                    }
+                    .padding(.leading, 5 * scale)
+                    .padding(.trailing, 12 * scale)
+                    .padding(.vertical, 5 * scale)
+                    .background(pill)
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(pillBorder, lineWidth: 1))
+
+                    HStack(spacing: 4 * scale) {
+                        Circle()
+                            .fill(Color(rgb: 0xF59E0B))
+                            .overlay(Circle().stroke(Color(rgb: 0xD97706), lineWidth: 2 * scale))
+                            .frame(width: 12 * scale, height: 12 * scale)
+                        AppText("2,140", style: Type.labelBold, color: Color(rgb: 0xD97706), sizeOverride: 12)
+                    }
+                    .padding(.horizontal, 10 * scale)
+                    .padding(.vertical, 6 * scale)
+                    .background(pill)
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(pillBorder, lineWidth: 1))
+
+                    Button(action: onEnd) {
+                        CreateIco.close(ink, side: 14 * scale)
+                            .frame(width: 36 * scale, height: 36 * scale)
+                            .background(pill)
+                            .clipShape(Circle())
+                            .overlay(Circle().stroke(pillBorder, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
-                    Spacer()
-                    AppText(Copy.t(.liveBadge), style: Type.labelBold, color: .white, sizeOverride: 11)
-                        .padding(.horizontal, 8 * scale)
-                        .padding(.vertical, 4 * scale)
-                        .background(Color(rgb: 0xFE2C55))
-                        .clipShape(RoundedRectangle(cornerRadius: 6 * scale, style: .continuous))
-                    AppText(clock(elapsed), style: Type.labelBold, color: .white, sizeOverride: 12)
-                        .padding(.horizontal, 10 * scale)
-                        .padding(.vertical, 6 * scale)
-                        .background(CreateTokens.livePill)
-                        .clipShape(Capsule())
-                    AppText("\(viewers)", style: Type.labelBold, color: .white, sizeOverride: 12)
-                        .padding(.horizontal, 10 * scale)
-                        .padding(.vertical, 6 * scale)
-                        .background(CreateTokens.livePill)
-                        .clipShape(Capsule())
                 }
                 .padding(.horizontal, 14 * scale)
                 .padding(.top, insets.top + 10 * scale)
+
+                // Row 2 — viewers pill · co-host stack
+                HStack {
+                    HStack(spacing: 5 * scale) {
+                        CreateIco.users(ink, side: 13 * scale)
+                        AppText(viewerLabel, style: Type.labelBold, color: ink, sizeOverride: 11)
+                    }
+                    .padding(.horizontal, 11 * scale)
+                    .padding(.vertical, 5 * scale)
+                    .background(pill)
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(pillBorder, lineWidth: 1))
+                    Spacer()
+                    AppText(Copy.t(.createCoHosts), style: Type.label, color: sub, sizeOverride: 10)
+                    HStack(spacing: -8 * scale) {
+                        ForEach(0..<2, id: \.self) { i in
+                            Circle()
+                                .fill(
+                                    LinearGradient(
+                                        colors: i == 0
+                                            ? [Color(rgb: 0xF59E0B), Color(rgb: 0xEF4444)]
+                                            : [Color(rgb: 0x10B981), Color(rgb: 0x3B82F6)],
+                                        startPoint: .topLeading, endPoint: .bottomTrailing
+                                    )
+                                )
+                                .overlay(Circle().stroke(light ? Color.white.opacity(0.9) : Color.black.opacity(0.6), lineWidth: 2 * scale))
+                                .frame(width: 30 * scale, height: 30 * scale)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14 * scale)
+                .padding(.top, 8 * scale)
 
                 Spacer(minLength: 0)
 
@@ -628,6 +688,10 @@ private struct LiveRoomView: View {
                 .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
         }
         .buttonStyle(.plain)
+    }
+
+    private var viewerLabel: String {
+        viewers >= 1000 ? String(format: "%.1fK", Double(viewers) / 1000) : "\(viewers)"
     }
 
     private func clock(_ sec: Int) -> String {

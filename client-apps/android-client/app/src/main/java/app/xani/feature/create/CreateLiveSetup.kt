@@ -84,13 +84,16 @@ private val BannerTints = listOf(
 /**
  * UpdatedFigma Live setup: lavender light form → seat arrange (audio) → live room.
  * Slide transitions match Figma; no dark leftover Go-Live form.
+ *
+ * Navigation contract (Figma + requested UX): closing the setup returns to the
+ * Post camera (onPost), never straight home; ending a live returns to the setup
+ * so back/forth toggles cleanly. Only the Post lane closes Create itself.
  */
 @Composable
 internal fun CreateLiveFlow(
     copy: Copy,
     active: Boolean,
-    onClose: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onPost: () -> Unit,
+    onPost: () -> Unit,
 ) {
     var step by rememberSaveable { mutableStateOf(0) } // 0 setup, 1 seats, 2 room
     var broadcast by rememberSaveable { mutableStateOf(LiveBroadcast.Video) }
@@ -124,8 +127,9 @@ internal fun CreateLiveFlow(
         frontCamera = frontCam,
     )
 
-    BackHandler(enabled = step > 0) { step -= 1 }
-    BackHandler(enabled = step == 0) { onClose() }
+    // Room/seats back → setup; setup back → Post camera.
+    BackHandler(enabled = step > 0) { step = 0 }
+    BackHandler(enabled = step == 0) { onPost() }
 
     AnimatedContent(
         targetState = step,
@@ -153,7 +157,7 @@ internal fun CreateLiveFlow(
                 copy = copy,
                 active = active,
                 config = buildConfig(broadcast == LiveBroadcast.Video),
-                onEnd = onClose,
+                onEnd = { step = 0 },
             )
             else -> LiveSetupForm(
                 copy = copy,
@@ -174,7 +178,7 @@ internal fun CreateLiveFlow(
                 onBanner = { banner = it },
                 canGoVideo = canGoVideo,
                 canNextAudio = canNextAudio,
-                onClose = onClose,
+                onClose = onPost,
                 onFlipCam = { frontCam = !frontCam },
                 onGoLive = { step = 2 },
                 onNextSeats = { step = 1 },

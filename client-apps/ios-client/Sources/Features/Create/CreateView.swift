@@ -3,21 +3,12 @@ import AVFoundation
 import Photos
 
 private enum CreateLane { case post, live }
-private enum ShootMode: CaseIterable { case fifteen, sixty, fiveMin, photo, text }
+/// Figma modes: 5m · 60s · 15s · Photo (Text opens its own screen).
+private enum ShootMode: CaseIterable { case fiveMin, sixty, fifteen, photo }
 
-private struct LensFilter: Identifiable {
-    let id: Int
-    let wash: Color
-}
-
-private let Lens: [LensFilter] = [
-    LensFilter(id: 0, wash: .clear),
-    LensFilter(id: 1, wash: Color(rgb: 0xE63946, opacity: 0.4)),
-    LensFilter(id: 2, wash: Color(rgb: 0xE8944A, opacity: 0.33)),
-    LensFilter(id: 3, wash: Color(rgb: 0x4A7FC1, opacity: 0.33)),
-    LensFilter(id: 4, wash: Color(rgb: 0xD9AC86, opacity: 0.27)),
-]
-
+/// This pane stays mounted after close, so every activation must reset
+/// `closing` and replay the slide-in — otherwise reopen shows the slid-out
+/// frame forever (black screen with no chrome).
 struct CreateView: View {
     var active: Bool
     var onClose: () -> Void
@@ -29,7 +20,7 @@ struct CreateView: View {
         GeometryReader { geo in
             ZStack {
                 if lane == .live {
-                    CreateLiveFlow(active: active && !closing, onClose: dismiss, onPost: { lane = .post })
+                    CreateLiveFlow(active: active && !closing, onPost: { lane = .post })
                 } else {
                     PostStudio(active: active && !closing, onClose: dismiss, onLive: { lane = .live })
                 }
@@ -38,16 +29,25 @@ struct CreateView: View {
             .opacity(0.9 + 0.1 * (1 - Double(slide)))
         }
         .ignoresSafeArea()
-        .onAppear {
-            withAnimation(.easeInOut(duration: 0.38)) { slide = 0 }
-        }
+        .onAppear { if active { enter() } }
+        .onChange(of: active) { on in if on { enter() } }
+    }
+
+    private func enter() {
+        closing = false
+        slide = 1
+        withAnimation(.easeInOut(duration: 0.38)) { slide = 0 }
     }
 
     private func dismiss() {
         guard !closing else { return }
         closing = true
         withAnimation(.easeInOut(duration: 0.36)) { slide = 1 }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.36) { onClose() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.36) {
+            onClose()
+            // Fresh start on next open: Live flow unmounts, lane is Post.
+            lane = .post
+        }
     }
 }
 
@@ -61,9 +61,8 @@ private struct PostStudio: View {
     @State private var front = false
     @State private var flash = false
     @State private var mode = ShootMode.fifteen
-    @State private var lens = 0
     @State private var more = false
-    @State private var text = ""
+    @State private var textPost = false
     @State private var camOk = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
     @State private var thumb: URL?
     @State private var captured: URL?
@@ -74,7 +73,7 @@ private struct PostStudio: View {
     @State private var timerSec = 0
     @ObservedObject private var session = CreateSession.shared
 
-    private var cameraNeed: Bool { active && mode != .text }
+    private var cameraNeed: Bool { active && !textPost }
     private var capSec: Int {
         switch mode {
         case .fiveMin: return 300
@@ -90,19 +89,10 @@ private struct PostStudio: View {
             // Figma viewfinder: below top chrome, rounded top — resizeAspectFill stays sharp.
             VStack(spacing: 0) {
                 Color.clear.frame(height: insets.top + 56 * scale)
-                Group {
-                    if mode == .text {
-                        textPane
-                    } else {
-                        ZStack {
-                            CameraPreview(front: front, enabled: cameraNeed && camOk, snap: snap)
-                            if lens > 0 && mode != .photo {
-                                Lens[lens].wash.allowsHitTesting(false)
-                            }
-                            if grid {
-                                gridOverlay.allowsHitTesting(false)
-                            }
-                        }
+                ZStack {
+                    CameraPreview(front: front, enabled: cameraNeed && camOk, snap: snap)
+                    if grid {
+                        gridOverlay.allowsHitTesting(false)
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 20 * scale, style: .continuous))
@@ -117,7 +107,7 @@ private struct PostStudio: View {
                 topBar.padding(.top, insets.top + 6 * scale)
                 Spacer(minLength: 0)
             }
-            if mode != .text && !recording { sideTools }
+            if !recording { sideTools }
             if recording {
                 AppText(clock(elapsed), style: Type.labelBold, color: .white, sizeOverride: 16)
                     .padding(.horizontal, 18 * scale)
@@ -140,7 +130,20 @@ private struct PostStudio: View {
                 Spacer(minLength: 0)
                 bottomChrome
             }
+            if textPost {
+                CreateTextPostView(
+                    onClose: { textPost = false },
+                    onPost: { body in
+                        session.submit(CreateDraft(kind: .text, text: body))
+                        textPost = false
+                        onClose()
+                    }
+                )
+                .transition(.move(edge: .trailing))
+                .zIndex(5)
+            }
         }
+        .animation(.easeInOut(duration: 0.38), value: textPost)
         .onAppear { requestCam() }
         .onChange(of: active) { on in if on { requestCam() } }
         .task(id: recording) {
@@ -153,7 +156,7 @@ private struct PostStudio: View {
                     recording = false
                     snap.capture { url in
                         captured = url
-                        session.submit(CreateDraft(kind: .video, localURL: url, durationSec: elapsed, lensId: lens))
+                        session.submit(CreateDraft(kind: .video, localURL: url, durationSec: elapsed))
                     }
                     return
                 }
@@ -163,24 +166,8 @@ private struct PostStudio: View {
             DeviceGallery { url in
                 thumb = url
                 captured = url
-                session.submit(CreateDraft(kind: mode == .photo ? .photo : .video, localURL: url, lensId: lens))
+                session.submit(CreateDraft(kind: mode == .photo ? .photo : .video, localURL: url))
             }
-        }
-    }
-
-    private var textPane: some View {
-        ZStack {
-            Color(rgb: 0x0A0A0C)
-            ZStack {
-                if text.isEmpty {
-                    AppText(Copy.t(.createTextHint), style: Type.h2, color: Color.white.opacity(0.35), alignment: .center)
-                }
-                TextField("", text: $text)
-                    .font(.system(size: 26 * scale, weight: .bold))
-                    .foregroundColor(.white)
-                    .multilineTextAlignment(.center)
-            }
-            .padding(.horizontal, 28 * scale)
         }
     }
 
@@ -226,75 +213,48 @@ private struct PostStudio: View {
     private var bottomChrome: some View {
         VStack(spacing: 12 * scale) {
             if !recording { modeRail }
+            // Figma record row: gallery pinned left, capture ring always centered.
             ZStack {
                 if !recording {
                     ZStack {
                         Circle().fill(Color(rgb: 0x333333))
                         if let thumb { FileThumb(url: thumb) }
                     }
-                    .frame(width: 52 * scale, height: 52 * scale)
+                    .frame(width: 56 * scale, height: 56 * scale)
                     .clipShape(Circle())
                     .overlay(Circle().stroke(CreateTokens.galleryRing, lineWidth: 2.5 * scale))
                     .onTapGesture { pick = true }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                HStack(spacing: 12 * scale) {
-                    if mode != .photo && mode != .text {
-                        ForEach(Lens.filter { $0.id != 0 }.prefix(2)) { f in
-                            let on = lens == f.id
+                Button(action: shutter) {
+                    ZStack {
+                        if recording && capSec > 0 {
                             Circle()
-                                .fill(f.wash.opacity(1))
-                                .frame(width: (on ? 44 : 36) * scale, height: (on ? 44 : 36) * scale)
-                                .overlay(Circle().stroke(Color.white, lineWidth: on ? 2.5 * scale : 0))
-                                .onTapGesture { lens = f.id }
+                                .stroke(Color.white.opacity(0.2), lineWidth: 3.5 * scale)
+                                .frame(width: 84 * scale, height: 84 * scale)
+                            Circle()
+                                .trim(from: 0, to: CGFloat(elapsed) / CGFloat(capSec))
+                                .stroke(Color.white.opacity(0.65), style: StrokeStyle(lineWidth: 3.5 * scale, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                                .frame(width: 84 * scale, height: 84 * scale)
+                                .animation(.linear(duration: 1), value: elapsed)
                         }
-                    }
-                    Button(action: shutter) {
-                        ZStack {
-                            if recording && capSec > 0 {
-                                Circle()
-                                    .stroke(Color.white.opacity(0.2), lineWidth: 3.5 * scale)
-                                    .frame(width: 84 * scale, height: 84 * scale)
-                                Circle()
-                                    .trim(from: 0, to: CGFloat(elapsed) / CGFloat(capSec))
-                                    .stroke(Color.white.opacity(0.65), style: StrokeStyle(lineWidth: 3.5 * scale, lineCap: .round))
-                                    .rotationEffect(.degrees(-90))
-                                    .frame(width: 84 * scale, height: 84 * scale)
-                                    .animation(.linear(duration: 1), value: elapsed)
-                            }
-                            if recording {
-                                Circle().fill(CreateTokens.recordWash)
-                                RoundedRectangle(cornerRadius: 5 * scale, style: .continuous)
-                                    .fill(Color.white.opacity(0.92))
-                                    .frame(width: 22 * scale, height: 22 * scale)
-                            } else {
-                                Circle().stroke(Color.white, lineWidth: (mode == .photo || mode == .text ? 7 : 6) * scale)
-                                if mode != .photo && mode != .text {
-                                    Circle().fill(CreateTokens.recordAccent)
-                                        .frame(width: 44 * scale, height: 44 * scale)
-                                }
+                        if recording {
+                            Circle().fill(CreateTokens.recordWash)
+                            RoundedRectangle(cornerRadius: 5 * scale, style: .continuous)
+                                .fill(Color.white.opacity(0.92))
+                                .frame(width: 22 * scale, height: 22 * scale)
+                        } else {
+                            Circle().stroke(Color.white, lineWidth: (mode == .photo ? 7 : 6) * scale)
+                            if mode != .photo {
+                                Circle().fill(CreateTokens.recordAccent)
+                                    .frame(width: 44 * scale, height: 44 * scale)
                             }
                         }
-                        .frame(width: 92 * scale, height: 92 * scale)
                     }
-                    .buttonStyle(PressScaleStyle(pressedScale: 0.92))
-                    if mode != .photo && mode != .text {
-                        let clearOn = lens == 0
-                        Circle()
-                            .fill(Color(rgb: 0xEEEEEE))
-                            .frame(width: (clearOn ? 44 : 36) * scale, height: (clearOn ? 44 : 36) * scale)
-                            .overlay(Circle().stroke(Color.white, lineWidth: clearOn ? 2.5 * scale : 0))
-                            .onTapGesture { lens = 0 }
-                        if let f = Lens.first(where: { $0.id == 3 }) {
-                            let on = lens == f.id
-                            Circle()
-                                .fill(f.wash.opacity(1))
-                                .frame(width: (on ? 44 : 36) * scale, height: (on ? 44 : 36) * scale)
-                                .overlay(Circle().stroke(Color.white, lineWidth: on ? 2.5 * scale : 0))
-                                .onTapGesture { lens = f.id }
-                        }
-                    }
+                    .frame(width: 92 * scale, height: 92 * scale)
                 }
+                .buttonStyle(PressScaleStyle(pressedScale: 0.92))
             }
             .padding(.horizontal, 28 * scale)
             .frame(height: 88 * scale)
@@ -318,6 +278,7 @@ private struct PostStudio: View {
     private var modeRail: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4 * scale) {
+                // Figma order: 5m · 60s · 15s · Photo · Text (Text opens its own screen)
                 ForEach(ShootMode.allCases, id: \.self) { m in
                     let on = mode == m
                     AppText(modeLabel(m), style: on ? Type.labelBold : Type.label, color: on ? CreateTokens.modeOnFg : CreateTokens.modeOffFg, sizeOverride: on ? 15 : 14)
@@ -325,8 +286,12 @@ private struct PostStudio: View {
                         .padding(.vertical, 5 * scale)
                         .background(on ? CreateTokens.modeOnBg : Color.clear)
                         .clipShape(Capsule())
-                        .onTapGesture { mode = m; recording = false; if m == .photo { lens = 0 } }
+                        .onTapGesture { mode = m; recording = false }
                 }
+                AppText(Copy.t(.createText), style: Type.label, color: CreateTokens.modeOffFg, sizeOverride: 14)
+                    .padding(.horizontal, 10 * scale)
+                    .padding(.vertical, 5 * scale)
+                    .onTapGesture { textPost = true }
             }
             .padding(.horizontal, 12 * scale)
         }
@@ -389,27 +354,22 @@ private struct PostStudio: View {
         case .sixty: return Copy.t(.create60s)
         case .fifteen: return Copy.t(.create15s)
         case .photo: return Copy.t(.createPhoto)
-        case .text: return Copy.t(.createText)
         }
     }
 
     private func shutter() {
         switch mode {
-        case .text:
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-            session.submit(CreateDraft(kind: .text, text: text.trimmingCharacters(in: .whitespacesAndNewlines)))
-            captured = nil
         case .photo:
             snap.capture { url in
                 captured = url
-                session.submit(CreateDraft(kind: .photo, localURL: url, lensId: lens))
+                session.submit(CreateDraft(kind: .photo, localURL: url))
             }
         default:
             if recording {
                 recording = false
                 snap.capture { url in
                     captured = url
-                    session.submit(CreateDraft(kind: .video, localURL: url, durationSec: elapsed, lensId: lens))
+                    session.submit(CreateDraft(kind: .video, localURL: url, durationSec: elapsed))
                 }
             } else if timerSec > 0 {
                 elapsed = 0

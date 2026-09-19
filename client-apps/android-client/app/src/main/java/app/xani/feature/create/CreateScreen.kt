@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,13 +47,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import app.xani.core.isolate.runFeature
@@ -75,23 +72,17 @@ import java.io.File
 
 internal enum class CreateLane { Post, Live }
 
-/** Figma modes: 15s · 60s · 5m · PHOTO · TEXT */
-internal enum class ShootMode { Fifteen, Sixty, FiveMin, Photo, Text }
-
-private data class LensFilter(val id: Int, val wash: Color)
-
-private val Lens = listOf(
-    LensFilter(0, Color.Transparent),
-    LensFilter(1, Color(0x66E63946)),
-    LensFilter(2, Color(0x55E8944A)),
-    LensFilter(3, Color(0x554A7FC1)),
-    LensFilter(4, Color(0x44D9AC86)),
-)
+/** Figma modes: 5m · 60s · 15s · PHOTO (Text opens its own screen) */
+internal enum class ShootMode { Fifteen, Sixty, FiveMin, Photo }
 
 /**
- * TikTok-class Create. Camera binds only while Post is active and not Text.
+ * TikTok-class Create. Camera binds only while Post is active and visible.
  * Recording ticks stay in leaf chrome — never invalidate the TextureView tree.
  * Live is a separate lane so Post camera stays warm until Live mounts.
+ *
+ * This pane stays composed inside AlivePane after close, so every activation
+ * must reset `closing` and replay the slide-in — otherwise reopen shows the
+ * slid-out frame forever (black screen, dead back button).
  */
 @Composable
 fun CreateScreen(
@@ -104,7 +95,10 @@ fun CreateScreen(
     val slide = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        closing = false
+        slide.snapTo(1f)
         slide.animateTo(0f, tween(380, easing = FastOutSlowInEasing))
     }
 
@@ -114,6 +108,8 @@ fun CreateScreen(
         scope.launch {
             slide.animateTo(1f, tween(360, easing = FastOutSlowInEasing))
             onClose()
+            // Fresh start on next open: Live flow unmounts, timers stop, lane is Post.
+            lane = CreateLane.Post
         }
     }
 
@@ -133,7 +129,6 @@ fun CreateScreen(
             CreateLiveFlow(
                 copy = copy,
                 active = active && !closing,
-                onClose = ::dismiss,
                 onPost = { lane = CreateLane.Post },
             )
         } else {
@@ -160,8 +155,7 @@ private fun PostStudio(
     var front by rememberSaveable { mutableStateOf(false) }
     var flash by rememberSaveable { mutableStateOf(false) }
     var mode by rememberSaveable { mutableStateOf(ShootMode.Fifteen) }
-    var lens by rememberSaveable { mutableIntStateOf(0) }
-    var text by rememberSaveable { mutableStateOf("") }
+    var textPost by rememberSaveable { mutableStateOf(false) }
     var camOk by remember {
         mutableStateOf(
             context.checkSelfPermission(Manifest.permission.CAMERA) ==
@@ -175,7 +169,7 @@ private fun PostStudio(
     var recording by remember { mutableStateOf(false) }
     var elapsed by remember { mutableIntStateOf(0) }
     var gallery by remember { mutableStateOf(false) }
-    val cameraNeed = active && mode != ShootMode.Text && !gallery
+    val cameraNeed = active && !gallery && !textPost
     val camPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         camOk = granted
     }
@@ -212,21 +206,16 @@ private fun PostStudio(
 
     fun shutter() {
         when {
-            mode == ShootMode.Text -> {
-                if (text.isBlank()) return
-                CreateSession.submit(CreateDraft(kind = CreateDraftKind.Text, text = text.trim()))
-                captured = null
-            }
             mode == ShootMode.Photo -> snap(holder, context, scope) { uri ->
                 captured = uri
-                CreateSession.submit(CreateDraft(kind = CreateDraftKind.Photo, localUri = uri, lensId = lens))
+                CreateSession.submit(CreateDraft(kind = CreateDraftKind.Photo, localUri = uri))
             }
             recording -> {
                 recording = false
                 snap(holder, context, scope) { uri ->
                     captured = uri
                     CreateSession.submit(
-                        CreateDraft(kind = CreateDraftKind.Video, localUri = uri, durationSec = elapsed, lensId = lens),
+                        CreateDraft(kind = CreateDraftKind.Video, localUri = uri, durationSec = elapsed),
                     )
                 }
             }
@@ -244,6 +233,19 @@ private fun PostStudio(
         }
     }
 
+    if (textPost) {
+        CreateTextPost(
+            copy = copy,
+            onClose = { textPost = false },
+            onPost = { body ->
+                CreateSession.submit(CreateDraft(kind = CreateDraftKind.Text, text = body))
+                textPost = false
+                onClose()
+            },
+        )
+        return
+    }
+
     if (gallery) {
         DeviceGallery(
             copy = copy,
@@ -259,59 +261,22 @@ private fun PostStudio(
 
     Box(Modifier.fillMaxSize().background(CreateTokens.Scrim)) {
         // Figma viewfinder: below top chrome, rounded top — fillCenter TextureView stays sharp.
-        if (mode == ShootMode.Text) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .padding(top = rdp(56))
-                    .clip(RoundedCornerShape(topStart = rdp(20), topEnd = rdp(20)))
-                    .background(Color(0xFF0A0A0C)),
-                contentAlignment = Alignment.Center,
-            ) {
-                BasicTextField(
-                    value = text,
-                    onValueChange = { text = it.take(220) },
-                    textStyle = Type.H2.copy(color = Color.White, textAlign = TextAlign.Center),
-                    cursorBrush = SolidColor(Color.White),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = rdp(28)),
-                    decorationBox = { inner ->
-                        Box(contentAlignment = Alignment.Center) {
-                            if (text.isEmpty()) {
-                                XaniText(
-                                    copy.t(Copy.CreateTextHint),
-                                    Type.H2,
-                                    color = Color.White.copy(alpha = 0.35f),
-                                    align = TextAlign.Center,
-                                )
-                            }
-                            inner()
-                        }
-                    },
-                )
-            }
-        } else {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .padding(top = rdp(56))
-                    .clip(RoundedCornerShape(topStart = rdp(20), topEnd = rdp(20))),
-            ) {
-                CameraPreview(
-                    modifier = Modifier.fillMaxSize(),
-                    front = front,
-                    enabled = cameraNeed && camOk,
-                    holder = holder,
-                    fallback = Color(0xFF050510),
-                )
-                if (mode != ShootMode.Photo) {
-                    val wash = Lens.getOrElse(lens) { Lens[0] }.wash
-                    if (wash.alpha > 0f) Box(Modifier.fillMaxSize().background(wash))
-                }
-                if (grid) GridOverlay()
-                if (flash) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.08f)))
-            }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(top = rdp(56))
+                .clip(RoundedCornerShape(topStart = rdp(20), topEnd = rdp(20))),
+        ) {
+            CameraPreview(
+                modifier = Modifier.fillMaxSize(),
+                front = front,
+                enabled = cameraNeed && camOk,
+                holder = holder,
+                fallback = Color(0xFF050510),
+            )
+            if (grid) GridOverlay()
+            if (flash) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.08f)))
         }
 
         // Top bar — glass, Figma placement
@@ -342,7 +307,7 @@ private fun PostStudio(
         }
 
         // Right tools — Flash / Timer / Grid only (Figma); hidden while recording
-        if (mode != ShootMode.Text && !recording) {
+        if (!recording) {
             Column(
                 Modifier
                     .align(Alignment.TopEnd)
@@ -403,74 +368,42 @@ private fun PostStudio(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (!recording) {
-                ModeRail(copy, mode) {
-                    mode = it
-                    recording = false
-                    if (it == ShootMode.Photo) lens = 0
-                }
+                ModeRail(
+                    copy = copy,
+                    mode = mode,
+                    onPick = {
+                        mode = it
+                        recording = false
+                    },
+                    onText = { textPost = true },
+                )
                 Spacer(Modifier.height(rdp(14)))
             }
 
+            // Figma record row: gallery pinned left, capture ring always centered.
             Box(Modifier.fillMaxWidth().padding(horizontal = rdp(28)).height(rdp(92)), contentAlignment = Alignment.Center) {
                 if (!recording) {
                     Box(
                         Modifier
                             .align(Alignment.CenterStart)
-                            .size(rdp(52))
+                            .size(rdp(56))
                             .clip(CircleShape)
                             .border(rdp(2.5f), CreateTokens.GalleryRing, CircleShape)
                             .background(Color(0xFF333333))
                             .pressable { gallery = true },
                     ) {
                         if (thumb != null) {
-                            LocalThumb(uri = thumb.toString(), modifier = Modifier.fillMaxSize(), fallback = Color(0xFF333333), maxEdge = 96)
+                            LocalThumb(uri = thumb.toString(), modifier = Modifier.fillMaxSize(), fallback = Color(0xFF333333), maxEdge = 112)
                         }
                     }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(12))) {
-                    if (mode != ShootMode.Photo && mode != ShootMode.Text) {
-                        Lens.filter { it.id != 0 }.take(2).forEach { f ->
-                            val on = lens == f.id
-                            Box(
-                                Modifier
-                                    .size(if (on) rdp(44) else rdp(36))
-                                    .clip(CircleShape)
-                                    .then(if (on) Modifier.border(rdp(2.5f), Color.White, CircleShape) else Modifier)
-                                    .background(f.wash.copy(alpha = 1f))
-                                    .pressable { lens = f.id },
-                            )
-                        }
-                    }
-                    ShutterButton(
-                        recording = recording,
-                        progress = if (capSec > 0) (elapsed / capSec.toFloat()).coerceIn(0f, 1f) else 0f,
-                        photoMode = mode == ShootMode.Photo || mode == ShootMode.Text,
-                        onClick = { shutter() },
-                    )
-                    if (mode != ShootMode.Photo && mode != ShootMode.Text) {
-                        val clearOn = lens == 0
-                        Box(
-                            Modifier
-                                .size(if (clearOn) rdp(44) else rdp(36))
-                                .clip(CircleShape)
-                                .then(if (clearOn) Modifier.border(rdp(2.5f), Color.White, CircleShape) else Modifier)
-                                .background(Color(0xFFEEEEEE))
-                                .pressable { lens = 0 },
-                        )
-                        Lens.getOrNull(3)?.let { f ->
-                            val on = lens == f.id
-                            Box(
-                                Modifier
-                                    .size(if (on) rdp(44) else rdp(36))
-                                    .clip(CircleShape)
-                                    .then(if (on) Modifier.border(rdp(2.5f), Color.White, CircleShape) else Modifier)
-                                    .background(f.wash.copy(alpha = 1f))
-                                    .pressable { lens = f.id },
-                            )
-                        }
-                    }
-                }
+                ShutterButton(
+                    recording = recording,
+                    progress = if (capSec > 0) (elapsed / capSec.toFloat()).coerceIn(0f, 1f) else 0f,
+                    photoMode = mode == ShootMode.Photo,
+                    onClick = { shutter() },
+                )
             }
 
             if (!recording) {
@@ -547,37 +480,42 @@ private fun ShutterButton(
 }
 
 @Composable
-private fun ModeRail(copy: Copy, mode: ShootMode, onPick: (ShootMode) -> Unit) {
+private fun ModeRail(copy: Copy, mode: ShootMode, onPick: (ShootMode) -> Unit, onText: () -> Unit) {
     Row(
         Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = rdp(12)),
         horizontalArrangement = Arrangement.spacedBy(rdp(4)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Figma order: 15s · 60s · 5m · PHOTO · TEXT
-        listOf(ShootMode.Fifteen, ShootMode.Sixty, ShootMode.FiveMin, ShootMode.Photo, ShootMode.Text).forEach { m ->
+        // Figma order: 5m · 60s · 15s · Photo · Text (Text opens its own screen)
+        listOf(ShootMode.FiveMin, ShootMode.Sixty, ShootMode.Fifteen, ShootMode.Photo).forEach { m ->
             val on = mode == m
             val label = when (m) {
                 ShootMode.FiveMin -> copy.t(Copy.Create5m)
                 ShootMode.Sixty -> copy.t(Copy.Create60s)
                 ShootMode.Fifteen -> copy.t(Copy.Create15s)
                 ShootMode.Photo -> copy.t(Copy.CreatePhoto)
-                ShootMode.Text -> copy.t(Copy.CreateText)
             }
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(rdp(20)))
-                    .background(if (on) CreateTokens.ModeOnBg else Color.Transparent)
-                    .pressable { onPick(m) }
-                    .padding(horizontal = if (on) rdp(14) else rdp(10), vertical = rdp(5)),
-            ) {
-                XaniText(
-                    label,
-                    if (on) Type.LabelBold else Type.Label,
-                    color = if (on) CreateTokens.ModeOnFg else CreateTokens.ModeOffFg,
-                    fontSizeOverride = if (on) 15f else 14f,
-                )
-            }
+            ModeChip(label = label, on = on) { onPick(m) }
         }
+        ModeChip(label = copy.t(Copy.CreateText), on = false, onClick = onText)
+    }
+}
+
+@Composable
+private fun ModeChip(label: String, on: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(rdp(20)))
+            .background(if (on) CreateTokens.ModeOnBg else Color.Transparent)
+            .pressable(onClick = onClick)
+            .padding(horizontal = if (on) rdp(14) else rdp(10), vertical = rdp(5)),
+    ) {
+        XaniText(
+            label,
+            if (on) Type.LabelBold else Type.Label,
+            color = if (on) CreateTokens.ModeOnFg else CreateTokens.ModeOffFg,
+            fontSizeOverride = if (on) 15f else 14f,
+        )
     }
 }
 

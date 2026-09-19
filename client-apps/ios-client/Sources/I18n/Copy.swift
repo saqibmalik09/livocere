@@ -15,6 +15,7 @@ enum CopyKey: String {
     case createTitle, createBody
     case createAddSound, createPost, createGoLive, createGoLiveTitle, createGoLiveBtn
     case createPhoto, createText, createTextHint, create5m, create60s, create15s
+    case createTextTitle, createTextType, createNext, createCoHosts
     case createCover, createCoverHint, createLiveHint, createVideo, createAudioOnly
     case createRoomSize, createSeats, createSeatsHint, createChipCode, createChipAma, createChipStudy
     case createSaved, createEndLive
@@ -125,6 +126,8 @@ private let En: [CopyKey: String] = [
     .createAddSound: "Add sound", .createPost: "Post", .createGoLive: "Live",
     .createGoLiveTitle: "Live", .createGoLiveBtn: "Go LIVE",
     .createPhoto: "PHOTO", .createText: "TEXT", .createTextHint: "Write something",
+    .createTextTitle: "Share your thoughts", .createTextType: "Type something…",
+    .createNext: "Next", .createCoHosts: "Co-hosts",
     .create5m: "5m", .create60s: "60s", .create15s: "15s",
     .createCover: "Cover image", .createCoverHint: "Select and preview a cover",
     .createLiveHint: "Weekend coding session & Q&A", .createVideo: "Video", .createAudioOnly: "Audio",

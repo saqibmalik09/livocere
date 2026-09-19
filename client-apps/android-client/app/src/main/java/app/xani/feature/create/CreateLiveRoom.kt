@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -135,55 +136,109 @@ internal fun CreateLiveRoom(
             }
         }
 
+        // Figma HUD theming: audio rooms sit on the light lavender wash, video on camera.
+        val light = !config.isVideo
+        val pill = if (light) Color.White.copy(alpha = 0.72f) else CreateTokens.LivePill
+        val pillBorder = if (light) CreateTokens.LiveBorder else Color.White.copy(alpha = 0.14f)
+        val ink = if (light) CreateTokens.LiveInk else Color.White
+        val sub = if (light) CreateTokens.LiveSub else Color.White.copy(alpha = 0.6f)
+
         Column(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
+            // Row 1 — host pill (title + clock) · coins · end (X)
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = rdp(14), vertical = rdp(10)),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(rdp(8)),
             ) {
-                Box(
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(rdp(24)))
+                        .background(pill)
+                        .border(1.dp, pillBorder, RoundedCornerShape(rdp(24)))
+                        .padding(start = rdp(5), end = rdp(12), top = rdp(5), bottom = rdp(5)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(rdp(34))
+                            .clip(CircleShape)
+                            .background(CreateTokens.LiveCta),
+                        contentAlignment = Alignment.Center,
+                    ) { CreateIco.Users(Color.White, rdp(16)) }
+                    Spacer(Modifier.width(rdp(8)))
+                    Column(Modifier.weight(1f)) {
+                        XaniText(config.title, Type.LabelBold, color = ink, fontSizeOverride = 12f, maxLines = 1)
+                        XaniText(formatLiveClock(elapsed), Type.Micro, color = sub, fontSizeOverride = 10f)
+                    }
+                    CreateIco.Chevron(sub, rdp(12))
+                }
+                Row(
                     Modifier
                         .clip(RoundedCornerShape(rdp(20)))
-                        .background(CreateTokens.LivePill)
-                        .pressable(onClick = onEnd)
-                        .padding(horizontal = rdp(12), vertical = rdp(8)),
+                        .background(pill)
+                        .border(1.dp, pillBorder, RoundedCornerShape(rdp(20)))
+                        .padding(horizontal = rdp(10), vertical = rdp(6)),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CreateIco.Close(Color.White, rdp(14))
-                        Spacer(Modifier.width(rdp(6)))
-                        XaniText(copy.t(Copy.CreateEndLive), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
-                    }
+                    Box(
+                        Modifier
+                            .size(rdp(12))
+                            .clip(CircleShape)
+                            .background(Color(0xFFF59E0B))
+                            .border(rdp(2), Color(0xFFD97706), CircleShape),
+                    )
+                    Spacer(Modifier.width(rdp(4)))
+                    XaniText("2,140", Type.LabelBold, color = Color(0xFFD97706), fontSizeOverride = 12f)
+                }
+                Box(
+                    Modifier
+                        .size(rdp(36))
+                        .clip(CircleShape)
+                        .background(pill)
+                        .border(1.dp, pillBorder, CircleShape)
+                        .pressable(onClick = onEnd),
+                    contentAlignment = Alignment.Center,
+                ) { CreateIco.Close(ink, rdp(14)) }
+            }
+
+            // Row 2 — viewers pill · co-host stack
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = rdp(14)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(rdp(14)))
+                        .background(pill)
+                        .border(1.dp, pillBorder, RoundedCornerShape(rdp(14)))
+                        .padding(horizontal = rdp(11), vertical = rdp(5)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CreateIco.Users(ink, rdp(13))
+                    Spacer(Modifier.width(rdp(5)))
+                    XaniText(formatViewers(viewers), Type.LabelBold, color = ink, fontSizeOverride = 11f)
                 }
                 Spacer(Modifier.weight(1f))
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(rdp(6)))
-                        .background(Color(0xFFFE2C55))
-                        .padding(horizontal = rdp(8), vertical = rdp(4)),
-                ) {
-                    XaniText(copy.t(Copy.LiveBadge), Type.LabelBold, color = Color.White, fontSizeOverride = 11f)
-                }
-                Spacer(Modifier.width(rdp(8)))
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(rdp(16)))
-                        .background(CreateTokens.LivePill)
-                        .padding(horizontal = rdp(10), vertical = rdp(6)),
-                ) {
-                    XaniText(formatLiveClock(elapsed), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
-                }
-                Spacer(Modifier.width(rdp(8)))
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(rdp(16)))
-                        .background(CreateTokens.LivePill)
-                        .padding(horizontal = rdp(10), vertical = rdp(6)),
-                ) {
-                    XaniText("$viewers", Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+                XaniText(copy.t(Copy.CreateCoHosts), Type.Label, color = sub, fontSizeOverride = 10f)
+                Spacer(Modifier.width(rdp(6)))
+                listOf(
+                    listOf(Color(0xFFF59E0B), Color(0xFFEF4444)),
+                    listOf(Color(0xFF10B981), Color(0xFF3B82F6)),
+                ).forEachIndexed { i, tints ->
+                    Box(
+                        Modifier
+                            .offset(x = if (i == 0) rdp(0) else -rdp(8))
+                            .size(rdp(30))
+                            .clip(CircleShape)
+                            .background(androidx.compose.ui.graphics.Brush.linearGradient(tints))
+                            .border(rdp(2), if (light) Color.White.copy(alpha = 0.9f) else Color.Black.copy(alpha = 0.6f), CircleShape),
+                    )
                 }
             }
 
@@ -282,6 +337,9 @@ private fun LiveTool(active: Boolean, onClick: () -> Unit, icon: @Composable () 
         contentAlignment = Alignment.Center,
     ) { icon() }
 }
+
+private fun formatViewers(n: Int): String =
+    if (n >= 1000) "%.1fK".format(n / 1000f) else "$n"
 
 private fun formatLiveClock(sec: Int): String {
     val h = sec / 3600

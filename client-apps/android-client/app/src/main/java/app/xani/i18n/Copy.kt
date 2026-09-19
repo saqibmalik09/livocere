@@ -89,6 +89,10 @@ class Copy(private val lang: String) {
         const val CreatePhoto = "create.photo"
         const val CreateText = "create.text"
         const val CreateTextHint = "create.text_hint"
+        const val CreateTextTitle = "create.text_title"
+        const val CreateTextType = "create.text_type"
+        const val CreateNext = "create.next"
+        const val CreateCoHosts = "create.co_hosts"
         const val Create10m = "create.10m"
         const val Create5m = "create.5m"
         const val Create60s = "create.60s"
@@ -478,6 +482,10 @@ private val En = mapOf(
     Copy.CreatePhoto to "PHOTO",
     Copy.CreateText to "TEXT",
     Copy.CreateTextHint to "Write something",
+    Copy.CreateTextTitle to "Share your thoughts",
+    Copy.CreateTextType to "Type something…",
+    Copy.CreateNext to "Next",
+    Copy.CreateCoHosts to "Co-hosts",
     Copy.Create10m to "10m",
     Copy.Create5m to "5m",
     Copy.Create60s to "60s",
