@@ -1,5 +1,7 @@
 package app.xani.feature.home
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -38,6 +42,8 @@ import app.xani.ui.theme.rdp
 import app.xani.ui.vector.VShape
 import app.xani.ui.vector.VectorCanvas
 import app.xani.ui.vector.stroke
+
+private enum class HomeOverlay { None, Search, Comments, Sound }
 
 /**
  * For You / Following / Live. Cache-first: the first page is a typed seed so the
@@ -61,6 +67,12 @@ fun HomeScreen(
     var followed by rememberSaveable {
         mutableStateOf(listOf("@maya_creates", "@leo_street"))
     }
+    var paused by remember { mutableStateOf(false) }
+    var holding by remember { mutableStateOf(false) }
+    var overlay by remember { mutableStateOf(HomeOverlay.None) }
+    var overlayPost by remember { mutableStateOf<FeedPost?>(null) }
+    var viewing by remember { mutableStateOf<LiveTile?>(null) }
+    var minimized by remember { mutableStateOf<LiveTile?>(null) }
 
     val likedSet = remember(liked) { liked.toSet() }
     val savedSet = remember(saved) { saved.toSet() }
@@ -82,6 +94,15 @@ fun HomeScreen(
     }
 
     val posts = feed.data?.items.orEmpty()
+    val liveTiles = live.data.orEmpty()
+
+    // Leaving the surface releases gesture states — no stale pause/2× on return.
+    LaunchedEffect(active) {
+        if (!active) {
+            holding = false
+            paused = false
+        }
+    }
 
     Box(
         Modifier
@@ -93,9 +114,10 @@ fun HomeScreen(
                 if (!live.ok) {
                     EmptyFollowing(copy)
                 } else {
-                    LiveGrid(
-                        tiles = live.data.orEmpty(),
+                    LiveBrowsePane(
+                        tiles = liveTiles,
                         copy = copy,
+                        onOpen = { viewing = it; minimized = null },
                         modifier = Modifier
                             .fillMaxSize()
                             .statusBarsPadding()
@@ -109,25 +131,34 @@ fun HomeScreen(
                 } else {
                     FeedPager(
                         posts = posts,
-                        active = active,
+                        active = active && overlay == HomeOverlay.None,
                         device = device,
                         reduceMotion = reduceMotion,
                         liked = likedSet,
                         saved = savedSet,
                         followed = followedSet,
                         muted = muted,
+                        paused = paused,
+                        holding = holding,
+                        copy = copy,
+                        onPauseToggle = { paused = !paused },
+                        onHold = { holding = it },
+                        onMute = { muted = !muted },
                         onLike = { id -> liked = liked.toggle(id) },
                         onSave = { id -> saved = saved.toggle(id) },
                         onFollow = { handle -> followed = followed.toggle(handle) },
-                        onPage = { page = it },
-                    )
-                    MuteButton(
-                        muted = muted,
-                        onToggle = { muted = !muted },
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .statusBarsPadding()
-                            .padding(top = rdp(64), end = rdp(14)),
+                        onPage = {
+                            if (it != page) paused = false
+                            page = it
+                        },
+                        onComments = { post ->
+                            overlayPost = post
+                            overlay = HomeOverlay.Comments
+                        },
+                        onSound = { post ->
+                            overlayPost = post
+                            overlay = HomeOverlay.Sound
+                        },
                     )
                     PageDots(
                         count = posts.size,
@@ -140,17 +171,82 @@ fun HomeScreen(
             }
         }
 
-        HomeTopBar(
-            lane = lane,
-            onLane = {
-                lane = it
-                page = 0
-            },
-            copy = copy,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding(),
+        // Top bar hides while scrubbing at 2×
+        val topAlpha by animateFloatAsState(
+            targetValue = if (holding) 0f else 1f,
+            animationSpec = tween(180),
+            label = "topbar",
         )
+        if (topAlpha > 0.01f) {
+            HomeTopBar(
+                lane = lane,
+                onLane = {
+                    lane = it
+                    page = 0
+                    paused = false
+                },
+                onSearch = { overlay = HomeOverlay.Search },
+                copy = copy,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .graphicsLayer { alpha = topAlpha },
+            )
+        }
+
+        // PiP mini player — Live lane only, hidden while a stream is fullscreen
+        val pip = minimized
+        if (lane == HomeLane.Live && pip != null && viewing == null) {
+            LivePipCard(
+                stream = pip,
+                copy = copy,
+                onRestore = { viewing = pip; minimized = null },
+                onDismiss = { minimized = null },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = rdp(14), bottom = rdp(96)),
+            )
+        }
+
+        // Live viewer — full-screen slide-in
+        viewing?.let { stream ->
+            LiveViewerScreen(
+                stream = stream,
+                copy = copy,
+                onSwitch = { dir ->
+                    if (liveTiles.isNotEmpty()) {
+                        val idx = liveTiles.indexOfFirst { it.id == stream.id }
+                        val next = (idx + dir + liveTiles.size) % liveTiles.size
+                        viewing = liveTiles[next]
+                    }
+                },
+                onMinimize = {
+                    minimized = stream
+                    viewing = null
+                },
+                onClose = { viewing = null },
+            )
+        }
+
+        // Full-screen overlays
+        when (overlay) {
+            HomeOverlay.Search -> FeedSearchPage(copy = copy, onClose = { overlay = HomeOverlay.None })
+            HomeOverlay.Comments -> overlayPost?.let { post ->
+                val comments = host.run(Envelope.fail("unavailable", "comments")) {
+                    FeedStore.comments(post.id)
+                }
+                FeedCommentsSheet(
+                    post = post,
+                    comments = comments.data.orEmpty(),
+                    copy = copy,
+                    onClose = { overlay = HomeOverlay.None },
+                )
+            }
+            HomeOverlay.Sound -> overlayPost?.let { post ->
+                FeedSoundPage(post = post, copy = copy, onClose = { overlay = HomeOverlay.None })
+            }
+            HomeOverlay.None -> Unit
+        }
     }
 }
 
@@ -158,6 +254,7 @@ fun HomeScreen(
 private fun HomeTopBar(
     lane: HomeLane,
     onLane: (HomeLane) -> Unit,
+    onSearch: () -> Unit,
     copy: Copy,
     modifier: Modifier = Modifier,
 ) {
@@ -166,21 +263,16 @@ private fun HomeTopBar(
             .fillMaxWidth()
             .padding(top = rdp(6), bottom = rdp(8)),
     ) {
-        Box(
-            Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = rdp(14))
-                .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
-                .pressable(onClick = { }),
-            contentAlignment = Alignment.Center,
-        ) {
-            SearchIcon(size = rdp(22), tint = Color.White)
-        }
-
         Row(
             modifier = Modifier.align(Alignment.Center),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            LaneTab(
+                label = copy.t(Copy.HomeLive),
+                selected = lane == HomeLane.Live,
+                onClick = { onLane(HomeLane.Live) },
+                liveDot = true,
+            )
             LaneTab(
                 label = copy.t(Copy.HomeFollowing),
                 selected = lane == HomeLane.Following,
@@ -192,12 +284,6 @@ private fun HomeTopBar(
                 onClick = { onLane(HomeLane.ForYou) },
                 larger = true,
             )
-            LaneTab(
-                label = copy.t(Copy.HomeLive),
-                selected = lane == HomeLane.Live,
-                onClick = { onLane(HomeLane.Live) },
-                liveDot = true,
-            )
         }
 
         Box(
@@ -205,10 +291,10 @@ private fun HomeTopBar(
                 .align(Alignment.CenterEnd)
                 .padding(end = rdp(14))
                 .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
-                .pressable(onClick = { }),
+                .pressable(onClick = onSearch),
             contentAlignment = Alignment.Center,
         ) {
-            BellIcon()
+            if (lane == HomeLane.Live) BellIcon() else SearchIcon(size = rdp(22), tint = Color.White)
         }
     }
 }

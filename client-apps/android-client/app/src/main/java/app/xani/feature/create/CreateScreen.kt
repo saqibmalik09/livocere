@@ -11,6 +11,10 @@ import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -43,9 +47,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -53,7 +59,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import app.xani.core.isolate.runFeature
 import app.xani.feature.inbox.CameraPreview
-import app.xani.feature.inbox.ChatIco
 import app.xani.feature.inbox.LocalThumb
 import app.xani.feature.inbox.TextureHolder
 import app.xani.i18n.Copy
@@ -68,9 +73,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private enum class CreateLane { Post, Live }
+internal enum class CreateLane { Post, Live }
 
-private enum class ShootMode { TenMin, Sixty, Fifteen, Photo, Text }
+/** Figma modes: 15s · 60s · 5m · PHOTO · TEXT */
+internal enum class ShootMode { Fifteen, Sixty, FiveMin, Photo, Text }
 
 private data class LensFilter(val id: Int, val wash: Color)
 
@@ -82,15 +88,10 @@ private val Lens = listOf(
     LensFilter(4, Color(0x44D9AC86)),
 )
 
-internal val LiveBlue = Color(0xFF2B6EF2)
-internal val LiveBg = Color(0xFF111318)
-internal val LiveCard = Color(0xFF1A1D24)
-internal val LiveLine = Color(0xFF2C313C)
-internal val LiveMute = Color(0xFF8A8F98)
-
 /**
- * TikTok-class capture + Go Live. Camera binds only while this tab is active and
- * Post is showing a camera mode. Filters are GPU washes, never CPU frame copies.
+ * TikTok-class Create. Camera binds only while Post is active and not Text.
+ * Recording ticks stay in leaf chrome — never invalidate the TextureView tree.
+ * Live is a separate lane so Post camera stays warm until Live mounts.
  */
 @Composable
 fun CreateScreen(
@@ -99,16 +100,50 @@ fun CreateScreen(
     onClose: () -> Unit,
 ) {
     var lane by rememberSaveable { mutableStateOf(CreateLane.Post) }
-    BackHandler(enabled = active && lane == CreateLane.Post) { onClose() }
-    if (lane == CreateLane.Live) {
-        GoLivePane(copy = copy, active = active, onClose = onClose, onPost = { lane = CreateLane.Post })
-    } else {
-        PostStudio(
-            copy = copy,
-            active = active,
-            onClose = onClose,
-            onLive = { lane = CreateLane.Live },
-        )
+    var closing by remember { mutableStateOf(false) }
+    val slide = remember { Animatable(1f) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        slide.animateTo(0f, tween(380, easing = FastOutSlowInEasing))
+    }
+
+    fun dismiss() {
+        if (closing) return
+        closing = true
+        scope.launch {
+            slide.animateTo(1f, tween(360, easing = FastOutSlowInEasing))
+            onClose()
+        }
+    }
+
+    BackHandler(enabled = active && !closing) {
+        if (lane == CreateLane.Live) lane = CreateLane.Post else dismiss()
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationX = size.width * slide.value
+                alpha = 0.9f + 0.1f * (1f - slide.value)
+            },
+    ) {
+        if (lane == CreateLane.Live) {
+            CreateLiveFlow(
+                copy = copy,
+                active = active && !closing,
+                onClose = ::dismiss,
+                onPost = { lane = CreateLane.Post },
+            )
+        } else {
+            PostStudio(
+                copy = copy,
+                active = active && !closing,
+                onClose = ::dismiss,
+                onLive = { lane = CreateLane.Live },
+            )
+        }
     }
 }
 
@@ -124,9 +159,8 @@ private fun PostStudio(
     val holder = remember { TextureHolder() }
     var front by rememberSaveable { mutableStateOf(false) }
     var flash by rememberSaveable { mutableStateOf(false) }
-    var mode by rememberSaveable { mutableStateOf(ShootMode.Photo) }
+    var mode by rememberSaveable { mutableStateOf(ShootMode.Fifteen) }
     var lens by rememberSaveable { mutableIntStateOf(0) }
-    var more by rememberSaveable { mutableStateOf(false) }
     var text by rememberSaveable { mutableStateOf("") }
     var camOk by remember {
         mutableStateOf(
@@ -134,34 +168,40 @@ private fun PostStudio(
                 android.content.pm.PackageManager.PERMISSION_GRANTED,
         )
     }
+    var timerSec by rememberSaveable { mutableIntStateOf(0) }
+    var grid by rememberSaveable { mutableStateOf(false) }
     var thumb by remember { mutableStateOf<Uri?>(null) }
     var captured by remember { mutableStateOf<Uri?>(null) }
     var recording by remember { mutableStateOf(false) }
     var elapsed by remember { mutableIntStateOf(0) }
     var gallery by remember { mutableStateOf(false) }
-    val cameraNeed = active && mode != ShootMode.Text
+    val cameraNeed = active && mode != ShootMode.Text && !gallery
     val camPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         camOk = granted
     }
     LaunchedEffect(cameraNeed) {
         if (!cameraNeed) return@LaunchedEffect
-        val ok = context.checkSelfPermission(Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val ok = context.checkSelfPermission(Manifest.permission.CAMERA) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
         if (ok) camOk = true else camPerm.launch(Manifest.permission.CAMERA)
     }
+    // One gallery thumb load when Create becomes active — never on every frame.
     LaunchedEffect(active) {
-        if (active) thumb = withContext(Dispatchers.IO) { lastGallery(context) }
+        if (!active || thumb != null) return@LaunchedEffect
+        thumb = withContext(Dispatchers.IO) { lastGallery(context) }
     }
     val capSec = when (mode) {
-        ShootMode.TenMin -> 600
+        ShootMode.FiveMin -> 300
         ShootMode.Sixty -> 60
         ShootMode.Fifteen -> 15
         else -> 0
     }
+    // 1 Hz tick — progress ring + clock only; camera surface is a sibling.
     LaunchedEffect(recording, capSec) {
         if (!recording) return@LaunchedEffect
         val start = SystemClock.elapsedRealtime()
         while (recording) {
-            delay(100)
+            delay(1000)
             elapsed = ((SystemClock.elapsedRealtime() - start) / 1000L).toInt()
             if (capSec > 0 && elapsed >= capSec) {
                 recording = false
@@ -169,20 +209,41 @@ private fun PostStudio(
             }
         }
     }
+
     fun shutter() {
         when {
-            mode == ShootMode.Text -> captured = null
-            mode == ShootMode.Photo -> snap(holder, context, scope) { captured = it }
+            mode == ShootMode.Text -> {
+                if (text.isBlank()) return
+                CreateSession.submit(CreateDraft(kind = CreateDraftKind.Text, text = text.trim()))
+                captured = null
+            }
+            mode == ShootMode.Photo -> snap(holder, context, scope) { uri ->
+                captured = uri
+                CreateSession.submit(CreateDraft(kind = CreateDraftKind.Photo, localUri = uri, lensId = lens))
+            }
             recording -> {
                 recording = false
-                snap(holder, context, scope) { captured = it }
+                snap(holder, context, scope) { uri ->
+                    captured = uri
+                    CreateSession.submit(
+                        CreateDraft(kind = CreateDraftKind.Video, localUri = uri, durationSec = elapsed, lensId = lens),
+                    )
+                }
             }
             else -> {
                 elapsed = 0
-                recording = true
+                if (timerSec > 0) {
+                    scope.launch {
+                        delay(timerSec * 1000L)
+                        if (active) recording = true
+                    }
+                } else {
+                    recording = true
+                }
             }
         }
     }
+
     if (gallery) {
         DeviceGallery(
             copy = copy,
@@ -195,9 +256,19 @@ private fun PostStudio(
         )
         return
     }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+
+    Box(Modifier.fillMaxSize().background(CreateTokens.Scrim)) {
+        // Figma viewfinder: below top chrome, rounded top — fillCenter TextureView stays sharp.
         if (mode == ShootMode.Text) {
-            Box(Modifier.fillMaxSize().background(Color(0xFF0A0A0C)), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(top = rdp(56))
+                    .clip(RoundedCornerShape(topStart = rdp(20), topEnd = rdp(20)))
+                    .background(Color(0xFF0A0A0C)),
+                contentAlignment = Alignment.Center,
+            ) {
                 BasicTextField(
                     value = text,
                     onValueChange = { text = it.take(220) },
@@ -207,7 +278,12 @@ private fun PostStudio(
                     decorationBox = { inner ->
                         Box(contentAlignment = Alignment.Center) {
                             if (text.isEmpty()) {
-                                XaniText(copy.t(Copy.CreateTextHint), Type.H2, color = Color.White.copy(alpha = 0.35f), align = TextAlign.Center)
+                                XaniText(
+                                    copy.t(Copy.CreateTextHint),
+                                    Type.H2,
+                                    color = Color.White.copy(alpha = 0.35f),
+                                    align = TextAlign.Center,
+                                )
                             }
                             inner()
                         }
@@ -215,78 +291,100 @@ private fun PostStudio(
                 )
             }
         } else {
-            CameraPreview(
-                modifier = Modifier.fillMaxSize(),
-                front = front,
-                enabled = cameraNeed && camOk,
-                holder = holder,
-                fallback = Color(0xFF111111),
-            )
-            if (mode != ShootMode.Photo) {
-                val wash = Lens.getOrElse(lens) { Lens[0] }.wash
-                if (wash.alpha > 0f) Box(Modifier.fillMaxSize().background(wash))
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(top = rdp(56))
+                    .clip(RoundedCornerShape(topStart = rdp(20), topEnd = rdp(20))),
+            ) {
+                CameraPreview(
+                    modifier = Modifier.fillMaxSize(),
+                    front = front,
+                    enabled = cameraNeed && camOk,
+                    holder = holder,
+                    fallback = Color(0xFF050510),
+                )
+                if (mode != ShootMode.Photo) {
+                    val wash = Lens.getOrElse(lens) { Lens[0] }.wash
+                    if (wash.alpha > 0f) Box(Modifier.fillMaxSize().background(wash))
+                }
+                if (grid) GridOverlay()
+                if (flash) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.08f)))
             }
-            if (more) GridOverlay()
         }
-        if (flash) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.08f)))
-        Column(
+
+        // Top bar — glass, Figma placement
+        Row(
             Modifier
                 .fillMaxWidth()
+                .background(CreateTokens.TopBarScrim)
                 .statusBarsPadding()
-                .padding(horizontal = rdp(14), vertical = rdp(10)),
+                .padding(horizontal = rdp(16), vertical = rdp(10)),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                ToolHit(onClose) { ChatIco.Close(Color.White, rdp(18)) }
-                Spacer(Modifier.weight(1f))
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(rdp(20)))
-                        .background(Color.White.copy(alpha = 0.16f))
-                        .pressable { }
-                        .padding(horizontal = rdp(14), vertical = rdp(7)),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CreateIco.Music(Color.White, rdp(14))
-                    Spacer(Modifier.width(rdp(6)))
-                    XaniText(copy.t(Copy.CreateAddSound), Type.Label, color = Color.White, fontSizeOverride = 12f)
-                }
-                Spacer(Modifier.weight(1f))
-                ToolHit({ front = !front }) { ChatIco.FlipCam(Color.White, rdp(20)) }
+            GlassHit(onClose) { CreateIco.Close(Color.White, rdp(18)) }
+            Spacer(Modifier.weight(1f))
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(rdp(24)))
+                    .background(CreateTokens.ChipFill)
+                    .pressable { }
+                    .padding(horizontal = rdp(16), vertical = rdp(9)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CreateIco.Music(Color.White, rdp(14))
+                Spacer(Modifier.width(rdp(7)))
+                XaniText(copy.t(Copy.CreateAddSound), Type.Label, color = Color.White, fontSizeOverride = 13f)
             }
+            Spacer(Modifier.weight(1f))
+            GlassHit({ front = !front }, soft = true) { CreateIco.FlipCam(Color.White, rdp(24)) }
         }
-        if (mode != ShootMode.Text) {
+
+        // Right tools — Flash / Timer / Grid only (Figma); hidden while recording
+        if (mode != ShootMode.Text && !recording) {
             Column(
                 Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
-                    .padding(top = rdp(56), end = rdp(10)),
+                    .padding(top = rdp(108), end = rdp(14)),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(rdp(18)),
+                verticalArrangement = Arrangement.spacedBy(rdp(22)),
             ) {
-                ToolHit({ flash = !flash }) { CreateIco.Flash(Color.White, rdp(20), off = !flash) }
-                Box(Modifier.width(rdp(16)).height(1.dp).background(Color.White.copy(alpha = 0.4f)))
-                ToolHit { ChatIco.Clock(Color.White, rdp(20)) }
-                ToolHit { CreateIco.Grid(Color.White, rdp(20)) }
-                ToolHit { CreateIco.Speed(Color.White, rdp(20)) }
-                ToolHit { ChatIco.Emoji(Color.White, rdp(20)) }
-                ToolHit({ more = !more }) { ChatIco.MoreH(Color.White, rdp(18)) }
+                LabeledTool(
+                    label = copy.t(if (flash) Copy.CreateFlashOn else Copy.CreateFlashOff),
+                    active = flash,
+                    onClick = { flash = !flash },
+                ) { CreateIco.Flash(Color.White, rdp(28), off = !flash) }
+                LabeledTool(
+                    label = if (timerSec > 0) "${timerSec}s" else copy.t(Copy.CreateTimer),
+                    active = timerSec > 0,
+                    onClick = { timerSec = when (timerSec) { 0 -> 3; 3 -> 10; else -> 0 } },
+                ) { CreateIco.Timer(Color.White, rdp(28)) }
+                LabeledTool(
+                    label = copy.t(Copy.CreateGrid),
+                    active = grid,
+                    onClick = { grid = !grid },
+                ) { CreateIco.Grid(if (grid) Color.White else CreateTokens.ToolDim, rdp(28)) }
             }
         }
+
+        // Recording clock — leaf only
         if (recording) {
-            XaniText(
-                formatClock(elapsed),
-                Type.LabelBold,
-                color = Color(0xFFFE2C55),
-                fontSizeOverride = 16f,
-                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = rdp(52)),
+            RecordClock(
+                elapsed = elapsed,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = rdp(108)),
             )
         }
         captured?.let {
             Box(
                 Modifier
                     .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = rdp(52))
+            .statusBarsPadding()
+                    .padding(top = rdp(108))
                     .clip(RoundedCornerShape(rdp(16)))
                     .background(Color.Black.copy(alpha = 0.55f))
                     .padding(horizontal = rdp(12), vertical = rdp(6)),
@@ -294,379 +392,155 @@ private fun PostStudio(
                 XaniText(copy.t(Copy.CreateSaved), Type.Label, color = Color.White, fontSizeOverride = 12f)
             }
         }
+
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
+                .background(CreateTokens.BottomFade)
                 .navigationBarsPadding()
-                .padding(bottom = rdp(10)),
+                .padding(bottom = rdp(8)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            ModeRail(copy, mode) { mode = it; recording = false; if (it == ShootMode.Photo) lens = 0 }
-            Spacer(Modifier.height(rdp(12)))
-            if (mode != ShootMode.Photo && mode != ShootMode.Text) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(rdp(14)),
-                ) {
-                    Lens.forEach { f ->
-                        val on = lens == f.id
-                        Box(
-                            Modifier
-                                .size(if (on) rdp(52) else rdp(34))
-                                .clip(CircleShape)
-                                .then(if (on) Modifier.border(rdp(3), Color.White, CircleShape) else Modifier)
-                                .background(if (f.id == 0) Color(0xFFEEEEEE) else f.wash.copy(alpha = 1f))
-                                .pressable { lens = f.id },
-                        )
-                    }
+            if (!recording) {
+                ModeRail(copy, mode) {
+                    mode = it
+                    recording = false
+                    if (it == ShootMode.Photo) lens = 0
                 }
                 Spacer(Modifier.height(rdp(14)))
             }
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(rdp(20)))
-                    .pressable(onClick = onLive)
-                    .padding(horizontal = rdp(28), vertical = rdp(10)),
-            ) {
-                XaniText(copy.t(Copy.CreateGoLive), Type.LabelBold, color = Color.White, fontSizeOverride = 20f)
-            }
-            Spacer(Modifier.height(rdp(8)))
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = rdp(28)),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Box(
-                    Modifier
-                        .size(rdp(36))
-                        .clip(RoundedCornerShape(rdp(8)))
-                        .border(rdp(1), Color(0xFF555555), RoundedCornerShape(rdp(8)))
-                        .background(Color(0xFF333333))
-                        .pressable { gallery = true },
-                ) {
-                    if (thumb != null) {
-                        LocalThumb(uri = thumb.toString(), modifier = Modifier.fillMaxSize(), fallback = Color(0xFF333333), maxEdge = 96)
-                    }
-                }
-                Box(
-                    Modifier
-                        .size(rdp(74))
-                        .clip(CircleShape)
-                        .border(rdp(4), Color.White, CircleShape)
-                        .pressable(pressedScale = 0.92f, onClick = { shutter() }),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val inner = if (recording) rdp(28) else rdp(58)
+
+            Box(Modifier.fillMaxWidth().padding(horizontal = rdp(28)).height(rdp(92)), contentAlignment = Alignment.Center) {
+                if (!recording) {
                     Box(
                         Modifier
-                            .size(inner)
-                            .clip(if (recording) RoundedCornerShape(rdp(6)) else CircleShape)
-                            .background(if (recording || mode != ShootMode.Photo && mode != ShootMode.Text) Color(0xFFFE2C55) else Color.White),
-                    )
+                            .align(Alignment.CenterStart)
+                            .size(rdp(52))
+                            .clip(CircleShape)
+                            .border(rdp(2.5f), CreateTokens.GalleryRing, CircleShape)
+                            .background(Color(0xFF333333))
+                            .pressable { gallery = true },
+                    ) {
+                        if (thumb != null) {
+                            LocalThumb(uri = thumb.toString(), modifier = Modifier.fillMaxSize(), fallback = Color(0xFF333333), maxEdge = 96)
+                        }
+                    }
                 }
-                Box(Modifier.size(rdp(36)))
+
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(12))) {
+                    if (mode != ShootMode.Photo && mode != ShootMode.Text) {
+                        Lens.filter { it.id != 0 }.take(2).forEach { f ->
+                            val on = lens == f.id
+                            Box(
+                                Modifier
+                                    .size(if (on) rdp(44) else rdp(36))
+                                    .clip(CircleShape)
+                                    .then(if (on) Modifier.border(rdp(2.5f), Color.White, CircleShape) else Modifier)
+                                    .background(f.wash.copy(alpha = 1f))
+                                    .pressable { lens = f.id },
+                            )
+                        }
+                    }
+                    ShutterButton(
+                        recording = recording,
+                        progress = if (capSec > 0) (elapsed / capSec.toFloat()).coerceIn(0f, 1f) else 0f,
+                        photoMode = mode == ShootMode.Photo || mode == ShootMode.Text,
+                        onClick = { shutter() },
+                    )
+                    if (mode != ShootMode.Photo && mode != ShootMode.Text) {
+                        val clearOn = lens == 0
+                        Box(
+                            Modifier
+                                .size(if (clearOn) rdp(44) else rdp(36))
+                                .clip(CircleShape)
+                                .then(if (clearOn) Modifier.border(rdp(2.5f), Color.White, CircleShape) else Modifier)
+                                .background(Color(0xFFEEEEEE))
+                                .pressable { lens = 0 },
+                        )
+                        Lens.getOrNull(3)?.let { f ->
+                            val on = lens == f.id
+                            Box(
+                                Modifier
+                                    .size(if (on) rdp(44) else rdp(36))
+                                    .clip(CircleShape)
+                                    .then(if (on) Modifier.border(rdp(2.5f), Color.White, CircleShape) else Modifier)
+                                    .background(f.wash.copy(alpha = 1f))
+                                    .pressable { lens = f.id },
+                            )
+                        }
+                    }
+                }
             }
-            Spacer(Modifier.height(rdp(10)))
-            XaniText(copy.t(Copy.CreatePost), Type.Label, color = Color.White.copy(alpha = 0.45f), fontSizeOverride = 13f)
+
+            if (!recording) {
+                Spacer(Modifier.height(rdp(6)))
+                Row(
+                    Modifier.fillMaxWidth().padding(top = rdp(6), bottom = rdp(4)),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LaneTab(copy.t(Copy.CreatePost), true) { }
+                    Spacer(Modifier.width(rdp(36)))
+                    LaneTab(copy.t(Copy.CreateGoLive), false, onLive)
+                }
+            } else {
+                Spacer(Modifier.height(rdp(40)))
+            }
         }
     }
 }
 
 @Composable
-private fun GoLivePane(
-    copy: Copy,
-    active: Boolean,
-    onClose: () -> Unit,
-    onPost: () -> Unit,
-) {
-    var title by rememberSaveable { mutableStateOf("") }
-    var audio by rememberSaveable { mutableStateOf(true) }
-    var seats by rememberSaveable { mutableIntStateOf(8) }
-    var custom by rememberSaveable { mutableStateOf("") }
-    var cover by remember { mutableStateOf<Uri?>(null) }
-    var live by remember { mutableStateOf(false) }
-    var layout by remember { mutableStateOf(false) }
-    var coverGallery by remember { mutableStateOf(false) }
-    val chips = remember {
-        listOf(Copy.CreateChipCode, Copy.CreateChipAma, Copy.CreateChipStudy)
-    }
-    val total = liveSeatCount(seats, custom)
-    BackHandler(enabled = coverGallery) { coverGallery = false }
-    BackHandler(enabled = layout) { layout = false }
-    BackHandler(enabled = live && !layout && !coverGallery) { live = false }
-    BackHandler(enabled = !live && !layout && !coverGallery) { onClose() }
-    if (coverGallery) {
-        DeviceGallery(
-            copy = copy,
-            onPick = { uri ->
-                cover = uri
-                coverGallery = false
-            },
-            onClose = { coverGallery = false },
-        )
-        return
-    }
-    if (layout) {
-        SeatLayoutScreen(copy = copy, count = total, onBack = { layout = false })
-        return
-    }
-    if (live) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            CameraPreview(
-                modifier = Modifier.fillMaxSize(),
-                front = true,
-                enabled = active && !audio,
-                fallback = Color(0xFF0D0D12),
-            )
-            if (audio) Box(Modifier.fillMaxSize().background(LiveBg), contentAlignment = Alignment.Center) {
-                CreateIco.Users(Color.White, rdp(48))
-            }
-            Row(
-                Modifier.fillMaxWidth().statusBarsPadding().padding(rdp(16)),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ToolHit({ live = false }) { ChatIco.Close(Color.White, rdp(18)) }
-                Spacer(Modifier.weight(1f))
-                Box(
-                    Modifier.clip(RoundedCornerShape(rdp(6))).background(Color(0xFFFE2C55)).padding(horizontal = rdp(8), vertical = rdp(4)),
-                ) {
-                    XaniText(copy.t(Copy.LiveBadge), Type.LabelBold, color = Color.White, fontSizeOverride = 11f)
-                }
-            }
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(rdp(20))
-                    .fillMaxWidth()
-                    .height(rdp(48))
-                    .clip(RoundedCornerShape(rdp(24)))
-                    .background(Color(0xFFFE2C55))
-                    .pressable { live = false },
-                contentAlignment = Alignment.Center,
-            ) {
-                XaniText(copy.t(Copy.CreateEndLive), Type.LabelBold, color = Color.White, fontSizeOverride = 15f)
-            }
-        }
-        return
-    }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(LiveBg)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+private fun RecordClock(elapsed: Int, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(rdp(22)))
+            .background(CreateTokens.ChipFill)
+            .padding(horizontal = rdp(18), vertical = rdp(6)),
     ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = rdp(16), vertical = rdp(12)),
-            verticalAlignment = Alignment.CenterVertically,
+        XaniText(formatClock(elapsed), Type.LabelBold, color = Color.White, fontSizeOverride = 16f)
+    }
+}
+
+@Composable
+private fun ShutterButton(
+    recording: Boolean,
+    progress: Float,
+    photoMode: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(Modifier.size(rdp(92)), contentAlignment = Alignment.Center) {
+        if (recording) {
+            Canvas(Modifier.size(rdp(92))) {
+                val stroke = Stroke(width = size.minDimension * 0.038f, cap = StrokeCap.Round)
+                drawCircle(Color.White.copy(alpha = 0.2f), radius = size.minDimension * 0.435f, style = stroke)
+                drawArc(
+                    color = Color.White.copy(alpha = 0.65f),
+                    startAngle = -90f,
+                    sweepAngle = 360f * progress,
+                    useCenter = false,
+                    style = stroke,
+                )
+            }
+        }
+        Box(
+            Modifier
+                .size(rdp(80))
+                .clip(CircleShape)
+                .then(
+                    if (recording) Modifier.background(CreateTokens.RecordWash)
+                    else Modifier.border(if (photoMode) rdp(7) else rdp(6), Color.White, CircleShape),
+                )
+                .pressable(pressedScale = 0.92f, onClick = onClick),
+            contentAlignment = Alignment.Center,
         ) {
-            ToolHit(onClose) { ChatIco.Close(Color.White, rdp(18)) }
-            Spacer(Modifier.weight(1f))
-            XaniText(copy.t(Copy.CreateGoLiveTitle), Type.LabelStrong, color = Color.White, fontSizeOverride = 16f)
-            Spacer(Modifier.weight(1f))
-            ChatIco.MoreH(Color.White, rdp(20))
-        }
-        Column(Modifier.weight(1f).padding(horizontal = rdp(16))) {
-            Row(Modifier.padding(top = rdp(8), bottom = rdp(14)), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(rdp(56))
-                        .clip(RoundedCornerShape(rdp(12)))
-                        .border(rdp(1), LiveLine, RoundedCornerShape(rdp(12)))
-                        .background(Brush.linearGradient(listOf(Color(0xFF3A4A63), Color(0xFF12151C))))
-                        .pressable { coverGallery = true },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (cover != null) {
-                        LocalThumb(uri = cover.toString(), modifier = Modifier.fillMaxSize(), fallback = Color(0xFF232A38), maxEdge = 160)
-                    } else {
-                        CreateIco.Photo(Color.White.copy(alpha = 0.85f), rdp(18))
-                    }
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(rdp(18))
-                            .clip(CircleShape)
-                            .background(LiveBlue)
-                            .border(rdp(2), LiveBg, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        ChatIco.Pencil(Color.White, rdp(9))
-                    }
-                }
-                Spacer(Modifier.width(rdp(12)))
-                Column {
-                    XaniText(copy.t(Copy.CreateCover), Type.Label, color = Color.White, fontSizeOverride = 13f)
-                    XaniText(copy.t(Copy.CreateCoverHint), Type.Micro, color = LiveMute, fontSizeOverride = 11f)
-                }
-            }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(rdp(10)))
-                    .border(rdp(1), LiveLine, RoundedCornerShape(rdp(10)))
-                    .background(LiveCard)
-                    .padding(horizontal = rdp(12), vertical = rdp(12)),
-            ) {
-                BasicTextField(
-                    value = title,
-                    onValueChange = { title = it.take(80) },
-                    textStyle = Type.Label.copy(color = Color.White),
-                    cursorBrush = SolidColor(Color.White),
-                    modifier = Modifier.fillMaxWidth(),
-                    decorationBox = { inner ->
-                        Box {
-                            if (title.isEmpty()) XaniText(copy.t(Copy.CreateLiveHint), Type.Label, color = Color.White.copy(alpha = 0.45f), fontSizeOverride = 13f)
-                            inner()
-                        }
-                    },
+            when {
+                recording -> Box(
+                    Modifier.size(rdp(22)).clip(RoundedCornerShape(rdp(5))).background(Color.White.copy(alpha = 0.92f)),
                 )
-            }
-            Spacer(Modifier.height(rdp(10)))
-            Row(horizontalArrangement = Arrangement.spacedBy(rdp(6))) {
-                chips.forEach { key ->
-                    val label = copy.t(key)
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(rdp(14)))
-                            .border(rdp(1), LiveLine, RoundedCornerShape(rdp(14)))
-                            .background(Color(0xFF1E222B))
-                            .pressable { if (title.isBlank()) title = label }
-                            .padding(horizontal = rdp(10), vertical = rdp(6)),
-                    ) {
-                        XaniText(label, Type.Micro, color = Color(0xFF9FB4E8), fontSizeOverride = 11f)
-                    }
-                }
-            }
-            Spacer(Modifier.height(rdp(16)))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(rdp(10)))
-                    .border(rdp(1), LiveLine, RoundedCornerShape(rdp(10)))
-                    .background(LiveCard)
-                    .padding(rdp(3)),
-            ) {
-                listOf(false, true).forEach { audioOnly ->
-                    val on = audio == audioOnly
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(rdp(8)))
-                            .background(if (on) LiveBlue else Color.Transparent)
-                            .pressable { audio = audioOnly }
-                            .padding(vertical = rdp(8)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        XaniText(
-                            copy.t(if (audioOnly) Copy.CreateAudioOnly else Copy.CreateVideo),
-                            Type.Label,
-                            color = if (on) Color.White else LiveMute,
-                            fontSizeOverride = 13f,
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(rdp(16)))
-            XaniText(copy.t(Copy.CreateRoomSize), Type.Micro, color = LiveMute, fontSizeOverride = 12f)
-            Spacer(Modifier.height(rdp(8)))
-            Row(horizontalArrangement = Arrangement.spacedBy(rdp(8))) {
-                listOf(4, 6, 8, 10).forEach { n ->
-                    val on = seats == n && custom.isBlank()
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(rdp(8)))
-                            .border(rdp(if (on) 1.5f else 1f), if (on) LiveBlue else LiveLine, RoundedCornerShape(rdp(8)))
-                            .background(if (on) Color(0xFF1E2C4D) else LiveCard)
-                            .pressable {
-                                seats = n
-                                custom = ""
-                            }
-                            .padding(vertical = rdp(10)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        XaniText("$n", Type.LabelStrong, color = Color.White, fontSizeOverride = 13f)
-                    }
-                }
-            }
-            Spacer(Modifier.height(rdp(8)))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(rdp(8)))
-                    .border(rdp(1), LiveLine, RoundedCornerShape(rdp(8)))
-                    .background(LiveCard)
-                    .padding(horizontal = rdp(12), vertical = rdp(10)),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CreateIco.Users(LiveMute, rdp(16))
-                Spacer(Modifier.width(rdp(8)))
-                XaniText(copy.t(Copy.CreateSeats), Type.Caption, color = LiveMute, fontSizeOverride = 13f, modifier = Modifier.weight(1f))
-                BasicTextField(
-                    value = custom,
-                    onValueChange = { v -> custom = v.filter { it.isDigit() }.take(3) },
-                    textStyle = Type.Caption.copy(color = Color(0xFF5B6270), textAlign = TextAlign.End),
-                    cursorBrush = SolidColor(LiveMute),
-                    singleLine = true,
-                    modifier = Modifier.width(rdp(56)),
-                    decorationBox = { inner ->
-                        Box(contentAlignment = Alignment.CenterEnd) {
-                            if (custom.isEmpty()) XaniText(copy.t(Copy.CreateSeatsHint), Type.Micro, color = Color(0xFF5B6270), fontSizeOverride = 12f)
-                            inner()
-                        }
-                    },
-                )
-            }
-            Spacer(Modifier.height(rdp(8)))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(rdp(8)))
-                    .border(rdp(1), LiveBlue.copy(alpha = 0.55f), RoundedCornerShape(rdp(8)))
-                    .background(Color(0xFF1E2C4D))
-                    .pressable { layout = true }
-                    .padding(horizontal = rdp(12), vertical = rdp(12)),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CreateIco.Users(Color.White, rdp(16))
-                Spacer(Modifier.width(rdp(8)))
-                Column(Modifier.weight(1f)) {
-                    XaniText(copy.t(Copy.CreateSeatLayout), Type.Label, color = Color.White, fontSizeOverride = 13f)
-                    XaniText(copy.t(Copy.CreateSeatCount, "n" to "$total"), Type.Micro, color = LiveMute, fontSizeOverride = 11f)
-                }
-                ChatIco.Chevron(Color.White.copy(alpha = 0.85f), rdp(16))
-            }
-        }
-        Column(Modifier.padding(horizontal = rdp(16), vertical = rdp(14))) {
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = rdp(12)),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                XaniText(
-                    copy.t(Copy.CreatePost),
-                    Type.Label,
-                    color = Color.White.copy(alpha = 0.5f),
-                    fontSizeOverride = 14f,
-                    modifier = Modifier.pressable(onClick = onPost),
-                )
-                Spacer(Modifier.width(rdp(26)))
-                XaniText(copy.t(Copy.CreateGoLive), Type.LabelStrong, color = Color.White, fontSizeOverride = 14f)
-            }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(rdp(48))
-                    .clip(RoundedCornerShape(rdp(24)))
-                    .background(LiveBlue)
-                    .pressable { live = true },
-                contentAlignment = Alignment.Center,
-            ) {
-                XaniText(copy.t(Copy.CreateGoLiveBtn), Type.LabelBold, color = Color.White, fontSizeOverride = 15f)
+                photoMode -> Unit
+                else -> Box(Modifier.size(rdp(44)).clip(CircleShape).background(CreateTokens.RecordAccent))
             }
         }
     }
@@ -676,13 +550,14 @@ private fun GoLivePane(
 private fun ModeRail(copy: Copy, mode: ShootMode, onPick: (ShootMode) -> Unit) {
     Row(
         Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = rdp(12)),
-        horizontalArrangement = Arrangement.spacedBy(rdp(14)),
+        horizontalArrangement = Arrangement.spacedBy(rdp(4)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ShootMode.entries.forEach { m ->
+        // Figma order: 15s · 60s · 5m · PHOTO · TEXT
+        listOf(ShootMode.Fifteen, ShootMode.Sixty, ShootMode.FiveMin, ShootMode.Photo, ShootMode.Text).forEach { m ->
             val on = mode == m
             val label = when (m) {
-                ShootMode.TenMin -> copy.t(Copy.Create10m)
+                ShootMode.FiveMin -> copy.t(Copy.Create5m)
                 ShootMode.Sixty -> copy.t(Copy.Create60s)
                 ShootMode.Fifteen -> copy.t(Copy.Create15s)
                 ShootMode.Photo -> copy.t(Copy.CreatePhoto)
@@ -690,83 +565,122 @@ private fun ModeRail(copy: Copy, mode: ShootMode, onPick: (ShootMode) -> Unit) {
             }
             Box(
                 Modifier
-                    .clip(RoundedCornerShape(rdp(16)))
-                    .background(if (on) Color.White else Color.Transparent)
+                    .clip(RoundedCornerShape(rdp(20)))
+                    .background(if (on) CreateTokens.ModeOnBg else Color.Transparent)
                     .pressable { onPick(m) }
-                    .padding(horizontal = rdp(10), vertical = rdp(4)),
+                    .padding(horizontal = if (on) rdp(14) else rdp(10), vertical = rdp(5)),
             ) {
-                XaniText(label, Type.Label, color = if (on) Color.Black else Color.White.copy(alpha = 0.55f), fontSizeOverride = 12f)
+                XaniText(
+                    label,
+                    if (on) Type.LabelBold else Type.Label,
+                    color = if (on) CreateTokens.ModeOnFg else CreateTokens.ModeOffFg,
+                    fontSizeOverride = if (on) 15f else 14f,
+                )
             }
         }
     }
+}
+
+@Composable
+private fun LaneTab(label: String, active: Boolean, onClick: () -> Unit) {
+    Column(
+        Modifier.pressable(onClick = onClick).padding(horizontal = rdp(8), vertical = rdp(4)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        XaniText(
+            label,
+            if (active) Type.LabelBold else Type.Label,
+            color = if (active) CreateTokens.LaneActive else CreateTokens.LaneIdle,
+            fontSizeOverride = if (active) 17f else 15f,
+        )
+        Box(
+            Modifier
+                .padding(top = rdp(4))
+                .width(rdp(28))
+                .height(rdp(3))
+                .clip(RoundedCornerShape(rdp(2)))
+                .background(if (active) Color.White else Color.Transparent),
+        )
+    }
+}
+
+@Composable
+private fun LabeledTool(
+    label: String,
+    active: Boolean = false,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+) {
+    Column(
+        Modifier.pressable(role = Role.Button, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(rdp(4)),
+    ) {
+        icon()
+        XaniText(
+            label,
+            Type.Micro,
+            color = if (active) Color.White else CreateTokens.ToolMuted,
+            fontSizeOverride = 10f,
+        )
+    }
+}
+
+@Composable
+private fun GlassHit(onClick: () -> Unit, soft: Boolean = false, content: @Composable () -> Unit) {
+    Box(
+        Modifier
+            .size(if (soft) rdp(44) else rdp(40))
+            .clip(CircleShape)
+            .background(if (soft) CreateTokens.GlassSoft else CreateTokens.Glass)
+            .pressable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { content() }
 }
 
 @Composable
 private fun GridOverlay() {
-    Column(Modifier.fillMaxSize()) {
-        repeat(3) {
-            Row(Modifier.weight(1f).fillMaxWidth()) {
-                repeat(3) {
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxSize()
-                            .border(0.5.dp, Color.White.copy(alpha = 0.28f)),
-                    )
-                }
-            }
-        }
+    Canvas(Modifier.fillMaxSize()) {
+        val c = CreateTokens.GridLine
+        drawLine(c, androidx.compose.ui.geometry.Offset(0f, size.height / 3f), androidx.compose.ui.geometry.Offset(size.width, size.height / 3f), 1f)
+        drawLine(c, androidx.compose.ui.geometry.Offset(0f, size.height * 2f / 3f), androidx.compose.ui.geometry.Offset(size.width, size.height * 2f / 3f), 1f)
+        drawLine(c, androidx.compose.ui.geometry.Offset(size.width / 3f, 0f), androidx.compose.ui.geometry.Offset(size.width / 3f, size.height), 1f)
+        drawLine(c, androidx.compose.ui.geometry.Offset(size.width * 2f / 3f, 0f), androidx.compose.ui.geometry.Offset(size.width * 2f / 3f, size.height), 1f)
     }
-}
-
-@Composable
-private fun ToolHit(onClick: () -> Unit = {}, icon: @Composable () -> Unit) {
-    Box(
-        Modifier.size(rdp(36)).pressable(role = Role.Button, pressedScale = 0.92f, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { icon() }
 }
 
 private fun formatClock(sec: Int): String {
     val m = sec / 60
     val s = sec % 60
-    return "%d:%02d".format(m, s)
+    return "%02d:%02d".format(m, s)
 }
 
-private fun snap(holder: TextureHolder, context: Context, scope: CoroutineScope, done: (Uri) -> Unit) {
-    val view = holder.view
-    if (view == null || !view.isAvailable) return
-    view.post {
-        val bmp = view.bitmap ?: return@post
-        scope.launch(Dispatchers.IO) {
-            val dir = File(context.cacheDir, "captures").apply { mkdirs() }
-            val file = File.createTempFile("cap_", ".jpg", dir)
-            val ok = runFeature(false) {
-                file.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }
-                true
-            }
-            bmp.recycle()
-            if (ok) {
-                val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-                Handler(Looper.getMainLooper()).post { done(uri) }
+private fun snap(holder: TextureHolder, context: Context, scope: CoroutineScope, onDone: (Uri) -> Unit) {
+    scope.launch(Dispatchers.Default) {
+        val bmp = holder.snapshot() ?: return@launch
+        val uri = withContext(Dispatchers.IO) {
+            runFeature(null as Uri?) {
+                val dir = File(context.cacheDir, "create").also { it.mkdirs() }
+                val file = File(dir, "cap_${System.currentTimeMillis()}.jpg")
+                file.outputStream().use { out -> bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out) }
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
             }
         }
+        if (uri != null) withContext(Dispatchers.Main) { onDone(uri) }
     }
 }
 
 private fun lastGallery(context: Context): Uri? = runFeature(null) {
-    val uri = MediaStore.Files.getContentUri("external")
+    val proj = arrayOf(MediaStore.Images.Media._ID)
     context.contentResolver.query(
-        uri,
-        arrayOf(MediaStore.Files.FileColumns._ID),
-        "${MediaStore.Files.FileColumns.MEDIA_TYPE}=? OR ${MediaStore.Files.FileColumns.MEDIA_TYPE}=?",
-        arrayOf(
-            MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
-            MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(),
-        ),
-        "${MediaStore.Files.FileColumns.DATE_ADDED} DESC",
+        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+        proj,
+        null,
+        null,
+        "${MediaStore.Images.Media.DATE_ADDED} DESC",
     )?.use { c ->
         if (!c.moveToFirst()) return@runFeature null
-        ContentUris.withAppendedId(uri, c.getLong(0))
+        val id = c.getLong(0)
+        ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
     }
 }

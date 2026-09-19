@@ -1,0 +1,210 @@
+package app.xani.feature.profile
+
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import app.xani.ui.theme.rdp
+import app.xani.ui.vector.VShape
+import app.xani.ui.vector.VectorCanvas
+import app.xani.ui.vector.fill
+import app.xani.ui.vector.stroke
+
+internal object ProfileIco {
+    @Composable
+    fun Foot(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Ellipse(12f, 19f, 5.5f, 3.5f, fill(tint.copy(alpha = 0.85f))),
+            VShape.Ellipse(7.5f, 11.5f, 2.2f, 2.8f, fill(tint.copy(alpha = 0.85f))),
+            VShape.Ellipse(10.8f, 9.5f, 1.7f, 2.4f, fill(tint.copy(alpha = 0.85f))),
+            VShape.Ellipse(13.8f, 9.8f, 1.5f, 2.1f, fill(tint.copy(alpha = 0.85f))),
+            VShape.Ellipse(16.4f, 11f, 1.3f, 1.9f, fill(tint.copy(alpha = 0.85f))),
+            VShape.Ellipse(18.2f, 12.8f, 1.1f, 1.6f, fill(tint.copy(alpha = 0.85f))),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun Hamburger(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Box(2f, 5f, 18f, 2f, 1f, fill(tint)),
+            VShape.Box(2f, 10f, 18f, 2f, 1f, fill(tint)),
+            VShape.Box(2f, 15f, 18f, 2f, 1f, fill(tint)),
+        ),
+        viewport = 22f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun Share(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Circle(18f, 5f, 3f, stroke(tint, 1.8f)),
+            VShape.Circle(6f, 12f, 3f, stroke(tint, 1.8f)),
+            VShape.Circle(18f, 19f, 3f, stroke(tint, 1.8f)),
+            VShape.D("M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98", stroke(tint, 1.8f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun ShareMini(tint: Color, size: Dp = rdp(14)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Circle(10f, 2f, 2f, stroke(tint, 1.3f)),
+            VShape.Circle(2f, 7f, 2f, stroke(tint, 1.3f)),
+            VShape.Circle(10f, 12f, 2f, stroke(tint, 1.3f)),
+            VShape.D("M4 6l4-3M4 8l4 3", stroke(tint, 1.3f)),
+        ),
+        viewport = 14f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun Qr(tint: Color, size: Dp = rdp(16)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Box(1f, 1f, 5f, 5f, 1f, stroke(tint, 1.3f)),
+            VShape.Box(1f, 10f, 5f, 5f, 1f, stroke(tint, 1.3f)),
+            VShape.Box(10f, 1f, 5f, 5f, 1f, stroke(tint, 1.3f)),
+            VShape.Box(10f, 10f, 5f, 5f, 1f, stroke(tint, 1.3f)),
+            VShape.Box(2.5f, 2.5f, 2f, 2f, 0f, fill(tint)),
+            VShape.Box(2.5f, 11.5f, 2f, 2f, 0f, fill(tint)),
+            VShape.Box(11.5f, 2.5f, 2f, 2f, 0f, fill(tint)),
+        ),
+        viewport = 16f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun Verified(size: Dp = rdp(11)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Circle(5.5f, 5.5f, 5.5f, fill(ProfileTokens.Accent)),
+            VShape.D("M3 5.5l1.8 1.8 3.2-3.6", stroke(Color.White, 1.5f)),
+        ),
+        viewport = 11f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun Chevron(tint: Color, size: Dp = rdp(15)) = VectorCanvas(
+        shapes = listOf(VShape.D("M5 3l5 4.5L5 12", stroke(tint, 1.6f))),
+        viewport = 15f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun Back(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
+        shapes = listOf(VShape.D("M14 4L7 11l7 7", stroke(tint, 2f))),
+        viewport = 22f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun Close(tint: Color, size: Dp = rdp(20)) = VectorCanvas(
+        shapes = listOf(VShape.D("M4 4l12 12M16 4L4 16", stroke(tint, 1.8f))),
+        viewport = 20f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun Edit(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D(
+                "M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z",
+                stroke(tint, 1.7f),
+            ),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun Camera(tint: Color, size: Dp = rdp(14)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D("M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z", stroke(tint, 1.8f)),
+            VShape.Circle(12f, 13f, 4f, stroke(tint, 1.8f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun Check(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        shapes = listOf(VShape.D("M5 13l4 4L19 7", stroke(tint, 2.2f))),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun CopyLink(tint: Color, size: Dp = rdp(16)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Box(9f, 9f, 13f, 13f, 2f, stroke(tint, 1.7f)),
+            VShape.D("M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1", stroke(tint, 1.7f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun Logout(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D(
+                "M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1",
+                stroke(tint, 1.7f),
+            ),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun Play(tint: Color, size: Dp = rdp(10)) = VectorCanvas(
+        shapes = listOf(VShape.D("M2 1L9 5 2 9z", fill(tint))),
+        viewport = 10f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun Path(d: String, tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        shapes = listOf(VShape.D(d, stroke(tint, 1.7f))),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun GridTab(tint: Color) = VectorCanvas(
+        shapes = listOf(
+            VShape.Box(2f, 2f, 6f, 6f, 1f, stroke(tint, 1.4f)),
+            VShape.Box(10f, 2f, 6f, 6f, 1f, stroke(tint, 1.4f)),
+            VShape.Box(2f, 10f, 6f, 6f, 1f, stroke(tint, 1.4f)),
+            VShape.Box(10f, 10f, 6f, 6f, 1f, stroke(tint, 1.4f)),
+        ),
+        viewport = 18f,
+        modifier = Modifier.size(rdp(18)),
+    )
+
+    @Composable
+    fun LockTab(tint: Color) = VectorCanvas(
+        shapes = listOf(
+            VShape.Box(5f, 8f, 8f, 8f, 2f, stroke(tint, 1.4f)),
+            VShape.D("M7 8V6a2 2 0 014 0v2", stroke(tint, 1.4f)),
+        ),
+        viewport = 18f,
+        modifier = Modifier.size(rdp(18)),
+    )
+
+    @Composable
+    fun SaveTab(tint: Color) = VectorCanvas(
+        shapes = listOf(VShape.D("M2 2h12v14l-6-4-6 4V2z", stroke(tint, 1.4f))),
+        viewport = 16f,
+        modifier = Modifier.size(rdp(16), rdp(18)),
+    )
+
+    @Composable
+    fun HeartTab(tint: Color) = VectorCanvas(
+        shapes = listOf(VShape.D("M9 15s-7-4.5-7-9A4 4 0 019 4.6 4 4 0 0116 6c0 4.5-7 9-7 9z", stroke(tint, 1.4f))),
+        viewport = 18f,
+        modifier = Modifier.size(rdp(18)),
+    )
+}

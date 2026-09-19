@@ -32,6 +32,50 @@ class Copy(private val lang: String) {
         const val HomeLive = "home.live"
         const val HomeFollowEmpty = "home.follow_empty"
         const val LiveBadge = "home.live_badge"
+        const val Home2x = "home.speed_2x"
+        const val HomeCommentsCount = "home.comments_count"
+        const val HomeReply = "home.reply"
+        const val HomeViewReplies = "home.view_replies"
+        const val HomeAddComment = "home.add_comment"
+        const val HomeSortTop = "home.sort_top"
+        const val HomeSortNewest = "home.sort_newest"
+        const val HomeSortMedia = "home.sort_media"
+        const val HomeSoundOriginal = "home.sound_original"
+        const val HomeSoundPosts = "home.sound_posts"
+        const val HomeSoundSave = "home.sound_save"
+        const val HomeSoundUse = "home.sound_use"
+        const val HomeSoundStory = "home.sound_story"
+        const val HomeSoundFind = "home.sound_find"
+        const val HomeSearchHint = "home.search_hint"
+        const val HomeSearchGo = "home.search_go"
+        const val HomeSearchRecent = "home.search_recent"
+        const val HomeSearchSeeMore = "home.search_see_more"
+        const val HomeSearchYouMayLike = "home.search_you_may_like"
+        const val HomeSearchRefresh = "home.search_refresh"
+        const val LiveExplore = "live.explore"
+        const val LivePkBattle = "live.pk_battle"
+        const val LiveAudioTab = "live.audio_tab"
+        const val LiveAll = "live.all"
+        const val LiveVideoPill = "live.video_pill"
+        const val LiveAudioPill = "live.audio_pill"
+        const val LiveSearchCountry = "live.search_country"
+        const val LiveNoCountries = "live.no_countries"
+        const val LiveEvent = "live.event"
+        const val LiveFeatured = "live.featured"
+        const val LiveFeaturedSub = "live.featured_sub"
+        const val LiveTrendingNow = "live.trending_now"
+        const val LivePkBattles = "live.pk_battles"
+        const val LiveNow = "live.live_now"
+        const val LiveCount = "live.count"
+        const val LiveFollow = "live.follow"
+        const val LiveSendGift = "live.send_gift"
+        const val LiveSaySomething = "live.say_something"
+        const val LiveLeaveTitle = "live.leave_title"
+        const val LiveMinimize = "live.minimize"
+        const val LiveMinimizeSub = "live.minimize_sub"
+        const val LiveClose = "live.close"
+        const val LiveCloseSub = "live.close_sub"
+        const val LiveCancelStay = "live.cancel_stay"
         const val GamesTitle = "games.title"
         const val GamesBody = "games.body"
         const val ComingSoon = "reserved.badge"
@@ -46,6 +90,7 @@ class Copy(private val lang: String) {
         const val CreateText = "create.text"
         const val CreateTextHint = "create.text_hint"
         const val Create10m = "create.10m"
+        const val Create5m = "create.5m"
         const val Create60s = "create.60s"
         const val Create15s = "create.15s"
         const val CreateCover = "create.cover"
@@ -67,6 +112,38 @@ class Copy(private val lang: String) {
         const val CreateChipStudy = "create.chip_study"
         const val CreateSaved = "create.saved"
         const val CreateEndLive = "create.end_live"
+        const val CreateFlashOn = "create.flash_on"
+        const val CreateFlashOff = "create.flash_off"
+        const val CreateTimer = "create.timer"
+        const val CreateGrid = "create.grid"
+        const val CreateSpeed = "create.speed"
+        const val CreateBeauty = "create.beauty"
+        const val CreateLiveVideoTitle = "create.live_video_title"
+        const val CreateLiveAudioTitle = "create.live_audio_title"
+        const val CreateLiveVideoSub = "create.live_video_sub"
+        const val CreateLiveAudioSub = "create.live_audio_sub"
+        const val CreateAudioRoomLabel = "create.audio_room_label"
+        const val CreateAudioRoomSub = "create.audio_room_sub"
+        const val CreateBanner = "create.banner"
+        const val CreateTitleField = "create.title_field"
+        const val CreateLiveTitleHint = "create.live_title_hint"
+        const val CreateSpeakerSeats = "create.speaker_seats"
+        const val CreateCustom = "create.custom"
+        const val CreateSeatsMax = "create.seats_max"
+        const val CreateAudience = "create.audience"
+        const val CreateAudiencePublic = "create.audience_public"
+        const val CreateAudienceFriends = "create.audience_friends"
+        const val CreateAudiencePrivate = "create.audience_private"
+        const val CreateAudiencePublicSub = "create.audience_public_sub"
+        const val CreateAudienceFriendsSub = "create.audience_friends_sub"
+        const val CreateAudiencePrivateSub = "create.audience_private_sub"
+        const val CreatePasswordHint = "create.password_hint"
+        const val CreateNextSeats = "create.next_seats"
+        const val CreateSelectSeats = "create.select_seats"
+        const val CreateArrangeRoom = "create.arrange_room"
+        const val CreateArrangeHint = "create.arrange_hint"
+        const val CreateStartAudioRoom = "create.start_audio_room"
+        const val CreateLiveChatHint = "create.live_chat_hint"
         const val InboxTitle = "inbox.title"
         const val InboxBody = "inbox.body"
         const val ProfileCopy = "profile.copy"
@@ -82,9 +159,59 @@ class Copy(private val lang: String) {
         const val ProfilePopular = "profile.popular"
         const val ProfileSearch = "profile.search"
         const val ProfileName = "profile.name"
+        const val ProfileNameLabel = "profile.name_label"
         const val ProfileStatus = "profile.status"
         const val ProfileBio = "profile.bio"
         const val ProfileSave = "profile.save"
+        const val ProfileReceiving = "profile.receiving"
+        const val ProfileEditTitle = "profile.edit_title"
+        const val ProfileChangePhoto = "profile.change_photo"
+        const val ProfileUsername = "profile.username"
+        const val ProfileGender = "profile.gender"
+        const val ProfileGenderMale = "profile.gender_male"
+        const val ProfileGenderFemale = "profile.gender_female"
+        const val ProfileGenderPreferNot = "profile.gender_prefer_not"
+        const val ProfileDrawerAccount = "profile.drawer_account"
+        const val ProfileDrawerCreator = "profile.drawer_creator"
+        const val ProfileDrawerSettings = "profile.drawer_settings"
+        const val ProfileDrawerSupport = "profile.drawer_support"
+        const val ProfileDrawerLegal = "profile.drawer_legal"
+        const val ProfileBalance = "profile.balance"
+        const val ProfileWallet = "profile.wallet"
+        const val ProfileTxnHistory = "profile.txn_history"
+        const val ProfileCreatorTools = "profile.creator_tools"
+        const val ProfileAnalytics = "profile.analytics"
+        const val ProfileLiveCenter = "profile.live_center"
+        const val ProfileSettings = "profile.settings"
+        const val ProfileHelpCentre = "profile.help_centre"
+        const val ProfileReportProblem = "profile.report_problem"
+        const val ProfileTerms = "profile.terms"
+        const val ProfileLogOut = "profile.log_out"
+        const val ProfileTopSenders = "profile.top_senders"
+        const val ProfileGifts = "profile.gifts"
+        const val ProfileDaily = "profile.daily"
+        const val ProfileWeekly = "profile.weekly"
+        const val ProfileMonthly = "profile.monthly"
+        const val ProfileMutual = "profile.mutual"
+        const val ProfileUnfollow = "profile.unfollow"
+        const val ProfileFollowBack = "profile.follow_back"
+        const val ProfileFollow = "profile.follow"
+        const val ProfileFollowingBtn = "profile.following_btn"
+        const val ProfileSwitchAccounts = "profile.switch_accounts"
+        const val ProfileAccountSettings = "profile.account_settings"
+        const val ProfilePrivacySafety = "profile.privacy_safety"
+        const val ProfilePrivacy = "profile.privacy"
+        const val ProfileDms = "profile.dms"
+        const val ProfileBlocked = "profile.blocked"
+        const val ProfileSafeMode = "profile.safe_mode"
+        const val ProfileContentDisplay = "profile.content_display"
+        const val ProfileDisplay = "profile.display"
+        const val ProfileLanguage = "profile.language"
+        const val ProfileTranslation = "profile.translation"
+        const val ProfileNotifications = "profile.notifications"
+        const val ProfileSupportLegal = "profile.support_legal"
+        const val ProfileLocationContacts = "profile.location_contacts"
+        const val ProfileVersion = "profile.version"
         const val FeatureUnavailable = "feature.unavailable"
         const val InboxChatOpenFail = "inbox.chat_open_fail"
         const val InboxOk = "inbox.ok"
@@ -294,13 +421,57 @@ private val En = mapOf(
     Copy.HomeLive to "Live",
     Copy.HomeFollowEmpty to "Follow creators to see their videos",
     Copy.LiveBadge to "LIVE",
+    Copy.Home2x to "2×",
+    Copy.HomeCommentsCount to "{n} comments",
+    Copy.HomeReply to "Reply",
+    Copy.HomeViewReplies to "View {n} replies",
+    Copy.HomeAddComment to "Add comment…",
+    Copy.HomeSortTop to "Top comments",
+    Copy.HomeSortNewest to "Newest first",
+    Copy.HomeSortMedia to "With media",
+    Copy.HomeSoundOriginal to "Original Sound",
+    Copy.HomeSoundPosts to "{n} posts",
+    Copy.HomeSoundSave to "Save",
+    Copy.HomeSoundUse to "Use sound",
+    Copy.HomeSoundStory to "Post to Story",
+    Copy.HomeSoundFind to "Find related content",
+    Copy.HomeSearchHint to "Search…",
+    Copy.HomeSearchGo to "Search",
+    Copy.HomeSearchRecent to "Recent video",
+    Copy.HomeSearchSeeMore to "See more",
+    Copy.HomeSearchYouMayLike to "You may like",
+    Copy.HomeSearchRefresh to "Refresh",
+    Copy.LiveExplore to "Explore",
+    Copy.LivePkBattle to "PK Battle",
+    Copy.LiveAudioTab to "Audio",
+    Copy.LiveAll to "All",
+    Copy.LiveVideoPill to "Video",
+    Copy.LiveAudioPill to "Audio",
+    Copy.LiveSearchCountry to "Search country…",
+    Copy.LiveNoCountries to "No countries found",
+    Copy.LiveEvent to "LIVE EVENT",
+    Copy.LiveFeatured to "🔥 Top Featured Streams",
+    Copy.LiveFeaturedSub to "Tap to join a live now",
+    Copy.LiveTrendingNow to "Trending Now",
+    Copy.LivePkBattles to "PK Battles",
+    Copy.LiveNow to "Live Now",
+    Copy.LiveCount to "{n} live",
+    Copy.LiveFollow to "Follow",
+    Copy.LiveSendGift to "Send Gift",
+    Copy.LiveSaySomething to "Say something…",
+    Copy.LiveLeaveTitle to "Leave this broadcast?",
+    Copy.LiveMinimize to "Minimize",
+    Copy.LiveMinimizeSub to "Keep watching in mini player",
+    Copy.LiveClose to "Close",
+    Copy.LiveCloseSub to "Leave this stream",
+    Copy.LiveCancelStay to "Cancel, stay in stream",
     Copy.GamesTitle to "Games",
     Copy.GamesBody to "Third-party games integration coming soon.",
     Copy.ComingSoon to "COMING SOON",
     Copy.CreateTitle to "Create",
     Copy.CreateBody to "Shoot, upload, or go live.",
     Copy.CreateAddSound to "Add sound",
-    Copy.CreatePost to "POST",
+    Copy.CreatePost to "Post",
     Copy.CreateGoLive to "Live",
     Copy.CreateGoLiveTitle to "Live",
     Copy.CreateGoLiveBtn to "Go LIVE",
@@ -308,16 +479,17 @@ private val En = mapOf(
     Copy.CreateText to "TEXT",
     Copy.CreateTextHint to "Write something",
     Copy.Create10m to "10m",
+    Copy.Create5m to "5m",
     Copy.Create60s to "60s",
     Copy.Create15s to "15s",
     Copy.CreateCover to "Cover image",
     Copy.CreateCoverHint to "Select and preview a cover",
     Copy.CreateLiveHint to "Weekend coding session & Q&A",
     Copy.CreateVideo to "Video",
-    Copy.CreateAudioOnly to "Audio only",
+    Copy.CreateAudioOnly to "Audio",
     Copy.CreateRoomSize to "Room size",
     Copy.CreateSeats to "Custom number of seats",
-    Copy.CreateSeatsHint to "e.g. 12",
+    Copy.CreateSeatsHint to "Enter number (max 35)",
     Copy.CreateSeatLayout to "Seat layout",
     Copy.CreateOrderSeats to "Order seats",
     Copy.CreateOrderSeatsHint to "Drag a seat into a slot. Empty slots stay open.",
@@ -329,6 +501,38 @@ private val En = mapOf(
     Copy.CreateChipStudy to "Study with me",
     Copy.CreateSaved to "Saved",
     Copy.CreateEndLive to "End LIVE",
+    Copy.CreateFlashOn to "Flash On",
+    Copy.CreateFlashOff to "Flash Off",
+    Copy.CreateTimer to "Timer",
+    Copy.CreateGrid to "Grid",
+    Copy.CreateSpeed to "Speed",
+    Copy.CreateBeauty to "Beauty",
+    Copy.CreateLiveVideoTitle to "Start a Video Live",
+    Copy.CreateLiveAudioTitle to "Start an Audio Room",
+    Copy.CreateLiveVideoSub to "You'll be visible on camera.",
+    Copy.CreateLiveAudioSub to "Listeners join to hear you speak.",
+    Copy.CreateAudioRoomLabel to "Audio Room",
+    Copy.CreateAudioRoomSub to "Live voice with speakers & audience",
+    Copy.CreateBanner to "Listing Banner",
+    Copy.CreateTitleField to "Title",
+    Copy.CreateLiveTitleHint to "What's your live about?",
+    Copy.CreateSpeakerSeats to "Speaker Seats",
+    Copy.CreateCustom to "Custom",
+    Copy.CreateSeatsMax to "max 35",
+    Copy.CreateAudience to "Audience",
+    Copy.CreateAudiencePublic to "Public",
+    Copy.CreateAudienceFriends to "Friends",
+    Copy.CreateAudiencePrivate to "Private",
+    Copy.CreateAudiencePublicSub to "Everyone",
+    Copy.CreateAudienceFriendsSub to "Following",
+    Copy.CreateAudiencePrivateSub to "Password",
+    Copy.CreatePasswordHint to "Set a room password…",
+    Copy.CreateNextSeats to "Next — Review Seats",
+    Copy.CreateSelectSeats to "Select seats to continue",
+    Copy.CreateArrangeRoom to "Arrange Room",
+    Copy.CreateArrangeHint to "{n} seats · tap a seat to claim host · drag to reorder",
+    Copy.CreateStartAudioRoom to "Start Audio Room",
+    Copy.CreateLiveChatHint to "Say something…",
     Copy.InboxTitle to "Inbox",
     Copy.InboxBody to "Chats, notifications, and activity arrive next.",
     Copy.ProfileCopy to "Copy",
@@ -344,9 +548,59 @@ private val En = mapOf(
     Copy.ProfilePopular to "Popular",
     Copy.ProfileSearch to "Search profile, posts, sounds…",
     Copy.ProfileName to "Your Name",
+    Copy.ProfileNameLabel to "Name",
     Copy.ProfileStatus to "Living the moment",
     Copy.ProfileBio to "Creator · Dancer · Dreamer",
     Copy.ProfileSave to "Save",
+    Copy.ProfileReceiving to "Receiving",
+    Copy.ProfileEditTitle to "Edit profile",
+    Copy.ProfileChangePhoto to "Change photo",
+    Copy.ProfileUsername to "Username",
+    Copy.ProfileGender to "Gender",
+    Copy.ProfileGenderMale to "Male",
+    Copy.ProfileGenderFemale to "Female",
+    Copy.ProfileGenderPreferNot to "Prefer not to say",
+    Copy.ProfileDrawerAccount to "Account",
+    Copy.ProfileDrawerCreator to "Creator",
+    Copy.ProfileDrawerSettings to "Settings",
+    Copy.ProfileDrawerSupport to "Support",
+    Copy.ProfileDrawerLegal to "Legal",
+    Copy.ProfileBalance to "Balance",
+    Copy.ProfileWallet to "Wallet / Coins",
+    Copy.ProfileTxnHistory to "Transaction History",
+    Copy.ProfileCreatorTools to "Creator Tools",
+    Copy.ProfileAnalytics to "Analytics",
+    Copy.ProfileLiveCenter to "LIVE Center",
+    Copy.ProfileSettings to "Settings",
+    Copy.ProfileHelpCentre to "Help Centre",
+    Copy.ProfileReportProblem to "Report a Problem",
+    Copy.ProfileTerms to "Terms & Policies",
+    Copy.ProfileLogOut to "Log Out",
+    Copy.ProfileTopSenders to "Top Senders",
+    Copy.ProfileGifts to "Gifts",
+    Copy.ProfileDaily to "Daily",
+    Copy.ProfileWeekly to "Weekly",
+    Copy.ProfileMonthly to "Monthly",
+    Copy.ProfileMutual to "Mutual",
+    Copy.ProfileUnfollow to "Unfollow",
+    Copy.ProfileFollowBack to "Follow Back",
+    Copy.ProfileFollow to "Follow",
+    Copy.ProfileFollowingBtn to "Following",
+    Copy.ProfileSwitchAccounts to "Switch accounts",
+    Copy.ProfileAccountSettings to "Account settings",
+    Copy.ProfilePrivacySafety to "Privacy & Safety",
+    Copy.ProfilePrivacy to "Privacy",
+    Copy.ProfileDms to "Direct messages",
+    Copy.ProfileBlocked to "Blocked accounts",
+    Copy.ProfileSafeMode to "Safe mode",
+    Copy.ProfileContentDisplay to "Content & Display",
+    Copy.ProfileDisplay to "Display",
+    Copy.ProfileLanguage to "Language",
+    Copy.ProfileTranslation to "Translation",
+    Copy.ProfileNotifications to "Notifications",
+    Copy.ProfileSupportLegal to "Support & Legal",
+    Copy.ProfileLocationContacts to "Location & Contacts",
+    Copy.ProfileVersion to "{app} v1.0.0",
     Copy.FeatureUnavailable to "This section is temporarily unavailable.",
     Copy.InboxChatOpenFail to "Couldn't open this chat. Please try again.",
     Copy.InboxOk to "OK",

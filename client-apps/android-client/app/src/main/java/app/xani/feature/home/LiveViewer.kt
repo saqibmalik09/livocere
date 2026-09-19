@@ -1,0 +1,815 @@
+package app.xani.feature.home
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import app.xani.i18n.Copy
+import app.xani.ui.components.XaniText
+import app.xani.ui.components.pressable
+import app.xani.ui.theme.Type
+import app.xani.ui.theme.rdp
+import app.xani.ui.vector.VShape
+import app.xani.ui.vector.VectorCanvas
+import app.xani.ui.vector.stroke
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private data class ViewerChat(val id: Int, val user: String, val text: String, val tint: Color)
+private data class FloatingHeart(val id: Int, val xFrac: Float)
+
+private val BotNames = listOf("sky", "leo", "nova", "maya", "rex", "zoe")
+private val BotTexts = listOf("love this 💜", "so good!", "🔥🔥", "slay!", "amazing!!", "💎💎", "let's go!!")
+private val BotTints = listOf(
+    Color(0xFFF472B6), Color(0xFF34D399), Color(0xFFA78BFA),
+    Color(0xFF60A5FA), Color(0xFFFBBF24), Color(0xFFF87171),
+)
+
+/**
+ * Viewer side of a broadcast. Slides in from the right; swipe the video zone
+ * up/down to hop streams; back opens the leave sheet (Minimize → PiP / Close).
+ * Chat is bounded to 20 rows — a million-viewer room costs the same as six.
+ */
+@Composable
+internal fun LiveViewerScreen(
+    stream: LiveTile,
+    copy: Copy,
+    onSwitch: (Int) -> Unit, // +1 next, -1 previous
+    onMinimize: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val enter = remember { Animatable(1f) }
+    val scope = rememberCoroutineScope()
+    var closing by remember { mutableStateOf(false) }
+    var exitSheet by remember { mutableStateOf(false) }
+    var swipeY by remember { mutableStateOf(0f) }
+    var chatDraft by remember { mutableStateOf("") }
+    var followedHost by remember { mutableStateOf(false) }
+    var msgSeq by remember { mutableIntStateOf(100) }
+    var heartSeq by remember { mutableIntStateOf(0) }
+    val chat = remember {
+        mutableStateListOf(
+            ViewerChat(1, "alex99", "fire stream 🔥", Color(0xFFF472B6)),
+            ViewerChat(2, "zara_k", "omg I love this!", Color(0xFF34D399)),
+            ViewerChat(3, "dev_mm", "sending gifts 💎", Color(0xFFA78BFA)),
+            ViewerChat(4, "mia_j", "first time here!", Color(0xFF60A5FA)),
+        )
+    }
+    val hearts = remember { mutableStateListOf<FloatingHeart>() }
+
+    LaunchedEffect(Unit) { enter.animateTo(0f, tween(360, easing = FastOutSlowInEasing)) }
+
+    // Ambient chat — one bounded list, no allocation storms.
+    LaunchedEffect(stream.id) {
+        while (true) {
+            delay(2200)
+            msgSeq += 1
+            chat.add(
+                ViewerChat(
+                    msgSeq,
+                    BotNames[msgSeq % BotNames.size],
+                    BotTexts[msgSeq % BotTexts.size],
+                    BotTints[msgSeq % BotTints.size],
+                ),
+            )
+            while (chat.size > 20) chat.removeAt(0)
+        }
+    }
+
+    fun dismiss() {
+        if (closing) return
+        closing = true
+        scope.launch {
+            enter.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
+            onClose()
+        }
+    }
+    fun minimize() {
+        if (closing) return
+        closing = true
+        scope.launch {
+            enter.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
+            onMinimize()
+        }
+    }
+    BackHandler { if (exitSheet) exitSheet = false else exitSheet = true }
+
+    val color = Color(stream.color)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationX = size.width * enter.value
+                translationY = swipeY
+                alpha = if (abs(swipeY) > 1f) (1f - abs(swipeY) / (size.height * 0.4f)).coerceAtLeast(0.3f) else 1f
+            }
+            .background(Color(0xFF07070F)),
+    ) {
+        // Stream canvas — gradient placeholder (video texture later)
+        Box(
+            Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val brush = Brush.linearGradient(
+                        colors = listOf(color.copy(alpha = 0.75f), Color(0xFF07070F), color.copy(alpha = 0.35f)),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    )
+                    onDrawBehind { drawRect(brush) }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            XaniText(stream.initials, Type.Wordmark, color = Color.White.copy(alpha = 0.14f), fontSizeOverride = 88f)
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val brush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0f to Color(0xB807070F),
+                            0.22f to Color.Transparent,
+                            0.55f to Color.Transparent,
+                            1f to Color(0xF207070F),
+                        ),
+                    )
+                    onDrawBehind { drawRect(brush) }
+                },
+        )
+
+        // Swipe zone — right side, between top chrome and chat, hops streams
+        Box(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxWidth(0.42f)
+                .fillMaxHeight(0.5f)
+                .pointerInput(stream.id) {
+                    detectVerticalDragGestures(
+                        onDragEnd = {
+                            when {
+                                swipeY < -55f * density -> onSwitch(1)
+                                swipeY > 55f * density -> onSwitch(-1)
+                            }
+                            swipeY = 0f
+                        },
+                        onDragCancel = { swipeY = 0f },
+                    ) { _, delta -> swipeY += delta * 0.38f }
+                },
+        )
+
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
+            // Top bar
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = rdp(14), vertical = rdp(8)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+            ) {
+                Box(
+                    Modifier
+                        .size(rdp(36))
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.5f))
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+                        .pressable(onClick = { exitSheet = true }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    VectorCanvas(
+                        shapes = listOf(VShape.D("M10 3L5 8L10 13", stroke(Color.White, 2f))),
+                        viewport = 16f,
+                        modifier = Modifier.size(rdp(16)),
+                    )
+                }
+                // Host pill
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(rdp(28)))
+                        .background(Color.Black.copy(alpha = 0.42f))
+                        .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(rdp(28)))
+                        .padding(start = rdp(6), end = rdp(10), top = rdp(6), bottom = rdp(6)),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+                ) {
+                    Box {
+                        Box(
+                            Modifier
+                                .size(rdp(36))
+                                .clip(CircleShape)
+                                .background(color)
+                                .border(rdp(2), Color.White.copy(alpha = 0.25f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            XaniText(stream.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+                        }
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(rdp(11))
+                                .clip(CircleShape)
+                                .background(Color(0xFF10B981))
+                                .border(rdp(2), Color(0xFF07070F), CircleShape),
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(rdp(5)),
+                        ) {
+                            XaniText(stream.name, Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+                            XaniText(stream.flag, Type.Label, fontSizeOverride = 13f)
+                        }
+                        XaniText(stream.host, Type.Caption, color = Color.White.copy(alpha = 0.5f), fontSizeOverride = 10f)
+                    }
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(rdp(5)))
+                            .background(Color(0xFFEC4899))
+                            .padding(horizontal = rdp(8), vertical = rdp(3)),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(rdp(4)),
+                    ) {
+                        Box(Modifier.size(rdp(4)).clip(CircleShape).background(Color.White.copy(alpha = 0.8f)))
+                        XaniText(copy.t(Copy.LiveBadge), Type.LabelBold, color = Color.White, fontSizeOverride = 10f)
+                    }
+                }
+                Box(
+                    Modifier
+                        .size(rdp(36))
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.5f))
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+                        .pressable(onClick = { }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    VectorCanvas(
+                        shapes = listOf(
+                            VShape.Circle(3f, 8f, 1.5f, app.xani.ui.vector.fill(Color.White.copy(alpha = 0.8f))),
+                            VShape.Circle(8f, 8f, 1.5f, app.xani.ui.vector.fill(Color.White.copy(alpha = 0.8f))),
+                            VShape.Circle(13f, 8f, 1.5f, app.xani.ui.vector.fill(Color.White.copy(alpha = 0.8f))),
+                        ),
+                        viewport = 16f,
+                        modifier = Modifier.size(rdp(16)),
+                    )
+                }
+            }
+
+            // Stats row
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = rdp(14), vertical = rdp(4)),
+                horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+            ) {
+                StatPill { 
+                    EyeGlyph()
+                    Spacer(Modifier.width(rdp(5)))
+                    XaniText(stream.viewers, Type.LabelBold, color = Color.White, fontSizeOverride = 11f)
+                }
+                StatPill {
+                    XaniText("💎", Type.Caption, fontSizeOverride = 12f)
+                    Spacer(Modifier.width(rdp(5)))
+                    XaniText(stream.diamonds, Type.LabelBold, color = Color(0xFFC4B5FD), fontSizeOverride = 11f)
+                }
+                StatPill {
+                    XaniText(stream.flag, Type.Caption, fontSizeOverride = 11f)
+                    Spacer(Modifier.width(rdp(5)))
+                    XaniText(stream.country, Type.Label, color = Color.White.copy(alpha = 0.75f), fontSizeOverride = 11f)
+                }
+                Spacer(Modifier.weight(1f))
+                StatPill {
+                    XaniText(stream.category, Type.Caption, color = Color.White.copy(alpha = 0.55f), fontSizeOverride = 10f)
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            // Floating hearts
+            Box(Modifier.fillMaxWidth().height(rdp(120))) {
+                hearts.forEach { h ->
+                    key(h.id) {
+                        FloatingHeartAnim(h, onDone = { hearts.remove(h) })
+                    }
+                }
+            }
+
+            // Chat
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = rdp(14))
+                    .padding(bottom = rdp(10)),
+                verticalArrangement = Arrangement.spacedBy(rdp(6)),
+            ) {
+                chat.takeLast(6).forEach { m ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(rdp(5))) {
+                        XaniText(m.user, Type.LabelBold, color = m.tint, fontSizeOverride = 11f)
+                        XaniText(
+                            m.text,
+                            Type.Caption,
+                            color = Color.White.copy(alpha = 0.88f),
+                            fontSizeOverride = 12f,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
+                }
+            }
+
+            // Action bar
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xB807070F))
+                    .padding(horizontal = rdp(14), vertical = rdp(10)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+            ) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(rdp(22)))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(rdp(22)))
+                        .padding(horizontal = rdp(14), vertical = rdp(9)),
+                ) {
+                    BasicTextField(
+                        value = chatDraft,
+                        onValueChange = { chatDraft = it.take(120) },
+                        textStyle = Type.Caption.copy(color = Color.White),
+                        cursorBrush = SolidColor(Color.White),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        decorationBox = { inner ->
+                            Box {
+                                if (chatDraft.isEmpty()) {
+                                    XaniText(
+                                        copy.t(Copy.LiveSaySomething),
+                                        Type.Caption,
+                                        color = Color.White.copy(alpha = 0.45f),
+                                        fontSizeOverride = 13f,
+                                    )
+                                }
+                                inner()
+                            }
+                        },
+                    )
+                }
+                Box(
+                    Modifier
+                        .size(rdp(44))
+                        .clip(CircleShape)
+                        .background(Color(0x33EC4899))
+                        .border(1.dp, Color(0x66EC4899), CircleShape)
+                        .pressable(pressedScale = 0.88f, onClick = {
+                            heartSeq += 1
+                            hearts.add(FloatingHeart(heartSeq, 0.15f + (heartSeq % 7) * 0.045f))
+                            if (hearts.size > 12) hearts.removeAt(0)
+                        }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    XaniText("❤️", Type.Label, fontSizeOverride = 18f)
+                }
+                Box(
+                    Modifier
+                        .size(rdp(44))
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))))
+                        .pressable(pressedScale = 0.88f, onClick = { }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    XaniText("💎", Type.Label, fontSizeOverride = 17f)
+                }
+            }
+
+            // Follow / gift row
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xD907070F))
+                    .padding(horizontal = rdp(14), vertical = rdp(10)),
+                horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+            ) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(rdp(42))
+                        .clip(RoundedCornerShape(rdp(21)))
+                        .background(
+                            if (followedHost) Color.White.copy(alpha = 0.1f)
+                            else Color.Transparent,
+                        )
+                        .then(
+                            if (followedHost) Modifier
+                            else Modifier.background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899)))),
+                        )
+                        .pressable(onClick = { followedHost = !followedHost }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    XaniText(
+                        if (followedHost) "✓ " + copy.t(Copy.LiveFollow) else "+ " + copy.t(Copy.LiveFollow),
+                        Type.LabelBold,
+                        color = Color.White,
+                        fontSizeOverride = 14f,
+                    )
+                }
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(rdp(42))
+                        .clip(RoundedCornerShape(rdp(21)))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(rdp(21)))
+                        .pressable(onClick = { }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    XaniText("💎 " + copy.t(Copy.LiveSendGift), Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+                }
+            }
+        }
+
+        // Exit sheet
+        if (exitSheet) {
+            LiveExitSheet(
+                stream = stream,
+                copy = copy,
+                onMinimize = { exitSheet = false; minimize() },
+                onCloseStream = { exitSheet = false; dismiss() },
+                onCancel = { exitSheet = false },
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatPill(content: @Composable () -> Unit) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(rdp(20)))
+            .background(Color.Black.copy(alpha = 0.42f))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(rdp(20)))
+            .padding(horizontal = rdp(12), vertical = rdp(5)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) { content() }
+}
+
+@Composable
+private fun FloatingHeartAnim(heart: FloatingHeart, onDone: () -> Unit) {
+    val progress = remember(heart.id) { Animatable(0f) }
+    LaunchedEffect(heart.id) {
+        progress.animateTo(1f, tween(2000, easing = FastOutSlowInEasing))
+        onDone()
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val p = progress.value
+                translationX = size.width * heart.xFrac
+                translationY = size.height * (1f - p) - size.height * 0.1f
+                alpha = if (p < 0.7f) 1f else 1f - (p - 0.7f) / 0.3f
+                val s = 0.8f + 0.4f * p
+                scaleX = s
+                scaleY = s
+            },
+        contentAlignment = Alignment.BottomStart,
+    ) {
+        XaniText("❤️", Type.Label, fontSizeOverride = 22f)
+    }
+}
+
+@Composable
+private fun LiveExitSheet(
+    stream: LiveTile,
+    copy: Copy,
+    onMinimize: () -> Unit,
+    onCloseStream: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val color = Color(stream.color)
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f))
+                .pressable(onClick = onCancel),
+        )
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(topStart = rdp(24), topEnd = rdp(24)))
+                .background(Brush.verticalGradient(listOf(Color(0xFFF0EEFF), Color(0xFFF5F4FF))))
+                .padding(horizontal = rdp(20))
+                .padding(top = rdp(20), bottom = rdp(36))
+                .navigationBarsPadding(),
+        ) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .size(width = rdp(36), height = rdp(4))
+                    .clip(CircleShape)
+                    .background(Color(0x2E6D28D9)),
+            )
+            // Stream preview card
+            Row(
+                Modifier
+                    .padding(top = rdp(16))
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(rdp(16)))
+                    .background(Color(0x126D28D9))
+                    .border(1.dp, Color(0x1F6D28D9), RoundedCornerShape(rdp(16)))
+                    .padding(horizontal = rdp(14), vertical = rdp(12)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(rdp(12)),
+            ) {
+                Box(
+                    Modifier
+                        .size(rdp(46))
+                        .clip(RoundedCornerShape(rdp(12)))
+                        .background(Brush.linearGradient(listOf(color, Color(0xFFEC4899)))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    XaniText(stream.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 14f)
+                }
+                Column(Modifier.weight(1f)) {
+                    XaniText(stream.name, Type.LabelBold, color = Color(0xFF1E0A50), fontSizeOverride = 14f)
+                    XaniText(
+                        "${stream.flag} · ${stream.category}",
+                        Type.Caption,
+                        color = Color(0x801E0A50),
+                        fontSizeOverride = 12f,
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(4))) {
+                    EyeGlyph(Color(0xFF5B21B6))
+                    XaniText(stream.viewers, Type.LabelBold, color = Color(0xFF5B21B6), fontSizeOverride = 12f)
+                }
+            }
+            XaniText(
+                copy.t(Copy.LiveLeaveTitle),
+                Type.LabelBold,
+                color = Color(0xFF1E0A50),
+                fontSizeOverride = 15f,
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(vertical = rdp(18)),
+            )
+            // Minimize
+            ExitOption(
+                bg = Color(0x126D28D9),
+                border = Color(0x296D28D9),
+                title = copy.t(Copy.LiveMinimize),
+                titleColor = Color(0xFF1E0A50),
+                sub = copy.t(Copy.LiveMinimizeSub),
+                badge = "PiP",
+                onClick = onMinimize,
+            ) {
+                VectorCanvas(
+                    shapes = listOf(
+                        VShape.D(
+                            "M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3",
+                            stroke(Color(0xFF6D28D9), 2f),
+                        ),
+                    ),
+                    viewport = 24f,
+                    modifier = Modifier.size(rdp(20)),
+                )
+            }
+            Spacer(Modifier.height(rdp(10)))
+            // Close
+            ExitOption(
+                bg = Color(0x0DEF4444),
+                border = Color(0x24EF4444),
+                title = copy.t(Copy.LiveClose),
+                titleColor = Color(0xFFEF4444),
+                sub = copy.t(Copy.LiveCloseSub),
+                badge = null,
+                onClick = onCloseStream,
+            ) {
+                VectorCanvas(
+                    shapes = listOf(
+                        VShape.Line(18f, 6f, 6f, 18f, stroke(Color(0xFFEF4444), 2f)),
+                        VShape.Line(6f, 6f, 18f, 18f, stroke(Color(0xFFEF4444), 2f)),
+                    ),
+                    viewport = 24f,
+                    modifier = Modifier.size(rdp(20)),
+                )
+            }
+            XaniText(
+                copy.t(Copy.LiveCancelStay),
+                Type.LabelBold,
+                color = Color(0x731E0A50),
+                fontSizeOverride = 14f,
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(top = rdp(14))
+                    .pressable(onClick = onCancel)
+                    .padding(rdp(8)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExitOption(
+    bg: Color,
+    border: Color,
+    title: String,
+    titleColor: Color,
+    sub: String,
+    badge: String?,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(rdp(16)))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(rdp(16)))
+            .pressable(onClick = onClick)
+            .padding(horizontal = rdp(18), vertical = rdp(16)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(rdp(14)),
+    ) {
+        Box(
+            Modifier
+                .size(rdp(44))
+                .clip(RoundedCornerShape(rdp(12)))
+                .background(bg),
+            contentAlignment = Alignment.Center,
+        ) { icon() }
+        Column(Modifier.weight(1f)) {
+            XaniText(title, Type.LabelBold, color = titleColor, fontSizeOverride = 14f)
+            XaniText(sub, Type.Caption, color = Color(0x801E0A50), fontSizeOverride = 12f, modifier = Modifier.padding(top = rdp(2)))
+        }
+        if (badge != null) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(rdp(20)))
+                    .background(Color(0x1A6D28D9))
+                    .padding(horizontal = rdp(10), vertical = rdp(4)),
+            ) {
+                XaniText(badge, Type.LabelBold, color = Color(0xFF6D28D9), fontSizeOverride = 10f)
+            }
+        }
+    }
+}
+
+/** Draggable PiP mini-card. Tap restores the stream; ✕ dismisses. */
+@Composable
+internal fun LivePipCard(
+    stream: LiveTile,
+    copy: Copy,
+    onRestore: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var offX by remember { mutableStateOf(0f) }
+    var offY by remember { mutableStateOf(0f) }
+    val color = Color(stream.color)
+    Column(
+        modifier
+            .offset { IntOffset(offX.roundToInt(), offY.roundToInt()) }
+            .width(rdp(140))
+            .clip(RoundedCornerShape(rdp(14)))
+            .background(Brush.linearGradient(listOf(Color(0xFF1A0836), Color(0xFF2D0F5C))))
+            .border(1.5.dp, Color(0x598B5CF6), RoundedCornerShape(rdp(14)))
+            .pointerInput(Unit) {
+                detectDragGestures { change, drag ->
+                    change.consume()
+                    offX += drag.x
+                    offY += drag.y
+                }
+            }
+            .pressable(onClick = onRestore),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(rdp(80))
+                .drawWithCache {
+                    val brush = Brush.linearGradient(
+                        listOf(color.copy(alpha = 0.55f), Color(0x66EC4899)),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    )
+                    onDrawBehind { drawRect(brush) }
+                },
+        ) {
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .size(rdp(38))
+                    .clip(RoundedCornerShape(rdp(10)))
+                    .background(Brush.linearGradient(listOf(color, Color(0xFFEC4899))))
+                    .border(rdp(2), Color.White.copy(alpha = 0.4f), RoundedCornerShape(rdp(10))),
+                contentAlignment = Alignment.Center,
+            ) {
+                XaniText(stream.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+            }
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(rdp(6))
+                    .size(rdp(22))
+                    .clip(RoundedCornerShape(rdp(6)))
+                    .background(Color.Black.copy(alpha = 0.5f))
+                    .pressable(onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                VectorCanvas(
+                    shapes = listOf(
+                        VShape.Line(18f, 6f, 6f, 18f, stroke(Color.White.copy(alpha = 0.85f), 2.8f)),
+                        VShape.Line(6f, 6f, 18f, 18f, stroke(Color.White.copy(alpha = 0.85f), 2.8f)),
+                    ),
+                    viewport = 24f,
+                    modifier = Modifier.size(rdp(10)),
+                )
+            }
+            Row(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = rdp(7), bottom = rdp(5))
+                    .clip(RoundedCornerShape(rdp(8)))
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .padding(horizontal = rdp(6), vertical = rdp(2)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(rdp(3)),
+            ) {
+                EyeGlyph()
+                XaniText(stream.viewers, Type.LabelBold, color = Color.White, fontSizeOverride = 9f)
+            }
+        }
+        Column(Modifier.padding(horizontal = rdp(8), vertical = rdp(6))) {
+            XaniText(
+                stream.name,
+                Type.LabelBold,
+                color = Color.White,
+                fontSizeOverride = 11f,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            XaniText(
+                "${stream.flag} ${stream.category}",
+                Type.Caption,
+                color = Color.White.copy(alpha = 0.5f),
+                fontSizeOverride = 10f,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
+    }
+}

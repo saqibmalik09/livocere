@@ -3,7 +3,6 @@ package app.xani.feature.create
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -11,202 +10,220 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import app.xani.feature.inbox.ChatIco
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
-import kotlin.math.roundToInt
 
-private const val SeatCols = 4
-private const val SeatRows = 4
-private const val SeatSlots = SeatCols * SeatRows
+private data class SeatSpot(val id: Int, val x: Float, val y: Float)
 
-internal fun liveSeatCount(preset: Int, custom: String): Int {
-    val typed = custom.toIntOrNull()
-    return (typed ?: preset).coerceIn(1, SeatSlots)
+/**
+ * UpdatedFigma Arrange Room — drag seats, tap to claim host, Start Audio Room CTA.
+ */
+@Composable
+internal fun CreateSeatArrange(
+    copy: Copy,
+    seatCount: Int,
+    hostSeat: Int,
+    onHost: (Int) -> Unit,
+    onBack: () -> Unit,
+    onStart: () -> Unit,
+) {
+    val n = seatCount.coerceIn(1, 35)
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0B0818)),
+    ) {
+        val density = LocalDensity.current
+        val wPx = with(density) { maxWidth.toPx() }
+        val spots = remember(n, wPx) {
+            mutableStateOf(layoutRows(n, wPx))
+        }
+        var dragId by remember { mutableIntStateOf(-1) }
+        var dragOrigin by remember { mutableStateOf(Offset.Zero) }
+        var dragDelta by remember { mutableStateOf(Offset.Zero) }
+        val seatR = with(density) { rdp(27).toPx() }
+
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = rdp(18), vertical = rdp(10)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(rdp(40))
+                        .pressable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) { CreateIco.Chevron(Color.White, rdp(18)) }
+                Spacer(Modifier.weight(1f))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    XaniText(copy.t(Copy.CreateArrangeRoom), Type.LabelBold, color = Color.White, fontSizeOverride = 17f)
+                    XaniText(
+                        copy.t(Copy.CreateArrangeHint, "n" to "$n"),
+                        Type.Micro,
+                        color = Color.White.copy(alpha = 0.35f),
+                        fontSizeOverride = 12f,
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.size(rdp(40)))
+            }
+
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                val canvasH = (spots.value.maxOfOrNull { it.y } ?: 200f) + seatR * 2 + 48f
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(with(density) { canvasH.toDp() }),
+                ) {
+                    spots.value.forEach { seat ->
+                        val isHost = seat.id == hostSeat
+                        val dragging = dragId == seat.id
+                        val ox = if (dragging) seat.x + dragDelta.x else seat.x
+                        val oy = if (dragging) seat.y + dragDelta.y else seat.y
+                        Box(
+                            Modifier
+                                .zIndex(if (dragging) 10f else 1f)
+                                .padding(
+                                    start = with(density) { (ox - seatR).coerceAtLeast(0f).toDp() },
+                                    top = with(density) { (oy - seatR).coerceAtLeast(0f).toDp() },
+                                )
+                                .size(rdp(54))
+                                .border(
+                                    rdp(2),
+                                    if (isHost) CreateTokens.LiveAccent else Color.White.copy(alpha = 0.2f),
+                                    CircleShape,
+                                )
+                                .background(
+                                    if (isHost) CreateTokens.LiveAccent.copy(alpha = 0.22f)
+                                    else Color.White.copy(alpha = 0.05f),
+                                    CircleShape,
+                                )
+                                .pointerInput(seat.id) {
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            dragId = seat.id
+                                            dragOrigin = Offset(seat.x, seat.y)
+                                            dragDelta = Offset.Zero
+                                        },
+                                        onDragEnd = {
+                                            if (dragDelta.getDistance() < 8f) onHost(seat.id)
+                                            else {
+                                                val list = spots.value.toMutableList()
+                                                val i = list.indexOfFirst { it.id == seat.id }
+                                                if (i >= 0) {
+                                                    list[i] = list[i].copy(
+                                                        x = (dragOrigin.x + dragDelta.x).coerceIn(seatR, wPx - seatR),
+                                                        y = (dragOrigin.y + dragDelta.y).coerceAtLeast(seatR),
+                                                    )
+                                                    spots.value = list
+                                                }
+                                            }
+                                            dragId = -1
+                                            dragDelta = Offset.Zero
+                                        },
+                                        onDragCancel = {
+                                            dragId = -1
+                                            dragDelta = Offset.Zero
+                                        },
+                                        onDrag = { _, amount -> dragDelta += amount },
+                                    )
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CreateIco.Users(
+                                if (isHost) Color(0xFFA78BFA) else Color.White.copy(alpha = 0.28f),
+                                rdp(20),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Box(
+                Modifier
+                    .padding(horizontal = rdp(18), vertical = rdp(14))
+                    .fillMaxWidth()
+                    .height(rdp(54))
+                    .background(CreateTokens.LiveCta, RoundedCornerShape(rdp(27)))
+                    .pressable(onClick = onStart),
+                contentAlignment = Alignment.Center,
+            ) {
+                XaniText(copy.t(Copy.CreateStartAudioRoom), Type.LabelBold, color = Color.White, fontSizeOverride = 16f)
+            }
+        }
+    }
 }
 
+private fun layoutRows(count: Int, canvasW: Float): List<SeatSpot> {
+    val cols = when {
+        count <= 3 -> count.coerceAtLeast(1)
+        count <= 24 -> 4
+        else -> 5
+    }
+    val pad = 16f
+    val usable = canvasW - pad * 2
+    val cell = usable / cols
+    val rowH = 70f
+    val startY = 48f
+    return List(count) { i ->
+        SeatSpot(
+            id = i,
+            x = pad + (i % cols) * cell + cell / 2f,
+            y = startY + (i / cols) * rowH,
+        )
+    }
+}
+
+/** Keep for older callers; prefer [CreateSeatArrange]. */
+@Deprecated("Use CreateSeatArrange")
 @Composable
 internal fun SeatLayoutScreen(
     copy: Copy,
     count: Int,
     onBack: () -> Unit,
 ) {
-    val occ = remember { mutableStateListOf<Int>().also { it.addAll(List(SeatSlots) { 0 }) } }
-    var lift by remember { mutableIntStateOf(-1) }
-    var dragX by remember { mutableFloatStateOf(0f) }
-    var dragY by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(count) {
-        val n = count.coerceIn(1, SeatSlots)
-        for (i in 0 until SeatSlots) occ[i] = if (i < n) i + 1 else 0
-        lift = -1
-        dragX = 0f
-        dragY = 0f
-    }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(LiveBg)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = rdp(12), vertical = rdp(10)),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier.size(rdp(36)).pressable(onClick = onBack),
-                contentAlignment = Alignment.Center,
-            ) { ChatIco.Close(Color.White, rdp(18)) }
-            Spacer(Modifier.weight(1f))
-            XaniText(copy.t(Copy.CreateOrderSeats), Type.LabelStrong, color = Color.White, fontSizeOverride = 16f)
-            Spacer(Modifier.weight(1f))
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(rdp(16)))
-                    .background(LiveBlue)
-                    .pressable(onClick = onBack)
-                    .padding(horizontal = rdp(14), vertical = rdp(6)),
-            ) {
-                XaniText(copy.t(Copy.CreateDone), Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
-            }
-        }
-        XaniText(
-            copy.t(Copy.CreateOrderSeatsHint),
-            Type.Micro,
-            color = LiveMute,
-            fontSizeOverride = 12f,
-            modifier = Modifier.padding(horizontal = rdp(20), vertical = rdp(4)),
-        )
-        BoxWithConstraints(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(rdp(16))
-                .clip(RoundedCornerShape(rdp(20)))
-                .border(rdp(1), LiveLine, RoundedCornerShape(rdp(20)))
-                .background(LiveCard)
-                .padding(rdp(14)),
-        ) {
-            val density = LocalDensity.current
-            val gap = with(density) { rdp(12).toPx() }
-            val cell = ((constraints.maxWidth - gap * (SeatCols - 1)) / SeatCols.toFloat())
-                .coerceAtLeast(with(density) { rdp(48).toPx() })
-            Column(
-                Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(rdp(12)),
-            ) {
-                repeat(SeatRows) { row ->
-                    Row(
-                        Modifier.weight(1f).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(rdp(12)),
-                    ) {
-                        repeat(SeatCols) { col ->
-                            val slot = row * SeatCols + col
-                            val seat = occ.getOrElse(slot) { 0 }
-                            val dragging = lift == slot && seat != 0
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .fillMaxSize()
-                                    .zIndex(if (dragging) 8f else 1f),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(
-                                    Modifier
-                                        .size(rdp(56))
-                                        .clip(CircleShape)
-                                        .background(if (seat == 0) Color(0xFF161A22) else if (seat == 1) LiveBlue else Color(0xFF2A3140))
-                                        .border(rdp(1.5f), if (seat == 0) LiveLine else if (seat == 1) Color.White else Color(0xFF3A4250), CircleShape)
-                                        .then(
-                                            if (seat == 0) Modifier
-                                            else Modifier
-                                                .graphicsLayer {
-                                                    translationX = if (dragging) dragX else 0f
-                                                    translationY = if (dragging) dragY else 0f
-                                                    scaleX = if (dragging) 1.08f else 1f
-                                                    scaleY = if (dragging) 1.08f else 1f
-                                                }
-                                                .pointerInput(slot, seat, cell) {
-                                                    detectDragGestures(
-                                                        onDragStart = {
-                                                            lift = slot
-                                                            dragX = 0f
-                                                            dragY = 0f
-                                                        },
-                                                        onDragEnd = {
-                                                            val dc = (dragX / (cell + gap)).roundToInt()
-                                                            val dr = (dragY / (cell + gap)).roundToInt()
-                                                            val dest = (slot + dc + dr * SeatCols).coerceIn(0, SeatSlots - 1)
-                                                            if (dest != slot) {
-                                                                val a = occ[slot]
-                                                                occ[slot] = occ[dest]
-                                                                occ[dest] = a
-                                                            }
-                                                            lift = -1
-                                                            dragX = 0f
-                                                            dragY = 0f
-                                                        },
-                                                        onDragCancel = {
-                                                            lift = -1
-                                                            dragX = 0f
-                                                            dragY = 0f
-                                                        },
-                                                        onDrag = { change, amount ->
-                                                            change.consume()
-                                                            dragX += amount.x
-                                                            dragY += amount.y
-                                                        },
-                                                    )
-                                                },
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (seat != 0) {
-                                        XaniText(
-                                            if (seat == 1) copy.t(Copy.CreateSeatHost) else "$seat",
-                                            Type.LabelBold,
-                                            color = Color.White,
-                                            fontSizeOverride = if (seat == 1) 10f else 15f,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        XaniText(
-            copy.t(Copy.CreateSeatCount, "n" to "$count"),
-            Type.Caption,
-            color = LiveMute,
-            fontSizeOverride = 13f,
-            modifier = Modifier.padding(bottom = rdp(12)).align(Alignment.CenterHorizontally),
-        )
-    }
+    CreateSeatArrange(
+        copy = copy,
+        seatCount = count,
+        hostSeat = 0,
+        onHost = {},
+        onBack = onBack,
+        onStart = onBack,
+    )
+}
+
+internal fun liveSeatCount(preset: Int, custom: String): Int {
+    val typed = custom.toIntOrNull()
+    return (typed ?: preset).coerceIn(1, 35)
 }

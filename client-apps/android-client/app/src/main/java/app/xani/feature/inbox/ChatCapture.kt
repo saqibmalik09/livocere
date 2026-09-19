@@ -356,6 +356,15 @@ private fun decodeSampled(context: Context, uri: Uri, maxEdge: Int): Bitmap? = r
 
 class TextureHolder {
     @Volatile var view: TextureView? = null
+
+    /** GPU surface grab — never decode frames on the UI thread. */
+    fun snapshot(): android.graphics.Bitmap? {
+        val tv = view ?: return null
+        return runFeature(null) {
+            if (!tv.isAvailable) return@runFeature null
+            tv.bitmap
+        }
+    }
 }
 
 internal fun mediaReadPerms(): Array<String> =

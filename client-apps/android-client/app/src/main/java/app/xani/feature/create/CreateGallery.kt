@@ -37,7 +37,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import app.xani.core.isolate.runFeature
-import app.xani.feature.inbox.ChatIco
 import app.xani.feature.inbox.LocalThumb
 import app.xani.feature.inbox.hasMediaRead
 import app.xani.feature.inbox.mediaReadPerms
@@ -82,7 +81,7 @@ internal fun DeviceGallery(
             Box(
                 Modifier.size(rdp(36)).pressable(onClick = onClose),
                 contentAlignment = Alignment.Center,
-            ) { ChatIco.Close(Color.White, rdp(18)) }
+            ) { CreateIco.Close(Color.White, rdp(18)) }
             Spacer(Modifier.weight(1f))
             XaniText(copy.t(Copy.InboxGallery), Type.LabelStrong, color = Color.White, fontSizeOverride = 16f)
             Spacer(Modifier.weight(1f))

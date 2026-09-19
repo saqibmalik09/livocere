@@ -1,0 +1,594 @@
+package app.xani.feature.create
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import app.xani.i18n.Copy
+import app.xani.ui.components.XaniText
+import app.xani.ui.components.pressable
+import app.xani.ui.theme.Type
+import app.xani.ui.theme.rdp
+
+internal enum class LiveBroadcast { Video, Audio }
+
+internal enum class LiveAudience { Public, Friends, Private }
+
+internal data class LiveRoomConfig(
+    val isVideo: Boolean,
+    val title: String,
+    val audience: LiveAudience,
+    val password: String,
+    val seats: Int,
+    val hostSeat: Int,
+    val bannerTint: Long,
+    val frontCamera: Boolean = true,
+)
+
+private val TitleSuggestions = listOf(
+    "Vibing with good music",
+    "Late night talk sesh",
+    "Let's chat & chill",
+    "Gaming with the squad",
+    "Q&A — ask me anything",
+    "Study with me",
+    "Just hanging out",
+    "Fan appreciation stream",
+)
+
+private val BannerTints = listOf(
+    0xFF7C3AEDL, 0xFFEC4899L, 0xFF06B6D4L, 0xFFF59E0BL, 0xFF10B981L, 0xFF6366F1L,
+)
+
+/**
+ * UpdatedFigma Live setup: lavender light form → seat arrange (audio) → live room.
+ * Slide transitions match Figma; no dark leftover Go-Live form.
+ */
+@Composable
+internal fun CreateLiveFlow(
+    copy: Copy,
+    active: Boolean,
+    onClose: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onPost: () -> Unit,
+) {
+    var step by rememberSaveable { mutableStateOf(0) } // 0 setup, 1 seats, 2 room
+    var broadcast by rememberSaveable { mutableStateOf(LiveBroadcast.Video) }
+    var title by rememberSaveable { mutableStateOf("") }
+    var audience by rememberSaveable { mutableStateOf(LiveAudience.Public) }
+    var password by rememberSaveable { mutableStateOf("") }
+    var seats by rememberSaveable { mutableStateOf<Int?>(null) }
+    var customSeats by rememberSaveable { mutableStateOf("") }
+    var banner by rememberSaveable { mutableStateOf(-1) }
+    var hostSeat by rememberSaveable { mutableIntStateOf(0) }
+    var frontCam by rememberSaveable { mutableStateOf(true) }
+    val suggestions = remember { TitleSuggestions.shuffled().take(5) }
+
+    val resolvedSeats = when {
+        seats == -1 -> customSeats.toIntOrNull()?.coerceIn(1, 35) ?: 0
+        seats != null -> seats!!
+        else -> 0
+    }
+    val audioReady = broadcast == LiveBroadcast.Audio && resolvedSeats > 0
+    val canGoVideo = broadcast == LiveBroadcast.Video
+    val canNextAudio = audioReady
+
+    fun buildConfig(isVideo: Boolean) = LiveRoomConfig(
+        isVideo = isVideo,
+        title = title.ifBlank { copy.t(Copy.CreateLiveHint) },
+        audience = audience,
+        password = password,
+        seats = if (isVideo) 0 else resolvedSeats,
+        hostSeat = hostSeat,
+        bannerTint = BannerTints.getOrElse(banner) { BannerTints[0] },
+        frontCamera = frontCam,
+    )
+
+    BackHandler(enabled = step > 0) { step -= 1 }
+    BackHandler(enabled = step == 0) { onClose() }
+
+    AnimatedContent(
+        targetState = step,
+        transitionSpec = {
+            if (targetState > initialState) {
+                (slideInHorizontally(tween(380, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(280))) togetherWith
+                    (slideOutHorizontally(tween(380, easing = FastOutSlowInEasing)) { -it / 4 } + fadeOut(tween(220)))
+            } else {
+                (slideInHorizontally(tween(380, easing = FastOutSlowInEasing)) { -it / 4 } + fadeIn(tween(280))) togetherWith
+                    (slideOutHorizontally(tween(380, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(220)))
+            }
+        },
+        label = "live-flow",
+    ) { page ->
+        when (page) {
+            1 -> CreateSeatArrange(
+                copy = copy,
+                seatCount = resolvedSeats.coerceIn(1, 35),
+                hostSeat = hostSeat,
+                onHost = { hostSeat = it },
+                onBack = { step = 0 },
+                onStart = { step = 2 },
+            )
+            2 -> CreateLiveRoom(
+                copy = copy,
+                active = active,
+                config = buildConfig(broadcast == LiveBroadcast.Video),
+                onEnd = onClose,
+            )
+            else -> LiveSetupForm(
+                copy = copy,
+                broadcast = broadcast,
+                onBroadcast = { broadcast = it },
+                title = title,
+                onTitle = { title = it },
+                suggestions = suggestions,
+                audience = audience,
+                onAudience = { audience = it },
+                password = password,
+                onPassword = { password = it },
+                seats = seats,
+                onSeats = { seats = it },
+                customSeats = customSeats,
+                onCustomSeats = { customSeats = it.filter(Char::isDigit).take(2) },
+                banner = banner,
+                onBanner = { banner = it },
+                canGoVideo = canGoVideo,
+                canNextAudio = canNextAudio,
+                onClose = onClose,
+                onFlipCam = { frontCam = !frontCam },
+                onGoLive = { step = 2 },
+                onNextSeats = { step = 1 },
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveSetupForm(
+    copy: Copy,
+    broadcast: LiveBroadcast,
+    onBroadcast: (LiveBroadcast) -> Unit,
+    title: String,
+    onTitle: (String) -> Unit,
+    suggestions: List<String>,
+    audience: LiveAudience,
+    onAudience: (LiveAudience) -> Unit,
+    password: String,
+    onPassword: (String) -> Unit,
+    seats: Int?,
+    onSeats: (Int?) -> Unit,
+    customSeats: String,
+    onCustomSeats: (String) -> Unit,
+    banner: Int,
+    onBanner: (Int) -> Unit,
+    canGoVideo: Boolean,
+    canNextAudio: Boolean,
+    onClose: () -> Unit,
+    onFlipCam: () -> Unit,
+    onGoLive: () -> Unit,
+    onNextSeats: () -> Unit,
+) {
+    val isVideo = broadcast == LiveBroadcast.Video
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(CreateTokens.LiveSetupWash),
+    ) {
+        Box(
+            Modifier
+                .align(Alignment.TopEnd)
+                .size(rdp(220))
+                .background(
+                    Brush.radialGradient(listOf(CreateTokens.LiveAccent.copy(alpha = 0.12f), Color.Transparent)),
+                ),
+        )
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = rdp(18), vertical = rdp(12)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SoftHit(onClose) {
+                    CreateIco.Close(CreateTokens.LiveAccent, rdp(16))
+                }
+                Spacer(Modifier.weight(1f))
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(rdp(24)))
+                        .background(CreateTokens.LiveSoft)
+                        .border(1.dp, CreateTokens.LiveAccent.copy(alpha = 0.15f), RoundedCornerShape(rdp(24)))
+                        .padding(rdp(3)),
+                ) {
+                    BroadcastChip(copy.t(Copy.CreateVideo), isVideo) { onBroadcast(LiveBroadcast.Video) }
+                    BroadcastChip(copy.t(Copy.CreateAudioOnly), !isVideo) { onBroadcast(LiveBroadcast.Audio) }
+                }
+                Spacer(Modifier.weight(1f))
+                if (isVideo) SoftHit(onFlipCam) { CreateIco.FlipCam(CreateTokens.LiveAccent, rdp(20)) }
+                else Spacer(Modifier.size(rdp(40)))
+            }
+
+            // Title block — no AnimatedContent remount (keeps form scroll position stable)
+            Column(Modifier.padding(horizontal = rdp(18))) {
+                XaniText(
+                    if (isVideo) copy.t(Copy.CreateLiveVideoTitle) else copy.t(Copy.CreateLiveAudioTitle),
+                    Type.H2,
+                    color = CreateTokens.LiveInk,
+                    fontSizeOverride = 22f,
+                )
+                Spacer(Modifier.height(rdp(3)))
+                XaniText(
+                    if (isVideo) copy.t(Copy.CreateLiveVideoSub) else copy.t(Copy.CreateLiveAudioSub),
+                    Type.Caption,
+                    color = CreateTokens.LiveSub,
+                    fontSizeOverride = 13f,
+                )
+            }
+
+            if (!isVideo) {
+                Row(
+                    Modifier.padding(horizontal = rdp(18), vertical = rdp(10)),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(rdp(14)),
+                ) {
+                    Box(
+                        Modifier
+                            .size(rdp(52))
+                            .clip(CircleShape)
+                            .background(CreateTokens.LiveCta),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CreateIco.SoftMic(Color.White, rdp(24))
+                    }
+                    Column {
+                        XaniText(copy.t(Copy.CreateAudioRoomLabel), Type.LabelBold, color = CreateTokens.LiveInk, fontSizeOverride = 15f)
+                        XaniText(copy.t(Copy.CreateAudioRoomSub), Type.Micro, color = CreateTokens.LiveSub, fontSizeOverride = 12f)
+                    }
+                }
+            }
+
+            Column(
+                Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = rdp(18), vertical = rdp(14)),
+                verticalArrangement = Arrangement.spacedBy(rdp(18)),
+            ) {
+                SectionLabel(copy.t(Copy.CreateBanner))
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+                ) {
+                    BannerTints.forEachIndexed { i, tint ->
+                        val on = banner == i
+                        Box(
+                            Modifier
+                                .size(rdp(88), rdp(54))
+                                .clip(RoundedCornerShape(rdp(12)))
+                                .border(
+                                    if (on) rdp(2) else rdp(1),
+                                    if (on) CreateTokens.LiveAccent else CreateTokens.LiveAccent.copy(alpha = 0.12f),
+                                    RoundedCornerShape(rdp(12)),
+                                )
+                                .background(Color(tint))
+                                .pressable { onBanner(i) },
+                        )
+                    }
+                }
+
+                SectionLabel(copy.t(Copy.CreateTitleField))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(rdp(14)))
+                        .border(rdp(1.5f), CreateTokens.LiveBorder, RoundedCornerShape(rdp(14)))
+                        .background(CreateTokens.LiveCard)
+                        .padding(horizontal = rdp(14), vertical = rdp(12)),
+                ) {
+                    BasicTextField(
+                        value = title,
+                        onValueChange = { onTitle(it.take(80)) },
+                        textStyle = Type.Label.copy(color = CreateTokens.LiveInk),
+                        cursorBrush = SolidColor(CreateTokens.LiveAccent),
+                        modifier = Modifier.fillMaxWidth(),
+                        decorationBox = { inner ->
+                            Box {
+                                if (title.isEmpty()) {
+                                    XaniText(
+                                        copy.t(Copy.CreateLiveTitleHint),
+                                        Type.Label,
+                                        color = CreateTokens.LiveSub.copy(alpha = 0.45f),
+                                        fontSizeOverride = 15f,
+                                    )
+                                }
+                                inner()
+                            }
+                        },
+                    )
+                }
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(rdp(7)),
+                ) {
+                    suggestions.forEach { s ->
+                        val on = title == s
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(rdp(22)))
+                                .border(
+                                    rdp(1.5f),
+                                    if (on) CreateTokens.LiveAccent else CreateTokens.LiveAccent.copy(alpha = 0.18f),
+                                    RoundedCornerShape(rdp(22)),
+                                )
+                                .background(if (on) CreateTokens.LiveAccent else Color.White)
+                                .pressable { onTitle(s) }
+                                .padding(horizontal = rdp(14), vertical = rdp(7)),
+                        ) {
+                            XaniText(
+                                s,
+                                Type.Label,
+                                color = if (on) Color.White else CreateTokens.LiveChip,
+                                fontSizeOverride = 12.5f,
+                            )
+                        }
+                    }
+                }
+
+                if (!isVideo) {
+                    SectionLabel(copy.t(Copy.CreateSpeakerSeats))
+                    Row(horizontalArrangement = Arrangement.spacedBy(rdp(8))) {
+                        listOf(4, 6, 8, 10, -1).forEach { n ->
+                            val on = seats == n
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(rdp(12)))
+                                    .border(
+                                        rdp(1.5f),
+                                        if (on) CreateTokens.LiveAccent else CreateTokens.LiveAccent.copy(alpha = 0.15f),
+                                        RoundedCornerShape(rdp(12)),
+                                    )
+                                    .background(if (on) CreateTokens.LiveAccent else Color.White)
+                                    .pressable { onSeats(n) }
+                                    .padding(vertical = rdp(13)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                XaniText(
+                                    if (n == -1) copy.t(Copy.CreateCustom) else "$n",
+                                    if (on) Type.LabelBold else Type.Label,
+                                    color = if (on) Color.White else CreateTokens.LiveChip,
+                                    fontSizeOverride = if (n == -1) 11f else 14f,
+                                    align = TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
+                    if (seats == -1) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(rdp(12)))
+                                .border(rdp(1.5f), CreateTokens.LiveBorder, RoundedCornerShape(rdp(12)))
+                                .background(Color.White)
+                                .padding(horizontal = rdp(16), vertical = rdp(12)),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                BasicTextField(
+                                    value = customSeats,
+                                    onValueChange = onCustomSeats,
+                                    textStyle = Type.LabelBold.copy(color = CreateTokens.LiveInk),
+                                    cursorBrush = SolidColor(CreateTokens.LiveAccent),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                    decorationBox = { inner ->
+                                        Box {
+                                            if (customSeats.isEmpty()) {
+                                                XaniText(
+                                                    copy.t(Copy.CreateSeatsHint),
+                                                    Type.Caption,
+                                                    color = CreateTokens.LiveSub.copy(alpha = 0.45f),
+                                                    fontSizeOverride = 14f,
+                                                )
+                                            }
+                                            inner()
+                                        }
+                                    },
+                                )
+                                XaniText(copy.t(Copy.CreateSeatsMax), Type.Micro, color = CreateTokens.LiveSub.copy(alpha = 0.4f), fontSizeOverride = 12f)
+                            }
+                        }
+                    }
+                }
+
+                SectionLabel(copy.t(Copy.CreateAudience))
+                Row(horizontalArrangement = Arrangement.spacedBy(rdp(8))) {
+                    listOf(
+                        LiveAudience.Public to Copy.CreateAudiencePublic,
+                        LiveAudience.Friends to Copy.CreateAudienceFriends,
+                        LiveAudience.Private to Copy.CreateAudiencePrivate,
+                    ).forEach { (key, labelKey) ->
+                        val on = audience == key
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(rdp(14)))
+                                .border(
+                                    rdp(1.5f),
+                                    if (on) CreateTokens.LiveAccent else CreateTokens.LiveAccent.copy(alpha = 0.15f),
+                                    RoundedCornerShape(rdp(14)),
+                                )
+                                .background(if (on) CreateTokens.LiveAccent else Color.White)
+                                .pressable { onAudience(key) }
+                                .padding(vertical = rdp(12)),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            XaniText(
+                                copy.t(labelKey),
+                                Type.LabelBold,
+                                color = if (on) Color.White else CreateTokens.LiveChip,
+                                fontSizeOverride = 13f,
+                            )
+                            XaniText(
+                                copy.t(
+                                    when (key) {
+                                        LiveAudience.Public -> Copy.CreateAudiencePublicSub
+                                        LiveAudience.Friends -> Copy.CreateAudienceFriendsSub
+                                        LiveAudience.Private -> Copy.CreateAudiencePrivateSub
+                                    },
+                                ),
+                                Type.Micro,
+                                color = if (on) Color.White.copy(alpha = 0.65f) else CreateTokens.LiveSub.copy(alpha = 0.45f),
+                                fontSizeOverride = 10f,
+                            )
+                        }
+                    }
+                }
+                if (audience == LiveAudience.Private) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(rdp(14)))
+                            .border(rdp(1.5f), CreateTokens.LiveAccent.copy(alpha = 0.25f), RoundedCornerShape(rdp(14)))
+                            .background(Color.White)
+                            .padding(horizontal = rdp(14), vertical = rdp(12)),
+                    ) {
+                        BasicTextField(
+                            value = password,
+                            onValueChange = { onPassword(it.take(32)) },
+                            textStyle = Type.Label.copy(color = CreateTokens.LiveInk),
+                            cursorBrush = SolidColor(CreateTokens.LiveAccent),
+                            modifier = Modifier.fillMaxWidth(),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (password.isEmpty()) {
+                                        XaniText(
+                                            copy.t(Copy.CreatePasswordHint),
+                                            Type.Label,
+                                            color = CreateTokens.LiveSub.copy(alpha = 0.45f),
+                                            fontSizeOverride = 14f,
+                                        )
+                                    }
+                                    inner()
+                                }
+                            },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(rdp(72)))
+            }
+
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, CreateTokens.LiveSetupBg)))
+                    .padding(horizontal = rdp(18), vertical = rdp(14)),
+            ) {
+                val enabled = if (isVideo) canGoVideo else canNextAudio
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(rdp(56))
+                        .clip(RoundedCornerShape(rdp(28)))
+                        .then(
+                            if (enabled) Modifier.background(CreateTokens.LiveCta)
+                            else Modifier.background(CreateTokens.LiveSoft),
+                        )
+                        .pressable(enabled = enabled) {
+                            if (isVideo) onGoLive() else onNextSeats()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    XaniText(
+                        when {
+                            isVideo -> copy.t(Copy.CreateGoLiveBtn)
+                            canNextAudio -> copy.t(Copy.CreateNextSeats)
+                            else -> copy.t(Copy.CreateSelectSeats)
+                        },
+                        Type.LabelBold,
+                        color = if (enabled) Color.White else CreateTokens.LiveSub.copy(alpha = 0.4f),
+                        fontSizeOverride = 16f,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    XaniText(
+        text.uppercase(),
+        Type.Micro,
+        color = CreateTokens.LiveAccent.copy(alpha = 0.55f),
+        fontSizeOverride = 11f,
+    )
+}
+
+@Composable
+private fun BroadcastChip(label: String, on: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(rdp(20)))
+            .background(if (on) CreateTokens.LiveAccent else Color.Transparent)
+            .pressable(onClick = onClick)
+            .padding(horizontal = rdp(18), vertical = rdp(8)),
+    ) {
+        XaniText(label, Type.LabelBold, color = if (on) Color.White else CreateTokens.LiveSub, fontSizeOverride = 13f)
+    }
+}
+
+@Composable
+private fun SoftHit(onClick: () -> Unit, icon: @Composable () -> Unit) {
+    Box(
+        Modifier
+            .size(rdp(40))
+            .clip(CircleShape)
+            .background(CreateTokens.LiveSoft)
+            .border(1.dp, CreateTokens.LiveAccent.copy(alpha = 0.15f), CircleShape)
+            .pressable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { icon() }
+}

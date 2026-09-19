@@ -3,14 +3,40 @@ import Foundation
 enum CopyKey: String {
     case tabHome, tabGames, tabCreate, tabInbox, tabProfile
     case homeForYou, homeFollowing, homeLive, homeFollowEmpty, liveBadge
+    case homeCommentsCount, homeReply, homeViewReplies, homeAddComment
+    case homeSortTop, homeSortNewest, homeSortMedia
+    case homeSoundOriginal, homeSoundPosts, homeSoundSave, homeSoundUse, homeSoundStory, homeSoundFind
+    case homeSearchHint, homeSearchGo, homeSearchRecent, homeSearchSeeMore, homeSearchYouMayLike, homeSearchRefresh
+    case liveExplore, livePkBattle, liveAudioTab, liveAll, liveVideoPill, liveAudioPill
+    case liveSearchCountry, liveNoCountries, liveEvent, liveFeatured, liveFeaturedSub
+    case liveTrendingNow, livePkBattles, liveNow, liveCount, liveFollow, liveSendGift, liveSaySomething
+    case liveLeaveTitle, liveMinimize, liveMinimizeSub, liveClose, liveCloseSub, liveCancelStay
     case gamesTitle, gamesBody, comingSoon
     case createTitle, createBody
     case createAddSound, createPost, createGoLive, createGoLiveTitle, createGoLiveBtn
-    case createPhoto, createText, createTextHint, create10m, create60s, create15s
+    case createPhoto, createText, createTextHint, create5m, create60s, create15s
     case createCover, createCoverHint, createLiveHint, createVideo, createAudioOnly
     case createRoomSize, createSeats, createSeatsHint, createChipCode, createChipAma, createChipStudy
     case createSaved, createEndLive
+    case createFlashOn, createFlashOff, createTimer, createGrid, createSpeed, createBeauty
     case createSeatLayout, createOrderSeats, createOrderSeatsHint, createSeatHost, createSeatCount, createDone
+    case createLiveVideoTitle, createLiveAudioTitle, createLiveVideoSub, createLiveAudioSub
+    case createAudioRoomLabel, createAudioRoomSub, createBanner, createTitleField, createLiveTitleHint
+    case createSpeakerSeats, createCustom, createSeatsMax
+    case createAudience, createAudiencePublic, createAudienceFriends, createAudiencePrivate
+    case createAudiencePublicSub, createAudienceFriendsSub, createAudiencePrivateSub
+    case createPasswordHint, createNextSeats, createSelectSeats
+    case createArrangeRoom, createArrangeHint, createStartAudioRoom, createLiveChatHint
+    case profileReceiving, profileEditTitle, profileChangePhoto, profileUsername, profileNameLabel
+    case profileGender, profileGenderMale, profileGenderFemale, profileGenderPreferNot
+    case profileDrawerAccount, profileDrawerCreator, profileDrawerSettings, profileDrawerSupport, profileDrawerLegal
+    case profileBalance, profileWallet, profileTxnHistory, profileCreatorTools, profileAnalytics, profileLiveCenter
+    case profileSettings, profileHelpCentre, profileReportProblem, profileTerms, profileLogOut
+    case profileTopSenders, profileGifts, profileDaily, profileWeekly, profileMonthly, profileMutual
+    case profileUnfollow, profileFollowBack, profileFollow, profileFollowingBtn
+    case profileSwitchAccounts, profileAccountSettings, profilePrivacySafety, profilePrivacy, profileDms
+    case profileBlocked, profileSafeMode, profileContentDisplay, profileDisplay, profileLanguage, profileTranslation
+    case profileNotifications, profileSupportLegal, profileLocationContacts, profileVersion
     case inboxTitle, inboxBody
     case profileCopy, profileVerified, profileFollowing, profileFollowers, profileLikes
     case profileCoins, profileDiamonds, profileEdit, profileShare
@@ -80,20 +106,69 @@ private let En: [CopyKey: String] = [
     .tabHome: "Home", .tabGames: "Games", .tabCreate: "Create", .tabInbox: "Inbox", .tabProfile: "Profile",
     .homeForYou: "For You", .homeFollowing: "Following", .homeLive: "Live",
     .homeFollowEmpty: "Follow creators to see their videos", .liveBadge: "LIVE",
+    .homeCommentsCount: "{n} comments", .homeReply: "Reply", .homeViewReplies: "View {n} replies", .homeAddComment: "Add comment…",
+    .homeSortTop: "Top comments", .homeSortNewest: "Newest first", .homeSortMedia: "With media",
+    .homeSoundOriginal: "Original Sound", .homeSoundPosts: "{n} posts", .homeSoundSave: "Save",
+    .homeSoundUse: "Use sound", .homeSoundStory: "Post to Story", .homeSoundFind: "Find related content",
+    .homeSearchHint: "Search…", .homeSearchGo: "Search", .homeSearchRecent: "Recent video",
+    .homeSearchSeeMore: "See more", .homeSearchYouMayLike: "You may like", .homeSearchRefresh: "Refresh",
+    .liveExplore: "Explore", .livePkBattle: "PK Battle", .liveAudioTab: "Audio",
+    .liveAll: "All", .liveVideoPill: "Video", .liveAudioPill: "Audio",
+    .liveSearchCountry: "Search country…", .liveNoCountries: "No countries found",
+    .liveEvent: "LIVE EVENT", .liveFeatured: "🔥 Top Featured Streams", .liveFeaturedSub: "Tap to join a live now",
+    .liveTrendingNow: "Trending Now", .livePkBattles: "PK Battles", .liveNow: "Live Now", .liveCount: "{n} live",
+    .liveFollow: "Follow", .liveSendGift: "Send Gift", .liveSaySomething: "Say something…",
+    .liveLeaveTitle: "Leave this broadcast?", .liveMinimize: "Minimize", .liveMinimizeSub: "Keep watching in mini player",
+    .liveClose: "Close", .liveCloseSub: "Leave this stream", .liveCancelStay: "Cancel, stay in stream",
     .gamesTitle: "Games", .gamesBody: "Third-party games integration coming soon.", .comingSoon: "COMING SOON",
     .createTitle: "Create", .createBody: "Shoot, upload, or go live.",
-    .createAddSound: "Add sound", .createPost: "POST", .createGoLive: "Live",
+    .createAddSound: "Add sound", .createPost: "Post", .createGoLive: "Live",
     .createGoLiveTitle: "Live", .createGoLiveBtn: "Go LIVE",
     .createPhoto: "PHOTO", .createText: "TEXT", .createTextHint: "Write something",
-    .create10m: "10m", .create60s: "60s", .create15s: "15s",
+    .create5m: "5m", .create60s: "60s", .create15s: "15s",
     .createCover: "Cover image", .createCoverHint: "Select and preview a cover",
-    .createLiveHint: "Weekend coding session & Q&A", .createVideo: "Video", .createAudioOnly: "Audio only",
-    .createRoomSize: "Room size", .createSeats: "Custom number of seats", .createSeatsHint: "e.g. 12",
+    .createLiveHint: "Weekend coding session & Q&A", .createVideo: "Video", .createAudioOnly: "Audio",
+    .createRoomSize: "Room size", .createSeats: "Custom number of seats", .createSeatsHint: "Enter number (max 35)",
     .createChipCode: "Coding live", .createChipAma: "Ask me anything", .createChipStudy: "Study with me",
     .createSaved: "Saved", .createEndLive: "End LIVE",
+    .createFlashOn: "Flash On", .createFlashOff: "Flash Off", .createTimer: "Timer",
+    .createGrid: "Grid", .createSpeed: "Speed", .createBeauty: "Beauty",
     .createSeatLayout: "Seat layout", .createOrderSeats: "Order seats",
     .createOrderSeatsHint: "Drag a seat into a slot. Empty slots stay open.", .createSeatHost: "Host",
     .createSeatCount: "{n} seats", .createDone: "Done",
+    .createLiveVideoTitle: "Start a Video Live", .createLiveAudioTitle: "Start an Audio Room",
+    .createLiveVideoSub: "You'll be visible on camera.", .createLiveAudioSub: "Listeners join to hear you speak.",
+    .createAudioRoomLabel: "Audio Room", .createAudioRoomSub: "Live voice with speakers & audience",
+    .createBanner: "Listing Banner", .createTitleField: "Title", .createLiveTitleHint: "What's your live about?",
+    .createSpeakerSeats: "Speaker Seats", .createCustom: "Custom", .createSeatsMax: "max 35",
+    .createAudience: "Audience", .createAudiencePublic: "Public", .createAudienceFriends: "Friends",
+    .createAudiencePrivate: "Private", .createAudiencePublicSub: "Everyone",
+    .createAudienceFriendsSub: "Following", .createAudiencePrivateSub: "Password",
+    .createPasswordHint: "Set a room password…", .createNextSeats: "Next — Review Seats",
+    .createSelectSeats: "Select seats to continue", .createArrangeRoom: "Arrange Room",
+    .createArrangeHint: "{n} seats · tap a seat to claim host · drag to reorder",
+    .createStartAudioRoom: "Start Audio Room", .createLiveChatHint: "Say something…",
+    .profileReceiving: "Receiving", .profileEditTitle: "Edit profile", .profileChangePhoto: "Change photo",
+    .profileUsername: "Username", .profileNameLabel: "Name",
+    .profileGender: "Gender", .profileGenderMale: "Male", .profileGenderFemale: "Female",
+    .profileGenderPreferNot: "Prefer not to say",
+    .profileDrawerAccount: "Account", .profileDrawerCreator: "Creator", .profileDrawerSettings: "Settings",
+    .profileDrawerSupport: "Support", .profileDrawerLegal: "Legal",
+    .profileBalance: "Balance", .profileWallet: "Wallet / Coins", .profileTxnHistory: "Transaction History",
+    .profileCreatorTools: "Creator Tools", .profileAnalytics: "Analytics", .profileLiveCenter: "LIVE Center",
+    .profileSettings: "Settings", .profileHelpCentre: "Help Centre", .profileReportProblem: "Report a Problem",
+    .profileTerms: "Terms & Policies", .profileLogOut: "Log Out",
+    .profileTopSenders: "Top Senders", .profileGifts: "Gifts",
+    .profileDaily: "Daily", .profileWeekly: "Weekly", .profileMonthly: "Monthly", .profileMutual: "Mutual",
+    .profileUnfollow: "Unfollow", .profileFollowBack: "Follow Back", .profileFollow: "Follow",
+    .profileFollowingBtn: "Following",
+    .profileSwitchAccounts: "Switch accounts", .profileAccountSettings: "Account settings",
+    .profilePrivacySafety: "Privacy & Safety", .profilePrivacy: "Privacy", .profileDms: "Direct messages",
+    .profileBlocked: "Blocked accounts", .profileSafeMode: "Safe mode",
+    .profileContentDisplay: "Content & Display", .profileDisplay: "Display",
+    .profileLanguage: "Language", .profileTranslation: "Translation",
+    .profileNotifications: "Notifications", .profileSupportLegal: "Support & Legal",
+    .profileLocationContacts: "Location & Contacts", .profileVersion: "{app} v1.0.0",
     .inboxTitle: "Inbox", .inboxBody: "Chats, notifications, and activity arrive next.",
     .profileCopy: "Copy", .profileVerified: "Verified", .profileFollowing: "Following",
     .profileFollowers: "Followers", .profileLikes: "Likes", .profileCoins: "Coins", .profileDiamonds: "Diamonds",

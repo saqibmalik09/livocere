@@ -1,5 +1,24 @@
 import SwiftUI
 
+private enum HomeOverlay { case none, search, comments, sound }
+
+private struct HeartSpawn: Identifiable {
+    let id: Int
+    let x: CGFloat
+    let y: CGFloat
+    let a: Color
+    let b: Color
+}
+
+private let HeartGrads: [(Color, Color)] = [
+    (Color(rgb: 0xA855F7), Color(rgb: 0xEC4899)),
+    (Color(rgb: 0xFF3CAC), Color(rgb: 0x784BA0)),
+    (Color(rgb: 0xFF6B6B), Color(rgb: 0xFF4FD8)),
+    (Color(rgb: 0xFC466B), Color(rgb: 0x3F5EFB)),
+    (Color(rgb: 0x12C2E9), Color(rgb: 0xC471ED)),
+    (Color(rgb: 0xF953C6), Color(rgb: 0xB91D73)),
+]
+
 struct HomeView: View {
     let active: Bool
     let device: DeviceClass
@@ -16,6 +35,14 @@ struct HomeView: View {
     @State private var saved: Set<Int> = []
     @State private var followed: Set<String> = ["@maya_creates", "@leo_street"]
     @State private var drag: CGFloat = 0
+    @State private var paused = false
+    @State private var holding = false
+    @State private var overlay: HomeOverlay = .none
+    @State private var overlayPost: FeedPost?
+    @State private var viewing: LiveTile?
+    @State private var minimized: LiveTile?
+    @State private var heart: HeartSpawn?
+    @State private var heartSeq = 0
 
     var body: some View {
         let posts: [FeedPost] = {
@@ -32,51 +59,115 @@ struct HomeView: View {
 
             switch lane {
             case .live:
-                LiveGridView(tiles: live)
-                    .padding(.top, insets.top + 56 * scale)
+                LiveBrowsePane(tiles: live) { tile in
+                    viewing = tile
+                    minimized = nil
+                }
+                .padding(.top, insets.top + 56 * scale)
             case .following, .forYou:
                 if posts.isEmpty {
                     if lane == .following { emptyFollowing }
                 } else {
                     pager(posts)
-                    muteButton
                     dots(posts.count)
                 }
             }
 
             topBar
+                .opacity(holding ? 0 : 1)
+                .animation(.easeInOut(duration: 0.18), value: holding)
+                .allowsHitTesting(!holding)
+
+            if lane == .live, let pip = minimized, viewing == nil {
+                LivePipCard(
+                    stream: pip,
+                    onRestore: { viewing = pip; minimized = nil },
+                    onDismiss: { minimized = nil }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .padding(.trailing, 14 * scale)
+                .padding(.bottom, reserve + 20 * scale)
+            }
+
+            if let stream = viewing {
+                LiveViewerScreen(
+                    stream: stream,
+                    tiles: live.isEmpty ? (FeedStore.live().data ?? []) : live,
+                    onSwitch: { dir in
+                        let list = live.isEmpty ? (FeedStore.live().data ?? []) : live
+                        guard !list.isEmpty else { return }
+                        let idx = list.firstIndex(where: { $0.id == stream.id }) ?? 0
+                        let next = (idx + dir + list.count) % list.count
+                        viewing = list[next]
+                    },
+                    onMinimize: { minimized = stream; viewing = nil },
+                    onClose: { viewing = nil }
+                )
+                .ignoresSafeArea()
+                .zIndex(40)
+            }
+
+            switch overlay {
+            case .search:
+                FeedSearchPage(onClose: { overlay = .none }).zIndex(50)
+            case .comments:
+                if let post = overlayPost {
+                    FeedCommentsSheet(
+                        post: post,
+                        comments: FeedStore.comments(post.id).data ?? [],
+                        onClose: { overlay = .none }
+                    )
+                    .zIndex(50)
+                }
+            case .sound:
+                if let post = overlayPost {
+                    FeedSoundPage(post: post, onClose: { overlay = .none }).zIndex(50)
+                }
+            case .none:
+                EmptyView()
+            }
         }
-        .onChange(of: lane) { _ in index = 0; drag = 0 }
+        .onChange(of: lane) { _ in
+            index = 0
+            drag = 0
+            paused = false
+        }
+        .onChange(of: active) { on in
+            if !on {
+                holding = false
+                paused = false
+            }
+        }
     }
 
     private var topBar: some View {
         VStack {
             HStack {
-                Button(action: {}) {
-                    Icon.search(22 * scale, tint: .white)
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                .buttonStyle(PressScaleStyle())
                 Spacer()
-                Button(action: {}) {
-                    VectorCanvas(
-                        [
-                            .data("M11 3C7.5 3 4.5 5.7 4.5 9v4.5L2.5 16h17l-2-2.5V9C17.5 5.7 14.5 3 11 3z", .stroke(.white, 1.8)),
-                            .data("M9 17.5a2 2 0 004 0", .stroke(.white, 1.8)),
-                        ],
-                        viewport: 22,
-                        side: 22 * scale
-                    )
-                    .frame(minWidth: 44, minHeight: 44)
+                Button(action: { overlay = .search }) {
+                    if lane == .live {
+                        VectorCanvas(
+                            [
+                                .data("M11 3C7.5 3 4.5 5.7 4.5 9v4.5L2.5 16h17l-2-2.5V9C17.5 5.7 14.5 3 11 3z", .stroke(.white, 1.8)),
+                                .data("M9 17.5a2 2 0 004 0", .stroke(.white, 1.8)),
+                            ],
+                            viewport: 22,
+                            side: 22 * scale
+                        )
+                        .frame(minWidth: 44, minHeight: 44)
+                    } else {
+                        Icon.search(22 * scale, tint: .white)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
                 }
                 .buttonStyle(PressScaleStyle())
             }
             .padding(.horizontal, 14 * scale)
             .overlay(
                 HStack(spacing: 0) {
+                    laneTab(Copy.t(.homeLive), .live, liveDot: true)
                     laneTab(Copy.t(.homeFollowing), .following)
                     laneTab(Copy.t(.homeForYou), .forYou, larger: true)
-                    laneTab(Copy.t(.homeLive), .live, liveDot: true)
                 }
             )
             .padding(.top, insets.top + 6 * scale)
@@ -113,7 +204,7 @@ struct HomeView: View {
     private func pager(_ posts: [FeedPost]) -> some View {
         GeometryReader { geo in
             let height = geo.size.height
-            let extra = active ? device.pagerNeighbours : 0
+            let extra = active && overlay == .none ? device.pagerNeighbours : 0
             let start = max(0, index - extra)
             let end = min(posts.count - 1, index + extra)
             ZStack {
@@ -124,16 +215,38 @@ struct HomeView: View {
                         liked: liked.contains(post.id),
                         saved: saved.contains(post.id),
                         followed: followed.contains(post.creator.handle),
-                        spin: active && !muted && !reduceMotion && device != .low,
+                        spin: active && !muted && !reduceMotion && !paused && !holding && device != .low,
+                        paused: paused,
+                        holding: holding,
+                        muted: muted,
+                        heart: i == index ? heart : nil,
                         onLike: { toggle(&liked, post.id) },
                         onSave: { toggle(&saved, post.id) },
-                        onFollow: { toggle(&followed, post.creator.handle) }
+                        onFollow: { toggle(&followed, post.creator.handle) },
+                        onMute: { muted.toggle() },
+                        onComments: {
+                            overlayPost = post
+                            overlay = .comments
+                        },
+                        onSound: {
+                            overlayPost = post
+                            overlay = .sound
+                        },
+                        onTap: { paused.toggle() },
+                        onDoubleTap: { pos in
+                            heartSeq += 1
+                            let g = HeartGrads[heartSeq % HeartGrads.count]
+                            heart = HeartSpawn(id: heartSeq, x: pos.x, y: pos.y, a: g.0, b: g.1)
+                            if !liked.contains(post.id) { liked.insert(post.id) }
+                        },
+                        onHeartDone: { id in if heart?.id == id { heart = nil } },
+                        onHold: { holding = $0 }
                     )
                     .offset(y: CGFloat(i - index) * height + drag)
                 }
             }
             .clipped()
-            .gesture(pagerDrag(height: height, count: posts.count))
+            .gesture(holding ? nil : pagerDrag(height: height, count: posts.count))
         }
         .ignoresSafeArea()
     }
@@ -141,47 +254,24 @@ struct HomeView: View {
     private func pagerDrag(height: CGFloat, count: Int) -> some Gesture {
         DragGesture()
             .onChanged { value in
-                guard active else { return }
+                guard active, overlay == .none else { return }
                 drag = value.translation.height
             }
             .onEnded { value in
                 let delta = value.translation.height
                 withAnimation(.interactiveSpring(response: 0.28, dampingFraction: 0.86)) {
-                    if delta < -60, index < count - 1 { index += 1 }
-                    else if delta > 60, index > 0 { index -= 1 }
+                    if delta < -60, index < count - 1 {
+                        index += 1
+                        paused = false
+                        heart = nil
+                    } else if delta > 60, index > 0 {
+                        index -= 1
+                        paused = false
+                        heart = nil
+                    }
                     drag = 0
                 }
             }
-    }
-
-    private var muteButton: some View {
-        VStack {
-            HStack {
-                Spacer()
-                Button(action: { muted.toggle() }) {
-                    VectorCanvas(
-                        muted
-                            ? [
-                                .data("M8 2.5L4 6H1v4h3l4 3.5V2.5z", .stroke(.white, 1.4)),
-                                .data("M12 5L15 11M15 5L12 11", .stroke(.white, 1.4)),
-                            ]
-                            : [
-                                .data("M8 2.5L4 6H1v4h3l4 3.5V2.5z", .stroke(.white, 1.4)),
-                                .data("M11 5.5C12 6.5 12.5 7.2 12.5 8s-.5 1.5-1.5 2.5M13 3.5C15 5.5 15.5 6.7 15.5 8S15 10.5 13 12.5", .stroke(.white, 1.4)),
-                            ],
-                        viewport: 16,
-                        side: 16 * scale
-                    )
-                    .frame(width: 34 * scale, height: 34 * scale)
-                    .background(Color.black.opacity(0.45))
-                    .clipShape(Circle())
-                }
-                .buttonStyle(PressScaleStyle(pressedScale: 0.92))
-                .padding(.trailing, 14 * scale)
-            }
-            .padding(.top, insets.top + 64 * scale)
-            Spacer()
-        }
     }
 
     private func dots(_ count: Int) -> some View {
@@ -197,6 +287,7 @@ struct HomeView: View {
                         }
                     }
                     .padding(.trailing, 6 * scale)
+                    .opacity(holding ? 0 : 1)
                 }
             }
         }
@@ -224,22 +315,38 @@ struct FeedPageView: View {
     let saved: Bool
     let followed: Bool
     let spin: Bool
+    let paused: Bool
+    let holding: Bool
+    let muted: Bool
+    let heart: HeartSpawn?
     let onLike: () -> Void
     let onSave: () -> Void
     let onFollow: () -> Void
+    let onMute: () -> Void
+    let onComments: () -> Void
+    let onSound: () -> Void
+    let onTap: () -> Void
+    let onDoubleTap: (CGPoint) -> Void
+    let onHeartDone: (Int) -> Void
+    let onHold: (Bool) -> Void
 
     @Environment(\.uiScale) private var scale
     @Environment(\.feedBottomReserve) private var reserve
 
     var body: some View {
         let color = Color(rgb: post.creator.color)
-        ZStack {
+        GeometryReader { geo in
+            ZStack {
             LinearGradient(
                 colors: [color.opacity(0.85), .black, color.opacity(0.45)],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
             AppText(post.creator.initials, style: Type.wordmark, color: Color.white.opacity(0.18), sizeOverride: 96)
+
+            Color.black.opacity(paused ? 0.28 : 0)
+                .animation(.easeInOut(duration: 0.3), value: paused)
+                .allowsHitTesting(false)
 
             VStack {
                 LinearGradient(colors: [Color.black.opacity(0.72), .clear], startPoint: .top, endPoint: .bottom)
@@ -253,6 +360,21 @@ struct FeedPageView: View {
                 .frame(height: 340 * scale)
             }
             .allowsHitTesting(false)
+
+            if let heart {
+                DoubleTapHeartView(spawn: heart, onDone: onHeartDone)
+            }
+
+            pauseOverlay
+
+            if holding {
+                AppText("2×", style: Type.labelBold, color: .white, sizeOverride: 17)
+                    .padding(.horizontal, 22 * scale)
+                    .padding(.vertical, 10 * scale)
+                    .background(Color.black.opacity(0.62))
+                    .overlay(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous).stroke(Color.white.opacity(0.2), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
+            }
 
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 5 * scale) {
@@ -274,23 +396,28 @@ struct FeedPageView: View {
                         style: Type.caption,
                         color: Color.white.opacity(0.88)
                     )
-                    HStack(spacing: 8 * scale) {
-                        VectorCanvas(
-                            [
-                                .circle(7, 7, 5, .stroke(Color.white.opacity(0.7), 1.2)),
-                                .circle(7, 7, 2, .fill(Color.white.opacity(0.7))),
-                            ],
-                            viewport: 14,
-                            side: 14 * scale
-                        )
-                        AppText(post.sound, style: Type.label, color: Color.white.opacity(0.75), sizeOverride: 12, lineLimit: 1)
+                    Button(action: onSound) {
+                        HStack(spacing: 8 * scale) {
+                            VectorCanvas(
+                                [
+                                    .circle(7, 7, 5, .stroke(Color.white.opacity(0.7), 1.2)),
+                                    .circle(7, 7, 2, .fill(Color.white.opacity(0.7))),
+                                ],
+                                viewport: 14,
+                                side: 14 * scale
+                            )
+                            AppText(post.sound, style: Type.label, color: Color.white.opacity(0.75), sizeOverride: 12, lineLimit: 1)
+                        }
                     }
+                    .buttonStyle(.plain)
                 }
                 .padding(.leading, 14 * scale)
                 Spacer(minLength: 68 * scale)
             }
             .padding(.bottom, reserve + 10 * scale)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .opacity(holding ? 0 : 1)
+            .animation(.easeInOut(duration: 0.18), value: holding)
 
             VStack(spacing: 20 * scale) {
                 ZStack(alignment: .bottom) {
@@ -319,8 +446,10 @@ struct FeedPageView: View {
                         viewport: 32,
                         side: 32 * scale
                     )
+                    .scaleEffect(liked ? 1.14 : 1)
+                    .animation(.easeOut(duration: 0.16), value: liked)
                 }
-                action(post.comments, false, .white, {}) {
+                action(post.comments, false, .white, onComments) {
                     VectorCanvas([.data("M4 4h22v18H17l-4 4-4-4H4V4z", .stroke(.white, 1.8))], viewport: 30, side: 30 * scale)
                 }
                 action(post.saves, saved, Color(rgb: 0xFBBF24), onSave) {
@@ -360,9 +489,49 @@ struct FeedPageView: View {
             .padding(.trailing, 10 * scale)
             .padding(.bottom, reserve + 24 * scale)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .opacity(holding ? 0 : 1)
+            .animation(.easeInOut(duration: 0.18), value: holding)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                onDoubleTap(CGPoint(x: geo.size.width * 0.5, y: geo.size.height * 0.42))
+            }
+            .onTapGesture {
+                onTap()
+            }
+            .onLongPressGesture(minimumDuration: 0.32, maximumDistance: 48, pressing: { pressing in
+                onHold(pressing)
+            }, perform: {})
         }
-        .contentShape(Rectangle())
-        .onTapGesture(count: 2, perform: onLike)
+    }
+
+    private var pauseOverlay: some View {
+        VStack(spacing: 14 * scale) {
+            Button(action: onMute) {
+                Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    .foregroundColor(.white.opacity(0.9))
+                    .font(.system(size: 18 * scale))
+                    .frame(width: 46 * scale, height: 46 * scale)
+                    .background(Color.black.opacity(0.42))
+                    .overlay(Circle().stroke(Color.white.opacity(0.2), lineWidth: 1))
+                    .clipShape(Circle())
+            }
+            .buttonStyle(PressScaleStyle(pressedScale: 0.9))
+            .allowsHitTesting(paused && !holding)
+
+            Image(systemName: paused ? "play.fill" : "pause.fill")
+                .foregroundColor(.white)
+                .font(.system(size: 22 * scale))
+                .frame(width: 66 * scale, height: 66 * scale)
+                .background(Color.black.opacity(0.42))
+                .overlay(Circle().stroke(Color.white.opacity(0.2), lineWidth: 1))
+                .clipShape(Circle())
+                .allowsHitTesting(false)
+        }
+        .opacity((paused && !holding) ? 1 : 0)
+        .animation(.easeInOut(duration: paused ? 0.2 : 0.4), value: paused)
+        .allowsHitTesting(paused && !holding)
     }
 
     private func action<G: View>(
@@ -383,51 +552,35 @@ struct FeedPageView: View {
     }
 }
 
-struct LiveGridView: View {
-    let tiles: [LiveTile]
+private struct DoubleTapHeartView: View {
+    let spawn: HeartSpawn
+    var onDone: (Int) -> Void
     @Environment(\.uiScale) private var scale
-    @Environment(\.feedBottomReserve) private var reserve
-
-    private let columns = [GridItem(.flexible(), spacing: 3), GridItem(.flexible(), spacing: 3)]
+    @State private var progress: CGFloat = 0
 
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: columns, spacing: 3 * scale) {
-                ForEach(tiles) { tile in
-                    let color = Color(rgb: tile.color)
-                    ZStack(alignment: .bottomLeading) {
-                        LinearGradient(colors: [color, .black], startPoint: .top, endPoint: .bottom)
-                        LinearGradient(colors: [.clear, Color.black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
-                        VStack(alignment: .leading, spacing: 2 * scale) {
-                            AppText(tile.name, style: Type.labelBold, color: .white, sizeOverride: 13)
-                            AppText(tile.category, style: Type.caption, color: Color.white.opacity(0.65), sizeOverride: 11)
-                        }
-                        .padding(8 * scale)
-                        VStack {
-                            HStack {
-                                AppText(Copy.t(.liveBadge), style: Type.labelBold, color: .white, sizeOverride: 10)
-                                    .padding(.horizontal, 7 * scale)
-                                    .padding(.vertical, 2 * scale)
-                                    .background(Dark.accent)
-                                    .clipShape(RoundedRectangle(cornerRadius: 5 * scale, style: .continuous))
-                                Spacer()
-                                AppText(tile.viewers, style: Type.caption, color: .white, sizeOverride: 10)
-                                    .padding(.horizontal, 7 * scale)
-                                    .padding(.vertical, 2 * scale)
-                                    .background(Color.black.opacity(0.55))
-                                    .clipShape(Capsule())
-                            }
-                            .padding(8 * scale)
-                            Spacer()
-                        }
-                    }
-                    .aspectRatio(9 / 14, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 10 * scale, style: .continuous))
-                }
-            }
-            .padding(.horizontal, 3 * scale)
-            .padding(.bottom, reserve)
+        let side = 110 * scale
+        VectorCanvas(
+            [
+                .data(
+                    "M55 90 C55 90 14 62 14 36 C14 22 24 13 35 13 C43 13 50 18 55 26 C60 18 67 13 75 13 C86 13 96 22 96 36 C96 62 55 90 55 90 Z",
+                    .gradientFill([spawn.a, spawn.b])
+                ),
+            ],
+            viewport: 110,
+            side: side
+        )
+        .position(x: spawn.x, y: spawn.y)
+        .offset(y: -130 * scale * progress)
+        .scaleEffect(progress < 0.14 ? 0.4 + (progress / 0.14) * 0.75 : 1.15 - 0.15 * ((progress - 0.14) / 0.86))
+        .rotationEffect(.degrees(sin(Double(progress) * 9) * 7 * Double(1 - progress)))
+        .opacity(progress < 0.72 ? 1 : 1 - (progress - 0.72) / 0.28)
+        .allowsHitTesting(false)
+        .onAppear {
+            withAnimation(.linear(duration: 1.15)) { progress = 1 }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.15) { onDone(spawn.id) }
         }
+        .id(spawn.id)
     }
 }
 

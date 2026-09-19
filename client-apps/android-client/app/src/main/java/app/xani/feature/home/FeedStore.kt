@@ -23,8 +23,49 @@ object FeedStore {
     }
 
     fun live(): Envelope<List<LiveTile>> = runFeature(Envelope.fail("unavailable", "live")) {
-        Envelope.ok(Live, cursor = "live:6")
+        Envelope.ok(Live, cursor = "live:${Live.size}")
     }
+
+    fun comments(postId: Int): Envelope<List<FeedComment>> = runFeature(
+        Envelope.fail("unavailable", "comments"),
+    ) {
+        Envelope.ok(Comments, cursor = "c:$postId")
+    }
+
+    val countries: List<LiveCountry> = listOf(
+        LiveCountry("ALL", "🌍", "Worldwide"),
+        LiveCountry("US", "🇺🇸", "USA"),
+        LiveCountry("UK", "🇬🇧", "UK"),
+        LiveCountry("AE", "🇦🇪", "UAE"),
+        LiveCountry("SA", "🇸🇦", "Saudi"),
+        LiveCountry("FR", "🇫🇷", "France"),
+        LiveCountry("DE", "🇩🇪", "Germany"),
+        LiveCountry("BR", "🇧🇷", "Brazil"),
+        LiveCountry("IN", "🇮🇳", "India"),
+        LiveCountry("JP", "🇯🇵", "Japan"),
+        LiveCountry("KR", "🇰🇷", "Korea"),
+        LiveCountry("NG", "🇳🇬", "Nigeria"),
+        LiveCountry("MX", "🇲🇽", "Mexico"),
+        LiveCountry("CA", "🇨🇦", "Canada"),
+        LiveCountry("AU", "🇦🇺", "Australia"),
+        LiveCountry("TR", "🇹🇷", "Turkey"),
+        LiveCountry("PK", "🇵🇰", "Pakistan"),
+        LiveCountry("EG", "🇪🇬", "Egypt"),
+        LiveCountry("ID", "🇮🇩", "Indonesia"),
+        LiveCountry("PH", "🇵🇭", "Philippines"),
+        LiveCountry("TH", "🇹🇭", "Thailand"),
+        LiveCountry("IT", "🇮🇹", "Italy"),
+        LiveCountry("ES", "🇪🇸", "Spain"),
+        LiveCountry("RU", "🇷🇺", "Russia"),
+        LiveCountry("ZA", "🇿🇦", "S. Africa"),
+    )
+
+    val banners: List<LiveBanner> = listOf(
+        LiveBanner(0, 0xFF7C3AED, 0xFFEC4899),
+        LiveBanner(1, 0xFF0EA5E9, 0xFF8B5CF6),
+        LiveBanner(2, 0xFFF59E0B, 0xFFEC4899),
+        LiveBanner(3, 0xFF10B981, 0xFF0EA5E9),
+    )
 }
 
 private val ForYou = listOf(
@@ -66,10 +107,32 @@ private val ForYou = listOf(
 )
 
 private val Live = listOf(
-    LiveTile(0, "@king_gamer99", "KingGamer", "12.4K", "Gaming", "KG", 0xFF7C3AED),
-    LiveTile(1, "@soul_singer", "SoulSinger", "8.7K", "Music", "SS", 0xFFEC4899),
-    LiveTile(2, "@fit_ali", "FitWithAli", "5.2K", "Fitness", "FA", 0xFF10B981),
-    LiveTile(3, "@chef_marcus", "Chef Marcus", "3.1K", "Cooking", "CM", 0xFFF59E0B),
-    LiveTile(4, "@art_luna", "ArtByLuna", "2.8K", "Art", "AL", 0xFF0EA5E9),
-    LiveTile(5, "@comedy_rex", "ComedyKing", "1.9K", "Comedy", "CK", 0xFFEF4444),
+    LiveTile(0, "@king_gamer99", "KingGamer", "12.4K", "Gaming", "KG", 0xFF7C3AED, "🇺🇸", "US", "45.2K"),
+    LiveTile(1, "@soul_singer", "SoulSinger", "8.7K", "Music", "SS", 0xFFEC4899, "🇬🇧", "UK", "32.8K"),
+    LiveTile(2, "@fit_ali", "FitWithAli", "5.2K", "Fitness", "FA", 0xFF10B981, "🇵🇰", "PK", "18.4K", kind = LiveKind.Video, pk = true),
+    LiveTile(3, "@chef_marcus", "Chef Marcus", "3.1K", "Cooking", "CM", 0xFFF59E0B, "🇫🇷", "FR", "9.6K"),
+    LiveTile(4, "@art_luna", "ArtByLuna", "2.8K", "Art", "AL", 0xFF0EA5E9, "🇧🇷", "BR", "7.1K", kind = LiveKind.Audio),
+    LiveTile(5, "@comedy_rex", "ComedyKing", "1.9K", "Comedy", "CK", 0xFFEF4444, "🇮🇳", "IN", "5.8K", pk = true),
+    LiveTile(6, "@dj_nova", "DJ Nova", "9.3K", "Music", "DN", 0xFF6366F1, "🇦🇪", "AE", "27.5K"),
+    LiveTile(7, "@talk_zoe", "Zoe Talks", "4.4K", "Chat", "ZT", 0xFFF472B6, "🇹🇷", "TR", "12.9K", kind = LiveKind.Audio),
+)
+
+private val Comments = listOf(
+    FeedComment(
+        1, "sarah_jj", "This is literally the best video I've seen all week 😭🔥", "2h", 1240, 0xFFEC4899,
+        listOf(
+            FeedReply(11, "marcus_dance", "appreciate you!! 💜", "1h", "234", 0xFF7C3AED),
+            FeedReply(12, "leo_street", "fr fr", "45m", "18", 0xFF10B981),
+        ),
+    ),
+    FeedComment(2, "dev_mm", "the transition at 0:07 is so clean 👏", "3h", 856, 0xFF0EA5E9),
+    FeedComment(
+        3, "nova.star", "tutorial pls!! I need to learn this 🙏", "5h", 642, 0xFFF59E0B,
+        listOf(FeedReply(31, "marcus_dance", "coming this weekend!", "4h", "156", 0xFF7C3AED)),
+    ),
+    FeedComment(4, "rex_c", "who else is here before 1M views 😂", "6h", 421, 0xFFEF4444),
+    FeedComment(5, "mia_j", "the sound is stuck in my head now", "8h", 287, 0xFFA78BFA),
+    FeedComment(6, "sky_lines", "POV: you've watched this 12 times already", "10h", 198, 0xFF34D399),
+    FeedComment(7, "zara.k", "okay but the outfit tho ✨", "12h", 154, 0xFFF472B6),
+    FeedComment(8, "jay_music", "beat goes hard 🎧", "14h", 96, 0xFF60A5FA),
 )
