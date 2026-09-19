@@ -1,0 +1,10 @@
+{
+  "description": "Transform project requirements into tailored prompts for Figma Make, streamlining the design process for developers and designers in creating mobile applications.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "description": "Import and continue designing projects seamlessly by integrating exported Figma Make files with full support for folders, source files, and dependencies.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
