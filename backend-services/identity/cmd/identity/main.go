@@ -1,0 +1,154 @@
+// identity — the Xani identity service.
+//
+//	identity serve    run the HTTP API (default)
+//	identity migrate  apply pending SQL migrations
+//	identity keygen   print a fresh PASETO seed + public key
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
+
+	"xani.dev/identity/internal/api"
+	"xani.dev/identity/internal/auth"
+	"xani.dev/identity/internal/config"
+	"xani.dev/identity/internal/migrations"
+	"xani.dev/identity/internal/settings"
+	"xani.dev/identity/internal/store"
+	"xani.dev/pkg/snowflake"
+	"xani.dev/pkg/tokens"
+)
+
+func main() {
+	cmd := "serve"
+	if len(os.Args) > 1 {
+		cmd = os.Args[1]
+	}
+	var err error
+	switch cmd {
+	case "serve":
+		err = serve()
+	case "migrate":
+		err = migrate()
+	case "keygen":
+		err = keygen()
+	default:
+		err = fmt.Errorf("unknown command %q (want serve|migrate|keygen)", cmd)
+	}
+	if err != nil {
+		slog.Error("fatal", "err", err)
+		os.Exit(1)
+	}
+}
+
+func keygen() error {
+	seed, err := tokens.NewSeed()
+	if err != nil {
+		return err
+	}
+	issuer, err := tokens.NewIssuer(seed)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("PASETO_SEED=%s\n", seed)
+	fmt.Printf("PASETO_PUBLIC=%s\n", issuer.PublicHex())
+	return nil
+}
+
+func migrate() error {
+	dbURL := os.Getenv("IDENTITY_DB_URL")
+	if dbURL == "" {
+		return errors.New("IDENTITY_DB_URL is required")
+	}
+	db, err := sql.Open("pgx", dbURL)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := migrations.Up(db); err != nil {
+		return err
+	}
+	slog.Info("migrations applied")
+	return nil
+}
+
+func serve() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
+	st, err := store.New(ctx, cfg.DBURL)
+	if err != nil {
+		return fmt.Errorf("db connect: %w", err)
+	}
+	defer st.Close()
+
+	ids, err := snowflake.New(cfg.CellID, cfg.WorkerID)
+	if err != nil {
+		return err
+	}
+	issuer, err := tokens.NewIssuer(cfg.PasetoSeed)
+	if err != nil {
+		return err
+	}
+
+	var envGoogleIDs []string
+	if cfg.GoogleClientIDs != "" {
+		for _, id := range strings.Split(cfg.GoogleClientIDs, ",") {
+			if id = strings.TrimSpace(id); id != "" {
+				envGoogleIDs = append(envGoogleIDs, id)
+			}
+		}
+	}
+	cache, err := settings.New(ctx, st, envGoogleIDs)
+	if err != nil {
+		return fmt.Errorf("settings load: %w", err)
+	}
+	defer cache.Close()
+
+	attempts := store.NewAttemptLogger(st, ids.Next)
+	defer attempts.Close()
+
+	svc := auth.New(st, cache, attempts, ids, issuer, auth.NewGoogleVerifier(), cfg.CellID)
+
+	server := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           api.New(svc, cache),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		slog.Info("identity listening", "addr", cfg.Addr, "app", cache.AppName(), "cell", cfg.CellID)
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+	}()
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+		slog.Info("shutting down")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return server.Shutdown(shutdownCtx)
+	}
+}

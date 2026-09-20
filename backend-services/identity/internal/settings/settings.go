@@ -1,0 +1,143 @@
+// Package settings caches app_settings in-process and refreshes in the
+// background. Product config (app name, device limits, provider keys) is a
+// dashboard UPDATE away — no deploy, and reads on the auth hot path are a
+// lock-free-ish map hit, never a DB query.
+package settings
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"sync"
+	"time"
+
+	"xani.dev/identity/internal/store"
+)
+
+// Keys (documented registry — add here, seed in migration).
+const (
+	KeyAppName              = "app.name"
+	KeyMaxAccountsPerDevice = "auth.max_accounts_per_device"
+	KeySignupEnabled        = "auth.signup_enabled"
+	KeyGoogleEnabled        = "auth.google_enabled"
+	KeyGoogleClientIDs      = "auth.google_client_ids"
+)
+
+const refreshEvery = 30 * time.Second
+
+// Cache holds the current settings snapshot.
+type Cache struct {
+	store *store.Store
+	mu    sync.RWMutex
+	data  map[string]json.RawMessage
+	// envGoogleIDs is the bootstrap fallback when the DB list is empty.
+	envGoogleIDs []string
+	stop         chan struct{}
+	stopped      chan struct{}
+}
+
+// New loads the initial snapshot and starts the refresher.
+func New(ctx context.Context, s *store.Store, envGoogleIDs []string) (*Cache, error) {
+	data, err := s.LoadSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c := &Cache{
+		store:        s,
+		data:         data,
+		envGoogleIDs: envGoogleIDs,
+		stop:         make(chan struct{}),
+		stopped:      make(chan struct{}),
+	}
+	go c.refresh()
+	return c, nil
+}
+
+// Close stops the background refresher.
+func (c *Cache) Close() {
+	close(c.stop)
+	<-c.stopped
+}
+
+func (c *Cache) refresh() {
+	defer close(c.stopped)
+	ticker := time.NewTicker(refreshEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-c.stop:
+			return
+		case <-ticker.C:
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			data, err := c.store.LoadSettings(ctx)
+			cancel()
+			if err != nil {
+				slog.Warn("settings refresh failed; keeping last snapshot", "err", err)
+				continue // stale-but-working beats failing the hot path
+			}
+			c.mu.Lock()
+			c.data = data
+			c.mu.Unlock()
+		}
+	}
+}
+
+func (c *Cache) raw(key string) (json.RawMessage, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	v, ok := c.data[key]
+	return v, ok
+}
+
+func (c *Cache) str(key, def string) string {
+	if v, ok := c.raw(key); ok {
+		var s string
+		if json.Unmarshal(v, &s) == nil && s != "" {
+			return s
+		}
+	}
+	return def
+}
+
+func (c *Cache) num(key string, def int) int {
+	if v, ok := c.raw(key); ok {
+		var n int
+		if json.Unmarshal(v, &n) == nil && n > 0 {
+			return n
+		}
+	}
+	return def
+}
+
+func (c *Cache) boolean(key string, def bool) bool {
+	if v, ok := c.raw(key); ok {
+		var b bool
+		if json.Unmarshal(v, &b) == nil {
+			return b
+		}
+	}
+	return def
+}
+
+// AppName is the dashboard-editable product name (never hardcoded).
+func (c *Cache) AppName() string { return c.str(KeyAppName, "Xani") }
+
+// MaxAccountsPerDevice caps distinct accounts per physical device.
+func (c *Cache) MaxAccountsPerDevice() int { return c.num(KeyMaxAccountsPerDevice, 3) }
+
+// SignupEnabled is the global signup kill switch.
+func (c *Cache) SignupEnabled() bool { return c.boolean(KeySignupEnabled, true) }
+
+// GoogleEnabled is the Google-login kill switch.
+func (c *Cache) GoogleEnabled() bool { return c.boolean(KeyGoogleEnabled, true) }
+
+// GoogleClientIDs returns allowed OAuth audiences (DB first, env bootstrap).
+func (c *Cache) GoogleClientIDs() []string {
+	if v, ok := c.raw(KeyGoogleClientIDs); ok {
+		var ids []string
+		if json.Unmarshal(v, &ids) == nil && len(ids) > 0 {
+			return ids
+		}
+	}
+	return c.envGoogleIDs
+}

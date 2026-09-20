@@ -1,0 +1,6 @@
+# dev runner artifacts — never commit local database or secrets
+dev/pgsql/
+dev/pgdata/
+dev/.env
+dev/pg.log
+dev/*.zip
