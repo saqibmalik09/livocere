@@ -1,51 +1,61 @@
 #!/usr/bin/env bash
-# Add an nginx vhost for the identity API on Ubuntu 24.04.
-# Does not disable Laravel, phpMyAdmin, or the default site.
+# Add ONE new nginx site for Xani identity.
+# Never apt-installs nginx/certbot. Never edits or replaces existing vhosts.
 #
-# DNS first (DigitalOcean Networking → Domains):
-#   A  api.YOUR_DOMAIN   168.144.65.62
-#   A  db.YOUR_DOMAIN    168.144.65.62    # optional
+#   sudo DOMAIN=api.yourdomain.com bash /opt/xani/backend-services/dev/install-nginx.sh
+#   sudo python3 -m certbot --nginx -d api.yourdomain.com
 #
-# Then on the droplet:
+# Optional viewer hostname:
 #   sudo DOMAIN=api.yourdomain.com STUDIO_DOMAIN=db.yourdomain.com \
 #     bash /opt/xani/backend-services/dev/install-nginx.sh
-#
-# HTTPS after DNS resolves:
-#   sudo certbot --nginx -d api.yourdomain.com -d db.yourdomain.com
 
 set -euo pipefail
 
 if [ "$(id -u)" -ne 0 ]; then
-  echo "run as root: sudo DOMAIN=api.example.com bash $0" >&2
+  echo "run: sudo DOMAIN=api.yourdomain.com bash $0" >&2
   exit 1
 fi
 
 DOMAIN="${DOMAIN:-}"
 STUDIO_DOMAIN="${STUDIO_DOMAIN:-}"
 if [ -z "$DOMAIN" ]; then
-  echo "ERROR: set DOMAIN=api.yourdomain.com" >&2
+  echo "ERROR: set DOMAIN=api.yourdomain.com (the hostname you pointed at 168.144.65.62)" >&2
+  exit 1
+fi
+
+if ! command -v nginx >/dev/null 2>&1; then
+  echo "ERROR: nginx is not on PATH. This script will not install it." >&2
   exit 1
 fi
 
 SRC="$(cd "$(dirname "$0")" && pwd)/nginx-xani.conf.template"
-if [ ! -f "$SRC" ]; then
-  echo "ERROR: missing $SRC" >&2
+CONF=/etc/nginx/sites-available/xani-identity
+LINK=/etc/nginx/sites-enabled/xani-identity
+
+if [ -e "$CONF" ] || [ -e "$LINK" ]; then
+  echo "ERROR: $CONF or $LINK already exists. Refusing to overwrite other nginx files." >&2
+  echo "Remove only that file if you want to regenerate it. Other sites were not touched." >&2
   exit 1
 fi
 
-export DEBIAN_FRONTEND=noninteractive
-if ! command -v nginx >/dev/null 2>&1; then
-  apt-get update -y
-  apt-get install -y nginx
+# Fail if this hostname is already used by another site (would steal traffic).
+if grep -R --include='*.conf' -n "server_name.*${DOMAIN}" /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null \
+   | grep -v "xani-identity" | grep -q .; then
+  echo "ERROR: ${DOMAIN} is already a server_name in an existing nginx site. Not adding a duplicate." >&2
+  grep -R --include='*.conf' -n "server_name.*${DOMAIN}" /etc/nginx/sites-enabled /etc/nginx/conf.d || true
+  exit 1
 fi
 
-CONF=/etc/nginx/sites-available/xani-identity
+if [ -n "$STUDIO_DOMAIN" ] && grep -R --include='*.conf' -n "server_name.*${STUDIO_DOMAIN}" /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null | grep -q .; then
+  echo "ERROR: ${STUDIO_DOMAIN} is already a server_name in an existing nginx site." >&2
+  exit 1
+fi
+
 sed -e "s/DOMAIN_API/${DOMAIN}/g" \
     -e "s/DOMAIN_STUDIO/${STUDIO_DOMAIN:-unused-studio.invalid}/g" \
     "$SRC" > "$CONF"
 
 if [ -z "$STUDIO_DOMAIN" ]; then
-  # drop the unused studio server block
   awk '
     /server_name unused-studio.invalid/ {skip=1}
     skip && /^}/ {skip=0; next}
@@ -53,24 +63,37 @@ if [ -z "$STUDIO_DOMAIN" ]; then
   ' "$CONF" > "${CONF}.tmp" && mv "${CONF}.tmp" "$CONF"
 fi
 
-ln -sfn "$CONF" /etc/nginx/sites-enabled/xani-identity
-nginx -t
+ln -s "$CONF" "$LINK"
+
+if ! nginx -t; then
+  rm -f "$LINK" "$CONF"
+  echo "ERROR: nginx -t failed. New site removed. Existing sites unchanged." >&2
+  exit 1
+fi
+
 systemctl reload nginx
 
-if command -v ufw >/dev/null 2>&1 && ufw status | grep -q 'Status: active'; then
-  ufw allow 'Nginx Full' || true
+CERTBOT=""
+if command -v certbot >/dev/null 2>&1; then
+  CERTBOT="certbot"
+elif python3 -m certbot --help >/dev/null 2>&1; then
+  CERTBOT="python3 -m certbot"
 fi
 
 echo
-echo "HTTP:  http://${DOMAIN}/v1/config"
-echo "Still on port: http://168.144.65.62:8081/v1/config"
-if [ -n "$STUDIO_DOMAIN" ]; then
-  echo "Viewer: http://${STUDIO_DOMAIN}/"
-fi
+echo "Added only: $CONF"
+echo "Enabled:    $LINK"
+echo "Other sites in /etc/nginx/sites-enabled were not modified."
 echo
-echo "After DNS A records point at 168.144.65.62, add TLS:"
-if [ -n "$STUDIO_DOMAIN" ]; then
-  echo "  sudo certbot --nginx -d ${DOMAIN} -d ${STUDIO_DOMAIN}"
+echo "HTTP check:  curl -s http://${DOMAIN}/v1/config"
+echo
+if [ -n "$CERTBOT" ]; then
+  echo "TLS with the Certbot already installed (does not replace other certs):"
+  if [ -n "$STUDIO_DOMAIN" ]; then
+    echo "  sudo ${CERTBOT} --nginx -d ${DOMAIN} -d ${STUDIO_DOMAIN}"
+  else
+    echo "  sudo ${CERTBOT} --nginx -d ${DOMAIN}"
+  fi
 else
-  echo "  sudo certbot --nginx -d ${DOMAIN}"
+  echo "Certbot not found as certbot or python3 -m certbot. Install is not done by this script."
 fi
