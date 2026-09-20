@@ -9,7 +9,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.core.view.ViewCompat
+import app.xani.core.net.Xani
 import app.xani.feature.auth.AuthFlow
+import app.xani.feature.auth.SessionExpiredGate
 import app.xani.ui.brand.Brand
 import app.xani.ui.brand.LocalBrand
 import app.xani.ui.theme.XaniTheme
@@ -30,13 +32,24 @@ class MainActivity : ComponentActivity() {
         // push work between process start and the first frame.
         val brand = Brand.fromBuildConfig()
 
+        // Cheap on the main thread: one SharedPreferences read for the device key and
+        // object construction. The session restore it kicks off — and the /v1/auth/me
+        // that follows — runs on a background dispatcher, so the splash still draws
+        // immediately and the network never sits between process start and frame one.
+        Xani.init(this)
+
         setContent {
             CompositionLocalProvider(LocalBrand provides brand) {
                 XaniTheme {
-                    AuthFlow(
-                        onInteractive = ::reportInteractive,
-                        onAuthenticated = { },
-                    )
+                    // Wraps everything: a session that dies while the user is deep in
+                    // the app raises the sign-in sheet in place, rather than throwing
+                    // them back to the auth flow and losing where they were.
+                    SessionExpiredGate {
+                        AuthFlow(
+                            onInteractive = ::reportInteractive,
+                            onAuthenticated = { },
+                        )
+                    }
                 }
             }
         }

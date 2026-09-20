@@ -23,6 +23,9 @@ object Dark {
     val Gold = Color(0xFFFCD34D)
     val Success = Color(0xFF34D399)
     val Warning = Color(0xFFF59E0B)
+    // Lighter than Light.Error: the same 0xEF4444 on a near-black surface fails
+    // contrast for body text.
+    val Error = Color(0xFFF87171)
     val WordmarkStart = Color(0xFFE2D9FF)
     val WordmarkEnd = Color(0xFFF9D6EE)
     val MarkStart = Color(0xFFA78BFA)

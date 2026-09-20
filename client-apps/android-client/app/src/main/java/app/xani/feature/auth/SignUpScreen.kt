@@ -54,12 +54,17 @@ private const val FullNameMax = 30
 private const val UsernameMax = 24
 private const val UsernameMin = 2
 
+/** Matches the server's password policy so the two cannot drift. */
+private const val PasswordMin = 8
+
 @Composable
 fun SignUpScreen(
     appName: String,
+    busy: Boolean,
+    error: String,
     onBack: () -> Unit,
     onHelp: () -> Unit,
-    onContinue: (email: String) -> Unit,
+    onSubmit: (SignUpForm) -> Unit,
 ) {
     SystemBarIcons()
 
@@ -79,10 +84,12 @@ fun SignUpScreen(
 
     val age = remember(month, day, year, today) { ageYears(year, month, day, today) }
     val tooYoung = age != null && age < MinimumAgeYears
+    // The server's floor is 8 characters; enforcing it here turns a round trip and a
+    // "weak_password" error into an inline hint the user can act on immediately.
     val valid = fullName.trim().length >= 2 &&
         username.length >= UsernameMin &&
         isPlausibleEmail(email) &&
-        password.length >= 6 &&
+        password.length >= PasswordMin &&
         age != null && age >= MinimumAgeYears
 
     AuthScaffold(background = Colors.Background) {
@@ -191,7 +198,7 @@ fun SignUpScreen(
                 PasswordField(
                     value = password,
                     onValueChange = { password = it },
-                    placeholder = "Password (at least 6 characters)",
+                    placeholder = "Password (at least $PasswordMin characters)",
                     revealed = revealed,
                     onToggleReveal = { revealed = !revealed },
                     showStrength = true,
@@ -251,11 +258,30 @@ fun SignUpScreen(
             verticalArrangement = Arrangement.spacedBy(rdp(14)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            if (error.isNotEmpty()) {
+                XaniText(
+                    text = error,
+                    style = Type.Caption,
+                    color = Colors.Error,
+                    align = TextAlign.Center,
+                )
+            }
+
             PrimaryCta(
                 text = "Continue",
                 enabled = valid,
+                loading = busy,
                 trailingArrow = true,
-                onClick = { onContinue(email) },
+                onClick = {
+                    onSubmit(
+                        SignUpForm(
+                            fullName = fullName,
+                            username = username,
+                            email = email,
+                            password = password,
+                        ),
+                    )
+                },
             )
 
             Row(

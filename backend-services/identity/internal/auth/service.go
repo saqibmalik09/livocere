@@ -21,6 +21,9 @@ import (
 	"strings"
 	"time"
 
+	"xani.dev/identity/internal/authz"
+	"xani.dev/identity/internal/notify"
+	"xani.dev/identity/internal/refdata"
 	"xani.dev/identity/internal/settings"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
@@ -29,8 +32,15 @@ import (
 	"xani.dev/pkg/tokens"
 )
 
-// RefreshTTL is the sliding refresh-token lifetime.
-const RefreshTTL = 60 * 24 * time.Hour
+// RefreshTTL is the sliding refresh-token lifetime: 72 hours.
+//
+// This is the number the client's "session expired" modal is built around.
+// Every successful refresh slides the window forward, so an app opened even
+// once every three days never signs the user out. Go quiet for longer than
+// that and the refresh is rejected — at which point the client must show a
+// non-dismissible sign-in sheet, because there is no longer any credential
+// that can authorize a request.
+const RefreshTTL = 72 * time.Hour
 
 // GoogleClaims are the verified fields we consume from a Google ID token.
 type GoogleClaims struct {
@@ -49,27 +59,60 @@ type GoogleVerifier interface {
 type Service struct {
 	store    *store.Store
 	settings *settings.Cache
+	ref      *refdata.Cache
+	grants   *authz.Engine
+	notifier *notify.Dispatcher
 	attempts *store.AttemptLogger
 	ids      *snowflake.Generator
 	issuer   *tokens.Issuer
 	verifier *tokens.Verifier
 	google   GoogleVerifier
 	cell     int
+	appName  func() string
+	// echoCodes returns verification codes in the API response. Dev only —
+	// gated by an env flag so it cannot be switched on by a database edit.
+	echoCodes bool
+}
+
+// Deps are the service's collaborators.
+type Deps struct {
+	Store     *store.Store
+	Settings  *settings.Cache
+	RefData   *refdata.Cache
+	Grants    *authz.Engine
+	Notifier  *notify.Dispatcher
+	Attempts  *store.AttemptLogger
+	IDs       *snowflake.Generator
+	Issuer    *tokens.Issuer
+	Google    GoogleVerifier
+	Cell      int
+	EchoCodes bool
 }
 
 // New builds the service.
-func New(s *store.Store, cache *settings.Cache, attempts *store.AttemptLogger, ids *snowflake.Generator, issuer *tokens.Issuer, google GoogleVerifier, cell int) *Service {
+func New(d Deps) *Service {
 	return &Service{
-		store:    s,
-		settings: cache,
-		attempts: attempts,
-		ids:      ids,
-		issuer:   issuer,
-		verifier: issuer.Verifier(),
-		google:   google,
-		cell:     cell,
+		store:     d.Store,
+		settings:  d.Settings,
+		ref:       d.RefData,
+		grants:    d.Grants,
+		notifier:  d.Notifier,
+		attempts:  d.Attempts,
+		ids:       d.IDs,
+		issuer:    d.Issuer,
+		verifier:  d.Issuer.Verifier(),
+		google:    d.Google,
+		cell:      d.Cell,
+		appName:   d.Settings.AppName,
+		echoCodes: d.EchoCodes,
 	}
 }
+
+// Grants exposes the permission resolver to HTTP middleware.
+func (s *Service) Grants() *authz.Engine { return s.grants }
+
+// RefData exposes the country/role catalogs to the HTTP layer.
+func (s *Service) RefData() *refdata.Cache { return s.ref }
 
 // DeviceInfo is what the client reports about the physical device.
 type DeviceInfo struct {
@@ -78,14 +121,59 @@ type DeviceInfo struct {
 	Model    string
 }
 
-// Session is the result of a successful signup/login/refresh.
+// CountryView is the country block clients render. It carries all three forms
+// at once — numeric id, alpha-2, calling code — so a client never has to look
+// one up from the other.
+type CountryView struct {
+	ID        int16  `json:"id"`         // 586
+	ISO2      string `json:"iso2"`       // "PK"
+	ISO3      string `json:"iso3"`       // "PAK"
+	Name      string `json:"name"`       // "Pakistan"
+	PhoneCode int16  `json:"phone_code"` // 92
+}
+
+func countryView(c store.Country) *CountryView {
+	return &CountryView{ID: c.ID, ISO2: c.ISO2, ISO3: c.ISO3, Name: c.Name, PhoneCode: c.PhoneCode}
+}
+
+// UserView is the account as the client needs it.
+type UserView struct {
+	ID            int64        `json:"id,string"` // int64 as a string: JS loses precision past 2^53
+	Username      string       `json:"username"`
+	FullName      string       `json:"full_name"`
+	Email         string       `json:"email"`
+	Phone         string       `json:"phone"`
+	EmailVerified bool         `json:"email_verified"`
+	AvatarURL     string       `json:"avatar_url"`
+	Location      string       `json:"location"`
+	Bio           string       `json:"bio"`
+	Country       *CountryView `json:"country"`
+	CreatedAt     time.Time    `json:"created_at"`
+}
+
+// TokenPair is the credential half of a session. Both absolute timestamps and
+// relative seconds are sent: clocks on phones are wrong often enough that a
+// client should schedule refresh off `expires_in`, not off wall time.
+type TokenPair struct {
+	TokenType        string    `json:"token_type"`
+	AccessToken      string    `json:"access_token"`
+	AccessExpiresIn  int64     `json:"access_expires_in"`
+	AccessExpiresAt  time.Time `json:"access_expires_at"`
+	RefreshToken     string    `json:"refresh_token"`
+	RefreshExpiresIn int64     `json:"refresh_expires_in"`
+	RefreshExpiresAt time.Time `json:"refresh_expires_at"`
+}
+
+// Session is the result of a successful signup/login/refresh. It is one
+// response containing everything the app needs to render its first screen:
+// identity, authority, and credentials. No follow-up round trip.
 type Session struct {
-	UserID        int64     `json:"user_id,string"`
-	Username      string    `json:"username"`
-	Created       bool      `json:"created,omitempty"` // true when google auth created the account
-	AccessToken   string    `json:"access_token"`
-	AccessExpires time.Time `json:"access_expires"`
-	RefreshToken  string    `json:"refresh_token"`
+	User              UserView                 `json:"user"`
+	Roles             []string                 `json:"roles"`
+	Permissions       []string                 `json:"permissions"`
+	ScopedPermissions []authz.ScopePermissions `json:"scoped_permissions"`
+	Tokens            TokenPair                `json:"tokens"`
+	Created           bool                     `json:"created"` // true when this call created the account
 }
 
 // SignupEmailInput is the email signup request.
@@ -126,7 +214,6 @@ func (s *Service) SignupEmail(ctx context.Context, in SignupEmailInput) (Session
 	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
 	in.Username = strings.TrimSpace(in.Username)
 	in.FullName = strings.TrimSpace(in.FullName)
-	in.Country = strings.ToUpper(strings.TrimSpace(in.Country))
 	switch {
 	case in.FullName == "" || len(in.FullName) > 80:
 		return Session{}, httpx.E(http.StatusBadRequest, "invalid_full_name", "Enter your full name (max 80 characters).")
@@ -134,8 +221,10 @@ func (s *Service) SignupEmail(ctx context.Context, in SignupEmailInput) (Session
 		return Session{}, httpx.E(http.StatusBadRequest, "invalid_username", "Username must be 3-30 letters, numbers, dots or underscores.")
 	case !ValidEmail(in.Email):
 		return Session{}, httpx.E(http.StatusBadRequest, "invalid_email", "Enter a valid email address.")
-	case !ValidCountry(in.Country):
-		return Session{}, httpx.E(http.StatusBadRequest, "invalid_country", "Country must be a 2-letter code.")
+	}
+	country, countryID, ok := s.resolveCountry(in.Country)
+	if !ok {
+		return Session{}, httpx.E(http.StatusBadRequest, "invalid_country", "Select your country.")
 	}
 	if err := password.CheckPolicy(in.Password); err != nil {
 		return Session{}, httpx.E(http.StatusBadRequest, "weak_password", "Password must be 8-128 characters.")
@@ -145,7 +234,7 @@ func (s *Service) SignupEmail(ctx context.Context, in SignupEmailInput) (Session
 	if err != nil {
 		return Session{}, err
 	}
-	if failed, err := s.enforceSignupGates(ctx, deviceID, in.Device.Key, in.Email, in.Country, func(o int16, m string) { log(deviceID, 0, o, m) }); err != nil || failed != nil {
+	if failed, err := s.enforceSignupGates(ctx, deviceID, in.Device.Key, in.Email, country, func(o int16, m string) { log(deviceID, 0, o, m) }); err != nil || failed != nil {
 		if failed != nil {
 			return Session{}, failed
 		}
@@ -158,8 +247,10 @@ func (s *Service) SignupEmail(ctx context.Context, in SignupEmailInput) (Session
 	}
 	userID := s.ids.Next()
 	err = s.store.CreateUser(ctx, store.NewUser{
-		ID: userID, Username: in.Username, Email: in.Email, Country: in.Country,
+		ID: userID, Username: in.Username, Email: in.Email,
+		Country: country, CountryID: countryID,
 		FullName: in.FullName, Location: in.Location, PasswordHash: hash, DeviceID: deviceID,
+		RoleID: s.defaultRoleID(),
 	})
 	if err != nil {
 		if constraint, ok := store.UniqueViolation(err); ok {
@@ -170,7 +261,13 @@ func (s *Service) SignupEmail(ctx context.Context, in SignupEmailInput) (Session
 	}
 
 	log(deviceID, userID, store.OutcomeOK, "account created")
-	return s.issueSession(ctx, userID, in.Username, deviceID, false)
+	// Email verification is issued but never gates login: users routinely fail
+	// to receive mail on mobile, and locking them out of an account they just
+	// created is the single most expensive onboarding bug there is. The flag
+	// gates privileged actions instead, via the account.verified_badge
+	// permission and per-feature checks.
+	s.sendCode(ctx, userID, in.Email, store.PurposeEmailVerify)
+	return s.issueSession(ctx, userID, deviceID, false)
 }
 
 // ─── login (email OR username OR phone) ──────────────────────────────────────
@@ -243,7 +340,7 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (Session, error) {
 		return Session{}, fmt.Errorf("link device: %w", err)
 	}
 	log(deviceID, user.ID, store.OutcomeOK, "login ok")
-	return s.issueSession(ctx, user.ID, user.Username, deviceID, false)
+	return s.issueSession(ctx, user.ID, deviceID, false)
 }
 
 // ─── google signup-or-login ──────────────────────────────────────────────────
@@ -308,7 +405,7 @@ func (s *Service) Google(ctx context.Context, in GoogleInput) (Session, error) {
 			return Session{}, fmt.Errorf("link device: %w", err)
 		}
 		log(deviceID, user.ID, claims.Email, store.OutcomeOK, "google login")
-		return s.issueSession(ctx, user.ID, user.Username, deviceID, false)
+		return s.issueSession(ctx, user.ID, deviceID, false)
 	}
 
 	// Verified email matching an existing account → link + login.
@@ -327,7 +424,7 @@ func (s *Service) Google(ctx context.Context, in GoogleInput) (Session, error) {
 				return Session{}, fmt.Errorf("link device: %w", err)
 			}
 			log(deviceID, user.ID, claims.Email, store.OutcomeOK, "google linked to existing email account")
-			return s.issueSession(ctx, user.ID, user.Username, deviceID, false)
+			return s.issueSession(ctx, user.ID, deviceID, false)
 		}
 	}
 
@@ -335,10 +432,11 @@ func (s *Service) Google(ctx context.Context, in GoogleInput) (Session, error) {
 	if !s.settings.SignupEnabled() {
 		return Session{}, httpx.E(http.StatusServiceUnavailable, "feature_disabled", "Signup is temporarily unavailable.")
 	}
-	country := strings.ToUpper(strings.TrimSpace(in.Country))
-	if !ValidCountry(country) {
-		country = ""
-	}
+	// Google gives us no country, so the client reports the SIM/locale country.
+	// A missing or unknown value is not fatal here — the account is created
+	// without one and the user can set it later, because failing a one-tap
+	// social signup over a geo hint would be absurd.
+	country, countryID, _ := s.resolveCountry(in.Country)
 	if failed, gerr := s.enforceSignupGates(ctx, deviceID, in.Device.Key, claims.Email, country,
 		func(o int16, m string) { log(deviceID, 0, claims.Email, o, m) }); gerr != nil || failed != nil {
 		if failed != nil {
@@ -357,8 +455,13 @@ func (s *Service) Google(ctx context.Context, in GoogleInput) (Session, error) {
 		email = strings.ToLower(claims.Email)
 	}
 	err = s.store.CreateUser(ctx, store.NewUser{
-		ID: newID, Username: username, Email: email, Country: country,
+		ID: newID, Username: username, Email: email,
+		Country: country, CountryID: countryID,
 		FullName: strings.TrimSpace(claims.Name), DeviceID: deviceID,
+		// Google already proved the address, so these accounts skip the
+		// verification code entirely.
+		EmailVerified: claims.EmailVerified && email != "",
+		RoleID:        s.defaultRoleID(),
 		OAuthProvider: store.ProviderGoogle, OAuthUID: claims.UID, OAuthEmail: claims.Email,
 	})
 	if err != nil {
@@ -369,7 +472,7 @@ func (s *Service) Google(ctx context.Context, in GoogleInput) (Session, error) {
 		return Session{}, fmt.Errorf("create user: %w", err)
 	}
 	log(deviceID, newID, claims.Email, store.OutcomeOK, "google account created")
-	return s.issueSession(ctx, newID, username, deviceID, true)
+	return s.issueSession(ctx, newID, deviceID, true)
 }
 
 // ─── password activation for social accounts ─────────────────────────────────
@@ -451,7 +554,10 @@ func (s *Service) Refresh(ctx context.Context, rawToken, ip string) (Session, er
 		return Session{}, err
 	}
 	newID := s.ids.Next()
-	err = s.store.RotateRefreshToken(ctx, tok.ID, newID, tok.FamilyID, tok.UserID, tok.DeviceID, newHash, time.Now().Add(RefreshTTL))
+	// The window slides on every refresh, so an app used at least once every
+	// 72 hours never reaches the forced sign-in modal.
+	refreshExpires := time.Now().Add(RefreshTTL)
+	err = s.store.RotateRefreshToken(ctx, tok.ID, newID, tok.FamilyID, tok.UserID, tok.DeviceID, newHash, refreshExpires)
 	if errors.Is(err, store.ErrNotFound) {
 		log(store.OutcomeTokenReuse, "rotation race; family revoked")
 		_ = s.store.RevokeFamily(ctx, tok.FamilyID)
@@ -461,16 +567,8 @@ func (s *Service) Refresh(ctx context.Context, rawToken, ip string) (Session, er
 		return Session{}, fmt.Errorf("rotate: %w", err)
 	}
 
-	access, err := s.issuer.Issue(tok.UserID, tok.DeviceID, s.cell, time.Now())
-	if err != nil {
-		return Session{}, fmt.Errorf("issue access: %w", err)
-	}
 	log(store.OutcomeOK, "refreshed")
-	return Session{
-		UserID: tok.UserID, Username: user.Username,
-		AccessToken: access, AccessExpires: time.Now().Add(tokens.AccessTTL),
-		RefreshToken: newRaw,
-	}, nil
+	return s.buildSession(ctx, user.ID, tok.DeviceID, newRaw, refreshExpires, false)
 }
 
 // Logout revokes the session family of the presented refresh token.
@@ -610,24 +708,91 @@ func (s *Service) enforceDeviceLimit(ctx context.Context, deviceID, userID int64
 	return nil
 }
 
-func (s *Service) issueSession(ctx context.Context, userID int64, username string, deviceID int64, created bool) (Session, error) {
+func (s *Service) issueSession(ctx context.Context, userID int64, deviceID int64, created bool) (Session, error) {
 	raw, hash, err := newRefreshSecret()
 	if err != nil {
 		return Session{}, err
 	}
+	now := time.Now()
 	id := s.ids.Next()
-	if err := s.store.CreateRefreshToken(ctx, id, id, userID, deviceID, hash, time.Now().Add(RefreshTTL)); err != nil {
+	if err := s.store.CreateRefreshToken(ctx, id, id, userID, deviceID, hash, now.Add(RefreshTTL)); err != nil {
 		return Session{}, fmt.Errorf("refresh create: %w", err)
 	}
-	access, err := s.issuer.Issue(userID, deviceID, s.cell, time.Now())
+	return s.buildSession(ctx, userID, deviceID, raw, now.Add(RefreshTTL), created)
+}
+
+// buildSession assembles the full payload around an already-persisted refresh
+// token. Signup, login, Google and refresh all funnel through here, so all
+// four responses are byte-for-byte the same shape.
+func (s *Service) buildSession(ctx context.Context, userID, deviceID int64, refreshRaw string, refreshExpires time.Time, created bool) (Session, error) {
+	now := time.Now()
+	access, err := s.issuer.Issue(userID, deviceID, s.cell, now)
 	if err != nil {
 		return Session{}, fmt.Errorf("issue access: %w", err)
 	}
+	account, err := s.store.GetAccount(ctx, userID)
+	if err != nil {
+		return Session{}, fmt.Errorf("load account: %w", err)
+	}
+	grants, err := s.grants.For(ctx, userID)
+	if err != nil {
+		return Session{}, fmt.Errorf("resolve grants: %w", err)
+	}
+
+	accessExpires := now.Add(tokens.AccessTTL)
 	return Session{
-		UserID: userID, Username: username, Created: created,
-		AccessToken: access, AccessExpires: time.Now().Add(tokens.AccessTTL),
-		RefreshToken: raw,
+		User:              s.userView(account),
+		Roles:             grants.RoleSlugs(),
+		Permissions:       grants.GlobalPermissions(),
+		ScopedPermissions: grants.ScopedPermissions(),
+		Tokens: TokenPair{
+			TokenType:        "Bearer",
+			AccessToken:      access,
+			AccessExpiresIn:  int64(tokens.AccessTTL.Seconds()),
+			AccessExpiresAt:  accessExpires,
+			RefreshToken:     refreshRaw,
+			RefreshExpiresIn: int64(time.Until(refreshExpires).Seconds()),
+			RefreshExpiresAt: refreshExpires,
+		},
+		Created: created,
 	}, nil
+}
+
+func (s *Service) userView(a store.Account) UserView {
+	view := UserView{
+		ID: a.ID, Username: a.Username, FullName: a.FullName,
+		Email: a.Email, Phone: a.Phone, EmailVerified: a.EmailVerified,
+		AvatarURL: a.AvatarURL, Location: a.Location, Bio: a.Bio,
+		CreatedAt: a.CreatedAt,
+	}
+	if a.CountryID != 0 {
+		if c, ok := s.ref.CountryByID(a.CountryID); ok {
+			view.Country = countryView(c)
+		}
+	} else if a.Country != "" {
+		if c, ok := s.ref.CountryByISO2(a.Country); ok {
+			view.Country = countryView(c)
+		}
+	}
+	return view
+}
+
+// Me returns the current session view without minting new tokens. The client
+// calls this on cold start to re-sync permissions that an admin may have
+// changed while the app was closed.
+func (s *Service) Me(ctx context.Context, userID int64) (UserView, []string, []string, []authz.ScopePermissions, error) {
+	account, err := s.store.GetAccount(ctx, userID)
+	if errors.Is(err, store.ErrNotFound) {
+		return UserView{}, nil, nil, nil, errInvalidSession
+	}
+	if err != nil {
+		return UserView{}, nil, nil, nil, fmt.Errorf("load account: %w", err)
+	}
+	grants, err := s.grants.For(ctx, userID)
+	if err != nil {
+		return UserView{}, nil, nil, nil, fmt.Errorf("resolve grants: %w", err)
+	}
+	return s.userView(account), grants.RoleSlugs(), grants.GlobalPermissions(), grants.ScopedPermissions(), nil
 }
 
 // availableUsername probes the base name, then salted variants.

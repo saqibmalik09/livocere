@@ -1,7 +1,16 @@
-// Package httpx: shared HTTP plumbing — JSON envelopes, structured errors,
-// request IDs, client IP extraction, body limits, and an in-memory token
-// bucket rate limiter (per-instance; the distributed limiter arrives with
-// the gateway/cache plane).
+// Package httpx is the single HTTP contract every Xani service speaks.
+//
+// EVERY response — success or failure, every endpoint, every version — is the
+// same four-key envelope so one client class can parse all of them:
+//
+//	{ "statusCode": 200, "error": false, "message": "OK", "data": { ... } }
+//	{ "statusCode": 409, "error": true,  "message": "That username is taken.",
+//	  "code": "duplicate_username", "data": {} }
+//
+// `data` is ALWAYS a JSON object (never null, never a bare array) so clients
+// can index it without null checks; lists live at `data.items`. `code` is the
+// stable machine string clients branch on — `message` is human text that may
+// be reworded or localized at any time and must never be parsed.
 package httpx
 
 import (
@@ -15,11 +24,12 @@ import (
 	"time"
 )
 
-// Error is a structured API error with a stable machine code.
+// Error is an API failure with a stable machine code.
 type Error struct {
-	Status  int    `json:"-"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Status  int            // HTTP status
+	Code    string         // stable machine code, e.g. "duplicate_email"
+	Message string         // human text, safe to show in UI
+	Fields  map[string]any // optional per-field validation detail
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
@@ -29,48 +39,102 @@ func E(status int, code, message string) *Error {
 	return &Error{Status: status, Code: code, Message: message}
 }
 
-type envelope struct {
-	Data  any    `json:"data,omitempty"`
-	Error *Error `json:"error,omitempty"`
+// WithFields attaches per-field validation detail, surfaced as data.fields.
+func (e *Error) WithFields(fields map[string]any) *Error {
+	e.Fields = fields
+	return e
 }
 
-// WriteJSON writes a success envelope.
-func WriteJSON(w http.ResponseWriter, status int, data any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(envelope{Data: data})
+// Envelope is the wire shape. Keys are fixed and always present (except the
+// error-only `code`), because clients decode one struct for every call.
+type Envelope struct {
+	StatusCode int    `json:"statusCode"`
+	Error      bool   `json:"error"`
+	Message    string `json:"message"`
+	Code       string `json:"code,omitempty"`
+	Data       any    `json:"data"`
 }
 
-// WriteError writes an error envelope; unknown errors become opaque 500s.
+var emptyData = struct{}{}
+
+// WriteJSON writes a success envelope. Pass nil data for "no body needed".
+func WriteJSON(w http.ResponseWriter, status int, message string, data any) {
+	if message == "" {
+		message = "OK"
+	}
+	if data == nil {
+		data = emptyData
+	}
+	write(w, Envelope{StatusCode: status, Error: false, Message: message, Data: data})
+}
+
+// WriteList writes a keyset-paginated collection. Lists are never the root of
+// `data`; they are `data.items` with `data.next_cursor` so a response can grow
+// new fields without breaking a single client.
+func WriteList(w http.ResponseWriter, message string, items any, nextCursor string) {
+	if items == nil {
+		items = []any{}
+	}
+	payload := map[string]any{"items": items}
+	if nextCursor != "" {
+		payload["next_cursor"] = nextCursor
+	}
+	WriteJSON(w, http.StatusOK, message, payload)
+}
+
+// WriteError writes a failure envelope. Unknown errors become opaque 500s so
+// internal detail (SQL, hostnames, stack shape) never reaches a client.
 func WriteError(w http.ResponseWriter, err error) {
 	var apiErr *Error
 	if !errors.As(err, &apiErr) {
-		slog.Error("internal error", "err", err)
-		apiErr = E(http.StatusInternalServerError, "internal", "Something went wrong. Try again.")
+		slog.Error("unhandled internal error", "err", err)
+		apiErr = E(http.StatusInternalServerError, "internal", "Something went wrong. Please try again.")
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(apiErr.Status)
-	_ = json.NewEncoder(w).Encode(envelope{Error: apiErr})
+	data := any(emptyData)
+	if len(apiErr.Fields) > 0 {
+		data = map[string]any{"fields": apiErr.Fields}
+	}
+	write(w, Envelope{
+		StatusCode: apiErr.Status,
+		Error:      true,
+		Message:    apiErr.Message,
+		Code:       apiErr.Code,
+		Data:       data,
+	})
+}
+
+func write(w http.ResponseWriter, env Envelope) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(env.StatusCode)
+	_ = json.NewEncoder(w).Encode(env)
 }
 
 // ReadJSON decodes a bounded request body into dst.
 func ReadJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) error {
+	if ct := r.Header.Get("Content-Type"); ct != "" && !strings.HasPrefix(ct, "application/json") {
+		return E(http.StatusUnsupportedMediaType, "unsupported_media_type", "Send JSON.")
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		return E(http.StatusBadRequest, "invalid_request", "Malformed request body.")
+		return E(http.StatusBadRequest, "invalid_request", "The request body could not be read.")
 	}
 	return nil
 }
 
-// ClientIP extracts the caller IP, trusting standard proxy headers.
+// ClientIP extracts the caller IP, trusting standard proxy headers (we run
+// behind nginx, which sets X-Forwarded-For).
 func ClientIP(r *http.Request) string {
 	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
 		if i := strings.IndexByte(fwd, ','); i > 0 {
 			return strings.TrimSpace(fwd[:i])
 		}
 		return strings.TrimSpace(fwd)
+	}
+	if ip := r.Header.Get("X-Real-IP"); ip != "" {
+		return strings.TrimSpace(ip)
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -79,9 +143,19 @@ func ClientIP(r *http.Request) string {
 	return host
 }
 
+// Bearer extracts the access token from the Authorization header.
+func Bearer(r *http.Request) (string, bool) {
+	header := r.Header.Get("Authorization")
+	token, ok := strings.CutPrefix(header, "Bearer ")
+	if !ok || token == "" {
+		return "", false
+	}
+	return token, true
+}
+
 // RateLimiter is a bounded in-memory token bucket per key. Old buckets are
-// evicted on sweep; memory is capped so hostile key cardinality cannot grow
-// the map without bound.
+// evicted on sweep, so hostile key cardinality cannot grow the map without
+// bound (the distributed limiter arrives with the cache plane).
 type RateLimiter struct {
 	mu       sync.Mutex
 	buckets  map[string]*bucket
@@ -142,11 +216,11 @@ func (l *RateLimiter) Allow(key string) bool {
 	return true
 }
 
-// LimitMiddleware rejects over-limit calls with 429, keyed by client IP.
+// LimitMiddleware rejects over-limit calls with 429, keyed by client IP+path.
 func LimitMiddleware(l *RateLimiter, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !l.Allow(ClientIP(r) + "|" + r.URL.Path) {
-			WriteError(w, E(http.StatusTooManyRequests, "rate_limited", "Too many attempts. Slow down."))
+			WriteError(w, E(http.StatusTooManyRequests, "rate_limited", "Too many attempts. Please wait a moment and try again."))
 			return
 		}
 		next.ServeHTTP(w, r)

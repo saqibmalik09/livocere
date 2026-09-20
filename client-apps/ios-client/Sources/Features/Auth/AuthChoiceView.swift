@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct AuthChoiceView: View {
+    var busy: Bool = false
+    var error: String = ""
     let onEmail: () -> Void
     let onProvider: (String) -> Void
     let onLogIn: () -> Void
@@ -61,9 +63,13 @@ struct AuthChoiceView: View {
                     .padding(.top, 8 * scale)
 
                 VStack(spacing: 10 * scale) {
-                    PrimaryCta(title: "Continue with Email", enabled: true, leading: {
-                        Icon.mail(20 * scale)
-                    }, action: onEmail)
+                    PrimaryCta(
+                        title: "Continue with Email",
+                        enabled: !busy,
+                        loading: busy,
+                        leading: { Icon.mail(20 * scale) },
+                        action: onEmail
+                    )
 
                     ProviderButton(label: "Continue with Google") {
                         onProvider("google")
@@ -81,6 +87,11 @@ struct AuthChoiceView: View {
                         onProvider("facebook")
                     } glyph: {
                         Icon.facebook(20 * scale)
+                    }
+
+                    if !error.isEmpty {
+                        AppText(error, style: Type.caption, color: Light.error, alignment: .center)
+                            .frame(maxWidth: .infinity)
                     }
                 }
                 .padding(.top, 32 * scale)

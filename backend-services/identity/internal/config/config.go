@@ -19,6 +19,10 @@ type Config struct {
 	WorkerID   int
 	// GoogleClientIDs seeds auth.google_client_ids when the DB value is empty.
 	GoogleClientIDs string
+	// EchoCodes returns verification codes in API responses and logs them.
+	// It is an env flag, not a database setting, so it cannot be turned on in
+	// production by editing app_settings.
+	EchoCodes bool
 }
 
 // Load reads and validates configuration from the environment.
@@ -30,6 +34,7 @@ func Load() (Config, error) {
 		CellID:          getint("CELL_ID", 0),
 		WorkerID:        getint("WORKER_ID", 0),
 		GoogleClientIDs: os.Getenv("GOOGLE_CLIENT_IDS"),
+		EchoCodes:       os.Getenv("AUTH_ECHO_CODES") == "1",
 	}
 	if cfg.DBURL == "" {
 		return cfg, errors.New("IDENTITY_DB_URL is required")

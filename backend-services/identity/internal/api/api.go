@@ -1,5 +1,8 @@
 // Package api exposes the identity HTTP surface (versioned /v1).
-// Handlers translate JSON ⇄ auth.Service; no business logic lives here.
+//
+// Handlers only translate JSON ⇄ auth.Service; no business rule lives here.
+// Every response goes through httpx, so the wire shape is identical on all
+// routes: { statusCode, error, message, data }.
 package api
 
 import (
@@ -9,6 +12,7 @@ import (
 	"time"
 
 	"xani.dev/identity/internal/auth"
+	"xani.dev/identity/internal/authz"
 	"xani.dev/identity/internal/settings"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
@@ -16,48 +20,136 @@ import (
 
 const maxBody = 64 << 10 // 64 KiB — auth payloads are tiny
 
+type handlers struct {
+	svc      *auth.Service
+	settings *settings.Cache
+}
+
 // New builds the router with rate limits on the abuse-prone routes.
 func New(svc *auth.Service, cache *settings.Cache) http.Handler {
 	mux := http.NewServeMux()
 	h := &handlers{svc: svc, settings: cache}
 
-	authLimit := httpx.NewRateLimiter(30, 10, 100_000)   // 30/min sustained per IP+route
-	strictLimit := httpx.NewRateLimiter(60, 20, 100_000) // signup + google (burst covers retries)
-	configLimit := httpx.NewRateLimiter(120, 30, 100_000)
+	// Limits are per IP+route. Codes and password attempts are the cheapest
+	// thing to brute force, so they get the tightest budget.
+	signupLimit := httpx.NewRateLimiter(60, 20, 100_000)
+	loginLimit := httpx.NewRateLimiter(30, 10, 100_000)
+	codeLimit := httpx.NewRateLimiter(10, 5, 100_000)
+	readLimit := httpx.NewRateLimiter(120, 30, 100_000)
 
-	mux.Handle("POST /v1/auth/signup", httpx.LimitMiddleware(strictLimit, http.HandlerFunc(h.signupEmail)))
-	mux.Handle("POST /v1/auth/google", httpx.LimitMiddleware(strictLimit, http.HandlerFunc(h.google)))
-	mux.Handle("POST /v1/auth/login", httpx.LimitMiddleware(authLimit, http.HandlerFunc(h.login)))
-	mux.Handle("POST /v1/auth/refresh", httpx.LimitMiddleware(authLimit, http.HandlerFunc(h.refresh)))
-	mux.Handle("POST /v1/auth/logout", httpx.LimitMiddleware(authLimit, http.HandlerFunc(h.logout)))
-	mux.Handle("POST /v1/auth/password/activate", httpx.LimitMiddleware(authLimit, http.HandlerFunc(h.activatePassword)))
-	mux.Handle("GET /v1/config", httpx.LimitMiddleware(configLimit, http.HandlerFunc(h.config)))
+	post := func(path string, limiter *httpx.RateLimiter, fn http.HandlerFunc) {
+		mux.Handle("POST "+path, httpx.LimitMiddleware(limiter, fn))
+	}
+	get := func(path string, limiter *httpx.RateLimiter, fn http.HandlerFunc) {
+		mux.Handle("GET "+path, httpx.LimitMiddleware(limiter, fn))
+	}
+
+	// ─── public: bootstrap and reference data ──────────────────────────────
+	get("/v1/config", readLimit, h.config)
+	get("/v1/countries", readLimit, h.countries)
+	get("/v1/countries/resolve", readLimit, h.resolveCountry)
+
+	// ─── public: authentication ────────────────────────────────────────────
+	post("/v1/auth/signup", signupLimit, h.signupEmail)
+	post("/v1/auth/google", signupLimit, h.google)
+	post("/v1/auth/login", loginLimit, h.login)
+	post("/v1/auth/refresh", loginLimit, h.refresh)
+	post("/v1/auth/logout", loginLimit, h.logout)
+
+	// ─── public: account recovery ──────────────────────────────────────────
+	post("/v1/auth/find-account", codeLimit, h.findAccount)
+	post("/v1/auth/password/forgot", codeLimit, h.forgotPassword)
+	post("/v1/auth/password/reset", codeLimit, h.resetPassword)
+
+	// ─── authenticated: self service ───────────────────────────────────────
+	get("/v1/auth/me", readLimit, h.authed(h.me))
+	post("/v1/auth/password/activate", loginLimit, h.authed(h.activatePassword))
+	post("/v1/auth/email/verify", codeLimit, h.authed(h.verifyEmail))
+	post("/v1/auth/email/resend", codeLimit, h.authed(h.resendEmailCode))
+
+	// ─── authenticated + permission gated: roles and permissions ───────────
+	get("/v1/rbac/catalog", readLimit, h.authed(h.requirePerm("admin.view_dashboard", h.rbacCatalog)))
+	get("/v1/rbac/users/{id}", readLimit, h.authed(h.requirePerm("admin.assign_roles", h.userAccess)))
+	post("/v1/rbac/users/{id}/roles", loginLimit, h.authed(h.requirePerm("admin.assign_roles", h.assignRole)))
+	post("/v1/rbac/users/{id}/roles/revoke", loginLimit, h.authed(h.requirePerm("admin.assign_roles", h.revokeRole)))
+	post("/v1/rbac/users/{id}/permissions", loginLimit, h.authed(h.requirePerm("admin.manage_permissions", h.setUserPermission)))
+
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
 
-	return logMiddleware(rootOr(mux))
+	// Catch-all so an unmatched path answers in the same envelope as everything
+	// else. Without it the mux replies with Go's bare "404 page not found"
+	// text, which the client's single decoder cannot parse — it would surface
+	// as "the server sent something unexpected" instead of "wrong URL".
+	mux.HandleFunc("/", h.fallback)
+
+	return logMiddleware(mux)
 }
 
-func rootOr(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-			httpx.WriteJSON(w, http.StatusOK, map[string]any{
-				"service": "identity",
-				"health":  "/healthz",
-				"config":  "/v1/config",
-			})
+func (h *handlers) fallback(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		httpx.WriteJSON(w, http.StatusOK, "identity service", map[string]any{
+			"service": "identity",
+			"health":  "/healthz",
+			"config":  "/v1/config",
+		})
+		return
+	}
+	httpx.WriteError(w, httpx.E(http.StatusNotFound, "not_found", "That endpoint does not exist."))
+}
+
+// ─── authentication middleware ───────────────────────────────────────────────
+
+// principal is the verified caller plus its resolved authority.
+type principal struct {
+	UserID   int64
+	DeviceID int64
+	Grants   *authz.Grants
+}
+
+type authedHandler func(w http.ResponseWriter, r *http.Request, p principal)
+
+// authed verifies the bearer token locally (no database round trip — the
+// token is signed and self-describing) and resolves the caller's permissions
+// from the cached engine.
+func (h *handlers) authed(next authedHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		token, ok := httpx.Bearer(r)
+		if !ok {
+			httpx.WriteError(w, httpx.E(http.StatusUnauthorized, "unauthorized", "Sign in required."))
 			return
 		}
-		next.ServeHTTP(w, r)
-	})
+		claims, err := h.svc.VerifyAccess(token)
+		if err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		grants, err := h.svc.Grants().For(r.Context(), claims.UserID)
+		if err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		next(w, r, principal{UserID: claims.UserID, DeviceID: claims.DeviceID, Grants: grants})
+	}
 }
 
-type handlers struct {
-	svc      *auth.Service
-	settings *settings.Cache
+// requirePerm gates a handler on a global permission. Scoped checks (this
+// agency, this live room) happen inside the handler, where the scope id is
+// known.
+func (h *handlers) requirePerm(slug string, next authedHandler) authedHandler {
+	return func(w http.ResponseWriter, r *http.Request, p principal) {
+		if !p.Grants.CanSlug(slug, store.ScopeGlobal, 0) {
+			httpx.WriteError(w, httpx.E(http.StatusForbidden, "forbidden",
+				"You do not have permission to do that."))
+			return
+		}
+		next(w, r, p)
+	}
 }
+
+// ─── shared DTOs ─────────────────────────────────────────────────────────────
 
 type deviceDTO struct {
 	Key      string `json:"key"`
@@ -76,158 +168,6 @@ func (d deviceDTO) toInfo() auth.DeviceInfo {
 		platform = store.PlatformWeb
 	}
 	return auth.DeviceInfo{Key: d.Key, Platform: platform, Model: d.Model}
-}
-
-func (h *handlers) signupEmail(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		FullName string    `json:"full_name"`
-		Username string    `json:"username"`
-		Email    string    `json:"email"`
-		Password string    `json:"password"`
-		Country  string    `json:"country"`
-		Location string    `json:"location"`
-		Device   deviceDTO `json:"device"`
-	}
-	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	session, err := h.svc.SignupEmail(r.Context(), auth.SignupEmailInput{
-		FullName: req.FullName, Username: req.Username, Email: req.Email,
-		Password: req.Password, Country: req.Country, Location: req.Location,
-		Device: req.Device.toInfo(), IP: httpx.ClientIP(r),
-	})
-	if err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusCreated, session)
-}
-
-func (h *handlers) google(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		IDToken string    `json:"id_token"`
-		Country string    `json:"country"`
-		Device  deviceDTO `json:"device"`
-	}
-	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	session, err := h.svc.Google(r.Context(), auth.GoogleInput{
-		IDToken: req.IDToken, Country: req.Country,
-		Device: req.Device.toInfo(), IP: httpx.ClientIP(r),
-	})
-	if err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	status := http.StatusOK
-	if session.Created {
-		status = http.StatusCreated
-	}
-	httpx.WriteJSON(w, status, session)
-}
-
-func (h *handlers) login(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Identifier string    `json:"identifier"` // email OR username OR phone
-		Password   string    `json:"password"`
-		Device     deviceDTO `json:"device"`
-	}
-	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	session, err := h.svc.Login(r.Context(), auth.LoginInput{
-		Identifier: req.Identifier, Password: req.Password,
-		Device: req.Device.toInfo(), IP: httpx.ClientIP(r),
-	})
-	if err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, session)
-}
-
-func (h *handlers) refresh(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		RefreshToken string `json:"refresh_token"`
-	}
-	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	session, err := h.svc.Refresh(r.Context(), req.RefreshToken, httpx.ClientIP(r))
-	if err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, session)
-}
-
-func (h *handlers) logout(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		RefreshToken string `json:"refresh_token"`
-	}
-	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	if err := h.svc.Logout(r.Context(), req.RefreshToken, httpx.ClientIP(r)); err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-func (h *handlers) activatePassword(w http.ResponseWriter, r *http.Request) {
-	claims, err := bearerClaims(h, r)
-	if err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	var req struct {
-		NewPassword     string `json:"new_password"`
-		ConfirmPassword string `json:"confirm_password"`
-	}
-	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	if err := h.svc.ActivatePassword(r.Context(), claims.UserID, req.NewPassword, req.ConfirmPassword, httpx.ClientIP(r)); err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"password_login_active": true})
-}
-
-// config is the public bootstrap: app name and enabled features. The app
-// name changes from the dashboard (app_settings), never a client release.
-func (h *handlers) config(w http.ResponseWriter, r *http.Request) {
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"app_name":       h.settings.AppName(),
-		"signup_enabled": h.settings.SignupEnabled(),
-		"google_enabled": h.settings.GoogleEnabled() && len(h.settings.GoogleClientIDs()) > 0,
-	})
-}
-
-func bearerClaims(h *handlers, r *http.Request) (claims struct {
-	UserID   int64
-	DeviceID int64
-}, err error) {
-	header := r.Header.Get("Authorization")
-	token, ok := strings.CutPrefix(header, "Bearer ")
-	if !ok || token == "" {
-		return claims, httpx.E(http.StatusUnauthorized, "unauthorized", "Sign in required.")
-	}
-	verified, err := h.svc.VerifyAccess(token)
-	if err != nil {
-		return claims, err
-	}
-	claims.UserID = verified.UserID
-	claims.DeviceID = verified.DeviceID
-	return claims, nil
 }
 
 func logMiddleware(next http.Handler) http.Handler {

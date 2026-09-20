@@ -1,0 +1,235 @@
+package app.xani.core.net
+
+import androidx.compose.runtime.Immutable
+import org.json.JSONObject
+
+/**
+ * A country carries all three identifiers at once — numeric id, ISO alpha-2 and
+ * calling code — so a picker can show "Pakistan +92" and a signup can post an
+ * unambiguous value without a second lookup.
+ */
+@Immutable
+data class Country(
+    val id: Int,
+    val iso2: String,
+    val iso3: String,
+    val name: String,
+    val phoneCode: Int,
+) {
+    val dialCode: String get() = "+$phoneCode"
+
+    companion object {
+        fun from(json: JSONObject) = Country(
+            id = json.int("id"),
+            iso2 = json.str("iso2"),
+            iso3 = json.str("iso3"),
+            name = json.str("name"),
+            phoneCode = json.int("phone_code"),
+        )
+    }
+}
+
+@Immutable
+data class AccountUser(
+    val id: Long,
+    val username: String,
+    val fullName: String,
+    val email: String,
+    val phone: String,
+    val emailVerified: Boolean,
+    val avatarUrl: String,
+    val location: String,
+    val bio: String,
+    val country: Country?,
+) {
+    companion object {
+        val Empty = AccountUser(0, "", "", "", "", false, "", "", "", null)
+
+        fun from(json: JSONObject) = AccountUser(
+            id = json.id("id"),
+            username = json.str("username"),
+            fullName = json.str("full_name"),
+            email = json.str("email"),
+            phone = json.str("phone"),
+            emailVerified = json.bool("email_verified"),
+            avatarUrl = json.str("avatar_url"),
+            location = json.str("location"),
+            bio = json.str("bio"),
+            country = json.obj("country")?.let(Country::from),
+        )
+    }
+}
+
+/**
+ * Permissions that apply only inside one target — one live room, one agency, one
+ * country. This is how a single account can be an ordinary user everywhere and an
+ * agency admin inside agency 42.
+ */
+@Immutable
+data class ScopedPermissions(
+    val scopeType: Int,
+    val scopeId: Long,
+    val permissions: Set<String>,
+) {
+    companion object {
+        fun from(json: JSONObject) = ScopedPermissions(
+            scopeType = json.int("scope_type"),
+            scopeId = json.id("scope_id"),
+            permissions = json.strings("permissions").toSet(),
+        )
+    }
+}
+
+/** Scope ids agreed with the server (`store.Scope*`). */
+object Scope {
+    const val GLOBAL = 1
+    const val LIVE_ROOM = 2
+    const val AGENCY = 3
+    const val COUNTRY = 4
+}
+
+/**
+ * What the signed-in account may do.
+ *
+ * Roles are labels for display ("Host", "Agency Admin"); every gate in the UI
+ * checks a [permissions] entry instead, so adding a role on the server never needs
+ * a client release.
+ */
+@Immutable
+data class Access(
+    val roles: List<String> = emptyList(),
+    val permissions: Set<String> = emptySet(),
+    val scoped: List<ScopedPermissions> = emptyList(),
+) {
+    /** Platform-wide check. */
+    fun can(permission: String): Boolean = permission in permissions
+
+    /**
+     * Scoped check. A permission held globally wins everywhere, which is what makes
+     * a platform moderator able to act inside a room they were never assigned to.
+     */
+    fun can(permission: String, scopeType: Int, scopeId: Long): Boolean =
+        permission in permissions ||
+            scoped.any {
+                it.scopeType == scopeType && it.scopeId == scopeId && permission in it.permissions
+            }
+
+    fun hasRole(role: String): Boolean = role in roles
+
+    companion object {
+        val None = Access()
+
+        fun from(json: JSONObject) = Access(
+            roles = json.strings("roles"),
+            permissions = json.strings("permissions").toSet(),
+            scoped = json.objects("scoped_permissions").map(ScopedPermissions::from),
+        )
+    }
+}
+
+/**
+ * Tokens as the server issued them. [accessExpiresAtMillis] is computed from the
+ * server's *relative* `expires_in` rather than its absolute timestamp, because phone
+ * clocks are wrong often enough that trusting wall time logs people out at random.
+ */
+@Immutable
+data class Tokens(
+    val accessToken: String,
+    val refreshToken: String,
+    val accessExpiresAtMillis: Long,
+    val refreshExpiresAtMillis: Long,
+) {
+    fun isAccessExpired(nowMillis: Long, skewMillis: Long = 30_000L): Boolean =
+        nowMillis >= accessExpiresAtMillis - skewMillis
+
+    fun isRefreshExpired(nowMillis: Long): Boolean = nowMillis >= refreshExpiresAtMillis
+
+    companion object {
+        val Empty = Tokens("", "", 0L, 0L)
+
+        fun from(json: JSONObject, nowMillis: Long): Tokens {
+            val accessIn = json.long("access_expires_in", 600L)
+            val refreshIn = json.long("refresh_expires_in", 72 * 3600L)
+            return Tokens(
+                accessToken = json.str("access_token"),
+                refreshToken = json.str("refresh_token"),
+                accessExpiresAtMillis = nowMillis + accessIn * 1000L,
+                refreshExpiresAtMillis = nowMillis + refreshIn * 1000L,
+            )
+        }
+    }
+}
+
+/** One response that carries identity, authority and credentials. */
+@Immutable
+data class Session(
+    val user: AccountUser,
+    val access: Access,
+    val tokens: Tokens,
+    val created: Boolean,
+) {
+    companion object {
+        fun from(json: JSONObject, nowMillis: Long) = Session(
+            user = json.obj("user")?.let(AccountUser::from) ?: AccountUser.Empty,
+            access = Access.from(json),
+            tokens = json.obj("tokens")?.let { Tokens.from(it, nowMillis) } ?: Tokens.Empty,
+            created = json.bool("created"),
+        )
+    }
+}
+
+/** Server bootstrap: the app name and which sign-in methods are live. */
+@Immutable
+data class AppConfig(
+    val appName: String,
+    val signupEnabled: Boolean,
+    val googleEnabled: Boolean,
+    val sessionHours: Int,
+    val codeResendSeconds: Int,
+) {
+    companion object {
+        fun from(json: JSONObject) = AppConfig(
+            appName = json.str("app_name"),
+            signupEnabled = json.bool("signup_enabled", true),
+            googleEnabled = json.bool("google_enabled"),
+            sessionHours = json.int("session_hours", 72),
+            codeResendSeconds = json.int("code_resend_seconds", 60),
+        )
+    }
+}
+
+/** Answer to "which account is this?" — a masked hint, never a yes/no. */
+@Immutable
+data class AccountHint(
+    val found: Boolean,
+    val maskedTo: String,
+    val channel: String,
+    val hasSocial: Boolean,
+) {
+    companion object {
+        fun from(json: JSONObject) = AccountHint(
+            found = json.bool("found"),
+            maskedTo = json.str("masked_to"),
+            channel = json.str("channel"),
+            hasSocial = json.bool("has_social"),
+        )
+    }
+}
+
+/** Result of asking for a verification or reset code. */
+@Immutable
+data class CodeIssued(
+    val sent: Boolean,
+    val maskedTo: String,
+    val retryAfterSeconds: Int,
+    val debugCode: String,
+) {
+    companion object {
+        fun from(json: JSONObject) = CodeIssued(
+            sent = json.bool("sent"),
+            maskedTo = json.str("masked_to"),
+            retryAfterSeconds = json.int("retry_after_seconds", 60),
+            debugCode = json.str("debug_code"),
+        )
+    }
+}

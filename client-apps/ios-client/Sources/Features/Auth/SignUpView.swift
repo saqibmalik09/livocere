@@ -5,10 +5,15 @@ private let fullNameMax = 30
 private let usernameMax = 24
 private let usernameMin = 2
 
+/// Matches the server's password policy so the two cannot drift.
+private let passwordMin = 8
+
 struct SignUpView: View {
+    let busy: Bool
+    let error: String
     let onBack: () -> Void
     let onHelp: () -> Void
-    let onContinue: (String) -> Void
+    let onSubmit: (SignUpForm) -> Void
 
     @Environment(\.brand) private var brand
     @Environment(\.uiScale) private var scale
@@ -25,7 +30,7 @@ struct SignUpView: View {
         fullName.trimmingCharacters(in: .whitespaces).count >= 2
             && username.count >= usernameMin
             && isPlausibleEmail(email)
-            && password.count >= 6
+            && password.count >= passwordMin
             && (age ?? 0) >= minimumAgeYears
     }
 
@@ -91,7 +96,7 @@ struct SignUpView: View {
 
                     PasswordField(
                         value: $password,
-                        placeholder: "Password (at least 6 characters)",
+                        placeholder: "Password (at least \(passwordMin) characters)",
                         showStrength: true,
                         submitLabel: .done
                     )
@@ -103,8 +108,19 @@ struct SignUpView: View {
             .padding(.horizontal, 28 * scale)
 
             VStack(spacing: 14 * scale) {
-                PrimaryCta(title: "Continue", enabled: valid, trailingArrow: true) {
-                    onContinue(email)
+                if !error.isEmpty {
+                    AppText(error, style: Type.caption, color: Light.error, alignment: .center)
+                }
+
+                PrimaryCta(title: "Continue", enabled: valid, loading: busy, trailingArrow: true) {
+                    onSubmit(
+                        SignUpForm(
+                            fullName: fullName,
+                            username: username,
+                            email: email,
+                            password: password
+                        )
+                    )
                 }
 
                 HStack(spacing: 4 * scale) {

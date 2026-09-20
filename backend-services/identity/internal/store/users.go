@@ -7,13 +7,16 @@ import (
 
 // User mirrors the lean users row: identifiers and state only.
 type User struct {
-	ID        int64
-	Username  string
-	Email     string // empty when unset
-	Phone     string // empty when unset
-	Country   string
-	State     int16
-	CreatedAt time.Time
+	ID            int64
+	Username      string
+	Email         string // empty when unset
+	Phone         string // empty when unset
+	Country       string // denormalized ISO alpha-2, read on every ban check
+	CountryID     int16  // ISO numeric id, join key for display
+	State         int16
+	EmailVerified bool
+	PhoneVerified bool
+	CreatedAt     time.Time
 }
 
 // User states.
@@ -33,7 +36,21 @@ const (
 	ByPhone
 )
 
-const userCols = `id, username, coalesce(email::text,''), coalesce(phone,''), coalesce(country,''), state, created_at`
+const userCols = `id, username, coalesce(email::text,''), coalesce(phone,''),
+	coalesce(country,''), coalesce(country_id,0), state,
+	email_verified_at IS NOT NULL, phone_verified_at IS NOT NULL, created_at`
+
+func scanUser(row interface {
+	Scan(dest ...any) error
+}) (User, error) {
+	var u User
+	err := row.Scan(&u.ID, &u.Username, &u.Email, &u.Phone, &u.Country, &u.CountryID,
+		&u.State, &u.EmailVerified, &u.PhoneVerified, &u.CreatedAt)
+	if noRows(err) {
+		return User{}, ErrNotFound
+	}
+	return u, err
+}
 
 // GetUserByIdentifier resolves a user by username, email, or phone — each a
 // single unique-index lookup.
@@ -45,26 +62,60 @@ func (s *Store) GetUserByIdentifier(ctx context.Context, kind IdentifierKind, va
 	case ByPhone:
 		col = "phone"
 	}
-	var u User
-	err := s.pool.QueryRow(ctx,
-		`SELECT `+userCols+` FROM users WHERE `+col+` = $1`, value,
-	).Scan(&u.ID, &u.Username, &u.Email, &u.Phone, &u.Country, &u.State, &u.CreatedAt)
-	if noRows(err) {
-		return User{}, ErrNotFound
-	}
-	return u, err
+	return scanUser(s.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE `+col+` = $1`, value))
 }
 
 // GetUserByID fetches a user by primary key.
 func (s *Store) GetUserByID(ctx context.Context, id int64) (User, error) {
-	var u User
+	return scanUser(s.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = $1`, id))
+}
+
+// Account is the /v1/auth/me payload: user row joined to its profile in one
+// query. Never two round trips for one screen.
+type Account struct {
+	User
+	FullName  string
+	Location  string
+	AvatarURL string
+	Bio       string
+}
+
+// GetAccount reads the user + profile in a single indexed join.
+func (s *Store) GetAccount(ctx context.Context, id int64) (Account, error) {
+	var a Account
 	err := s.pool.QueryRow(ctx,
-		`SELECT `+userCols+` FROM users WHERE id = $1`, id,
-	).Scan(&u.ID, &u.Username, &u.Email, &u.Phone, &u.Country, &u.State, &u.CreatedAt)
+		`SELECT u.id, u.username, coalesce(u.email::text,''), coalesce(u.phone,''),
+		        coalesce(u.country,''), coalesce(u.country_id,0), u.state,
+		        u.email_verified_at IS NOT NULL, u.phone_verified_at IS NOT NULL, u.created_at,
+		        coalesce(p.full_name,''), coalesce(p.location,''),
+		        coalesce(p.avatar_url,''), coalesce(p.bio,'')
+		 FROM users u
+		 LEFT JOIN profiles p ON p.user_id = u.id
+		 WHERE u.id = $1`, id,
+	).Scan(&a.ID, &a.Username, &a.Email, &a.Phone, &a.Country, &a.CountryID, &a.State,
+		&a.EmailVerified, &a.PhoneVerified, &a.CreatedAt,
+		&a.FullName, &a.Location, &a.AvatarURL, &a.Bio)
 	if noRows(err) {
-		return User{}, ErrNotFound
+		return Account{}, ErrNotFound
 	}
-	return u, err
+	return a, err
+}
+
+// MarkEmailVerified is idempotent.
+func (s *Store) MarkEmailVerified(ctx context.Context, userID int64) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE users SET email_verified_at = now()
+		 WHERE id = $1 AND email_verified_at IS NULL`, userID)
+	return err
+}
+
+// SetCountry updates both the denormalized iso2 and the FK together so they
+// can never disagree.
+func (s *Store) SetCountry(ctx context.Context, userID int64, iso2 string, countryID int16) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE users SET country = $2, country_id = $3 WHERE id = $1`,
+		userID, iso2, countryID)
+	return err
 }
 
 // NewUser holds everything created at signup, written in ONE transaction.
@@ -73,11 +124,17 @@ type NewUser struct {
 	Username     string
 	Email        string // optional
 	Phone        string // optional
-	Country      string // optional ISO-3166-1 alpha-2
+	Country      string // optional ISO-3166-1 alpha-2, e.g. "PK"
+	CountryID    int16  // optional ISO numeric id, e.g. 586
 	FullName     string
 	Location     string // optional
 	PasswordHash string // empty => social-only account (credentials row skipped)
 	DeviceID     int64
+	// EmailVerified is true only when the provider already proved it (Google),
+	// never on self-declared email signup.
+	EmailVerified bool
+	// RoleID is the role granted at global scope on creation.
+	RoleID int16
 	// OAuth link, optional (google signup).
 	OAuthProvider int16
 	OAuthUID      string
@@ -95,9 +152,10 @@ func (s *Store) CreateUser(ctx context.Context, n NewUser) error {
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO users (id, username, email, phone, country)
-		 VALUES ($1, $2, nullif($3,''), nullif($4,''), nullif($5,''))`,
-		n.ID, n.Username, n.Email, n.Phone, n.Country,
+		`INSERT INTO users (id, username, email, phone, country, country_id, email_verified_at)
+		 VALUES ($1, $2, nullif($3,''), nullif($4,''), nullif($5,''), nullif($6,0)::smallint,
+		         CASE WHEN $7 THEN now() ELSE NULL END)`,
+		n.ID, n.Username, n.Email, n.Phone, n.Country, n.CountryID, n.EmailVerified,
 	); err != nil {
 		return err
 	}
@@ -130,7 +188,40 @@ func (s *Store) CreateUser(ctx context.Context, n NewUser) error {
 	); err != nil {
 		return err
 	}
+	// The base role is part of the same transaction: an account can never exist
+	// without the permissions it was promised at signup.
+	roleID := n.RoleID
+	if roleID == 0 {
+		roleID = DefaultRoleID
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO user_roles (user_id, role_id, scope_type, scope_id) VALUES ($1, $2, $3, 0)`,
+		n.ID, roleID, ScopeGlobal,
+	); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
+}
+
+// SetPassword replaces (or creates) the password credential. Used by password
+// reset; revoking the account's sessions is the caller's job so a stolen
+// session cannot survive a reset.
+func (s *Store) SetPassword(ctx context.Context, userID int64, hash string) error {
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO credentials (user_id, password_hash) VALUES ($1, $2)
+		 ON CONFLICT (user_id) DO UPDATE SET password_hash = EXCLUDED.password_hash`,
+		userID, hash,
+	)
+	return err
+}
+
+// RevokeAllSessions kills every refresh family for an account (password reset,
+// forced sign-out, ban).
+func (s *Store) RevokeAllSessions(ctx context.Context, userID int64) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE refresh_tokens SET revoked_at = now()
+		 WHERE user_id = $1 AND revoked_at IS NULL`, userID)
+	return err
 }
 
 // GetPasswordHash returns the credential hash; ErrNotFound means password

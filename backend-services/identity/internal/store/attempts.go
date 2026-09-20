@@ -14,6 +14,9 @@ const (
 	KindRefresh          int16 = 4
 	KindPasswordActivate int16 = 5
 	KindLogout           int16 = 6
+	KindPasswordReset    int16 = 7
+	KindEmailVerify      int16 = 8
+	KindRoleChange       int16 = 9
 )
 
 // Attempt outcomes.
@@ -28,6 +31,7 @@ const (
 	OutcomeCountryBlocked        int16 = 8
 	OutcomeTokenReuse            int16 = 9
 	OutcomePasswordLoginInactive int16 = 10
+	OutcomeError                 int16 = 11
 )
 
 // Attempt is one audit-log row.

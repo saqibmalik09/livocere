@@ -6,6 +6,7 @@ enum AuthRoute: String {
     case choice
     case signUp
     case logIn
+    case resetPassword
     case verifyOtp
     case authenticated
 }

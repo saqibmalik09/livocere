@@ -156,7 +156,12 @@ IDENTITY_DB_URL=postgres://${DB_USER}:${DB_PASS}@127.0.0.1:${PG_PORT}/${DB_NAME}
 PASETO_SEED=${SEED}
 CELL_ID=0
 WORKER_ID=0
+# Comma-separated Google **web** client ids. Google sign-in stays disabled until at
+# least one is set, because the server verifies the ID token's audience against this.
 GOOGLE_CLIENT_IDS=
+# Returns verification/reset codes in the API response. Testing only — there is no
+# SMTP provider yet, so codes otherwise appear only in \`journalctl -u xani-identity\`.
+AUTH_ECHO_CODES=0
 EOF
 chmod 600 "$ENV_FILE"
 

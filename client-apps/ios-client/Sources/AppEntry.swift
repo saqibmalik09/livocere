@@ -2,6 +2,12 @@ import SwiftUI
 
 @main
 struct AppEntry: App {
+    init() {
+        // Binds the transport to the session and kicks off restoring a saved login.
+        // Both are non-blocking; the splash covers the round trip.
+        Xani.start()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -17,14 +23,17 @@ struct RootView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            AuthFlow(onAuthenticated: {})
-                .environment(\.uiScale, Layout.scale(forWidth: geometry.size.width))
-                .environment(\.brand, .current)
-                .environment(\.systemSafeInsets, safeInsets)
-                .frame(width: geometry.size.width, height: geometry.size.height)
-                .overlay(alignment: .topLeading) {
-                    NetworkSpeedBadge()
-                }
+            SessionExpiredGate {
+                AuthFlow(onAuthenticated: {})
+            }
+            .environmentObject(Xani.session)
+            .environment(\.uiScale, Layout.scale(forWidth: geometry.size.width))
+            .environment(\.brand, .current)
+            .environment(\.systemSafeInsets, safeInsets)
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .overlay(alignment: .topLeading) {
+                NetworkSpeedBadge()
+            }
         }
         .ignoresSafeArea()
         .overlay(

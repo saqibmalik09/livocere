@@ -43,12 +43,14 @@ import app.xani.ui.theme.rdp
 @Composable
 fun LogInScreen(
     appName: String,
+    busy: Boolean,
+    error: String,
     onBack: () -> Unit,
     onSignUp: () -> Unit,
     onHelp: () -> Unit,
     onRecover: () -> Unit,
     onProvider: (String) -> Unit,
-    onSuccess: (identifier: String) -> Unit,
+    onSubmit: (identifier: String, password: String) -> Unit,
 ) {
     SystemBarIcons()
 
@@ -56,7 +58,7 @@ fun LogInScreen(
     var password by rememberSaveable { mutableStateOf("") }
     var revealed by remember { mutableStateOf(false) }
 
-    val valid = identifier.trim().length > 3 && password.length >= 6
+    val valid = identifier.trim().length > 2 && password.isNotEmpty()
 
     AuthScaffold(background = Colors.Background) {
         Row(
@@ -115,10 +117,13 @@ fun LogInScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(rdp(12)),
             ) {
+                // One field for all three identifier kinds: the server classifies
+                // what was typed, so the user never has to know which one their
+                // account was created with.
                 LightField(
                     value = identifier,
                     onValueChange = { identifier = it.trim() },
-                    placeholder = "Email or phone",
+                    placeholder = "Email, username or phone",
                     keyboardType = KeyboardType.Email,
                     maxChars = 254,
                 )
@@ -143,10 +148,20 @@ fun LogInScreen(
                     )
                 }
 
+                if (error.isNotEmpty()) {
+                    XaniText(
+                        text = error,
+                        style = Type.Caption,
+                        color = Colors.Error,
+                        align = TextAlign.Center,
+                    )
+                }
+
                 PrimaryCta(
                     text = "Log in",
                     enabled = valid,
-                    onClick = { onSuccess(identifier) },
+                    loading = busy,
+                    onClick = { onSubmit(identifier, password) },
                 )
 
                 Row(

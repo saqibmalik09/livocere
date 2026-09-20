@@ -5,6 +5,9 @@ import UIKit
 struct PrimaryCta<Leading: View>: View {
     let title: String
     let enabled: Bool
+    /// Keeps the button lit but un-tappable while a request is in flight, so a double
+    /// tap cannot submit the same form twice.
+    var loading: Bool = false
     var trailingArrow: Bool = false
     private let leading: Leading
     let action: () -> Void
@@ -14,12 +17,14 @@ struct PrimaryCta<Leading: View>: View {
     init(
         title: String,
         enabled: Bool,
+        loading: Bool = false,
         trailingArrow: Bool = false,
         @ViewBuilder leading: () -> Leading,
         action: @escaping () -> Void
     ) {
         self.title = title
         self.enabled = enabled
+        self.loading = loading
         self.trailingArrow = trailingArrow
         self.leading = leading()
         self.action = action
@@ -31,29 +36,34 @@ struct PrimaryCta<Leading: View>: View {
             action()
         }) {
             ZStack {
-                HStack(spacing: 8 * scale) {
-                    AppText(
-                        title,
-                        style: Type.labelStrong,
-                        color: enabled ? .white : Light.muted,
-                        alignment: .center
-                    )
-                    if trailingArrow {
-                        Icon.arrowRight(16 * scale, tint: enabled ? .white : Light.muted)
+                if loading {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                } else {
+                    HStack(spacing: 8 * scale) {
+                        AppText(
+                            title,
+                            style: Type.labelStrong,
+                            color: enabled ? .white : Light.muted,
+                            alignment: .center
+                        )
+                        if trailingArrow {
+                            Icon.arrowRight(16 * scale, tint: enabled ? .white : Light.muted)
+                        }
                     }
+                    HStack {
+                        leading
+                            .padding(.leading, 16 * scale)
+                        Spacer(minLength: 0)
+                    }
+                    .allowsHitTesting(false)
                 }
-                HStack {
-                    leading
-                        .padding(.leading, 16 * scale)
-                    Spacer(minLength: 0)
-                }
-                .allowsHitTesting(false)
             }
             .frame(maxWidth: .infinity)
             .frame(height: 52 * scale)
             .background(
                 Group {
-                    if enabled {
+                    if enabled || loading {
                         Gradients.brand
                     } else {
                         Light.disabled
@@ -67,8 +77,8 @@ struct PrimaryCta<Leading: View>: View {
                 y: 4 * scale
             )
         }
-        .buttonStyle(PressScaleStyle(enabled: enabled))
-        .disabled(!enabled)
+        .buttonStyle(PressScaleStyle(enabled: enabled && !loading))
+        .disabled(!enabled || loading)
     }
 }
 
@@ -76,12 +86,14 @@ extension PrimaryCta where Leading == EmptyView {
     init(
         title: String,
         enabled: Bool,
+        loading: Bool = false,
         trailingArrow: Bool = false,
         action: @escaping () -> Void
     ) {
         self.init(
             title: title,
             enabled: enabled,
+            loading: loading,
             trailingArrow: trailingArrow,
             leading: { EmptyView() },
             action: action
@@ -93,6 +105,7 @@ extension PrimaryCta where Leading == EmptyView {
 struct DarkCta: View {
     let title: String
     let enabled: Bool
+    var loading: Bool = false
     let action: () -> Void
 
     @Environment(\.uiScale) private var scale
@@ -102,16 +115,23 @@ struct DarkCta: View {
             Haptics.tap()
             action()
         }) {
-            AppText(title, style: Type.labelStrong, color: .white, alignment: .center)
-                .frame(maxWidth: .infinity)
-                .frame(height: 56 * scale)
-                .background(Gradients.brand)
-                .clipShape(RoundedRectangle(cornerRadius: 18 * scale, style: .continuous))
-                .shadow(color: Dark.primary.opacity(0.38), radius: 14 * scale, y: 6 * scale)
-                .opacity(enabled ? 1 : 0.38)
+            Group {
+                if loading {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                } else {
+                    AppText(title, style: Type.labelStrong, color: .white, alignment: .center)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 56 * scale)
+            .background(Gradients.brand)
+            .clipShape(RoundedRectangle(cornerRadius: 18 * scale, style: .continuous))
+            .shadow(color: Dark.primary.opacity(0.38), radius: 14 * scale, y: 6 * scale)
+            .opacity(enabled || loading ? 1 : 0.38)
         }
-        .buttonStyle(PressScaleStyle(enabled: enabled))
-        .disabled(!enabled)
+        .buttonStyle(PressScaleStyle(enabled: enabled && !loading))
+        .disabled(!enabled || loading)
     }
 }
 

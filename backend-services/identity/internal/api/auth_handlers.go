@@ -1,0 +1,246 @@
+package api
+
+import (
+	"net/http"
+
+	"xani.dev/identity/internal/auth"
+	"xani.dev/pkg/httpx"
+)
+
+// config is the public bootstrap. The app name comes from app_settings, so
+// rebranding is a dashboard UPDATE and never a client release.
+func (h *handlers) config(w http.ResponseWriter, r *http.Request) {
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
+		"app_name":                h.settings.AppName(),
+		"signup_enabled":          h.settings.SignupEnabled(),
+		"google_enabled":          h.settings.GoogleEnabled() && len(h.settings.GoogleClientIDs()) > 0,
+		"session_hours":           int(auth.RefreshTTL.Hours()),
+		"code_resend_seconds":     h.settings.Int("auth.code_resend_seconds", 60),
+		"max_accounts_per_device": h.settings.MaxAccountsPerDevice(),
+	})
+}
+
+func (h *handlers) signupEmail(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		FullName string    `json:"full_name"`
+		Username string    `json:"username"`
+		Email    string    `json:"email"`
+		Password string    `json:"password"`
+		Country  string    `json:"country"` // "PK" | "586" | "92" | "Pakistan"
+		Location string    `json:"location"`
+		Device   deviceDTO `json:"device"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	session, err := h.svc.SignupEmail(r.Context(), auth.SignupEmailInput{
+		FullName: req.FullName, Username: req.Username, Email: req.Email,
+		Password: req.Password, Country: req.Country, Location: req.Location,
+		Device: req.Device.toInfo(), IP: httpx.ClientIP(r),
+	})
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, "Welcome to "+h.settings.AppName()+".", session)
+}
+
+// google is one endpoint for both signup and login: the client cannot know
+// which it is, and asking it to guess produces the classic "account already
+// exists, please log in instead" dead end.
+func (h *handlers) google(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDToken string    `json:"id_token"`
+		Country string    `json:"country"`
+		Device  deviceDTO `json:"device"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	session, err := h.svc.Google(r.Context(), auth.GoogleInput{
+		IDToken: req.IDToken, Country: req.Country,
+		Device: req.Device.toInfo(), IP: httpx.ClientIP(r),
+	})
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if session.Created {
+		httpx.WriteJSON(w, http.StatusCreated, "Welcome to "+h.settings.AppName()+".", session)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Signed in.", session)
+}
+
+func (h *handlers) login(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Identifier string    `json:"identifier"` // email OR username OR phone
+		Password   string    `json:"password"`
+		Device     deviceDTO `json:"device"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	session, err := h.svc.Login(r.Context(), auth.LoginInput{
+		Identifier: req.Identifier, Password: req.Password,
+		Device: req.Device.toInfo(), IP: httpx.ClientIP(r),
+	})
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Signed in.", session)
+}
+
+func (h *handlers) refresh(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	session, err := h.svc.Refresh(r.Context(), req.RefreshToken, httpx.ClientIP(r))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Session refreshed.", session)
+}
+
+func (h *handlers) logout(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if err := h.svc.Logout(r.Context(), req.RefreshToken, httpx.ClientIP(r)); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Signed out.", map[string]bool{"signed_out": true})
+}
+
+// me re-syncs identity and authority on cold start, so a role an admin granted
+// while the app was closed takes effect without signing out.
+func (h *handlers) me(w http.ResponseWriter, r *http.Request, p principal) {
+	user, roles, permissions, scoped, err := h.svc.Me(r.Context(), p.UserID)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
+		"user":               user,
+		"roles":              roles,
+		"permissions":        permissions,
+		"scoped_permissions": scoped,
+	})
+}
+
+func (h *handlers) activatePassword(w http.ResponseWriter, r *http.Request, p principal) {
+	var req struct {
+		NewPassword     string `json:"new_password"`
+		ConfirmPassword string `json:"confirm_password"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if err := h.svc.ActivatePassword(r.Context(), p.UserID, req.NewPassword, req.ConfirmPassword, httpx.ClientIP(r)); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Password login is active. You can now sign in with your email or username.",
+		map[string]bool{"password_login_active": true})
+}
+
+// ─── recovery ────────────────────────────────────────────────────────────────
+
+// findAccount answers "which account is this?" with a masked hint. It never
+// reveals whether an account exists, so it cannot be used to enumerate users.
+func (h *handlers) findAccount(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Identifier string `json:"identifier"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	result, err := h.svc.FindAccount(r.Context(), req.Identifier, httpx.ClientIP(r))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	message := "If an account matches, we can send a code to it."
+	if result.Found && result.Channel == "social" {
+		message = "This account signs in with Google."
+	}
+	httpx.WriteJSON(w, http.StatusOK, message, result)
+}
+
+func (h *handlers) forgotPassword(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Identifier string `json:"identifier"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	issued, err := h.svc.RequestPasswordReset(r.Context(), req.Identifier, httpx.ClientIP(r))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK,
+		"If that account exists, we sent it a reset code. Check your inbox and spam folder.", issued)
+}
+
+func (h *handlers) resetPassword(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Identifier      string `json:"identifier"`
+		Code            string `json:"code"`
+		NewPassword     string `json:"new_password"`
+		ConfirmPassword string `json:"confirm_password"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	err := h.svc.ResetPassword(r.Context(), req.Identifier, req.Code,
+		req.NewPassword, req.ConfirmPassword, httpx.ClientIP(r))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Password updated. Sign in with your new password.",
+		map[string]bool{"password_reset": true})
+}
+
+func (h *handlers) verifyEmail(w http.ResponseWriter, r *http.Request, p principal) {
+	var req struct {
+		Code string `json:"code"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if err := h.svc.VerifyEmail(r.Context(), p.UserID, req.Code, httpx.ClientIP(r)); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Email verified.", map[string]bool{"email_verified": true})
+}
+
+func (h *handlers) resendEmailCode(w http.ResponseWriter, r *http.Request, p principal) {
+	issued, err := h.svc.RequestEmailVerification(r.Context(), p.UserID)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "We sent a new code.", issued)
+}

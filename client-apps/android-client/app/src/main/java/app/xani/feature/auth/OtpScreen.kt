@@ -45,18 +45,33 @@ import app.xani.ui.theme.rdp
 import kotlinx.coroutines.delay
 
 private const val CodeLength = 6
-private const val ResendSeconds = 59
 
+/**
+ * Email verification.
+ *
+ * It is deliberately skippable. The account exists and is already signed in by the
+ * time this screen appears; verification only unlocks privileged actions later. Mail
+ * to a phone gets delayed, filtered and silently dropped often enough that treating
+ * this as a hard gate would strand real users behind a screen they cannot pass.
+ *
+ * @param secondsLeft resend cooldown, supplied by the server rather than assumed, so
+ *   the countdown matches what the server will actually accept.
+ */
 @Composable
 fun OtpScreen(
     destination: String,
-    onVerified: () -> Unit,
+    busy: Boolean,
+    error: String,
+    notice: String,
+    secondsLeft: Int,
+    onTick: () -> Unit,
+    onVerify: (code: String) -> Unit,
+    onResend: () -> Unit,
+    onSkip: () -> Unit,
 ) {
     SystemBarIcons(lightBackground = false)
 
     var code by rememberSaveable { mutableStateOf("") }
-    var secondsLeft by rememberSaveable { mutableIntStateOf(ResendSeconds) }
-    var resendCycle by rememberSaveable { mutableIntStateOf(0) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val complete = code.length == CodeLength
@@ -69,10 +84,10 @@ fun OtpScreen(
     LaunchedEffect(Unit) { grabFocus() }
 
     // One coroutine for the whole countdown instead of restarting an effect per tick.
-    LaunchedEffect(resendCycle) {
+    LaunchedEffect(secondsLeft > 0) {
         while (secondsLeft > 0) {
             delay(1_000)
-            secondsLeft -= 1
+            onTick()
         }
     }
 
@@ -112,7 +127,7 @@ fun OtpScreen(
                 Spacer(Modifier.height(rdp(28)))
 
                 XaniText(
-                    text = "Enter the code",
+                    text = "Verify your email",
                     style = Type.H2,
                     color = Dark.Foreground,
                     align = TextAlign.Center,
@@ -143,34 +158,56 @@ fun OtpScreen(
 
                 Spacer(Modifier.height(rdp(24)))
 
-                if (complete) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(rdp(20)))
-                            .background(Dark.Success.copy(alpha = 0.10f))
-                            .border(
-                                rdp(1),
-                                Dark.Success.copy(alpha = 0.30f),
-                                RoundedCornerShape(rdp(20)),
-                            )
-                            .padding(horizontal = rdp(16), vertical = rdp(8)),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(rdp(8)),
-                    ) {
-                        CheckIcon(size = rdp(14), tint = Dark.Success)
+                when {
+                    error.isNotEmpty() -> {
                         XaniText(
-                            text = "Code complete",
+                            text = error,
                             style = Type.Caption,
-                            color = Dark.Success,
+                            color = Dark.Error,
+                            align = TextAlign.Center,
                         )
+                        Spacer(Modifier.height(rdp(24)))
                     }
-                    Spacer(Modifier.height(rdp(24)))
+
+                    notice.isNotEmpty() -> {
+                        XaniText(
+                            text = notice,
+                            style = Type.Caption,
+                            color = Dark.PrimarySoft,
+                            align = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(rdp(24)))
+                    }
+
+                    complete -> {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(rdp(20)))
+                                .background(Dark.Success.copy(alpha = 0.10f))
+                                .border(
+                                    rdp(1),
+                                    Dark.Success.copy(alpha = 0.30f),
+                                    RoundedCornerShape(rdp(20)),
+                                )
+                                .padding(horizontal = rdp(16), vertical = rdp(8)),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+                        ) {
+                            CheckIcon(size = rdp(14), tint = Dark.Success)
+                            XaniText(
+                                text = "Code complete",
+                                style = Type.Caption,
+                                color = Dark.Success,
+                            )
+                        }
+                        Spacer(Modifier.height(rdp(24)))
+                    }
                 }
 
                 DarkCta(
-                    text = "Verify code",
-                    enabled = complete,
-                    onClick = onVerified,
+                    text = if (busy) "Checking…" else "Verify code",
+                    enabled = complete && !busy,
+                    onClick = { onVerify(code) },
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -186,13 +223,18 @@ fun OtpScreen(
                 } else {
                     TextLink(
                         text = "Resend code",
-                        onClick = {
-                            secondsLeft = ResendSeconds
-                            resendCycle += 1
-                        },
+                        onClick = onResend,
                         color = Dark.PrimarySoft,
                     )
                 }
+
+                Spacer(Modifier.height(rdp(16)))
+
+                TextLink(
+                    text = "Skip for now",
+                    onClick = onSkip,
+                    color = Dark.Dim,
+                )
             }
         }
     }

@@ -43,6 +43,8 @@ import app.xani.ui.theme.rdp
 @Composable
 fun AuthChoiceScreen(
     appName: String,
+    busy: Boolean,
+    error: String,
     onEmail: () -> Unit,
     onProvider: (String) -> Unit,
     onLogIn: () -> Unit,
@@ -123,7 +125,8 @@ fun AuthChoiceScreen(
             ) {
                 PrimaryCta(
                     text = "Continue with Email",
-                    enabled = true,
+                    enabled = !busy,
+                    loading = busy,
                     onClick = onEmail,
                     leading = { MailIcon(size = rdp(20)) },
                 )
@@ -139,6 +142,16 @@ fun AuthChoiceScreen(
                     onClick = { onProvider("facebook") },
                 ) {
                     FacebookIcon(size = rdp(20))
+                }
+
+                if (error.isNotEmpty()) {
+                    XaniText(
+                        text = error,
+                        style = Type.Caption,
+                        color = Colors.Error,
+                        align = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
 

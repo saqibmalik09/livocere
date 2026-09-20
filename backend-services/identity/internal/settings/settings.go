@@ -122,6 +122,15 @@ func (c *Cache) boolean(key string, def bool) bool {
 // AppName is the dashboard-editable product name (never hardcoded).
 func (c *Cache) AppName() string { return c.str(KeyAppName, "Xani") }
 
+// String reads an arbitrary string setting, for keys without a named accessor.
+func (c *Cache) String(key, def string) string { return c.str(key, def) }
+
+// Int reads an arbitrary integer setting.
+func (c *Cache) Int(key string, def int) int { return c.num(key, def) }
+
+// Bool reads an arbitrary boolean setting.
+func (c *Cache) Bool(key string, def bool) bool { return c.boolean(key, def) }
+
 // MaxAccountsPerDevice caps distinct accounts per physical device.
 func (c *Cache) MaxAccountsPerDevice() int { return c.num(KeyMaxAccountsPerDevice, 3) }
 

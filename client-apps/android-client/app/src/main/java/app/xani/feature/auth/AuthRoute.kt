@@ -6,6 +6,7 @@ enum class AuthRoute {
     Choice,
     SignUp,
     LogIn,
+    ResetPassword,
     VerifyOtp,
     Authenticated,
 }

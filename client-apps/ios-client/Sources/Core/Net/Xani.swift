@@ -1,0 +1,87 @@
+import Foundation
+
+/// Obtains a Google ID token from the device.
+///
+/// A protocol because the token can only come from Google's own SDK (Google Sign-In
+/// for iOS), and this project ships no third-party packages by policy. The rest of the
+/// Google flow — the endpoint, the request, session adoption, account linking — is
+/// complete; only this one step is pluggable.
+///
+/// To turn Google sign-in on:
+///  1. add the `GoogleSignIn-iOS` package to `project.yml`
+///  2. implement this protocol with `GIDSignIn.sharedInstance.signIn(...)`, returning
+///     `result.user.idToken?.tokenString`, and configure the **web** client id — the
+///     server verifies the token's audience against `auth.google_client_ids`
+///  3. install it with `Xani.use(googleProvider:)`
+@MainActor
+protocol GoogleIdTokenProvider {
+    /// Returns the ID token, or nil when the user cancelled. The implementation finds
+    /// its own presenting controller — `GIDSignIn` does this from the key window, and
+    /// threading one through every call site buys nothing.
+    func idToken() async -> String?
+
+    /// False when this build cannot do Google sign-in, so the UI hides the button.
+    var available: Bool { get }
+}
+
+struct NoGoogleSignIn: GoogleIdTokenProvider {
+    func idToken() async -> String? { nil }
+    var available: Bool { false }
+}
+
+/// The app's single entry point to the network layer.
+///
+/// An enum with static state rather than a DI container: there are exactly three
+/// long-lived collaborators, they are all created at launch, and a container would add
+/// indirection and cold-start cost for nothing.
+@MainActor
+enum Xani {
+    private(set) static var api = ApiClient(baseURL: ApiConfig.baseURL, userAgent: ApiConfig.userAgent)
+    private(set) static var session = SessionManager(api: api)
+    private(set) static var google: GoogleIdTokenProvider = NoGoogleSignIn()
+
+    static var googleAvailable: Bool { google.available }
+
+    /// The stable per-install device key the server enforces limits against.
+    static var deviceKey: String { DeviceIdentity.key }
+
+    /// Typed identity endpoints.
+    static var auth: AuthApi { AuthApi(api: api) }
+
+    private static var started = false
+
+    /// Binds the transport to the session and restores any persisted login.
+    ///
+    /// `nonisolated` so `App.init` can call it without being main-actor itself; the work
+    /// hops to the main actor and is never awaited, because nothing may sit between
+    /// process start and the first frame.
+    nonisolated static func start() {
+        Task { @MainActor in
+            guard !started else { return }
+            started = true
+            await api.bind(tokens: session)
+            await session.restore()
+        }
+    }
+
+    /// Installs a real Google Sign-In implementation. Separate from `start` so the
+    /// provider never has to cross an isolation boundary.
+    static func use(googleProvider: GoogleIdTokenProvider) {
+        google = googleProvider
+    }
+}
+
+/// Where the API lives, and who we say we are.
+enum ApiConfig {
+    /// `ApiBaseUrl` is generated into Info.plist from `API_BASE_URL` in
+    /// `Config/Brand.xcconfig`, so staging and production are a config change.
+    static let baseURL: String = {
+        let raw = Bundle.main.object(forInfoDictionaryKey: "ApiBaseUrl") as? String ?? ""
+        return raw.trimmingCharacters(in: .whitespaces)
+    }()
+
+    static let userAgent: String = {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        return "\(Brand.current.name)/\(version) (iOS; \(DeviceIdentity.model))"
+    }()
+}

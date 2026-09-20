@@ -21,8 +21,11 @@ import (
 
 	"xani.dev/identity/internal/api"
 	"xani.dev/identity/internal/auth"
+	"xani.dev/identity/internal/authz"
 	"xani.dev/identity/internal/config"
 	"xani.dev/identity/internal/migrations"
+	"xani.dev/identity/internal/notify"
+	"xani.dev/identity/internal/refdata"
 	"xani.dev/identity/internal/settings"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/snowflake"
@@ -120,10 +123,34 @@ func serve() error {
 	}
 	defer cache.Close()
 
+	ref, err := refdata.New(ctx, st)
+	if err != nil {
+		return fmt.Errorf("refdata load: %w", err)
+	}
+	defer ref.Close()
+
 	attempts := store.NewAttemptLogger(st, ids.Next)
 	defer attempts.Close()
 
-	svc := auth.New(st, cache, attempts, ids, issuer, auth.NewGoogleVerifier(), cfg.CellID)
+	// Until SMTP/SMS credentials are configured, codes go to the service log.
+	// Every recovery flow still works end to end; only the delivery channel is
+	// a stub, and swapping it is one Transport implementation.
+	notifier := notify.NewDispatcher(notify.LogTransport{RevealCode: cfg.EchoCodes})
+	defer notifier.Close()
+
+	svc := auth.New(auth.Deps{
+		Store:     st,
+		Settings:  cache,
+		RefData:   ref,
+		Grants:    authz.NewEngine(st, ref),
+		Notifier:  notifier,
+		Attempts:  attempts,
+		IDs:       ids,
+		Issuer:    issuer,
+		Google:    auth.NewGoogleVerifier(),
+		Cell:      cfg.CellID,
+		EchoCodes: cfg.EchoCodes,
+	})
 
 	server := &http.Server{
 		Addr:              cfg.Addr,

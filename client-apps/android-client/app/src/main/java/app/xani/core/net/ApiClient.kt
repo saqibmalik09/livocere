@@ -1,0 +1,224 @@
+package app.xani.core.net
+
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.net.UnknownHostException
+import java.util.zip.GZIPInputStream
+
+/**
+ * Supplies a valid access token and knows how to renew one. Implemented by
+ * [SessionManager]; kept as an interface so the transport has no knowledge of where
+ * sessions live and can be exercised without one.
+ */
+internal interface TokenSource {
+    /** A token believed valid, refreshing proactively if it is about to expire. */
+    suspend fun accessToken(): String?
+
+    /**
+     * Called after a 401. Returns a new token, or null when the refresh window is
+     * over and the user must sign in again. Implementations must collapse concurrent
+     * callers into one network refresh.
+     */
+    suspend fun renew(staleToken: String?): String?
+}
+
+/**
+ * The HTTP transport. One instance for the whole app.
+ *
+ * It is built on `HttpURLConnection` rather than a client library because this module
+ * ships no third-party dependencies, and because the auth surface is a handful of
+ * small JSON calls where a connection pool and a codec is all that is needed — which
+ * the platform already provides and keeps warm across calls.
+ *
+ * Responsibilities, and deliberately nothing else:
+ *  - build the request, attach the bearer token
+ *  - decode the fixed envelope into [ApiResponse]
+ *  - turn transport failures into envelopes rather than exceptions
+ *  - on 401, renew once through [TokenSource] and replay the request
+ */
+class ApiClient internal constructor(
+    private val baseUrl: String,
+    private val userAgent: String,
+) {
+    internal var tokens: TokenSource? = null
+
+    suspend fun <T> get(
+        path: String,
+        query: Map<String, String> = emptyMap(),
+        authenticated: Boolean = false,
+        map: (JSONObject) -> T,
+    ): ApiResponse<T> = send("GET", path, query, null, authenticated, retries = 1, map = map)
+
+    suspend fun <T> post(
+        path: String,
+        body: JSONObject,
+        authenticated: Boolean = false,
+        map: (JSONObject) -> T,
+    ): ApiResponse<T> = send("POST", path, emptyMap(), body, authenticated, retries = 0, map = map)
+
+    /** For endpoints whose payload the caller does not need. */
+    suspend fun post(
+        path: String,
+        body: JSONObject,
+        authenticated: Boolean = false,
+    ): ApiResponse<Unit> = post(path, body, authenticated) { }
+
+    private suspend fun <T> send(
+        method: String,
+        path: String,
+        query: Map<String, String>,
+        body: JSONObject?,
+        authenticated: Boolean,
+        retries: Int,
+        map: (JSONObject) -> T,
+    ): ApiResponse<T> {
+        if (baseUrl.isBlank()) {
+            return ApiResponse.failure(0, "not_configured", "This build has no server configured.")
+        }
+
+        var bearer: String? = null
+        if (authenticated) {
+            bearer = tokens?.accessToken()
+            if (bearer == null) return ApiResponse.sessionExpired()
+        }
+
+        var attempt = 0
+        while (true) {
+            val raw = withContext(Dispatchers.IO) {
+                execute(method, path, query, body, bearer)
+            }
+
+            // A 401 on an authenticated call means the access token died early —
+            // revoked, or rotated by another device. Renew once and replay; a second
+            // 401 is a real dead end, not something to loop on.
+            if (raw.status == HttpURLConnection.HTTP_UNAUTHORIZED && authenticated && attempt == 0) {
+                val renewed = tokens?.renew(bearer)
+                if (renewed == null) return ApiResponse.sessionExpired()
+                bearer = renewed
+                attempt++
+                continue
+            }
+
+            // Retry idempotent reads once on a transport failure; never a POST, which
+            // may already have created an account or consumed a one-time code.
+            if (raw.status == STATUS_TRANSPORT && attempt < retries) {
+                attempt++
+                continue
+            }
+
+            return decode(raw, map)
+        }
+    }
+
+    private fun <T> decode(raw: RawResponse, map: (JSONObject) -> T): ApiResponse<T> {
+        if (raw.status == STATUS_TRANSPORT) {
+            return if (raw.timeout) ApiResponse.timeout() else ApiResponse.offline()
+        }
+        val json = runCatching { JSONObject(raw.body) }.getOrNull()
+            ?: return ApiResponse.failure(
+                raw.status,
+                ApiResponse.CODE_MALFORMED,
+                "The server sent something unexpected. Try again.",
+            )
+
+        val isError = json.bool("error", raw.status >= 400)
+        val message = json.str("message")
+        val statusCode = json.int("statusCode", raw.status)
+        if (isError) {
+            val code = json.str("code").ifEmpty { "error" }
+            return ApiResponse.failure(
+                statusCode,
+                code,
+                message.ifEmpty { "Something went wrong. Try again." },
+            )
+        }
+        val data = json.obj("data") ?: JSONObject()
+        val mapped = runCatching { map(data) }.getOrElse {
+            Log.w(TAG, "response mapping failed", it)
+            return ApiResponse.failure(
+                statusCode,
+                ApiResponse.CODE_MALFORMED,
+                "The server sent something unexpected. Try again.",
+            )
+        }
+        return ApiResponse.success(statusCode, message, mapped)
+    }
+
+    private fun execute(
+        method: String,
+        path: String,
+        query: Map<String, String>,
+        body: JSONObject?,
+        bearer: String?,
+    ): RawResponse {
+        val url = buildUrl(path, query)
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Accept-Encoding", "gzip")
+                setRequestProperty("User-Agent", userAgent)
+                bearer?.let { setRequestProperty("Authorization", "Bearer $it") }
+                if (body != null) {
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                }
+            }
+            if (body != null) {
+                connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            }
+
+            val status = connection.responseCode
+            // Errors arrive on errorStream; reading the wrong one loses the envelope
+            // and turns a precise "duplicate_username" into a generic failure.
+            val stream = if (status >= 400) connection.errorStream else connection.inputStream
+            val payload = stream?.let { input ->
+                val decoded = if (connection.contentEncoding?.contains("gzip") == true) {
+                    GZIPInputStream(input)
+                } else {
+                    input
+                }
+                decoded.use { it.readBytes().toString(Charsets.UTF_8) }
+            }.orEmpty()
+            RawResponse(status, payload, timeout = false)
+        } catch (e: SocketTimeoutException) {
+            RawResponse(STATUS_TRANSPORT, "", timeout = true)
+        } catch (e: UnknownHostException) {
+            RawResponse(STATUS_TRANSPORT, "", timeout = false)
+        } catch (e: IOException) {
+            Log.w(TAG, "$method $path failed", e)
+            RawResponse(STATUS_TRANSPORT, "", timeout = false)
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun buildUrl(path: String, query: Map<String, String>): String {
+        val base = baseUrl.trimEnd('/')
+        val suffix = if (path.startsWith("/")) path else "/$path"
+        if (query.isEmpty()) return base + suffix
+        val encoded = query.entries.joinToString("&") { (key, value) ->
+            "${java.net.URLEncoder.encode(key, "UTF-8")}=${java.net.URLEncoder.encode(value, "UTF-8")}"
+        }
+        return "$base$suffix?$encoded"
+    }
+
+    private data class RawResponse(val status: Int, val body: String, val timeout: Boolean)
+
+    private companion object {
+        const val TAG = "ApiClient"
+        const val STATUS_TRANSPORT = -1
+        const val CONNECT_TIMEOUT_MS = 15_000
+        const val READ_TIMEOUT_MS = 20_000
+    }
+}

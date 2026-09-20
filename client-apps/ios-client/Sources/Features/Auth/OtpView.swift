@@ -1,17 +1,23 @@
 import SwiftUI
 
 private let codeLength = 6
-private let resendSeconds = 59
 
 struct OtpView: View {
     let destination: String
-    let onVerified: () -> Void
+    let busy: Bool
+    let error: String
+    let notice: String
+    let secondsLeft: Int
+    let onTick: () -> Void
+    let onVerify: (String) -> Void
+    let onResend: () -> Void
+    /// Verification is deliberately skippable: the account is already usable, and a
+    /// code that never arrives must not be able to trap someone outside it.
+    let onSkip: () -> Void
 
     @Environment(\.uiScale) private var scale
 
     @State private var code = ""
-    @State private var secondsLeft = resendSeconds
-    @State private var resendCycle = 0
     @FocusState private var codeFocused: Bool
 
     private var complete: Bool { code.count == codeLength }
@@ -29,7 +35,7 @@ struct OtpView: View {
                                 .strokeBorder(Dark.primary.opacity(0.20), lineWidth: 1 * scale)
                         )
 
-                    AppText("Enter the code", style: Type.h2, color: Dark.foreground, alignment: .center)
+                    AppText("Verify your email", style: Type.h2, color: Dark.foreground, alignment: .center)
                         .padding(.top, 28 * scale)
 
                     AppText(
@@ -53,7 +59,13 @@ struct OtpView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { codeFocused = true }
 
-                if complete {
+                if !error.isEmpty {
+                    AppText(error, style: Type.caption, color: Dark.error, alignment: .center)
+                        .padding(.top, 20 * scale)
+                } else if !notice.isEmpty {
+                    AppText(notice, style: Type.caption, color: Dark.success, alignment: .center)
+                        .padding(.top, 20 * scale)
+                } else if complete {
                     HStack(spacing: 8 * scale) {
                         Icon.check(14 * scale, tint: Dark.success)
                         AppText("Code complete", style: Type.caption, color: Dark.success)
@@ -66,8 +78,10 @@ struct OtpView: View {
                     .padding(.top, 24 * scale)
                 }
 
-                DarkCta(title: "Verify code", enabled: complete, action: onVerified)
-                    .padding(.top, 24 * scale)
+                DarkCta(title: "Verify code", enabled: complete, loading: busy) {
+                    onVerify(code)
+                }
+                .padding(.top, 24 * scale)
 
                 if secondsLeft > 0 {
                     AppText(
@@ -78,24 +92,23 @@ struct OtpView: View {
                     )
                     .padding(.top, 20 * scale)
                 } else {
-                    TextLink(title: "Resend code", color: Dark.primarySoft) {
-                        secondsLeft = resendSeconds
-                        resendCycle += 1
-                    }
-                    .padding(.top, 20 * scale)
+                    TextLink(title: "Resend code", color: Dark.primarySoft, action: onResend)
+                        .padding(.top, 20 * scale)
                 }
+
+                TextLink(title: "Skip for now", color: Dark.dim, action: onSkip)
+                    .padding(.top, 18 * scale)
             }
             .revealUp()
             .padding(.horizontal, 32 * scale)
             .padding(.vertical, 40 * scale)
         }
         .statusBar(lightBackground: false)
-        .task(id: resendCycle) {
-            while secondsLeft > 0, !Task.isCancelled {
-                await sleepMillis(1_000)
-                guard !Task.isCancelled else { return }
-                secondsLeft -= 1
-            }
+        .task(id: secondsLeft) {
+            guard secondsLeft > 0 else { return }
+            await sleepMillis(1_000)
+            guard !Task.isCancelled else { return }
+            onTick()
         }
     }
 }

@@ -47,6 +47,9 @@ enum Dark {
     static let gold = Color(rgb: 0xFCD34D)
     static let success = Color(rgb: 0x34D399)
     static let warning = Color(rgb: 0xF59E0B)
+    /// Lighter than `Light.error`: the same 0xEF4444 on a near-black surface fails
+    /// contrast for body text.
+    static let error = Color(rgb: 0xF87171)
     static let markStart = Color(rgb: 0xA78BFA)
     static let markEnd = Color(rgb: 0xF472B6)
 }
