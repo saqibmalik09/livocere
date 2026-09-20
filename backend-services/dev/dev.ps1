@@ -107,34 +107,6 @@ function Stop-Postgres {
     Write-Step "postgres stopped"
 }
 
-switch ($Command) {
-    "setup"   { Invoke-Setup }
-    "start"   { Start-Postgres }
-    "stop"    { Stop-Postgres }
-    "status"  {
-        if (Test-Path (Join-Path $PgDir "bin\pg_ctl.exe")) {
-            if (Test-PgRunning) { Write-Host "postgres: RUNNING on :$PgPort" -ForegroundColor Green }
-            else                { Write-Host "postgres: stopped" -ForegroundColor Yellow }
-        } else                  { Write-Host "postgres: not installed (run setup)" -ForegroundColor Yellow }
-    }
-    "migrate" {
-        Import-DotEnv
-        Start-Postgres
-        Push-Location (Join-Path $Backend "identity")
-        try     { go run ./cmd/identity migrate }
-        finally { Pop-Location }
-    }
-    "serve"   {
-        Import-DotEnv
-        Start-Postgres
-        Push-Location (Join-Path $Backend "identity")
-        try     { go run ./cmd/identity serve }
-        finally { Pop-Location }
-    }
-    "studio"  { Invoke-Studio }
-    default   { Write-Host "usage: .\dev.ps1 setup|start|stop|status|migrate|serve|studio" }
-}
-
 function Test-PortOpen([int]$Port) {
     try {
         $c = New-Object System.Net.Sockets.TcpClient
@@ -178,4 +150,34 @@ function Invoke-Studio {
     }
     Write-Step "open http://127.0.0.1:5050  (already connected to db xani)"
     Start-Process "http://127.0.0.1:5050/"
+}
+
+# Dispatch last: PowerShell only defines a function once execution reaches it, so
+# this has to sit below every function the branches call.
+switch ($Command) {
+    "setup"   { Invoke-Setup }
+    "start"   { Start-Postgres }
+    "stop"    { Stop-Postgres }
+    "status"  {
+        if (Test-Path (Join-Path $PgDir "bin\pg_ctl.exe")) {
+            if (Test-PgRunning) { Write-Host "postgres: RUNNING on :$PgPort" -ForegroundColor Green }
+            else                { Write-Host "postgres: stopped" -ForegroundColor Yellow }
+        } else                  { Write-Host "postgres: not installed (run setup)" -ForegroundColor Yellow }
+    }
+    "migrate" {
+        Import-DotEnv
+        Start-Postgres
+        Push-Location (Join-Path $Backend "identity")
+        try     { go run ./cmd/identity migrate }
+        finally { Pop-Location }
+    }
+    "serve"   {
+        Import-DotEnv
+        Start-Postgres
+        Push-Location (Join-Path $Backend "identity")
+        try     { go run ./cmd/identity serve }
+        finally { Pop-Location }
+    }
+    "studio"  { Invoke-Studio }
+    default   { Write-Host "usage: .\dev.ps1 setup|start|stop|status|migrate|serve|studio" }
 }
