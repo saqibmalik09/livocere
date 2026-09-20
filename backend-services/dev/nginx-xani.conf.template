@@ -1,0 +1,57 @@
+# Xani identity — extra nginx site. Does NOT replace Laravel / phpMyAdmin.
+#
+# DNS (DigitalOcean):
+#   A    api.YOUR_DOMAIN     168.144.65.62
+#   A    db.YOUR_DOMAIN      168.144.65.62   (optional, pgweb)
+#
+# Install on Ubuntu 24.04:
+#   sudo DOMAIN=api.yourdomain.com STUDIO_DOMAIN=db.yourdomain.com \
+#     bash /opt/xani/backend-services/dev/install-nginx.sh
+
+upstream xani_identity {
+    server 127.0.0.1:8081;
+    keepalive 32;
+}
+
+upstream xani_pgweb {
+    server 127.0.0.1:5050;
+}
+
+# --- identity API ---
+server {
+    listen 80;
+    listen [::]:80;
+    server_name DOMAIN_API;
+
+    client_max_body_size 1m;
+
+    location / {
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection        "";
+        proxy_read_timeout 30s;
+        proxy_send_timeout 15s;
+        proxy_pass http://xani_identity;
+    }
+}
+
+# --- Postgres viewer (optional host). Comment this server out if unused. ---
+server {
+    listen 80;
+    listen [::]:80;
+    server_name DOMAIN_STUDIO;
+
+    location / {
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade           $http_upgrade;
+        proxy_set_header Connection        "upgrade";
+        proxy_pass http://xani_pgweb;
+    }
+}
