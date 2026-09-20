@@ -6,6 +6,7 @@
 #   .\dev.ps1 status    show what is running
 #   .\dev.ps1 migrate   apply identity SQL migrations
 #   .\dev.ps1 serve     run the identity service with .env loaded
+#   .\dev.ps1 studio    start pgweb (browser DB viewer) on http://127.0.0.1:5050
 #
 param([Parameter(Position = 0)][string]$Command = "status")
 
@@ -130,5 +131,51 @@ switch ($Command) {
         try     { go run ./cmd/identity serve }
         finally { Pop-Location }
     }
-    default   { Write-Host "usage: .\dev.ps1 setup|start|stop|status|migrate|serve" }
+    "studio"  { Invoke-Studio }
+    default   { Write-Host "usage: .\dev.ps1 setup|start|stop|status|migrate|serve|studio" }
+}
+
+function Test-PortOpen([int]$Port) {
+    try {
+        $c = New-Object System.Net.Sockets.TcpClient
+        $iar = $c.BeginConnect("127.0.0.1", $Port, $null, $null)
+        $ok = $iar.AsyncWaitHandle.WaitOne(400)
+        if ($ok -and $c.Connected) { $c.Close(); return $true }
+        $c.Close()
+    } catch {}
+    return $false
+}
+
+function Invoke-Studio {
+    $exe = Join-Path $Root "pgweb.exe"
+    if (-not (Test-Path $exe)) {
+        $zip = Join-Path $Root "pgweb_windows_amd64.zip"
+        Write-Step "downloading pgweb (browser Postgres viewer, once)"
+        & curl.exe -L --fail --retry 3 -o $zip "https://github.com/sosedoff/pgweb/releases/download/v0.16.2/pgweb_windows_amd64.zip"
+        if ($LASTEXITCODE -ne 0) { throw "pgweb download failed (curl exit $LASTEXITCODE). Run .\dev.ps1 studio again." }
+        Expand-Archive -Path $zip -DestinationPath $Root -Force
+        Remove-Item $zip -Force -ErrorAction SilentlyContinue
+        $found = Get-ChildItem $Root -File -Filter "pgweb*.exe" | Select-Object -First 1
+        if (-not $found) { throw "pgweb.exe missing after extract" }
+        if ($found.FullName -ne $exe) { Move-Item $found.FullName $exe -Force }
+    }
+    Start-Postgres
+    if (-not (Test-PortOpen 5050)) {
+        Write-Step "starting pgweb on :5050"
+        Start-Process -FilePath $exe -ArgumentList @(
+            "--bind=127.0.0.1",
+            "--listen=5050",
+            "--skip-open",
+            "--url=postgres://xani@127.0.0.1:${PgPort}/xani?sslmode=disable"
+        ) -WorkingDirectory $Root -WindowStyle Minimized
+    }
+    $deadline = (Get-Date).AddSeconds(20)
+    while (-not (Test-PortOpen 5050)) {
+        if ((Get-Date) -gt $deadline) {
+            throw "pgweb did not start on :5050. Check the minimized pgweb window for errors."
+        }
+        Start-Sleep -Milliseconds 300
+    }
+    Write-Step "open http://127.0.0.1:5050  (already connected to db xani)"
+    Start-Process "http://127.0.0.1:5050/"
 }

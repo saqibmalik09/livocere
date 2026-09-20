@@ -4,3 +4,5 @@ dev/pgdata/
 dev/.env
 dev/pg.log
 dev/*.zip
+dev/pgweb.exe
+dev/pgweb/

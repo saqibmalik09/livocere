@@ -22,7 +22,7 @@ func New(svc *auth.Service, cache *settings.Cache) http.Handler {
 	h := &handlers{svc: svc, settings: cache}
 
 	authLimit := httpx.NewRateLimiter(30, 10, 100_000)   // 30/min sustained per IP+route
-	strictLimit := httpx.NewRateLimiter(10, 5, 100_000)  // signup + google
+	strictLimit := httpx.NewRateLimiter(60, 20, 100_000) // signup + google (burst covers retries)
 	configLimit := httpx.NewRateLimiter(120, 30, 100_000)
 
 	mux.Handle("POST /v1/auth/signup", httpx.LimitMiddleware(strictLimit, http.HandlerFunc(h.signupEmail)))
@@ -37,7 +37,21 @@ func New(svc *auth.Service, cache *settings.Cache) http.Handler {
 		_, _ = w.Write([]byte("ok"))
 	})
 
-	return logMiddleware(mux)
+	return logMiddleware(rootOr(mux))
+}
+
+func rootOr(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{
+				"service": "identity",
+				"health":  "/healthz",
+				"config":  "/v1/config",
+			})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 type handlers struct {

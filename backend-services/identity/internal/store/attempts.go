@@ -82,10 +82,26 @@ func (l *AttemptLogger) run() {
 	defer close(l.done)
 	for a := range l.ch {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		// Pass SQL NULL (not 0) for unknown ids. `nullif($n, 0)` makes Postgres
+		// infer int4 from the literal 0, which cannot hold a snowflake BIGINT.
+		var userID, deviceID any
+		if a.UserID != 0 {
+			userID = a.UserID
+		}
+		if a.DeviceID != 0 {
+			deviceID = a.DeviceID
+		}
+		var identifier, ip any
+		if a.Identifier != "" {
+			identifier = a.Identifier
+		}
+		if a.IP != "" {
+			ip = a.IP
+		}
 		_, err := l.store.pool.Exec(ctx,
 			`INSERT INTO auth_attempts (id, kind, identifier, user_id, device_id, ip, outcome, message)
-			 VALUES ($1, $2, nullif($3,''), nullif($4,0), nullif($5,0), nullif($6,''), $7, $8)`,
-			l.ids(), a.Kind, a.Identifier, a.UserID, a.DeviceID, a.IP, a.Outcome, a.Message,
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			l.ids(), a.Kind, identifier, userID, deviceID, ip, a.Outcome, a.Message,
 		)
 		cancel()
 		if err != nil {

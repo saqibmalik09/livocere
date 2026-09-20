@@ -1,6 +1,5 @@
 # End-to-end smoke test against a running identity service (:8081).
-# Exercises: signup, duplicate rejection, login by email/username, wrong
-# password, refresh rotation, reuse detection, logout, config.
+# Works on Windows PowerShell 5.1 and PowerShell 7.
 $ErrorActionPreference = "Stop"
 $Base = "http://127.0.0.1:8081"
 $Pass = 0
@@ -17,17 +16,34 @@ function Step($name, [scriptblock]$body) {
     }
 }
 
+function Read-ErrorBody($err) {
+    if ($err.ErrorDetails -and $err.ErrorDetails.Message) {
+        return $err.ErrorDetails.Message
+    }
+    $resp = $err.Exception.Response
+    if (-not $resp) { throw $err.Exception }
+    $stream = $resp.GetResponseStream()
+    $reader = New-Object System.IO.StreamReader($stream)
+    $text = $reader.ReadToEnd()
+    $reader.Close()
+    return $text
+}
+
 function Post($path, $obj) {
-    Invoke-RestMethod -Method Post -Uri "$Base$path" -ContentType "application/json" -Body ($obj | ConvertTo-Json -Depth 5)
+    Invoke-RestMethod -Method Post -Uri "$Base$path" -ContentType "application/json" -Body ($obj | ConvertTo-Json -Compress -Depth 6)
 }
 
 function PostExpectError($path, $obj, $expectedCode) {
     try {
         Post $path $obj | Out-Null
         throw "expected error '$expectedCode' but call succeeded"
-    } catch [Microsoft.PowerShell.Commands.HttpResponseException] {
-        $body = $_.ErrorDetails.Message | ConvertFrom-Json
-        if ($body.error.code -ne $expectedCode) { throw "expected '$expectedCode', got '$($body.error.code)'" }
+    } catch {
+        if ($_.Exception.Message -like "expected error*") { throw }
+        $raw = Read-ErrorBody $_
+        $body = $raw | ConvertFrom-Json
+        if ($body.error.code -ne $expectedCode) {
+            throw "expected '$expectedCode', got '$($body.error.code)' ($raw)"
+        }
     }
 }
 
@@ -109,16 +125,27 @@ Step "fresh login then logout revokes the session" {
 Step "device account limit blocks 4th account on same device" {
     $blocked = $false
     foreach ($i in 2..4) {
-        try {
-            Post "/v1/auth/signup" @{
-                full_name = "Extra $i"; username = "extra$stamp$i"; email = "extra$stamp$i@example.com"
-                password = "sup3r-secret"; device = $device
-            } | Out-Null
-        } catch [Microsoft.PowerShell.Commands.HttpResponseException] {
-            $body = $_.ErrorDetails.Message | ConvertFrom-Json
-            if ($body.error.code -eq "device_limit") { $blocked = $true; break }
-            throw "unexpected error '$($body.error.code)'"
+        $tries = 0
+        while ($true) {
+            $tries++
+            try {
+                Post "/v1/auth/signup" @{
+                    full_name = "Extra $i"; username = "extra$stamp$i"; email = "extra$stamp$i@example.com"
+                    password = "sup3r-secret"; device = $device
+                } | Out-Null
+                break
+            } catch {
+                $raw = Read-ErrorBody $_
+                $body = $raw | ConvertFrom-Json
+                if ($body.error.code -eq "device_limit") { $blocked = $true; break }
+                if ($body.error.code -eq "rate_limited" -and $tries -lt 6) {
+                    Start-Sleep -Seconds 2
+                    continue
+                }
+                throw "unexpected error '$($body.error.code)' ($raw)"
+            }
         }
+        if ($blocked) { break }
     }
     if (-not $blocked) { throw "device limit never enforced" }
 }
@@ -129,10 +156,12 @@ Step "password activation on an already-password account returns already_active"
         Invoke-RestMethod -Method Post -Uri "$Base/v1/auth/password/activate" `
             -ContentType "application/json" `
             -Headers @{ Authorization = "Bearer $($r.data.access_token)" } `
-            -Body (@{ new_password = "another-pass1"; confirm_password = "another-pass1" } | ConvertTo-Json)
+            -Body (@{ new_password = "another-pass1"; confirm_password = "another-pass1" } | ConvertTo-Json -Compress)
         throw "expected already_active"
-    } catch [Microsoft.PowerShell.Commands.HttpResponseException] {
-        $body = $_.ErrorDetails.Message | ConvertFrom-Json
+    } catch {
+        if ($_.Exception.Message -eq "expected already_active") { throw }
+        $raw = Read-ErrorBody $_
+        $body = $raw | ConvertFrom-Json
         if ($body.error.code -ne "already_active") { throw "expected already_active, got '$($body.error.code)'" }
     }
 }
