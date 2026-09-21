@@ -165,6 +165,8 @@ class Copy(private val lang: String) {
         const val ProfileName = "profile.name"
         const val ProfileNameLabel = "profile.name_label"
         const val ProfileStatus = "profile.status"
+        const val ProfileWhatsOnMind = "profile.whats_on_mind"
+        const val ProfileStatusTitle = "profile.status_title"
         const val ProfileBio = "profile.bio"
         const val ProfileSave = "profile.save"
         const val ProfileReceiving = "profile.receiving"
@@ -558,6 +560,8 @@ private val En = mapOf(
     Copy.ProfileName to "Your Name",
     Copy.ProfileNameLabel to "Name",
     Copy.ProfileStatus to "Living the moment",
+    Copy.ProfileWhatsOnMind to "What's on your mind?",
+    Copy.ProfileStatusTitle to "Status",
     Copy.ProfileBio to "Creator · Dancer · Dreamer",
     Copy.ProfileSave to "Save",
     Copy.ProfileReceiving to "Receiving",

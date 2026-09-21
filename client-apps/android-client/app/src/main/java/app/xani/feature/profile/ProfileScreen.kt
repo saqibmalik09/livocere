@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.xani.core.device.DeviceClass
 import app.xani.core.net.AuthState
@@ -92,15 +94,14 @@ fun ProfileScreen(
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var status by rememberSaveable { mutableStateOf(snapshot.status) }
-    var editingStatus by rememberSaveable { mutableStateOf(false) }
-    var draft by rememberSaveable { mutableStateOf(status) }
+    var statusSheet by rememberSaveable { mutableStateOf(false) }
 
     var drawer by rememberSaveable { mutableStateOf(false) }
     var route by rememberSaveable { mutableStateOf(ProfileRoute.Home) }
     var statsKind by rememberSaveable { mutableStateOf(ProfileStatsKind.Following) }
 
-    LaunchedEffect(drawer, route) {
-        onImmersive(drawer || route != ProfileRoute.Home)
+    LaunchedEffect(drawer, route, statusSheet) {
+        onImmersive(drawer || route != ProfileRoute.Home || statusSheet)
     }
 
     val posts = remember(snapshot, sort, query, filter) {
@@ -136,19 +137,8 @@ fun ProfileScreen(
                     },
                     onQuery = { query = it },
                     status = status,
-                    editingStatus = editingStatus,
-                    draft = draft,
-                    onEditStatus = {
-                        draft = status
-                        editingStatus = true
-                    },
-                    onDraft = { if (it.length <= 40) draft = it },
-                    onSaveStatus = {
-                        status = draft
-                        editingStatus = false
-                        ProfileStore.updateStatus(draft)
-                        snapshot = ProfileStore.load()
-                    },
+                    whatsOnMind = copy.t(Copy.ProfileWhatsOnMind),
+                    onOpenStatus = { statusSheet = true },
                     filter = filter,
                     onFilter = { filter = it },
                     sort = sort,
@@ -212,6 +202,19 @@ fun ProfileScreen(
             )
             ProfileRoute.Home -> Unit
         }
+
+        if (statusSheet) {
+            ProfileStatusSheet(
+                copy = copy,
+                displayName = snapshot.displayName,
+                initial = status,
+                onClose = { statusSheet = false },
+                onSaved = { next ->
+                    status = next
+                    snapshot = ProfileStore.load()
+                },
+            )
+        }
     }
 }
 
@@ -225,11 +228,8 @@ private fun ProfileHeader(
     onSearchToggle: () -> Unit,
     onQuery: (String) -> Unit,
     status: String,
-    editingStatus: Boolean,
-    draft: String,
-    onEditStatus: () -> Unit,
-    onDraft: (String) -> Unit,
-    onSaveStatus: () -> Unit,
+    whatsOnMind: String,
+    onOpenStatus: () -> Unit,
     filter: ProfileFilter,
     onFilter: (ProfileFilter) -> Unit,
     sort: ProfileSort,
@@ -326,6 +326,15 @@ private fun ProfileHeader(
                         .background(ProfileTokens.Online)
                         .border(rdp(2.5f), Color.White, CircleShape),
                 )
+                // Status tooltip floats over the avatar — tap opens the write sheet.
+                StatusTooltip(
+                    text = status.ifBlank { whatsOnMind },
+                    muted = status.isBlank(),
+                    onClick = onOpenStatus,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = (-8).dp),
+                )
             }
 
             Row(
@@ -376,49 +385,6 @@ private fun ProfileHeader(
                     color = ProfileTokens.Muted,
                     modifier = Modifier.padding(top = rdp(4)),
                 )
-            }
-
-            if (editingStatus) {
-                Row(
-                    modifier = Modifier.padding(top = rdp(6)),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(rdp(6)),
-                ) {
-                    BasicTextField(
-                        value = draft,
-                        onValueChange = onDraft,
-                        singleLine = true,
-                        textStyle = Type.Caption.responsive().copy(color = ProfileTokens.Text, textAlign = TextAlign.Center),
-                        cursorBrush = SolidColor(ProfileTokens.Accent),
-                        modifier = Modifier
-                            .width(rdp(180))
-                            .clip(RoundedCornerShape(rdp(20)))
-                            .background(ProfileTokens.Bg2)
-                            .border(rdp(1), ProfileTokens.BorderStrong, RoundedCornerShape(rdp(20)))
-                            .padding(horizontal = rdp(10), vertical = rdp(4)),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(rdp(10)))
-                            .background(ProfileTokens.Cta)
-                            .pressable(onClick = onSaveStatus)
-                            .padding(horizontal = rdp(10), vertical = rdp(4)),
-                    ) {
-                        XaniText(copy.t(Copy.ProfileSave), Type.LabelBold, color = Color.White, fontSizeOverride = 11f)
-                    }
-                }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .padding(top = rdp(6))
-                        .clip(RoundedCornerShape(rdp(20)))
-                        .background(ProfileTokens.Bg2)
-                        .border(rdp(1), ProfileTokens.BorderStrong, RoundedCornerShape(rdp(20)))
-                        .pressable(onClick = onEditStatus)
-                        .padding(horizontal = rdp(12), vertical = rdp(4)),
-                ) {
-                    XaniText("$status ✏️", Type.Caption, color = ProfileTokens.Sub)
-                }
             }
 
             Row(
@@ -530,6 +496,52 @@ private fun PostCell(post: ProfilePost, device: DeviceClass) {
             ProfileIco.Play(Color.White, rdp(10))
             XaniText(post.views, Type.LabelBold, color = Color.White, fontSizeOverride = 10f)
         }
+    }
+}
+
+@Composable
+private fun StatusTooltip(
+    text: String,
+    muted: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            modifier = Modifier
+                .sizeIn(maxWidth = rdp(200))
+                .clip(RoundedCornerShape(rdp(14)))
+                .background(ProfileTokens.Text)
+                .pressable(onClick = onClick)
+                .padding(horizontal = rdp(12), vertical = rdp(7)),
+        ) {
+            XaniText(
+                text,
+                Type.Caption,
+                color = Color.White.copy(alpha = if (muted) 0.72f else 1f),
+                fontSizeOverride = 12f,
+                align = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        // Speech-bubble tail pointing toward the avatar.
+        Box(
+            Modifier
+                .size(rdp(10))
+                .offset(y = (-3).dp)
+                .drawWithCache {
+                    val path = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(size.width / 2f, size.height)
+                        lineTo(0f, 0f)
+                        lineTo(size.width, 0f)
+                        close()
+                    }
+                    onDrawBehind {
+                        drawPath(path, ProfileTokens.Text)
+                    }
+                },
+        )
     }
 }
 

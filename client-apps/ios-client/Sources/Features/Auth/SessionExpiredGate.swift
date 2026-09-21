@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Wraps the app and, when the 72-hour refresh window closes, covers it with a sign-in
+/// Wraps the app and, when the refresh window closes, covers it with a sign-in
 /// sheet that cannot be dismissed.
 ///
 /// Presented as an overlay rather than a `.sheet` on purpose: a sheet is swipe-to-close
@@ -30,7 +30,6 @@ struct SessionExpiredGate<Content: View>: View {
         .animation(.easeOut(duration: 0.18), value: session.sessionExpired)
         .onChange(of: session.sessionExpired) { expired in
             if expired {
-                // Prefill so signing back in is one field, not two.
                 identifier = session.lastKnownUser?.email.isEmpty == false
                     ? session.lastKnownUser?.email ?? ""
                     : session.lastKnownUser?.username ?? ""
@@ -48,8 +47,6 @@ struct SessionExpiredGate<Content: View>: View {
         ZStack(alignment: .bottom) {
             Color.black.opacity(0.72)
                 .ignoresSafeArea()
-                // Swallows taps so nothing behind the sheet can be operated with a dead
-                // token; without this, buttons stay tappable through the scrim.
                 .contentShape(Rectangle())
                 .onTapGesture {}
 

@@ -27,16 +27,10 @@ struct AuthFlow: View {
         }
         .animation(nil, value: storedRoute)
         .onChange(of: session.state) { state in
-            switch state {
-            case .signedIn where route == .onboarding:
-                enterApp()
-            case .signedIn where route == .choice:
-                enterApp()
-            case .signedOut where route == .authenticated && !session.sessionExpired:
-                go(.choice)
-            default:
-                break
-            }
+            handleAuthChange(state)
+        }
+        .onChange(of: session.sessionExpired) { expired in
+            if !expired { handleAuthChange(session.state) }
         }
     }
 
@@ -157,6 +151,19 @@ struct AuthFlow: View {
             } else {
                 enterApp()
             }
+        }
+    }
+
+    private func handleAuthChange(_ state: AuthState) {
+        switch state {
+        case .signedIn where route == .onboarding:
+            enterApp()
+        case .signedIn where route == .choice || route == .logIn:
+            enterApp()
+        case .signedOut where route == .authenticated && !session.sessionExpired:
+            go(.choice)
+        default:
+            break
         }
     }
 

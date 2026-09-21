@@ -42,14 +42,11 @@ import app.xani.ui.theme.rdp
  * Wraps the whole app and puts a blocking sign-in sheet over it when the session
  * cannot be renewed.
  *
- * It cannot be dismissed, and that is the point rather than an oversight. Once the
- * 72-hour refresh window closes there is no credential left on the device, so every
- * authenticated request behind this sheet would fail; letting the user tap "later"
- * would only hand them an app where nothing works and no explanation is visible.
- *
+ * It cannot be dismissed. Once the refresh window closes there is no credential left
+ * on the device, so every authenticated request behind this sheet would fail.
  * Back is swallowed and taps cannot reach the content underneath. The identity is
  * remembered, so the user signs in as themselves rather than starting from a cold
- * "who are you" screen, and their password is the only thing we ask for.
+ * "who are you" screen.
  */
 @Composable
 fun SessionExpiredGate(content: @Composable () -> Unit) {
@@ -69,7 +66,6 @@ private fun ExpiredSheet() {
     var password by remember { mutableStateOf("") }
     var revealed by remember { mutableStateOf(false) }
 
-    // Nothing behind the scrim is reachable: no back, no taps, no scroll.
     BackHandler(enabled = true) { }
 
     Box(
@@ -160,13 +156,9 @@ private fun ExpiredSheet() {
                 )
             }
 
-            // The only escape hatch: forget this account entirely and start over.
-            // Not a "dismiss" — it drops the remembered identity as well.
             TextLink(
                 text = "Use a different account",
-                onClick = {
-                    Xani.session.signOut()
-                },
+                onClick = { Xani.session.signOut() },
                 color = Colors.Hint,
             )
         }

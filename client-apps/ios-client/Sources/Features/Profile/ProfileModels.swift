@@ -79,6 +79,7 @@ enum ProfileTokens {
     static let accentDeep = Color(rgb: 0x7C3AED)
     static let accentSoft = Dark.primary.opacity(0.08)
     static let accentWash = Dark.primary.opacity(0.1)
+    static let avatarRing = Dark.primary
     static let online = Color(rgb: 0x10B981)
     static let danger = Color(rgb: 0xEF4444)
     static let dangerSoft = Color(rgb: 0xEF4444).opacity(0.06)
@@ -146,7 +147,7 @@ final class ProfileStore: ObservableObject {
         username: "you_xani",
         email: "",
         bio: "✨ Creator · Dancer · Dreamer\n📍 Los Angeles, CA\n🔗 xani.app/you",
-        status: "✨ Living the moment",
+        status: "",
         gender: .preferNot,
         verified: true,
         following: "247",

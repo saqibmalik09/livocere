@@ -17,8 +17,7 @@ struct ProfileView: View {
     @State private var showSearch = false
     @State private var query = ""
     @State private var status = ""
-    @State private var editing = false
-    @State private var draft = ""
+    @State private var statusSheet = false
     @State private var drawer = false
     @State private var route: ProfileRoute = .home
     @State private var statsKind: ProfileStatsKind = .following
@@ -94,16 +93,31 @@ struct ProfileView: View {
             case .home:
                 EmptyView()
             }
+
+            if statusSheet {
+                ProfileStatusSheet(
+                    displayName: store.snapshot.displayName,
+                    initial: status,
+                    onClose: { statusSheet = false },
+                    onSaved: { next in status = next }
+                )
+                .transition(.move(edge: .trailing))
+                .zIndex(40)
+            }
         }
         .animation(.easeInOut(duration: 0.28), value: route)
+        .animation(.easeInOut(duration: 0.28), value: statusSheet)
         .onAppear {
             status = store.snapshot.status
-            draft = status
             syncAccount()
         }
-        .onChange(of: session.state) { _ in syncAccount() }
-        .onChange(of: drawer) { _ in onImmersive(drawer || route != .home) }
-        .onChange(of: route) { _ in onImmersive(drawer || route != .home) }
+        .onChange(of: session.state) { _ in
+            syncAccount()
+            status = store.snapshot.status
+        }
+        .onChange(of: drawer) { _ in onImmersive(drawer || route != .home || statusSheet) }
+        .onChange(of: route) { _ in onImmersive(drawer || route != .home || statusSheet) }
+        .onChange(of: statusSheet) { _ in onImmersive(drawer || route != .home || statusSheet) }
     }
 
     private func syncAccount() {
@@ -196,21 +210,49 @@ struct ProfileView: View {
             }
 
             VStack(spacing: 12 * scale) {
-                ZStack(alignment: .bottomTrailing) {
-                    Circle()
-                        .fill(ProfileTokens.cta)
-                        .frame(width: 90 * scale, height: 90 * scale)
-                        .overlay(
-                            Circle()
-                                .fill(Color(rgb: 0xF0EEFF))
-                                .padding(3 * scale)
-                                .overlay(BrandMark(side: 44 * scale))
-                        )
-                    Circle()
-                        .fill(ProfileTokens.online)
-                        .overlay(Circle().stroke(Color.white, lineWidth: 2.5 * scale))
-                        .frame(width: 14 * scale, height: 14 * scale)
-                        .offset(x: -4 * scale, y: -4 * scale)
+                ZStack(alignment: .top) {
+                    ZStack(alignment: .bottomTrailing) {
+                        Circle()
+                            .fill(ProfileTokens.cta)
+                            .frame(width: 90 * scale, height: 90 * scale)
+                            .overlay(
+                                Circle()
+                                    .fill(Color(rgb: 0xF0EEFF))
+                                    .padding(3 * scale)
+                                    .overlay(BrandMark(side: 44 * scale))
+                            )
+                        Circle()
+                            .fill(ProfileTokens.online)
+                            .overlay(Circle().stroke(Color.white, lineWidth: 2.5 * scale))
+                            .frame(width: 14 * scale, height: 14 * scale)
+                            .offset(x: -4 * scale, y: -4 * scale)
+                    }
+                    .padding(.top, 18 * scale)
+
+                    Button(action: { statusSheet = true }) {
+                        VStack(spacing: 0) {
+                            AppText(
+                                status.isEmpty ? Copy.t(.profileWhatsOnMind) : status,
+                                style: Type.caption,
+                                color: .white.opacity(status.isEmpty ? 0.72 : 1),
+                                alignment: .center,
+                                lineLimit: 2,
+                                sizeOverride: 12
+                            )
+                            .padding(.horizontal, 12 * scale)
+                            .padding(.vertical, 7 * scale)
+                            .frame(maxWidth: 200 * scale)
+                            .background(ProfileTokens.text)
+                            .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
+
+                            Triangle()
+                                .fill(ProfileTokens.text)
+                                .frame(width: 10 * scale, height: 7 * scale)
+                                .offset(y: -1 * scale)
+                        }
+                    }
+                    .buttonStyle(PressScaleStyle())
+                    .offset(y: -8 * scale)
                 }
 
                 HStack(spacing: 6 * scale) {
@@ -248,45 +290,6 @@ struct ProfileView: View {
                 }
                 if !store.snapshot.email.isEmpty {
                     AppText(store.snapshot.email, style: Type.caption, color: ProfileTokens.muted)
-                }
-
-                if editing {
-                    HStack(spacing: 6 * scale) {
-                        TextField("", text: $draft)
-                            .font(.system(size: 12 * scale))
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 10 * scale)
-                            .padding(.vertical, 4 * scale)
-                            .frame(width: 180 * scale)
-                            .background(ProfileTokens.bg2)
-                            .overlay(Capsule().stroke(ProfileTokens.borderStrong, lineWidth: 1 * scale))
-                            .clipShape(Capsule())
-                            .onChange(of: draft) { value in
-                                if value.count > 40 { draft = String(value.prefix(40)) }
-                            }
-                        Button(action: {
-                            status = draft
-                            editing = false
-                            store.updateStatus(draft)
-                        }) {
-                            AppText(Copy.t(.profileSave), style: Type.labelBold, color: .white, sizeOverride: 11)
-                                .padding(.horizontal, 10 * scale)
-                                .padding(.vertical, 4 * scale)
-                                .background(ProfileTokens.cta)
-                                .clipShape(RoundedRectangle(cornerRadius: 10 * scale, style: .continuous))
-                        }
-                        .buttonStyle(PressScaleStyle())
-                    }
-                } else {
-                    Button(action: { draft = status; editing = true }) {
-                        AppText("\(status) ✏️", style: Type.caption, color: ProfileTokens.sub)
-                            .padding(.horizontal, 12 * scale)
-                            .padding(.vertical, 4 * scale)
-                            .background(ProfileTokens.bg2)
-                            .overlay(Capsule().stroke(ProfileTokens.borderStrong, lineWidth: 1 * scale))
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(PressScaleStyle())
                 }
 
                 HStack(spacing: 0) {
@@ -461,5 +464,16 @@ struct ProfileView: View {
                 .clipShape(Capsule())
         }
         .buttonStyle(PressScaleStyle())
+    }
+}
+
+private struct Triangle: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.midX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.closeSubpath()
+        return path
     }
 }
