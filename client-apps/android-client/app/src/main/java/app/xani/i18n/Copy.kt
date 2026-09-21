@@ -167,6 +167,14 @@ class Copy(private val lang: String) {
         const val ProfileStatus = "profile.status"
         const val ProfileWhatsOnMind = "profile.whats_on_mind"
         const val ProfileStatusTitle = "profile.status_title"
+        const val ProfileCopied = "profile.copied"
+        const val ProfileUsernameLocked = "profile.username_locked"
+        const val ProfileUsernameAgainIn = "profile.username_again_in"
+        const val ProfileUsernameAvailable = "profile.username_available"
+        const val ProfileUsernameTaken = "profile.username_taken"
+        const val ProfileUsernameRule = "profile.username_rule"
+        const val ProfileUsernameChecking = "profile.username_checking"
+        const val ProfileSaveFailed = "profile.save_failed"
         const val ProfileBio = "profile.bio"
         const val ProfileSave = "profile.save"
         const val ProfileReceiving = "profile.receiving"
@@ -562,6 +570,14 @@ private val En = mapOf(
     Copy.ProfileStatus to "Living the moment",
     Copy.ProfileWhatsOnMind to "What's on your mind?",
     Copy.ProfileStatusTitle to "Status",
+    Copy.ProfileCopied to "Copied to clipboard",
+    Copy.ProfileUsernameLocked to "Username can be changed once every 30 days",
+    Copy.ProfileUsernameAgainIn to "You can change your username again in {n} days",
+    Copy.ProfileUsernameAvailable to "@{u} is available",
+    Copy.ProfileUsernameTaken to "@{u} is already taken",
+    Copy.ProfileUsernameRule to "3–24 characters: letters, numbers, dot or underscore",
+    Copy.ProfileUsernameChecking to "Checking…",
+    Copy.ProfileSaveFailed to "Could not save. We put your profile back.",
     Copy.ProfileBio to "Creator · Dancer · Dreamer",
     Copy.ProfileSave to "Save",
     Copy.ProfileReceiving to "Receiving",

@@ -41,7 +41,8 @@ enum CopyKey: String {
     case inboxTitle, inboxBody
     case profileCopy, profileVerified, profileFollowing, profileFollowers, profileLikes
     case profileCoins, profileDiamonds, profileEdit, profileShare
-    case profileLatest, profilePopular, profileSearch, profileName, profileStatus, profileWhatsOnMind, profileStatusTitle, profileBio
+    case profileLatest, profilePopular, profileSearch, profileName, profileStatus, profileWhatsOnMind, profileStatusTitle, profileCopied, profileUsernameLocked, profileUsernameAgainIn, profileBio
+    case profileUsernameAvailable, profileUsernameTaken, profileUsernameRule, profileUsernameChecking, profileSaveFailed
     case profileSave, featureUnavailable, youHandle, inboxChatOpenFail, inboxOk
     case inboxChats, inboxNotifications, inboxActivity, inboxSearch, inboxPinned, inboxAll
     case inboxArchived, inboxNewGroup, inboxNewChat, inboxGroupName, inboxInviteLink, inboxCreate, inboxCancel, inboxMyStory, inboxMessage
@@ -177,7 +178,14 @@ private let En: [CopyKey: String] = [
     .profileFollowers: "Followers", .profileLikes: "Likes", .profileCoins: "Coins", .profileDiamonds: "Diamonds",
     .profileEdit: "Edit Profile", .profileShare: "Share", .profileLatest: "Latest", .profilePopular: "Popular",
     .profileSearch: "Search profile, posts, sounds…", .profileName: "Your Name",
-    .profileStatus: "Living the moment", .profileWhatsOnMind: "What's on your mind?", .profileStatusTitle: "Status", .profileBio: "Creator · Dancer · Dreamer",
+    .profileStatus: "Living the moment", .profileWhatsOnMind: "What's on your mind?", .profileStatusTitle: "Status",
+    .profileCopied: "Copied to clipboard", .profileUsernameLocked: "Username can be changed once every 30 days",
+    .profileUsernameAgainIn: "You can change your username again in {n} days",
+    .profileUsernameAvailable: "@{u} is available", .profileUsernameTaken: "@{u} is already taken",
+    .profileUsernameRule: "3–24 characters: letters, numbers, dot or underscore",
+    .profileUsernameChecking: "Checking…",
+    .profileSaveFailed: "Could not save. We put your profile back.",
+    .profileBio: "Creator · Dancer · Dreamer",
     .profileSave: "Save", .featureUnavailable: "This section is temporarily unavailable.",
     .inboxChatOpenFail: "Couldn't open this chat. Please try again.", .inboxOk: "OK",
     .youHandle: "@you_{wordmark}",

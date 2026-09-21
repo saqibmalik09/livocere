@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,7 +52,7 @@ internal fun ProfileEditScreen(
     copy: Copy,
     snapshot: ProfileSnapshot,
     onBack: () -> Unit,
-    onSaved: (ProfileDraft) -> Unit,
+    onSaved: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
     val brand = LocalBrand.current
@@ -63,6 +64,26 @@ internal fun ProfileEditScreen(
     var gender by remember { mutableStateOf(snapshot.gender) }
     var genderSheet by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var handleState by remember { mutableStateOf(UsernameState.Idle) }
+    val usernameLocked = !ProfileStore.canChangeUsername()
+    val daysLeft = ProfileStore.usernameCooldownDays()
+
+    // Availability while typing. A new keystroke cancels this coroutine, so only
+    // the handle the user stopped on is ever asked about, and names already
+    // answered this session come back from memory with no request at all.
+    LaunchedEffect(username) {
+        if (usernameLocked || username == snapshot.username) {
+            handleState = UsernameState.Idle
+            return@LaunchedEffect
+        }
+        delay(200)
+        handleState = UsernameState.Checking
+        handleState = ProfileStore.checkUsername(username)
+    }
+    val handleBlocks = handleState == UsernameState.Taken ||
+        handleState == UsernameState.Reserved ||
+        handleState == UsernameState.Invalid
 
     Box(
         Modifier
@@ -136,7 +157,10 @@ internal fun ProfileEditScreen(
                     FieldBox {
                         BasicTextField(
                             value = name,
-                            onValueChange = { name = it.take(40) },
+                            onValueChange = {
+                                error = ""
+                                name = it.take(40)
+                            },
                             textStyle = Type.Label.responsive().copy(color = ProfileTokens.Text),
                             cursorBrush = SolidColor(ProfileTokens.Accent),
                             singleLine = true,
@@ -152,15 +176,27 @@ internal fun ProfileEditScreen(
                             BasicTextField(
                                 value = username,
                                 onValueChange = {
+                                    if (usernameLocked) return@BasicTextField
+                                    error = ""
                                     username = it.lowercase().filter { c -> c.isLetterOrDigit() || c == '_' || c == '.' }.take(24)
                                 },
-                                textStyle = Type.Label.responsive().copy(color = ProfileTokens.Text),
+                                enabled = !usernameLocked,
+                                textStyle = Type.Label.responsive().copy(
+                                    color = if (usernameLocked) ProfileTokens.Muted else ProfileTokens.Text,
+                                ),
                                 cursorBrush = SolidColor(ProfileTokens.Accent),
                                 singleLine = true,
                                 modifier = Modifier.weight(1f),
                             )
                         }
                     }
+                    val (hint, hintColor) = usernameHint(copy, handleState, username, usernameLocked, daysLeft)
+                    XaniText(
+                        hint,
+                        Type.Caption,
+                        color = hintColor,
+                        fontSizeOverride = 12f,
+                    )
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -218,7 +254,10 @@ internal fun ProfileEditScreen(
                     FieldBox(minHeight = rdp(110)) {
                         BasicTextField(
                             value = bio,
-                            onValueChange = { bio = it.take(150) },
+                            onValueChange = {
+                                error = ""
+                                bio = it.take(150)
+                            },
                             textStyle = Type.Label.responsive().copy(color = ProfileTokens.Text),
                             cursorBrush = SolidColor(ProfileTokens.Accent),
                             modifier = Modifier.fillMaxWidth(),
@@ -231,6 +270,10 @@ internal fun ProfileEditScreen(
                         fontSizeOverride = 12f,
                         modifier = Modifier.align(Alignment.End),
                     )
+
+                    if (error.isNotEmpty()) {
+                        XaniText(error, Type.Caption, color = ProfileTokens.Danger, fontSizeOverride = 13f)
+                    }
                 }
             }
 
@@ -241,17 +284,29 @@ internal fun ProfileEditScreen(
                     .fillMaxWidth()
                     .height(rdp(52))
                     .clip(RoundedCornerShape(rdp(14)))
-                    .background(ProfileTokens.Cta)
-                    .pressable(onClick = {
-                        onSaved(
-                            ProfileDraft(
-                                displayName = name.ifBlank { snapshot.displayName },
-                                username = username.ifBlank { snapshot.username },
-                                bio = bio,
-                                gender = gender,
-                                status = snapshot.status,
-                            ),
-                        )
+                    .background(if (handleBlocks) SolidColor(ProfileTokens.Muted) else ProfileTokens.Cta)
+                    // Saving closes the screen at once: the store applies the edit to
+                    // the snapshot and sends it, so there is nothing to wait for.
+                    .pressable(enabled = !handleBlocks, onClick = {
+                        when (
+                            val result = ProfileStore.save(
+                                ProfileDraft(
+                                    displayName = name.ifBlank { snapshot.displayName },
+                                    username = username.ifBlank { snapshot.username },
+                                    bio = bio,
+                                    gender = gender,
+                                    status = snapshot.status,
+                                ),
+                            )
+                        ) {
+                            is ProfileSaveResult.Ok -> onSaved()
+                            is ProfileSaveResult.UsernameLocked -> {
+                                error = copy.t(
+                                    Copy.ProfileUsernameAgainIn,
+                                    "n" to result.daysLeft.toString(),
+                                )
+                            }
+                        }
                     }),
                 contentAlignment = Alignment.Center,
             ) {
@@ -366,6 +421,33 @@ private fun FieldBox(
             .padding(horizontal = rdp(16), vertical = rdp(13)),
         contentAlignment = Alignment.TopStart,
     ) { content() }
+}
+
+/**
+ * The line under the username field. It answers with the rule when the field is
+ * untouched, the outcome when it has been checked, and the remaining days when
+ * the change window is closed — never a spinner the user has to wait out.
+ */
+private fun usernameHint(
+    copy: Copy,
+    state: UsernameState,
+    username: String,
+    locked: Boolean,
+    daysLeft: Int,
+): Pair<String, Color> = when {
+    locked -> copy.t(Copy.ProfileUsernameAgainIn, "n" to daysLeft.toString()) to ProfileTokens.Danger
+    state == UsernameState.Available ->
+        copy.t(Copy.ProfileUsernameAvailable, "u" to username) to ProfileTokens.Ok
+
+    state == UsernameState.Taken || state == UsernameState.Reserved ->
+        copy.t(Copy.ProfileUsernameTaken, "u" to username) to ProfileTokens.Danger
+
+    state == UsernameState.Invalid -> copy.t(Copy.ProfileUsernameRule) to ProfileTokens.Danger
+    state == UsernameState.Cooldown ->
+        copy.t(Copy.ProfileUsernameAgainIn, "n" to daysLeft.toString()) to ProfileTokens.Danger
+
+    state == UsernameState.Checking -> copy.t(Copy.ProfileUsernameChecking) to ProfileTokens.Sub
+    else -> copy.t(Copy.ProfileUsernameLocked) to ProfileTokens.Sub
 }
 
 private fun genderLabel(copy: Copy, g: ProfileGender): String = copy.t(

@@ -1,0 +1,177 @@
+package app.xani.core.net
+
+import androidx.compose.runtime.Immutable
+import org.json.JSONObject
+
+/** Wallet balances. Integers on the wire; formatting is a UI decision. */
+@Immutable
+data class Balance(
+    val coins: Long = 0,
+    val diamonds: Long = 0,
+    val beans: Long = 0,
+    val rev: Long = 0,
+) {
+    companion object {
+        fun from(json: JSONObject) = Balance(
+            coins = json.long("coins"),
+            diamonds = json.long("diamonds"),
+            beans = json.long("beans"),
+            rev = json.long("rev"),
+        )
+    }
+}
+
+/**
+ * The whole profile screen in one payload — identity, display fields and
+ * balances — so opening Profile is one call, not five.
+ *
+ * [rev] increases on every server-side profile write. The client applies a
+ * stream event only when its rev is newer than what it already shows, which is
+ * what makes optimistic UI and out-of-order delivery safe.
+ */
+@Immutable
+data class ProfileData(
+    val id: Long = 0,
+    val username: String = "",
+    val fullName: String = "",
+    val email: String = "",
+    val emailVerified: Boolean = false,
+    val avatarUrl: String = "",
+    val bio: String = "",
+    val status: String = "",
+    val location: String = "",
+    val birthday: String = "",
+    val gender: String = "",
+    val rev: Long = 0,
+    val usernameCooldownDays: Int = 0,
+    val balance: Balance = Balance(),
+) {
+    fun toJson(): JSONObject = jsonOf(
+        "id" to id.toString(),
+        "username" to username,
+        "full_name" to fullName,
+        "email" to email,
+        "email_verified" to emailVerified,
+        "avatar_url" to avatarUrl,
+        "bio" to bio,
+        "status" to status,
+        "location" to location,
+        "birthday" to birthday,
+        "gender" to gender,
+        "rev" to rev,
+        "username_cooldown_days" to usernameCooldownDays,
+        "balance" to jsonOf(
+            "coins" to balance.coins,
+            "diamonds" to balance.diamonds,
+            "beans" to balance.beans,
+            "rev" to balance.rev,
+        ),
+    )
+
+    companion object {
+        fun from(json: JSONObject) = ProfileData(
+            id = json.id("id"),
+            username = json.str("username"),
+            fullName = json.str("full_name"),
+            email = json.str("email"),
+            emailVerified = json.bool("email_verified"),
+            avatarUrl = json.str("avatar_url"),
+            bio = json.str("bio"),
+            status = json.str("status"),
+            location = json.str("location"),
+            birthday = json.str("birthday"),
+            gender = json.str("gender"),
+            rev = json.long("rev"),
+            usernameCooldownDays = json.int("username_cooldown_days"),
+            balance = json.obj("balance")?.let(Balance::from) ?: Balance(),
+        )
+    }
+}
+
+/** The answer to "is this handle free?", asked while the user is still typing. */
+@Immutable
+data class UsernameCheck(
+    val username: String,
+    val available: Boolean,
+    /** ok · invalid · reserved · taken · current · cooldown */
+    val reason: String,
+    val cooldownDays: Int,
+) {
+    companion object {
+        fun from(json: JSONObject) = UsernameCheck(
+            username = json.str("username"),
+            available = json.bool("available"),
+            reason = json.str("reason"),
+            cooldownDays = json.int("cooldown_days"),
+        )
+    }
+}
+
+/**
+ * Profile endpoints.
+ *
+ * Writes are partial: a field that is null is not sent, so the status editor and
+ * the edit screen cannot overwrite each other's work, and the request body stays
+ * small enough to fit one packet.
+ */
+class ProfileApi internal constructor(private val api: ApiClient) {
+
+    suspend fun me(): ApiResponse<ProfileData> =
+        api.get("/v1/profile/me", authenticated = true) { data ->
+            ProfileData.from(data.obj("profile") ?: JSONObject())
+        }
+
+    suspend fun update(
+        fullName: String? = null,
+        bio: String? = null,
+        status: String? = null,
+        location: String? = null,
+        gender: String? = null,
+    ): ApiResponse<ProfileData> = api.post(
+        "/v1/profile/update",
+        jsonOf(
+            "full_name" to fullName,
+            "bio" to bio,
+            "status" to status,
+            "location" to location,
+            "gender" to gender,
+        ),
+        authenticated = true,
+    ) { data -> ProfileData.from(data.obj("profile") ?: JSONObject()) }
+
+    /** The one-column write behind "what's on your mind". */
+    suspend fun setStatus(status: String): ApiResponse<ProfileData> = api.post(
+        "/v1/profile/status",
+        jsonOf("status" to status),
+        authenticated = true,
+    ) { data -> ProfileData.from(data.obj("profile") ?: JSONObject()) }
+
+    /** Changes the handle; the server enforces the 30-day window. */
+    suspend fun setUsername(username: String): ApiResponse<ProfileData> = api.post(
+        "/v1/profile/username",
+        jsonOf("username" to username),
+        authenticated = true,
+    ) { data -> ProfileData.from(data.obj("profile") ?: JSONObject()) }
+
+    suspend fun checkUsername(username: String): ApiResponse<UsernameCheck> =
+        api.get("/v1/profile/username/check", mapOf("u" to username), authenticated = true) {
+            UsernameCheck.from(it)
+        }
+
+    /**
+     * Subscribes to profile and balance changes for the signed-in account. Runs
+     * until the caller's scope is cancelled.
+     */
+    internal suspend fun stream(
+        onProfile: (ProfileData) -> Unit,
+        onBalance: (Balance) -> Unit,
+        onResync: () -> Unit,
+    ) = api.stream("/v1/profile/stream") { name, json ->
+        val data = json.obj("data") ?: JSONObject()
+        when (name) {
+            "profile" -> onProfile(ProfileData.from(data))
+            "wallet" -> onBalance(Balance.from(data))
+            "resync" -> onResync()
+        }
+    }
+}

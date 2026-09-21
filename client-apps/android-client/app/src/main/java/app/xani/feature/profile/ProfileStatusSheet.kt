@@ -58,7 +58,6 @@ internal fun ProfileStatusSheet(
     displayName: String,
     initial: String,
     onClose: () -> Unit,
-    onSaved: (String) -> Unit,
 ) {
     var draft by rememberSaveable { mutableStateOf(initial) }
     var closing by remember { mutableStateOf(false) }
@@ -69,30 +68,22 @@ internal fun ProfileStatusSheet(
         slide.animateTo(0f, tween(380, easing = FastOutSlowInEasing))
     }
 
-    // Debounced persist while typing.
+    // Typing saves itself: the store applies the text at once and collapses the
+    // burst into one request, so there is no Save button and no spinner.
     LaunchedEffect(draft) {
-        delay(350)
-        val trimmed = draft.trim()
-        if (trimmed != initial.trim()) {
-            ProfileStore.updateStatus(trimmed)
-            onSaved(trimmed)
-        }
+        delay(300)
+        ProfileStore.updateStatus(draft)
     }
 
+    // Closing the sheet mid-keystroke must not lose the last word.
     DisposableEffect(Unit) {
-        onDispose {
-            val trimmed = draft.trim()
-            ProfileStore.updateStatus(trimmed)
-            onSaved(trimmed)
-        }
+        onDispose { ProfileStore.updateStatus(draft) }
     }
 
     fun dismiss() {
         if (closing) return
         closing = true
-        val trimmed = draft.trim()
-        ProfileStore.updateStatus(trimmed)
-        onSaved(trimmed)
+        ProfileStore.updateStatus(draft)
         scope.launch {
             slide.animateTo(1f, tween(420, easing = FastOutSlowInEasing))
             onClose()

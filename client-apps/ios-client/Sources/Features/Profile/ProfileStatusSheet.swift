@@ -8,7 +8,6 @@ struct ProfileStatusSheet: View {
     let displayName: String
     let initial: String
     var onClose: () -> Void
-    var onSaved: (String) -> Void
 
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
@@ -97,19 +96,19 @@ struct ProfileStatusSheet: View {
         return 30
     }
 
+    /// Typing saves itself: the store applies the text at once and collapses the
+    /// burst into one request, so there is no Confirm button and no spinner.
     private func scheduleSave() {
         saveTask?.cancel()
         saveTask = Task {
-            try? await Task.sleep(nanoseconds: 350_000_000)
+            try? await Task.sleep(nanoseconds: 300_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run { flushSave() }
         }
     }
 
     private func flushSave() {
-        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        ProfileStore.shared.updateStatus(trimmed)
-        onSaved(trimmed)
+        ProfileStore.shared.updateStatus(draft)
     }
 
     private func dismiss() {

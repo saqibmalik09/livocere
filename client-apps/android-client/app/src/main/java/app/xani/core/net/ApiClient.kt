@@ -1,7 +1,10 @@
-package app.xani.core.net
+﻿package app.xani.core.net
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.IOException
@@ -33,7 +36,7 @@ internal interface TokenSource {
  *
  * It is built on `HttpURLConnection` rather than a client library because this module
  * ships no third-party dependencies, and because the auth surface is a handful of
- * small JSON calls where a connection pool and a codec is all that is needed — which
+ * small JSON calls where a connection pool and a codec is all that is needed â€” which
  * the platform already provides and keeps warm across calls.
  *
  * Responsibilities, and deliberately nothing else:
@@ -69,6 +72,87 @@ class ApiClient internal constructor(
         authenticated: Boolean = false,
     ): ApiResponse<Unit> = post(path, body, authenticated) { }
 
+    /**
+     * Opens a Server-Sent Events stream and reports every frame to [onEvent],
+     * reconnecting until the calling coroutine is cancelled.
+     *
+     * Realtime is an enhancement, not a dependency: a stream that cannot connect
+     * backs off and retries silently while the screen keeps serving its cache, so
+     * a proxy that blocks streaming degrades freshness and nothing else. Frames
+     * are parsed here and dispatched on the caller's dispatcher, so no screen ever
+     * touches a socket.
+     */
+    internal suspend fun stream(
+        path: String,
+        onEvent: (name: String, data: JSONObject) -> Unit,
+    ) {
+        if (baseUrl.isBlank()) return
+        var backoff = MIN_BACKOFF_MS
+        while (currentCoroutineContext().isActive) {
+            val bearer = tokens?.accessToken()
+            if (bearer == null) {
+                // No token: the session is finished. SessionManager drives re-login;
+                // this loop must not spin against a closed door.
+                return
+            }
+            val clean = withContext(Dispatchers.IO) { readStream(path, bearer, onEvent) }
+            if (!currentCoroutineContext().isActive) return
+            // A clean close is the server rotating the connection (it does that every
+            // ten minutes), so reconnect immediately; a failure earns backoff.
+            backoff = if (clean) MIN_BACKOFF_MS else (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
+            delay(if (clean) 0L else backoff + (0..500).random())
+        }
+    }
+
+    /** Returns true when the server closed the stream cleanly. */
+    private fun readStream(
+        path: String,
+        bearer: String,
+        onEvent: (name: String, data: JSONObject) -> Unit,
+    ): Boolean {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(buildUrl(path, emptyMap())).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                // Longer than the server heartbeat: silence past this is a dead socket.
+                readTimeout = STREAM_IDLE_TIMEOUT_MS
+                setRequestProperty("Accept", "text/event-stream")
+                setRequestProperty("Cache-Control", "no-store")
+                setRequestProperty("User-Agent", userAgent)
+                setRequestProperty("Authorization", "Bearer $bearer")
+            }
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) return false
+
+            connection.inputStream.bufferedReader().use { reader ->
+                var event = ""
+                val payload = StringBuilder()
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    when {
+                        line.startsWith(":") -> Unit // heartbeat
+                        line.startsWith("event:") -> event = line.removePrefix("event:").trim()
+                        line.startsWith("data:") -> payload.append(line.removePrefix("data:").trim())
+                        line.isEmpty() -> {
+                            if (event.isNotEmpty()) {
+                                val json = runCatching { JSONObject(payload.toString()) }.getOrNull()
+                                if (json != null) onEvent(event, json)
+                            }
+                            event = ""
+                            payload.setLength(0)
+                        }
+                    }
+                }
+            }
+            true // end of stream: the server rotated the connection
+        } catch (e: IOException) {
+            Log.d(TAG, "stream $path ended: ${e.message}")
+            false
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
     private suspend fun <T> send(
         method: String,
         path: String,
@@ -94,7 +178,7 @@ class ApiClient internal constructor(
                 execute(method, path, query, body, bearer)
             }
 
-            // A 401 on an authenticated call means the access token died early —
+            // A 401 on an authenticated call means the access token died early â€”
             // revoked, or rotated by another device. Renew once and replay; a second
             // 401 is a real dead end, not something to loop on.
             if (raw.status == HttpURLConnection.HTTP_UNAUTHORIZED && authenticated && attempt == 0) {
@@ -220,5 +304,8 @@ class ApiClient internal constructor(
         const val STATUS_TRANSPORT = -1
         const val CONNECT_TIMEOUT_MS = 15_000
         const val READ_TIMEOUT_MS = 20_000
+        const val STREAM_IDLE_TIMEOUT_MS = 45_000
+        const val MIN_BACKOFF_MS = 1_000L
+        const val MAX_BACKOFF_MS = 30_000L
     }
 }

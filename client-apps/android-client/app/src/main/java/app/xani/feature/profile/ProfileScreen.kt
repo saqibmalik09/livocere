@@ -72,33 +72,64 @@ fun ProfileScreen(
     device: DeviceClass,
     onImmersive: (Boolean) -> Unit = {},
 ) {
-    var snapshot by remember { mutableStateOf(ProfileStore.load()) }
+    // One cache the whole app reads: edits made here, on another screen, or on
+    // another device all arrive through this flow.
+    val snapshot by ProfileStore.state.collectAsState()
     val bottom = LocalFeedBottomReserve.current
     val handle = "@${snapshot.username}"
 
-    // Prefill from the live session whenever the signed-in user changes.
     val authState by Xani.session.state.collectAsState()
-    LaunchedEffect(authState) {
-        val user = (authState as? AuthState.SignedIn)?.user ?: return@LaunchedEffect
-        ProfileStore.applyAccount(
-            displayName = user.fullName,
+    // Keyed on the account, not the session: a silent token renew must not re-read
+    // the profile or drop the live stream.
+    val signedIn = authState as? AuthState.SignedIn
+    LaunchedEffect(signedIn?.user?.id ?: 0L) {
+        val user = signedIn?.user
+        if (user == null) {
+            if (authState is AuthState.SignedOut) ProfileStore.signedOut()
+            return@LaunchedEffect
+        }
+        ProfileStore.signedIn(
+            id = user.id,
+            fullName = user.fullName,
             username = user.username,
             email = user.email,
             bio = user.bio,
         )
-        snapshot = ProfileStore.load()
+        // Live profile and balance updates, held only while this screen is on screen.
+        ProfileStore.observeLive()
     }
 
     var filter by rememberSaveable { mutableStateOf(ProfileFilter.Posts) }
     var sort by rememberSaveable { mutableStateOf(ProfileSort.Latest) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    var status by rememberSaveable { mutableStateOf(snapshot.status) }
     var statusSheet by rememberSaveable { mutableStateOf(false) }
 
     var drawer by rememberSaveable { mutableStateOf(false) }
     var route by rememberSaveable { mutableStateOf(ProfileRoute.Home) }
     var statsKind by rememberSaveable { mutableStateOf(ProfileStatsKind.Following) }
+    var toast by remember { mutableStateOf("") }
+
+    LaunchedEffect(toast) {
+        if (toast.isEmpty()) return@LaunchedEffect
+        kotlinx.coroutines.delay(1800)
+        toast = ""
+    }
+
+    // Saves are optimistic, so the only thing left to say is when one was refused.
+    LaunchedEffect(Unit) {
+        ProfileStore.notices.collect { notice ->
+            toast = when (notice) {
+                is ProfileNotice.UsernameLocked ->
+                    copy.t(Copy.ProfileUsernameAgainIn, "n" to notice.daysLeft.toString())
+
+                is ProfileNotice.UsernameTaken ->
+                    copy.t(Copy.ProfileUsernameTaken, "u" to notice.username)
+
+                ProfileNotice.SaveFailed -> copy.t(Copy.ProfileSaveFailed)
+            }
+        }
+    }
 
     LaunchedEffect(drawer, route, statusSheet) {
         onImmersive(drawer || route != ProfileRoute.Home || statusSheet)
@@ -136,7 +167,7 @@ fun ProfileScreen(
                         if (!showSearch) query = ""
                     },
                     onQuery = { query = it },
-                    status = status,
+                    status = snapshot.status,
                     whatsOnMind = copy.t(Copy.ProfileWhatsOnMind),
                     onOpenStatus = { statusSheet = true },
                     filter = filter,
@@ -145,6 +176,7 @@ fun ProfileScreen(
                     onSort = { sort = it },
                     onDrawer = { drawer = true },
                     onEdit = { route = ProfileRoute.Edit },
+                    onCopied = { toast = copy.t(Copy.ProfileCopied) },
                     onStats = {
                         statsKind = it
                         route = ProfileRoute.Stats
@@ -180,12 +212,7 @@ fun ProfileScreen(
                 copy = copy,
                 snapshot = snapshot,
                 onBack = { route = ProfileRoute.Home },
-                onSaved = { draftProfile ->
-                    ProfileStore.save(draftProfile)
-                    snapshot = ProfileStore.load()
-                    status = snapshot.status
-                    route = ProfileRoute.Home
-                },
+                onSaved = { route = ProfileRoute.Home },
             )
             ProfileRoute.Settings -> ProfileSettingsScreen(
                 copy = copy,
@@ -207,13 +234,22 @@ fun ProfileScreen(
             ProfileStatusSheet(
                 copy = copy,
                 displayName = snapshot.displayName,
-                initial = status,
+                initial = snapshot.status,
                 onClose = { statusSheet = false },
-                onSaved = { next ->
-                    status = next
-                    snapshot = ProfileStore.load()
-                },
             )
+        }
+
+        if (toast.isNotEmpty()) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = bottom + rdp(24))
+                    .clip(RoundedCornerShape(rdp(20)))
+                    .background(Color(0xE6111111))
+                    .padding(horizontal = rdp(16), vertical = rdp(8)),
+            ) {
+                XaniText(toast, Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+            }
         }
     }
 }
@@ -236,6 +272,7 @@ private fun ProfileHeader(
     onSort: (ProfileSort) -> Unit,
     onDrawer: () -> Unit,
     onEdit: () -> Unit,
+    onCopied: () -> Unit,
     onStats: (ProfileStatsKind) -> Unit,
 ) {
     val context = LocalContext.current
@@ -333,7 +370,7 @@ private fun ProfileHeader(
                     onClick = onOpenStatus,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .offset(y = (-8).dp),
+                        .offset(y = (-32).dp),
                 )
             }
 
@@ -344,46 +381,33 @@ private fun ProfileHeader(
             ) {
                 XaniText(snapshot.displayName, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 20f)
                 if (snapshot.verified) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(rdp(20)))
-                            .background(ProfileTokens.AccentWash)
-                            .border(rdp(1), ProfileTokens.Accent.copy(alpha = 0.25f), RoundedCornerShape(rdp(20)))
-                            .padding(horizontal = rdp(8), vertical = rdp(2)),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(rdp(3)),
-                    ) {
-                        ProfileIco.Verified()
-                        XaniText(copy.t(Copy.ProfileVerified), Type.LabelBold, color = ProfileTokens.AccentDeep, fontSizeOverride = 10f)
-                    }
+                    ProfileIco.Verified(rdp(16))
                 }
             }
 
-            Row(
-                modifier = Modifier.padding(top = rdp(4)),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(rdp(6)),
-            ) {
-                XaniText(handle, Type.Caption, color = ProfileTokens.Sub)
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(rdp(10)))
-                        .background(ProfileTokens.AccentSoft)
-                        .pressable(onClick = {
-                            val cm = context.getSystemService(ClipboardManager::class.java)
-                            cm?.setPrimaryClip(ClipData.newPlainText("handle", handle))
-                        })
-                        .padding(horizontal = rdp(8), vertical = rdp(2)),
-                ) {
-                    XaniText(copy.t(Copy.ProfileCopy), Type.LabelBold, color = ProfileTokens.AccentDeep, fontSizeOverride = 11f)
-                }
+            var handleFlash by remember { mutableStateOf(false) }
+            LaunchedEffect(handleFlash) {
+                if (!handleFlash) return@LaunchedEffect
+                kotlinx.coroutines.delay(700)
+                handleFlash = false
             }
-            if (snapshot.email.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .padding(top = rdp(4))
+                    .clip(RoundedCornerShape(rdp(8)))
+                    .background(if (handleFlash) ProfileTokens.CopyFlash.copy(alpha = 0.22f) else Color.Transparent)
+                    .pressable(onClick = {
+                        val cm = context.getSystemService(ClipboardManager::class.java)
+                        cm?.setPrimaryClip(ClipData.newPlainText("handle", handle))
+                        handleFlash = true
+                        onCopied()
+                    })
+                    .padding(horizontal = rdp(8), vertical = rdp(2)),
+            ) {
                 XaniText(
-                    snapshot.email,
+                    handle,
                     Type.Caption,
-                    color = ProfileTokens.Muted,
-                    modifier = Modifier.padding(top = rdp(4)),
+                    color = if (handleFlash) ProfileTokens.CopyFlash else ProfileTokens.Sub,
                 )
             }
 

@@ -23,8 +23,10 @@ import (
 	"xani.dev/identity/internal/auth"
 	"xani.dev/identity/internal/authz"
 	"xani.dev/identity/internal/config"
+	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/migrations"
 	"xani.dev/identity/internal/notify"
+	"xani.dev/identity/internal/profile"
 	"xani.dev/identity/internal/refdata"
 	"xani.dev/identity/internal/settings"
 	"xani.dev/identity/internal/store"
@@ -152,13 +154,20 @@ func serve() error {
 		EchoCodes: cfg.EchoCodes,
 	})
 
+	// Realtime fan-out plus the profile use cases that publish onto it: a save on
+	// one device reaches the user's other devices without polling.
+	hub := live.NewHub()
+	profiles := profile.New(profile.Deps{Store: st, Hub: hub, IDs: ids.Next})
+
 	server := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           api.New(svc, cache),
+		Handler:           api.New(svc, cache, profiles),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		// The profile stream clears this deadline per connection through
+		// http.ResponseController; requests keep the bound.
+		WriteTimeout: 15 * time.Second,
+		IdleTimeout:  60 * time.Second,
 	}
 
 	errCh := make(chan error, 1)

@@ -191,6 +191,13 @@ struct ProfileEditView: View {
     @State private var gender = ProfileGender.preferNot
     @State private var genderSheet = false
     @State private var copied = false
+    @State private var error = ""
+    @State private var handleState: UsernameState = .idle
+    private var usernameLocked: Bool { !store.canChangeUsername() }
+    private var daysLeft: Int { store.usernameCooldownDays() }
+    private var handleBlocks: Bool {
+        handleState == .taken || handleState == .reserved || handleState == .invalid
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -239,19 +246,29 @@ struct ProfileEditView: View {
                         TextField("", text: $name)
                             .font(.system(size: 15 * scale, weight: .medium))
                             .foregroundColor(ProfileTokens.text)
+                            .onChange(of: name) { _ in error = "" }
                     }
                     field(Copy.t(.profileUsername)) {
                         HStack(spacing: 4 * scale) {
                             AppText("@", style: Type.label, color: Color(rgb: 0xAAAAAA), sizeOverride: 15)
                             TextField("", text: $username)
                                 .font(.system(size: 15 * scale, weight: .medium))
-                                .foregroundColor(ProfileTokens.text)
+                                .foregroundColor(usernameLocked ? ProfileTokens.muted : ProfileTokens.text)
                                 .autocapitalization(.none)
+                                .disabled(usernameLocked)
                                 .onChange(of: username) { v in
+                                    guard !usernameLocked else { return }
+                                    error = ""
                                     username = String(v.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }.prefix(24))
                                 }
                         }
                     }
+                    AppText(
+                        usernameHint,
+                        style: Type.caption,
+                        color: usernameHintColor,
+                        sizeOverride: 12
+                    )
                     HStack {
                         AppText("\(brand.wordmark.lowercased()).app/@\(username)", style: Type.caption, color: ProfileTokens.sub, sizeOverride: 13)
                         Spacer()
@@ -292,27 +309,48 @@ struct ProfileEditView: View {
                             .frame(minHeight: 110 * scale)
                             .font(.system(size: 15 * scale))
                             .foregroundColor(ProfileTokens.text)
-                            .onChange(of: bio) { v in if v.count > 150 { bio = String(v.prefix(150)) } }
+                            .onChange(of: bio) { v in
+                                error = ""
+                                if v.count > 150 { bio = String(v.prefix(150)) }
+                            }
                     }
                     AppText("\(bio.count)/150", style: Type.micro, color: Color(rgb: 0xCCCCCC), sizeOverride: 12)
                         .frame(maxWidth: .infinity, alignment: .trailing)
+
+                    if !error.isEmpty {
+                        AppText(error, style: Type.caption, color: ProfileTokens.danger, sizeOverride: 13)
+                    }
                 }
                 .padding(.horizontal, 20 * scale)
                 .padding(.bottom, 24 * scale)
             }
 
             Rectangle().fill(ProfileTokens.hairline).frame(height: 1)
+            // Saving closes the screen at once: the store applies the edit to the
+            // snapshot and sends it, so there is nothing to wait for.
             Button(action: {
-                store.save(ProfileDraft(displayName: name.isEmpty ? store.snapshot.displayName : name, username: username.isEmpty ? store.snapshot.username : username, bio: bio, gender: gender, status: store.snapshot.status))
-                onBack()
+                let result = store.save(ProfileDraft(
+                    displayName: name.isEmpty ? store.snapshot.displayName : name,
+                    username: username.isEmpty ? store.snapshot.username : username,
+                    bio: bio,
+                    gender: gender,
+                    status: store.snapshot.status
+                ))
+                switch result {
+                case .ok:
+                    onBack()
+                case .usernameLocked(let days):
+                    error = Copy.t(.profileUsernameAgainIn, ["n": "\(days)"])
+                }
             }) {
                 AppText(Copy.t(.profileSave), style: Type.labelBold, color: .white, sizeOverride: 16)
                     .frame(maxWidth: .infinity)
                     .frame(height: 52 * scale)
-                    .background(ProfileTokens.cta)
+                    .background(handleBlocks ? AnyShapeStyle(ProfileTokens.muted) : AnyShapeStyle(ProfileTokens.cta))
                     .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
             }
             .buttonStyle(PressScaleStyle(pressedScale: 0.97))
+            .disabled(handleBlocks)
             .padding(.horizontal, 20 * scale)
             .padding(.vertical, 12 * scale)
             .padding(.bottom, insets.bottom + 8 * scale)
@@ -324,10 +362,47 @@ struct ProfileEditView: View {
             bio = store.snapshot.bio
             gender = store.snapshot.gender
         }
+        // Availability while typing. A new keystroke cancels this task, so only the
+        // handle the user stopped on is ever asked about, and names already answered
+        // this session come back from memory with no request at all.
+        .task(id: username) {
+            guard !usernameLocked, username != store.snapshot.username else {
+                handleState = .idle
+                return
+            }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard !Task.isCancelled else { return }
+            handleState = .checking
+            handleState = await store.checkUsername(username)
+        }
         .overlay {
             if genderSheet {
                 genderSheetView
             }
+        }
+    }
+
+    /// The line under the username field: the rule when untouched, the outcome once
+    /// checked, the remaining days when the change window is closed — never a
+    /// spinner the user has to wait out.
+    private var usernameHint: String {
+        if usernameLocked { return Copy.t(.profileUsernameAgainIn, ["n": "\(daysLeft)"]) }
+        switch handleState {
+        case .available: return Copy.t(.profileUsernameAvailable, ["u": username])
+        case .taken, .reserved: return Copy.t(.profileUsernameTaken, ["u": username])
+        case .invalid: return Copy.t(.profileUsernameRule)
+        case .cooldown: return Copy.t(.profileUsernameAgainIn, ["n": "\(daysLeft)"])
+        case .checking: return Copy.t(.profileUsernameChecking)
+        default: return Copy.t(.profileUsernameLocked)
+        }
+    }
+
+    private var usernameHintColor: Color {
+        if usernameLocked { return ProfileTokens.danger }
+        switch handleState {
+        case .available: return ProfileTokens.ok
+        case .taken, .reserved, .invalid, .cooldown: return ProfileTokens.danger
+        default: return ProfileTokens.sub
         }
     }
 

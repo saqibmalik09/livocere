@@ -40,6 +40,8 @@ struct ProfileDraft {
     var status: String
 }
 
+/// Snapshot the screens render. Counters stay formatted strings because that is
+/// what a cell shows; balances arrive as integers and are formatted here.
 struct ProfileSnapshot {
     var displayName: String
     var username: String
@@ -53,7 +55,9 @@ struct ProfileSnapshot {
     var receiving: String
     var coins: String
     var diamonds: String
+    var beans: String
     var balanceCoins: String
+    var usernameCooldownDays: Int
     var posts: [ProfilePost]
     var people: [ProfilePerson]
     var receivingDaily: ProfileReceivingSummary
@@ -61,8 +65,17 @@ struct ProfileSnapshot {
     var receivingMonthly: ProfileReceivingSummary
 }
 
-protocol ProfileTransport: AnyObject {
-    func enqueue(_ draft: ProfileDraft)
+/// What the username field shows while the user types. `checking` is only ever
+/// seen on the first keystroke of a name not already answered this session.
+enum UsernameState {
+    case idle, checking, available, taken, invalid, reserved, current, cooldown, offline
+}
+
+/// Something the user must be told about a write that was already accepted on screen.
+enum ProfileNotice: Equatable {
+    case usernameLocked(daysLeft: Int)
+    case usernameTaken(username: String)
+    case saveFailed
 }
 
 enum ProfileTokens {
@@ -79,8 +92,10 @@ enum ProfileTokens {
     static let accentDeep = Color(rgb: 0x7C3AED)
     static let accentSoft = Dark.primary.opacity(0.08)
     static let accentWash = Dark.primary.opacity(0.1)
+    static let copyFlash = Color(rgb: 0x38BDF8)
     static let avatarRing = Dark.primary
     static let online = Color(rgb: 0x10B981)
+    static let ok = Color(rgb: 0x16A34A)
     static let danger = Color(rgb: 0xEF4444)
     static let dangerSoft = Color(rgb: 0xEF4444).opacity(0.06)
     static var cta: LinearGradient {
@@ -90,47 +105,414 @@ enum ProfileTokens {
     static let sheetScrim = Color.black.opacity(0.35)
 }
 
+enum ProfileSaveResult {
+    case ok
+    case usernameLocked(daysLeft: Int)
+}
+
+extension ProfileGender {
+    var wire: String {
+        switch self {
+        case .male: return "male"
+        case .female: return "female"
+        case .preferNot: return "prefer_not"
+        }
+    }
+
+    init?(wire: String) {
+        switch wire {
+        case "male": self = .male
+        case "female": self = .female
+        case "prefer_not": self = .preferNot
+        default: return nil
+        }
+    }
+}
+
+/// Wallet numbers as a cell shows them: 940 · 12.4K · 3.1M. Formatting stays on the
+/// client so the same number can render short in a chip and exact in a sheet.
+func compact(_ value: Int64) -> String {
+    let sign = value < 0 ? "-" : ""
+    let n = abs(value)
+    func trim(_ v: Double) -> String {
+        let rounded = (v * 10).rounded(.towardZero) / 10
+        return rounded == rounded.rounded() ? String(Int64(rounded)) : String(rounded)
+    }
+    switch n {
+    case ..<1_000: return "\(sign)\(n)"
+    case ..<1_000_000: return sign + trim(Double(n) / 1_000) + "K"
+    case ..<1_000_000_000: return sign + trim(Double(n) / 1_000_000) + "M"
+    default: return sign + trim(Double(n) / 1_000_000_000) + "B"
+    }
+}
+
+/// The profile repository: one cache the whole app reads, the API behind it, and a
+/// live stream keeping the two in step.
+///
+/// How a save feels instant: the snapshot changes the moment the user acts, the
+/// write is queued, and the queue collapses a burst of keystrokes into one request.
+/// Nothing on screen waits for a response. If the server refuses a write, the
+/// snapshot is re-synced from it and the user is told through `notice` — the only
+/// case where a message appears at all.
+///
+/// How it stays fresh: `observeLive()` holds a Server-Sent Events stream while a
+/// profile surface is on screen, so an edit made on another device, and every coin
+/// and diamond movement, arrive without polling.
+@MainActor
 final class ProfileStore: ObservableObject {
     static let shared = ProfileStore()
+
     @Published private(set) var snapshot: ProfileSnapshot
-    private var transport: ProfileTransport?
+    /// Set when a write already shown on screen was refused. The view clears it.
+    @Published var notice: ProfileNotice?
+
+    private let defaults = UserDefaults.standard
+    private let keyPayload = "xani.profile.payload"
+
+    /// Long enough to collapse typing into one request, short enough to feel saved.
+    private let debounce: UInt64 = 220_000_000
+    private let maxWriteAttempts = 3
+    private let checkCacheMax = 64
+
+    /// Highest rev seen from the server; anything older is a stale event.
+    private var serverRev: Int64 = 0
+    private var cooldownDays = 0
+    private var pending: Patch?
+    private var writeTask: Task<Void, Never>?
+    private var inFlight = false
+    private var checks: [String: UsernameState] = [:]
+    private var checkOrder: [String] = []
+
+    /// Partial write. A nil field was not touched and is not sent.
+    private struct Patch: Equatable {
+        var fullName: String?
+        var bio: String?
+        var status: String?
+        var gender: String?
+
+        func merged(with next: Patch) -> Patch {
+            Patch(
+                fullName: next.fullName ?? fullName,
+                bio: next.bio ?? bio,
+                status: next.status ?? status,
+                gender: next.gender ?? gender
+            )
+        }
+
+        var statusOnly: Bool { status != nil && fullName == nil && bio == nil && gender == nil }
+        var isEmpty: Bool { self == Patch() }
+    }
 
     private init() {
         snapshot = ProfileStore.seed
+        // Paint the last known profile before the first request finishes: the screen
+        // opens with real data, not a placeholder that then jumps.
+        restore()
     }
 
-    func bind(transport: ProfileTransport) {
-        self.transport = transport
+    func usernameCooldownDays() -> Int { cooldownDays }
+
+    func canChangeUsername() -> Bool { cooldownDays == 0 }
+
+    /// Binds the store to a signed-in account: paints what the session already
+    /// knows, then revalidates against the server.
+    func signedIn(user: AccountUser) {
+        var next = snapshot
+        if !user.fullName.isEmpty { next.displayName = user.fullName }
+        if !user.username.isEmpty { next.username = user.username }
+        if !user.email.isEmpty { next.email = user.email }
+        if next.bio.isEmpty { next.bio = user.bio }
+        snapshot = next
+        refresh()
     }
 
-    func save(_ draft: ProfileDraft) {
-        snapshot.displayName = draft.displayName
-        snapshot.username = draft.username
-        snapshot.bio = draft.bio
-        snapshot.gender = draft.gender
-        snapshot.status = draft.status
-        transport?.enqueue(draft)
+    func signedOut() {
+        writeTask?.cancel()
+        writeTask = nil
+        pending = nil
+        checks.removeAll()
+        checkOrder.removeAll()
+        serverRev = 0
+        cooldownDays = 0
+        snapshot = ProfileStore.seed
+        defaults.removeObject(forKey: keyPayload)
     }
 
-    func updateStatus(_ status: String) {
-        snapshot.status = status
-        transport?.enqueue(
-            ProfileDraft(
-                displayName: snapshot.displayName,
-                username: snapshot.username,
-                bio: snapshot.bio,
-                gender: snapshot.gender,
-                status: status
-            )
+    /// Re-reads the profile. Cheap: the server answers this one from memory.
+    func refresh() {
+        Task { [weak self] in
+            let response = await Xani.profile.me()
+            guard let data = response.value else { return }
+            self?.apply(data, local: false)
+        }
+    }
+
+    /// Holds the realtime stream open for as long as the caller's task lives, so an
+    /// edit on another device and every balance movement land here without polling.
+    /// Failures are retried inside the transport, never surfaced.
+    func observeLive() async {
+        await Xani.profile.stream(
+            onProfile: { [weak self] data in
+                Task { @MainActor in self?.apply(data, local: false) }
+            },
+            onBalance: { [weak self] balance in
+                Task { @MainActor in self?.applyBalance(balance) }
+            },
+            onResync: { [weak self] in
+                Task { @MainActor in self?.refresh() }
+            }
         )
     }
 
-    func applyAccount(displayName: String, username: String, email: String, bio: String = "") {
-        if displayName.isEmpty && username.isEmpty { return }
-        if !displayName.isEmpty { snapshot.displayName = displayName }
-        if !username.isEmpty { snapshot.username = username }
-        if !email.isEmpty { snapshot.email = email }
-        if !bio.isEmpty { snapshot.bio = bio }
+    /// Applies an edit immediately and queues the write.
+    ///
+    /// Returns `.usernameLocked` only for the one rule the client can be sure of
+    /// without asking — the change window it was told about. Every other rejection
+    /// arrives through `notice`, because the screen has already moved on by then.
+    @discardableResult
+    func save(_ draft: ProfileDraft) -> ProfileSaveResult {
+        let current = snapshot
+        let nextUser = draft.username
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "@", with: "")
+            .lowercased()
+        let renaming = !nextUser.isEmpty && nextUser != current.username
+        if renaming && !canChangeUsername() {
+            return .usernameLocked(daysLeft: cooldownDays)
+        }
+
+        let name = draft.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        var next = current
+        next.displayName = name.isEmpty ? current.displayName : name
+        next.username = renaming ? nextUser : current.username
+        next.bio = draft.bio
+        next.gender = draft.gender
+        next.status = draft.status
+        snapshot = next
+
+        enqueue(
+            Patch(
+                fullName: next.displayName == current.displayName ? nil : next.displayName,
+                bio: draft.bio == current.bio ? nil : draft.bio,
+                status: draft.status == current.status ? nil : draft.status,
+                gender: draft.gender == current.gender ? nil : draft.gender.wire
+            )
+        )
+        if renaming { rename(to: nextUser, previous: current.username) }
+        return .ok
+    }
+
+    /// "What's on your mind" — called while the user types, so it must be cheap.
+    func updateStatus(_ status: String) {
+        let trimmed = status.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != snapshot.status else { return }
+        var next = snapshot
+        next.status = trimmed
+        snapshot = next
+        enqueue(Patch(status: trimmed))
+    }
+
+    /// Availability for the handle being typed.
+    ///
+    /// Ordered cheapest first: the current name, then the shape rule, then names
+    /// already answered this session, and only then a request. The caller debounces
+    /// by cancelling this task, so an abandoned keystroke never reaches the network.
+    func checkUsername(_ raw: String) async -> UsernameState {
+        let name = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "@", with: "")
+            .lowercased()
+        if name.isEmpty { return .idle }
+        if name == snapshot.username { return .current }
+        if !ProfileStore.usernameShape(name) { return .invalid }
+        if !canChangeUsername() { return .cooldown }
+        if let cached = checks[name] { return cached }
+
+        let response = await Xani.profile.checkUsername(name)
+        let result: UsernameState
+        if let check = response.value {
+            if check.available {
+                result = .available
+            } else {
+                switch check.reason {
+                case "reserved": result = .reserved
+                case "current": result = .current
+                case "invalid": result = .invalid
+                case "cooldown": result = .cooldown
+                default: result = .taken
+                }
+            }
+        } else {
+            result = response.isTransport ? .offline : .invalid
+        }
+
+        // Never cache a network failure: the next keystroke should try again.
+        if result != .offline { remember(name, result) }
+        return result
+    }
+
+    // MARK: - Writes
+
+    private func enqueue(_ patch: Patch) {
+        guard !patch.isEmpty else { return }
+        pending = pending?.merged(with: patch) ?? patch
+        writeTask?.cancel()
+        writeTask = Task { [weak self] in
+            // Collapse the burst: typing a status fires one request, not one per
+            // character.
+            try? await Task.sleep(nanoseconds: self?.debounce ?? 220_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.flush()
+        }
+    }
+
+    private func flush() async {
+        guard let patch = pending else { return }
+        pending = nil
+        inFlight = true
+        defer { inFlight = false }
+
+        var attempt = 0
+        var backoff: UInt64 = 400_000_000
+        while true {
+            let response: ApiResponse<ProfileData>
+            if patch.statusOnly {
+                response = await Xani.profile.setStatus(patch.status ?? "")
+            } else {
+                response = await Xani.profile.update(
+                    fullName: patch.fullName,
+                    bio: patch.bio,
+                    status: patch.status,
+                    gender: patch.gender
+                )
+            }
+            if let data = response.value {
+                apply(data, local: false)
+                return
+            }
+            attempt += 1
+            // A refused write is refused for good; only transport failures are worth
+            // another attempt, and only a bounded number of them.
+            if !response.isTransport || attempt >= maxWriteAttempts {
+                if !response.isSessionExpired {
+                    notice = .saveFailed
+                    refresh() // snap the screen back to what the server holds
+                }
+                return
+            }
+            try? await Task.sleep(nanoseconds: backoff)
+            backoff *= 2
+        }
+    }
+
+    private func rename(to next: String, previous: String) {
+        Task { [weak self] in
+            let response = await Xani.profile.setUsername(next)
+            guard let self else { return }
+            if let data = response.value {
+                self.apply(data, local: false)
+                return
+            }
+            // Put the old handle back: a username the server refused was never ours.
+            if self.snapshot.username == next {
+                var reverted = self.snapshot
+                reverted.username = previous
+                self.snapshot = reverted
+            }
+            self.remember(next, self.refusal(response, username: next))
+        }
+    }
+
+    /// Tells the user why a rename was refused, and remembers it for the field.
+    private func refusal(_ response: ApiResponse<ProfileData>, username: String) -> UsernameState {
+        switch response.code {
+        case "duplicate_username":
+            notice = .usernameTaken(username: username)
+            return .taken
+        case "reserved_username":
+            notice = .usernameTaken(username: username)
+            return .reserved
+        case "username_cooldown":
+            notice = .usernameLocked(daysLeft: cooldownDays)
+            return .cooldown
+        default:
+            if !response.isSessionExpired { notice = .saveFailed }
+            return .offline
+        }
+    }
+
+    // MARK: - Applying server state
+
+    /// Folds a server payload into the snapshot.
+    ///
+    /// Two guards keep realtime from fighting the user: an event older than what we
+    /// already show is dropped by `rev`, and while a write of ours is still queued or
+    /// in flight, text fields keep what the user typed. Balances, the handle and the
+    /// change window always come from the server — those are never locally authored.
+    private func apply(_ data: ProfileData, local: Bool) {
+        if !local && data.rev < serverRev { return }
+        serverRev = data.rev
+        cooldownDays = data.usernameCooldownDays
+        let keepTyped = inFlight || pending != nil
+
+        var next = snapshot
+        if !keepTyped {
+            if !data.fullName.isEmpty { next.displayName = data.fullName }
+            next.bio = data.bio
+            next.status = data.status
+            next.gender = ProfileGender(wire: data.gender) ?? next.gender
+        }
+        if !data.username.isEmpty { next.username = data.username }
+        if !data.email.isEmpty { next.email = data.email }
+        next.verified = data.emailVerified
+        next.coins = compact(data.balance.coins)
+        next.diamonds = compact(data.balance.diamonds)
+        next.beans = compact(data.balance.beans)
+        next.balanceCoins = compact(data.balance.coins)
+        next.usernameCooldownDays = data.usernameCooldownDays
+        snapshot = next
+        persist(data)
+    }
+
+    /// Wallet events carry only money, so they can always be applied.
+    private func applyBalance(_ balance: Balance) {
+        var next = snapshot
+        next.coins = compact(balance.coins)
+        next.diamonds = compact(balance.diamonds)
+        next.beans = compact(balance.beans)
+        next.balanceCoins = compact(balance.coins)
+        snapshot = next
+    }
+
+    private func remember(_ name: String, _ state: UsernameState) {
+        if checks[name] == nil {
+            checkOrder.append(name)
+            if checkOrder.count > checkCacheMax, let oldest = checkOrder.first {
+                checkOrder.removeFirst()
+                checks.removeValue(forKey: oldest)
+            }
+        }
+        checks[name] = state
+    }
+
+    private func persist(_ data: ProfileData) {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        guard let blob = try? encoder.encode(data) else { return }
+        defaults.set(blob, forKey: keyPayload)
+    }
+
+    private func restore() {
+        guard let blob = defaults.data(forKey: keyPayload) else { return }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let data = try? decoder.decode(ProfileData.self, from: blob) else { return }
+        apply(data, local: true)
+    }
+
+    static func usernameShape(_ name: String) -> Bool {
+        guard name.count >= 3, name.count <= 24 else { return false }
+        return name.allSatisfy { $0.isLowercase && $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" }
     }
 
     private static let seedPeople: [ProfilePerson] = [
@@ -142,20 +524,25 @@ final class ProfileStore: ObservableObject {
         ProfilePerson(id: "6", name: "pure_", handle: "@pure_", initials: "PU", tintA: 0x34D399, tintB: 0x60A5FA, mutual: false, diamonds: "8"),
     ]
 
+    /// First-paint values for a screen that has never had a payload: counters and
+    /// grid content still come from the feed and social services, which are not this
+    /// endpoint. Identity, status and balances are replaced by the first read.
     private static let seed = ProfileSnapshot(
-        displayName: "Your Name",
-        username: "you_xani",
+        displayName: "",
+        username: "",
         email: "",
-        bio: "✨ Creator · Dancer · Dreamer\n📍 Los Angeles, CA\n🔗 xani.app/you",
+        bio: "",
         status: "",
         gender: .preferNot,
-        verified: true,
+        verified: false,
         following: "247",
         followers: "18.4K",
         receiving: "3.2K",
-        coins: "12,450",
-        diamonds: "3,200",
-        balanceCoins: "1,240",
+        coins: "0",
+        diamonds: "0",
+        beans: "0",
+        balanceCoins: "0",
+        usernameCooldownDays: 0,
         posts: [
             ProfilePost(id: 0, color: 0x7C3AED, views: "24.3K", rank: 24.3),
             ProfilePost(id: 1, color: 0x10B981, views: "18.1K", rank: 18.1),

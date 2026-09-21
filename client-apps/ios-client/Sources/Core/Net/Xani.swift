@@ -47,6 +47,9 @@ enum Xani {
     /// Typed identity endpoints.
     static var auth: AuthApi { AuthApi(api: api) }
 
+    /// Typed profile + wallet endpoints.
+    static var profile: ProfileApi { ProfileApi(api: api) }
+
     private static var started = false
 
     /// Binds the transport to the session and restores any persisted login.

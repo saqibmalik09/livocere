@@ -2,6 +2,7 @@ package app.xani.core.net
 
 import android.content.Context
 import app.xani.BuildConfig
+import app.xani.feature.profile.ProfileStore
 
 /**
  * Obtains a Google ID token from the device.
@@ -64,6 +65,9 @@ object Xani {
     /** Typed identity endpoints bound to the live session. */
     val auth: AuthApi get() = AuthApi(api)
 
+    /** Typed profile + wallet endpoints bound to the live session. */
+    val profile: ProfileApi get() = ProfileApi(api)
+
     fun init(context: Context, googleProvider: GoogleIdTokenProvider = NoGoogleSignIn) {
         if (initialized) return
         synchronized(this) {
@@ -74,6 +78,7 @@ object Xani {
             api = ApiClient(baseUrl = baseUrl(), userAgent = userAgent())
             session = SessionManager(app, api)
             api.tokens = session
+            ProfileStore.attach(app)
             initialized = true
         }
         session.restore()

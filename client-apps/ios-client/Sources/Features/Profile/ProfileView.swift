@@ -16,13 +16,19 @@ struct ProfileView: View {
     @State private var sort: ProfileSort = .latest
     @State private var showSearch = false
     @State private var query = ""
-    @State private var status = ""
     @State private var statusSheet = false
+    @State private var toast = ""
+    @State private var handleFlash = false
     @State private var drawer = false
     @State private var route: ProfileRoute = .home
     @State private var statsKind: ProfileStatsKind = .following
 
     private var handle: String { "@\(store.snapshot.username)" }
+
+    private var signedInID: String {
+        if case let .signedIn(user, _) = session.state { return user.id }
+        return ""
+    }
 
     private var posts: [ProfilePost] {
         let raw = filter == .posts ? store.snapshot.posts : []
@@ -73,10 +79,7 @@ struct ProfileView: View {
 
             switch route {
             case .edit:
-                ProfileEditView(store: store, onBack: {
-                    status = store.snapshot.status
-                    route = .home
-                })
+                ProfileEditView(store: store, onBack: { route = .home })
                 .transition(.move(edge: .trailing))
                 .zIndex(30)
             case .settings:
@@ -97,37 +100,69 @@ struct ProfileView: View {
             if statusSheet {
                 ProfileStatusSheet(
                     displayName: store.snapshot.displayName,
-                    initial: status,
-                    onClose: { statusSheet = false },
-                    onSaved: { next in status = next }
+                    initial: store.snapshot.status,
+                    onClose: { statusSheet = false }
                 )
                 .transition(.move(edge: .trailing))
                 .zIndex(40)
             }
+
+            if !toast.isEmpty {
+                AppText(toast, style: Type.labelBold, color: .white, sizeOverride: 13)
+                    .padding(.horizontal, 16 * scale)
+                    .padding(.vertical, 8 * scale)
+                    .background(Color.black.opacity(0.9))
+                    .clipShape(Capsule())
+                    .padding(.bottom, reserve + 24 * scale)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .zIndex(50)
+                    .transition(.opacity)
+            }
         }
         .animation(.easeInOut(duration: 0.28), value: route)
         .animation(.easeInOut(duration: 0.28), value: statusSheet)
-        .onAppear {
-            status = store.snapshot.status
-            syncAccount()
-        }
-        .onChange(of: session.state) { _ in
-            syncAccount()
-            status = store.snapshot.status
+        .animation(.easeOut(duration: 0.18), value: toast)
+        .onAppear { syncAccount() }
+        .onChange(of: session.state) { _ in syncAccount() }
+        // Live profile and balance updates, held only while this screen is on screen.
+        // Keyed on the account, not the session: a silent token renew must not drop
+        // the stream.
+        .task(id: signedInID) {
+            guard !signedInID.isEmpty else { return }
+            await store.observeLive()
         }
         .onChange(of: drawer) { _ in onImmersive(drawer || route != .home || statusSheet) }
         .onChange(of: route) { _ in onImmersive(drawer || route != .home || statusSheet) }
         .onChange(of: statusSheet) { _ in onImmersive(drawer || route != .home || statusSheet) }
+        .onChange(of: toast) { text in
+            guard !text.isEmpty else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { toast = "" }
+        }
+        // Saves are optimistic, so the only thing left to say is when one was refused.
+        .onChange(of: store.notice) { notice in
+            guard let notice else { return }
+            switch notice {
+            case .usernameLocked(let days):
+                toast = Copy.t(.profileUsernameAgainIn, ["n": "\(days)"])
+            case .usernameTaken(let username):
+                toast = Copy.t(.profileUsernameTaken, ["u": username])
+            case .saveFailed:
+                toast = Copy.t(.profileSaveFailed)
+            }
+            store.notice = nil
+        }
+        .onChange(of: handleFlash) { flash in
+            guard flash else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { handleFlash = false }
+        }
     }
 
     private func syncAccount() {
-        guard case let .signedIn(user, _) = session.state else { return }
-        store.applyAccount(
-            displayName: user.fullName,
-            username: user.username,
-            email: user.email,
-            bio: user.bio
-        )
+        switch session.state {
+        case .signedIn(let user, _): store.signedIn(user: user)
+        case .signedOut: store.signedOut()
+        default: break
+        }
     }
 
     private var header: some View {
@@ -232,9 +267,11 @@ struct ProfileView: View {
                     Button(action: { statusSheet = true }) {
                         VStack(spacing: 0) {
                             AppText(
-                                status.isEmpty ? Copy.t(.profileWhatsOnMind) : status,
+                                store.snapshot.status.isEmpty
+                                    ? Copy.t(.profileWhatsOnMind)
+                                    : store.snapshot.status,
                                 style: Type.caption,
-                                color: .white.opacity(status.isEmpty ? 0.72 : 1),
+                                color: .white.opacity(store.snapshot.status.isEmpty ? 0.72 : 1),
                                 alignment: .center,
                                 lineLimit: 2,
                                 sizeOverride: 12
@@ -252,45 +289,39 @@ struct ProfileView: View {
                         }
                     }
                     .buttonStyle(PressScaleStyle())
-                    .offset(y: -8 * scale)
+                    .offset(y: -32 * scale)
                 }
 
                 HStack(spacing: 6 * scale) {
                     AppText(store.snapshot.displayName, style: Type.labelBold, color: ProfileTokens.text, sizeOverride: 20)
                     if store.snapshot.verified {
-                        HStack(spacing: 3 * scale) {
-                            VectorCanvas(
-                                [
-                                    .circle(5.5, 5.5, 5.5, .fill(ProfileTokens.accent)),
-                                    .data("M3 5.5l1.8 1.8 3.2-3.6", .stroke(.white, 1.5)),
-                                ],
-                                viewport: 11,
-                                side: 11 * scale
-                            )
-                            AppText(Copy.t(.profileVerified), style: Type.labelBold, color: ProfileTokens.accentDeep, sizeOverride: 10)
-                        }
-                        .padding(.horizontal, 8 * scale)
-                        .padding(.vertical, 2 * scale)
-                        .background(ProfileTokens.accentWash)
-                        .overlay(Capsule().stroke(ProfileTokens.accent.opacity(0.25), lineWidth: 1 * scale))
-                        .clipShape(Capsule())
+                        VectorCanvas(
+                            [
+                                .circle(5.5, 5.5, 5.5, .fill(ProfileTokens.accent)),
+                                .data("M3 5.5l1.8 1.8 3.2-3.6", .stroke(.white, 1.5)),
+                            ],
+                            viewport: 11,
+                            side: 16 * scale
+                        )
                     }
                 }
 
-                HStack(spacing: 6 * scale) {
-                    AppText(handle, style: Type.caption, color: ProfileTokens.sub)
-                    Button(action: { UIPasteboard.general.string = handle }) {
-                        AppText(Copy.t(.profileCopy), style: Type.labelBold, color: ProfileTokens.accentDeep, sizeOverride: 11)
-                            .padding(.horizontal, 8 * scale)
-                            .padding(.vertical, 2 * scale)
-                            .background(ProfileTokens.accentSoft)
-                            .clipShape(RoundedRectangle(cornerRadius: 10 * scale, style: .continuous))
-                    }
-                    .buttonStyle(PressScaleStyle())
+                Button(action: {
+                    UIPasteboard.general.string = handle
+                    handleFlash = true
+                    toast = Copy.t(.profileCopied)
+                }) {
+                    AppText(
+                        handle,
+                        style: Type.caption,
+                        color: handleFlash ? ProfileTokens.copyFlash : ProfileTokens.sub
+                    )
+                    .padding(.horizontal, 8 * scale)
+                    .padding(.vertical, 2 * scale)
+                    .background(handleFlash ? ProfileTokens.copyFlash.opacity(0.22) : Color.clear)
+                    .clipShape(RoundedRectangle(cornerRadius: 8 * scale, style: .continuous))
                 }
-                if !store.snapshot.email.isEmpty {
-                    AppText(store.snapshot.email, style: Type.caption, color: ProfileTokens.muted)
-                }
+                .buttonStyle(PressScaleStyle())
 
                 HStack(spacing: 0) {
                     stat(store.snapshot.following, Copy.t(.profileFollowing)) { statsKind = .following; route = .stats }

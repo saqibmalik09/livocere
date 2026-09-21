@@ -25,6 +25,9 @@ actor ApiClient {
     private let baseURL: String
     private let userAgent: String
     private let session: URLSession
+    /// Streams need their own session: the request session's 20s idle timeout
+    /// would cut a healthy stream between two server heartbeats.
+    private let streamSession: URLSession
     private let decoder: JSONDecoder
 
     private weak var tokens: TokenSource?
@@ -42,6 +45,15 @@ actor ApiClient {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpAdditionalHeaders = ["Accept": "application/json"]
         self.session = URLSession(configuration: configuration)
+
+        let streaming = URLSessionConfiguration.default
+        // Longer than the server heartbeat; no resource limit, the server rotates
+        // the connection itself.
+        streaming.timeoutIntervalForRequest = 70
+        streaming.timeoutIntervalForResource = 0
+        streaming.requestCachePolicy = .reloadIgnoringLocalCacheData
+        streaming.httpAdditionalHeaders = ["Accept": "text/event-stream"]
+        self.streamSession = URLSession(configuration: streaming)
 
         let decoder = JSONDecoder()
         // The server sends snake_case payload keys and camelCase envelope keys.
@@ -84,6 +96,70 @@ actor ApiClient {
         authenticated: Bool = false
     ) async -> ApiResponse<EmptyPayload> {
         await post(path, body: body, authenticated: authenticated, as: EmptyPayload.self)
+    }
+
+    /// Opens a Server-Sent Events stream and reports every frame to `onEvent`,
+    /// reconnecting until the calling task is cancelled.
+    ///
+    /// Realtime is an enhancement, not a dependency: a stream that cannot connect
+    /// backs off and retries while the screen keeps serving its cache, so a proxy
+    /// that blocks streaming costs freshness and nothing else.
+    func stream(_ path: String, onEvent: @escaping @Sendable (String, Data) -> Void) async {
+        guard !baseURL.isEmpty, let url = buildURL(path: path, query: [:]) else { return }
+        var backoff = Self.minBackoff
+        while !Task.isCancelled {
+            guard let bearer = await tokens?.accessToken() else {
+                // No token: the session is finished. SessionManager drives re-login;
+                // this loop must not spin against a closed door.
+                return
+            }
+            let clean = await read(url: url, bearer: bearer, onEvent: onEvent)
+            if Task.isCancelled { return }
+            // A clean end is the server rotating the connection (it does that every
+            // ten minutes), so reconnect at once; a failure earns backoff.
+            backoff = clean ? Self.minBackoff : min(backoff * 2, Self.maxBackoff)
+            let wait = clean ? 0 : backoff + Double.random(in: 0...0.5)
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+        }
+    }
+
+    /// Returns true when the server closed the stream cleanly.
+    private func read(
+        url: URL,
+        bearer: String,
+        onEvent: @escaping @Sendable (String, Data) -> Void
+    ) async -> Bool {
+        var request = URLRequest(url: url)
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (bytes, response) = try await streamSession.bytes(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
+
+            var event = ""
+            var payload = ""
+            for try await line in bytes.lines {
+                if Task.isCancelled { return true }
+                if line.hasPrefix(":") { continue } // heartbeat
+                if line.hasPrefix("event:") {
+                    event = String(line.dropFirst("event:".count)).trimmingCharacters(in: .whitespaces)
+                } else if line.hasPrefix("data:") {
+                    payload += String(line.dropFirst("data:".count)).trimmingCharacters(in: .whitespaces)
+                } else if line.isEmpty {
+                    if !event.isEmpty, let data = payload.data(using: .utf8) {
+                        onEvent(event, data)
+                    }
+                    event = ""
+                    payload = ""
+                }
+            }
+            return true
+        } catch {
+            return false
+        }
     }
 
     private func send<T: Decodable>(
@@ -213,4 +289,6 @@ actor ApiClient {
     }
 
     private static let transportStatus = -1
+    private static let minBackoff: Double = 1
+    private static let maxBackoff: Double = 30
 }

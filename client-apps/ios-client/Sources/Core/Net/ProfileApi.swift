@@ -1,0 +1,147 @@
+import Foundation
+
+/// Wallet balances. Integers on the wire; formatting is a UI decision.
+struct Balance: Codable, Equatable {
+    var coins: Int64 = 0
+    var diamonds: Int64 = 0
+    var beans: Int64 = 0
+    var rev: Int64 = 0
+}
+
+/// The whole profile screen in one payload — identity, display fields and
+/// balances — so opening Profile is one call, not five.
+///
+/// `rev` increases on every server-side profile write. The client applies a
+/// stream event only when its rev is newer than what it already shows, which is
+/// what makes optimistic UI and out-of-order delivery safe.
+struct ProfileData: Codable, Equatable {
+    var id: String = ""
+    var username: String = ""
+    var fullName: String = ""
+    var email: String = ""
+    var emailVerified: Bool = false
+    var avatarUrl: String = ""
+    var bio: String = ""
+    var status: String = ""
+    var location: String = ""
+    var birthday: String = ""
+    var gender: String = ""
+    var rev: Int64 = 0
+    var usernameCooldownDays: Int = 0
+    var balance: Balance = Balance()
+
+    // Every field is optional on the wire: a server that renames or drops one must
+    // degrade a row on the screen, not fail the decode for the whole profile.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decode(String.self, forKey: .id)) ?? ""
+        username = (try? c.decode(String.self, forKey: .username)) ?? ""
+        fullName = (try? c.decode(String.self, forKey: .fullName)) ?? ""
+        email = (try? c.decode(String.self, forKey: .email)) ?? ""
+        emailVerified = (try? c.decode(Bool.self, forKey: .emailVerified)) ?? false
+        avatarUrl = (try? c.decode(String.self, forKey: .avatarUrl)) ?? ""
+        bio = (try? c.decode(String.self, forKey: .bio)) ?? ""
+        status = (try? c.decode(String.self, forKey: .status)) ?? ""
+        location = (try? c.decode(String.self, forKey: .location)) ?? ""
+        birthday = (try? c.decode(String.self, forKey: .birthday)) ?? ""
+        gender = (try? c.decode(String.self, forKey: .gender)) ?? ""
+        rev = (try? c.decode(Int64.self, forKey: .rev)) ?? 0
+        usernameCooldownDays = (try? c.decode(Int.self, forKey: .usernameCooldownDays)) ?? 0
+        balance = (try? c.decode(Balance.self, forKey: .balance)) ?? Balance()
+    }
+
+    init() {}
+}
+
+/// The answer to "is this handle free?", asked while the user is still typing.
+struct UsernameCheck: Codable {
+    var username: String = ""
+    var available: Bool = false
+    /// ok · invalid · reserved · taken · current · cooldown
+    var reason: String = ""
+    var cooldownDays: Int = 0
+}
+
+private struct ProfileEnvelope: Decodable {
+    let profile: ProfileData
+}
+
+/// Profile endpoints.
+///
+/// Writes are partial: a field left nil is not sent, so the status editor and the
+/// edit screen cannot overwrite each other's work.
+struct ProfileApi {
+    let api: ApiClient
+
+    func me() async -> ApiResponse<ProfileData> {
+        await api.get("/v1/profile/me", authenticated: true, as: ProfileEnvelope.self)
+            .map(\.profile)
+    }
+
+    func update(
+        fullName: String? = nil,
+        bio: String? = nil,
+        status: String? = nil,
+        location: String? = nil,
+        gender: String? = nil
+    ) async -> ApiResponse<ProfileData> {
+        var body: [String: Any] = [:]
+        if let fullName { body["full_name"] = fullName }
+        if let bio { body["bio"] = bio }
+        if let status { body["status"] = status }
+        if let location { body["location"] = location }
+        if let gender { body["gender"] = gender }
+        return await api.post("/v1/profile/update", body: body, authenticated: true,
+                              as: ProfileEnvelope.self).map(\.profile)
+    }
+
+    /// The one-column write behind "what's on your mind".
+    func setStatus(_ status: String) async -> ApiResponse<ProfileData> {
+        await api.post("/v1/profile/status", body: ["status": status], authenticated: true,
+                       as: ProfileEnvelope.self).map(\.profile)
+    }
+
+    /// Changes the handle; the server enforces the 30-day window.
+    func setUsername(_ username: String) async -> ApiResponse<ProfileData> {
+        await api.post("/v1/profile/username", body: ["username": username], authenticated: true,
+                       as: ProfileEnvelope.self).map(\.profile)
+    }
+
+    func checkUsername(_ username: String) async -> ApiResponse<UsernameCheck> {
+        await api.get("/v1/profile/username/check", query: ["u": username],
+                      authenticated: true, as: UsernameCheck.self)
+    }
+
+    /// Subscribes to profile and balance changes for the signed-in account. Runs
+    /// until the calling task is cancelled.
+    func stream(
+        onProfile: @escaping @Sendable (ProfileData) -> Void,
+        onBalance: @escaping @Sendable (Balance) -> Void,
+        onResync: @escaping @Sendable () -> Void
+    ) async {
+        await api.stream("/v1/profile/stream") { name, data in
+            // The decoder is built per frame rather than captured: a stream handler
+            // crosses concurrency domains, and frames arrive seconds apart.
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            switch name {
+            case "profile":
+                if let frame = try? decoder.decode(Frame<ProfileData>.self, from: data) {
+                    onProfile(frame.data)
+                }
+            case "wallet":
+                if let frame = try? decoder.decode(Frame<Balance>.self, from: data) {
+                    onBalance(frame.data)
+                }
+            case "resync":
+                onResync()
+            default:
+                break
+            }
+        }
+    }
+
+    private struct Frame<T: Decodable>: Decodable {
+        let data: T
+    }
+}

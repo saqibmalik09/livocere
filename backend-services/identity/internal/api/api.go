@@ -13,6 +13,7 @@ import (
 
 	"xani.dev/identity/internal/auth"
 	"xani.dev/identity/internal/authz"
+	"xani.dev/identity/internal/profile"
 	"xani.dev/identity/internal/settings"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
@@ -23,12 +24,13 @@ const maxBody = 64 << 10 // 64 KiB — auth payloads are tiny
 type handlers struct {
 	svc      *auth.Service
 	settings *settings.Cache
+	profile  *profile.Service
 }
 
 // New builds the router with rate limits on the abuse-prone routes.
-func New(svc *auth.Service, cache *settings.Cache) http.Handler {
+func New(svc *auth.Service, cache *settings.Cache, profiles *profile.Service) http.Handler {
 	mux := http.NewServeMux()
-	h := &handlers{svc: svc, settings: cache}
+	h := &handlers{svc: svc, settings: cache, profile: profiles}
 
 	// Limits are per IP+route. Codes and password attempts are the cheapest
 	// thing to brute force, so they get the tightest budget.
@@ -36,6 +38,13 @@ func New(svc *auth.Service, cache *settings.Cache) http.Handler {
 	loginLimit := httpx.NewRateLimiter(30, 10, 100_000)
 	codeLimit := httpx.NewRateLimiter(10, 5, 100_000)
 	readLimit := httpx.NewRateLimiter(120, 30, 100_000)
+	// The username field checks while the user types, and the status editor saves
+	// while they type: these are normal traffic, not abuse, so they get their own
+	// generous budget instead of eating the read budget.
+	typeLimit := httpx.NewRateLimiter(600, 60, 100_000)
+	// Streams rotate every ten minutes and several devices can share one NAT, so
+	// this budget covers reconnects for a household, not one phone.
+	streamLimit := httpx.NewRateLimiter(120, 20, 100_000)
 
 	post := func(path string, limiter *httpx.RateLimiter, fn http.HandlerFunc) {
 		mux.Handle("POST "+path, httpx.LimitMiddleware(limiter, fn))
@@ -67,6 +76,17 @@ func New(svc *auth.Service, cache *settings.Cache) http.Handler {
 	post("/v1/auth/profile/complete", loginLimit, h.authed(h.completeSocialProfile))
 	post("/v1/auth/email/verify", codeLimit, h.authed(h.verifyEmail))
 	post("/v1/auth/email/resend", codeLimit, h.authed(h.resendEmailCode))
+
+	// ─── authenticated: profile and wallet ─────────────────────────────────
+	// One read for the whole screen, partial writes that answer with the new
+	// state, and a stream so an edit on one device shows up on the others.
+	get("/v1/profile/me", readLimit, h.authed(h.profileMe))
+	get("/v1/profile/username/check", typeLimit, h.authed(h.profileUsernameCheck))
+	get("/v1/profile/stream", streamLimit, h.authed(h.profileStream))
+	post("/v1/profile/update", loginLimit, h.authed(h.requirePerm("account.edit_profile", h.profileUpdate)))
+	post("/v1/profile/status", typeLimit, h.authed(h.requirePerm("account.edit_profile", h.profileStatus)))
+	post("/v1/profile/username", codeLimit, h.authed(h.requirePerm("account.edit_profile", h.profileUsername)))
+	post("/v1/wallet/movements", loginLimit, h.authed(h.requirePerm("finance.adjust_wallet", h.walletMove)))
 
 	// ─── authenticated + permission gated: roles and permissions ───────────
 	get("/v1/rbac/catalog", readLimit, h.authed(h.requirePerm("admin.view_dashboard", h.rbacCatalog)))
