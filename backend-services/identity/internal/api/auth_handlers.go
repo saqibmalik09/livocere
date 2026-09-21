@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"xani.dev/identity/internal/auth"
 	"xani.dev/pkg/httpx"
@@ -14,7 +15,9 @@ func (h *handlers) config(w http.ResponseWriter, r *http.Request) {
 		"app_name":                h.settings.AppName(),
 		"signup_enabled":          h.settings.SignupEnabled(),
 		"google_enabled":          h.settings.GoogleEnabled() && len(h.settings.GoogleClientIDs()) > 0,
-		"session_hours":           int(auth.RefreshTTL.Hours()),
+		// Ceil so a 10m test TTL does not report 0 hours.
+		"session_hours":           int((auth.RefreshTTL + time.Hour - 1) / time.Hour),
+		"session_seconds":         int(auth.RefreshTTL.Seconds()),
 		"code_resend_seconds":     h.settings.Int("auth.code_resend_seconds", 60),
 		"max_accounts_per_device": h.settings.MaxAccountsPerDevice(),
 	})

@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	mrand "math/rand/v2"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -32,16 +33,23 @@ import (
 	"xani.dev/pkg/tokens"
 )
 
-// RefreshTTL is the sliding refresh-token lifetime: 72 hours.
+// RefreshTTL is the sliding refresh-token lifetime.
 //
-// This is the number the client's "session expired" modal is built around.
-// Every successful refresh slides the window forward, so an app opened even
-// once every three days never signs the user out. Go quiet for longer than
-// that and the refresh is rejected — at which point the client must show a
-// non-dismissible sign-in sheet, because there is no longer any credential
-// that can authorize a request.
-const RefreshTTL = 72 * time.Hour
+// Default is 10 minutes for session-expiry testing (was 72h). Override with
+// AUTH_REFRESH_TTL (Go duration, e.g. "72h" or "10m") without a code change.
+// Every successful refresh slides the window forward; go quiet longer than this
+// and the refresh is rejected — the client then shows the forced sign-in sheet.
+var RefreshTTL = loadRefreshTTL()
 
+func loadRefreshTTL() time.Duration {
+	if v := strings.TrimSpace(os.Getenv("AUTH_REFRESH_TTL")); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			return d
+		}
+		slog.Warn("AUTH_REFRESH_TTL invalid; using 10m test default", "value", v)
+	}
+	return 10 * time.Minute
+}
 // GoogleClaims are the verified fields we consume from a Google ID token.
 type GoogleClaims struct {
 	UID           string
@@ -555,7 +563,7 @@ func (s *Service) Refresh(ctx context.Context, rawToken, ip string) (Session, er
 	}
 	newID := s.ids.Next()
 	// The window slides on every refresh, so an app used at least once every
-	// 72 hours never reaches the forced sign-in modal.
+	// 72 hours never reaches the forced sign-in modal. (Under test TTL this is ~10m.)
 	refreshExpires := time.Now().Add(RefreshTTL)
 	err = s.store.RotateRefreshToken(ctx, tok.ID, newID, tok.FamilyID, tok.UserID, tok.DeviceID, newHash, refreshExpires)
 	if errors.Is(err, store.ErrNotFound) {
