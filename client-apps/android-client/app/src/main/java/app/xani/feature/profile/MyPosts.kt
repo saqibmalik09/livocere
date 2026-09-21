@@ -48,6 +48,7 @@ object MyPosts {
             if (!listening) {
                 listening = true
                 scope.launch { LiveFeed.posts.collect(::onEvent) }
+                scope.launch { LiveFeed.postsGone.collect(::onGone) }
             }
         }
         if (userId != id) {
@@ -102,11 +103,25 @@ object MyPosts {
 
     private fun onEvent(p: PostData) {
         if (userId == 0L || (p.authorId != 0L && p.authorId != userId)) return
+        if (p.state == "removed") {
+            onGone(p.id)
+            return
+        }
         val c = cell(p)
         _state.update { s ->
             val i = s.items.indexOfFirst { it.id == p.id }
+            // In place for an edit or a state change, at the head for a new post,
+            // so an edited caption lands without the grid jumping.
             val items = if (i >= 0) s.items.toMutableList().also { it[i] = c } else listOf(c) + s.items
             s.copy(items = items, loaded = true, raw = s.raw + (p.id to p))
+        }
+    }
+
+    /** The author deleted this post: the cell goes, here and everywhere else. */
+    private fun onGone(postId: Long) {
+        _state.update { s ->
+            if (s.items.none { it.id == postId }) s
+            else s.copy(items = s.items.filter { it.id != postId }, raw = s.raw - postId)
         }
     }
 

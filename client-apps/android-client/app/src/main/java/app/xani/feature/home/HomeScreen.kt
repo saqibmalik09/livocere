@@ -90,6 +90,9 @@ fun HomeScreen(
     }
     LaunchedEffect(active, lane) {
         if (active && lane != HomeLane.Live) FeedRepo.ensureLoaded()
+        // Off Home (or in Live): nothing here is showing a post, so stop paying
+        // for its realtime channel. The pager re-takes it on the next settle.
+        if (!active || lane == HomeLane.Live) FeedRepo.unwatch()
     }
 
     // Follow state is one app-wide relation (feed card, search hit, follower
@@ -265,18 +268,15 @@ fun HomeScreen(
                 // The card in the list is the live one (count moves as comments land).
                 val current = posts.firstOrNull { it.id == post.id } ?: post
                 val allComments by FeedRepo.comments.collectAsState()
-                LaunchedEffect(post.id) { FeedRepo.loadComments(post.id) }
-                // The post's realtime channel lives exactly as long as the sheet.
-                DisposableEffect(post.id) {
-                    val job = FeedRepo.watch(post.id)
-                    onDispose { job.cancel() }
-                }
+                // The pager already holds this post's realtime channel, so the
+                // sheet only has to say which order it wants the thread in.
                 FeedCommentsSheet(
                     post = current,
                     comments = allComments[post.id].orEmpty(),
                     copy = copy,
                     onSend = { body -> FeedRepo.addComment(post.id, body) },
                     onLoadMore = { FeedRepo.loadMoreComments(post.id) },
+                    onSort = { order -> FeedRepo.loadComments(post.id, order) },
                     onClose = { overlay = HomeOverlay.None },
                 )
             }

@@ -51,6 +51,7 @@ enum CopyKey: String {
     case uploadResolution, uploadTaken, uploadNot916, uploadReading
     case uploadErrTooLong, uploadErrTooLarge, uploadErrUnsupported, uploadErrUnreadable, uploadErrAspect
     case profileSave, featureUnavailable, youHandle, inboxChatOpenFail, inboxOk
+    case profilePostEdit, profilePostDelete, profilePostDeleteAsk, profilePostDeleteYes, profilePostSaving
     case inboxChats, inboxNotifications, inboxActivity, inboxSearch, inboxPinned, inboxAll
     case inboxArchived, inboxNewGroup, inboxNewChat, inboxGroupName, inboxInviteLink, inboxCreate, inboxCancel, inboxMyStory, inboxMessage
     case inboxOnline, inboxMembers, inboxVanish, inboxGallery, inboxCamera, inboxContact
@@ -210,6 +211,9 @@ private let En: [CopyKey: String] = [
     .uploadErrAspect: "This aspect ratio isn't supported.",
     .profileBio: "Creator · Dancer · Dreamer",
     .profileSave: "Save", .featureUnavailable: "This section is temporarily unavailable.",
+    .profilePostEdit: "Edit post", .profilePostDelete: "Delete post",
+    .profilePostDeleteAsk: "This removes the post for everyone. It cannot be undone.",
+    .profilePostDeleteYes: "Delete", .profilePostSaving: "Saving…",
     .inboxChatOpenFail: "Couldn't open this chat. Please try again.", .inboxOk: "OK",
     .youHandle: "@you_{wordmark}",
     .inboxChats: "Chats", .inboxNotifications: "Notifications", .inboxActivity: "Activity",

@@ -195,6 +195,11 @@ class Copy(private val lang: String) {
         const val ProfileSave = "profile.save"
         const val ProfileReceiving = "profile.receiving"
         const val ProfileEditTitle = "profile.edit_title"
+        const val ProfilePostEdit = "profile.post_edit"
+        const val ProfilePostDelete = "profile.post_delete"
+        const val ProfilePostDeleteAsk = "profile.post_delete_ask"
+        const val ProfilePostDeleteYes = "profile.post_delete_yes"
+        const val ProfilePostSaving = "profile.post_saving"
         const val ProfileChangePhoto = "profile.change_photo"
         const val ProfileUsername = "profile.username"
         const val ProfileGender = "profile.gender"
@@ -645,6 +650,11 @@ private val En = mapOf(
     Copy.ProfileSave to "Save",
     Copy.ProfileReceiving to "Receiving",
     Copy.ProfileEditTitle to "Edit profile",
+    Copy.ProfilePostEdit to "Edit post",
+    Copy.ProfilePostDelete to "Delete post",
+    Copy.ProfilePostDeleteAsk to "This removes the post for everyone. It cannot be undone.",
+    Copy.ProfilePostDeleteYes to "Delete",
+    Copy.ProfilePostSaving to "Saving…",
     Copy.ProfileChangePhoto to "Change photo",
     Copy.ProfileUsername to "Username",
     Copy.ProfileGender to "Gender",

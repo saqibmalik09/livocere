@@ -266,6 +266,7 @@ struct PostForm: Equatable, Codable {
 
 private struct UploadEnvelope: Decodable { let upload: UploadSession }
 private struct PostEnvelope: Decodable { let post: PostData }
+private struct PostGoneEnvelope: Decodable { let postId: String }
 private struct LikeEnvelope: Decodable { let like: ReactionAck }
 private struct SaveEnvelope: Decodable { let save: ReactionAck }
 private struct CommentEnvelope: Decodable {
@@ -353,11 +354,35 @@ struct MediaApi {
         await api.post("/v1/posts/\(postId)/save", body: ["on": on], authenticated: true, as: SaveEnvelope.self).map(\.save)
     }
 
-    func comments(_ postId: Int64, cursor: String = "", limit: Int = 30) async -> ApiResponse<ItemsResponse<CommentData>> {
+    /// `sort` is "top" (most liked) or "" / "new" for newest first.
+    func comments(_ postId: Int64, cursor: String = "", limit: Int = 30, sort: String = "") async -> ApiResponse<ItemsResponse<CommentData>> {
         var query = ["limit": String(limit)]
         if !cursor.isEmpty { query["cursor"] = cursor }
+        if !sort.isEmpty { query["sort"] = sort }
         return await api.get("/v1/posts/\(postId)/comments", query: query, authenticated: true,
                              as: ItemsResponse<CommentData>.self)
+    }
+
+    /// An author's edit. Only the fields passed are sent, so saving the caption
+    /// cannot silently overwrite the audience the user set on another screen.
+    func editPost(
+        _ postId: Int64,
+        caption: String? = nil,
+        visibility: String? = nil,
+        allowComments: Bool? = nil
+    ) async -> ApiResponse<PostData> {
+        var payload: [String: Any] = [:]
+        if let caption { payload["caption"] = caption }
+        if let visibility { payload["visibility"] = visibility }
+        if let allowComments { payload["allow_comments"] = allowComments }
+        return await api.post("/v1/posts/\(postId)/edit", body: payload, authenticated: true,
+                              as: PostEnvelope.self).map(\.post)
+    }
+
+    /// Retires the author's own post.
+    func deletePost(_ postId: Int64) async -> ApiResponse<Int64> {
+        await api.delete("/v1/posts/\(postId)", authenticated: true, as: PostGoneEnvelope.self)
+            .map { Int64($0.postId) ?? postId }
     }
 
     /// Returns the stored comment and the post's new comment count.
@@ -373,7 +398,7 @@ struct MediaApi {
     func postStream(
         _ postId: Int64,
         onComment: @escaping @Sendable (CommentData, Int) -> Void,
-        onCounts: @escaping @Sendable (Int?, Int?) -> Void
+        onCounts: @escaping @Sendable (LiveCounts) -> Void
     ) async {
         await api.stream("/v1/posts/\(postId)/stream") { name, data in
             let decoder = JSONDecoder()
@@ -385,7 +410,7 @@ struct MediaApi {
                 }
             case "counts":
                 if let frame = try? decoder.decode(Frame<CountsFrame>.self, from: data) {
-                    onCounts(frame.data.like, frame.data.save)
+                    onCounts(frame.data.resolved)
                 }
             default:
                 break
@@ -394,8 +419,17 @@ struct MediaApi {
     }
 
     private struct Frame<T: Decodable>: Decodable { let data: T }
+
+    /// The server sends the whole rail under `counts`; `like` and `save` are the
+    /// per-kind keys kept for a server that predates it.
     private struct CountsFrame: Decodable {
         var like: Int?
         var save: Int?
+        var counts: PostCounts?
+
+        var resolved: LiveCounts {
+            guard let c = counts else { return LiveCounts(likes: like, comments: nil, saves: save, shares: nil) }
+            return LiveCounts(likes: c.likes, comments: c.comments, saves: c.saves, shares: c.shares)
+        }
     }
 }

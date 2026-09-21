@@ -40,6 +40,7 @@ final class MyPosts: ObservableObject {
 
     private init() {
         LiveFeed.shared.listenPosts { [weak self] p in self?.onEvent(p) }
+        LiveFeed.shared.listenPostsGone { [weak self] id in self?.onGone(id) }
     }
 
     func bind(_ id: Int64) {
@@ -92,10 +93,19 @@ final class MyPosts: ObservableObject {
 
     private func onEvent(_ p: PostData) {
         guard userId != 0, p.authorId == 0 || p.authorId == userId else { return }
+        if p.state == "removed" { onGone(p.id); return }
         let c = Self.cell(p)
+        // In place for an edit or a state change, at the head for a new post, so
+        // an edited caption lands without the grid jumping.
         if let i = items.firstIndex(where: { $0.id == p.id }) { items[i] = c } else { items.insert(c, at: 0) }
         raw[p.id] = p
         loaded = true
+    }
+
+    /// The author deleted this post: the cell goes, here and everywhere else.
+    private func onGone(_ postId: Int64) {
+        items.removeAll { $0.id == postId }
+        raw.removeValue(forKey: postId)
     }
 
     private static func cell(_ p: PostData) -> ProfilePost {

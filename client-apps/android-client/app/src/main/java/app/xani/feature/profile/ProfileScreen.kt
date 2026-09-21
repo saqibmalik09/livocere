@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -118,6 +120,10 @@ fun ProfileScreen(
     var toast by remember { mutableStateOf("") }
     /** A grid cell opened full-screen. */
     var viewing by remember { mutableStateOf<PostData?>(null) }
+    /** Long-pressed cell: the author's own edit / delete actions. */
+    var acting by remember { mutableStateOf<PostData?>(null) }
+    /** The post whose caption and audience are being edited. */
+    var editing by remember { mutableStateOf<PostData?>(null) }
 
     LaunchedEffect(toast) {
         if (toast.isEmpty()) return@LaunchedEffect
@@ -140,11 +146,23 @@ fun ProfileScreen(
         }
     }
 
-    LaunchedEffect(drawer, route, statusSheet, viewing) {
-        onImmersive(drawer || route != ProfileRoute.Home || statusSheet || viewing != null)
+    LaunchedEffect(drawer, route, statusSheet, viewing, acting, editing) {
+        onImmersive(
+            drawer || route != ProfileRoute.Home || statusSheet ||
+                viewing != null || acting != null || editing != null,
+        )
     }
 
     val mine by MyPosts.state.collectAsState()
+
+    // A post can go away while the app is showing it — deleted here, or on the
+    // user's other device. Close whatever is pointing at it rather than leave a
+    // viewer playing a post that no longer exists.
+    LaunchedEffect(mine.raw) {
+        viewing?.let { if (it.id !in mine.raw) viewing = null }
+        acting?.let { if (it.id !in mine.raw) acting = null }
+        editing?.let { if (it.id !in mine.raw) editing = null }
+    }
     val posts = remember(mine.items, sort, query, filter) {
         val raw = when (filter) {
             ProfileFilter.Posts -> mine.items.filter { !it.isPrivate }
@@ -208,7 +226,13 @@ fun ProfileScreen(
             items(posts, key = { it.id }) { post ->
                 // Ask for the next page while the last row is still off-screen.
                 if (post.id == posts.lastOrNull()?.id) LaunchedEffect(post.id) { MyPosts.loadMore() }
-                PostCell(post, device, copy, onOpen = { if (post.state == "live") viewing = mine.raw[post.id] })
+                PostCell(
+                    post = post,
+                    device = device,
+                    copy = copy,
+                    onOpen = { if (post.state == "live") viewing = mine.raw[post.id] },
+                    onActions = { mine.raw[post.id]?.let { acting = it } },
+                )
             }
         }
 
@@ -256,6 +280,25 @@ fun ProfileScreen(
 
         viewing?.let { post ->
             PostViewer(post = post, device = device, copy = copy, onClose = { viewing = null })
+        }
+
+        acting?.let { post ->
+            ProfilePostActionsSheet(
+                copy = copy,
+                post = post,
+                onEdit = { editing = post },
+                onDeleted = {
+                    // The grid drops the cell from the post bus; close anything
+                    // still pointing at it.
+                    acting = null
+                    if (viewing?.id == post.id) viewing = null
+                },
+                onClose = { acting = null },
+            )
+        }
+
+        editing?.let { post ->
+            ProfilePostEditSheet(copy = copy, post = post, onClose = { editing = null })
         }
 
         if (statusSheet) {
@@ -524,7 +567,13 @@ private fun ProfileHeader(
  * bottom-left where the Figma tile keeps its counter.
  */
 @Composable
-private fun PostCell(post: ProfilePost, device: DeviceClass, copy: Copy, onOpen: () -> Unit) {
+private fun PostCell(
+    post: ProfilePost,
+    device: DeviceClass,
+    copy: Copy,
+    onOpen: () -> Unit,
+    onActions: () -> Unit,
+) {
     val color = Color(post.color)
     Box(
         modifier = Modifier
@@ -541,7 +590,14 @@ private fun PostCell(post: ProfilePost, device: DeviceClass, copy: Copy, onOpen:
                     onDrawBehind { drawRect(brush) }
                 }
             }
-            .pressable(onClick = onOpen),
+            // Tap opens it full-screen; hold is where the author's own edit and
+            // delete live, as it does on every grid this app's users already know.
+            .combinedClickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+                onLongClick = onActions,
+                onClick = onOpen,
+            ),
     ) {
         if (post.thumbUrl.isNotEmpty()) {
             RemoteImage(

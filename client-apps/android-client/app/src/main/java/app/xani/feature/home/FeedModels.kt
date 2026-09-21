@@ -14,6 +14,19 @@ data class Creator(
 enum class FeedKind { Video, Photo, Text }
 
 /**
+ * Server counters for one post, as the realtime channel last reported them.
+ * `-1` is "the server has not said", which is how a surface knows to keep the
+ * number it already had rather than paint a zero.
+ */
+@Immutable
+data class LiveCounts(
+    val likes: Int = -1,
+    val comments: Int = -1,
+    val saves: Int = -1,
+    val shares: Int = -1,
+)
+
+/**
  * One feed card. The display strings ([likes], [comments]…) are what the chrome
  * renders; the media fields are what the poster area plays. Built from the wire
  * shape in [FeedRepo], never in a composable.

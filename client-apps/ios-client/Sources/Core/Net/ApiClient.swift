@@ -109,6 +109,16 @@ actor ApiClient {
         await post(path, body: body, authenticated: authenticated, as: EmptyPayload.self)
     }
 
+    /// Idempotent by definition, so a transport failure is safe to replay once.
+    func delete<T: Decodable>(
+        _ path: String,
+        authenticated: Bool = false,
+        as type: T.Type
+    ) async -> ApiResponse<T> {
+        await send(method: "DELETE", path: path, query: [:], body: nil,
+                   authenticated: authenticated, retries: 1, as: type)
+    }
+
     /// PUTs one raw part of a resumable upload. The server verifies the
     /// checksum before it stores a byte, so a damaged part is refused, not kept.
     /// Never retried here: the upload engine owns retry policy per part.

@@ -430,6 +430,45 @@ func (s *Store) ListAuthorPosts(ctx context.Context, authorID, beforeID int64, l
 	return scanPosts(rows)
 }
 
+// PostEdit is the set of fields an author may change after publishing. A nil
+// field was not sent and is left alone, so the client can save one control
+// without echoing the rest of the form back.
+type PostEdit struct {
+	Caption       *string
+	Visibility    *int16
+	AllowComments *bool
+}
+
+// UpdatePost applies an author's edit and returns the new row. Scoped to the
+// author in the WHERE clause, so another account's id simply matches nothing —
+// ownership is enforced by the query, not by a check the caller can forget.
+// A removed post is not editable.
+func (s *Store) UpdatePost(ctx context.Context, postID, authorID int64, e PostEdit) (Post, error) {
+	return scanPost(s.pool.QueryRow(ctx,
+		`UPDATE posts SET
+		     caption        = coalesce($3, caption),
+		     visibility     = coalesce($4, visibility),
+		     allow_comments = coalesce($5, allow_comments)
+		 WHERE id = $1 AND author_id = $2 AND state <> $6
+		 RETURNING `+postCols,
+		postID, authorID, e.Caption, e.Visibility, e.AllowComments, PostRemoved))
+}
+
+// DeletePost retires a post. A soft delete: the row stays so the counters that
+// reference it (and any in-flight reads) keep resolving, but every feed and
+// profile query filters on state, so it disappears everywhere at once. The
+// bytes are reclaimed by the media reaper, not on the request path.
+//
+// Returns the post as it was, so the caller can tell the author's devices
+// which id vanished and whether the feed head needs rebuilding.
+func (s *Store) DeletePost(ctx context.Context, postID, authorID int64) (Post, error) {
+	return scanPost(s.pool.QueryRow(ctx,
+		`UPDATE posts SET state = $3, visibility = $4
+		 WHERE id = $1 AND author_id = $2 AND state <> $3
+		 RETURNING `+postCols,
+		postID, authorID, PostRemoved, VisibilityPrivate))
+}
+
 // ─── jobs (outbox) ───────────────────────────────────────────────────────────
 
 // Job is one unit of processing work.

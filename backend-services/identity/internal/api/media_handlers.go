@@ -268,12 +268,47 @@ func (h *handlers) postComments(w http.ResponseWriter, r *http.Request, p princi
 		httpx.WriteError(w, err)
 		return
 	}
-	items, next, err := h.media.Comments(r.Context(), id, r.URL.Query().Get("cursor"), queryLimit(r, 30, 50))
+	q := r.URL.Query()
+	items, next, err := h.media.Comments(r.Context(), id, q.Get("cursor"), q.Get("sort"), queryLimit(r, 30, 50))
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
 	httpx.WriteList(w, "OK", items, next)
+}
+
+// postUpdate applies an author's edit to their own post.
+func (h *handlers) postUpdate(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req media.EditInput
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	view, err := h.media.Update(r.Context(), p.UserID, id, req)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Updated.", map[string]any{"post": view})
+}
+
+// postDelete retires the author's own post.
+func (h *handlers) postDelete(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if err := h.media.Delete(r.Context(), p.UserID, id); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Deleted.", map[string]any{"post_id": strconv.FormatInt(id, 10)})
 }
 
 // postComment adds a comment; answers with it and the post's new count.

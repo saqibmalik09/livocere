@@ -132,27 +132,52 @@ func (s *Service) Feed(ctx context.Context, viewerID int64, cursor string, limit
 	return out, next, nil
 }
 
-// ReactionView is the ack for a like/save: the authoritative count so the
-// optimistic number on the device snaps to truth.
+// ReactionView is the ack for a like/save: the authoritative counters so the
+// optimistic number on the device snaps to truth. `Count` is the counter the
+// caller just moved; `Counts` is the whole rail, which is what a viewer who did
+// not tap needs.
 type ReactionView struct {
-	PostID string `json:"post_id"`
-	On     bool   `json:"on"`
-	Count  int32  `json:"count"`
+	PostID string     `json:"post_id"`
+	On     bool       `json:"on"`
+	Count  int32      `json:"count"`
+	Counts CountsView `json:"counts"`
+}
+
+// countsEvent is the realtime payload for a counter move. It carries every
+// number, so one frame repaints a card's whole rail with no follow-up read.
+func countsEvent(postID int64, c CountsView) live.Event {
+	id := strconv.FormatInt(postID, 10)
+	return live.Event{Kind: live.KindCounts, Rev: 0, Data: map[string]any{
+		"post_id": id,
+		// Per-kind keys the older clients read, plus the full set.
+		"like":   c.Likes,
+		"save":   c.Saves,
+		"counts": c,
+	}}
+}
+
+func countsView(c store.Counts) CountsView {
+	return CountsView{Likes: c.Likes, Comments: c.Comments, Saves: c.Saves, Shares: c.Shares, Views: c.Views}
 }
 
 // React sets or clears a like ("like") or save ("save"). Idempotent.
 func (s *Service) React(ctx context.Context, userID, postID int64, kind string, on bool) (ReactionView, error) {
-	count, err := s.st.SetReaction(ctx, kind, postID, userID, on)
+	counts, err := s.st.SetReaction(ctx, kind, postID, userID, on)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return ReactionView{}, httpx.E(http.StatusNotFound, "not_found", "That post is not available.")
 		}
 		return ReactionView{}, err
 	}
-	view := ReactionView{PostID: strconv.FormatInt(postID, 10), On: on, Count: count}
-	// Everyone with this post open sees the counter move.
-	s.hub.Publish(live.PostTopic(postID), live.Event{Kind: live.KindCounts, Rev: 0,
-		Data: map[string]any{"post_id": view.PostID, kind: count}})
+	cv := countsView(counts)
+	own := cv.Likes
+	if kind == "save" {
+		own = cv.Saves
+	}
+	view := ReactionView{PostID: strconv.FormatInt(postID, 10), On: on, Count: own, Counts: cv}
+	// Everyone with this post on screen sees the counter move, not just the
+	// device that tapped.
+	s.hub.Publish(live.PostTopic(postID), countsEvent(postID, cv))
 	return view, nil
 }
 
@@ -183,7 +208,7 @@ func (s *Service) Comment(ctx context.Context, userID, postID, parentID int64, b
 		return CommentView{}, 0, httpx.E(http.StatusUnprocessableEntity, "comment_too_long",
 			fmt.Sprintf("Comments can be up to %d characters.", maxCommentRunes))
 	}
-	c, count, err := s.st.AddComment(ctx, store.Comment{ID: s.ids(), PostID: postID, UserID: userID, ParentID: parentID, Body: body})
+	c, counts, err := s.st.AddComment(ctx, store.Comment{ID: s.ids(), PostID: postID, UserID: userID, ParentID: parentID, Body: body})
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrNotFound):
@@ -197,19 +222,27 @@ func (s *Service) Comment(ctx context.Context, userID, postID, parentID int64, b
 	if err != nil {
 		return CommentView{}, 0, err
 	}
-	// Realtime: every sheet open on this post gets the comment and the new count.
+	cv := countsView(counts)
+	// Realtime: every sheet open on this post gets the comment and the new count,
+	// and every card on screen gets the whole rail.
 	s.hub.Publish(live.PostTopic(postID), live.Event{Kind: live.KindComment, Rev: c.ID,
-		Data: map[string]any{"comment": views[0], "count": count}})
-	return views[0], count, nil
+		Data: map[string]any{"comment": views[0], "count": cv.Comments, "counts": cv}})
+	return views[0], cv.Comments, nil
 }
 
-// Comments pages a post's comments, newest first.
-func (s *Service) Comments(ctx context.Context, postID int64, cursor string, limit int) ([]CommentView, string, error) {
+// Comments pages a post's comments. sort "top" is most-liked first, anything
+// else is newest first.
+//
+// The cursor is opaque to the client and encodes whatever the chosen order
+// needs: an id for newest, "likes:id" for top (ordering on a non-unique column
+// alone would repeat or skip rows across a page boundary).
+func (s *Service) Comments(ctx context.Context, postID int64, cursor, sort string, limit int) ([]CommentView, string, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 30
 	}
-	before, _ := strconv.ParseInt(cursor, 10, 64)
-	list, err := s.st.ListComments(ctx, postID, before, limit)
+	top := sort == "top"
+	before, beforeLikes := parseCommentCursor(cursor, top)
+	list, err := s.st.ListComments(ctx, postID, before, limit, top, beforeLikes)
 	if err != nil {
 		return nil, "", err
 	}
@@ -219,9 +252,114 @@ func (s *Service) Comments(ctx context.Context, postID int64, cursor string, lim
 	}
 	next := ""
 	if len(list) == limit && len(list) > 0 {
-		next = strconv.FormatInt(list[len(list)-1].ID, 10)
+		last := list[len(list)-1]
+		next = strconv.FormatInt(last.ID, 10)
+		if top {
+			next = strconv.FormatInt(int64(last.LikeCount), 10) + ":" + next
+		}
 	}
 	return views, next, nil
+}
+
+// parseCommentCursor reads a cursor for the requested order. A cursor from the
+// other order (the user flipped the filter mid-thread) is simply treated as the
+// start of the list rather than an error — the sheet reloads from the top,
+// which is what flipping a sort is asking for anyway.
+func parseCommentCursor(cursor string, top bool) (beforeID int64, beforeLikes int32) {
+	beforeLikes = 1<<31 - 1
+	if cursor == "" {
+		return 0, beforeLikes
+	}
+	likes, id, split := strings.Cut(cursor, ":")
+	if !split {
+		if top {
+			return 0, beforeLikes
+		}
+		v, _ := strconv.ParseInt(cursor, 10, 64)
+		return v, beforeLikes
+	}
+	if !top {
+		return 0, beforeLikes
+	}
+	l, err := strconv.ParseInt(likes, 10, 32)
+	if err != nil {
+		return 0, beforeLikes
+	}
+	v, _ := strconv.ParseInt(id, 10, 64)
+	return v, int32(l)
+}
+
+// ─── author edits ────────────────────────────────────────────────────────────
+
+// EditInput is a partial post edit. A nil field was not sent.
+type EditInput struct {
+	Caption       *string `json:"caption"`
+	Visibility    *string `json:"visibility"`
+	AllowComments *bool   `json:"allow_comments"`
+}
+
+// Update applies an author's edit and returns the post as everyone will now see
+// it. The caption is validated exactly as it was at publish time.
+//
+// The edit reaches other people's screens the same way a like does: on the
+// post's topic, so a card already on someone's display swaps its caption in
+// place instead of waiting for their next feed read.
+func (s *Service) Update(ctx context.Context, userID, postID int64, in EditInput) (PostView, error) {
+	edit := store.PostEdit{AllowComments: in.AllowComments}
+	if in.Caption != nil {
+		caption := strings.TrimSpace(*in.Caption)
+		if utf8.RuneCountInString(caption) > s.limits.MaxCaption {
+			return PostView{}, httpx.E(http.StatusUnprocessableEntity, "caption_too_long",
+				fmt.Sprintf("Posts can be up to %d characters.", s.limits.MaxCaption))
+		}
+		edit.Caption = &caption
+	}
+	if in.Visibility != nil {
+		vis, err := parseVisibility(*in.Visibility)
+		if err != nil {
+			return PostView{}, err
+		}
+		edit.Visibility = &vis
+	}
+	p, err := s.st.UpdatePost(ctx, postID, userID, edit)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return PostView{}, httpx.E(http.StatusNotFound, "not_found", "That post is not available.")
+		}
+		return PostView{}, err
+	}
+	// Audience or caption changed: the shared head may now be wrong either way
+	// (a post left public, or a caption everyone is reading).
+	s.feed.invalidate()
+	view, err := s.load(ctx, userID, p)
+	if err != nil {
+		return PostView{}, err
+	}
+	s.hub.Publish(userID, live.Event{Kind: live.KindPost, Rev: p.ID, Data: view})
+	s.hub.Publish(live.PostTopic(p.ID), live.Event{Kind: live.KindPost, Rev: p.ID, Data: view})
+	return view, nil
+}
+
+// Delete retires the author's post. Idempotent: deleting twice answers the same
+// way, because the second call finds nothing to change and the post is gone
+// either way.
+func (s *Service) Delete(ctx context.Context, userID, postID int64) error {
+	p, err := s.st.DeletePost(ctx, postID, userID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			// Already gone, or never theirs. Both are "it is not there", and
+			// saying which would leak whether the id exists.
+			return httpx.E(http.StatusNotFound, "not_found", "That post is not available.")
+		}
+		return err
+	}
+	s.feed.invalidate()
+	gone := map[string]any{"post_id": strconv.FormatInt(p.ID, 10)}
+	// The author's other devices drop the grid cell; anyone with the post open
+	// gets it pulled out from under them rather than playing a dead card.
+	s.hub.Publish(userID, live.Event{Kind: live.KindPostGone, Rev: p.ID, Data: gone})
+	s.hub.Publish(live.PostTopic(p.ID), live.Event{Kind: live.KindPostGone, Rev: p.ID, Data: gone})
+	return nil
 }
 
 func (s *Service) commentViews(ctx context.Context, list []store.Comment) ([]CommentView, error) {

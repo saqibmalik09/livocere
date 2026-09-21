@@ -65,6 +65,18 @@ class ApiClient internal constructor(
         map: (JSONObject) -> T,
     ): ApiResponse<T> = send("POST", path, emptyMap(), body, authenticated, retries = 0, map = map)
 
+    /**
+     * Idempotent by definition, so a transport failure is safe to replay once.
+     *
+     * (There is no `patch` here on purpose: `HttpURLConnection` rejects PATCH as
+     * a request method, so partial updates are POSTed to their own path.)
+     */
+    suspend fun <T> delete(
+        path: String,
+        authenticated: Boolean = false,
+        map: (JSONObject) -> T,
+    ): ApiResponse<T> = send("DELETE", path, emptyMap(), null, authenticated, retries = 1, map = map)
+
     /** For endpoints whose payload the caller does not need. */
     suspend fun post(
         path: String,

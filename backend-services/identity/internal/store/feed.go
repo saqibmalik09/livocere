@@ -157,10 +157,32 @@ func (s *Store) markFlags(ctx context.Context, sql string, userID int64, ids []i
 
 // ─── engagement writes ───────────────────────────────────────────────────────
 
+// Counts is every display counter on a post row, read back together.
+//
+// A reaction returns all of them, not just the one it moved: the realtime event
+// it publishes is then enough on its own to repaint a card's whole rail, so a
+// viewer who was not the one tapping does not need a follow-up read to learn
+// the other numbers.
+type Counts struct {
+	Likes    int32
+	Comments int32
+	Saves    int32
+	Shares   int32
+	Views    int64
+}
+
+const countCols = `like_count, comment_count, save_count, share_count, view_count`
+
+func scanCounts(row rowScanner) (Counts, error) {
+	var c Counts
+	err := row.Scan(&c.Likes, &c.Comments, &c.Saves, &c.Shares, &c.Views)
+	return c, err
+}
+
 // SetReaction flips a like or save. Idempotent: liking twice is one like. The
 // counter moves only when a row actually appears or disappears, in the same
-// transaction, so display and truth cannot diverge. Returns the new count.
-func (s *Store) SetReaction(ctx context.Context, table string, postID, userID int64, on bool) (int32, error) {
+// transaction, so display and truth cannot diverge. Returns every counter.
+func (s *Store) SetReaction(ctx context.Context, table string, postID, userID int64, on bool) (Counts, error) {
 	var rowsTable, counter string
 	switch table {
 	case "like":
@@ -168,11 +190,11 @@ func (s *Store) SetReaction(ctx context.Context, table string, postID, userID in
 	case "save":
 		rowsTable, counter = "post_saves", "save_count"
 	default:
-		return 0, ErrNotFound
+		return Counts{}, ErrNotFound
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return 0, err
+		return Counts{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
@@ -180,40 +202,40 @@ func (s *Store) SetReaction(ctx context.Context, table string, postID, userID in
 	var state int16
 	if err := tx.QueryRow(ctx, `SELECT state FROM posts WHERE id = $1 FOR UPDATE`, postID).Scan(&state); err != nil {
 		if noRows(err) {
-			return 0, ErrNotFound
+			return Counts{}, ErrNotFound
 		}
-		return 0, err
+		return Counts{}, err
 	}
 	if state != PostLive {
-		return 0, ErrNotFound
+		return Counts{}, ErrNotFound
 	}
 	var changed int64
 	if on {
 		tag, err := tx.Exec(ctx,
 			`INSERT INTO `+rowsTable+` (post_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, postID, userID)
 		if err != nil {
-			return 0, err
+			return Counts{}, err
 		}
 		changed = tag.RowsAffected()
 	} else {
 		tag, err := tx.Exec(ctx, `DELETE FROM `+rowsTable+` WHERE post_id = $1 AND user_id = $2`, postID, userID)
 		if err != nil {
-			return 0, err
+			return Counts{}, err
 		}
 		changed = -tag.RowsAffected()
 	}
-	var count int32
+	var counts Counts
 	if changed != 0 {
-		err = tx.QueryRow(ctx,
-			`UPDATE posts SET `+counter+` = GREATEST(0, `+counter+` + $2) WHERE id = $1 RETURNING `+counter, postID, changed,
-		).Scan(&count)
+		counts, err = scanCounts(tx.QueryRow(ctx,
+			`UPDATE posts SET `+counter+` = GREATEST(0, `+counter+` + $2) WHERE id = $1 RETURNING `+countCols,
+			postID, changed))
 	} else {
-		err = tx.QueryRow(ctx, `SELECT `+counter+` FROM posts WHERE id = $1`, postID).Scan(&count)
+		counts, err = scanCounts(tx.QueryRow(ctx, `SELECT `+countCols+` FROM posts WHERE id = $1`, postID))
 	}
 	if err != nil {
-		return 0, err
+		return Counts{}, err
 	}
-	return count, tx.Commit(ctx)
+	return counts, tx.Commit(ctx)
 }
 
 // Comment is one visible comment.
@@ -228,11 +250,12 @@ type Comment struct {
 }
 
 // AddComment inserts a comment and bumps the post counter atomically. Returns
-// the stored comment and the new count.
-func (s *Store) AddComment(ctx context.Context, c Comment) (Comment, int32, error) {
+// the stored comment and every counter, so the realtime event it triggers can
+// repaint the whole rail.
+func (s *Store) AddComment(ctx context.Context, c Comment) (Comment, Counts, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return Comment{}, 0, err
+		return Comment{}, Counts{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
@@ -240,15 +263,15 @@ func (s *Store) AddComment(ctx context.Context, c Comment) (Comment, int32, erro
 	var allow bool
 	if err := tx.QueryRow(ctx, `SELECT state, allow_comments FROM posts WHERE id = $1 FOR UPDATE`, c.PostID).Scan(&state, &allow); err != nil {
 		if noRows(err) {
-			return Comment{}, 0, ErrNotFound
+			return Comment{}, Counts{}, ErrNotFound
 		}
-		return Comment{}, 0, err
+		return Comment{}, Counts{}, err
 	}
 	if state != PostLive {
-		return Comment{}, 0, ErrNotFound
+		return Comment{}, Counts{}, ErrNotFound
 	}
 	if !allow {
-		return Comment{}, 0, ErrCommentsOff
+		return Comment{}, Counts{}, ErrCommentsOff
 	}
 	var parent *int64
 	if c.ParentID != 0 {
@@ -258,29 +281,40 @@ func (s *Store) AddComment(ctx context.Context, c Comment) (Comment, int32, erro
 		`INSERT INTO post_comments (id, post_id, user_id, parent_id, body) VALUES ($1, $2, $3, $4, $5)
 		 RETURNING created_at`, c.ID, c.PostID, c.UserID, parent, c.Body,
 	).Scan(&c.CreatedAt); err != nil {
-		return Comment{}, 0, err
+		return Comment{}, Counts{}, err
 	}
-	var count int32
-	if err := tx.QueryRow(ctx,
-		`UPDATE posts SET comment_count = comment_count + 1 WHERE id = $1 RETURNING comment_count`, c.PostID,
-	).Scan(&count); err != nil {
-		return Comment{}, 0, err
+	counts, err := scanCounts(tx.QueryRow(ctx,
+		`UPDATE posts SET comment_count = comment_count + 1 WHERE id = $1 RETURNING `+countCols, c.PostID))
+	if err != nil {
+		return Comment{}, Counts{}, err
 	}
-	return c, count, tx.Commit(ctx)
+	return c, counts, tx.Commit(ctx)
 }
 
-// ListComments pages a post's visible comments, newest first, keyset on id.
-func (s *Store) ListComments(ctx context.Context, postID, beforeID int64, limit int) ([]Comment, error) {
+// ListComments pages a post's visible comments, keyset paged.
+//
+// `top` orders by likes then id, which needs a two-part cursor: ordering on a
+// non-unique column alone would repeat or skip rows at a page boundary. Both
+// orders are still index reads — no OFFSET, no sort of the whole thread.
+func (s *Store) ListComments(ctx context.Context, postID, beforeID int64, limit int, top bool, beforeLikes int32) ([]Comment, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 30
 	}
 	if beforeID <= 0 {
 		beforeID = 1<<63 - 1
 	}
-	rows, err := s.pool.Query(ctx,
-		`SELECT id, post_id, user_id, coalesce(parent_id,0), body, like_count, created_at
+	sql := `SELECT id, post_id, user_id, coalesce(parent_id,0), body, like_count, created_at
 		 FROM post_comments WHERE post_id = $1 AND state = 1 AND id < $2
-		 ORDER BY id DESC LIMIT $3`, postID, beforeID, limit)
+		 ORDER BY id DESC LIMIT $3`
+	args := []any{postID, beforeID, limit}
+	if top {
+		sql = `SELECT id, post_id, user_id, coalesce(parent_id,0), body, like_count, created_at
+		 FROM post_comments
+		 WHERE post_id = $1 AND state = 1 AND (like_count, id) < ($4, $2)
+		 ORDER BY like_count DESC, id DESC LIMIT $3`
+		args = append(args, beforeLikes)
+	}
+	rows, err := s.pool.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}

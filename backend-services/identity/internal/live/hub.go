@@ -35,6 +35,9 @@ const (
 	KindComment = "comment"
 	// KindCounts is a post's counters after a like/save/comment, on the post's topic.
 	KindCounts = "counts"
+	// KindPostGone is an author retiring a post, on the author's topic: every
+	// surface holding that id drops it (grid cell, feed card, open viewer).
+	KindPostGone = "post_gone"
 )
 
 // PostTopic maps a post id into the topic space. User topics are positive ids;

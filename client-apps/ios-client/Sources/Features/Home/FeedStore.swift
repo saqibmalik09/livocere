@@ -37,6 +37,16 @@ struct FeedPost: Identifiable, Equatable {
     var following = false
 }
 
+/// Server counters for one post, as the realtime channel last reported them.
+/// `nil` is "the server has not said", which is how a surface knows to keep the
+/// number it already had rather than paint a zero.
+struct LiveCounts: Equatable {
+    var likes: Int?
+    var comments: Int?
+    var saves: Int?
+    var shares: Int?
+}
+
 enum LiveKind { case video, audio }
 
 struct LiveTile: Identifiable, Equatable {
@@ -133,6 +143,17 @@ final class FeedRepo: ObservableObject {
 
     @Published private(set) var items: [FeedPost] = []
     @Published private(set) var comments: [Int64: [FeedComment]] = [:]
+
+    /// Server counters per post, independent of which list the post is in.
+    ///
+    /// The feed patches its own cards, but a post opened full-screen from a
+    /// profile grid is not in the feed list at all — without this it would sit
+    /// on the numbers it was opened with while everyone else's likes landed.
+    /// Bounded, so a long session cannot keep an entry per card ever scrolled past.
+    @Published private(set) var counts: [Int64: LiveCounts] = [:]
+    private var countsOrder: [Int64] = []
+    private let countsKept = 64
+
     @Published private(set) var refreshing = false
     @Published private(set) var loading = false
     @Published private(set) var loaded = false
@@ -164,6 +185,7 @@ final class FeedRepo: ObservableObject {
         userId = Int64(defaults.integer(forKey: keyUser))
         restore()
         LiveFeed.shared.listenPosts { [weak self] p in self?.onPostEvent(p) }
+        LiveFeed.shared.listenPostsGone { [weak self] id in self?.onPostGone(id) }
     }
 
     func signedIn(_ id: Int64) {
@@ -185,6 +207,10 @@ final class FeedRepo: ObservableObject {
         items = []
         comments = [:]
         commentCursor = [:]
+        commentSort = [:]
+        counts = [:]
+        countsOrder = []
+        unwatch()
         FollowStore.shared.signedOut()
         cursor = ""
         loaded = false
@@ -269,6 +295,34 @@ final class FeedRepo: ObservableObject {
         }
         if index >= items.count - loadAhead { loadMore() }
         warm(from: index + 1)
+        if index >= 0, index < items.count { watchVisible(items[index].id) }
+    }
+
+    // MARK: - Realtime for the card on screen
+
+    /// The post the user is looking at right now. Holding its channel is what
+    /// makes somebody else's like land on this screen: the card is repainted
+    /// from the server's counters while it is visible, with no polling and no
+    /// re-read of the feed.
+    ///
+    /// Exactly one subscription at a time, keyed by post, so the pager moving,
+    /// the comment sheet opening on the same card, and a full-screen viewer all
+    /// share one socket instead of stacking three.
+    private var watchTask: Task<Void, Never>?
+    private var watching: Int64 = 0
+
+    func watchVisible(_ postId: Int64) {
+        if postId == watching, watchTask != nil { return }
+        watching = postId
+        watchTask?.cancel()
+        watchTask = postId > 0 ? watch(postId) : nil
+    }
+
+    /// The last surface showing that post went away: stop paying for the channel.
+    func unwatch() {
+        watching = 0
+        watchTask?.cancel()
+        watchTask = nil
     }
 
     private func warm(from: Int) {
@@ -316,12 +370,21 @@ final class FeedRepo: ObservableObject {
     /// postId → cursor for the next (older) page; absent = not loaded, "" = all loaded.
     private var commentCursor: [Int64: String] = [:]
     private var commentLoading: Set<Int64> = []
+    /// postId → the order its list is currently in, so paging stays consistent.
+    private var commentSort: [Int64: String] = [:]
 
-    func loadComments(_ postId: Int64) {
-        guard !commentLoading.contains(postId) else { return }
+    /// Reads the first page of a thread. `sort` is "top" or "new"; the cursor
+    /// belongs to one order, so changing it discards the list and starts over
+    /// rather than interleaving two orders.
+    func loadComments(_ postId: Int64, sort: String = "") {
+        if commentLoading.contains(postId), commentSort[postId] == sort { return }
+        if commentSort[postId] != sort {
+            commentSort[postId] = sort
+            comments.removeValue(forKey: postId)
+        }
         commentLoading.insert(postId)
         Task {
-            if let page = await Xani.media.comments(postId).value {
+            if let page = await Xani.media.comments(postId, sort: sort).value {
                 commentCursor[postId] = page.nextCursor ?? ""
                 // A comment that arrived live while this read was in flight stays.
                 let ids = Set(page.items.map(\.id))
@@ -335,9 +398,10 @@ final class FeedRepo: ObservableObject {
     /// The sheet reached its last row: fetch the next older page, if any.
     func loadMoreComments(_ postId: Int64) {
         guard !commentLoading.contains(postId), let c = commentCursor[postId], !c.isEmpty else { return }
+        let sort = commentSort[postId] ?? ""
         commentLoading.insert(postId)
         Task {
-            if let page = await Xani.media.comments(postId, cursor: c).value {
+            if let page = await Xani.media.comments(postId, cursor: c, sort: sort).value {
                 commentCursor[postId] = page.nextCursor ?? ""
                 var seen = Set((comments[postId] ?? []).map(\.id))
                 comments[postId] = (comments[postId] ?? []) + page.items.map(comment).filter { seen.insert($0.id).inserted }
@@ -359,20 +423,42 @@ final class FeedRepo: ObservableObject {
     /// Holds the post's realtime channel while its comment sheet is open: every
     /// comment from any viewer lands as it is written and the counters move with
     /// the room. Cancel the returned task when the sheet closes.
-    func watch(_ postId: Int64) -> Task<Void, Never> {
+    private func watch(_ postId: Int64) -> Task<Void, Never> {
         Task {
             await Xani.media.postStream(
                 postId,
                 onComment: { c, count in Task { @MainActor in FeedRepo.shared.receive(c, count: count) } },
-                onCounts: { likes, saves in
-                    Task { @MainActor in
-                        FeedRepo.shared.patch(postId) { p in
-                            if let likes { p.likeCount = likes }
-                            if let saves { p.saveCount = saves }
-                        }
-                    }
-                }
+                onCounts: { c in Task { @MainActor in FeedRepo.shared.applyCounts(postId, c) } }
             )
+        }
+    }
+
+    /// A counter frame for one post. The server sends the whole rail, so one
+    /// frame repaints likes, comments and saves together.
+    private func applyCounts(_ postId: Int64, _ c: LiveCounts) {
+        patch(postId) { p in
+            if let v = c.likes { p.likeCount = v }
+            if let v = c.saves { p.saveCount = v }
+            if let v = c.comments { p.commentCount = v }
+            if let v = c.shares { p.shareCount = v }
+        }
+        note(postId) { cur in
+            if let v = c.likes { cur.likes = v }
+            if let v = c.saves { cur.saves = v }
+            if let v = c.comments { cur.comments = v }
+            if let v = c.shares { cur.shares = v }
+        }
+    }
+
+    private func note(_ postId: Int64, _ fn: (inout LiveCounts) -> Void) {
+        var cur = counts[postId] ?? LiveCounts()
+        fn(&cur)
+        counts[postId] = cur
+        // Re-insert so the freshest post is last and the oldest falls off.
+        countsOrder.removeAll { $0 == postId }
+        countsOrder.append(postId)
+        while countsOrder.count > countsKept {
+            counts.removeValue(forKey: countsOrder.removeFirst())
         }
     }
 
@@ -380,7 +466,38 @@ final class FeedRepo: ObservableObject {
     private func receive(_ c: CommentData, count: Int) {
         let cur = comments[c.postId] ?? []
         if !cur.contains(where: { $0.id == c.id }) { comments[c.postId] = [comment(c)] + cur }
-        if count > 0 { patch(c.postId) { $0.commentCount = count } }
+        if count > 0 {
+            patch(c.postId) { $0.commentCount = count }
+            note(c.postId) { $0.comments = count }
+        }
+    }
+
+    // MARK: - Author edits
+
+    /// Saves an author's edit. The server answers with the post as everyone will
+    /// now see it; that goes on the post bus, so the grid tile and the feed card
+    /// swap in place with nothing reloaded.
+    func edit(
+        _ postId: Int64,
+        caption: String? = nil,
+        visibility: String? = nil,
+        allowComments: Bool? = nil,
+        onDone: @escaping (Bool) -> Void = { _ in }
+    ) {
+        Task {
+            let r = await Xani.media.editPost(postId, caption: caption, visibility: visibility, allowComments: allowComments)
+            if let post = r.value { LiveFeed.shared.emitPost(post) }
+            onDone(r.value != nil)
+        }
+    }
+
+    /// Retires the author's post, then drops it from every surface at once.
+    func delete(_ postId: Int64, onDone: @escaping (Bool) -> Void = { _ in }) {
+        Task {
+            let ok = await Xani.media.deletePost(postId).value != nil
+            if ok { LiveFeed.shared.emitPostGone(postId) }
+            onDone(ok)
+        }
     }
 
     // MARK: - Live
@@ -389,13 +506,37 @@ final class FeedRepo: ObservableObject {
     /// never counts as revalidation, so the next Home open still asks for
     /// everyone else's posts.
     private func onPostEvent(_ p: PostData) {
-        guard p.isLive, p.visibility == "public", !items.contains(where: { $0.id == p.id }) else { return }
+        // An edit can also take a post out of For You: made private, or hidden.
+        if p.isLive, p.visibility != "public" { onPostGone(p.id); return }
+        guard p.isLive else { return }
         let c = card(p)
-        items.insert(c, at: 0)
-        loaded = true
-        if let (fresh, next) = pendingHead, !fresh.contains(where: { $0.id == p.id }) {
-            pendingHead = ([c] + fresh, next)
+        if let i = items.firstIndex(where: { $0.id == p.id }) {
+            // Already on screen: this is an edit, so swap it in place. Replacing
+            // the card rather than the list keeps the pager's position.
+            items[i] = c
+        } else {
+            items.insert(c, at: 0)
         }
+        loaded = true
+        if let (fresh, next) = pendingHead {
+            if let i = fresh.firstIndex(where: { $0.id == p.id }) {
+                var copy = fresh
+                copy[i] = c
+                pendingHead = (copy, next)
+            } else {
+                pendingHead = ([c] + fresh, next)
+            }
+        }
+    }
+
+    /// The author retired a post: drop it wherever it is showing.
+    private func onPostGone(_ postId: Int64) {
+        items.removeAll { $0.id == postId }
+        comments.removeValue(forKey: postId)
+        if let (fresh, next) = pendingHead {
+            pendingHead = (fresh.filter { $0.id != postId }, next)
+        }
+        if watching == postId { unwatch() }
     }
 
     // MARK: - Mapping

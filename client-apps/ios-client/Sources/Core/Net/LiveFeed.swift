@@ -20,6 +20,7 @@ final class LiveFeed {
     private var onProfile: [Token: (ProfileData) -> Void] = [:]
     private var onBalance: [Token: (Balance) -> Void] = [:]
     private var onPost: [Token: (PostData) -> Void] = [:]
+    private var onPostGone: [Token: (Int64) -> Void] = [:]
     private var onResync: [Token: () -> Void] = [:]
     private var nextToken = 0
 
@@ -39,6 +40,10 @@ final class LiveFeed {
     @discardableResult
     func listenPosts(_ f: @escaping (PostData) -> Void) -> Token { let t = token(); onPost[t] = f; return t }
 
+    /// Post ids the author retired: every surface holding one drops it.
+    @discardableResult
+    func listenPostsGone(_ f: @escaping (Int64) -> Void) -> Token { let t = token(); onPostGone[t] = f; return t }
+
     @discardableResult
     func listenResync(_ f: @escaping () -> Void) -> Token { let t = token(); onResync[t] = f; return t }
 
@@ -49,10 +54,16 @@ final class LiveFeed {
         onPost.values.forEach { $0(post) }
     }
 
+    /// Same, for a delete the app performed itself: one event, every surface.
+    func emitPostGone(_ postId: Int64) {
+        onPostGone.values.forEach { $0(postId) }
+    }
+
     func stopListening(_ t: Token) {
         onProfile[t] = nil
         onBalance[t] = nil
         onPost[t] = nil
+        onPostGone[t] = nil
         onResync[t] = nil
     }
 
@@ -84,6 +95,7 @@ final class LiveFeed {
                 onProfile: { data in Task { @MainActor in self?.onProfile.values.forEach { $0(data) } } },
                 onBalance: { b in Task { @MainActor in self?.onBalance.values.forEach { $0(b) } } },
                 onPost: { p in Task { @MainActor in self?.onPost.values.forEach { $0(p) } } },
+                onPostGone: { id in Task { @MainActor in self?.onPostGone.values.forEach { $0(id) } } },
                 onResync: { Task { @MainActor in self?.onResync.values.forEach { $0() } } }
             )
         }

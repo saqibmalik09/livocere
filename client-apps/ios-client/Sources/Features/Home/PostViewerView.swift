@@ -61,14 +61,10 @@ struct PostViewerView: View {
                         comments: feed.comments[p.id] ?? [],
                         onClose: { comments = false },
                         onSend: { body in feed.addComment(p.id, body) },
-                        onLoadMore: { feed.loadMoreComments(p.id) }
+                        onLoadMore: { feed.loadMoreComments(p.id) },
+                        onSort: { order in feed.loadComments(p.id, sort: order) }
                     )
                     .zIndex(50)
-                    .onAppear { feed.loadComments(p.id) }
-                    .task(id: p.id) {
-                        let t = feed.watch(p.id)
-                        await withTaskCancellationHandler(operation: { await t.value }, onCancel: { t.cancel() })
-                    }
                 }
             }
 
@@ -94,10 +90,23 @@ struct PostViewerView: View {
             .allowsHitTesting(!holding && !comments)
         }
         .onAppear { if post == nil { post = feed.card(initial) } }
-        // Comment count from the live channel; likes/saves from our own acks.
-        .onReceive(feed.$comments) { all in
-            guard var p = post, let n = all[p.id]?.count, n > p.commentCount else { return }
-            p.commentCount = n
+        // Opened from the profile grid, this post is usually not in the feed
+        // list at all, so the card takes its numbers straight off the post's
+        // realtime channel: another viewer's like moves the rail while this
+        // screen is open.
+        .task(id: initial.id) {
+            feed.watchVisible(initial.id)
+            await withTaskCancellationHandler(
+                operation: { while !Task.isCancelled { try? await Task.sleep(nanoseconds: 3_600_000_000_000) } },
+                onCancel: { Task { @MainActor in FeedRepo.shared.unwatch() } }
+            )
+        }
+        .onReceive(feed.$counts) { all in
+            guard var p = post, let c = all[p.id] else { return }
+            if let v = c.likes { p.likeCount = v }
+            if let v = c.comments { p.commentCount = v }
+            if let v = c.saves { p.saveCount = v }
+            if let v = c.shares { p.shareCount = v }
             post = FeedRepo.withCounts(p)
         }
     }

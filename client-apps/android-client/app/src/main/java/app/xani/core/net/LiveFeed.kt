@@ -36,11 +36,15 @@ object LiveFeed {
     private val _profile = bus<ProfileData>()
     private val _balance = bus<Balance>()
     private val _posts = bus<PostData>()
+    private val _postsGone = bus<Long>()
     private val _resync = bus<Unit>()
 
     val profile: SharedFlow<ProfileData> = _profile
     val balance: SharedFlow<Balance> = _balance
     val posts: SharedFlow<PostData> = _posts
+
+    /** Post ids the author retired: every surface holding one drops it. */
+    val postsGone: SharedFlow<Long> = _postsGone
 
     /** Fired when the server says the client fell behind: re-read, do not patch. */
     val resync: SharedFlow<Unit> = _resync
@@ -52,6 +56,11 @@ object LiveFeed {
      */
     fun emitPost(post: PostData) {
         _posts.tryEmit(post)
+    }
+
+    /** Same, for a delete the app performed itself: one event, every surface. */
+    fun emitPostGone(postId: Long) {
+        _postsGone.tryEmit(postId)
     }
 
     private val lock = Any()
@@ -80,6 +89,7 @@ object LiveFeed {
                     onProfile = { _profile.tryEmit(it) },
                     onBalance = { _balance.tryEmit(it) },
                     onPost = { _posts.tryEmit(it) },
+                    onPostGone = { _postsGone.tryEmit(it) },
                     onResync = { _resync.tryEmit(Unit) },
                 )
             }

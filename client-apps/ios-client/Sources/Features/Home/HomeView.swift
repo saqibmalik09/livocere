@@ -122,20 +122,17 @@ struct HomeView: View {
                 FeedSearchPage(onClose: { overlay = .none }).zIndex(50)
             case .comments:
                 if let post = overlayPost {
+                    // The pager already holds this post's realtime channel, so the
+                    // sheet only has to say which order it wants the thread in.
                     FeedCommentsSheet(
                         post: feed.items.first(where: { $0.id == post.id }) ?? post,
                         comments: feed.comments[post.id] ?? [],
                         onClose: { overlay = .none },
                         onSend: { body in feed.addComment(post.id, body) },
-                        onLoadMore: { feed.loadMoreComments(post.id) }
+                        onLoadMore: { feed.loadMoreComments(post.id) },
+                        onSort: { order in feed.loadComments(post.id, sort: order) }
                     )
                     .zIndex(50)
-                    .onAppear { feed.loadComments(post.id) }
-                    // The post's realtime channel lives exactly as long as the sheet.
-                    .task(id: post.id) {
-                        let t = feed.watch(post.id)
-                        await withTaskCancellationHandler(operation: { await t.value }, onCancel: { t.cancel() })
-                    }
                 }
             case .sound:
                 if let post = overlayPost {
@@ -149,12 +146,15 @@ struct HomeView: View {
             index = 0
             drag = 0
             paused = false
-            if lane != .live { feed.ensureLoaded() }
+            if lane != .live { feed.ensureLoaded() } else { feed.unwatch() }
         }
         .onChange(of: active) { on in
             if !on {
                 holding = false
                 paused = false
+                // Off Home: nothing here is showing a post, so stop paying for
+                // its realtime channel. The pager re-takes it on the next settle.
+                feed.unwatch()
             } else if lane != .live {
                 feed.ensureLoaded()
             }

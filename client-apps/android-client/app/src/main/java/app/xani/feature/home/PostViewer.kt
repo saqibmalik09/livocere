@@ -64,6 +64,24 @@ fun PostViewer(
         feed.items.firstOrNull { it.id == post.id }?.let { card = it }
     }
 
+    // Opened from the profile grid, this post is usually not in the feed list at
+    // all, so the card takes its numbers straight off the post's realtime
+    // channel: another viewer's like moves the rail while this screen is open.
+    DisposableEffect(post.id) {
+        FeedRepo.watchVisible(post.id)
+        onDispose { FeedRepo.unwatch() }
+    }
+    val liveCounts by FeedRepo.counts.collectAsState()
+    LaunchedEffect(liveCounts, post.id) {
+        val c = liveCounts[post.id] ?: return@LaunchedEffect
+        card = card.copy(
+            likeCount = if (c.likes >= 0) c.likes else card.likeCount,
+            commentCount = if (c.comments >= 0) c.comments else card.commentCount,
+            saveCount = if (c.saves >= 0) c.saves else card.saveCount,
+            shareCount = if (c.shares >= 0) c.shares else card.shareCount,
+        ).refreshCounts()
+    }
+
     BackHandler { if (comments) comments = false else onClose() }
 
     fun react(like: Boolean) {
@@ -131,17 +149,13 @@ fun PostViewer(
 
         if (comments) {
             val allComments by FeedRepo.comments.collectAsState()
-            LaunchedEffect(post.id) { FeedRepo.loadComments(post.id) }
-            DisposableEffect(post.id) {
-                val job = FeedRepo.watch(post.id)
-                onDispose { job.cancel() }
-            }
             FeedCommentsSheet(
                 post = card,
                 comments = allComments[post.id].orEmpty(),
                 copy = copy,
                 onSend = { body -> FeedRepo.addComment(post.id, body) },
                 onLoadMore = { FeedRepo.loadMoreComments(post.id) },
+                onSort = { order -> FeedRepo.loadComments(post.id, order) },
                 onClose = { comments = false },
             )
         }

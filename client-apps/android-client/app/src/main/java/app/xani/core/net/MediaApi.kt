@@ -330,15 +330,41 @@ class MediaApi internal constructor(private val api: ApiClient) {
     suspend fun save(postId: Long, on: Boolean): ApiResponse<ReactionAck> =
         api.post("/v1/posts/$postId/save", jsonOf("on" to on), authenticated = true) { ack(it.obj("save"), postId) }
 
-    suspend fun comments(postId: Long, cursor: String = "", limit: Int = 30): ApiResponse<Pair<List<CommentData>, String>> =
+    /** [sort] is "top" (most liked) or "" / "new" for newest first. */
+    suspend fun comments(
+        postId: Long,
+        cursor: String = "",
+        limit: Int = 30,
+        sort: String = "",
+    ): ApiResponse<Pair<List<CommentData>, String>> =
         api.get(
             "/v1/posts/$postId/comments",
             buildMap {
                 put("limit", limit.toString())
                 if (cursor.isNotEmpty()) put("cursor", cursor)
+                if (sort.isNotEmpty()) put("sort", sort)
             },
             authenticated = true,
         ) { data -> data.objects("items").map(CommentData::from) to data.str("next_cursor").ifEmpty { data.str("next") } }
+
+    /**
+     * An author's edit. Only the fields passed are sent, so saving the caption
+     * cannot silently overwrite the audience the user set on another screen.
+     */
+    suspend fun editPost(
+        postId: Long,
+        caption: String? = null,
+        visibility: String? = null,
+        allowComments: Boolean? = null,
+    ): ApiResponse<PostData> = api.post(
+        "/v1/posts/$postId/edit",
+        jsonOf("caption" to caption, "visibility" to visibility, "allow_comments" to allowComments),
+        authenticated = true,
+    ) { PostData.from(it.obj("post") ?: JSONObject()) }
+
+    /** Retires the author's own post. */
+    suspend fun deletePost(postId: Long): ApiResponse<Long> =
+        api.delete("/v1/posts/$postId", authenticated = true) { it.id("post_id").takeIf { id -> id > 0 } ?: postId }
 
     /** Returns the stored comment and the post's new comment count. */
     suspend fun comment(postId: Long, body: String, parentId: Long = 0): ApiResponse<Pair<CommentData, Int>> = api.post(

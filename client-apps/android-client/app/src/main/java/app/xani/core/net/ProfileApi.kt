@@ -172,6 +172,7 @@ class ProfileApi internal constructor(private val api: ApiClient) {
         onProfile: (ProfileData) -> Unit,
         onBalance: (Balance) -> Unit,
         onPost: (PostData) -> Unit,
+        onPostGone: (Long) -> Unit,
         onResync: () -> Unit,
     ) = api.stream("/v1/profile/stream") { name, json ->
         val data = json.obj("data") ?: JSONObject()
@@ -179,6 +180,7 @@ class ProfileApi internal constructor(private val api: ApiClient) {
             "profile" -> onProfile(ProfileData.from(data))
             "wallet" -> onBalance(Balance.from(data))
             "post" -> onPost(PostData.from(data))
+            "post_gone" -> data.id("post_id").takeIf { it > 0 }?.let(onPostGone)
             "resync" -> onResync()
         }
     }

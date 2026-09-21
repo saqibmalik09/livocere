@@ -122,6 +122,7 @@ struct ProfileApi {
         onProfile: @escaping @Sendable (ProfileData) -> Void,
         onBalance: @escaping @Sendable (Balance) -> Void,
         onPost: @escaping @Sendable (PostData) -> Void = { _ in },
+        onPostGone: @escaping @Sendable (Int64) -> Void = { _ in },
         onResync: @escaping @Sendable () -> Void
     ) async {
         await api.stream("/v1/profile/stream") { name, data in
@@ -142,6 +143,11 @@ struct ProfileApi {
                 if let frame = try? decoder.decode(Frame<PostData>.self, from: data) {
                     onPost(frame.data)
                 }
+            case "post_gone":
+                if let frame = try? decoder.decode(Frame<PostGone>.self, from: data),
+                   let id = Int64(frame.data.postId) {
+                    onPostGone(id)
+                }
             case "resync":
                 onResync()
             default:
@@ -152,5 +158,9 @@ struct ProfileApi {
 
     private struct Frame<T: Decodable>: Decodable {
         let data: T
+    }
+
+    private struct PostGone: Decodable {
+        let postId: String
     }
 }

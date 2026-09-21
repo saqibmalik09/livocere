@@ -68,6 +68,30 @@ object FeedRepo {
     private val _comments = MutableStateFlow<Map<Long, List<FeedComment>>>(emptyMap())
     val comments: StateFlow<Map<Long, List<FeedComment>>> = _comments.asStateFlow()
 
+    /**
+     * Server counters per post, independent of which list the post is in.
+     *
+     * The feed patches its own cards, but a post opened full-screen from a
+     * profile grid is not in the feed list at all — without this it would sit on
+     * the numbers it was opened with while everyone else's likes landed. Bounded
+     * so a long session cannot accumulate an entry per card ever scrolled past.
+     */
+    private val _counts = MutableStateFlow<Map<Long, LiveCounts>>(emptyMap())
+    val counts: StateFlow<Map<Long, LiveCounts>> = _counts.asStateFlow()
+
+    private const val COUNTS_KEPT = 64
+
+    private fun noteCounts(postId: Long, fn: (LiveCounts) -> LiveCounts) {
+        _counts.update { m ->
+            val next = LinkedHashMap<Long, LiveCounts>(m.size + 1)
+            // Re-insert so the freshest post is last and the oldest falls off.
+            for ((k, v) in m) if (k != postId) next[k] = v
+            next[postId] = fn(m[postId] ?: LiveCounts())
+            while (next.size > COUNTS_KEPT) next.remove(next.keys.first())
+            next
+        }
+    }
+
     @Volatile
     private var prefs: SharedPreferences? = null
 
@@ -108,6 +132,7 @@ object FeedRepo {
             userId = p.getLong(KEY_USER, 0L)
             restore(p)
             scope.launch { LiveFeed.posts.collect(::onPostEvent) }
+            scope.launch { LiveFeed.postsGone.collect(::onPostGone) }
         }
     }
 
@@ -129,7 +154,11 @@ object FeedRepo {
         pendingHead = null
         _state.value = State()
         _comments.value = emptyMap()
-        synchronized(commentJobs) { commentCursor.clear() }
+        synchronized(commentJobs) {
+            commentCursor.clear()
+            commentSort.clear()
+        }
+        unwatch()
         FollowStore.signedOut()
         prefs?.edit()?.remove(KEY_HEAD)?.remove(KEY_USER)?.apply()
     }
@@ -214,6 +243,38 @@ object FeedRepo {
         val s = _state.value
         if (index >= s.items.size - LOAD_AHEAD) loadMore()
         warm(s.items, index + 1)
+        s.items.getOrNull(index)?.let { watchVisible(it.id) }
+    }
+
+    // ─── realtime for the card on screen ─────────────────────────────────────
+
+    /**
+     * The post the user is looking at right now. Holding its channel is what
+     * makes somebody else's like land on this screen: the card is repainted from
+     * the server's counters while it is visible, with no polling and no re-read
+     * of the feed.
+     *
+     * Exactly one subscription at a time, and it is keyed by post, so the pager
+     * moving, the comment sheet opening on the same card, and a full-screen
+     * viewer all share one socket instead of stacking three.
+     */
+    private var watchJob: Job? = null
+
+    @Volatile
+    private var watching = 0L
+
+    fun watchVisible(postId: Long) {
+        if (postId == watching && watchJob?.isActive == true) return
+        watching = postId
+        watchJob?.cancel()
+        watchJob = if (postId > 0) watch(postId) else null
+    }
+
+    /** The last surface showing that post went away: stop paying for the channel. */
+    fun unwatch() {
+        watching = 0L
+        watchJob?.cancel()
+        watchJob = null
     }
 
     private fun warm(items: List<FeedPost>, from: Int) {
@@ -264,10 +325,24 @@ object FeedRepo {
     private val commentCursor = HashMap<Long, String>()
     private val commentJobs = HashMap<Long, Job>()
 
-    fun loadComments(postId: Long) {
-        synchronized(commentJobs) { if (commentJobs[postId]?.isActive == true) return }
+    /** postId → the order its list is currently in, so paging stays consistent. */
+    private val commentSort = HashMap<Long, String>()
+
+    /**
+     * Reads the first page of a thread. [sort] is "top" or "" for newest; the
+     * cursor belongs to one order, so changing it discards the list and starts
+     * over rather than interleaving two orders.
+     */
+    fun loadComments(postId: Long, sort: String = "") {
+        val reload = synchronized(commentJobs) {
+            if (commentJobs[postId]?.isActive == true && commentSort[postId] == sort) return
+            val changed = commentSort[postId] != sort
+            commentSort[postId] = sort
+            changed
+        }
+        if (reload) _comments.update { it - postId }
         val job = scope.launch {
-            val r = Xani.media.comments(postId)
+            val r = Xani.media.comments(postId, sort = sort)
             r.value?.let { (list, next) ->
                 synchronized(commentJobs) { commentCursor[postId] = next }
                 _comments.update { m ->
@@ -282,13 +357,13 @@ object FeedRepo {
 
     /** The sheet reached its last row: fetch the next older page, if any. */
     fun loadMoreComments(postId: Long) {
-        val cursor = synchronized(commentJobs) {
+        val (cursor, sort) = synchronized(commentJobs) {
             if (commentJobs[postId]?.isActive == true) return
-            commentCursor[postId]
-        } ?: return
+            (commentCursor[postId] ?: return) to commentSort[postId].orEmpty()
+        }
         if (cursor.isEmpty()) return
         val job = scope.launch {
-            val r = Xani.media.comments(postId, cursor = cursor)
+            val r = Xani.media.comments(postId, cursor = cursor, sort = sort)
             r.value?.let { (list, next) ->
                 synchronized(commentJobs) { commentCursor[postId] = next }
                 _comments.update { m ->
@@ -319,17 +394,37 @@ object FeedRepo {
         Xani.media.postStream(
             postId,
             onComment = { c, count -> receiveComment(c, count) },
-            onCounts = { data ->
-                val likes = data.optInt("like", -1)
-                val saves = data.optInt("save", -1)
-                patch(postId) { p ->
-                    p.copy(
-                        likeCount = if (likes >= 0) likes else p.likeCount,
-                        saveCount = if (saves >= 0) saves else p.saveCount,
-                    )
-                }
-            },
+            onCounts = { data -> applyCounts(postId, data) },
         )
+    }
+
+    /**
+     * A counter frame for one post. The server sends the whole rail, so one frame
+     * is enough to repaint likes, comments and saves together; the per-kind keys
+     * are the fallback for a server that predates that.
+     */
+    private fun applyCounts(postId: Long, data: JSONObject) {
+        val all = data.optJSONObject("counts")
+        val likes = all?.optInt("likes", -1) ?: data.optInt("like", -1)
+        val saves = all?.optInt("saves", -1) ?: data.optInt("save", -1)
+        val comments = all?.optInt("comments", -1) ?: -1
+        val shares = all?.optInt("shares", -1) ?: -1
+        patch(postId) { p ->
+            p.copy(
+                likeCount = if (likes >= 0) likes else p.likeCount,
+                saveCount = if (saves >= 0) saves else p.saveCount,
+                commentCount = if (comments >= 0) comments else p.commentCount,
+                shareCount = if (shares >= 0) shares else p.shareCount,
+            )
+        }
+        noteCounts(postId) { c ->
+            c.copy(
+                likes = if (likes >= 0) likes else c.likes,
+                saves = if (saves >= 0) saves else c.saves,
+                comments = if (comments >= 0) comments else c.comments,
+                shares = if (shares >= 0) shares else c.shares,
+            )
+        }
     }
 
     /** One entry point for a comment from our own send and from the stream: dedupe by id. */
@@ -339,7 +434,42 @@ object FeedRepo {
             val cur = m[postId].orEmpty()
             if (cur.any { it.id == c.id }) m else m + (postId to listOf(toComment(c)) + cur)
         }
-        if (count > 0) patch(postId) { it.copy(commentCount = count) }
+        if (count > 0) {
+            patch(postId) { it.copy(commentCount = count) }
+            noteCounts(postId) { it.copy(comments = count) }
+        }
+    }
+
+    // ─── author edits ────────────────────────────────────────────────────────
+
+    /**
+     * Saves an author's edit. The new caption is on screen before the request
+     * leaves (the grid and any open card patch from the same event), and the
+     * server's copy replaces it when the ack lands.
+     */
+    fun edit(
+        postId: Long,
+        caption: String? = null,
+        visibility: String? = null,
+        allowComments: Boolean? = null,
+        onDone: (Boolean) -> Unit = {},
+    ) {
+        scope.launch {
+            val r = Xani.media.editPost(postId, caption, visibility, allowComments)
+            val post = r.value
+            if (post != null) LiveFeed.emitPost(post)
+            onDone(post != null)
+        }
+    }
+
+    /** Retires the author's post, then drops it from every surface at once. */
+    fun delete(postId: Long, onDone: (Boolean) -> Unit = {}) {
+        scope.launch {
+            val r = Xani.media.deletePost(postId)
+            val ok = r.value != null
+            if (ok) LiveFeed.emitPostGone(postId)
+            onDone(ok)
+        }
     }
 
     // ─── live ────────────────────────────────────────────────────────────────
@@ -350,13 +480,35 @@ object FeedRepo {
      * as revalidated, so the next Home open still asks for everyone else's posts.
      */
     private fun onPostEvent(post: PostData) {
-        if (!post.isLive || post.visibility != "public") return
+        // An edit can also take a post out of For You: made private, or hidden.
+        if (post.isLive && post.visibility != "public") {
+            onPostGone(post.id)
+            return
+        }
+        if (!post.isLive) return
         val card = toCard(post)
         _state.update { s ->
-            if (s.items.any { it.id == post.id }) s
+            val i = s.items.indexOfFirst { it.id == post.id }
+            // Already on screen: this is an edit, so swap it in place. Replacing
+            // the card rather than the list keeps the pager's position.
+            if (i >= 0) s.copy(items = s.items.toMutableList().also { it[i] = card })
             else s.copy(items = listOf(card) + s.items, loaded = true)
         }
-        pendingHead?.let { (items, next) -> if (items.none { it.id == post.id }) pendingHead = (listOf(card) + items) to next }
+        pendingHead?.let { (items, next) ->
+            val i = items.indexOfFirst { it.id == post.id }
+            pendingHead = if (i >= 0) items.toMutableList().also { it[i] = card } to next
+            else (listOf(card) + items) to next
+        }
+    }
+
+    /** The author retired a post: drop it wherever it is showing. */
+    private fun onPostGone(postId: Long) {
+        _state.update { s ->
+            if (s.items.none { it.id == postId }) s else s.copy(items = s.items.filter { it.id != postId })
+        }
+        _comments.update { if (it.containsKey(postId)) it - postId else it }
+        pendingHead?.let { (items, next) -> pendingHead = items.filter { it.id != postId } to next }
+        if (watching == postId) unwatch()
     }
 
     // ─── mapping ─────────────────────────────────────────────────────────────

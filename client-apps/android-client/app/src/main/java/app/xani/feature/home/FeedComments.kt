@@ -11,15 +11,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -56,7 +60,17 @@ import app.xani.ui.vector.stroke
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private enum class CommentSort { Top, Newest, Media }
+/**
+ * Comment order. Both are server-side index reads on the thread, and both are
+ * what the wire calls them, so the sheet can hand the key straight to the repo.
+ *
+ * ("With media" is not here: a comment cannot carry an attachment yet, so the
+ * filter would have nothing to hide.)
+ */
+private enum class CommentSort(val wire: String) {
+    Top("top"),
+    Newest("new"),
+}
 
 /**
  * Figma comments: video shrinks to 38% while a white sheet slides up. Drag the
@@ -71,6 +85,7 @@ internal fun FeedCommentsSheet(
     onClose: () -> Unit,
     onSend: (String) -> Unit = {},
     onLoadMore: () -> Unit = {},
+    onSort: (String) -> Unit = {},
 ) {
     val enter = remember { Animatable(1f) } // 1 = offscreen, 0 = settled
     val scope = rememberCoroutineScope()
@@ -84,6 +99,9 @@ internal fun FeedCommentsSheet(
     var draft by remember(post.id) { mutableStateOf("") }
 
     LaunchedEffect(Unit) { enter.animateTo(0f, tween(420, easing = FastOutSlowInEasing)) }
+    // Re-reads the thread in the chosen order. Also the first read, so opening
+    // the sheet and flipping the filter take the same path.
+    LaunchedEffect(post.id, sort) { onSort(sort.wire) }
 
     fun dismiss() {
         if (closing) return
@@ -218,18 +236,20 @@ internal fun FeedCommentsSheet(
                     ) {
                         SortOption(copy.t(Copy.HomeSortTop), sort == CommentSort.Top) { sort = CommentSort.Top; sortMenu = false }
                         SortOption(copy.t(Copy.HomeSortNewest), sort == CommentSort.Newest) { sort = CommentSort.Newest; sortMenu = false }
-                        SortOption(copy.t(Copy.HomeSortMedia), sort == CommentSort.Media) { sort = CommentSort.Media; sortMenu = false }
                     }
                 }
             }
 
-            // Input bar
+            // Input bar. The app draws edge to edge, so the window does not shrink
+            // when the keyboard opens: without this inset the box the user just
+            // tapped sits underneath it. `union` takes the larger of keyboard and
+            // navigation bar, so it is never padded for both at once.
             Row(
                 Modifier
                     .fillMaxWidth()
                     .background(Color.White)
-                    .padding(horizontal = rdp(14), vertical = rdp(10))
-                    .navigationBarsPadding(),
+                    .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+                    .padding(horizontal = rdp(14), vertical = rdp(10)),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(rdp(10)),
             ) {

@@ -2,17 +2,30 @@ import SwiftUI
 
 // MARK: - Comments sheet
 
+/// Comment order. Both are server-side index reads on the thread, and both are
+/// what the wire calls them, so the sheet hands the key straight to the repo.
+///
+/// ("With media" is not here: a comment cannot carry an attachment yet, so the
+/// filter would have nothing to hide.)
+enum CommentSort: String {
+    case top, newest
+
+    var wire: String { self == .top ? "top" : "new" }
+}
+
 struct FeedCommentsSheet: View {
     let post: FeedPost
     let comments: [FeedComment]
     var onClose: () -> Void
     var onSend: (String) -> Void = { _ in }
     var onLoadMore: () -> Void = {}
+    var onSort: (String) -> Void = { _ in }
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
     @State private var ready = false
     @State private var dragY: CGFloat = 0
     @State private var sortMenu = false
+    @State private var sort: CommentSort = .top
     @State private var likedIds: Set<Int64> = []
     @State private var dislikedIds: Set<Int64> = []
     @State private var openReplies: Set<Int64> = []
@@ -72,9 +85,8 @@ struct FeedCommentsSheet: View {
                     }
                     if sortMenu {
                         VStack(alignment: .leading, spacing: 0) {
-                            sortBtn(Copy.t(.homeSortTop))
-                            sortBtn(Copy.t(.homeSortNewest))
-                            sortBtn(Copy.t(.homeSortMedia))
+                            sortBtn(Copy.t(.homeSortTop), .top)
+                            sortBtn(Copy.t(.homeSortNewest), .newest)
                         }
                         .background(Color.white)
                         .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
@@ -138,13 +150,20 @@ struct FeedCommentsSheet: View {
                     }
             )
         }
-        .ignoresSafeArea()
+        // `.container` and not `.all`: the sheet still runs under the status bar
+        // and home indicator, but the keyboard region stays a real inset, so the
+        // input the user just tapped rises above it instead of hiding under it.
+        .ignoresSafeArea(.container)
         .background(Color.black.opacity(0.001))
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
                 withAnimation(.easeInOut(duration: 0.42)) { ready = true }
             }
         }
+        // Re-reads the thread in the chosen order. Also the first read, so
+        // opening the sheet and flipping the filter take the same path.
+        .onAppear { onSort(sort.wire) }
+        .onChange(of: sort) { s in onSort(s.wire) }
     }
 
     private func dismiss() {
@@ -159,9 +178,10 @@ struct FeedCommentsSheet: View {
         draft = ""
     }
 
-    private func sortBtn(_ label: String) -> some View {
-        Button(action: { sortMenu = false }) {
-            AppText(label, style: Type.label, color: Color(rgb: 0x333333), sizeOverride: 14)
+    private func sortBtn(_ label: String, _ value: CommentSort) -> some View {
+        Button(action: { sort = value; sortMenu = false }) {
+            AppText(label, style: sort == value ? Type.labelBold : Type.label,
+                    color: Color(rgb: sort == value ? 0x111111 : 0x333333), sizeOverride: 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 18 * scale)
                 .padding(.vertical, 12 * scale)

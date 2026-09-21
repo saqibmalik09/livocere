@@ -25,10 +25,16 @@ struct ProfileView: View {
     @State private var statsKind: ProfileStatsKind = .following
     /// A grid cell opened full-screen.
     @State private var viewing: PostData?
+    /// Long-pressed cell: the author's own edit / delete actions.
+    @State private var acting: PostData?
+    /// The post whose caption and audience are being edited.
+    @State private var editing: PostData?
 
     private var handle: String { "@\(store.snapshot.username)" }
 
-    private var immersive: Bool { drawer || route != .home || statusSheet || viewing != nil }
+    private var immersive: Bool {
+        drawer || route != .home || statusSheet || viewing != nil || acting != nil || editing != nil
+    }
 
     private var signedInID: String {
         if case let .signedIn(user, _) = session.state { return user.id }
@@ -67,6 +73,9 @@ struct ProfileView: View {
                                     // Only a finished post plays; a processing tile has nothing to show yet.
                                     if post.state == "live", let raw = mine.raw[post.id] { viewing = raw }
                                 }
+                                // Hold is where the author's own edit and delete
+                                // live, as on every grid this app's users know.
+                                .onLongPressGesture { if let raw = mine.raw[post.id] { acting = raw } }
                                 .onAppear { if post.id == posts.last?.id { mine.loadMore() } }
                         }
                     }
@@ -127,6 +136,27 @@ struct ProfileView: View {
                     .zIndex(45)
             }
 
+            if let raw = acting {
+                ProfilePostActionsSheet(
+                    post: raw,
+                    onEdit: { editing = raw },
+                    onDeleted: {
+                        // The grid drops the cell from the post bus; close
+                        // anything still pointing at it.
+                        acting = nil
+                        if viewing?.id == raw.id { viewing = nil }
+                    },
+                    onClose: { acting = nil }
+                )
+                .zIndex(46)
+            }
+
+            if let raw = editing {
+                ProfilePostEditSheet(post: raw, onClose: { editing = nil })
+                    .transition(.move(edge: .trailing))
+                    .zIndex(47)
+            }
+
             if !toast.isEmpty {
                 AppText(toast, style: Type.labelBold, color: .white, sizeOverride: 13)
                     .padding(.horizontal, 16 * scale)
@@ -156,6 +186,16 @@ struct ProfileView: View {
         .onChange(of: route) { _ in onImmersive(immersive) }
         .onChange(of: statusSheet) { _ in onImmersive(immersive) }
         .onChange(of: viewing?.id) { _ in onImmersive(immersive) }
+        .onChange(of: acting?.id) { _ in onImmersive(immersive) }
+        .onChange(of: editing?.id) { _ in onImmersive(immersive) }
+        // A post can go away while the app is showing it — deleted here, or on
+        // the user's other device. Close whatever is pointing at it rather than
+        // leave a viewer playing a post that no longer exists.
+        .onChange(of: mine.raw.count) { _ in
+            if let v = viewing, mine.raw[v.id] == nil { viewing = nil }
+            if let a = acting, mine.raw[a.id] == nil { acting = nil }
+            if let e = editing, mine.raw[e.id] == nil { editing = nil }
+        }
         .onChange(of: toast) { text in
             guard !text.isEmpty else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { toast = "" }

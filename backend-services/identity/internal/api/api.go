@@ -73,6 +73,9 @@ func New(d Deps) http.Handler {
 	put := func(path string, limiter *httpx.RateLimiter, fn http.HandlerFunc) {
 		mux.Handle("PUT "+path, httpx.LimitMiddleware(limiter, fn))
 	}
+	del := func(path string, limiter *httpx.RateLimiter, fn http.HandlerFunc) {
+		mux.Handle("DELETE "+path, httpx.LimitMiddleware(limiter, fn))
+	}
 
 	// ─── public: bootstrap and reference data ──────────────────────────────
 	get("/v1/config", readLimit, h.config)
@@ -122,6 +125,12 @@ func New(d Deps) http.Handler {
 	get("/v1/posts/mine", readLimit, h.authed(h.postsMine))
 	get("/v1/posts/{id}", readLimit, h.authed(h.postGet))
 	get("/v1/users/{id}/posts", readLimit, h.authed(h.postsByUser))
+	// An author editing or retiring their own post. Both are scoped to the
+	// caller in the query, so someone else's id matches nothing.
+	// The edit is a POST to its own path rather than a PATCH on the resource:
+	// Android's HttpURLConnection refuses PATCH outright.
+	post("/v1/posts/{id}/edit", loginLimit, h.authed(h.postUpdate))
+	del("/v1/posts/{id}", loginLimit, h.authed(h.postDelete))
 
 	// ─── authenticated: feed + engagement ──────────────────────────────────
 	// The feed head is one shared cached read; deeper pages are keyset reads.
