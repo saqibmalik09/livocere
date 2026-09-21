@@ -117,7 +117,7 @@ chown -R xani:xani "$APP_DIR"
 INSTALL_BIN="/usr/local/bin/xani-deploy"
 cat > "$INSTALL_BIN" <<EOF
 #!/usr/bin/env bash
-exec sudo bash "${APP_DIR}/dev/update-server.sh" "\$@"
+exec bash "${APP_DIR}/dev/update-server.sh" "\$@"
 EOF
 chmod 755 "$INSTALL_BIN"
 
