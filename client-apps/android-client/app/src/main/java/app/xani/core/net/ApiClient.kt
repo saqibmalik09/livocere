@@ -1,4 +1,4 @@
-﻿package app.xani.core.net
+package app.xani.core.net
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
