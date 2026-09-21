@@ -27,6 +27,9 @@ type Event struct {
 const (
 	KindProfile = "profile"
 	KindWallet  = "wallet"
+	// KindPost carries a post's current state: sent when an upload completes
+	// (processing) and again when the pipeline finishes (live / failed).
+	KindPost = "post"
 )
 
 const (

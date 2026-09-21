@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import app.xani.core.net.ApiResponse
 import app.xani.core.net.Balance
+import app.xani.core.net.LiveFeed
 import app.xani.core.net.ProfileData
 import app.xani.core.net.Xani
 import app.xani.ui.theme.Dark
@@ -260,6 +261,12 @@ object ProfileStore {
             // Paint the last known profile before the first request finishes: the
             // screen opens with real data, not a placeholder that then jumps.
             restore(p)
+            // Subscribe once. Collecting costs nothing until a holder opens the
+            // shared stream; then edits from other devices and every balance
+            // movement land here.
+            scope.launch { LiveFeed.profile.collect { if (userId != 0L) apply(it, local = false) } }
+            scope.launch { LiveFeed.balance.collect { if (userId != 0L) applyBalance(it) } }
+            scope.launch { LiveFeed.resync.collect { if (userId != 0L) refresh() } }
         }
     }
 
@@ -291,6 +298,7 @@ object ProfileStore {
 
     fun signedOut() {
         userId = 0L
+        LiveFeed.reset()
         reset()
         prefs?.edit()?.remove(KEY_PAYLOAD)?.remove(KEY_USER_ID)?.apply()
     }
@@ -311,11 +319,7 @@ object ProfileStore {
      */
     suspend fun observeLive() {
         if (userId == 0L) return
-        Xani.profile.stream(
-            onProfile = { apply(it, local = false) },
-            onBalance = { applyBalance(it) },
-            onResync = { refresh() },
-        )
+        LiveFeed.hold()
     }
 
     /**

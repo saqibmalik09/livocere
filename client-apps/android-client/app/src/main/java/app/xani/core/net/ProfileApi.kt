@@ -165,12 +165,14 @@ class ProfileApi internal constructor(private val api: ApiClient) {
     internal suspend fun stream(
         onProfile: (ProfileData) -> Unit,
         onBalance: (Balance) -> Unit,
+        onPost: (PostData) -> Unit,
         onResync: () -> Unit,
     ) = api.stream("/v1/profile/stream") { name, json ->
         val data = json.obj("data") ?: JSONObject()
         when (name) {
             "profile" -> onProfile(ProfileData.from(data))
             "wallet" -> onBalance(Balance.from(data))
+            "post" -> onPost(PostData.from(data))
             "resync" -> onResync()
         }
     }

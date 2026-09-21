@@ -110,10 +110,62 @@ ensure_env "GOOGLE_CLIENT_IDS" \
 set_env "AUTH_REFRESH_TTL" "10m"
 set_env "AUTH_REFRESH_SLIDE" "0"
 
+# ─── media: storage, public prefix, processing ───────────────────────────────
+# Default is the droplet's disk served by nginx at https://<api-domain>/media.
+# Switching to MinIO / DigitalOcean Spaces / any S3 API is env only:
+#   MEDIA_STORE=s3 MEDIA_S3_ENDPOINT=… MEDIA_S3_BUCKET=… MEDIA_S3_ACCESS_KEY=…
+#   MEDIA_S3_SECRET_KEY=… MEDIA_PUBLIC_BASE=https://<bucket-or-cdn-host>
+MEDIA_ROOT="/var/lib/xani/media"
+MEDIA_WORK="/var/lib/xani/media-work"
+NGINX_SITE="/etc/nginx/sites-available/xani-identity"
+API_DOMAIN="$(grep -m1 -oE 'server_name[[:space:]]+[^; ]+' "$NGINX_SITE" 2>/dev/null | awk '{print $2}' || true)"
+ensure_env "MEDIA_STORE" "fs"
+ensure_env "MEDIA_FS_ROOT" "$MEDIA_ROOT"
+ensure_env "MEDIA_PUBLIC_BASE" "https://${API_DOMAIN:-localhost}/media"
+ensure_env "MEDIA_WORK_DIR" "$MEDIA_WORK"
+ensure_env "MEDIA_WORKERS" "1"
+ensure_env "MEDIA_MAX_VIDEO_SECONDS" "600"
+ensure_env "MEDIA_MAX_VIDEO_MB" "2048"
+ensure_env "MEDIA_MAX_IMAGE_MB" "25"
+
+mkdir -p "$MEDIA_ROOT" "$MEDIA_WORK"
+chown -R xani:xani "$MEDIA_ROOT" "$MEDIA_WORK"
+chmod 755 "$MEDIA_ROOT"
+
+# ffmpeg + ffprobe do the encode ladder, posters and image sizes.
+if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+  echo "==> installing ffmpeg (apt)"
+  DEBIAN_FRONTEND=noninteractive apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg
+fi
+echo "    $(ffmpeg -version 2>/dev/null | head -n1 || echo 'ffmpeg: NOT INSTALLED — uploads will queue until it is')"
+
 set -a
 # shellcheck disable=SC1090
 . "$ENV_FILE"
 set +a
+
+# ─── nginx: upload part size + /media static, added once via include ─────────
+# Adds one `include` line after each `client_max_body_size 1m;` in the API
+# site. Nothing else in the file is touched; a failed nginx -t restores the
+# backup and leaves the running config as it was.
+MEDIA_SNIPPET="$APP_DIR/dev/nginx-xani-media.conf"
+if [ -f "$NGINX_SITE" ] && ! grep -q "nginx-xani-media.conf" "$NGINX_SITE"; then
+  echo "==> nginx: adding media include to ${NGINX_SITE}"
+  cp -a "$NGINX_SITE" "${NGINX_SITE}.bak.$(date +%s)"
+  sed -i -E "s|^([[:space:]]*)client_max_body_size 1m;|\1client_max_body_size 1m;\n\1include ${MEDIA_SNIPPET};|" "$NGINX_SITE"
+  if nginx -t >/dev/null 2>&1; then
+    systemctl reload nginx
+    echo "    nginx reloaded"
+  else
+    echo "WARN: nginx -t failed after adding the media include; restoring backup." >&2
+    cp -a "$(ls -t "${NGINX_SITE}".bak.* | head -n1)" "$NGINX_SITE"
+    nginx -t >&2 || true
+  fi
+elif [ -f "$NGINX_SITE" ]; then
+  # Snippet may have changed with this deploy.
+  nginx -t >/dev/null 2>&1 && systemctl reload nginx || true
+fi
 
 # ─── 3) migrations ───────────────────────────────────────────────────────────
 echo "==> migrate"

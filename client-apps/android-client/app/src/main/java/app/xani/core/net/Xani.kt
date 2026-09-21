@@ -3,6 +3,7 @@ package app.xani.core.net
 import android.content.Context
 import app.xani.BuildConfig
 import app.xani.feature.profile.ProfileStore
+import app.xani.feature.upload.UploadManager
 
 /**
  * Obtains a Google ID token from the device.
@@ -68,6 +69,9 @@ object Xani {
     /** Typed profile + wallet endpoints bound to the live session. */
     val profile: ProfileApi get() = ProfileApi(api)
 
+    /** Typed upload + post endpoints bound to the live session. */
+    val media: MediaApi get() = MediaApi(api)
+
     fun init(context: Context, googleProvider: GoogleIdTokenProvider = NoGoogleSignIn) {
         if (initialized) return
         synchronized(this) {
@@ -79,6 +83,8 @@ object Xani {
             session = SessionManager(app, api)
             api.tokens = session
             ProfileStore.attach(app)
+            MediaConfig.attach(app)
+            UploadManager.attach(app)
             initialized = true
         }
         session.restore()

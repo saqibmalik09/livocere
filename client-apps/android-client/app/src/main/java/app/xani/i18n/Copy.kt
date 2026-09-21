@@ -227,6 +227,37 @@ class Copy(private val lang: String) {
         const val ProfileLocationContacts = "profile.location_contacts"
         const val ProfileVersion = "profile.version"
         const val FeatureUnavailable = "feature.unavailable"
+        const val UploadChannel = "upload.channel"
+        const val UploadPostingPct = "upload.posting_pct"
+        const val UploadPosting = "upload.posting"
+        const val UploadProcessing = "upload.processing"
+        const val UploadPosted = "upload.posted"
+        const val UploadFailed = "upload.failed"
+        const val UploadRetry = "upload.retry"
+        const val UploadCancel = "upload.cancel"
+        const val UploadCount = "upload.count"
+        const val UploadQueued = "upload.queued"
+        const val UploadFormTitle = "upload.form_title"
+        const val UploadCaptionHint = "upload.caption_hint"
+        const val UploadWhoCanSee = "upload.who_can_see"
+        const val UploadPublic = "upload.public"
+        const val UploadFriends = "upload.friends"
+        const val UploadPrivate = "upload.private"
+        const val UploadAllowComments = "upload.allow_comments"
+        const val UploadAllowDuet = "upload.allow_duet"
+        const val UploadPostBtn = "upload.post_btn"
+        const val UploadDetails = "upload.details"
+        const val UploadDuration = "upload.duration"
+        const val UploadSize = "upload.size"
+        const val UploadResolution = "upload.resolution"
+        const val UploadTaken = "upload.taken"
+        const val UploadNot916 = "upload.not_916"
+        const val UploadReading = "upload.reading"
+        const val UploadErrTooLong = "upload.err_too_long"
+        const val UploadErrTooLarge = "upload.err_too_large"
+        const val UploadErrUnsupported = "upload.err_unsupported"
+        const val UploadErrUnreadable = "upload.err_unreadable"
+        const val UploadErrAspect = "upload.err_aspect"
         const val InboxChatOpenFail = "inbox.chat_open_fail"
         const val InboxOk = "inbox.ok"
         const val YouHandle = "profile.handle"
@@ -807,6 +838,37 @@ private val En = mapOf(
     Copy.InboxAllowContacts to "Allow contacts",
     Copy.InboxDocs to "Docs",
     Copy.InboxLinks to "Links",
+    Copy.UploadChannel to "Uploads",
+    Copy.UploadPostingPct to "Posting… {pct}%",
+    Copy.UploadPosting to "Posting…",
+    Copy.UploadProcessing to "Finishing your post…",
+    Copy.UploadPosted to "Posted",
+    Copy.UploadFailed to "Couldn't post",
+    Copy.UploadRetry to "Retry",
+    Copy.UploadCancel to "Cancel",
+    Copy.UploadCount to "{n} posts",
+    Copy.UploadQueued to "Waiting…",
+    Copy.UploadFormTitle to "New post",
+    Copy.UploadCaptionHint to "Describe your post…",
+    Copy.UploadWhoCanSee to "Who can see this",
+    Copy.UploadPublic to "Everyone",
+    Copy.UploadFriends to "Friends",
+    Copy.UploadPrivate to "Only me",
+    Copy.UploadAllowComments to "Allow comments",
+    Copy.UploadAllowDuet to "Allow duet and stitch",
+    Copy.UploadPostBtn to "Post",
+    Copy.UploadDetails to "Details",
+    Copy.UploadDuration to "Duration",
+    Copy.UploadSize to "Size",
+    Copy.UploadResolution to "Resolution",
+    Copy.UploadTaken to "Taken",
+    Copy.UploadNot916 to "Not 9:16 — it will be shown with bars in the feed.",
+    Copy.UploadReading to "Reading file…",
+    Copy.UploadErrTooLong to "Videos can be up to {min} minutes.",
+    Copy.UploadErrTooLarge to "This file is too large ({max} MB max).",
+    Copy.UploadErrUnsupported to "This format isn't supported.",
+    Copy.UploadErrUnreadable to "This file couldn't be read.",
+    Copy.UploadErrAspect to "This aspect ratio isn't supported.",
 )
 
 private val Zh = mapOf(

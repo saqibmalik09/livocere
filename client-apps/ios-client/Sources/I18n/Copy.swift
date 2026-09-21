@@ -43,6 +43,11 @@ enum CopyKey: String {
     case profileCoins, profileDiamonds, profileEdit, profileShare
     case profileLatest, profilePopular, profileSearch, profileName, profileStatus, profileWhatsOnMind, profileStatusTitle, profileCopied, profileUsernameLocked, profileUsernameAgainIn, profileBio
     case profileUsernameAvailable, profileUsernameTaken, profileUsernameRule, profileUsernameChecking, profileSaveFailed
+    case uploadPostingPct, uploadProcessing, uploadPosted, uploadFailed, uploadRetry, uploadCancel, uploadQueued
+    case uploadFormTitle, uploadCaptionHint, uploadWhoCanSee, uploadPublic, uploadFriends, uploadPrivate
+    case uploadAllowComments, uploadAllowDuet, uploadPostBtn, uploadDetails, uploadDuration, uploadSize
+    case uploadResolution, uploadTaken, uploadNot916, uploadReading
+    case uploadErrTooLong, uploadErrTooLarge, uploadErrUnsupported, uploadErrUnreadable, uploadErrAspect
     case profileSave, featureUnavailable, youHandle, inboxChatOpenFail, inboxOk
     case inboxChats, inboxNotifications, inboxActivity, inboxSearch, inboxPinned, inboxAll
     case inboxArchived, inboxNewGroup, inboxNewChat, inboxGroupName, inboxInviteLink, inboxCreate, inboxCancel, inboxMyStory, inboxMessage
@@ -185,6 +190,16 @@ private let En: [CopyKey: String] = [
     .profileUsernameRule: "3–24 characters: letters, numbers, dot or underscore",
     .profileUsernameChecking: "Checking…",
     .profileSaveFailed: "Could not save. We put your profile back.",
+    .uploadPostingPct: "Posting… {pct}%", .uploadProcessing: "Finishing your post…", .uploadPosted: "Posted",
+    .uploadFailed: "Couldn't post", .uploadRetry: "Retry", .uploadCancel: "Cancel", .uploadQueued: "Waiting…",
+    .uploadFormTitle: "New post", .uploadCaptionHint: "Describe your post…", .uploadWhoCanSee: "Who can see this",
+    .uploadPublic: "Everyone", .uploadFriends: "Friends", .uploadPrivate: "Only me",
+    .uploadAllowComments: "Allow comments", .uploadAllowDuet: "Allow duet and stitch", .uploadPostBtn: "Post",
+    .uploadDetails: "Details", .uploadDuration: "Duration", .uploadSize: "Size", .uploadResolution: "Resolution",
+    .uploadTaken: "Taken", .uploadNot916: "Not 9:16 — it will be shown with bars in the feed.", .uploadReading: "Reading file…",
+    .uploadErrTooLong: "Videos can be up to {min} minutes.", .uploadErrTooLarge: "This file is too large ({max} MB max).",
+    .uploadErrUnsupported: "This format isn't supported.", .uploadErrUnreadable: "This file couldn't be read.",
+    .uploadErrAspect: "This aspect ratio isn't supported.",
     .profileBio: "Creator · Dancer · Dreamer",
     .profileSave: "Save", .featureUnavailable: "This section is temporarily unavailable.",
     .inboxChatOpenFail: "Couldn't open this chat. Please try again.", .inboxOk: "OK",

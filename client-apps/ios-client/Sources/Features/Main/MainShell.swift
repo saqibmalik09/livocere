@@ -75,6 +75,12 @@ struct MainShell: View {
                 }
                 .zIndex(2)
             }
+
+            // Posting / Posted strip follows the user across tabs; hidden while
+            // the camera owns the top edge.
+            if tab != .create {
+                PostingStrip().zIndex(3)
+            }
         }
         .environment(\.feedBottomReserve, reserve)
         .statusBar(lightBackground: tab.cinematic ? false : nil)

@@ -13,6 +13,7 @@ import (
 
 	"xani.dev/identity/internal/auth"
 	"xani.dev/identity/internal/authz"
+	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/profile"
 	"xani.dev/identity/internal/settings"
 	"xani.dev/identity/internal/store"
@@ -25,12 +26,25 @@ type handlers struct {
 	svc      *auth.Service
 	settings *settings.Cache
 	profile  *profile.Service
+	media    *media.Service
+	// mediaBase is the public prefix clients put in front of relative media
+	// keys; reported in /v1/config, never stored in a row.
+	mediaBase string
+}
+
+// Deps is everything the router needs.
+type Deps struct {
+	Auth      *auth.Service
+	Settings  *settings.Cache
+	Profiles  *profile.Service
+	Media     *media.Service
+	MediaBase string
 }
 
 // New builds the router with rate limits on the abuse-prone routes.
-func New(svc *auth.Service, cache *settings.Cache, profiles *profile.Service) http.Handler {
+func New(d Deps) http.Handler {
 	mux := http.NewServeMux()
-	h := &handlers{svc: svc, settings: cache, profile: profiles}
+	h := &handlers{svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media, mediaBase: d.MediaBase}
 
 	// Limits are per IP+route. Codes and password attempts are the cheapest
 	// thing to brute force, so they get the tightest budget.
@@ -46,11 +60,18 @@ func New(svc *auth.Service, cache *settings.Cache, profiles *profile.Service) ht
 	// this budget covers reconnects for a household, not one phone.
 	streamLimit := httpx.NewRateLimiter(120, 20, 100_000)
 
+	// Parts are many per upload and the client sends several at once; the
+	// budget is per IP, so it covers a phone pushing a 10-minute video.
+	partLimit := httpx.NewRateLimiter(1200, 120, 100_000)
+
 	post := func(path string, limiter *httpx.RateLimiter, fn http.HandlerFunc) {
 		mux.Handle("POST "+path, httpx.LimitMiddleware(limiter, fn))
 	}
 	get := func(path string, limiter *httpx.RateLimiter, fn http.HandlerFunc) {
 		mux.Handle("GET "+path, httpx.LimitMiddleware(limiter, fn))
+	}
+	put := func(path string, limiter *httpx.RateLimiter, fn http.HandlerFunc) {
+		mux.Handle("PUT "+path, httpx.LimitMiddleware(limiter, fn))
 	}
 
 	// ─── public: bootstrap and reference data ──────────────────────────────
@@ -87,6 +108,18 @@ func New(svc *auth.Service, cache *settings.Cache, profiles *profile.Service) ht
 	post("/v1/profile/status", typeLimit, h.authed(h.requirePerm("account.edit_profile", h.profileStatus)))
 	post("/v1/profile/username", codeLimit, h.authed(h.requirePerm("account.edit_profile", h.profileUsername)))
 	post("/v1/wallet/movements", loginLimit, h.authed(h.requirePerm("finance.adjust_wallet", h.walletMove)))
+
+	// ─── authenticated: media upload + posts ───────────────────────────────
+	// Resumable: open a session, PUT parts (any order, in parallel, retried
+	// per part), complete with the caption. The app can be killed between any
+	// two of these calls and pick up where it left off.
+	post("/v1/media/uploads", loginLimit, h.authed(h.mediaOpen))
+	get("/v1/media/uploads/{id}", readLimit, h.authed(h.mediaStatus))
+	put("/v1/media/uploads/{id}/parts/{n}", partLimit, h.authed(h.mediaPart))
+	post("/v1/media/uploads/{id}/complete", loginLimit, h.authed(h.mediaComplete))
+	post("/v1/media/uploads/{id}/abort", loginLimit, h.authed(h.mediaAbort))
+	get("/v1/posts/mine", readLimit, h.authed(h.postsMine))
+	get("/v1/posts/{id}", readLimit, h.authed(h.postGet))
 
 	// ─── authenticated + permission gated: roles and permissions ───────────
 	get("/v1/rbac/catalog", readLimit, h.authed(h.requirePerm("admin.view_dashboard", h.rbacCatalog)))

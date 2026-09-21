@@ -1,4 +1,4 @@
-package app.xani.core.net
+﻿package app.xani.core.net
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +71,80 @@ class ApiClient internal constructor(
         body: JSONObject,
         authenticated: Boolean = false,
     ): ApiResponse<Unit> = post(path, body, authenticated) { }
+
+    /**
+     * Uploads one raw chunk. The body is streamed from [bytes] with a fixed
+     * Content-Length (no chunked encoding, so nginx and the server can bound it),
+     * and the SHA-256 travels in a header so the server can refuse a damaged part.
+     *
+     * Idempotent by design on the server (re-sending a stored part is a no-op), so
+     * a transport failure is retried once here; the upload manager owns the
+     * longer backoff.
+     */
+    internal suspend fun <T> putBytes(
+        path: String,
+        bytes: ByteArray,
+        sha256Hex: String,
+        map: (JSONObject) -> T,
+    ): ApiResponse<T> {
+        if (baseUrl.isBlank()) {
+            return ApiResponse.failure(0, "not_configured", "This build has no server configured.")
+        }
+        var bearer = tokens?.accessToken() ?: return ApiResponse.sessionExpired()
+        var attempt = 0
+        while (true) {
+            val raw = withContext(Dispatchers.IO) { executePut(path, bytes, sha256Hex, bearer) }
+            if (raw.status == HttpURLConnection.HTTP_UNAUTHORIZED && attempt == 0) {
+                bearer = tokens?.renew(bearer) ?: return ApiResponse.sessionExpired()
+                attempt++
+                continue
+            }
+            if (raw.status == STATUS_TRANSPORT && attempt < 1) {
+                attempt++
+                continue
+            }
+            return decode(raw, map)
+        }
+    }
+
+    private fun executePut(path: String, bytes: ByteArray, sha256Hex: String, bearer: String): RawResponse {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(buildUrl(path, emptyMap())).openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = UPLOAD_READ_TIMEOUT_MS
+                instanceFollowRedirects = false
+                doOutput = true
+                setFixedLengthStreamingMode(bytes.size)
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Content-Type", "application/octet-stream")
+                setRequestProperty("X-Part-Sha256", sha256Hex)
+                setRequestProperty("User-Agent", userAgent)
+                setRequestProperty("Authorization", "Bearer $bearer")
+            }
+            connection.outputStream.use { out ->
+                // 64 KiB writes: enough to fill the socket buffer, small enough that
+                // cancellation between parts is prompt.
+                var offset = 0
+                while (offset < bytes.size) {
+                    val n = minOf(64 * 1024, bytes.size - offset)
+                    out.write(bytes, offset, n)
+                    offset += n
+                }
+            }
+            val status = connection.responseCode
+            val stream = if (status >= 400) connection.errorStream else connection.inputStream
+            val payload = stream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+            RawResponse(status, payload, timeout = false)
+        } catch (e: SocketTimeoutException) {
+            RawResponse(STATUS_TRANSPORT, "", timeout = true)
+        } catch (e: IOException) {
+            RawResponse(STATUS_TRANSPORT, "", timeout = false)
+        } finally {
+            connection?.disconnect()
+        }
+    }
 
     /**
      * Opens a Server-Sent Events stream and reports every frame to [onEvent],
@@ -304,6 +378,9 @@ class ApiClient internal constructor(
         const val STATUS_TRANSPORT = -1
         const val CONNECT_TIMEOUT_MS = 15_000
         const val READ_TIMEOUT_MS = 20_000
+        // A part is acknowledged only after the server has streamed it to storage
+        // and checked the hash; on a slow link that is well past 20s.
+        const val UPLOAD_READ_TIMEOUT_MS = 120_000
         const val STREAM_IDLE_TIMEOUT_MS = 45_000
         const val MIN_BACKOFF_MS = 1_000L
         const val MAX_BACKOFF_MS = 30_000L

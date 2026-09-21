@@ -13,6 +13,7 @@ import app.xani.core.net.CredentialGoogleSignIn
 import app.xani.core.net.Xani
 import app.xani.feature.auth.AuthFlow
 import app.xani.feature.auth.SessionExpiredGate
+import app.xani.feature.upload.UploadManager
 import app.xani.ui.brand.Brand
 import app.xani.ui.brand.LocalBrand
 import app.xani.ui.theme.XaniTheme
@@ -69,6 +70,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         ViewCompat.requestApplyInsets(window.decorView)
+        // A post that was processing while we were away: one read, then the
+        // stream takes over again.
+        UploadManager.resume()
     }
 
     /**

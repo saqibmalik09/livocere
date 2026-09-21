@@ -58,6 +58,7 @@ import app.xani.core.isolate.runFeature
 import app.xani.feature.inbox.CameraPreview
 import app.xani.feature.inbox.LocalThumb
 import app.xani.feature.inbox.TextureHolder
+import app.xani.feature.upload.PostFormScreen
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -165,11 +166,12 @@ private fun PostStudio(
     var timerSec by rememberSaveable { mutableIntStateOf(0) }
     var grid by rememberSaveable { mutableStateOf(false) }
     var thumb by remember { mutableStateOf<Uri?>(null) }
-    var captured by remember { mutableStateOf<Uri?>(null) }
+    /** A picked or captured file waiting for its caption. Non-null shows the post form. */
+    var composing by remember { mutableStateOf<Uri?>(null) }
     var recording by remember { mutableStateOf(false) }
     var elapsed by remember { mutableIntStateOf(0) }
     var gallery by remember { mutableStateOf(false) }
-    val cameraNeed = active && !gallery && !textPost
+    val cameraNeed = active && !gallery && !textPost && composing == null
     val camPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         camOk = granted
     }
@@ -199,25 +201,17 @@ private fun PostStudio(
             elapsed = ((SystemClock.elapsedRealtime() - start) / 1000L).toInt()
             if (capSec > 0 && elapsed >= capSec) {
                 recording = false
-                snap(holder, context, scope) { captured = it }
+                snap(holder, context, scope) { composing = it }
             }
         }
     }
 
     fun shutter() {
         when {
-            mode == ShootMode.Photo -> snap(holder, context, scope) { uri ->
-                captured = uri
-                CreateSession.submit(CreateDraft(kind = CreateDraftKind.Photo, localUri = uri))
-            }
+            mode == ShootMode.Photo -> snap(holder, context, scope) { uri -> composing = uri }
             recording -> {
                 recording = false
-                snap(holder, context, scope) { uri ->
-                    captured = uri
-                    CreateSession.submit(
-                        CreateDraft(kind = CreateDraftKind.Video, localUri = uri, durationSec = elapsed),
-                    )
-                }
+                snap(holder, context, scope) { uri -> composing = uri }
             }
             else -> {
                 elapsed = 0
@@ -246,12 +240,26 @@ private fun PostStudio(
         return
     }
 
+    composing?.let { uri ->
+        PostFormScreen(
+            copy = copy,
+            uri = uri,
+            onClose = { composing = null },
+            onPosted = {
+                // The strip in the shell owns progress from here; Create goes home.
+                composing = null
+                onClose()
+            },
+        )
+        return
+    }
+
     if (gallery) {
         DeviceGallery(
             copy = copy,
             onPick = { uri ->
                 thumb = uri
-                captured = uri
+                composing = uri
                 gallery = false
             },
             onClose = { gallery = false },
@@ -344,20 +352,6 @@ private fun PostStudio(
                     .padding(top = rdp(108)),
             )
         }
-        captured?.let {
-            Box(
-                Modifier
-                    .align(Alignment.TopCenter)
-            .statusBarsPadding()
-                    .padding(top = rdp(108))
-                    .clip(RoundedCornerShape(rdp(16)))
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .padding(horizontal = rdp(12), vertical = rdp(6)),
-            ) {
-                XaniText(copy.t(Copy.CreateSaved), Type.Label, color = Color.White, fontSizeOverride = 12f)
-            }
-        }
-
         Column(
             Modifier
                 .align(Alignment.BottomCenter)

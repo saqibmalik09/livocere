@@ -1,0 +1,97 @@
+package app.xani.core.net
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * The media half of `/v1/config`: where relative keys resolve and what the
+ * server will accept. Cached in prefs so the first frame after a cold start can
+ * resolve a thumbnail without a request; refreshed in the background.
+ */
+object MediaConfig {
+    private const val PREFS = "xani.media"
+    private const val KEY_BASE = "base"
+    private const val KEY_VIDEO_SEC = "video_sec"
+    private const val KEY_VIDEO_MB = "video_mb"
+    private const val KEY_IMAGE_MB = "image_mb"
+    private const val KEY_CAPTION = "caption"
+    private const val KEY_AT = "at"
+    private const val REFRESH_MS = 6 * 60 * 60 * 1000L
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val refreshing = Mutex()
+
+    @Volatile
+    private var prefs: SharedPreferences? = null
+
+    @Volatile
+    var baseUrl: String = ""
+        private set
+
+    @Volatile
+    var maxVideoSeconds: Int = 600
+        private set
+
+    @Volatile
+    var maxVideoBytes: Long = 2048L shl 20
+        private set
+
+    @Volatile
+    var maxImageBytes: Long = 25L shl 20
+        private set
+
+    @Volatile
+    var maxCaption: Int = 2200
+        private set
+
+    fun attach(context: Context) {
+        if (prefs != null) return
+        val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs = p
+        baseUrl = p.getString(KEY_BASE, "").orEmpty()
+        maxVideoSeconds = p.getInt(KEY_VIDEO_SEC, 600)
+        maxVideoBytes = p.getInt(KEY_VIDEO_MB, 2048).toLong() shl 20
+        maxImageBytes = p.getInt(KEY_IMAGE_MB, 25).toLong() shl 20
+        maxCaption = p.getInt(KEY_CAPTION, 2200)
+        if (baseUrl.isEmpty() || System.currentTimeMillis() - p.getLong(KEY_AT, 0L) > REFRESH_MS) {
+            scope.launch { refresh() }
+        }
+    }
+
+    /** Absolute URL for a relative key, or empty when the key or base is missing. */
+    fun url(key: String?): String {
+        if (key.isNullOrEmpty()) return ""
+        val base = baseUrl
+        if (base.isEmpty()) return ""
+        return "$base/$key"
+    }
+
+    /** Re-reads config. Collapses concurrent callers. */
+    suspend fun refresh(): Boolean = refreshing.withLock {
+        val cfg = Xani.auth.config().value ?: return false
+        remember(cfg)
+        true
+    }
+
+    fun remember(cfg: AppConfig) {
+        if (cfg.mediaBaseUrl.isNotEmpty()) baseUrl = cfg.mediaBaseUrl
+        maxVideoSeconds = cfg.maxVideoSeconds
+        maxVideoBytes = cfg.maxVideoMb.toLong() shl 20
+        maxImageBytes = cfg.maxImageMb.toLong() shl 20
+        maxCaption = cfg.maxCaption
+        prefs?.edit()
+            ?.putString(KEY_BASE, baseUrl)
+            ?.putInt(KEY_VIDEO_SEC, cfg.maxVideoSeconds)
+            ?.putInt(KEY_VIDEO_MB, cfg.maxVideoMb)
+            ?.putInt(KEY_IMAGE_MB, cfg.maxImageMb)
+            ?.putInt(KEY_CAPTION, cfg.maxCaption)
+            ?.putLong(KEY_AT, System.currentTimeMillis())
+            ?.apply()
+    }
+}

@@ -28,6 +28,9 @@ actor ApiClient {
     /// Streams need their own session: the request session's 20s idle timeout
     /// would cut a healthy stream between two server heartbeats.
     private let streamSession: URLSession
+    /// Part uploads carry up to 16 MB; on a slow cell link one part legitimately
+    /// takes minutes, which the request session would call a timeout.
+    private let uploadSession: URLSession
     private let decoder: JSONDecoder
 
     private weak var tokens: TokenSource?
@@ -54,6 +57,14 @@ actor ApiClient {
         streaming.requestCachePolicy = .reloadIgnoringLocalCacheData
         streaming.httpAdditionalHeaders = ["Accept": "text/event-stream"]
         self.streamSession = URLSession(configuration: streaming)
+
+        let uploading = URLSessionConfiguration.default
+        uploading.timeoutIntervalForRequest = 120
+        uploading.timeoutIntervalForResource = 15 * 60
+        uploading.waitsForConnectivity = false
+        uploading.requestCachePolicy = .reloadIgnoringLocalCacheData
+        uploading.httpAdditionalHeaders = ["Accept": "application/json"]
+        self.uploadSession = URLSession(configuration: uploading)
 
         let decoder = JSONDecoder()
         // The server sends snake_case payload keys and camelCase envelope keys.
@@ -96,6 +107,50 @@ actor ApiClient {
         authenticated: Bool = false
     ) async -> ApiResponse<EmptyPayload> {
         await post(path, body: body, authenticated: authenticated, as: EmptyPayload.self)
+    }
+
+    /// PUTs one raw part of a resumable upload. The server verifies the
+    /// checksum before it stores a byte, so a damaged part is refused, not kept.
+    /// Never retried here: the upload engine owns retry policy per part.
+    func putBytes<T: Decodable>(
+        _ path: String,
+        body: Data,
+        sha256Hex: String,
+        as type: T.Type
+    ) async -> ApiResponse<T> {
+        guard !baseURL.isEmpty, let url = buildURL(path: path, query: [:]) else {
+            return .failure(0, "not_configured", "This build has no server configured.")
+        }
+        var bearer = await tokens?.accessToken()
+        guard bearer != nil else { return .sessionExpired }
+
+        var attempt = 0
+        while true {
+            var request = URLRequest(url: url)
+            request.httpMethod = "PUT"
+            request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            request.setValue(sha256Hex, forHTTPHeaderField: "X-Part-Sha256")
+            request.setValue("Bearer \(bearer ?? "")", forHTTPHeaderField: "Authorization")
+
+            let raw: RawResponse
+            do {
+                let (data, response) = try await uploadSession.upload(for: request, from: body)
+                raw = RawResponse(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data, timedOut: false)
+            } catch let error as URLError {
+                raw = RawResponse(status: Self.transportStatus, body: Data(), timedOut: error.code == .timedOut)
+            } catch {
+                raw = RawResponse(status: Self.transportStatus, body: Data(), timedOut: false)
+            }
+
+            if raw.status == 401, attempt == 0 {
+                guard let renewed = await tokens?.renew(staleToken: bearer) else { return .sessionExpired }
+                bearer = renewed
+                attempt += 1
+                continue
+            }
+            return decode(raw, as: type)
+        }
     }
 
     /// Opens a Server-Sent Events stream and reports every frame to `onEvent`,

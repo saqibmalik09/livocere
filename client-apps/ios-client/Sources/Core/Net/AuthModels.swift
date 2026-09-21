@@ -210,10 +210,17 @@ struct AppConfig: Decodable {
     let sessionHours: Int
     let codeResendSeconds: Int
     let maxAccountsPerDevice: Int
+    /// Where relative media keys resolve. Never stored with a key; combined at render.
+    let mediaBaseUrl: String
+    let maxVideoSeconds: Int
+    let maxVideoMb: Int
+    let maxImageMb: Int
+    let maxCaption: Int
 
     private enum CodingKeys: String, CodingKey {
         case appName, signupEnabled, googleEnabled, sessionHours
         case codeResendSeconds, maxAccountsPerDevice
+        case mediaBaseUrl, mediaMaxVideoSeconds, mediaMaxVideoMb, mediaMaxImageMb, mediaMaxCaption
     }
 
     init(from decoder: Decoder) throws {
@@ -224,6 +231,11 @@ struct AppConfig: Decodable {
         sessionHours = (try? container.decode(Int.self, forKey: .sessionHours)) ?? 72
         codeResendSeconds = (try? container.decode(Int.self, forKey: .codeResendSeconds)) ?? 60
         maxAccountsPerDevice = (try? container.decode(Int.self, forKey: .maxAccountsPerDevice)) ?? 3
+        mediaBaseUrl = (try? container.decode(String.self, forKey: .mediaBaseUrl)) ?? ""
+        maxVideoSeconds = (try? container.decode(Int.self, forKey: .mediaMaxVideoSeconds)) ?? 600
+        maxVideoMb = (try? container.decode(Int.self, forKey: .mediaMaxVideoMb)) ?? 2048
+        maxImageMb = (try? container.decode(Int.self, forKey: .mediaMaxImageMb)) ?? 25
+        maxCaption = (try? container.decode(Int.self, forKey: .mediaMaxCaption)) ?? 2200
     }
 }
 

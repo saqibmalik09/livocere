@@ -50,6 +50,9 @@ enum Xani {
     /// Typed profile + wallet endpoints.
     static var profile: ProfileApi { ProfileApi(api: api) }
 
+    /// Typed media upload + post endpoints.
+    static var media: MediaApi { MediaApi(api: api) }
+
     private static var started = false
 
     /// Binds the transport to the session and restores any persisted login.
@@ -66,6 +69,8 @@ enum Xani {
             google = WebGoogleSignIn()
             await api.bind(tokens: session)
             await session.restore()
+            MediaConfig.shared.start()
+            UploadManager.shared.start()
         }
     }
 

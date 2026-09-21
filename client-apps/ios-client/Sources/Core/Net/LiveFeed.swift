@@ -1,0 +1,97 @@
+import Foundation
+
+/// The one realtime connection per signed-in device, shared by every surface
+/// that wants it.
+///
+/// The server multiplexes profile edits, balance movements and post state onto
+/// a single Server-Sent Events stream. Holders (`hold()`) are reference counted:
+/// the first opens the socket, the last closes it, so the profile screen and an
+/// in-flight upload never hold two connections, and a backgrounded app with no
+/// holder holds none.
+///
+/// Listeners are cheap closures registered once at startup; they only pay for
+/// the socket while something on screen (or a pending post) needs freshness.
+@MainActor
+final class LiveFeed {
+    static let shared = LiveFeed()
+
+    typealias Token = Int
+
+    private var onProfile: [Token: (ProfileData) -> Void] = [:]
+    private var onBalance: [Token: (Balance) -> Void] = [:]
+    private var onPost: [Token: (PostData) -> Void] = [:]
+    private var onResync: [Token: () -> Void] = [:]
+    private var nextToken = 0
+
+    private var holders = 0
+    private var socket: Task<Void, Never>?
+
+    private init() {}
+
+    // MARK: - Listeners
+
+    @discardableResult
+    func listenProfile(_ f: @escaping (ProfileData) -> Void) -> Token { let t = token(); onProfile[t] = f; return t }
+
+    @discardableResult
+    func listenBalance(_ f: @escaping (Balance) -> Void) -> Token { let t = token(); onBalance[t] = f; return t }
+
+    @discardableResult
+    func listenPosts(_ f: @escaping (PostData) -> Void) -> Token { let t = token(); onPost[t] = f; return t }
+
+    @discardableResult
+    func listenResync(_ f: @escaping () -> Void) -> Token { let t = token(); onResync[t] = f; return t }
+
+    func stopListening(_ t: Token) {
+        onProfile[t] = nil
+        onBalance[t] = nil
+        onPost[t] = nil
+        onResync[t] = nil
+    }
+
+    // MARK: - Holding
+
+    /// Keeps the connection open for as long as the calling task lives.
+    /// Suspends until cancelled.
+    func hold() async {
+        acquire()
+        defer { release() }
+        // Sleep until cancellation; the socket itself runs in its own task.
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 3_600_000_000_000)
+        }
+    }
+
+    /// Drops the socket on sign-out regardless of holders; they re-acquire on sign-in.
+    func reset() {
+        socket?.cancel()
+        socket = nil
+        holders = 0
+    }
+
+    private func acquire() {
+        holders += 1
+        guard socket == nil else { return }
+        socket = Task { [weak self] in
+            await Xani.profile.stream(
+                onProfile: { data in Task { @MainActor in self?.onProfile.values.forEach { $0(data) } } },
+                onBalance: { b in Task { @MainActor in self?.onBalance.values.forEach { $0(b) } } },
+                onPost: { p in Task { @MainActor in self?.onPost.values.forEach { $0(p) } } },
+                onResync: { Task { @MainActor in self?.onResync.values.forEach { $0() } } }
+            )
+        }
+    }
+
+    private func release() {
+        holders = max(0, holders - 1)
+        if holders == 0 {
+            socket?.cancel()
+            socket = nil
+        }
+    }
+
+    private func token() -> Token {
+        nextToken += 1
+        return nextToken
+    }
+}

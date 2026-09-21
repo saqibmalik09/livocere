@@ -23,6 +23,7 @@ import app.xani.feature.games.GamesScreen
 import app.xani.feature.home.HomeScreen
 import app.xani.feature.inbox.InboxScreen
 import app.xani.feature.profile.ProfileScreen
+import app.xani.feature.upload.PostingStrip
 import app.xani.i18n.rememberCopy
 import app.xani.ui.theme.Colors
 import app.xani.ui.theme.Dark
@@ -114,6 +115,12 @@ fun MainShell() {
                         )
                     }
                 }
+            }
+
+            // Posting / Posted strip follows the user across tabs; hidden while
+            // the camera or a full-screen surface owns the top edge.
+            if (tab != MainTab.Create) {
+                PostingStrip(copy = copy, modifier = Modifier.align(Alignment.TopCenter).zIndex(3f))
             }
 
             if (!hideBar) {

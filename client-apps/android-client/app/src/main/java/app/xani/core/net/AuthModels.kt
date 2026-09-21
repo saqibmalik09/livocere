@@ -188,6 +188,12 @@ data class AppConfig(
     val googleEnabled: Boolean,
     val sessionHours: Int,
     val codeResendSeconds: Int,
+    /** Public prefix for relative media keys. Never stored in rows. */
+    val mediaBaseUrl: String = "",
+    val maxVideoSeconds: Int = 600,
+    val maxVideoMb: Int = 2048,
+    val maxImageMb: Int = 25,
+    val maxCaption: Int = 2200,
 ) {
     companion object {
         fun from(json: JSONObject) = AppConfig(
@@ -196,6 +202,11 @@ data class AppConfig(
             googleEnabled = json.bool("google_enabled"),
             sessionHours = json.int("session_hours", 72),
             codeResendSeconds = json.int("code_resend_seconds", 60),
+            mediaBaseUrl = json.str("media_base_url").trimEnd('/'),
+            maxVideoSeconds = json.int("media_max_video_seconds", 600),
+            maxVideoMb = json.int("media_max_video_mb", 2048),
+            maxImageMb = json.int("media_max_image_mb", 25),
+            maxCaption = json.int("media_max_caption", 2200),
         )
     }
 }

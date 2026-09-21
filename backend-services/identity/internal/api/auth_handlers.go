@@ -22,6 +22,13 @@ func (h *handlers) config(w http.ResponseWriter, r *http.Request) {
 		"session_slide":           auth.RefreshSlide(),
 		"code_resend_seconds":     h.settings.Int("auth.code_resend_seconds", 60),
 		"max_accounts_per_device": h.settings.MaxAccountsPerDevice(),
+		// Media: rows and events carry relative keys; the app prefixes this.
+		// Limits are here so the app rejects an oversize file before uploading.
+		"media_base_url":          h.mediaBase,
+		"media_max_video_seconds": h.media.Limits().MaxVideoSeconds,
+		"media_max_video_mb":      h.media.Limits().MaxVideoBytes >> 20,
+		"media_max_image_mb":      h.media.Limits().MaxImageBytes >> 20,
+		"media_max_caption":       h.media.Limits().MaxCaption,
 	})
 }
 

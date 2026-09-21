@@ -117,6 +117,7 @@ struct ProfileApi {
     func stream(
         onProfile: @escaping @Sendable (ProfileData) -> Void,
         onBalance: @escaping @Sendable (Balance) -> Void,
+        onPost: @escaping @Sendable (PostData) -> Void = { _ in },
         onResync: @escaping @Sendable () -> Void
     ) async {
         await api.stream("/v1/profile/stream") { name, data in
@@ -132,6 +133,10 @@ struct ProfileApi {
             case "wallet":
                 if let frame = try? decoder.decode(Frame<Balance>.self, from: data) {
                     onBalance(frame.data)
+                }
+            case "post":
+                if let frame = try? decoder.decode(Frame<PostData>.self, from: data) {
+                    onPost(frame.data)
                 }
             case "resync":
                 onResync()

@@ -1,4 +1,4 @@
-// identity — the Xani identity service.
+﻿// identity â€” the Xani identity service.
 //
 //	identity serve    run the HTTP API (default)
 //	identity migrate  apply pending SQL migrations
@@ -22,8 +22,10 @@ import (
 	"xani.dev/identity/internal/api"
 	"xani.dev/identity/internal/auth"
 	"xani.dev/identity/internal/authz"
+	"xani.dev/identity/internal/blob"
 	"xani.dev/identity/internal/config"
 	"xani.dev/identity/internal/live"
+	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/migrations"
 	"xani.dev/identity/internal/notify"
 	"xani.dev/identity/internal/profile"
@@ -159,9 +161,48 @@ func serve() error {
 	hub := live.NewHub()
 	profiles := profile.New(profile.Deps{Store: st, Hub: hub, IDs: ids.Next})
 
+	// Media: bytes go to the object store, work goes to the outbox, and the
+	// bounded worker pool turns originals into the playback ladder.
+	objects, err := openBlob(cfg.Media)
+	if err != nil {
+		return fmt.Errorf("media store: %w", err)
+	}
+	tools := media.Tools{
+		FFmpeg: cfg.Media.FFmpeg, FFprobe: cfg.Media.FFprobe,
+		Threads: cfg.Media.FFmpegThreads, Preset: cfg.Media.FFmpegPreset,
+	}
+	if err := tools.Available(); err != nil {
+		// Uploads still work (bytes land, posts are created in processing);
+		// the worker will retry each job and the log says exactly what to install.
+		slog.Error("media: processing disabled until ffmpeg is installed", "err", err)
+	}
+	limits := media.DefaultLimits
+	limits.MaxVideoBytes = cfg.Media.MaxVideoMB << 20
+	limits.MaxVideoSeconds = int32(cfg.Media.MaxVideoSeconds)
+	limits.MaxImageBytes = cfg.Media.MaxImageMB << 20
+	var worker *media.Worker
+	mediaSvc := media.New(media.Deps{
+		Store: st, Blob: objects, Hub: hub, IDs: ids.Next, Limits: limits,
+		Kick: func() {
+			if worker != nil {
+				worker.Kick()
+			}
+		},
+	})
+	worker, err = media.NewWorker(mediaSvc, st, objects, media.WorkerConfig{
+		Tools: tools, WorkDir: cfg.Media.WorkDir, Concurrency: cfg.Media.Workers,
+	})
+	if err != nil {
+		return err
+	}
+	worker.Start(ctx)
+	defer worker.Stop()
+
 	server := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           api.New(svc, cache, profiles),
+		Addr: cfg.Addr,
+		Handler: api.New(api.Deps{
+			Auth: svc, Settings: cache, Profiles: profiles, Media: mediaSvc, MediaBase: cfg.Media.PublicBase,
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		// The profile stream clears this deadline per connection through
@@ -186,5 +227,18 @@ func serve() error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		return server.Shutdown(shutdownCtx)
+	}
+}
+
+// openBlob selects the object store from config.
+func openBlob(cfg config.MediaConfig) (blob.Store, error) {
+	switch cfg.Store {
+	case "s3":
+		return blob.NewS3(blob.S3Config{
+			Endpoint: cfg.S3Endpoint, Bucket: cfg.S3Bucket, Region: cfg.S3Region,
+			AccessKey: cfg.S3Access, SecretKey: cfg.S3Secret, PathStyle: cfg.S3Path,
+		})
+	default:
+		return blob.NewFS(cfg.FSRoot)
 	}
 }

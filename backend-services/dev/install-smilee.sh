@@ -45,6 +45,7 @@ server {
     ssl_dhparam         /etc/letsencrypt/ssl-dhparams.pem;
 
     client_max_body_size 1m;
+    include /opt/xani/backend-services/dev/nginx-xani-media.conf;
 
     # Server-Sent Events (live profile + balances). Buffering has to be off or
     # nginx holds frames until its buffer fills, and the read timeout has to

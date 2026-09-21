@@ -1,0 +1,178 @@
+﻿package api
+
+import (
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"xani.dev/identity/internal/media"
+	"xani.dev/pkg/httpx"
+)
+
+// partReadWindow is how long one part upload may take on a slow link. The
+// server's global ReadTimeout is 10s (right for JSON); a part handler extends
+// its own deadline through the ResponseController, per request.
+const partReadWindow = 5 * time.Minute
+
+// mediaOpen creates a resumable upload session, or re-attaches to one with the
+// same idempotency key.
+func (h *handlers) mediaOpen(w http.ResponseWriter, r *http.Request, p principal) {
+	var req struct {
+		Idem       string `json:"idem"`
+		Kind       string `json:"kind"`
+		Mime       string `json:"mime"`
+		Size       int64  `json:"size"`
+		Width      int32  `json:"width"`
+		Height     int32  `json:"height"`
+		DurationMs int32  `json:"duration_ms"`
+		CapturedAt string `json:"captured_at"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var captured *time.Time
+	if req.CapturedAt != "" {
+		if t, err := time.Parse(time.RFC3339, req.CapturedAt); err == nil {
+			captured = &t
+		}
+	}
+	view, err := h.media.Open(r.Context(), p.UserID, media.SessionInput{
+		Idem: req.Idem, Kind: req.Kind, Mime: req.Mime, Size: req.Size,
+		Width: req.Width, Height: req.Height, DurationMs: req.DurationMs, CapturedAt: captured,
+	})
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"upload": view})
+}
+
+// mediaStatus is the resume read: which parts the server already has.
+func (h *handlers) mediaStatus(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	view, err := h.media.Status(r.Context(), p.UserID, id)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"upload": view})
+}
+
+// mediaPart receives one raw chunk. Body is application/octet-stream; the
+// SHA-256 of the part travels in X-Part-Sha256 and is verified as the bytes
+// stream to storage.
+func (h *handlers) mediaPart(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || n < 0 || n > 100_000 {
+		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_part", "Part number is not valid."))
+		return
+	}
+	if r.ContentLength <= 0 {
+		httpx.WriteError(w, httpx.E(http.StatusLengthRequired, "length_required", "Part length is missing."))
+		return
+	}
+	if r.ContentLength > 16<<20 {
+		httpx.WriteError(w, httpx.E(http.StatusRequestEntityTooLarge, "part_too_large", "Part is too large."))
+		return
+	}
+	if ct := r.Header.Get("Content-Type"); ct != "" && !strings.HasPrefix(ct, "application/octet-stream") {
+		httpx.WriteError(w, httpx.E(http.StatusUnsupportedMediaType, "unsupported_media_type", "Send raw bytes."))
+		return
+	}
+	// A slow link needs longer than the JSON read timeout; extend for this
+	// request only.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(partReadWindow))
+	body := http.MaxBytesReader(w, r.Body, r.ContentLength)
+
+	view, err := h.media.PutPart(r.Context(), p.UserID, id, int32(n), r.ContentLength, r.Header.Get("X-Part-Sha256"), body)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"upload": view})
+}
+
+// mediaComplete closes the session with the post form; the post is created in
+// `processing` and the pipeline takes over.
+func (h *handlers) mediaComplete(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		Caption       string `json:"caption"`
+		Visibility    string `json:"visibility"`
+		AllowComments *bool  `json:"allow_comments"`
+		AllowDuet     *bool  `json:"allow_duet"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	view, err := h.media.Complete(r.Context(), p.UserID, id, media.CompleteInput{
+		Caption: req.Caption, Visibility: req.Visibility,
+		AllowComments: req.AllowComments, AllowDuet: req.AllowDuet,
+	})
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Posting.", map[string]any{"post": view})
+}
+
+// mediaAbort cancels an open session.
+func (h *handlers) mediaAbort(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if err := h.media.Abort(r.Context(), p.UserID, id); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Cancelled.", nil)
+}
+
+// postGet reads one post (owner sees processing/failed too).
+func (h *handlers) postGet(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	view, err := h.media.Post(r.Context(), p.UserID, id)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"post": view})
+}
+
+// postsMine is the caller's grid, keyset paginated.
+func (h *handlers) postsMine(w http.ResponseWriter, r *http.Request, p principal) {
+	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 50 {
+		limit = 24
+	}
+	items, next, err := h.media.Mine(r.Context(), p.UserID, before, limit)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteList(w, "OK", items, next)
+}
+

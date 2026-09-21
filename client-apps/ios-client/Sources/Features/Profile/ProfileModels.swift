@@ -227,6 +227,7 @@ final class ProfileStore: ObservableObject {
     }
 
     func signedOut() {
+        LiveFeed.shared.reset()
         writeTask?.cancel()
         writeTask = nil
         pending = nil
@@ -251,17 +252,20 @@ final class ProfileStore: ObservableObject {
     /// edit on another device and every balance movement land here without polling.
     /// Failures are retried inside the transport, never surfaced.
     func observeLive() async {
-        await Xani.profile.stream(
-            onProfile: { [weak self] data in
-                Task { @MainActor in self?.apply(data, local: false) }
-            },
-            onBalance: { [weak self] balance in
-                Task { @MainActor in self?.applyBalance(balance) }
-            },
-            onResync: { [weak self] in
-                Task { @MainActor in self?.refresh() }
-            }
-        )
+        // One socket for the whole app: the feed fans frames out to every store.
+        listen()
+        await LiveFeed.shared.hold()
+    }
+
+    private var listening = false
+
+    private func listen() {
+        guard !listening else { return }
+        listening = true
+        let feed = LiveFeed.shared
+        feed.listenProfile { [weak self] data in self?.apply(data, local: false) }
+        feed.listenBalance { [weak self] balance in self?.applyBalance(balance) }
+        feed.listenResync { [weak self] in self?.refresh() }
     }
 
     /// Applies an edit immediately and queues the write.

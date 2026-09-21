@@ -65,7 +65,8 @@ private struct PostStudio: View {
     @State private var textPost = false
     @State private var camOk = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
     @State private var thumb: URL?
-    @State private var captured: URL?
+    /// A picked or captured file waiting for its caption. Non-nil shows the post form.
+    @State private var composing: URL?
     @State private var recording = false
     @State private var elapsed = 0
     @State private var pick = false
@@ -73,7 +74,7 @@ private struct PostStudio: View {
     @State private var timerSec = 0
     @ObservedObject private var session = CreateSession.shared
 
-    private var cameraNeed: Bool { active && !textPost }
+    private var cameraNeed: Bool { active && !textPost && composing == nil }
     private var capSec: Int {
         switch mode {
         case .fiveMin: return 300
@@ -117,15 +118,6 @@ private struct PostStudio: View {
                     .padding(.top, insets.top + 100 * scale)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
-            if captured != nil {
-                AppText(Copy.t(.createSaved), style: Type.label, color: .white, sizeOverride: 12)
-                    .padding(.horizontal, 12 * scale)
-                    .padding(.vertical, 6 * scale)
-                    .background(Color.black.opacity(0.55))
-                    .clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous))
-                    .padding(.top, insets.top + 100 * scale)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            }
             VStack {
                 Spacer(minLength: 0)
                 bottomChrome
@@ -142,6 +134,18 @@ private struct PostStudio: View {
                 .transition(.move(edge: .trailing))
                 .zIndex(5)
             }
+            if let url = composing {
+                PostFormView(
+                    url: url,
+                    onClose: { composing = nil },
+                    onPosted: {
+                        // The strip in the shell owns progress from here; Create goes home.
+                        composing = nil
+                        onClose()
+                    }
+                )
+                .zIndex(6)
+            }
         }
         .animation(.easeInOut(duration: 0.38), value: textPost)
         .onAppear { requestCam() }
@@ -154,10 +158,7 @@ private struct PostStudio: View {
                 elapsed = Int(Date().timeIntervalSince(start))
                 if capSec > 0 && elapsed >= capSec {
                     recording = false
-                    snap.capture { url in
-                        captured = url
-                        session.submit(CreateDraft(kind: .video, localURL: url, durationSec: elapsed))
-                    }
+                    snap.capture { url in composing = url }
                     return
                 }
             }
@@ -165,8 +166,7 @@ private struct PostStudio: View {
         .sheet(isPresented: $pick) {
             DeviceGallery { url in
                 thumb = url
-                captured = url
-                session.submit(CreateDraft(kind: mode == .photo ? .photo : .video, localURL: url))
+                composing = url
             }
         }
     }
@@ -360,17 +360,11 @@ private struct PostStudio: View {
     private func shutter() {
         switch mode {
         case .photo:
-            snap.capture { url in
-                captured = url
-                session.submit(CreateDraft(kind: .photo, localURL: url))
-            }
+            snap.capture { url in composing = url }
         default:
             if recording {
                 recording = false
-                snap.capture { url in
-                    captured = url
-                    session.submit(CreateDraft(kind: .video, localURL: url, durationSec: elapsed))
-                }
+                snap.capture { url in composing = url }
             } else if timerSec > 0 {
                 elapsed = 0
                 DispatchQueue.main.asyncAfter(deadline: .now() + Double(timerSec)) {

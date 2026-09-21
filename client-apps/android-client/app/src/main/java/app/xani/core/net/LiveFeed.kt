@@ -1,0 +1,98 @@
+package app.xani.core.net
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.launch
+
+/**
+ * The one realtime connection per signed-in device, shared by every surface
+ * that wants it.
+ *
+ * The server multiplexes profile edits, balance movements and post state onto a
+ * single Server-Sent Events stream. Holders ([hold]) are reference counted: the
+ * first opens the socket, the last closes it, so the profile screen and an
+ * in-flight upload never hold two connections, and a backgrounded app with no
+ * holder holds none.
+ *
+ * Frames fan out as [SharedFlow]s. Collecting a flow is free while no holder is
+ * present; that lets a store subscribe once at startup and only pay for the
+ * socket while something on screen (or a pending post) needs freshness.
+ */
+object LiveFeed {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private fun <T> bus() = MutableSharedFlow<T>(
+        replay = 0,
+        extraBufferCapacity = 16,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    private val _profile = bus<ProfileData>()
+    private val _balance = bus<Balance>()
+    private val _posts = bus<PostData>()
+    private val _resync = bus<Unit>()
+
+    val profile: SharedFlow<ProfileData> = _profile
+    val balance: SharedFlow<Balance> = _balance
+    val posts: SharedFlow<PostData> = _posts
+
+    /** Fired when the server says the client fell behind: re-read, do not patch. */
+    val resync: SharedFlow<Unit> = _resync
+
+    private val lock = Any()
+    private var holders = 0
+    private var job: Job? = null
+
+    /**
+     * Keeps the connection open for as long as the calling coroutine lives.
+     * Suspends until cancelled.
+     */
+    suspend fun hold(): Nothing {
+        acquire()
+        try {
+            awaitCancellation()
+        } finally {
+            release()
+        }
+    }
+
+    private fun acquire() {
+        synchronized(lock) {
+            holders++
+            if (job?.isActive == true) return
+            job = scope.launch {
+                Xani.profile.stream(
+                    onProfile = { _profile.tryEmit(it) },
+                    onBalance = { _balance.tryEmit(it) },
+                    onPost = { _posts.tryEmit(it) },
+                    onResync = { _resync.tryEmit(Unit) },
+                )
+            }
+        }
+    }
+
+    private fun release() {
+        synchronized(lock) {
+            holders = (holders - 1).coerceAtLeast(0)
+            if (holders == 0) {
+                job?.cancel()
+                job = null
+            }
+        }
+    }
+
+    /** Drops the socket on sign-out regardless of holders; they re-acquire on sign-in. */
+    fun reset() {
+        synchronized(lock) {
+            job?.cancel()
+            job = null
+            holders = 0
+        }
+    }
+}
