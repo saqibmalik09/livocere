@@ -235,7 +235,7 @@ func openBlob(cfg config.MediaConfig) (blob.Store, error) {
 	switch cfg.Store {
 	case "s3":
 		return blob.NewS3(blob.S3Config{
-			Endpoint: cfg.S3Endpoint, Bucket: cfg.S3Bucket, Region: cfg.S3Region,
+			Endpoint: cfg.S3Endpoint, Bucket: cfg.S3Bucket, Prefix: cfg.S3Prefix, Region: cfg.S3Region,
 			AccessKey: cfg.S3Access, SecretKey: cfg.S3Secret, PathStyle: cfg.S3Path,
 		})
 	default:

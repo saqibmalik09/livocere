@@ -112,6 +112,103 @@ func TestS3PutOpenDeleteAgainstFake(t *testing.T) {
 	}
 }
 
+// A shared bucket with a folder prefix: every object lands under it, callers
+// never see it, and the ACL splits public renditions from private sources.
+func TestS3PrefixAndACL(t *testing.T) {
+	type obj struct {
+		body string
+		acl  string
+	}
+	objects := map[string]obj{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := strings.TrimPrefix(r.URL.Path, "/bucket/")
+		switch r.Method {
+		case http.MethodPut:
+			b, _ := io.ReadAll(r.Body)
+			objects[key] = obj{string(b), r.Header.Get("x-amz-acl")}
+			w.WriteHeader(http.StatusOK)
+		case http.MethodGet:
+			if r.URL.Query().Get("list-type") == "2" {
+				w.Header().Set("Content-Type", "application/xml")
+				_, _ = io.WriteString(w, `<ListBucketResult>`)
+				for k := range objects {
+					if strings.HasPrefix(k, r.URL.Query().Get("prefix")) {
+						_, _ = io.WriteString(w, "<Contents><Key>"+k+"</Key></Contents>")
+					}
+				}
+				_, _ = io.WriteString(w, `</ListBucketResult>`)
+				return
+			}
+			o, ok := objects[key]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = io.WriteString(w, o.body)
+		case http.MethodDelete:
+			delete(objects, key)
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer srv.Close()
+
+	s, err := NewS3(S3Config{Endpoint: srv.URL, Bucket: "bucket", Prefix: "/xani/", AccessKey: "ak", SecretKey: "sk", PathStyle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	must := func(err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.Put(ctx, "up/7/0", strings.NewReader("part"), 4, ""))
+	must(s.Put(ctx, "o/2026/09/7/source.mp4", strings.NewReader("orig"), 4, "video/mp4"))
+	must(s.Put(ctx, "v/2026/09/7/720p.mp4", strings.NewReader("play"), 4, "video/mp4"))
+
+	for k, wantACL := range map[string]string{
+		"xani/up/7/0":                 "private",
+		"xani/o/2026/09/7/source.mp4": "private",
+		"xani/v/2026/09/7/720p.mp4":   "public-read",
+	} {
+		o, ok := objects[k]
+		if !ok {
+			t.Fatalf("object %q not stored under the prefix; have %v", k, keysOf(objects))
+		}
+		if o.acl != wantACL {
+			t.Errorf("%s acl = %q, want %q", k, o.acl, wantACL)
+		}
+	}
+
+	rc, _, err := s.Open(ctx, "v/2026/09/7/720p.mp4")
+	must(err)
+	b, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if string(b) != "play" {
+		t.Fatalf("open through prefix got %q", b)
+	}
+
+	must(s.DeletePrefix(ctx, "up/7"))
+	if _, ok := objects["xani/up/7/0"]; ok {
+		t.Fatal("prefix delete missed the staging part")
+	}
+	if len(objects) != 2 {
+		t.Fatalf("prefix delete touched other objects: %v", keysOf(objects))
+	}
+
+	if _, err := NewS3(S3Config{Endpoint: srv.URL, Bucket: "b", Prefix: "../x", AccessKey: "a", SecretKey: "s"}); err == nil {
+		t.Fatal("traversal prefix accepted")
+	}
+}
+
+func keysOf[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
 func TestValidKey(t *testing.T) {
 	good := []string{"m/2026/09/1/720p.mp4", "up/12/0", "a"}
 	bad := []string{"", "/abs", "../x", "a//b", "a/./b", "A/upper", "sp ace", "http://x"}

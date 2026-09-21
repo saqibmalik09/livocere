@@ -40,6 +40,7 @@ type MediaConfig struct {
 	PublicBase string // e.g. https://api.example.com/media or https://cdn.example.com
 	S3Endpoint string
 	S3Bucket   string
+	S3Prefix   string // folder inside a shared bucket, e.g. "xani"
 	S3Region   string
 	S3Access   string
 	S3Secret   string
@@ -73,6 +74,7 @@ func Load() (Config, error) {
 			PublicBase:      strings.TrimRight(os.Getenv("MEDIA_PUBLIC_BASE"), "/"),
 			S3Endpoint:      os.Getenv("MEDIA_S3_ENDPOINT"),
 			S3Bucket:        os.Getenv("MEDIA_S3_BUCKET"),
+			S3Prefix:        strings.Trim(os.Getenv("MEDIA_S3_PREFIX"), "/"),
 			S3Region:        getenv("MEDIA_S3_REGION", "us-east-1"),
 			S3Access:        os.Getenv("MEDIA_S3_ACCESS_KEY"),
 			S3Secret:        os.Getenv("MEDIA_S3_SECRET_KEY"),

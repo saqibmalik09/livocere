@@ -94,12 +94,13 @@ ensure_env() {
 
 # Force-set a key (used for the short-TTL absolute-session test knobs).
 set_env() {
-  local key="$1" value="$2"
+  local key="$1" value="$2" shown="$2"
+  case "$key" in *SECRET*|*PASSWORD*|*SEED*) shown="********" ;; esac
   if grep -qE "^[[:space:]]*${key}=" "$ENV_FILE" 2>/dev/null; then
-    echo "==> setting ${key}=${value}"
+    echo "==> setting ${key}=${shown}"
     sed -i -E "s|^[[:space:]]*${key}=.*|${key}=${value}|" "$ENV_FILE"
   else
-    echo "==> adding ${key}=${value}"
+    echo "==> adding ${key}=${shown}"
     printf '\n%s=%s\n' "$key" "$value" >> "$ENV_FILE"
   fi
 }
@@ -111,17 +112,34 @@ set_env "AUTH_REFRESH_TTL" "10m"
 set_env "AUTH_REFRESH_SLIDE" "0"
 
 # ─── media: storage, public prefix, processing ───────────────────────────────
-# Default is the droplet's disk served by nginx at https://<api-domain>/media.
-# Switching to MinIO / DigitalOcean Spaces / any S3 API is env only:
-#   MEDIA_STORE=s3 MEDIA_S3_ENDPOINT=… MEDIA_S3_BUCKET=… MEDIA_S3_ACCESS_KEY=…
-#   MEDIA_S3_SECRET_KEY=… MEDIA_PUBLIC_BASE=https://<bucket-or-cdn-host>
+# Objects live in DigitalOcean Spaces (S3 API, SigV4 — no AWS SDK, no AWS).
+# One bucket is shared with other apps, so everything of ours sits under the
+# `xani/` folder: the driver prepends it to every key and MEDIA_PUBLIC_BASE
+# ends with it, so DB rows still hold relative keys like v/2026/09/…/720p.mp4.
+# Renditions are written public-read and served by the Spaces CDN; staging
+# parts and kept originals are private. The droplet's disk is only scratch.
+#
+# The keys below are forced (set_env) so an already-provisioned server flips
+# from local disk to Spaces on the next deploy. To fall back to local disk set
+# MEDIA_STORE=fs in .env by hand and comment the set_env block out.
 MEDIA_ROOT="/var/lib/xani/media"
 MEDIA_WORK="/var/lib/xani/media-work"
 NGINX_SITE="/etc/nginx/sites-available/xani-identity"
 API_DOMAIN="$(grep -m1 -oE 'server_name[[:space:]]+[^; ]+' "$NGINX_SITE" 2>/dev/null | awk '{print $2}' || true)"
-ensure_env "MEDIA_STORE" "fs"
+SPACES_REGION="sfo3"
+SPACES_BUCKET="pikachulive"
+SPACES_FOLDER="xani"
+set_env "MEDIA_STORE" "s3"
+set_env "MEDIA_S3_ENDPOINT" "https://${SPACES_REGION}.digitaloceanspaces.com"
+set_env "MEDIA_S3_REGION" "$SPACES_REGION"
+set_env "MEDIA_S3_BUCKET" "$SPACES_BUCKET"
+set_env "MEDIA_S3_PREFIX" "$SPACES_FOLDER"
+set_env "MEDIA_S3_PATH_STYLE" "0"
+set_env "MEDIA_S3_ACCESS_KEY" "DO00263GUA9Y9QB7EQ8D"
+set_env "MEDIA_S3_SECRET_KEY" "m3K50z7cghG7dq+ZqD0Gma160VCxQrrf0tTddHQZuYg"
+set_env "MEDIA_PUBLIC_BASE" "https://${SPACES_BUCKET}.${SPACES_REGION}.cdn.digitaloceanspaces.com/${SPACES_FOLDER}"
+# Local disk stays configured as the fallback target and for scratch.
 ensure_env "MEDIA_FS_ROOT" "$MEDIA_ROOT"
-ensure_env "MEDIA_PUBLIC_BASE" "https://${API_DOMAIN:-localhost}/media"
 ensure_env "MEDIA_WORK_DIR" "$MEDIA_WORK"
 ensure_env "MEDIA_WORKERS" "1"
 ensure_env "MEDIA_MAX_VIDEO_SECONDS" "600"

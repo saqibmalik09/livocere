@@ -24,6 +24,7 @@ import (
 type S3 struct {
 	endpoint  *url.URL // scheme + host, e.g. https://nyc3.digitaloceanspaces.com
 	bucket    string
+	prefix    string // "xani/" — folder inside a shared bucket; "" for the root
 	region    string
 	accessKey string
 	secretKey string
@@ -36,6 +37,10 @@ type S3 struct {
 type S3Config struct {
 	Endpoint  string // https://host[:port]
 	Bucket    string
+	// Prefix is a folder inside the bucket ("xani") when one bucket is shared
+	// between apps. Keys stay relative everywhere else; only this driver sees it,
+	// and MEDIA_PUBLIC_BASE must end with the same folder.
+	Prefix    string
 	Region    string // "us-east-1" for MinIO/R2/Spaces unless told otherwise
 	AccessKey string
 	SecretKey string
@@ -56,9 +61,17 @@ func NewS3(cfg S3Config) (*S3, error) {
 	if cfg.Region == "" {
 		cfg.Region = "us-east-1"
 	}
+	prefix := strings.Trim(cfg.Prefix, "/")
+	if prefix != "" {
+		if !ValidKey(prefix) {
+			return nil, fmt.Errorf("blob s3: invalid prefix %q", cfg.Prefix)
+		}
+		prefix += "/"
+	}
 	return &S3{
 		endpoint:  &url.URL{Scheme: u.Scheme, Host: u.Host},
 		bucket:    cfg.Bucket,
+		prefix:    prefix,
 		region:    cfg.Region,
 		accessKey: cfg.AccessKey,
 		secretKey: cfg.SecretKey,
@@ -95,9 +108,12 @@ func (s *S3) Put(ctx context.Context, key string, r io.Reader, size int64, conte
 		contentType = "application/octet-stream"
 	}
 	req.Header.Set("Content-Type", contentType)
-	// Public-read for renditions served straight from the bucket/CDN. Staging
-	// keys are private and are deleted after processing.
-	if !strings.HasPrefix(key, "up/") {
+	// Renditions are public-read and immutable so the bucket/CDN serves them
+	// directly. Staging parts (up/) and kept originals (o/) stay private: the
+	// CDN must never hand out a source file, only what the ladder produced.
+	if strings.HasPrefix(key, "up/") || strings.HasPrefix(key, "o/") {
+		req.Header.Set("x-amz-acl", "private")
+	} else {
 		req.Header.Set("x-amz-acl", "public-read")
 		req.Header.Set("Cache-Control", "public, max-age=31536000, immutable")
 	}
@@ -187,7 +203,7 @@ func (s *S3) DeletePrefix(ctx context.Context, prefix string) error {
 func (s *S3) list(ctx context.Context, prefix, token string) ([]string, string, error) {
 	q := url.Values{}
 	q.Set("list-type", "2")
-	q.Set("prefix", prefix)
+	q.Set("prefix", s.prefix+prefix)
 	q.Set("max-keys", "1000")
 	if token != "" {
 		q.Set("continuation-token", token)
@@ -216,13 +232,18 @@ func (s *S3) list(ctx context.Context, prefix, token string) ([]string, string, 
 	}
 	keys := make([]string, 0, len(out.Contents))
 	for _, c := range out.Contents {
-		keys = append(keys, c.Key)
+		// The bucket returns full keys; callers only ever see relative ones.
+		keys = append(keys, strings.TrimPrefix(c.Key, s.prefix))
 	}
 	return keys, out.Next, nil
 }
 
-// request builds the URL for a key in either addressing style.
+// request builds the URL for a key in either addressing style. The folder
+// prefix is applied here and nowhere else, so every caller keeps relative keys.
 func (s *S3) request(ctx context.Context, method, key string, q url.Values, body io.ReadCloser) (*http.Request, error) {
+	if key != "" {
+		key = s.prefix + key
+	}
 	u := *s.endpoint
 	if s.pathStyle {
 		u.Path = "/" + s.bucket
