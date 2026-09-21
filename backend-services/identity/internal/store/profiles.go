@@ -41,12 +41,14 @@ type Profile struct {
 	Beans             int64
 	WalletRev         int64
 	CreatedAt         time.Time
+	FollowerCount     int32
+	FollowingCount    int32
 }
 
 // profileTail is the shared column list after the profile row itself, so the
 // read path and the write path decode with one scanner.
 const profileTail = `coalesce(w.coins,0), coalesce(w.diamonds,0), coalesce(w.beans,0),
-	coalesce(w.rev,0), u.created_at`
+	coalesce(w.rev,0), u.created_at, u.follower_count, u.following_count`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -56,7 +58,8 @@ func scanProfile(row rowScanner) (Profile, error) {
 	var changedAt *time.Time
 	err := row.Scan(&p.UserID, &p.Username, &p.FullName, &p.Email, &p.EmailVerified,
 		&p.Bio, &p.Status, &p.Location, &p.AvatarURL, &birthday, &p.Gender, &p.Rev,
-		&changedAt, &p.Coins, &p.Diamonds, &p.Beans, &p.WalletRev, &p.CreatedAt)
+		&changedAt, &p.Coins, &p.Diamonds, &p.Beans, &p.WalletRev, &p.CreatedAt,
+		&p.FollowerCount, &p.FollowingCount)
 	if noRows(err) {
 		return Profile{}, ErrNotFound
 	}

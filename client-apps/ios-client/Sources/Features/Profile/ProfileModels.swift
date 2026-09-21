@@ -32,6 +32,8 @@ final class MyPosts: ObservableObject {
 
     @Published private(set) var items: [ProfilePost] = []
     @Published private(set) var loaded = false
+    /// The wire post behind each cell, so a tap opens it full-screen with no re-read.
+    @Published private(set) var raw: [Int64: PostData] = [:]
     private var cursor = ""
     private var userId: Int64 = 0
     private var loading = false
@@ -53,6 +55,7 @@ final class MyPosts: ObservableObject {
     func signedOut() {
         userId = 0
         items = []
+        raw = [:]
         cursor = ""
         loaded = false
     }
@@ -63,6 +66,7 @@ final class MyPosts: ObservableObject {
         Task {
             if let page = await Xani.media.mine().value {
                 items = page.items.map(Self.cell)
+                raw = Dictionary(page.items.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
                 cursor = page.next
                 loaded = true
                 for c in items.prefix(12) { if let u = c.thumbURL { ImageLoader.shared.prefetch(u) } }
@@ -79,6 +83,7 @@ final class MyPosts: ObservableObject {
             if let page = await Xani.media.mine(before: before).value {
                 var seen = Set(items.map(\.id))
                 items.append(contentsOf: page.items.map(Self.cell).filter { seen.insert($0.id).inserted })
+                for p in page.items { raw[p.id] = p }
                 cursor = page.next
             }
             loading = false
@@ -89,6 +94,7 @@ final class MyPosts: ObservableObject {
         guard userId != 0, p.authorId == 0 || p.authorId == userId else { return }
         let c = Self.cell(p)
         if let i = items.firstIndex(where: { $0.id == p.id }) { items[i] = c } else { items.insert(c, at: 0) }
+        raw[p.id] = p
         loaded = true
     }
 
@@ -568,8 +574,18 @@ final class ProfileStore: ObservableObject {
         next.beans = compact(data.balance.beans)
         next.balanceCoins = compact(data.balance.coins)
         next.usernameCooldownDays = data.usernameCooldownDays
+        next.followers = compact(Int64(data.followers))
+        next.following = compact(Int64(data.following))
         snapshot = next
         persist(data)
+    }
+
+    /// The follow ack carries the caller's own following count; apply it at once
+    /// so Profile is right before (or without) the stream's profile event.
+    func setFollowing(count: Int) {
+        var next = snapshot
+        next.following = compact(Int64(count))
+        snapshot = next
     }
 
     /// Wallet events carry only money, so they can always be applied.
@@ -633,8 +649,8 @@ final class ProfileStore: ObservableObject {
         status: "",
         gender: .preferNot,
         verified: false,
-        following: "247",
-        followers: "18.4K",
+        following: "0",
+        followers: "0",
         receiving: "3.2K",
         coins: "0",
         diamonds: "0",

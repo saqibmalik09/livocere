@@ -169,6 +169,9 @@ private fun PostStudio(
     var thumb by remember { mutableStateOf<Uri?>(null) }
     /** A picked or captured file waiting for its caption. Non-null shows the post form. */
     var composing by remember { mutableStateOf<Uri?>(null) }
+    /** The user has watched the preview and tapped Next; the form is up. */
+    var previewed by remember { mutableStateOf(false) }
+    LaunchedEffect(composing) { previewed = false }
     var recording by remember { mutableStateOf(false) }
     var elapsed by remember { mutableIntStateOf(0) }
     var gallery by remember { mutableStateOf(false) }
@@ -243,13 +246,24 @@ private fun PostStudio(
     }
 
     composing?.let { uri ->
+        if (!previewed) {
+            // Capture / pick → watch it back → Next → details form.
+            MediaPreviewScreen(
+                copy = copy,
+                uri = uri,
+                onBack = { composing = null },
+                onNext = { previewed = true },
+            )
+            return
+        }
         PostFormScreen(
             copy = copy,
             uri = uri,
-            onClose = { composing = null },
+            onClose = { previewed = false },
             onPosted = {
                 // The strip in the shell owns progress from here; Create goes home.
                 composing = null
+                previewed = false
                 onClose()
             },
         )

@@ -5,6 +5,7 @@ enum CopyKey: String {
     case homeForYou, homeFollowing, homeLive, homeFollowEmpty, liveBadge
     case homeCommentsCount, homeReply, homeViewReplies, homeAddComment
     case homeFeedEmpty, homeFeedOffline, homeFeedRetry, homeCommentsEmpty, homeCommentsOff, homePosting, homeFailed, profileNoPosts
+    case homeSearchPeople, homeSearchNoPeople, homeSearchFollowers, homeFollowsYou, profileNoPeople
     case homeSortTop, homeSortNewest, homeSortMedia
     case homeSoundOriginal, homeSoundPosts, homeSoundSave, homeSoundUse, homeSoundStory, homeSoundFind
     case homeSearchHint, homeSearchGo, homeSearchRecent, homeSearchSeeMore, homeSearchYouMayLike, homeSearchRefresh
@@ -119,6 +120,8 @@ private let En: [CopyKey: String] = [
     .homeFeedRetry: "Retry", .homeCommentsEmpty: "No comments yet. Say something nice.",
     .homeCommentsOff: "Comments are off for this post.", .homePosting: "Posting…", .homeFailed: "Couldn't process",
     .profileNoPosts: "No posts yet",
+    .homeSearchPeople: "People", .homeSearchNoPeople: "No one found for \"{q}\"",
+    .homeSearchFollowers: "{n} followers", .homeFollowsYou: "Follows you", .profileNoPeople: "No one here yet",
     .homeSortTop: "Top comments", .homeSortNewest: "Newest first", .homeSortMedia: "With media",
     .homeSoundOriginal: "Original Sound", .homeSoundPosts: "{n} posts", .homeSoundSave: "Save",
     .homeSoundUse: "Use sound", .homeSoundStory: "Post to Story", .homeSoundFind: "Find related content",

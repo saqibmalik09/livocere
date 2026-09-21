@@ -30,6 +30,8 @@ object MyPosts {
         val cursor: String = "",
         val loading: Boolean = false,
         val loaded: Boolean = false,
+        /** The wire post behind each cell, so a tap opens it full-screen with no re-read. */
+        val raw: Map<Long, PostData> = emptyMap(),
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -67,7 +69,7 @@ object MyPosts {
             val page = Xani.media.mine().value
             if (page != null) {
                 val items = page.items.map(::cell)
-                _state.value = State(items = items, cursor = page.next, loaded = true)
+                _state.value = State(items = items, cursor = page.next, loaded = true, raw = page.items.associateBy { it.id })
                 items.take(12).forEach { if (it.thumbUrl.isNotEmpty()) ImageLoader.prefetch(it.thumbUrl, 360) }
             } else {
                 _state.update { it.copy(loading = false) }
@@ -85,7 +87,12 @@ object MyPosts {
             if (page != null) {
                 _state.update { cur ->
                     val seen = cur.items.mapTo(HashSet()) { it.id }
-                    cur.copy(items = cur.items + page.items.map(::cell).filter { seen.add(it.id) }, cursor = page.next, loading = false)
+                    cur.copy(
+                        items = cur.items + page.items.map(::cell).filter { seen.add(it.id) },
+                        cursor = page.next,
+                        loading = false,
+                        raw = cur.raw + page.items.associateBy { it.id },
+                    )
                 }
             } else {
                 _state.update { it.copy(loading = false) }
@@ -99,7 +106,7 @@ object MyPosts {
         _state.update { s ->
             val i = s.items.indexOfFirst { it.id == p.id }
             val items = if (i >= 0) s.items.toMutableList().also { it[i] = c } else listOf(c) + s.items
-            s.copy(items = items, loaded = true)
+            s.copy(items = items, loaded = true, raw = s.raw + (p.id to p))
         }
     }
 

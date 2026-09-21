@@ -29,6 +29,8 @@ struct ProfileData: Codable, Equatable {
     var rev: Int64 = 0
     var usernameCooldownDays: Int = 0
     var balance: Balance = Balance()
+    var followers: Int = 0
+    var following: Int = 0
 
     // Every field is optional on the wire: a server that renames or drops one must
     // degrade a row on the screen, not fail the decode for the whole profile.
@@ -48,6 +50,8 @@ struct ProfileData: Codable, Equatable {
         rev = (try? c.decode(Int64.self, forKey: .rev)) ?? 0
         usernameCooldownDays = (try? c.decode(Int.self, forKey: .usernameCooldownDays)) ?? 0
         balance = (try? c.decode(Balance.self, forKey: .balance)) ?? Balance()
+        followers = (try? c.decode(Int.self, forKey: .followers)) ?? 0
+        following = (try? c.decode(Int.self, forKey: .following)) ?? 0
     }
 
     init() {}

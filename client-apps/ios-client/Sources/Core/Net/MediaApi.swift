@@ -121,6 +121,8 @@ struct PostData: Decodable, Equatable {
     var counts = PostCounts()
     var liked = false
     var saved = false
+    /// The viewer follows this post's author.
+    var following = false
     var allowComments = true
     var mediaState: String = ""
     var width: Int = 0
@@ -162,7 +164,7 @@ struct PostData: Decodable, Equatable {
         case id, authorId, kind, state, caption, visibility, createdAt, media, author, counts, viewer, allowComments
     }
     private enum MediaKeys: String, CodingKey { case state, w, h, durationMs, renditions, error }
-    private enum ViewerKeys: String, CodingKey { case liked, saved }
+    private enum ViewerKeys: String, CodingKey { case liked, saved, following }
 
     init() {}
 
@@ -181,6 +183,7 @@ struct PostData: Decodable, Equatable {
         if let v = try? c.nestedContainer(keyedBy: ViewerKeys.self, forKey: .viewer) {
             liked = (try? v.decode(Bool.self, forKey: .liked)) ?? false
             saved = (try? v.decode(Bool.self, forKey: .saved)) ?? false
+            following = (try? v.decode(Bool.self, forKey: .following)) ?? false
         }
         if let m = try? c.nestedContainer(keyedBy: MediaKeys.self, forKey: .media) {
             mediaState = (try? m.decode(String.self, forKey: .state)) ?? ""
@@ -363,5 +366,36 @@ struct MediaApi {
         if parentId > 0 { payload["parent_id"] = String(parentId) }
         return await api.post("/v1/posts/\(postId)/comments", body: payload, authenticated: true,
                               as: CommentEnvelope.self).map { ($0.comment, $0.count) }
+    }
+
+    /// The per-post realtime channel while a comment sheet is open: new comments
+    /// and counter moves from every other viewer. Runs until the task is cancelled.
+    func postStream(
+        _ postId: Int64,
+        onComment: @escaping @Sendable (CommentData, Int) -> Void,
+        onCounts: @escaping @Sendable (Int?, Int?) -> Void
+    ) async {
+        await api.stream("/v1/posts/\(postId)/stream") { name, data in
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            switch name {
+            case "comment":
+                if let frame = try? decoder.decode(Frame<CommentEnvelope>.self, from: data) {
+                    onComment(frame.data.comment, frame.data.count)
+                }
+            case "counts":
+                if let frame = try? decoder.decode(Frame<CountsFrame>.self, from: data) {
+                    onCounts(frame.data.like, frame.data.save)
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    private struct Frame<T: Decodable>: Decodable { let data: T }
+    private struct CountsFrame: Decodable {
+        var like: Int?
+        var save: Int?
     }
 }

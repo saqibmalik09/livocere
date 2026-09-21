@@ -7,6 +7,7 @@ struct FeedCommentsSheet: View {
     let comments: [FeedComment]
     var onClose: () -> Void
     var onSend: (String) -> Void = { _ in }
+    var onLoadMore: () -> Void = {}
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
     @State private var ready = false
@@ -63,6 +64,8 @@ struct FeedCommentsSheet: View {
                             }
                             ForEach(comments) { c in
                                 commentRow(c)
+                                    // Ask for the next older page while the last row is still off-screen.
+                                    .onAppear { if c.id == comments.last?.id { onLoadMore() } }
                             }
                         }
                         .padding(.bottom, 16 * scale)
@@ -381,6 +384,11 @@ struct FeedSearchPage: View {
     @Environment(\.systemSafeInsets) private var insets
     @State private var slide: CGFloat = 1
     @State private var query = ""
+    // People results for the current query. Searches fire per keystroke after a
+    // short settle so the list tracks typing without a request per character.
+    @State private var people: [PersonData] = []
+    @State private var searched = ""
+    @State private var searching = false
     @State private var recents: [(id: Int, text: String, thumb: UInt32?)] = [
         (1, "trending dance challenge", nil),
         (2, "cooking with asmr", nil),
@@ -425,6 +433,37 @@ struct FeedSearchPage: View {
             .padding(.top, insets.top + 8 * scale)
             .padding(.bottom, 10 * scale)
 
+            let trimmed = query.trimmingCharacters(in: .whitespaces)
+            if trimmed.count >= 2 {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        AppText(Copy.t(.homeSearchPeople), style: Type.labelBold, color: Color(rgb: 0x111111), sizeOverride: 16)
+                            .padding(.horizontal, 18 * scale)
+                            .padding(.top, 10 * scale)
+                            .padding(.bottom, 4 * scale)
+                        if people.isEmpty, searched == trimmed, !searching {
+                            AppText(Copy.t(.homeSearchNoPeople, ["q": trimmed]), style: Type.caption, color: Color(rgb: 0x888888), alignment: .center, sizeOverride: 14)
+                                .frame(maxWidth: .infinity)
+                                .padding(24 * scale)
+                        }
+                        ForEach(people) { p in
+                            PersonRow(person: p)
+                        }
+                        Spacer().frame(height: 40 * scale)
+                    }
+                }
+                .task(id: trimmed) {
+                    searching = true
+                    try? await Task.sleep(nanoseconds: 180_000_000)
+                    guard !Task.isCancelled else { return }
+                    if let hits = await Xani.people.search(trimmed).value, !Task.isCancelled {
+                        FollowStore.shared.learn(hits)
+                        people = hits
+                        searched = trimmed
+                    }
+                    searching = false
+                }
+            } else {
             ScrollView {
                 ForEach(recents, id: \.id) { r in
                     HStack(spacing: 12 * scale) {
@@ -478,6 +517,7 @@ struct FeedSearchPage: View {
                     .padding(.vertical, 11 * scale)
                 }
                 Spacer().frame(height: 40 * scale)
+            }
             }
         }
         .background(Color.white.ignoresSafeArea())

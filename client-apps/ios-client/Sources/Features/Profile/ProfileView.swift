@@ -23,8 +23,12 @@ struct ProfileView: View {
     @State private var drawer = false
     @State private var route: ProfileRoute = .home
     @State private var statsKind: ProfileStatsKind = .following
+    /// A grid cell opened full-screen.
+    @State private var viewing: PostData?
 
     private var handle: String { "@\(store.snapshot.username)" }
+
+    private var immersive: Bool { drawer || route != .home || statusSheet || viewing != nil }
 
     private var signedInID: String {
         if case let .signedIn(user, _) = session.state { return user.id }
@@ -58,6 +62,11 @@ struct ProfileView: View {
                         ForEach(posts) { post in
                             postCell(post)
                                 .aspectRatio(9 / 14, contentMode: .fit)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    // Only a finished post plays; a processing tile has nothing to show yet.
+                                    if post.state == "live", let raw = mine.raw[post.id] { viewing = raw }
+                                }
                                 .onAppear { if post.id == posts.last?.id { mine.loadMore() } }
                         }
                     }
@@ -112,6 +121,12 @@ struct ProfileView: View {
                 .zIndex(40)
             }
 
+            if let raw = viewing {
+                PostViewerView(initial: raw, onClose: { viewing = nil })
+                    .transition(.opacity)
+                    .zIndex(45)
+            }
+
             if !toast.isEmpty {
                 AppText(toast, style: Type.labelBold, color: .white, sizeOverride: 13)
                     .padding(.horizontal, 16 * scale)
@@ -127,6 +142,7 @@ struct ProfileView: View {
         .animation(.easeInOut(duration: 0.28), value: route)
         .animation(.easeInOut(duration: 0.28), value: statusSheet)
         .animation(.easeOut(duration: 0.18), value: toast)
+        .animation(.easeOut(duration: 0.2), value: viewing?.id)
         .onAppear { syncAccount() }
         .onChange(of: session.state) { _ in syncAccount() }
         // Live profile and balance updates, held only while this screen is on screen.
@@ -136,9 +152,10 @@ struct ProfileView: View {
             guard !signedInID.isEmpty else { return }
             await store.observeLive()
         }
-        .onChange(of: drawer) { _ in onImmersive(drawer || route != .home || statusSheet) }
-        .onChange(of: route) { _ in onImmersive(drawer || route != .home || statusSheet) }
-        .onChange(of: statusSheet) { _ in onImmersive(drawer || route != .home || statusSheet) }
+        .onChange(of: drawer) { _ in onImmersive(immersive) }
+        .onChange(of: route) { _ in onImmersive(immersive) }
+        .onChange(of: statusSheet) { _ in onImmersive(immersive) }
+        .onChange(of: viewing?.id) { _ in onImmersive(immersive) }
         .onChange(of: toast) { text in
             guard !text.isEmpty else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { toast = "" }

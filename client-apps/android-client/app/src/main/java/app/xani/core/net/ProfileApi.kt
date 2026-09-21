@@ -45,8 +45,12 @@ data class ProfileData(
     val rev: Long = 0,
     val usernameCooldownDays: Int = 0,
     val balance: Balance = Balance(),
+    val followers: Int = 0,
+    val following: Int = 0,
 ) {
     fun toJson(): JSONObject = jsonOf(
+        "followers" to followers,
+        "following" to following,
         "id" to id.toString(),
         "username" to username,
         "full_name" to fullName,
@@ -84,6 +88,8 @@ data class ProfileData(
             rev = json.long("rev"),
             usernameCooldownDays = json.int("username_cooldown_days"),
             balance = json.obj("balance")?.let(Balance::from) ?: Balance(),
+            followers = json.int("followers"),
+            following = json.int("following"),
         )
     }
 }

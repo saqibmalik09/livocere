@@ -52,7 +52,9 @@ import androidx.compose.ui.unit.dp
 import app.xani.core.device.DeviceClass
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.AuthState
+import app.xani.core.net.PostData
 import app.xani.core.net.Xani
+import app.xani.feature.home.PostViewer
 import app.xani.feature.main.LocalFeedBottomReserve
 import app.xani.i18n.Copy
 import app.xani.ui.components.SearchIcon
@@ -114,6 +116,8 @@ fun ProfileScreen(
     var route by rememberSaveable { mutableStateOf(ProfileRoute.Home) }
     var statsKind by rememberSaveable { mutableStateOf(ProfileStatsKind.Following) }
     var toast by remember { mutableStateOf("") }
+    /** A grid cell opened full-screen. */
+    var viewing by remember { mutableStateOf<PostData?>(null) }
 
     LaunchedEffect(toast) {
         if (toast.isEmpty()) return@LaunchedEffect
@@ -136,8 +140,8 @@ fun ProfileScreen(
         }
     }
 
-    LaunchedEffect(drawer, route, statusSheet) {
-        onImmersive(drawer || route != ProfileRoute.Home || statusSheet)
+    LaunchedEffect(drawer, route, statusSheet, viewing) {
+        onImmersive(drawer || route != ProfileRoute.Home || statusSheet || viewing != null)
     }
 
     val mine by MyPosts.state.collectAsState()
@@ -204,7 +208,7 @@ fun ProfileScreen(
             items(posts, key = { it.id }) { post ->
                 // Ask for the next page while the last row is still off-screen.
                 if (post.id == posts.lastOrNull()?.id) LaunchedEffect(post.id) { MyPosts.loadMore() }
-                PostCell(post, device, copy)
+                PostCell(post, device, copy, onOpen = { if (post.state == "live") viewing = mine.raw[post.id] })
             }
         }
 
@@ -248,6 +252,10 @@ fun ProfileScreen(
                 onBack = { route = ProfileRoute.Home },
             )
             ProfileRoute.Home -> Unit
+        }
+
+        viewing?.let { post ->
+            PostViewer(post = post, device = device, copy = copy, onClose = { viewing = null })
         }
 
         if (statusSheet) {
@@ -516,7 +524,7 @@ private fun ProfileHeader(
  * bottom-left where the Figma tile keeps its counter.
  */
 @Composable
-private fun PostCell(post: ProfilePost, device: DeviceClass, copy: Copy) {
+private fun PostCell(post: ProfilePost, device: DeviceClass, copy: Copy, onOpen: () -> Unit) {
     val color = Color(post.color)
     Box(
         modifier = Modifier
@@ -533,7 +541,7 @@ private fun PostCell(post: ProfilePost, device: DeviceClass, copy: Copy) {
                     onDrawBehind { drawRect(brush) }
                 }
             }
-            .pressable(onClick = { }),
+            .pressable(onClick = onOpen),
     ) {
         if (post.thumbUrl.isNotEmpty()) {
             RemoteImage(

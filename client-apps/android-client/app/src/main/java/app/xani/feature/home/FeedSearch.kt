@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -33,6 +34,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import app.xani.core.net.PersonData
+import app.xani.core.net.Xani
+import app.xani.feature.social.FollowStore
+import app.xani.feature.social.PersonRow
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -41,6 +46,7 @@ import app.xani.ui.theme.rdp
 import app.xani.ui.vector.VShape
 import app.xani.ui.vector.VectorCanvas
 import app.xani.ui.vector.stroke
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private data class RecentSearch(val id: Int, val text: String, val thumbColor: Long?)
@@ -76,6 +82,30 @@ internal fun FeedSearchPage(
     var closing by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var recents by remember { mutableStateOf(Recents) }
+    // People results for the current query. Searches fire per keystroke after a
+    // short settle so the list tracks typing without a request per character;
+    // a stale answer (older query) is dropped by the key check.
+    var people by remember { mutableStateOf<List<PersonData>>(emptyList()) }
+    var searched by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    val trimmed = query.trim()
+    LaunchedEffect(trimmed) {
+        if (trimmed.length < 2) {
+            people = emptyList()
+            searched = ""
+            searching = false
+            return@LaunchedEffect
+        }
+        searching = true
+        delay(180)
+        val r = Xani.people.search(trimmed)
+        r.value?.let {
+            FollowStore.learn(it)
+            people = it
+            searched = trimmed
+        }
+        searching = false
+    }
 
     LaunchedEffect(Unit) { enter.animateTo(0f, tween(280, easing = FastOutSlowInEasing)) }
     fun dismiss() {
@@ -140,6 +170,35 @@ internal fun FeedSearchPage(
                 fontSizeOverride = 14f,
                 modifier = Modifier.pressable(onClick = { }),
             )
+        }
+
+        if (trimmed.length >= 2) {
+            LazyColumn(Modifier.fillMaxSize()) {
+                item(key = "peopleHead") {
+                    XaniText(
+                        copy.t(Copy.HomeSearchPeople),
+                        Type.LabelBold,
+                        color = Color(0xFF111111),
+                        fontSizeOverride = 16f,
+                        modifier = Modifier.padding(horizontal = rdp(18)).padding(top = rdp(10), bottom = rdp(4)),
+                    )
+                }
+                if (people.isEmpty() && searched == trimmed && !searching) {
+                    item(key = "none") {
+                        XaniText(
+                            copy.t(Copy.HomeSearchNoPeople, "q" to trimmed),
+                            Type.Caption,
+                            color = Color(0xFF888888),
+                            fontSizeOverride = 14f,
+                            modifier = Modifier.fillMaxWidth().padding(rdp(24)),
+                            align = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                    }
+                }
+                items(people, key = { it.id }) { p -> PersonRow(person = p, copy = copy) }
+                item(key = "pad") { Spacer(Modifier.size(rdp(40))) }
+            }
+            return@Column
         }
 
         LazyColumn(Modifier.fillMaxSize()) {

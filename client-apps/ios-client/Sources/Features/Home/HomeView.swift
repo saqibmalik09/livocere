@@ -2,7 +2,7 @@ import SwiftUI
 
 private enum HomeOverlay { case none, search, comments, sound }
 
-private struct HeartSpawn: Identifiable {
+struct HeartSpawn: Identifiable {
     let id: Int
     let x: CGFloat
     let y: CGFloat
@@ -10,7 +10,7 @@ private struct HeartSpawn: Identifiable {
     let b: Color
 }
 
-private let HeartGrads: [(Color, Color)] = [
+let HeartGrads: [(Color, Color)] = [
     (Color(rgb: 0xA855F7), Color(rgb: 0xEC4899)),
     (Color(rgb: 0xFF3CAC), Color(rgb: 0x784BA0)),
     (Color(rgb: 0xFF6B6B), Color(rgb: 0xFF4FD8)),
@@ -31,9 +31,11 @@ struct HomeView: View {
     @State private var lane: HomeLane = .forYou
     @State private var muted = false
     @State private var index = 0
-    @State private var followed: Set<String> = []
     @State private var drag: CGFloat = 0
     @ObservedObject private var feed = FeedRepo.shared
+    // Follow state is one app-wide relation (feed card, search hit, follower
+    // list all flip together); the card's own flag is the server's first word.
+    @ObservedObject private var follows = FollowStore.shared
     @ObservedObject private var session = Xani.session
     @State private var paused = false
     @State private var holding = false
@@ -44,11 +46,15 @@ struct HomeView: View {
     @State private var heart: HeartSpawn?
     @State private var heartSeq = 0
 
+    private func isFollowed(_ post: FeedPost) -> Bool {
+        follows.isFollowing(post.authorId, fallback: post.following)
+    }
+
     var body: some View {
         let posts: [FeedPost] = {
             switch lane {
             case .live: return []
-            case .following: return feed.items.filter { followed.contains($0.creator.handle) }
+            case .following: return feed.items.filter(isFollowed)
             case .forYou: return feed.items
             }
         }()
@@ -120,10 +126,16 @@ struct HomeView: View {
                         post: feed.items.first(where: { $0.id == post.id }) ?? post,
                         comments: feed.comments[post.id] ?? [],
                         onClose: { overlay = .none },
-                        onSend: { body in feed.addComment(post.id, body) }
+                        onSend: { body in feed.addComment(post.id, body) },
+                        onLoadMore: { feed.loadMoreComments(post.id) }
                     )
                     .zIndex(50)
                     .onAppear { feed.loadComments(post.id) }
+                    // The post's realtime channel lives exactly as long as the sheet.
+                    .task(id: post.id) {
+                        let t = feed.watch(post.id)
+                        await withTaskCancellationHandler(operation: { await t.value }, onCancel: { t.cancel() })
+                    }
                 }
             case .sound:
                 if let post = overlayPost {
@@ -251,7 +263,7 @@ struct HomeView: View {
                         post: post,
                         liked: post.liked,
                         saved: post.saved,
-                        followed: followed.contains(post.creator.handle),
+                        followed: isFollowed(post),
                         spin: active && !muted && !reduceMotion && !paused && !holding && device != .low,
                         playing: active && overlay == .none && !paused && i == index && drag == 0,
                         paused: paused,
@@ -260,7 +272,7 @@ struct HomeView: View {
                         heart: i == index ? heart : nil,
                         onLike: { feed.toggleLike(post.id) },
                         onSave: { feed.toggleSave(post.id) },
-                        onFollow: { toggle(&followed, post.creator.handle) },
+                        onFollow: { follows.set(post.authorId, on: !isFollowed(post)) },
                         onMute: { muted.toggle() },
                         onComments: {
                             overlayPost = post
@@ -664,11 +676,7 @@ private struct DoubleTapHeartView: View {
     }
 }
 
-private func toggle<T: Hashable>(_ set: inout Set<T>, _ value: T) {
-    if set.contains(value) { set.remove(value) } else { set.insert(value) }
-}
-
-private extension SessionManager {
+extension SessionManager {
     /// The signed-in account id, 0 when signed out; keyed so a silent token
     /// renew does not re-bind the feed.
     var userId: Int64 {

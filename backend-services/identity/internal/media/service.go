@@ -361,7 +361,12 @@ func (s *Service) Complete(ctx context.Context, userID, id int64, in CompleteInp
 		return PostView{}, mapErr(err)
 	}
 	s.kick()
-	view := s.postView(post, asset, nil)
+	// Hydrated like every other read so the author rides along: the client
+	// paints this exact object in its grid and posting strip.
+	view, err := s.load(ctx, userID, post)
+	if err != nil {
+		view = s.postView(post, asset, nil)
+	}
 	s.hub.Publish(userID, live.Event{Kind: live.KindPost, Rev: post.ID, Data: view})
 	return view, nil
 }
@@ -428,6 +433,9 @@ type CountsView struct {
 type ViewerView struct {
 	Liked bool `json:"liked"`
 	Saved bool `json:"saved"`
+	// Following is "the viewer follows this post's author", so the card's
+	// follow button is right on first paint.
+	Following bool `json:"following"`
 }
 
 // PostView is the wire shape of a post.
@@ -542,6 +550,10 @@ func (s *Service) loadMany(ctx context.Context, viewerID int64, posts []store.Po
 	if err != nil {
 		return nil, err
 	}
+	following, err := s.st.FollowingFlags(ctx, viewerID, authorIDs)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]PostView, 0, len(posts))
 	for _, p := range posts {
 		v := s.postView(p, assets[p.AssetID], rends[p.AssetID])
@@ -551,7 +563,7 @@ func (s *Service) loadMany(ctx context.Context, viewerID int64, posts []store.Po
 				AvatarURL: a.AvatarURL, Verified: a.Verified,
 			}
 		}
-		v.Viewer = ViewerView{Liked: liked[p.ID], Saved: saved[p.ID]}
+		v.Viewer = ViewerView{Liked: liked[p.ID], Saved: saved[p.ID], Following: following[p.AuthorID]}
 		out = append(out, v)
 	}
 	return out, nil

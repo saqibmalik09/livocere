@@ -131,6 +131,16 @@ func New(d Deps) http.Handler {
 	post("/v1/posts/{id}/save", typeLimit, h.authed(h.postSave))
 	get("/v1/posts/{id}/comments", readLimit, h.authed(h.postComments))
 	post("/v1/posts/{id}/comments", loginLimit, h.authed(h.postComment))
+	get("/v1/posts/{id}/stream", streamLimit, h.authed(h.postStream))
+
+	// ─── authenticated: people + follow graph ──────────────────────────────
+	// Search answers per keystroke (index probes only). Follow is an idempotent
+	// set-operation that answers with both accounts' counters.
+	get("/v1/users/search", typeLimit, h.authed(h.userSearch))
+	get("/v1/users/{id}", readLimit, h.authed(h.userGet))
+	post("/v1/users/{id}/follow", typeLimit, h.authed(h.userFollow))
+	get("/v1/users/{id}/followers", readLimit, h.authed(h.userFollowers))
+	get("/v1/users/{id}/following", readLimit, h.authed(h.userFollowing))
 
 	// ─── authenticated + permission gated: roles and permissions ───────────
 	get("/v1/rbac/catalog", readLimit, h.authed(h.requirePerm("admin.view_dashboard", h.rbacCatalog)))

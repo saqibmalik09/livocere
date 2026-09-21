@@ -22,9 +22,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,11 +34,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
+import app.xani.core.net.PersonData
+import app.xani.core.net.Xani
+import app.xani.feature.social.FollowStore
+import app.xani.feature.social.PersonRow
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun ProfileStatsScreen(
@@ -128,16 +135,60 @@ internal fun ProfileStatsScreen(
                     if (i < 4) Box(Modifier.fillMaxWidth().padding(horizontal = rdp(20)).height(rdp(1)).background(ProfileTokens.Border))
                 }
             } else {
-                Column(Modifier.padding(horizontal = rdp(20), vertical = rdp(16))) {
-                    snapshot.people.forEachIndexed { i, person ->
-                        PeopleRow(copy, kind, person)
-                        if (i < snapshot.people.lastIndex) {
-                            Box(Modifier.fillMaxWidth().height(rdp(1)).background(ProfileTokens.Border))
-                        }
-                    }
-                }
+                PeopleList(copy, kind)
             }
             Spacer(Modifier.height(rdp(24)))
+        }
+    }
+}
+
+/**
+ * The real follow graph, keyset paged from the server. The follow button on each
+ * row is the app-wide relation, so unfollowing here flips the feed card too.
+ */
+@Composable
+private fun PeopleList(copy: Copy, kind: ProfileStatsKind) {
+    val me = ProfileStore.currentUserId
+    var items by remember(kind) { mutableStateOf<List<PersonData>>(emptyList()) }
+    var cursor by remember(kind) { mutableStateOf("") }
+    var loaded by remember(kind) { mutableStateOf(false) }
+    var loading by remember(kind) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    suspend fun fetch(after: String) {
+        if (me == 0L) return
+        loading = true
+        val r = if (kind == ProfileStatsKind.Followers) Xani.people.followers(me, after) else Xani.people.following(me, after)
+        r.value?.let { page ->
+            FollowStore.learn(page.items)
+            val seen = items.mapTo(HashSet()) { it.id }
+            items = if (after.isEmpty()) page.items else items + page.items.filter { seen.add(it.id) }
+            cursor = page.next
+            loaded = true
+        }
+        loading = false
+    }
+    LaunchedEffect(kind, me) { fetch("") }
+
+    Column(Modifier.padding(vertical = rdp(8))) {
+        if (loaded && items.isEmpty()) {
+            XaniText(
+                copy.t(Copy.ProfileNoPeople),
+                Type.Caption,
+                color = ProfileTokens.Muted,
+                fontSizeOverride = 14f,
+                modifier = Modifier.fillMaxWidth().padding(rdp(32)),
+                align = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+        items.forEachIndexed { i, p ->
+            PersonRow(person = p, copy = copy, dark = true)
+            if (i < items.lastIndex) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = rdp(20)).height(rdp(1)).background(ProfileTokens.Border))
+            }
+            if (i == items.lastIndex && cursor.isNotEmpty() && !loading) {
+                LaunchedEffect(p.id) { scope.launch { fetch(cursor) } }
+            }
         }
     }
 }
@@ -197,49 +248,6 @@ private fun SenderRow(person: ProfilePerson, rank: Int, diamonds: String) {
             XaniText("💎", Type.Caption, color = ProfileTokens.Text, fontSizeOverride = 13f)
             Spacer(Modifier.width(rdp(4)))
             XaniText(diamonds, Type.LabelBold, color = ProfileTokens.AccentDeep, fontSizeOverride = 14f)
-        }
-    }
-}
-
-@Composable
-private fun PeopleRow(copy: Copy, kind: ProfileStatsKind, person: ProfilePerson) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = rdp(12)),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Avatar(person, rdp(46))
-        Spacer(Modifier.width(rdp(12)))
-        Column(Modifier.weight(1f)) {
-            XaniText(person.name, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f)
-            XaniText(
-                if (person.mutual) "${person.handle} · ${copy.t(Copy.ProfileMutual)}" else person.handle,
-                Type.Micro,
-                color = ProfileTokens.Sub,
-                fontSizeOverride = 11f,
-            )
-        }
-        val label = when {
-            kind == ProfileStatsKind.Following && person.mutual -> copy.t(Copy.ProfileUnfollow)
-            kind == ProfileStatsKind.Following -> copy.t(Copy.ProfileFollowingBtn)
-            person.mutual -> copy.t(Copy.ProfileFollowBack)
-            else -> copy.t(Copy.ProfileFollow)
-        }
-        val muted = kind == ProfileStatsKind.Following && person.mutual
-        Box(
-            Modifier
-                .clip(RoundedCornerShape(rdp(20)))
-                .then(
-                    if (muted) Modifier
-                        .background(ProfileTokens.Bg2)
-                        .border(rdp(1), ProfileTokens.BorderStrong, RoundedCornerShape(rdp(20)))
-                    else Modifier.background(ProfileTokens.Cta),
-                )
-                .pressable(onClick = { })
-                .padding(horizontal = rdp(16), vertical = rdp(7)),
-        ) {
-            XaniText(label, Type.LabelBold, color = if (muted) ProfileTokens.Text else Color.White, fontSizeOverride = 12f)
         }
     }
 }

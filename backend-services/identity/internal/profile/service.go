@@ -133,6 +133,10 @@ type View struct {
 	UsernameCooldownDays int         `json:"username_cooldown_days"`
 	Balance              BalanceView `json:"balance"`
 	CreatedAt            time.Time   `json:"created_at"`
+	// Followers / Following are counters off the user row; they move with each
+	// follow toggle and are pushed on the stream so the screen never re-reads.
+	Followers int32 `json:"followers"`
+	Following int32 `json:"following"`
 }
 
 // Availability answers the username field while the user is still typing.
@@ -420,6 +424,8 @@ func viewOf(p store.Profile) View {
 			Coins: p.Coins, Diamonds: p.Diamonds, Beans: p.Beans, Rev: p.WalletRev,
 		},
 		CreatedAt: p.CreatedAt,
+		Followers: p.FollowerCount,
+		Following: p.FollowingCount,
 	}
 }
 

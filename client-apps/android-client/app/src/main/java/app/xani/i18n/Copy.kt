@@ -159,6 +159,11 @@ class Copy(private val lang: String) {
         const val HomePosting = "home.posting"
         const val HomeFailed = "home.failed"
         const val ProfileNoPosts = "profile.no_posts"
+        const val HomeSearchPeople = "home.search_people"
+        const val HomeSearchNoPeople = "home.search_no_people"
+        const val HomeSearchFollowers = "home.search_followers"
+        const val HomeFollowsYou = "home.follows_you"
+        const val ProfileNoPeople = "profile.no_people"
         const val InboxTitle = "inbox.title"
         const val InboxBody = "inbox.body"
         const val ProfileCopy = "profile.copy"
@@ -604,6 +609,11 @@ private val En = mapOf(
     Copy.HomePosting to "Posting…",
     Copy.HomeFailed to "Couldn't process",
     Copy.ProfileNoPosts to "No posts yet",
+    Copy.HomeSearchPeople to "People",
+    Copy.HomeSearchNoPeople to "No one found for \"{q}\"",
+    Copy.HomeSearchFollowers to "{n} followers",
+    Copy.HomeFollowsYou to "Follows you",
+    Copy.ProfileNoPeople to "No one here yet",
     Copy.InboxTitle to "Inbox",
     Copy.InboxBody to "Chats, notifications, and activity arrive next.",
     Copy.ProfileCopy to "Copy",

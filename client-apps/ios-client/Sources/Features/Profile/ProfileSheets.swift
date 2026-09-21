@@ -659,41 +659,12 @@ struct ProfileStatsView: View {
         .padding(.bottom, 24 * scale)
     }
 
+    /// The real follow graph, keyset paged from the server. The follow button on
+    /// each row is the app-wide relation, so unfollowing here flips the feed card.
     private var peopleBody: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(store.snapshot.people.enumerated()), id: \.element.id) { i, person in
-                HStack(spacing: 12 * scale) {
-                    avatar(person, 46 * scale)
-                    VStack(alignment: .leading, spacing: 2 * scale) {
-                        AppText(person.name, style: Type.labelBold, color: ProfileTokens.text, sizeOverride: 14)
-                        AppText(person.mutual ? "\(person.handle) · \(Copy.t(.profileMutual))" : person.handle, style: Type.micro, color: ProfileTokens.sub, sizeOverride: 11)
-                    }
-                    Spacer()
-                    let muted = kind == .following && person.mutual
-                    let label: String = {
-                        if kind == .following { return person.mutual ? Copy.t(.profileUnfollow) : Copy.t(.profileFollowingBtn) }
-                        return person.mutual ? Copy.t(.profileFollowBack) : Copy.t(.profileFollow)
-                    }()
-                    AppText(label, style: Type.labelBold, color: muted ? ProfileTokens.text : .white, sizeOverride: 12)
-                        .padding(.horizontal, 16 * scale)
-                        .padding(.vertical, 7 * scale)
-                        .background {
-                            if muted { ProfileTokens.bg2 } else { ProfileTokens.cta }
-                        }
-                        .overlay(
-                            Capsule().stroke(muted ? ProfileTokens.borderStrong : Color.clear, lineWidth: 1 * scale)
-                        )
-                        .clipShape(Capsule())
-                }
-                .padding(.horizontal, 20 * scale)
-                .padding(.vertical, 12 * scale)
-                if i < store.snapshot.people.count - 1 {
-                    Rectangle().fill(ProfileTokens.border).frame(height: 1).padding(.horizontal, 20 * scale)
-                }
-            }
-        }
-        .padding(.top, 16 * scale)
-        .padding(.bottom, 24 * scale)
+        PeopleList(kind: kind)
+            .padding(.top, 8 * scale)
+            .padding(.bottom, 24 * scale)
     }
 
     private func periodChip(_ title: String, _ value: ReceivingPeriod) -> some View {

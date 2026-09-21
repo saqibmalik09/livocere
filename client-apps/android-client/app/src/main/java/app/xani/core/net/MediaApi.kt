@@ -105,6 +105,8 @@ data class PostData(
     val counts: PostCounts = PostCounts(),
     val liked: Boolean = false,
     val saved: Boolean = false,
+    /** The viewer follows this post's author. */
+    val following: Boolean = false,
     val allowComments: Boolean = true,
     val mediaState: String = "",
     val width: Int = 0,
@@ -166,6 +168,7 @@ data class PostData(
                 counts = PostCounts.from(json.obj("counts")),
                 liked = viewer?.bool("liked") ?: false,
                 saved = viewer?.bool("saved") ?: false,
+                following = viewer?.bool("following") ?: false,
                 allowComments = json.bool("allow_comments", true),
                 mediaState = media?.str("state").orEmpty(),
                 width = media?.int("w") ?: 0,
@@ -343,6 +346,23 @@ class MediaApi internal constructor(private val api: ApiClient) {
         jsonOf("body" to body, "parent_id" to (if (parentId > 0) parentId.toString() else null)),
         authenticated = true,
     ) { data -> CommentData.from(data.obj("comment") ?: JSONObject()) to data.int("count") }
+
+    /**
+     * The per-post realtime channel while a comment sheet is open: new comments
+     * and counter moves from every other viewer. Runs until the caller's scope
+     * is cancelled.
+     */
+    internal suspend fun postStream(
+        postId: Long,
+        onComment: (CommentData, Int) -> Unit,
+        onCounts: (JSONObject) -> Unit,
+    ) = api.stream("/v1/posts/$postId/stream") { name, json ->
+        val data = json.obj("data") ?: JSONObject()
+        when (name) {
+            "comment" -> data.obj("comment")?.let { onComment(CommentData.from(it), data.int("count")) }
+            "counts" -> onCounts(data)
+        }
+    }
 
     private fun ack(json: JSONObject?, postId: Long) = ReactionAck(
         postId = json?.id("post_id")?.takeIf { it > 0 } ?: postId,

@@ -1,0 +1,156 @@
+package app.xani.feature.home
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import app.xani.core.device.DeviceClass
+import app.xani.core.device.rememberReduceMotion
+import app.xani.core.net.PostData
+import app.xani.core.net.Xani
+import app.xani.feature.main.LocalFeedBottomReserve
+import app.xani.feature.social.FollowStore
+import app.xani.i18n.Copy
+import app.xani.ui.components.pressable
+import kotlinx.coroutines.launch
+
+/**
+ * One post full-screen — opened from a profile grid cell. It is the same card the
+ * feed plays (same gestures, same like/comment/save rail), so a video plays with
+ * sound and a photo fills the screen at its real aspect. Like/save are optimistic
+ * against the server exactly as in the feed; comments share the feed's live
+ * comment channel.
+ */
+@Composable
+fun PostViewer(
+    post: PostData,
+    device: DeviceClass,
+    copy: Copy,
+    onClose: () -> Unit,
+) {
+    val reduceMotion = rememberReduceMotion()
+    val scope = rememberCoroutineScope()
+    var card by remember(post.id) { mutableStateOf(FeedRepo.toCard(post)) }
+    var muted by remember { mutableStateOf(false) }
+    var paused by remember { mutableStateOf(false) }
+    var holding by remember { mutableStateOf(false) }
+    var comments by remember { mutableStateOf(false) }
+    val relations by FollowStore.relations.collectAsState()
+    val following = relations[card.authorId]?.following ?: card.following
+
+    // The feed may already hold this post (the user scrolled past it): mirror its
+    // counters so the two surfaces never disagree.
+    val feed by FeedRepo.state.collectAsState()
+    LaunchedEffect(feed.items) {
+        feed.items.firstOrNull { it.id == post.id }?.let { card = it }
+    }
+
+    BackHandler { if (comments) comments = false else onClose() }
+
+    fun react(like: Boolean) {
+        val before = card
+        val on = if (like) !before.liked else !before.saved
+        card = if (like) before.copy(liked = on, likeCount = (before.likeCount + if (on) 1 else -1).coerceAtLeast(0))
+        else before.copy(saved = on, saveCount = (before.saveCount + if (on) 1 else -1).coerceAtLeast(0))
+        card = card.refreshCounts()
+        // If the feed has this card, its own optimistic path is the source of truth.
+        if (feed.items.any { it.id == post.id }) {
+            if (like) FeedRepo.toggleLike(post.id) else FeedRepo.toggleSave(post.id)
+            return
+        }
+        scope.launch {
+            val r = if (like) Xani.media.like(post.id, on) else Xani.media.save(post.id, on)
+            val ack = r.value
+            card = if (ack != null) {
+                if (like) card.copy(liked = ack.on, likeCount = ack.count) else card.copy(saved = ack.on, saveCount = ack.count)
+            } else if (!r.isSessionExpired) {
+                if (like) card.copy(liked = before.liked, likeCount = before.likeCount)
+                else card.copy(saved = before.saved, saveCount = before.saveCount)
+            } else card
+            card = card.refreshCounts()
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        CompositionLocalProvider(LocalFeedBottomReserve provides 0.dp) {
+            FeedPager(
+                posts = listOf(card),
+                active = !comments,
+                device = device,
+                reduceMotion = reduceMotion,
+                liked = if (card.liked) setOf(card.id) else emptySet(),
+                saved = if (card.saved) setOf(card.id) else emptySet(),
+                followed = if (following) setOf(card.creator.handle) else emptySet(),
+                muted = muted,
+                paused = paused,
+                holding = holding,
+                copy = copy,
+                onPauseToggle = { paused = !paused },
+                onHold = { holding = it },
+                onMute = { muted = !muted },
+                onLike = { react(like = true) },
+                onSave = { react(like = false) },
+                onFollow = { FollowStore.set(card.authorId, !following) },
+                onPage = {},
+                onComments = { comments = true },
+                onSound = {},
+            )
+        }
+
+        // Close — top-left, over the card.
+        Box(
+            Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(12.dp)
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(Color(0x66000000))
+                .pressable(onClick = onClose),
+            contentAlignment = Alignment.Center,
+        ) { BackChevron(Color.White) }
+
+        if (comments) {
+            val allComments by FeedRepo.comments.collectAsState()
+            LaunchedEffect(post.id) { FeedRepo.loadComments(post.id) }
+            DisposableEffect(post.id) {
+                val job = FeedRepo.watch(post.id)
+                onDispose { job.cancel() }
+            }
+            FeedCommentsSheet(
+                post = card,
+                comments = allComments[post.id].orEmpty(),
+                copy = copy,
+                onSend = { body -> FeedRepo.addComment(post.id, body) },
+                onLoadMore = { FeedRepo.loadMoreComments(post.id) },
+                onClose = { comments = false },
+            )
+        }
+    }
+}
+
+private fun FeedPost.refreshCounts() = copy(
+    likes = FeedRepo.compact(likeCount.toLong()),
+    comments = FeedRepo.compact(commentCount.toLong()),
+    saves = FeedRepo.compact(saveCount.toLong()),
+    shares = FeedRepo.compact(shareCount.toLong()),
+)

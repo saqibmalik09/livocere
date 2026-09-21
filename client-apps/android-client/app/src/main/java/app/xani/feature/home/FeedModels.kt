@@ -43,6 +43,8 @@ data class FeedPost(
     val saveCount: Int = 0,
     val shareCount: Int = 0,
     val allowComments: Boolean = true,
+    /** Server truth on first paint: the viewer follows this author. */
+    val following: Boolean = false,
 )
 
 enum class LiveKind { Video, Audio }

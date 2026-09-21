@@ -80,11 +80,22 @@ func (s *Store) RenditionsByAssets(ctx context.Context, assetIDs []int64) (map[i
 
 // Author is the slice of a profile a feed card shows.
 type Author struct {
-	ID        int64
-	Username  string
-	FullName  string
-	AvatarURL string
-	Verified  bool
+	ID            int64
+	Username      string
+	FullName      string
+	AvatarURL     string
+	Verified      bool
+	FollowerCount int32
+}
+
+// authorCols is the Author projection; every people list uses it.
+const authorCols = `u.id, u.username, coalesce(p.full_name,''), coalesce(p.avatar_url,''),
+	u.email_verified_at IS NOT NULL, u.follower_count`
+
+func scanAuthor(row rowScanner) (Author, error) {
+	var a Author
+	err := row.Scan(&a.ID, &a.Username, &a.FullName, &a.AvatarURL, &a.Verified, &a.FollowerCount)
+	return a, err
 }
 
 // AuthorsByIDs loads the authors of a page in one read.
@@ -94,7 +105,7 @@ func (s *Store) AuthorsByIDs(ctx context.Context, ids []int64) (map[int64]Author
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT u.id, u.username, coalesce(p.full_name,''), coalesce(p.avatar_url,''), u.email_verified_at IS NOT NULL
+		`SELECT `+authorCols+`
 		 FROM users u LEFT JOIN profiles p ON p.user_id = u.id
 		 WHERE u.id = ANY($1)`, ids)
 	if err != nil {
@@ -102,8 +113,8 @@ func (s *Store) AuthorsByIDs(ctx context.Context, ids []int64) (map[int64]Author
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var a Author
-		if err := rows.Scan(&a.ID, &a.Username, &a.FullName, &a.AvatarURL, &a.Verified); err != nil {
+		a, err := scanAuthor(rows)
+		if err != nil {
 			return nil, err
 		}
 		out[a.ID] = a

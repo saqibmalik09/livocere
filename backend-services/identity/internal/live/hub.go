@@ -30,7 +30,21 @@ const (
 	// KindPost carries a post's current state: sent when an upload completes
 	// (processing) and again when the pipeline finishes (live / failed).
 	KindPost = "post"
+	// KindComment is a new comment on a post, sent on the post's topic to every
+	// device with that post's comment sheet open.
+	KindComment = "comment"
+	// KindCounts is a post's counters after a like/save/comment, on the post's topic.
+	KindCounts = "counts"
 )
+
+// PostTopic maps a post id into the topic space. User topics are positive ids;
+// post topics are their negation, so the two can never collide in one hub.
+func PostTopic(postID int64) int64 { return -postID }
+
+// perPostTopic caps devices watching one post's comments. A viral post can have
+// far more than eight people in its comments at once; the process-wide `total`
+// remains the backstop.
+const perPostTopic = 4096
 
 const (
 	// queue is per subscriber. A phone that cannot drain 16 profile events is
@@ -99,10 +113,14 @@ func (h *Hub) Subscribe(topic int64) *Sub {
 		done:  make(chan struct{}),
 	}
 
+	capacity := perTopic
+	if topic < 0 {
+		capacity = perPostTopic
+	}
 	var evicted *Sub
 	h.mu.Lock()
 	subs := h.topics[topic]
-	if len(subs) >= perTopic {
+	if len(subs) >= capacity {
 		// The oldest device loses the stream and reconnects with a fresh read.
 		// Refusing the newest would strand the phone in the user's hand in favour
 		// of one they closed the app on.

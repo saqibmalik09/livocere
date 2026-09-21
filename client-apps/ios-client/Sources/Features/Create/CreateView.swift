@@ -67,6 +67,8 @@ private struct PostStudio: View {
     @State private var thumb: URL?
     /// A picked or captured file waiting for its caption. Non-nil shows the post form.
     @State private var composing: URL?
+    /// The user has watched the preview and tapped Next.
+    @State private var previewed = false
     @State private var recording = false
     @State private var elapsed = 0
     @State private var pick = false
@@ -142,16 +144,27 @@ private struct PostStudio: View {
                 .zIndex(5)
             }
             if let url = composing {
-                PostFormView(
-                    url: url,
-                    onClose: { composing = nil },
-                    onPosted: {
-                        // The strip in the shell owns progress from here; Create goes home.
-                        composing = nil
-                        onClose()
-                    }
-                )
-                .zIndex(6)
+                if !previewed {
+                    // Capture / pick → watch it back → Next → details form.
+                    MediaPreviewView(
+                        url: url,
+                        onBack: { composing = nil },
+                        onNext: { previewed = true }
+                    )
+                    .zIndex(6)
+                } else {
+                    PostFormView(
+                        url: url,
+                        onClose: { previewed = false },
+                        onPosted: {
+                            // The strip in the shell owns progress from here; Create goes home.
+                            composing = nil
+                            previewed = false
+                            onClose()
+                        }
+                    )
+                    .zIndex(6)
+                }
             }
         }
         .animation(.easeInOut(duration: 0.38), value: textPost)

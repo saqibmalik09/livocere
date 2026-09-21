@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -35,6 +36,7 @@ import app.xani.core.isolate.LocalFeatureHost
 import app.xani.core.net.AuthState
 import app.xani.core.net.Xani
 import app.xani.core.result.Envelope
+import app.xani.feature.social.FollowStore
 import app.xani.i18n.Copy
 import app.xani.ui.components.SearchIcon
 import app.xani.ui.components.XaniText
@@ -65,15 +67,12 @@ fun HomeScreen(
     var lane by rememberSaveable { mutableStateOf(HomeLane.ForYou) }
     var muted by rememberSaveable { mutableStateOf(false) }
     var page by rememberSaveable { mutableIntStateOf(0) }
-    var followed by rememberSaveable { mutableStateOf(listOf<String>()) }
     var paused by remember { mutableStateOf(false) }
     var holding by remember { mutableStateOf(false) }
     var overlay by remember { mutableStateOf(HomeOverlay.None) }
     var overlayPost by remember { mutableStateOf<FeedPost?>(null) }
     var viewing by remember { mutableStateOf<LiveTile?>(null) }
     var minimized by remember { mutableStateOf<LiveTile?>(null) }
-
-    val followedSet = remember(followed) { followed.toSet() }
 
     // The feed: disk head paints first, the network replaces it, pages stream in
     // ahead of the scroll. Liked/saved come from the cards themselves (server
@@ -93,6 +92,15 @@ fun HomeScreen(
         if (active && lane != HomeLane.Live) FeedRepo.ensureLoaded()
     }
 
+    // Follow state is one app-wide relation (feed card, search hit, follower
+    // list all flip together); the card's own flag is the server's first word.
+    val relations by FollowStore.relations.collectAsState()
+    val followedSet = remember(feedState.items, relations) {
+        feedState.items.asSequence()
+            .filter { relations[it.authorId]?.following ?: it.following }
+            .map { it.creator.handle }
+            .toSet()
+    }
     val posts: List<FeedPost> = when (lane) {
         HomeLane.Live -> emptyList()
         HomeLane.Following -> remember(feedState.items, followedSet) {
@@ -163,7 +171,11 @@ fun HomeScreen(
                         onMute = { muted = !muted },
                         onLike = { id -> FeedRepo.toggleLike(id) },
                         onSave = { id -> FeedRepo.toggleSave(id) },
-                        onFollow = { handle -> followed = followed.toggle(handle) },
+                        onFollow = { handle ->
+                            posts.firstOrNull { it.creator.handle == handle }?.let { p ->
+                                FollowStore.set(p.authorId, p.creator.handle !in followedSet)
+                            }
+                        },
                         onPage = {
                             if (it != page) paused = false
                             page = it
@@ -254,11 +266,17 @@ fun HomeScreen(
                 val current = posts.firstOrNull { it.id == post.id } ?: post
                 val allComments by FeedRepo.comments.collectAsState()
                 LaunchedEffect(post.id) { FeedRepo.loadComments(post.id) }
+                // The post's realtime channel lives exactly as long as the sheet.
+                DisposableEffect(post.id) {
+                    val job = FeedRepo.watch(post.id)
+                    onDispose { job.cancel() }
+                }
                 FeedCommentsSheet(
                     post = current,
                     comments = allComments[post.id].orEmpty(),
                     copy = copy,
                     onSend = { body -> FeedRepo.addComment(post.id, body) },
+                    onLoadMore = { FeedRepo.loadMoreComments(post.id) },
                     onClose = { overlay = HomeOverlay.None },
                 )
             }
@@ -432,6 +450,3 @@ private fun EmptyFeed(copy: Copy, offline: Boolean, onRetry: () -> Unit) {
         }
     }
 }
-
-private fun List<String>.toggle(value: String): List<String> =
-    if (value in this) this - value else this + value

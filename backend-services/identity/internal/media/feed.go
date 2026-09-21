@@ -149,8 +149,15 @@ func (s *Service) React(ctx context.Context, userID, postID int64, kind string, 
 		}
 		return ReactionView{}, err
 	}
-	return ReactionView{PostID: strconv.FormatInt(postID, 10), On: on, Count: count}, nil
+	view := ReactionView{PostID: strconv.FormatInt(postID, 10), On: on, Count: count}
+	// Everyone with this post open sees the counter move.
+	s.hub.Publish(live.PostTopic(postID), live.Event{Kind: live.KindCounts, Rev: 0,
+		Data: map[string]any{"post_id": view.PostID, kind: count}})
+	return view, nil
 }
+
+// SubscribePost opens a stream for one post's comment sheet.
+func (s *Service) SubscribePost(postID int64) *live.Sub { return s.hub.Subscribe(live.PostTopic(postID)) }
 
 // CommentView is one comment with its author.
 type CommentView struct {
@@ -190,6 +197,9 @@ func (s *Service) Comment(ctx context.Context, userID, postID, parentID int64, b
 	if err != nil {
 		return CommentView{}, 0, err
 	}
+	// Realtime: every sheet open on this post gets the comment and the new count.
+	s.hub.Publish(live.PostTopic(postID), live.Event{Kind: live.KindComment, Rev: c.ID,
+		Data: map[string]any{"comment": views[0], "count": count}})
 	return views[0], count, nil
 }
 

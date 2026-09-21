@@ -1,0 +1,143 @@
+package app.xani.feature.social
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import app.xani.core.media.RemoteImage
+import app.xani.core.net.MediaConfig
+import app.xani.core.net.PersonData
+import app.xani.feature.home.FeedRepo
+import app.xani.i18n.Copy
+import app.xani.ui.components.XaniText
+import app.xani.ui.components.pressable
+import app.xani.ui.theme.Type
+import app.xani.ui.theme.rdp
+
+/** Palette used for every avatar fallback so a person looks the same on every surface. */
+private val Tints = listOf(
+    0xFF8B5CF6 to 0xFFEC4899, 0xFF10B981 to 0xFF3B82F6, 0xFFF59E0B to 0xFFEF4444,
+    0xFF06B6D4 to 0xFF8B5CF6, 0xFFEC4899 to 0xFFF59E0B, 0xFF34D399 to 0xFF60A5FA,
+)
+
+internal fun tintsFor(id: Long): Pair<Long, Long> = Tints[((id ushr 5) % Tints.size).toInt().coerceAtLeast(0)]
+
+/** Avatar: the person's picture when they have one, initials on their gradient otherwise. */
+@Composable
+fun PersonAvatar(id: Long, name: String, avatarUrl: String, size: Dp) {
+    val (a, b) = tintsFor(id)
+    Box(
+        Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(Brush.linearGradient(listOf(Color(a), Color(b)))),
+        contentAlignment = Alignment.Center,
+    ) {
+        val url = if (avatarUrl.startsWith("http")) avatarUrl else MediaConfig.url(avatarUrl.ifEmpty { null })
+        if (url.isNotEmpty()) {
+            RemoteImage(url = url, modifier = Modifier.size(size), maxEdge = 160, fallback = Color.Transparent)
+        } else {
+            XaniText(FeedRepo.initials(name), Type.LabelBold, color = Color.White, fontSizeOverride = (size.value * 0.36f))
+        }
+    }
+}
+
+/**
+ * One person as every list shows them, with the follow button bound to
+ * [FollowStore] — so a tap here flips the same button on the feed card.
+ */
+@Composable
+fun PersonRow(
+    person: PersonData,
+    copy: Copy,
+    dark: Boolean = false,
+    onOpen: (PersonData) -> Unit = {},
+) {
+    val relations by FollowStore.relations.collectAsState()
+    val rel = relations[person.id]
+    val following = rel?.following ?: person.following
+    val followers = rel?.followers?.takeIf { it >= 0 } ?: person.followers
+    val ink = if (dark) Color.White else Color(0xFF111111)
+    val sub = if (dark) Color(0xFFAAAAAA) else Color(0xFF888888)
+    val display = person.fullName.ifBlank { person.username }
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .pressable(onClick = { onOpen(person) })
+            .padding(horizontal = rdp(18), vertical = rdp(10)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PersonAvatar(person.id, display, person.avatarUrl, rdp(46))
+        Spacer(Modifier.width(rdp(12)))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                XaniText(display, Type.LabelBold, color = ink, fontSizeOverride = 14f)
+                if (person.verified) {
+                    Spacer(Modifier.width(rdp(4)))
+                    XaniText("✓", Type.LabelBold, color = Color(0xFF7C3AED), fontSizeOverride = 12f)
+                }
+            }
+            val meta = buildString {
+                append('@').append(person.username)
+                append(" · ").append(copy.t(Copy.HomeSearchFollowers, "n" to FeedRepo.compact(followers.toLong())))
+                if (person.followsYou) append(" · ").append(copy.t(Copy.HomeFollowsYou))
+            }
+            XaniText(meta, Type.Micro, color = sub, fontSizeOverride = 11f, modifier = Modifier.padding(top = rdp(2)))
+        }
+        Spacer(Modifier.width(rdp(10)))
+        FollowButton(
+            following = following,
+            followsYou = person.followsYou,
+            copy = copy,
+            dark = dark,
+            onClick = { FollowStore.set(person.id, !following) },
+        )
+    }
+}
+
+@Composable
+fun FollowButton(following: Boolean, followsYou: Boolean, copy: Copy, dark: Boolean = false, onClick: () -> Unit) {
+    val label = when {
+        following -> copy.t(Copy.ProfileFollowingBtn)
+        followsYou -> copy.t(Copy.ProfileFollowBack)
+        else -> copy.t(Copy.ProfileFollow)
+    }
+    val shape = RoundedCornerShape(rdp(20))
+    Box(
+        Modifier
+            .clip(shape)
+            .then(
+                if (following) Modifier
+                    .background(if (dark) Color(0xFF1F1F23) else Color(0xFFF3F3F3))
+                    .border(rdp(1), if (dark) Color(0xFF3A3A40) else Color(0xFFDDDDDD), shape)
+                else Modifier.background(Color(0xFF7C3AED)),
+            )
+            .pressable(onClick = onClick)
+            .padding(horizontal = rdp(16), vertical = rdp(7)),
+    ) {
+        XaniText(
+            label,
+            Type.LabelBold,
+            color = if (following) (if (dark) Color.White else Color(0xFF111111)) else Color.White,
+            fontSizeOverride = 12f,
+        )
+    }
+}

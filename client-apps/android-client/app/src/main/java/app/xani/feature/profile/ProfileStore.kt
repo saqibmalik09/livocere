@@ -106,6 +106,14 @@ data class ProfilePerson(
     val tintB: Long,
     val mutual: Boolean = false,
     val diamonds: String = "",
+    val userId: Long = 0,
+    val avatarUrl: String = "",
+    val verified: Boolean = false,
+    /** The signed-in user follows this person. */
+    val following: Boolean = false,
+    /** This person follows the signed-in user. */
+    val followsYou: Boolean = false,
+    val followers: String = "",
 )
 
 @Immutable
@@ -220,6 +228,9 @@ object ProfileStore {
 
     @Volatile
     private var userId = 0L
+
+    /** The signed-in account's id; 0 before sign-in. */
+    val currentUserId: Long get() = userId
 
     /** Highest rev seen from the server; anything older is a stale event. */
     @Volatile
@@ -539,9 +550,19 @@ object ProfileStore {
                 beans = compact(data.balance.beans),
                 balanceCoins = compact(data.balance.coins),
                 usernameCooldownDays = data.usernameCooldownDays,
+                followers = compact(data.followers.toLong()),
+                following = compact(data.following.toLong()),
             )
         }
         persist(data)
+    }
+
+    /**
+     * The follow ack carries the caller's own following count; apply it at once
+     * so Profile is right before (or without) the stream's profile event.
+     */
+    fun setFollowing(count: Int) {
+        _state.update { it.copy(following = compact(count.toLong())) }
     }
 
     /** Wallet events carry only money, so they can always be applied. */
@@ -637,8 +658,8 @@ private val Seed = ProfileSnapshot(
     status = "",
     gender = ProfileGender.PreferNot,
     verified = false,
-    following = "247",
-    followers = "18.4K",
+    following = "0",
+    followers = "0",
     receiving = "3.2K",
     coins = "0",
     diamonds = "0",

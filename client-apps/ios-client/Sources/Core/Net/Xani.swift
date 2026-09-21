@@ -53,6 +53,9 @@ enum Xani {
     /// Typed media upload + post endpoints.
     static var media: MediaApi { MediaApi(api: api) }
 
+    /// Typed people, search and follow-graph endpoints.
+    static var people: PeopleApi { PeopleApi(api: api) }
+
     private static var started = false
 
     /// Binds the transport to the session and restores any persisted login.

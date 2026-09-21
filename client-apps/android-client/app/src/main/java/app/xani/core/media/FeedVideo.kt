@@ -1,8 +1,10 @@
 package app.xani.core.media
 
+import android.content.Context
 import android.graphics.SurfaceTexture
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.net.Uri
 import android.util.Log
 import android.view.Surface
 import android.view.TextureView
@@ -17,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import app.xani.core.isolate.runFeature
 import java.util.concurrent.Executors
@@ -39,7 +42,8 @@ fun FeedVideo(
     modifier: Modifier = Modifier,
     onFirstFrame: () -> Unit = {},
 ) {
-    val holder = remember(url) { PlayerHolder(url) }
+    val appContext = LocalContext.current.applicationContext
+    val holder = remember(url) { PlayerHolder(url, appContext) }
     var rendered by remember(url) { mutableStateOf(false) }
 
     LaunchedEffect(holder) {
@@ -77,7 +81,11 @@ fun FeedVideo(
 
 private val playerExec = Executors.newSingleThreadExecutor { r -> Thread(r, "xani-video").apply { isDaemon = true } }
 
-private class PlayerHolder(private val url: String) {
+/**
+ * [url] is an https rendition in the feed, or a `content://` / `file://` URI for
+ * a local preview (capture, gallery pick) — the latter needs a context to resolve.
+ */
+private class PlayerHolder(private val url: String, private val context: Context) {
     private var player: MediaPlayer? = null
     private var surface: Surface? = null
     private var prepared = false
@@ -117,7 +125,11 @@ private class PlayerHolder(private val url: String) {
             Log.w("FeedVideo", "error what=$what extra=$extra")
             true // swallow: the poster stays; no crash, no dialog
         }
-        mp.setDataSource(url)
+        if (url.startsWith("content://") || url.startsWith("file://")) {
+            mp.setDataSource(context, Uri.parse(url))
+        } else {
+            mp.setDataSource(url)
+        }
         synchronized(this) {
             player = mp
             surface?.let { mp.setSurface(it) }

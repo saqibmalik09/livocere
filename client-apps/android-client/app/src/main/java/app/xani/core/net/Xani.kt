@@ -74,6 +74,9 @@ object Xani {
     /** Typed upload + post endpoints bound to the live session. */
     val media: MediaApi get() = MediaApi(api)
 
+    /** Typed people, search and follow-graph endpoints bound to the live session. */
+    val people: PeopleApi get() = PeopleApi(api)
+
     fun init(context: Context, googleProvider: GoogleIdTokenProvider = NoGoogleSignIn) {
         if (initialized) return
         synchronized(this) {

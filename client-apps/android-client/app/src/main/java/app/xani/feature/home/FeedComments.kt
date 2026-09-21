@@ -70,6 +70,7 @@ internal fun FeedCommentsSheet(
     copy: Copy,
     onClose: () -> Unit,
     onSend: (String) -> Unit = {},
+    onLoadMore: () -> Unit = {},
 ) {
     val enter = remember { Animatable(1f) } // 1 = offscreen, 0 = settled
     val scope = rememberCoroutineScope()
@@ -186,6 +187,8 @@ internal fun FeedCommentsSheet(
                         }
                     }
                     items(comments, key = { it.id }) { c ->
+                        // Ask for the next older page while the last row is still off-screen.
+                        if (c.id == comments.lastOrNull()?.id) LaunchedEffect(c.id) { onLoadMore() }
                         CommentRow(
                             comment = c,
                             copy = copy,

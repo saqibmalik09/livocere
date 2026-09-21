@@ -13,6 +13,8 @@ import app.xani.core.net.MediaConfig
 import app.xani.core.net.PostData
 import app.xani.core.net.PostPage
 import app.xani.core.net.Xani
+import app.xani.feature.profile.ProfileStore
+import app.xani.feature.social.FollowStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -44,6 +46,8 @@ object FeedRepo {
     private const val KEY_USER = "user"
     private const val LOAD_AHEAD = 4
     private const val WARM_AHEAD = 3
+    /** Anything older than this is re-read when Home comes back on screen. */
+    private const val STALE_MS = 90_000L
 
     @Immutable
     data class State(
@@ -74,6 +78,17 @@ object FeedRepo {
     private var userId = 0L
     private var loadJob: Job? = null
 
+    /** Wall-clock of the last successful head read from the server; 0 = never this process. */
+    @Volatile
+    private var revalidatedAt = 0L
+
+    /** The pager's settled index; a refresh only swaps the list when the user is at the top. */
+    @Volatile
+    private var currentPage = 0
+
+    /** A fresh head fetched while the user was scrolled deep; applied when they return to the top. */
+    private var pendingHead: Pair<List<FeedPost>, String>? = null
+
     /** Rung ceiling per device class: a Low phone decodes 360p, not 1080p. */
     private fun rungFor(device: DeviceClass) = when (device) {
         DeviceClass.Low -> 360
@@ -100,6 +115,8 @@ object FeedRepo {
     fun signedIn(id: Long) {
         if (userId != 0L && userId != id) {
             _state.value = State()
+            revalidatedAt = 0L
+            pendingHead = null
             prefs?.edit()?.remove(KEY_HEAD)?.apply()
         }
         userId = id
@@ -108,15 +125,23 @@ object FeedRepo {
 
     fun signedOut() {
         userId = 0L
+        revalidatedAt = 0L
+        pendingHead = null
         _state.value = State()
         _comments.value = emptyMap()
+        synchronized(commentJobs) { commentCursor.clear() }
+        FollowStore.signedOut()
         prefs?.edit()?.remove(KEY_HEAD)?.remove(KEY_USER)?.apply()
     }
 
-    /** First composition of Home: paint cache, then revalidate the head once. */
+    /**
+     * Home came on screen. The cache (or the user's own post) may already be
+     * painted, but that is not the server's word: read the head if this process
+     * has never done so, or if the last read is older than [STALE_MS].
+     */
     fun ensureLoaded() {
-        if (_state.value.loaded || _state.value.refreshing) return
-        refresh()
+        if (_state.value.refreshing) return
+        if (revalidatedAt == 0L || System.currentTimeMillis() - revalidatedAt > STALE_MS) refresh()
     }
 
     fun refresh() {
@@ -126,15 +151,33 @@ object FeedRepo {
             val r = Xani.media.feed()
             val page = r.value
             if (page != null) {
+                revalidatedAt = System.currentTimeMillis()
                 prefs?.edit()?.putString(KEY_HEAD, page.raw)?.apply()
                 val items = page.items.map(::toCard)
-                _state.update {
-                    it.copy(items = items, cursor = page.next, refreshing = false, fromCache = false, offline = false, loaded = true)
+                val s = _state.value
+                // Swapping the list under a user who is ten cards deep would jump
+                // them; keep the fresh head until they are back at the top.
+                if (currentPage <= 0 || s.items.isEmpty() || s.fromCache) {
+                    pendingHead = null
+                    applyHead(items, page.next)
+                } else {
+                    pendingHead = items to page.next
+                    _state.update { it.copy(refreshing = false, offline = false, loaded = true) }
                 }
                 warm(items, 0)
             } else {
                 _state.update { it.copy(refreshing = false, offline = r.isOffline, loaded = it.items.isNotEmpty()) }
             }
+        }
+    }
+
+    private fun applyHead(items: List<FeedPost>, next: String) {
+        _state.update { s ->
+            // Anything already on screen that the head no longer lists (a post the
+            // user just published that is newer than the cached head) stays in front.
+            val ids = items.mapTo(HashSet()) { it.id }
+            val keepAhead = s.items.filter { it.id !in ids && it.id > (items.firstOrNull()?.id ?: 0L) }
+            s.copy(items = keepAhead + items, cursor = next, refreshing = false, fromCache = false, offline = false, loaded = true)
         }
     }
 
@@ -159,8 +202,15 @@ object FeedRepo {
         }
     }
 
-    /** The pager's settled index; drives prefetch and the next page. */
+    /** The pager's settled index; drives prefetch, the next page, and a held head. */
     fun onPage(index: Int) {
+        currentPage = index
+        if (index == 0) {
+            pendingHead?.let { (items, next) ->
+                pendingHead = null
+                applyHead(items, next)
+            }
+        }
         val s = _state.value
         if (index >= s.items.size - LOAD_AHEAD) loadMore()
         warm(s.items, index + 1)
@@ -210,13 +260,45 @@ object FeedRepo {
 
     // ─── comments ────────────────────────────────────────────────────────────
 
+    /** postId → cursor for the next (older) page; absent = not loaded, "" = all loaded. */
+    private val commentCursor = HashMap<Long, String>()
+    private val commentJobs = HashMap<Long, Job>()
+
     fun loadComments(postId: Long) {
-        scope.launch {
+        synchronized(commentJobs) { if (commentJobs[postId]?.isActive == true) return }
+        val job = scope.launch {
             val r = Xani.media.comments(postId)
-            r.value?.let { (list, _) ->
-                _comments.update { it + (postId to list.map(::toComment)) }
+            r.value?.let { (list, next) ->
+                synchronized(commentJobs) { commentCursor[postId] = next }
+                _comments.update { m ->
+                    // A comment that arrived live while this read was in flight stays.
+                    val live = m[postId].orEmpty().filter { c -> list.none { it.id == c.id } }
+                    m + (postId to live + list.map(::toComment))
+                }
             }
         }
+        synchronized(commentJobs) { commentJobs[postId] = job }
+    }
+
+    /** The sheet reached its last row: fetch the next older page, if any. */
+    fun loadMoreComments(postId: Long) {
+        val cursor = synchronized(commentJobs) {
+            if (commentJobs[postId]?.isActive == true) return
+            commentCursor[postId]
+        } ?: return
+        if (cursor.isEmpty()) return
+        val job = scope.launch {
+            val r = Xani.media.comments(postId, cursor = cursor)
+            r.value?.let { (list, next) ->
+                synchronized(commentJobs) { commentCursor[postId] = next }
+                _comments.update { m ->
+                    val cur = m[postId].orEmpty()
+                    val seen = cur.mapTo(HashSet()) { it.id }
+                    m + (postId to cur + list.map(::toComment).filter { seen.add(it.id) })
+                }
+            }
+        }
+        synchronized(commentJobs) { commentJobs[postId] = job }
     }
 
     fun addComment(postId: Long, body: String) {
@@ -224,16 +306,49 @@ object FeedRepo {
         if (text.isEmpty()) return
         scope.launch {
             val r = Xani.media.comment(postId, text)
-            r.value?.let { (c, count) ->
-                _comments.update { m -> m + (postId to listOf(toComment(c)) + m[postId].orEmpty()) }
-                patch(postId) { it.copy(commentCount = count) }
-            }
+            r.value?.let { (c, count) -> receiveComment(c, count) }
         }
+    }
+
+    /**
+     * Holds the post's realtime channel while its comment sheet is open: every
+     * comment from any viewer lands in the list as it is written, and the counters
+     * move with the room. Cancel the returned job when the sheet closes.
+     */
+    fun watch(postId: Long): Job = scope.launch {
+        Xani.media.postStream(
+            postId,
+            onComment = { c, count -> receiveComment(c, count) },
+            onCounts = { data ->
+                val likes = data.optInt("like", -1)
+                val saves = data.optInt("save", -1)
+                patch(postId) { p ->
+                    p.copy(
+                        likeCount = if (likes >= 0) likes else p.likeCount,
+                        saveCount = if (saves >= 0) saves else p.saveCount,
+                    )
+                }
+            },
+        )
+    }
+
+    /** One entry point for a comment from our own send and from the stream: dedupe by id. */
+    private fun receiveComment(c: CommentData, count: Int) {
+        val postId = c.postId
+        _comments.update { m ->
+            val cur = m[postId].orEmpty()
+            if (cur.any { it.id == c.id }) m else m + (postId to listOf(toComment(c)) + cur)
+        }
+        if (count > 0) patch(postId) { it.copy(commentCount = count) }
     }
 
     // ─── live ────────────────────────────────────────────────────────────────
 
-    /** The author's own post went live: put it at the head so it shows for them at once. */
+    /**
+     * The author's own post went live: put it at the head so it shows for them at
+     * once. This is a local insert, not a server read — it never marks the feed
+     * as revalidated, so the next Home open still asks for everyone else's posts.
+     */
     private fun onPostEvent(post: PostData) {
         if (!post.isLive || post.visibility != "public") return
         val card = toCard(post)
@@ -241,6 +356,7 @@ object FeedRepo {
             if (s.items.any { it.id == post.id }) s
             else s.copy(items = listOf(card) + s.items, loaded = true)
         }
+        pendingHead?.let { (items, next) -> if (items.none { it.id == post.id }) pendingHead = (listOf(card) + items) to next }
     }
 
     // ─── mapping ─────────────────────────────────────────────────────────────
@@ -253,7 +369,14 @@ object FeedRepo {
     }
 
     internal fun toCard(p: PostData): FeedPost {
-        val a = p.author
+        var a = p.author
+        if (a.username.isEmpty() && p.authorId != 0L && p.authorId == userId) {
+            // The author's own post before the server hydrated it (an upload just
+            // completed): the profile cache knows exactly who that is.
+            val me = ProfileStore.state.value
+            a = a.copy(username = me.username, fullName = me.displayName, verified = me.verified)
+        }
+        if (p.authorId != 0L && p.authorId != userId) FollowStore.learn(p.authorId, p.following)
         val handle = if (a.username.isNotEmpty()) "@${a.username}" else "@user"
         val name = a.fullName.ifBlank { a.username }
         val kind = when (p.kind) {
@@ -285,6 +408,7 @@ object FeedRepo {
             saveCount = p.counts.saves,
             shareCount = p.counts.shares,
             allowComments = p.allowComments,
+            following = p.following,
         ).withCounts()
     }
 
@@ -295,14 +419,18 @@ object FeedRepo {
         shares = compact(shareCount.toLong()),
     )
 
-    private fun toComment(c: CommentData) = FeedComment(
-        id = c.id,
-        user = c.author.username.ifBlank { "user" },
-        text = c.body,
-        time = relativeTime(c.createdAt),
-        likes = c.likes,
-        color = paletteFor(c.author.id),
-    )
+    private fun toComment(c: CommentData): FeedComment {
+        var user = c.author.username
+        if (user.isEmpty() && c.author.id != 0L && c.author.id == userId) user = ProfileStore.state.value.username
+        return FeedComment(
+            id = c.id,
+            user = user.ifBlank { "user" },
+            text = c.body,
+            time = relativeTime(c.createdAt),
+            likes = c.likes,
+            color = paletteFor(c.author.id),
+        )
+    }
 
     private val palette = longArrayOf(0xFF7C3AED, 0xFFEC4899, 0xFF0EA5E9, 0xFFF59E0B, 0xFF10B981, 0xFF6366F1, 0xFFEF4444, 0xFFF472B6)
 

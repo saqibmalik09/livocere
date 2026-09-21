@@ -33,6 +33,8 @@ struct FeedPost: Identifiable, Equatable {
     var saveCount = 0
     var shareCount = 0
     var allowComments = true
+    /// Server truth on first paint: the viewer follows this author.
+    var following = false
 }
 
 enum LiveKind { case video, audio }
@@ -138,6 +140,13 @@ final class FeedRepo: ObservableObject {
 
     private var cursor = ""
     private var userId: Int64 = 0
+    /// Last successful head read from the server; nil = never this process.
+    private var revalidatedAt: Date?
+    /// The pager's settled index; a refresh only swaps the list at the top.
+    private var currentPage = 0
+    /// A fresh head fetched while the user was scrolled deep.
+    private var pendingHead: ([FeedPost], String)?
+    private let staleAfter: TimeInterval = 90
     private let defaults = UserDefaults.standard
     private let keyHead = "xani.feed.head"
     private let keyUser = "xani.feed.user"
@@ -162,6 +171,8 @@ final class FeedRepo: ObservableObject {
             items = []
             cursor = ""
             loaded = false
+            revalidatedAt = nil
+            pendingHead = nil
             defaults.removeObject(forKey: keyHead)
         }
         userId = id
@@ -173,14 +184,22 @@ final class FeedRepo: ObservableObject {
         userId = 0
         items = []
         comments = [:]
+        commentCursor = [:]
+        FollowStore.shared.signedOut()
         cursor = ""
         loaded = false
+        revalidatedAt = nil
+        pendingHead = nil
         defaults.removeObject(forKey: keyHead)
         defaults.removeObject(forKey: keyUser)
     }
 
+    /// Home came on screen. The cache (or the user's own post) may already be
+    /// painted, but that is not the server's word: read the head if this process
+    /// never has, or if the last read is stale.
     func ensureLoaded() {
-        if loaded || refreshing { return }
+        if refreshing { return }
+        if let at = revalidatedAt, Date().timeIntervalSince(at) < staleAfter { return }
         refresh()
     }
 
@@ -190,9 +209,17 @@ final class FeedRepo: ObservableObject {
         Task {
             let r = await Xani.media.feed()
             if let page = r.value {
+                revalidatedAt = Date()
                 persistHead(page)
-                items = page.items.map(card)
-                cursor = page.next
+                let fresh = page.items.map(card)
+                // Swapping the list under a user ten cards deep would jump them;
+                // hold the fresh head until they are back at the top.
+                if currentPage <= 0 || items.isEmpty {
+                    pendingHead = nil
+                    applyHead(fresh, page.next)
+                } else {
+                    pendingHead = (fresh, page.next)
+                }
                 loaded = true
                 offline = false
                 warm(from: 0)
@@ -202,6 +229,15 @@ final class FeedRepo: ObservableObject {
             }
             refreshing = false
         }
+    }
+
+    private func applyHead(_ fresh: [FeedPost], _ next: String) {
+        // A post the user just published that is newer than the head stays in front.
+        let ids = Set(fresh.map(\.id))
+        let newest = fresh.first?.id ?? 0
+        let keepAhead = items.filter { !ids.contains($0.id) && $0.id > newest }
+        items = keepAhead + fresh
+        cursor = next
     }
 
     func loadMore() {
@@ -224,8 +260,13 @@ final class FeedRepo: ObservableObject {
         }
     }
 
-    /// The pager's settled index; drives the next page and poster warming.
+    /// The pager's settled index; drives the next page, poster warming, and a held head.
     func onPage(_ index: Int) {
+        currentPage = index
+        if index == 0, let (fresh, next) = pendingHead {
+            pendingHead = nil
+            applyHead(fresh, next)
+        }
         if index >= items.count - loadAhead { loadMore() }
         warm(from: index + 1)
     }
@@ -272,11 +313,36 @@ final class FeedRepo: ObservableObject {
 
     // MARK: - Comments
 
+    /// postId → cursor for the next (older) page; absent = not loaded, "" = all loaded.
+    private var commentCursor: [Int64: String] = [:]
+    private var commentLoading: Set<Int64> = []
+
     func loadComments(_ postId: Int64) {
+        guard !commentLoading.contains(postId) else { return }
+        commentLoading.insert(postId)
         Task {
             if let page = await Xani.media.comments(postId).value {
-                comments[postId] = page.items.map(comment)
+                commentCursor[postId] = page.nextCursor ?? ""
+                // A comment that arrived live while this read was in flight stays.
+                let ids = Set(page.items.map(\.id))
+                let live = (comments[postId] ?? []).filter { !ids.contains($0.id) }
+                comments[postId] = live + page.items.map(comment)
             }
+            commentLoading.remove(postId)
+        }
+    }
+
+    /// The sheet reached its last row: fetch the next older page, if any.
+    func loadMoreComments(_ postId: Int64) {
+        guard !commentLoading.contains(postId), let c = commentCursor[postId], !c.isEmpty else { return }
+        commentLoading.insert(postId)
+        Task {
+            if let page = await Xani.media.comments(postId, cursor: c).value {
+                commentCursor[postId] = page.nextCursor ?? ""
+                var seen = Set((comments[postId] ?? []).map(\.id))
+                comments[postId] = (comments[postId] ?? []) + page.items.map(comment).filter { seen.insert($0.id).inserted }
+            }
+            commentLoading.remove(postId)
         }
     }
 
@@ -285,18 +351,51 @@ final class FeedRepo: ObservableObject {
         guard !text.isEmpty else { return }
         Task {
             if let (c, count) = await Xani.media.comment(postId, body: text).value {
-                comments[postId] = [comment(c)] + (comments[postId] ?? [])
-                patch(postId) { $0.commentCount = count }
+                receive(c, count: count)
             }
         }
     }
 
+    /// Holds the post's realtime channel while its comment sheet is open: every
+    /// comment from any viewer lands as it is written and the counters move with
+    /// the room. Cancel the returned task when the sheet closes.
+    func watch(_ postId: Int64) -> Task<Void, Never> {
+        Task {
+            await Xani.media.postStream(
+                postId,
+                onComment: { c, count in Task { @MainActor in FeedRepo.shared.receive(c, count: count) } },
+                onCounts: { likes, saves in
+                    Task { @MainActor in
+                        FeedRepo.shared.patch(postId) { p in
+                            if let likes { p.likeCount = likes }
+                            if let saves { p.saveCount = saves }
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    /// One entry point for a comment from our own send and from the stream: dedupe by id.
+    private func receive(_ c: CommentData, count: Int) {
+        let cur = comments[c.postId] ?? []
+        if !cur.contains(where: { $0.id == c.id }) { comments[c.postId] = [comment(c)] + cur }
+        if count > 0 { patch(c.postId) { $0.commentCount = count } }
+    }
+
     // MARK: - Live
 
+    /// The author's own post went live. A local insert, not a server read — it
+    /// never counts as revalidation, so the next Home open still asks for
+    /// everyone else's posts.
     private func onPostEvent(_ p: PostData) {
         guard p.isLive, p.visibility == "public", !items.contains(where: { $0.id == p.id }) else { return }
-        items.insert(card(p), at: 0)
+        let c = card(p)
+        items.insert(c, at: 0)
         loaded = true
+        if let (fresh, next) = pendingHead, !fresh.contains(where: { $0.id == p.id }) {
+            pendingHead = ([c] + fresh, next)
+        }
     }
 
     // MARK: - Mapping
@@ -353,7 +452,14 @@ final class FeedRepo: ObservableObject {
     }
 
     func card(_ p: PostData) -> FeedPost {
-        let a = p.author
+        var a = p.author
+        if a.username.isEmpty, p.authorId != 0, p.authorId == userId {
+            // The author's own post before the server hydrated it (an upload just
+            // completed): the profile cache knows exactly who that is.
+            let me = ProfileStore.shared.snapshot
+            a.username = me.username; a.fullName = me.displayName; a.verified = me.verified
+        }
+        if p.authorId != 0, p.authorId != userId { FollowStore.shared.learn(p.authorId, following: p.following) }
         let handle = a.username.isEmpty ? "@user" : "@\(a.username)"
         let name = a.fullName.isEmpty ? a.username : a.fullName
         let kind: FeedKind = p.kind == "photo" ? .photo : (p.kind == "text" ? .text : .video)
@@ -372,12 +478,13 @@ final class FeedRepo: ObservableObject {
             liked: p.liked, saved: p.saved,
             likeCount: p.counts.likes, commentCount: p.counts.comments,
             saveCount: p.counts.saves, shareCount: p.counts.shares,
-            allowComments: p.allowComments
+            allowComments: p.allowComments,
+            following: p.following
         )
         return Self.withCounts(post)
     }
 
-    private static func withCounts(_ p: FeedPost) -> FeedPost {
+    static func withCounts(_ p: FeedPost) -> FeedPost {
         var q = p
         q.likes = compact(Int64(p.likeCount))
         q.comments = compact(Int64(p.commentCount))
@@ -387,9 +494,11 @@ final class FeedRepo: ObservableObject {
     }
 
     private func comment(_ c: CommentData) -> FeedComment {
-        FeedComment(
+        var user = c.author.username
+        if user.isEmpty, c.author.id != 0, c.author.id == userId { user = ProfileStore.shared.snapshot.username }
+        return FeedComment(
             id: c.id,
-            user: c.author.username.isEmpty ? "user" : c.author.username,
+            user: user.isEmpty ? "user" : user,
             text: c.body,
             time: Self.relativeTime(c.createdAt),
             likes: c.likes,
