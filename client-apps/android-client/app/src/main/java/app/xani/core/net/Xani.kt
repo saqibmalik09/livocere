@@ -4,6 +4,7 @@ import android.content.Context
 import app.xani.BuildConfig
 import app.xani.core.isolate.CrashLog
 import app.xani.feature.home.FeedRepo
+import app.xani.feature.profile.AvatarStore
 import app.xani.feature.profile.ProfileStore
 import app.xani.feature.upload.UploadManager
 
@@ -91,6 +92,7 @@ object Xani {
             session = SessionManager(app, api)
             api.tokens = session
             ProfileStore.attach(app)
+            AvatarStore.attach(app)
             MediaConfig.attach(app)
             UploadManager.attach(app)
             FeedRepo.attach(app)

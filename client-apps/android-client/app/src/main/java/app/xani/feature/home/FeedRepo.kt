@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.util.Collections
 import java.util.Locale
 
 /**
@@ -48,6 +49,13 @@ object FeedRepo {
     private const val WARM_AHEAD = 3
     /** Anything older than this is re-read when Home comes back on screen. */
     private const val STALE_MS = 90_000L
+
+    /**
+     * Share of a clip that has to be watched before it counts as a view — 20
+     * seconds of a 100-second video. The server reports the same number in
+     * /v1/config; this is the floor if that read has not landed yet.
+     */
+    private const val VIEW_THRESHOLD_PCT = 20
 
     @Immutable
     data class State(
@@ -133,6 +141,23 @@ object FeedRepo {
             restore(p)
             scope.launch { LiveFeed.posts.collect(::onPostEvent) }
             scope.launch { LiveFeed.postsGone.collect(::onPostGone) }
+            // Engagement on the signed-in account's own posts. Everyone else's
+            // counters arrive on the watched post's topic; these arrive here
+            // because nobody is watching their own post while a stranger does.
+            scope.launch {
+                LiveFeed.counts.collect { e ->
+                    applyCounts(
+                        e.postId,
+                        LiveCounts(
+                            likes = e.counts.likes,
+                            comments = e.counts.comments,
+                            saves = e.counts.saves,
+                            shares = e.counts.shares,
+                            views = e.counts.views,
+                        ),
+                    )
+                }
+            }
         }
     }
 
@@ -154,6 +179,8 @@ object FeedRepo {
         pendingHead = null
         _state.value = State()
         _comments.value = emptyMap()
+        _counts.value = emptyMap()
+        counted.clear()
         synchronized(commentJobs) {
             commentCursor.clear()
             commentSort.clear()
@@ -284,6 +311,37 @@ object FeedRepo {
         }
     }
 
+    // ─── views ───────────────────────────────────────────────────────────────
+
+    /**
+     * Posts this process has already counted a watch for, so a looping clip
+     * sends one request and not one per lap. It is a hint, not the rule: the
+     * server stores one row per viewer per post, so the count stays honest
+     * across reinstalls and across devices no matter what this set says.
+     */
+    private val counted = Collections.synchronizedSet(mutableSetOf<Long>())
+
+    /**
+     * Playback progress for the clip on screen, sampled twice a second by
+     * [app.xani.core.media.FeedVideo].
+     *
+     * A view is [VIEW_THRESHOLD_PCT] of the clip watched — 20 seconds of a
+     * 100-second video. Position, not elapsed time, is what is measured, so
+     * scrubbing to the end does not earn a view and leaving the phone paused
+     * does not either.
+     */
+    fun noteWatch(postId: Long, positionMs: Long, durationMs: Long) {
+        if (postId <= 0 || durationMs <= 0) return
+        if (positionMs * 100 < durationMs * VIEW_THRESHOLD_PCT) return
+        if (!counted.add(postId)) return
+        scope.launch {
+            val r = Xani.media.view(postId)
+            // A failure that is not "your session ended" means the watch was real
+            // but unrecorded; allow the next lap to try again.
+            if (!r.ok && !r.isSessionExpired) counted.remove(postId)
+        }
+    }
+
     // ─── reactions ───────────────────────────────────────────────────────────
 
     fun toggleLike(id: Long) = react(id, like = true)
@@ -409,20 +467,33 @@ object FeedRepo {
         val saves = all?.optInt("saves", -1) ?: data.optInt("save", -1)
         val comments = all?.optInt("comments", -1) ?: -1
         val shares = all?.optInt("shares", -1) ?: -1
+        val views = all?.optLong("views", -1L) ?: -1L
+        applyCounts(postId, LiveCounts(likes, comments, saves, shares, views))
+    }
+
+    /**
+     * Applies a counter frame, whatever channel it arrived on: the post's own
+     * topic while the viewer watches it, or the author's profile stream when a
+     * stranger is the one engaging. A `-1` field means the server did not say,
+     * so the surface keeps the number it had rather than painting a zero.
+     */
+    private fun applyCounts(postId: Long, c: LiveCounts) {
         patch(postId) { p ->
             p.copy(
-                likeCount = if (likes >= 0) likes else p.likeCount,
-                saveCount = if (saves >= 0) saves else p.saveCount,
-                commentCount = if (comments >= 0) comments else p.commentCount,
-                shareCount = if (shares >= 0) shares else p.shareCount,
+                likeCount = if (c.likes >= 0) c.likes else p.likeCount,
+                saveCount = if (c.saves >= 0) c.saves else p.saveCount,
+                commentCount = if (c.comments >= 0) c.comments else p.commentCount,
+                shareCount = if (c.shares >= 0) c.shares else p.shareCount,
+                viewCount = if (c.views >= 0) c.views else p.viewCount,
             )
         }
-        noteCounts(postId) { c ->
-            c.copy(
-                likes = if (likes >= 0) likes else c.likes,
-                saves = if (saves >= 0) saves else c.saves,
-                comments = if (comments >= 0) comments else c.comments,
-                shares = if (shares >= 0) shares else c.shares,
+        noteCounts(postId) { prev ->
+            prev.copy(
+                likes = if (c.likes >= 0) c.likes else prev.likes,
+                saves = if (c.saves >= 0) c.saves else prev.saves,
+                comments = if (c.comments >= 0) c.comments else prev.comments,
+                shares = if (c.shares >= 0) c.shares else prev.shares,
+                views = if (c.views >= 0) c.views else prev.views,
             )
         }
     }
@@ -559,6 +630,8 @@ object FeedRepo {
             commentCount = p.counts.comments,
             saveCount = p.counts.saves,
             shareCount = p.counts.shares,
+            viewCount = p.counts.views,
+            durationMs = p.durationMs.toLong(),
             allowComments = p.allowComments,
             following = p.following,
         ).withCounts()

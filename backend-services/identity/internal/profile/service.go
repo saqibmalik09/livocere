@@ -16,6 +16,7 @@ package profile
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -75,29 +76,44 @@ func loadUsernameWindow() time.Duration {
 	return 30 * 24 * time.Hour
 }
 
+// Avatars is the picture pipeline this package drives. It is an interface so
+// profile keeps owning the profile row and the live event while knowing
+// nothing about ffmpeg or object storage.
+type Avatars interface {
+	// Put stores the picture for userID at rev and returns its storage key.
+	Put(ctx context.Context, userID int64, rev int32, mime string, body io.Reader) (string, error)
+	// Drop removes a picture the row no longer points at.
+	Drop(ctx context.Context, key string) error
+}
+
 // Deps are the collaborators the service needs.
 type Deps struct {
 	Store *store.Store
 	Hub   *live.Hub
 	IDs   func() int64 // snowflake source for ledger entry ids
+	// Avatars is nil when this process has no media tooling; avatar uploads
+	// then answer 503 instead of panicking.
+	Avatars Avatars
 }
 
 // Service is the profile use case layer.
 type Service struct {
-	store  *store.Store
-	hub    *live.Hub
-	ids    func() int64
-	cache  *cache
-	flight singleflight.Group
+	store   *store.Store
+	hub     *live.Hub
+	ids     func() int64
+	avatars Avatars
+	cache   *cache
+	flight  singleflight.Group
 }
 
 // New builds the service.
 func New(d Deps) *Service {
 	return &Service{
-		store: d.Store,
-		hub:   d.Hub,
-		ids:   d.IDs,
-		cache: newCache(cacheTTL, cacheEntries),
+		store:   d.Store,
+		hub:     d.Hub,
+		ids:     d.IDs,
+		avatars: d.Avatars,
+		cache:   newCache(cacheTTL, cacheEntries),
 	}
 }
 
@@ -284,6 +300,54 @@ func (s *Service) SetStatus(ctx context.Context, userID int64, raw string) (View
 		return View{}, mapStoreErr(err)
 	}
 	return s.commit(userID, viewOf(p)), nil
+}
+
+// SetAvatar stores a new profile picture and returns the profile as it now
+// reads, so the client renders the new face from the response it already has.
+//
+// Order matters: claim the folder, store the bytes, then point the row at
+// them. A failure anywhere before the last step leaves the old picture intact
+// — the user sees an error, never a broken avatar. The previous object is
+// deleted only after the row moved, and a failure to delete is a leak, not an
+// error the user should see.
+func (s *Service) SetAvatar(ctx context.Context, userID int64, mime string, body io.Reader) (View, error) {
+	if s.avatars == nil {
+		return View{}, httpx.E(http.StatusServiceUnavailable, "avatars_unavailable",
+			"Profile pictures are unavailable right now. Try again.")
+	}
+	rev, err := s.store.NextAvatarRev(ctx, userID)
+	if err != nil {
+		return View{}, mapStoreErr(err)
+	}
+	key, err := s.avatars.Put(ctx, userID, rev, mime, body)
+	if err != nil {
+		return View{}, err
+	}
+	p, previous, err := s.store.SetAvatar(ctx, userID, key)
+	if err != nil {
+		// The row still points at the old picture, so the new object is
+		// unreferenced: drop it rather than leave it paid for.
+		s.dropAvatar(key)
+		return View{}, mapStoreErr(err)
+	}
+	if previous != "" && previous != key {
+		s.dropAvatar(previous)
+	}
+	return s.commit(userID, viewOf(p)), nil
+}
+
+// dropAvatar cleans up an unreferenced picture on its own budget: the user's
+// request is already answered, so it must not be cancelled with their context
+// and must not be waited on.
+func (s *Service) dropAvatar(key string) {
+	avatars := s.avatars
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(context.Background()), 20*time.Second)
+		defer cancel()
+		if err := avatars.Drop(ctx, key); err != nil {
+			slog.Warn("avatar cleanup failed", "key", key, "err", err)
+		}
+	}()
 }
 
 // Rename changes the username, once per [UsernameWindow].

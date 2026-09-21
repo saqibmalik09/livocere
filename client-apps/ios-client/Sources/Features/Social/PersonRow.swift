@@ -34,9 +34,16 @@ struct PersonAvatar: View {
 
 /// One person as every list shows them, with the follow button bound to
 /// `FollowStore` — so a tap here flips the same button on the feed card.
+///
+/// `showMeta` is what separates the two places this row appears. In search, how
+/// many followers a stranger has is the signal that tells you whether you found
+/// the right account. In a follower or following list you already know who they
+/// are, and their follower count is their business, not a number to rank your
+/// own people by — so those lists show the picture, the handle, and the button.
 struct PersonRow: View {
     let person: PersonData
     var dark = false
+    var showMeta = true
     var onOpen: (PersonData) -> Void = { _ in }
     @Environment(\.uiScale) private var scale
     @ObservedObject private var follows = FollowStore.shared
@@ -50,17 +57,24 @@ struct PersonRow: View {
         let display = person.fullName.isEmpty ? person.username : person.fullName
         var meta = "@\(person.username) · " + Copy.t(.homeSearchFollowers, ["n": FeedRepo.compact(Int64(followers))])
         if person.followsYou { meta += " · " + Copy.t(.homeFollowsYou) }
+        // No handle prefix and no counts in a follower list: just who they are.
+        let primary = showMeta ? display : (person.username.isEmpty ? display : person.username)
+        let secondary = person.fullName.isEmpty || person.fullName == person.username ? "" : person.fullName
 
         return HStack(spacing: 12 * scale) {
             PersonAvatar(id: person.id, name: display, avatarUrl: person.avatarUrl, size: 46 * scale)
             VStack(alignment: .leading, spacing: 2 * scale) {
                 HStack(spacing: 4 * scale) {
-                    AppText(display, style: Type.labelBold, color: ink, sizeOverride: 14)
+                    AppText(primary, style: Type.labelBold, color: ink, sizeOverride: 14)
                     if person.verified {
                         AppText("✓", style: Type.labelBold, color: Color(rgb: 0x7C3AED), sizeOverride: 12)
                     }
                 }
-                AppText(meta, style: Type.micro, color: sub, sizeOverride: 11)
+                if showMeta {
+                    AppText(meta, style: Type.micro, color: sub, sizeOverride: 11)
+                } else if !secondary.isEmpty {
+                    AppText(secondary, style: Type.micro, color: sub, sizeOverride: 11)
+                }
             }
             Spacer(minLength: 10 * scale)
             FollowButton(following: following, followsYou: person.followsYou, dark: dark) {

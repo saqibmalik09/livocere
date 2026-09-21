@@ -24,6 +24,7 @@ data class LiveCounts(
     val comments: Int = -1,
     val saves: Int = -1,
     val shares: Int = -1,
+    val views: Long = -1,
 )
 
 /**
@@ -55,6 +56,9 @@ data class FeedPost(
     val commentCount: Int = 0,
     val saveCount: Int = 0,
     val shareCount: Int = 0,
+    val viewCount: Long = 0,
+    /** Clip length, so the card knows what 20% of it is. 0 for photo and text. */
+    val durationMs: Long = 0,
     val allowComments: Boolean = true,
     /** Server truth on first paint: the viewer follows this author. */
     val following: Boolean = false,

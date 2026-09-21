@@ -165,6 +165,22 @@ class ProfileApi internal constructor(private val api: ApiClient) {
         }
 
     /**
+     * Replaces the profile picture with [jpeg] and answers with the whole
+     * profile, so the caller repaints from the reply instead of re-reading.
+     *
+     * The bytes go up raw — the picture is already a square JPEG cut by
+     * [app.xani.feature.profile.AvatarPicker], and wrapping it in JSON would
+     * cost a third more bytes on exactly the connections that can least afford
+     * it. The server crops and re-encodes anyway, so a phone that sends
+     * something else is corrected, not trusted.
+     */
+    suspend fun setAvatar(jpeg: ByteArray): ApiResponse<ProfileData> = api.putBytes(
+        "/v1/profile/avatar",
+        bytes = jpeg,
+        contentType = "image/jpeg",
+    ) { data -> ProfileData.from(data.obj("profile") ?: JSONObject()) }
+
+    /**
      * Subscribes to profile and balance changes for the signed-in account. Runs
      * until the caller's scope is cancelled.
      */
@@ -173,6 +189,7 @@ class ProfileApi internal constructor(private val api: ApiClient) {
         onBalance: (Balance) -> Unit,
         onPost: (PostData) -> Unit,
         onPostGone: (Long) -> Unit,
+        onCounts: (JSONObject) -> Unit,
         onResync: () -> Unit,
     ) = api.stream("/v1/profile/stream") { name, json ->
         val data = json.obj("data") ?: JSONObject()
@@ -181,6 +198,10 @@ class ProfileApi internal constructor(private val api: ApiClient) {
             "wallet" -> onBalance(Balance.from(data))
             "post" -> onPost(PostData.from(data))
             "post_gone" -> data.id("post_id").takeIf { it > 0 }?.let(onPostGone)
+            // Someone engaged with one of my posts. This arrives on my own
+            // stream because I am not subscribed to my post's topic while a
+            // stranger is the one watching it.
+            "counts" -> onCounts(data)
             "resync" -> onResync()
         }
     }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"xani.dev/identity/internal/live"
+	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/profile"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
@@ -73,6 +74,51 @@ func (h *handlers) profileStatus(w http.ResponseWriter, r *http.Request, p princ
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, "Saved.", map[string]any{"profile": view})
+}
+
+// avatarReadWindow bounds a picture upload. Generous enough for a few MB on a
+// weak link, short enough that a stalled phone does not hold a connection.
+const avatarReadWindow = 2 * time.Minute
+
+// profileAvatar takes the new profile picture as raw image bytes, with the
+// type in Content-Type. No multipart and no base64: the phone has already
+// downscaled the still, and wrapping it would cost a third more bytes on the
+// worst connections for nothing.
+//
+// The response is the whole profile, so the client repaints from the reply and
+// every other device gets the same object on the profile stream.
+func (h *handlers) profileAvatar(w http.ResponseWriter, r *http.Request, p principal) {
+	if r.ContentLength == 0 {
+		httpx.WriteError(w, httpx.E(http.StatusLengthRequired, "length_required", "Picture length is missing."))
+		return
+	}
+	if r.ContentLength > media.DefaultAvatarBytes {
+		httpx.WriteError(w, httpx.E(http.StatusRequestEntityTooLarge, "image_too_large",
+			"That picture is too large."))
+		return
+	}
+	mime := r.Header.Get("Content-Type")
+	if !strings.HasPrefix(mime, "image/") {
+		httpx.WriteError(w, httpx.E(http.StatusUnsupportedMediaType, "invalid_image",
+			"Send the picture as raw image bytes with an image Content-Type."))
+		return
+	}
+	// Reading megabytes off a phone can outlast the server's JSON-sized
+	// deadlines; extend them for this request only.
+	rc := http.NewResponseController(w)
+	deadline := time.Now().Add(avatarReadWindow)
+	_ = rc.SetReadDeadline(deadline)
+	_ = rc.SetWriteDeadline(deadline)
+
+	// The service enforces the real ceiling while it spools; this reader stops
+	// a client that lied in Content-Length from streaming forever.
+	body := http.MaxBytesReader(w, r.Body, media.DefaultAvatarBytes+1)
+	view, err := h.profile.SetAvatar(r.Context(), p.UserID, mime, body)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Picture saved.", map[string]any{"profile": view})
 }
 
 // profileUsername changes the handle, once per change window.

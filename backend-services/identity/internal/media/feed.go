@@ -181,6 +181,48 @@ func (s *Service) React(ctx context.Context, userID, postID int64, kind string, 
 	return view, nil
 }
 
+// ViewThresholdPct is how much of a clip has to be watched before it counts.
+//
+// It lives here, and is reported in /v1/config, so "a view" means the same
+// thing on every platform and can be re-tuned without shipping an app.
+const ViewThresholdPct = 20
+
+// ViewView is the ack for a counted watch.
+type ViewView struct {
+	PostID string     `json:"post_id"`
+	Counts CountsView `json:"counts"`
+}
+
+// View records that the viewer watched enough of a post to count, and pushes
+// the new total to everyone holding it on screen.
+//
+// The threshold (how much of a clip is "watched") is a client decision because
+// only the client knows playback position; the server's job is to make the
+// count honest, which it does by storing one row per (post, viewer): a client
+// that sends this every loop still moves the number once.
+//
+// Two outcomes are success with nothing to publish: the viewer already
+// counted, and the author watching their own post. Neither is an error the app
+// should surface, so both return the current counters.
+func (s *Service) View(ctx context.Context, userID, postID int64) (ViewView, error) {
+	counts, authorID, err := s.st.MarkView(ctx, postID, userID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return ViewView{}, httpx.E(http.StatusNotFound, "not_found", "That post is not available.")
+	case errors.Is(err, store.ErrOwnPost):
+		// Nothing was counted and nothing changed, so there is nothing to push.
+		return ViewView{PostID: strconv.FormatInt(postID, 10)}, nil
+	case err != nil:
+		return ViewView{}, err
+	}
+	cv := countsView(counts)
+	s.hub.Publish(live.PostTopic(postID), countsEvent(postID, cv))
+	// The author's grid shows this number and they are not subscribed to the
+	// post topic while a stranger watches, so push it to them as well.
+	s.hub.Publish(authorID, countsEvent(postID, cv))
+	return ViewView{PostID: strconv.FormatInt(postID, 10), Counts: cv}, nil
+}
+
 // SubscribePost opens a stream for one post's comment sheet.
 func (s *Service) SubscribePost(postID int64) *live.Sub { return s.hub.Subscribe(live.PostTopic(postID)) }
 

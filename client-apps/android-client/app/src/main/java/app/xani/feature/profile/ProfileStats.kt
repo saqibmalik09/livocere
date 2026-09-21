@@ -182,7 +182,7 @@ private fun PeopleList(copy: Copy, kind: ProfileStatsKind) {
             )
         }
         items.forEachIndexed { i, p ->
-            PersonRow(person = p, copy = copy, dark = true)
+            PersonRow(person = p, copy = copy, dark = true, showMeta = false)
             if (i < items.lastIndex) {
                 Box(Modifier.fillMaxWidth().padding(horizontal = rdp(20)).height(rdp(1)).background(ProfileTokens.Border))
             }

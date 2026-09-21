@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import app.xani.core.media.ImageLoader
 import app.xani.core.net.LiveFeed
 import app.xani.core.net.MediaConfig
+import app.xani.core.net.PostCounts
 import app.xani.core.net.PostData
 import app.xani.core.net.Xani
 import app.xani.feature.home.FeedRepo
@@ -49,6 +50,7 @@ object MyPosts {
                 listening = true
                 scope.launch { LiveFeed.posts.collect(::onEvent) }
                 scope.launch { LiveFeed.postsGone.collect(::onGone) }
+                scope.launch { LiveFeed.counts.collect { onCounts(it.postId, it.counts) } }
             }
         }
         if (userId != id) {
@@ -114,6 +116,30 @@ object MyPosts {
             // so an edited caption lands without the grid jumping.
             val items = if (i >= 0) s.items.toMutableList().also { it[i] = c } else listOf(c) + s.items
             s.copy(items = items, loaded = true, raw = s.raw + (p.id to p))
+        }
+    }
+
+    /**
+     * Somebody watched, liked or commented on one of these posts. The counters
+     * are the whole rail, so the cell's view and like numbers move together
+     * from one frame while the author has the grid open.
+     */
+    private fun onCounts(postId: Long, counts: PostCounts) {
+        _state.update { s ->
+            val i = s.items.indexOfFirst { it.id == postId }
+            if (i < 0) return@update s
+            val post = s.raw[postId]?.copy(counts = counts)
+            s.copy(
+                items = s.items.toMutableList().also {
+                    it[i] = it[i].copy(
+                        views = FeedRepo.compact(counts.views),
+                        likes = FeedRepo.compact(counts.likes.toLong()),
+                        rank = counts.likes.toFloat(),
+                    )
+                },
+                // Keep the wire post in step: a tap opens the viewer on these numbers.
+                raw = if (post != null) s.raw + (postId to post) else s.raw,
+            )
         }
     }
 

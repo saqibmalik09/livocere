@@ -134,6 +134,52 @@ func (s *Store) UpdateProfile(ctx context.Context, userID int64, patch ProfilePa
 		userID, patch.FullName, patch.Bio, patch.Status, patch.Location, patch.Gender))
 }
 
+// NextAvatarRev claims the folder number for a new picture before a byte is
+// stored, so two devices uploading at once cannot write into the same key and
+// leave one of them showing the other's image.
+func (s *Store) NextAvatarRev(ctx context.Context, userID int64) (int32, error) {
+	var rev int32
+	err := s.pool.QueryRow(ctx,
+		`UPDATE profiles SET avatar_rev = avatar_rev + 1 WHERE user_id = $1 RETURNING avatar_rev`,
+		userID,
+	).Scan(&rev)
+	if noRows(err) {
+		return 0, ErrNotFound
+	}
+	return rev, err
+}
+
+// SetAvatar points the profile at a stored picture and returns the fresh row,
+// plus the key the row held before, so the caller can delete the old object
+// once the new one is live. Reusing the profile scanner means the response is
+// the same shape as every other profile write.
+func (s *Store) SetAvatar(ctx context.Context, userID int64, key string) (Profile, string, error) {
+	var previous string
+	if err := s.pool.QueryRow(ctx,
+		`SELECT coalesce(avatar_url,'') FROM profiles WHERE user_id = $1`, userID,
+	).Scan(&previous); err != nil {
+		if noRows(err) {
+			return Profile{}, "", ErrNotFound
+		}
+		return Profile{}, "", err
+	}
+	p, err := scanProfile(s.pool.QueryRow(ctx,
+		`WITH up AS (
+		     UPDATE profiles SET avatar_url = $2, rev = rev + 1, updated_at = now()
+		     WHERE user_id = $1
+		     RETURNING user_id, full_name, bio, status, location, avatar_url, birthday, gender, rev
+		 )
+		 SELECT u.id, u.username, coalesce(up.full_name,''), coalesce(u.email::text,''),
+		        u.email_verified_at IS NOT NULL, coalesce(up.bio,''), coalesce(up.status,''),
+		        coalesce(up.location,''), coalesce(up.avatar_url,''), up.birthday,
+		        up.gender, up.rev, u.username_changed_at, `+profileTail+`
+		 FROM up
+		 JOIN users u ON u.id = up.user_id
+		 LEFT JOIN wallets w ON w.user_id = up.user_id`,
+		userID, key))
+	return p, previous, err
+}
+
 // SetStatus writes only "what's on your mind". It is its own statement because
 // it is typed into, i.e. called far more often than a profile save, and must
 // touch one column and one index entry.

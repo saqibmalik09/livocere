@@ -91,6 +91,23 @@ data class PostCounts(
     }
 }
 
+/**
+ * A counter move for one post, as the realtime channel delivers it.
+ *
+ * Every counter travels together, so one frame repaints a whole card rail (and
+ * a grid cell's view count) with no follow-up read.
+ */
+@Immutable
+data class PostCountsEvent(val postId: Long, val counts: PostCounts) {
+    companion object {
+        /** Returns null for a frame without a usable post id. */
+        fun from(json: JSONObject): PostCountsEvent? {
+            val id = json.id("post_id").takeIf { it > 0 } ?: return null
+            return PostCountsEvent(id, PostCounts.from(json.obj("counts")))
+        }
+    }
+}
+
 /** A post: what the author sees while it processes and what the feed plays. */
 @Immutable
 data class PostData(
@@ -329,6 +346,14 @@ class MediaApi internal constructor(private val api: ApiClient) {
 
     suspend fun save(postId: Long, on: Boolean): ApiResponse<ReactionAck> =
         api.post("/v1/posts/$postId/save", jsonOf("on" to on), authenticated = true) { ack(it.obj("save"), postId) }
+
+    /**
+     * Counts a watch. Fire-and-forget: the server stores one row per viewer per
+     * post, so a duplicate is a cheap success and the caller never has to
+     * remember across installs whether it already sent this.
+     */
+    suspend fun view(postId: Long): ApiResponse<Unit> =
+        api.post("/v1/posts/$postId/view", JSONObject(), authenticated = true)
 
     /** [sort] is "top" (most liked) or "" / "new" for newest first. */
     suspend fun comments(

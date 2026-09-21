@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -236,6 +237,60 @@ func (s *Store) SetReaction(ctx context.Context, table string, postID, userID in
 		return Counts{}, err
 	}
 	return counts, tx.Commit(ctx)
+}
+
+// ErrOwnPost means the author tried to act on their own post where that would
+// be meaningless (counting a view of it).
+var ErrOwnPost = errors.New("store: own post")
+
+// MarkView records that userID watched enough of postID to count, and returns
+// every counter plus the post's author (who needs the new total pushed to
+// them, and whose read would otherwise cost a second query).
+//
+// Idempotent on the primary key: the second call for the same pair inserts
+// nothing and moves nothing, so the number is "people who watched it", not
+// "times a client sent a request". The author's own watch is refused — a
+// creator's view of their own post is not reach.
+func (s *Store) MarkView(ctx context.Context, postID, userID int64) (Counts, int64, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return Counts{}, 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// The lock serialises the counter the same way a like does.
+	var state int16
+	var authorID int64
+	if err := tx.QueryRow(ctx,
+		`SELECT state, author_id FROM posts WHERE id = $1 FOR UPDATE`, postID,
+	).Scan(&state, &authorID); err != nil {
+		if noRows(err) {
+			return Counts{}, 0, ErrNotFound
+		}
+		return Counts{}, 0, err
+	}
+	if state != PostLive {
+		return Counts{}, 0, ErrNotFound
+	}
+	if authorID == userID {
+		return Counts{}, authorID, ErrOwnPost
+	}
+	tag, err := tx.Exec(ctx,
+		`INSERT INTO post_views (post_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, postID, userID)
+	if err != nil {
+		return Counts{}, 0, err
+	}
+	var counts Counts
+	if tag.RowsAffected() == 1 {
+		counts, err = scanCounts(tx.QueryRow(ctx,
+			`UPDATE posts SET view_count = view_count + 1 WHERE id = $1 RETURNING `+countCols, postID))
+	} else {
+		counts, err = scanCounts(tx.QueryRow(ctx, `SELECT `+countCols+` FROM posts WHERE id = $1`, postID))
+	}
+	if err != nil {
+		return Counts{}, 0, err
+	}
+	return counts, authorID, tx.Commit(ctx)
 }
 
 // Comment is one visible comment.

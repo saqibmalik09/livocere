@@ -37,6 +37,7 @@ object LiveFeed {
     private val _balance = bus<Balance>()
     private val _posts = bus<PostData>()
     private val _postsGone = bus<Long>()
+    private val _counts = bus<PostCountsEvent>()
     private val _resync = bus<Unit>()
 
     val profile: SharedFlow<ProfileData> = _profile
@@ -45,6 +46,14 @@ object LiveFeed {
 
     /** Post ids the author retired: every surface holding one drops it. */
     val postsGone: SharedFlow<Long> = _postsGone
+
+    /**
+     * Engagement on one of the signed-in account's own posts — a stranger's
+     * like, comment or counted watch. It arrives here rather than on the
+     * post's own topic because the author is not watching their own post while
+     * someone else is, and their grid still has to show the new number.
+     */
+    val counts: SharedFlow<PostCountsEvent> = _counts
 
     /** Fired when the server says the client fell behind: re-read, do not patch. */
     val resync: SharedFlow<Unit> = _resync
@@ -90,6 +99,7 @@ object LiveFeed {
                     onBalance = { _balance.tryEmit(it) },
                     onPost = { _posts.tryEmit(it) },
                     onPostGone = { _postsGone.tryEmit(it) },
+                    onCounts = { json -> PostCountsEvent.from(json)?.let { _counts.tryEmit(it) } },
                     onResync = { _resync.tryEmit(Unit) },
                 )
             }

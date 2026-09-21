@@ -19,7 +19,7 @@ struct PeopleList: View {
                     .padding(.vertical, 40 * scale)
             }
             ForEach(Array(people.enumerated()), id: \.element.id) { i, p in
-                PersonRow(person: p)
+                PersonRow(person: p, showMeta: false)
                     .onAppear { if i == people.count - 1 { loadMore() } }
                 if i < people.count - 1 {
                     Rectangle().fill(ProfileTokens.border).frame(height: 1).padding(.horizontal, 20 * scale)

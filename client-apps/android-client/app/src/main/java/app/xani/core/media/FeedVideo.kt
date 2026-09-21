@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import app.xani.core.isolate.runFeature
+import kotlinx.coroutines.delay
 import java.util.concurrent.Executors
 
 /**
@@ -41,6 +42,7 @@ fun FeedVideo(
     muted: Boolean,
     modifier: Modifier = Modifier,
     onFirstFrame: () -> Unit = {},
+    onProgress: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> },
 ) {
     val appContext = LocalContext.current.applicationContext
     val holder = remember(url) { PlayerHolder(url, appContext) }
@@ -54,6 +56,18 @@ fun FeedVideo(
     }
     LaunchedEffect(holder, playing) { holder.setPlaying(playing) }
     LaunchedEffect(holder, muted) { holder.setMuted(muted) }
+    // Watch time is sampled, not observed: MediaPlayer has no position
+    // callback, and a poll on the frame clock would cost a read per frame for a
+    // number that only has to be roughly right. The loop exists only while this
+    // clip is the one playing, so a composed neighbour costs nothing.
+    LaunchedEffect(holder, playing) {
+        if (!playing) return@LaunchedEffect
+        while (true) {
+            delay(PROGRESS_SAMPLE_MS)
+            val (position, duration) = holder.progress() ?: continue
+            onProgress(position, duration)
+        }
+    }
     DisposableEffect(holder) { onDispose { holder.release() } }
 
     Box(modifier) {
@@ -78,6 +92,13 @@ fun FeedVideo(
         )
     }
 }
+
+/**
+ * How often playback position is sampled. Half a second is fine enough to spot
+ * a 20% threshold on the shortest clip the product allows and coarse enough to
+ * be invisible in a trace.
+ */
+private const val PROGRESS_SAMPLE_MS = 500L
 
 private val playerExec = Executors.newSingleThreadExecutor { r -> Thread(r, "xani-video").apply { isDaemon = true } }
 
@@ -165,6 +186,21 @@ private class PlayerHolder(private val url: String, private val context: Context
     fun setMuted(on: Boolean) = synchronized(this) {
         wantMuted = on
         applyVolume()
+    }
+
+    /**
+     * Playback position and clip length, or null before the decoder knows
+     * either. Both getters are local reads on a prepared player, so this is
+     * safe to call from the sampling loop without hopping threads.
+     */
+    fun progress(): Pair<Long, Long>? = synchronized(this) {
+        val mp = player ?: return null
+        if (!prepared || released) return null
+        runCatching {
+            val duration = mp.duration.toLong()
+            if (duration <= 0) return null
+            mp.currentPosition.toLong() to duration
+        }.getOrNull()
     }
 
     private fun applyVolume() {

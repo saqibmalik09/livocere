@@ -62,12 +62,19 @@ fun PersonAvatar(id: Long, name: String, avatarUrl: String, size: Dp) {
 /**
  * One person as every list shows them, with the follow button bound to
  * [FollowStore] — so a tap here flips the same button on the feed card.
+ *
+ * [showMeta] is what separates the two places this row appears. In search, how
+ * many followers a stranger has is the signal that tells you whether you found
+ * the right account. In a follower or following list you already know who they
+ * are, and their follower count is their business, not a number to rank your
+ * own people by — so those lists show the picture, the handle, and the button.
  */
 @Composable
 fun PersonRow(
     person: PersonData,
     copy: Copy,
     dark: Boolean = false,
+    showMeta: Boolean = true,
     onOpen: (PersonData) -> Unit = {},
 ) {
     val relations by FollowStore.relations.collectAsState()
@@ -89,18 +96,29 @@ fun PersonRow(
         Spacer(Modifier.width(rdp(12)))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                XaniText(display, Type.LabelBold, color = ink, fontSizeOverride = 14f)
+                XaniText(
+                    if (showMeta) display else person.username.ifBlank { display },
+                    Type.LabelBold,
+                    color = ink,
+                    fontSizeOverride = 14f,
+                )
                 if (person.verified) {
                     Spacer(Modifier.width(rdp(4)))
                     XaniText("✓", Type.LabelBold, color = Color(0xFF7C3AED), fontSizeOverride = 12f)
                 }
             }
-            val meta = buildString {
-                append('@').append(person.username)
-                append(" · ").append(copy.t(Copy.HomeSearchFollowers, "n" to FeedRepo.compact(followers.toLong())))
-                if (person.followsYou) append(" · ").append(copy.t(Copy.HomeFollowsYou))
+            if (showMeta) {
+                val meta = buildString {
+                    append('@').append(person.username)
+                    append(" · ").append(copy.t(Copy.HomeSearchFollowers, "n" to FeedRepo.compact(followers.toLong())))
+                    if (person.followsYou) append(" · ").append(copy.t(Copy.HomeFollowsYou))
+                }
+                XaniText(meta, Type.Micro, color = sub, fontSizeOverride = 11f, modifier = Modifier.padding(top = rdp(2)))
+            } else if (person.fullName.isNotBlank() && person.fullName != person.username) {
+                // The real name under the handle: still no counts, just enough to
+                // recognise somebody whose handle is not their name.
+                XaniText(person.fullName, Type.Micro, color = sub, fontSizeOverride = 11f, modifier = Modifier.padding(top = rdp(2)))
             }
-            XaniText(meta, Type.Micro, color = sub, fontSizeOverride = 11f, modifier = Modifier.padding(top = rdp(2)))
         }
         Spacer(Modifier.width(rdp(10)))
         FollowButton(

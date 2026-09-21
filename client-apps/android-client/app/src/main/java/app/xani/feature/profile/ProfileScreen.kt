@@ -93,6 +93,7 @@ fun ProfileScreen(
             if (authState is AuthState.SignedOut) {
                 ProfileStore.signedOut()
                 MyPosts.signedOut()
+                AvatarStore.signedOut()
             }
             return@LaunchedEffect
         }
@@ -113,6 +114,8 @@ fun ProfileScreen(
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var statusSheet by rememberSaveable { mutableStateOf(false) }
+    /** Camera-or-gallery for the profile picture. */
+    var photoSheet by rememberSaveable { mutableStateOf(false) }
 
     var drawer by rememberSaveable { mutableStateOf(false) }
     var route by rememberSaveable { mutableStateOf(ProfileRoute.Home) }
@@ -146,9 +149,9 @@ fun ProfileScreen(
         }
     }
 
-    LaunchedEffect(drawer, route, statusSheet, viewing, acting, editing) {
+    LaunchedEffect(drawer, route, statusSheet, photoSheet, viewing, acting, editing) {
         onImmersive(
-            drawer || route != ProfileRoute.Home || statusSheet ||
+            drawer || route != ProfileRoute.Home || statusSheet || photoSheet ||
                 viewing != null || acting != null || editing != null,
         )
     }
@@ -199,6 +202,7 @@ fun ProfileScreen(
                     status = snapshot.status,
                     whatsOnMind = copy.t(Copy.ProfileWhatsOnMind),
                     onOpenStatus = { statusSheet = true },
+                    onPickPhoto = { photoSheet = true },
                     filter = filter,
                     onFilter = { filter = it },
                     sort = sort,
@@ -310,6 +314,10 @@ fun ProfileScreen(
             )
         }
 
+        if (photoSheet) {
+            AvatarPickerSheet(copy = copy, onClose = { photoSheet = false })
+        }
+
         if (toast.isNotEmpty()) {
             Box(
                 Modifier
@@ -337,6 +345,7 @@ private fun ProfileHeader(
     status: String,
     whatsOnMind: String,
     onOpenStatus: () -> Unit,
+    onPickPhoto: () -> Unit,
     filter: ProfileFilter,
     onFilter: (ProfileFilter) -> Unit,
     sort: ProfileSort,
@@ -416,24 +425,10 @@ private fun ProfileHeader(
                         .padding(rdp(3)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                            .background(Color(0xFFF0EEFF))
-                            .border(rdp(3), Color.White, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) { XaniMark(rdp(44)) }
+                    // Tap anywhere on the picture (or the camera badge) to change
+                    // it; the new one is on screen before the upload finishes.
+                    MyAvatar(size = rdp(84), onPick = onPickPhoto)
                 }
-                Box(
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = rdp(4), bottom = rdp(4))
-                        .size(rdp(14))
-                        .clip(CircleShape)
-                        .background(ProfileTokens.Online)
-                        .border(rdp(2.5f), Color.White, CircleShape),
-                )
                 // Status tooltip floats over the avatar — tap opens the write sheet.
                 StatusTooltip(
                     text = status.ifBlank { whatsOnMind },
@@ -629,8 +624,15 @@ private fun PostCell(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(rdp(3)),
         ) {
-            ProfileIco.HeartSmall(Color.White, rdp(10))
-            XaniText(post.likes, Type.LabelBold, color = Color.White, fontSizeOverride = 10f)
+            // Video cells lead with plays, the way every grid of clips does;
+            // a still or a text post has no watch time, so it leads with likes.
+            if (post.kind == "video") {
+                ProfileIco.Play(Color.White, rdp(10))
+                XaniText(post.views, Type.LabelBold, color = Color.White, fontSizeOverride = 10f)
+            } else {
+                ProfileIco.HeartSmall(Color.White, rdp(10))
+                XaniText(post.likes, Type.LabelBold, color = Color.White, fontSizeOverride = 10f)
+            }
         }
         if (post.kind == "video" && post.durationMs > 0) {
             XaniText(

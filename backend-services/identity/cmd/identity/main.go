@@ -156,10 +156,9 @@ func serve() error {
 		EchoCodes: cfg.EchoCodes,
 	})
 
-	// Realtime fan-out plus the profile use cases that publish onto it: a save on
-	// one device reaches the user's other devices without polling.
+	// Realtime fan-out that the profile and media use cases publish onto: a save
+	// on one device reaches the user's other devices without polling.
 	hub := live.NewHub()
-	profiles := profile.New(profile.Deps{Store: st, Hub: hub, IDs: ids.Next})
 
 	// Media: bytes go to the object store, work goes to the outbox, and the
 	// bounded worker pool turns originals into the playback ladder.
@@ -198,6 +197,19 @@ func serve() error {
 	worker.Start(ctx)
 	defer worker.Stop()
 
+	// Profile pictures have their own tiny pipeline: one square, stored under
+	// its own prefix, written on the request path because the user is watching
+	// their own face change. When ffmpeg is missing it stays nil and that one
+	// endpoint answers 503 — the rest of the profile still works.
+	avatars, err := media.NewAvatars(media.AvatarConfig{
+		Blob: objects, Tools: tools, WorkDir: cfg.Media.WorkDir,
+	})
+	if err != nil {
+		slog.Error("media: profile pictures disabled", "err", err)
+		avatars = nil
+	}
+	profiles := profile.New(profile.Deps{Store: st, Hub: hub, IDs: ids.Next, Avatars: avatarsOrNil(avatars)})
+
 	server := &http.Server{
 		Addr: cfg.Addr,
 		Handler: api.New(api.Deps{
@@ -232,6 +244,16 @@ func serve() error {
 		defer cancel()
 		return server.Shutdown(shutdownCtx)
 	}
+}
+
+// avatarsOrNil keeps a nil *media.Avatars out of the interface. Assigning a
+// typed nil directly makes `s.avatars == nil` false, so the service would call
+// through it and panic instead of answering 503.
+func avatarsOrNil(a *media.Avatars) profile.Avatars {
+	if a == nil {
+		return nil
+	}
+	return a
 }
 
 // openBlob selects the object store from config.

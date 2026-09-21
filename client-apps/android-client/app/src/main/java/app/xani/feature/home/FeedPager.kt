@@ -577,6 +577,11 @@ private fun Poster(post: FeedPost, playing: Boolean, muted: Boolean) {
                             playing = playing,
                             muted = muted,
                             modifier = Modifier.fillMaxSize(),
+                            // The repo decides what counts as a watch and sends at
+                            // most one view per post; this only reports position.
+                            onProgress = { position, duration ->
+                                FeedRepo.noteWatch(post.id, position, duration)
+                            },
                         )
                     }
                 }

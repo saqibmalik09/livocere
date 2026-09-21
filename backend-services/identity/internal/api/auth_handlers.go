@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"xani.dev/identity/internal/auth"
+	"xani.dev/identity/internal/media"
 	"xani.dev/pkg/httpx"
 )
 
@@ -29,6 +30,13 @@ func (h *handlers) config(w http.ResponseWriter, r *http.Request) {
 		"media_max_video_mb":      h.media.Limits().MaxVideoBytes >> 20,
 		"media_max_image_mb":      h.media.Limits().MaxImageBytes >> 20,
 		"media_max_caption":       h.media.Limits().MaxCaption,
+		// Profile pictures are their own upload with their own (much smaller)
+		// ceiling; the app downscales to fit rather than discovering this on a 413.
+		"avatar_max_mb": media.DefaultAvatarBytes >> 20,
+		"avatar_edge":   media.AvatarEdge,
+		// The share of a clip that has to be watched before it counts as a view.
+		// A server value keeps every platform counting the same thing.
+		"view_threshold_pct": media.ViewThresholdPct,
 	})
 }
 

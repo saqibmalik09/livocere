@@ -333,6 +333,41 @@ func (t Tools) ProcessImage(ctx context.Context, src string, p Probe, work strin
 	return outs, nil
 }
 
+// AvatarEdge is the one size a profile picture is stored at.
+//
+// Every surface that shows an avatar asks for a smaller edge than this (a list
+// row wants ~140px, the profile header ~300px) and both clients downsample on
+// decode, so one square at 512 is sharp everywhere and still small enough to
+// arrive with a feed card. One object also means one key in `avatar_url`: the
+// wire contract for an avatar stays a single URL.
+const AvatarEdge = 512
+
+// ProcessAvatar makes the stored profile picture: centre-cropped to a square,
+// scaled to [AvatarEdge], re-encoded to strip metadata (a selfie carries GPS
+// and device model), and never upscaled past the source.
+//
+// Re-encoding is not optional. It is what guarantees the bytes the CDN serves
+// publicly are an image and nothing else, whatever the client uploaded.
+func (t Tools) ProcessAvatar(ctx context.Context, src, work string, p Probe) (Output, error) {
+	edge := min(int32(AvatarEdge), min(p.Width, p.Height))
+	if edge <= 0 {
+		return Output{}, fmt.Errorf("avatar has no dimensions")
+	}
+	path := filepath.Join(work, "a.jpg")
+	// crop=min(iw,ih) both ways takes the largest centred square ffmpeg can cut
+	// without letterboxing, whatever the phone handed us.
+	if err := t.run(ctx, []string{
+		"-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+		"-i", src, "-frames:v", "1",
+		"-vf", fmt.Sprintf("crop='min(iw,ih)':'min(iw,ih)',scale=%d:%d:flags=lanczos", edge, edge),
+		"-q:v", "3", "-pix_fmt", "yuvj420p", "-map_metadata", "-1",
+		path,
+	}, time.Minute); err != nil {
+		return Output{}, err
+	}
+	return Output{Name: "a", Path: path, Mime: "image/jpeg", Width: edge, Height: edge}, nil
+}
+
 func (t Tools) run(ctx context.Context, args []string, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

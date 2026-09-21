@@ -165,6 +165,8 @@ data class ProfileSnapshot(
     val status: String,
     val gender: ProfileGender,
     val verified: Boolean,
+    /** Storage key or absolute URL of the profile picture; empty = initials. */
+    val avatarUrl: String,
     val following: String,
     val followers: String,
     val receiving: String,
@@ -545,6 +547,9 @@ object ProfileStore {
                 status = if (keepTyped) current.status else data.status,
                 gender = if (keepTyped) current.gender else data.gender.toGender(current.gender),
                 verified = data.emailVerified,
+                // The picture is never locally authored beyond the upload's own
+                // preview, so the server's key always wins here.
+                avatarUrl = data.avatarUrl,
                 coins = compact(data.balance.coins),
                 diamonds = compact(data.balance.diamonds),
                 beans = compact(data.balance.beans),
@@ -658,6 +663,7 @@ private val Seed = ProfileSnapshot(
     status = "",
     gender = ProfileGender.PreferNot,
     verified = false,
+    avatarUrl = "",
     following = "0",
     followers = "0",
     receiving = "3.2K",

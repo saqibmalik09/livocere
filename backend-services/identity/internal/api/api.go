@@ -110,6 +110,9 @@ func New(d Deps) http.Handler {
 	post("/v1/profile/update", loginLimit, h.authed(h.requirePerm("account.edit_profile", h.profileUpdate)))
 	post("/v1/profile/status", typeLimit, h.authed(h.requirePerm("account.edit_profile", h.profileStatus)))
 	post("/v1/profile/username", codeLimit, h.authed(h.requirePerm("account.edit_profile", h.profileUsername)))
+	// The picture arrives as raw image bytes on its own route, so no JSON
+	// envelope (and no base64 inflation) sits between the phone and storage.
+	put("/v1/profile/avatar", loginLimit, h.authed(h.requirePerm("account.edit_profile", h.profileAvatar)))
 	post("/v1/wallet/movements", loginLimit, h.authed(h.requirePerm("finance.adjust_wallet", h.walletMove)))
 
 	// ─── authenticated: media upload + posts ───────────────────────────────
@@ -138,6 +141,10 @@ func New(d Deps) http.Handler {
 	get("/v1/feed", readLimit, h.authed(h.feed))
 	post("/v1/posts/{id}/like", typeLimit, h.authed(h.postLike))
 	post("/v1/posts/{id}/save", typeLimit, h.authed(h.postSave))
+	// One counted watch per viewer per post is enforced in the database, so the
+	// budget here only has to stop a client looping the call, not keep the
+	// number honest.
+	post("/v1/posts/{id}/view", typeLimit, h.authed(h.postView))
 	get("/v1/posts/{id}/comments", readLimit, h.authed(h.postComments))
 	post("/v1/posts/{id}/comments", loginLimit, h.authed(h.postComment))
 	get("/v1/posts/{id}/stream", streamLimit, h.authed(h.postStream))

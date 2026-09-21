@@ -261,6 +261,23 @@ func (h *handlers) react(w http.ResponseWriter, r *http.Request, p principal, ki
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{kind: view})
 }
 
+// postView counts a watch. The client decides when a watch is long enough to
+// count; the database decides whether it is the first one from this viewer, so
+// a repeat is a cheap success rather than an inflated number.
+func (h *handlers) postView(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	view, err := h.media.View(r.Context(), p.UserID, id)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"view": view})
+}
+
 // postComments pages a post's comments, newest first.
 func (h *handlers) postComments(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)

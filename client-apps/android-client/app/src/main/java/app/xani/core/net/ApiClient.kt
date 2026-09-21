@@ -85,18 +85,22 @@ class ApiClient internal constructor(
     ): ApiResponse<Unit> = post(path, body, authenticated) { }
 
     /**
-     * Uploads one raw chunk. The body is streamed from [bytes] with a fixed
-     * Content-Length (no chunked encoding, so nginx and the server can bound it),
-     * and the SHA-256 travels in a header so the server can refuse a damaged part.
+     * Uploads one raw body. The bytes are streamed with a fixed Content-Length
+     * (no chunked encoding, so nginx and the server can bound it).
      *
-     * Idempotent by design on the server (re-sending a stored part is a no-op), so
-     * a transport failure is retried once here; the upload manager owns the
-     * longer backoff.
+     * Used for upload parts, where [sha256Hex] travels in a header so the
+     * server can refuse a damaged chunk, and for the profile picture, which is
+     * a single [contentType] image with no checksum.
+     *
+     * Idempotent by design on the server (re-sending a stored part is a no-op,
+     * and re-sending a picture just replaces it), so a transport failure is
+     * retried once here; the upload manager owns the longer backoff.
      */
     internal suspend fun <T> putBytes(
         path: String,
         bytes: ByteArray,
-        sha256Hex: String,
+        sha256Hex: String = "",
+        contentType: String = "application/octet-stream",
         map: (JSONObject) -> T,
     ): ApiResponse<T> {
         if (baseUrl.isBlank()) {
@@ -105,7 +109,7 @@ class ApiClient internal constructor(
         var bearer = tokens?.accessToken() ?: return ApiResponse.sessionExpired()
         var attempt = 0
         while (true) {
-            val raw = withContext(Dispatchers.IO) { executePut(path, bytes, sha256Hex, bearer) }
+            val raw = withContext(Dispatchers.IO) { executePut(path, bytes, sha256Hex, contentType, bearer) }
             if (raw.status == HttpURLConnection.HTTP_UNAUTHORIZED && attempt == 0) {
                 bearer = tokens?.renew(bearer) ?: return ApiResponse.sessionExpired()
                 attempt++
@@ -119,7 +123,13 @@ class ApiClient internal constructor(
         }
     }
 
-    private fun executePut(path: String, bytes: ByteArray, sha256Hex: String, bearer: String): RawResponse {
+    private fun executePut(
+        path: String,
+        bytes: ByteArray,
+        sha256Hex: String,
+        contentType: String,
+        bearer: String,
+    ): RawResponse {
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL(buildUrl(path, emptyMap())).openConnection() as HttpURLConnection).apply {
@@ -130,8 +140,8 @@ class ApiClient internal constructor(
                 doOutput = true
                 setFixedLengthStreamingMode(bytes.size)
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("Content-Type", "application/octet-stream")
-                setRequestProperty("X-Part-Sha256", sha256Hex)
+                setRequestProperty("Content-Type", contentType)
+                if (sha256Hex.isNotEmpty()) setRequestProperty("X-Part-Sha256", sha256Hex)
                 setRequestProperty("User-Agent", userAgent)
                 setRequestProperty("Authorization", "Bearer $bearer")
             }
