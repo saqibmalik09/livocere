@@ -95,7 +95,9 @@ Step "GET /v1/config answers in the envelope" {
     if ($r.error) { throw "error flag set: $($r.message)" }
     if ($r.statusCode -ne 200) { throw "statusCode $($r.statusCode)" }
     if (-not $r.data.app_name) { throw "no app_name" }
-    if ($r.data.session_hours -ne 72) { throw "session_hours is $($r.data.session_hours), expected 72" }
+    # 72-day sliding session = 1728h. session_hours is ceil(TTL / 1h).
+    if ($r.data.session_hours -ne 1728) { throw "session_hours is $($r.data.session_hours), expected 1728" }
+    if (-not $r.data.session_slide) { throw "session_slide is off; expected sliding refresh on" }
 }
 
 Step "an unknown path 404s in the envelope, not as plain text" {

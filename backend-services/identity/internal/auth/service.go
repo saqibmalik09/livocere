@@ -35,11 +35,17 @@ import (
 
 // RefreshTTL is the sliding refresh-token lifetime.
 //
-// Default is 10 minutes for session-expiry testing (was 72h). Override with
-// AUTH_REFRESH_TTL (Go duration, e.g. "72h" or "10m") without a code change.
+// Default is 72 days: an active app never sees a login wall because every silent
+// renew slides the deadline forward from "now", so the window only ever ends
+// after 72 days of no use at all. Override with AUTH_REFRESH_TTL (Go duration,
+// e.g. "1728h" or "10m") without a code change.
 // Every successful refresh slides the window forward unless sliding is off
-// (AUTH_REFRESH_SLIDE=0, or automatic when TTL < 1h for testing).
+// (AUTH_REFRESH_SLIDE=0, or automatic when TTL < 1h for expiry testing).
 var RefreshTTL = loadRefreshTTL()
+
+// defaultRefreshTTL is 72 days (72 × 24h). Kept as a constant so the default and
+// the "short TTL is a test" heuristic below cannot drift apart.
+const defaultRefreshTTL = 72 * 24 * time.Hour
 
 // refreshSlide extends the refresh window on every silent renew. Off = absolute
 // session: the deadline set at login/signup is final.
@@ -53,9 +59,9 @@ func loadRefreshTTL() time.Duration {
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
 			return d
 		}
-		slog.Warn("AUTH_REFRESH_TTL invalid; using 10m test default", "value", v)
+		slog.Warn("AUTH_REFRESH_TTL invalid; using 72d default", "value", v)
 	}
-	return 10 * time.Minute
+	return defaultRefreshTTL
 }
 
 func loadRefreshSlide() bool {

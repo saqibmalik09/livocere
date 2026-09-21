@@ -107,9 +107,11 @@ set_env() {
 
 ensure_env "GOOGLE_CLIENT_IDS" \
   "478634587205-js6vd3832ag5sdtkndi9b9cjt2ad6feg.apps.googleusercontent.com,478634587205-kj50e24sv6buu7m66jhprl6ca73hk1ao.apps.googleusercontent.com"
-# Testing defaults — absolute 10m session so silent renew cannot keep you signed in.
-set_env "AUTH_REFRESH_TTL" "10m"
-set_env "AUTH_REFRESH_SLIDE" "0"
+# Session: 72-day sliding window. Every silent renew pushes the deadline forward
+# from "now", so an app in active use never hits a login wall; the window only
+# ends after 72 days of no use. 1728h = 72 × 24h.
+set_env "AUTH_REFRESH_TTL" "1728h"
+set_env "AUTH_REFRESH_SLIDE" "1"
 
 # ─── media: storage, public prefix, processing ───────────────────────────────
 # Objects live in DigitalOcean Spaces (S3 API, SigV4 — no AWS SDK, no AWS).

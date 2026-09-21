@@ -158,8 +158,10 @@ CELL_ID=0
 WORKER_ID=0
 # Comma-separated Google OAuth client ids (web + iOS). ID-token audience must match.
 GOOGLE_CLIENT_IDS=478634587205-js6vd3832ag5sdtkndi9b9cjt2ad6feg.apps.googleusercontent.com,478634587205-kj50e24sv6buu7m66jhprl6ca73hk1ao.apps.googleusercontent.com
-# Testing: refresh-token lifetime. Restore to 72h when done.
-AUTH_REFRESH_TTL=10m
+# Session: 72-day sliding refresh window (1728h = 72 × 24h). Silent renew slides
+# the deadline forward, so active use never expires; 72 days of no use does.
+AUTH_REFRESH_TTL=1728h
+AUTH_REFRESH_SLIDE=1
 # Returns verification/reset codes in the API response. Testing only — there is no
 # SMTP provider yet, so codes otherwise appear only in \`journalctl -u xani-identity\`.
 AUTH_ECHO_CODES=0
