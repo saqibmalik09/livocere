@@ -18,6 +18,8 @@ func (h *handlers) config(w http.ResponseWriter, r *http.Request) {
 		// Ceil so a 10m test TTL does not report 0 hours.
 		"session_hours":           int((auth.RefreshTTL + time.Hour - 1) / time.Hour),
 		"session_seconds":         int(auth.RefreshTTL.Seconds()),
+		// false = absolute deadline from login (needed for 10m expiry tests).
+		"session_slide":           auth.RefreshSlide(),
 		"code_resend_seconds":     h.settings.Int("auth.code_resend_seconds", 60),
 		"max_accounts_per_device": h.settings.MaxAccountsPerDevice(),
 	})

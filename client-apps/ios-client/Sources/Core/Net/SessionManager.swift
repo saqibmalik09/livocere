@@ -19,10 +19,11 @@ enum AuthState: Equatable {
 ///     replay — not twenty, which would trip the server's reuse detection and revoke
 ///     the whole family.
 ///
-///  2. **Hard stop at 72 hours.** Once the refresh token is past its window there is
-///     no credential left on the device. `sessionExpired` flips to true and the UI
-///     puts a sign-in sheet over the app that cannot be dismissed, because every
-///     authenticated request from that moment on would fail anyway.
+///  2. **Hard stop at refresh expiry.** Once the refresh token is past its window
+///     there is no credential left on the device. `sessionExpired` flips to true and
+///     the UI puts a sign-in sheet over the app that cannot be dismissed. A watchdog
+///     arms on adopt so an idle app still raises the sheet at the deadline — it does
+///     not wait for the next API call.
 @MainActor
 final class SessionManager: ObservableObject {
 
@@ -40,6 +41,7 @@ final class SessionManager: ObservableObject {
 
     /// The single in-flight refresh. Everyone else awaits this task's result.
     private var refreshTask: Task<String?, Never>?
+    private var expiryWatch: Task<Void, Never>?
 
     init(api: ApiClient) {
         self.api = api
@@ -74,7 +76,12 @@ final class SessionManager: ObservableObject {
             return
         }
         if saved.isRefreshExpired() {
+            let remembered = store.loadUser()?.0
             store.clear()
+            if let remembered {
+                lastKnownUser = remembered
+                sessionExpired = true
+            }
             state = .signedOut
             return
         }
@@ -83,6 +90,7 @@ final class SessionManager: ObservableObject {
             lastKnownUser = user
             state = .signedIn(user, access)
         }
+        armExpiryWatch()
         await resync()
     }
 
@@ -112,6 +120,7 @@ final class SessionManager: ObservableObject {
         store.save(user: session.user, access: session.access)
         sessionExpired = false
         state = .signedIn(session.user, session.access)
+        armExpiryWatch()
     }
 
     /// Updates cached identity after profile completion without rotating tokens.
@@ -153,9 +162,25 @@ final class SessionManager: ObservableObject {
     }
 
     private func clearLocal() {
+        expiryWatch?.cancel()
+        expiryWatch = nil
         tokens = nil
         refreshTask = nil
         store.clear()
+    }
+
+    /// Raises [expire] at the refresh deadline even when the app is idle.
+    private func armExpiryWatch() {
+        expiryWatch?.cancel()
+        guard let deadline = tokens?.refreshExpiresAt else { return }
+        let wait = max(0, deadline.timeIntervalSinceNow)
+        expiryWatch = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            if self.tokens?.isRefreshExpired() == true {
+                self.expire()
+            }
+        }
     }
 }
 

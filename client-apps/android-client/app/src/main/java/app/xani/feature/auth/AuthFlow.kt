@@ -74,12 +74,16 @@ fun AuthFlow(
     // Sign-out from Profile/Settings flips to SignedOut while we are still on
     // Authenticated — send the user back to the auth wall without losing the flow.
     LaunchedEffect(authState, route) {
+        val expired = Xani.session.sessionExpired.value
         when {
             route == AuthRoute.Onboarding && authState is AuthState.SignedIn -> enterApp()
-            route == AuthRoute.Authenticated && authState is AuthState.SignedOut -> {
+            // Keep Authenticated under the forced re-sign-in sheet; only leave for a
+            // deliberate sign-out.
+            route == AuthRoute.Authenticated && authState is AuthState.SignedOut && !expired -> {
                 controller.clearMessages()
                 route = AuthRoute.Choice
             }
+            route == AuthRoute.Choice && authState is AuthState.SignedIn -> enterApp()
         }
     }
 

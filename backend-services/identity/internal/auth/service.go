@@ -37,9 +37,16 @@ import (
 //
 // Default is 10 minutes for session-expiry testing (was 72h). Override with
 // AUTH_REFRESH_TTL (Go duration, e.g. "72h" or "10m") without a code change.
-// Every successful refresh slides the window forward; go quiet longer than this
-// and the refresh is rejected — the client then shows the forced sign-in sheet.
+// Every successful refresh slides the window forward unless sliding is off
+// (AUTH_REFRESH_SLIDE=0, or automatic when TTL < 1h for testing).
 var RefreshTTL = loadRefreshTTL()
+
+// refreshSlide extends the refresh window on every silent renew. Off = absolute
+// session: the deadline set at login/signup is final.
+var refreshSlide = loadRefreshSlide()
+
+// RefreshSlide reports whether silent renew extends the session window.
+func RefreshSlide() bool { return refreshSlide }
 
 func loadRefreshTTL() time.Duration {
 	if v := strings.TrimSpace(os.Getenv("AUTH_REFRESH_TTL")); v != "" {
@@ -49,6 +56,18 @@ func loadRefreshTTL() time.Duration {
 		slog.Warn("AUTH_REFRESH_TTL invalid; using 10m test default", "value", v)
 	}
 	return 10 * time.Minute
+}
+
+func loadRefreshSlide() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("AUTH_REFRESH_SLIDE"))) {
+	case "0", "false", "no", "off":
+		return false
+	case "1", "true", "yes", "on":
+		return true
+	}
+	// Short TTLs are for expiry testing — keep the deadline absolute so a 10m
+	// session actually ends at 10m even if the access token renews.
+	return RefreshTTL >= time.Hour
 }
 // GoogleClaims are the verified fields we consume from a Google ID token.
 type GoogleClaims struct {
@@ -640,9 +659,12 @@ func (s *Service) Refresh(ctx context.Context, rawToken, ip string) (Session, er
 		return Session{}, err
 	}
 	newID := s.ids.Next()
-	// The window slides on every refresh, so an app used at least once every
-	// 72 hours never reaches the forced sign-in modal. (Under test TTL this is ~10m.)
+	// Sliding (prod 72h): each renew pushes the deadline forward. Absolute
+	// (test / AUTH_REFRESH_SLIDE=0): keep the original login deadline.
 	refreshExpires := time.Now().Add(RefreshTTL)
+	if !refreshSlide {
+		refreshExpires = tok.ExpiresAt
+	}
 	err = s.store.RotateRefreshToken(ctx, tok.ID, newID, tok.FamilyID, tok.UserID, tok.DeviceID, newHash, refreshExpires)
 	if errors.Is(err, store.ErrNotFound) {
 		log(store.OutcomeTokenReuse, "rotation race; family revoked")

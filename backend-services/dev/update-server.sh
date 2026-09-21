@@ -92,10 +92,23 @@ ensure_env() {
   printf '\n%s=%s\n' "$key" "$value" >> "$ENV_FILE"
 }
 
+# Force-set a key (used for the short-TTL absolute-session test knobs).
+set_env() {
+  local key="$1" value="$2"
+  if grep -qE "^[[:space:]]*${key}=" "$ENV_FILE" 2>/dev/null; then
+    echo "==> setting ${key}=${value}"
+    sed -i -E "s|^[[:space:]]*${key}=.*|${key}=${value}|" "$ENV_FILE"
+  else
+    echo "==> adding ${key}=${value}"
+    printf '\n%s=%s\n' "$key" "$value" >> "$ENV_FILE"
+  fi
+}
+
 ensure_env "GOOGLE_CLIENT_IDS" \
   "478634587205-js6vd3832ag5sdtkndi9b9cjt2ad6feg.apps.googleusercontent.com,478634587205-kj50e24sv6buu7m66jhprl6ca73hk1ao.apps.googleusercontent.com"
-# Testing default; change to 72h in .env when done testing.
-ensure_env "AUTH_REFRESH_TTL" "10m"
+# Testing defaults — absolute 10m session so silent renew cannot keep you signed in.
+set_env "AUTH_REFRESH_TTL" "10m"
+set_env "AUTH_REFRESH_SLIDE" "0"
 
 set -a
 # shellcheck disable=SC1090

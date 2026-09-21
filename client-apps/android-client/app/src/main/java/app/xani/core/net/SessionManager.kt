@@ -4,13 +4,16 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.math.max
 
 /** What the UI needs to know about the signed-in state. */
 sealed interface AuthState {
@@ -46,6 +49,7 @@ class SessionManager internal constructor(
     private val store = SessionStore(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val refreshLock = Mutex()
+    private var expiryWatch: Job? = null
 
     private val _state = MutableStateFlow<AuthState>(AuthState.Unknown)
     val state: StateFlow<AuthState> = _state.asStateFlow()
@@ -86,7 +90,13 @@ class SessionManager internal constructor(
         scope.launch {
             val saved = store.load()
             if (saved == null || saved.isRefreshExpired(System.currentTimeMillis())) {
+                val remembered = store.loadUser()
                 if (saved != null) store.clear()
+                if (remembered != null) {
+                    // Hard stop while the app was closed — raise the re-sign-in sheet.
+                    lastKnownUser = remembered
+                    _sessionExpired.value = true
+                }
                 _state.value = AuthState.SignedOut
                 return@launch
             }
@@ -96,6 +106,7 @@ class SessionManager internal constructor(
                 lastKnownUser = cachedUser
                 _state.value = AuthState.SignedIn(cachedUser, store.loadAccess())
             }
+            armExpiryWatch()
             resync()
         }
     }
@@ -129,6 +140,7 @@ class SessionManager internal constructor(
         store.saveUser(session.user, session.access)
         _sessionExpired.value = false
         _state.value = AuthState.SignedIn(session.user, session.access)
+        armExpiryWatch()
     }
 
     /** Updates cached identity after profile completion without rotating tokens. */
@@ -167,8 +179,27 @@ class SessionManager internal constructor(
     }
 
     private fun clearLocal() {
+        expiryWatch?.cancel()
+        expiryWatch = null
         tokens = null
         store.clear()
+    }
+
+    /**
+     * Fires [expire] when the refresh deadline is reached, even if no API call is
+     * in flight — otherwise an idle app sits signed-in forever past the TTL.
+     */
+    private fun armExpiryWatch() {
+        expiryWatch?.cancel()
+        val deadline = tokens?.refreshExpiresAtMillis ?: return
+        val wait = max(0L, deadline - System.currentTimeMillis())
+        expiryWatch = scope.launch {
+            delay(wait)
+            val current = tokens ?: return@launch
+            if (current.isRefreshExpired(System.currentTimeMillis())) {
+                expire()
+            }
+        }
     }
 
     // ─── TokenSource ─────────────────────────────────────────────────────────

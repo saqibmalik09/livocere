@@ -27,17 +27,12 @@ struct AuthFlow: View {
         }
         .animation(nil, value: storedRoute)
         .onChange(of: session.state) { state in
-            // Restoring a saved session is a network round trip, so it can land after
-            // the splash has already moved on. Onboarding is the only route that
-            // auto-advances: past it the user is deliberately on a form, and signup
-            // adopts a session of its own that must not skip the verification step.
-            //
-            // Sign-out from Profile/Settings flips to signedOut while we are still on
-            // authenticated — send the user back to the auth wall.
             switch state {
             case .signedIn where route == .onboarding:
                 enterApp()
-            case .signedOut where route == .authenticated:
+            case .signedIn where route == .choice:
+                enterApp()
+            case .signedOut where route == .authenticated && !session.sessionExpired:
                 go(.choice)
             default:
                 break
