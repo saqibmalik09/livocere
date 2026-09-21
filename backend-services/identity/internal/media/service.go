@@ -263,7 +263,12 @@ func (s *Service) PutPart(ctx context.Context, userID, id int64, n int32, declar
 		if ctx.Err() != nil {
 			return SessionView{}, httpx.E(http.StatusRequestTimeout, "upload_interrupted", "The connection dropped. Retrying.")
 		}
-		return SessionView{}, fmt.Errorf("part store: %w", err)
+		// Surface as a typed API error so the app shows a real message instead of
+		// treating a 500/HTML/empty body as "something unexpected".
+		return SessionView{}, httpx.E(http.StatusBadGateway, "storage_unavailable",
+			"Upload storage is temporarily unavailable. Try again.").WithFields(map[string]any{
+			"detail": err.Error(),
+		})
 	}
 	got := h.Sum(nil)
 	if !equalBytes(got, wantSha) {

@@ -90,9 +90,14 @@ func (h *handlers) mediaPart(w http.ResponseWriter, r *http.Request, p principal
 		httpx.WriteError(w, httpx.E(http.StatusUnsupportedMediaType, "unsupported_media_type", "Send raw bytes."))
 		return
 	}
-	// A slow link needs longer than the JSON read timeout; extend for this
-	// request only.
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(partReadWindow))
+	// A part may take minutes on a slow link (read from phone + write to Spaces).
+	// Extend both deadlines for this request only; JSON handlers keep the server
+	// defaults. Without the write extension, http.Server kills the connection
+	// mid-PUT and the app sees a non-JSON body ("something unexpected").
+	rc := http.NewResponseController(w)
+	deadline := time.Now().Add(partReadWindow)
+	_ = rc.SetReadDeadline(deadline)
+	_ = rc.SetWriteDeadline(deadline)
 	body := http.MaxBytesReader(w, r.Body, r.ContentLength)
 
 	view, err := h.media.PutPart(r.Context(), p.UserID, id, int32(n), r.ContentLength, r.Header.Get("X-Part-Sha256"), body)

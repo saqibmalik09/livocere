@@ -108,12 +108,11 @@ func (s *S3) Put(ctx context.Context, key string, r io.Reader, size int64, conte
 		contentType = "application/octet-stream"
 	}
 	req.Header.Set("Content-Type", contentType)
-	// Renditions are public-read and immutable so the bucket/CDN serves them
-	// directly. Staging parts (up/) and kept originals (o/) stay private: the
-	// CDN must never hand out a source file, only what the ladder produced.
-	if strings.HasPrefix(key, "up/") || strings.HasPrefix(key, "o/") {
-		req.Header.Set("x-amz-acl", "private")
-	} else {
+	// Spaces defaults to private when no ACL is sent. Only public renditions
+	// need an ACL: staging (up/) and originals (o/) stay private so the CDN
+	// never serves a source file. Avoid sending x-amz-acl=private — some Spaces
+	// settings reject explicit ACL headers even for private objects.
+	if !strings.HasPrefix(key, "up/") && !strings.HasPrefix(key, "o/") {
 		req.Header.Set("x-amz-acl", "public-read")
 		req.Header.Set("Cache-Control", "public, max-age=31536000, immutable")
 	}

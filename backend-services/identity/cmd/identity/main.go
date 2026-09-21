@@ -203,12 +203,16 @@ func serve() error {
 		Handler: api.New(api.Deps{
 			Auth: svc, Settings: cache, Profiles: profiles, Media: mediaSvc, MediaBase: cfg.Media.PublicBase,
 		}),
+		// Header read stays tight so slowloris cannot hold sockets open.
+		// Body and response deadlines are per-handler: JSON endpoints use the
+		// defaults below; media part uploads and the profile stream extend
+		// through http.ResponseController so a multi-MB Spaces PUT is not cut
+		// mid-flight (a global 15s WriteTimeout was returning empty/HTML to the
+		// app, which showed "The server sent something unexpected").
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		// The profile stream clears this deadline per connection through
-		// http.ResponseController; requests keep the bound.
-		WriteTimeout: 15 * time.Second,
-		IdleTimeout:  60 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	errCh := make(chan error, 1)

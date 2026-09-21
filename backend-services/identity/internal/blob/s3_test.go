@@ -167,8 +167,8 @@ func TestS3PrefixAndACL(t *testing.T) {
 	must(s.Put(ctx, "v/2026/09/7/720p.mp4", strings.NewReader("play"), 4, "video/mp4"))
 
 	for k, wantACL := range map[string]string{
-		"xani/up/7/0":                 "private",
-		"xani/o/2026/09/7/source.mp4": "private",
+		"xani/up/7/0":                 "", // default private — no ACL header
+		"xani/o/2026/09/7/source.mp4": "",
 		"xani/v/2026/09/7/720p.mp4":   "public-read",
 	} {
 		o, ok := objects[k]
