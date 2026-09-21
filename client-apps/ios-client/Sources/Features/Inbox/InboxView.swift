@@ -8,7 +8,7 @@ struct InboxView: View {
     @Environment(\.feedBottomReserve) private var reserve
     @Environment(\.deviceClass) private var device
 
-    @StateObject private var inbox: InboxController
+    @ObservedObject private var inbox = InboxController.shared
     @State private var lane: InboxLane = .chats
     @State private var query = ""
     @State private var showSearch = false
@@ -28,7 +28,6 @@ struct InboxView: View {
     init(onImmersive: @escaping (Bool) -> Void = { _ in }, onUnread: @escaping (Int) -> Void = { _ in }) {
         self.onImmersive = onImmersive
         self.onUnread = onUnread
-        _inbox = StateObject(wrappedValue: InboxController(appName: Brand.current.name))
     }
 
     var body: some View {
@@ -41,7 +40,7 @@ struct InboxView: View {
             if newChat {
                 NewChatView(inbox: inbox, onClose: { newChat = false }, onNewGroup: { newChat = false; newGroup = true }) { person in
                     newChat = false
-                    openChat(inbox.openDirect(person.name).id)
+                    openChat(inbox.openDirect(person: person).id)
                 }
             } else if newGroup {
                 NewGroupView(inbox: inbox, onClose: { newGroup = false }) { created in
@@ -60,7 +59,14 @@ struct InboxView: View {
                     .zIndex(2)
             }
         }
-        .onAppear { onUnread(inbox.unreadTotal) }
+        .onAppear {
+            inbox.attach()
+            onUnread(inbox.unreadTotal)
+        }
+        // Keep the realtime socket open while this pane lives: messages, ticks
+        // and presence arrive on it, not by polling.
+        .task { await LiveFeed.shared.hold() }
+        .onChange(of: openId) { id in inbox.opened(id) }
         .onChange(of: inbox.unreadTotal) { v in onUnread(v) }
         .onChange(of: immersive) { v in
             if shown == nil { onImmersive(v) }
@@ -249,7 +255,7 @@ struct InboxView: View {
             openChat(chat.id)
         } label: {
             HStack(spacing: 14 * scale) {
-                initials(chat.initials, color: chat.color, group: chat.group, size: 50 * scale)
+                ChatAvatar(chat: chat, size: 50 * scale, showOnline: chat.unread == 0 || muted)
                     .opacity(muted ? 0.45 : 1)
                 VStack(alignment: .leading, spacing: 3 * scale) {
                     HStack {
@@ -352,9 +358,9 @@ struct NewChatView: View {
     @Environment(\.systemSafeInsets) private var insets
 
     var body: some View {
-        let people = inbox.chats.filter {
-            !$0.group && (q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) || $0.handle.localizedCaseInsensitiveContains(q))
-        }
+        // Empty query: the people already in the inbox. Typing: the account
+        // directory (@username, name or email), answered per keystroke.
+        let people = q.isEmpty ? inbox.chats.filter { !$0.group && $0.peerId != 0 } : inbox.peopleResults
         VStack(spacing: 0) {
             HStack {
                 Button(Copy.t(.inboxCancel), action: onClose).foregroundColor(Dark.primary)
@@ -384,6 +390,7 @@ struct NewChatView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
                 .padding(.horizontal, 20 * scale)
                 .padding(.vertical, 8 * scale)
+                .onChange(of: q) { next in inbox.searchPeople(next) }
             if q.isEmpty {
                 AppText(Copy.t(.inboxRecents), style: Type.micro, color: Light.muted, sizeOverride: 11)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -391,10 +398,11 @@ struct NewChatView: View {
                     .padding(.vertical, 8 * scale)
             }
             ScrollView {
-                ForEach(people) { chat in
+                // Search hits are unbound rows (id 0); the account id is the stable key.
+                ForEach(people, id: \.peerId) { chat in
                     Button { onPick(chat) } label: {
                         HStack(spacing: 14 * scale) {
-                            initials(chat.initials, color: chat.color, group: false, size: 46 * scale)
+                            ChatAvatar(chat: chat, size: 46 * scale)
                             VStack(alignment: .leading, spacing: 2 * scale) {
                                 AppText(chat.name, style: Type.labelStrong, color: Light.text)
                                 AppText(chat.handle, style: Type.caption, color: Light.sub)
@@ -634,7 +642,7 @@ struct ContextMenu: View {
                 row(inbox.pinned.contains(chat.id) ? Copy.t(.inboxUnpin) : Copy.t(.inboxPin)) { inbox.togglePin(chat.id); onDismiss() }
                 row(inbox.muted.contains(chat.id) ? Copy.t(.inboxUnmute) : Copy.t(.inboxMute)) { inbox.toggleMute(chat.id); onDismiss() }
                 row(inbox.archived.contains(chat.id) ? Copy.t(.inboxUnarchive) : Copy.t(.inboxArchive)) { inbox.toggleArchive(chat.id); onDismiss() }
-                row(Copy.t(.inboxDelete), danger: true) { inbox.toggleArchive(chat.id); onDismiss() }
+                row(Copy.t(.inboxDelete), danger: true) { inbox.delete(chatId: chat.id); onDismiss() }
             }
             .frame(width: 260 * scale)
             .background(Light.background)

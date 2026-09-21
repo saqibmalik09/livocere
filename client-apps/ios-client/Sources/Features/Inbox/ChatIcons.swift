@@ -200,6 +200,27 @@ enum ChatIco {
         ], viewport: 18, side: side)
     }
 
+    /// WhatsApp-style state for one of my messages: clock while sending, one
+    /// grey tick on the server, two grey on their phone, two blue once read.
+    @ViewBuilder
+    static func deliveryMark(_ d: Delivery, side: CGFloat) -> some View {
+        switch d {
+        case .sending:
+            VectorCanvas([
+                .circle(9, 9, 6.2, .stroke(Color(rgb: 0x9CA3AF), 1.3)),
+                .data("M9 5.4V9l2.6 1.6", .stroke(Color(rgb: 0x9CA3AF), 1.3)),
+            ], viewport: 18, side: side)
+        case .sent:
+            VectorCanvas([
+                .data("M4.5 10.2l3.4 3.3 6.6-8.2", .stroke(Color(rgb: 0x9CA3AF), 1.45)),
+            ], viewport: 18, side: side)
+        case .delivered:
+            doubleTick(read: false, side: side)
+        case .seen:
+            doubleTick(read: true, side: side)
+        }
+    }
+
     static func plus(_ tint: Color, side: CGFloat) -> some View {
         VectorCanvas([
             .line(9, 3, 9, 15, .stroke(tint, 2)),

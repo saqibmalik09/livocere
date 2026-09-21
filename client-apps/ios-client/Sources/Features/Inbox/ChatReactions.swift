@@ -520,6 +520,9 @@ struct MessageInfoSheet: View {
     let msg: ChatMessage
     let theme: ChatTheme
     let onDismiss: () -> Void
+    /// Clock times from the other side's receipts; empty until they happen.
+    var seenAt: String = ""
+    var deliveredAt: String = ""
     @Environment(\.uiScale) private var scale
 
     var body: some View {
@@ -555,12 +558,14 @@ struct MessageInfoSheet: View {
             .overlay(RoundedRectangle(cornerRadius: 16 * scale).stroke(Color(rgb: 0x22C55E), lineWidth: 2))
             .padding(.horizontal, 16 * scale)
 
-            VStack(spacing: 0) {
-                infoLine(Copy.t(.inboxSeen), Copy.t(.inboxJustNow), true)
-                infoLine(Copy.t(.inboxDelivered), Copy.t(.inboxMinutesAgo, ["n": "4"]), false)
+            if msg.mine {
+                VStack(spacing: 0) {
+                    infoLine(Copy.t(.inboxSeen), seenAt.isEmpty ? "—" : seenAt, !seenAt.isEmpty)
+                    infoLine(Copy.t(.inboxDelivered), deliveredAt.isEmpty ? "—" : deliveredAt, false)
+                }
+                .overlay(RoundedRectangle(cornerRadius: 16 * scale).stroke(Color(rgb: 0xF0F0F0), lineWidth: 1))
+                .padding(.horizontal, 16 * scale)
             }
-            .overlay(RoundedRectangle(cornerRadius: 16 * scale).stroke(Color(rgb: 0xF0F0F0), lineWidth: 1))
-            .padding(.horizontal, 16 * scale)
             Spacer()
         }
         .background(Color.white.ignoresSafeArea())

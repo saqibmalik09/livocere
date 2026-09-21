@@ -237,6 +237,7 @@ struct ProfileView: View {
             store.signedOut()
             mine.signedOut()
             AvatarStore.shared.signedOut()
+            InboxController.shared.signedOut()
         default: break
         }
     }

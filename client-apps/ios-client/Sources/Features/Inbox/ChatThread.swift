@@ -55,6 +55,16 @@ struct ChatThreadView: View {
         return theme.label == "Default" ? Light.background : Color(rgb: theme.bg)
     }
     private var msgs: [ChatMessage] { inbox.threads[chat.id] ?? [] }
+    /// The row as it is now: `chat` is the snapshot the screen opened with,
+    /// presence and block state move underneath it.
+    private var live: InboxChat { inbox.chat(chat.id) ?? chat }
+
+    private var presenceLine: String {
+        if chat.group { return Copy.t(.inboxOnlineShort, ["n": "\(max(chat.members.count, 1))"]) }
+        if live.blocked { return Copy.t(.inboxBlocked) }
+        if vanish, !inbox.typing.contains(chat.id) { return "Vanish mode on" }
+        return inbox.presence(live)
+    }
 
     private var chatBody: some View {
         ZStack(alignment: .bottom) {
@@ -226,13 +236,20 @@ struct ChatThreadView: View {
         .overlay(infoOverlay)
         .overlay(eventOverlay)
         .overlay(alignment: .bottom) {
-            if copied {
-                AppText(Copy.t(.inboxCopied), style: Type.labelBold, color: .white, sizeOverride: 13)
+            // Copied, or what the server refused (blocked, too long, offline): same pill.
+            if copied || !inbox.notice.isEmpty {
+                AppText(copied ? Copy.t(.inboxCopied) : inbox.notice, style: Type.labelBold, color: .white, sizeOverride: 13)
                     .padding(.horizontal, 16 * scale)
                     .padding(.vertical, 8 * scale)
                     .background(Color(rgb: 0x111111).opacity(0.9))
                     .clipShape(Capsule())
                     .padding(.bottom, 96 * scale)
+            }
+        }
+        .onChange(of: inbox.notice) { text in
+            guard !text.isEmpty else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
+                if inbox.notice == text { inbox.notice = "" }
             }
         }
         .offset(y: -swipe)
@@ -259,13 +276,17 @@ struct ChatThreadView: View {
             }
             Button { pane = .profile } label: {
                 HStack(spacing: 10 * scale) {
-                    initials(chat.initials, color: chat.color, group: chat.group, size: 40)
+                    if chat.group {
+                        initials(chat.initials, color: chat.color, group: true, size: 40)
+                    } else {
+                        ChatAvatar(chat: live, size: 40, showOnline: true)
+                    }
                     VStack(alignment: .leading, spacing: 2) {
                         AppText(inbox.displayName(chat), style: Type.labelBold, color: vanish ? .white : Light.text, sizeOverride: 17)
                         AppText(
-                            chat.group ? Copy.t(.inboxOnlineShort, ["n": "\(max(chat.members.count, 1))"]) : (vanish ? "Vanish mode on" : Copy.t(.inboxOnline)),
+                            presenceLine,
                             style: Type.micro,
-                            color: Color(rgb: 0x10B981),
+                            color: live.online || inbox.typing.contains(chat.id) ? Color(rgb: 0x10B981) : (vanish ? Color.white.opacity(0.6) : Light.sub),
                             sizeOverride: 11
                         )
                     }
@@ -373,7 +394,7 @@ struct ChatThreadView: View {
                                     HStack(spacing: 4 * scale) {
                                         Spacer(minLength: 0)
                                         AppText(msg.time, style: Type.micro, color: msg.mine ? Color.white.opacity(0.7) : Light.muted, sizeOverride: 10)
-                                        if msg.mine { ChatIco.doubleTick(read: true, side: 13 * scale) }
+                                        if msg.mine { ChatIco.deliveryMark(msg.delivery, side: 13 * scale) }
                                     }
                                 }
                                 .padding(.horizontal, 10 * scale)
@@ -405,7 +426,7 @@ struct ChatThreadView: View {
                                 AppText(Copy.t(.inboxEdited), style: Type.micro, color: msg.mine ? Color.white.opacity(0.55) : Light.muted, sizeOverride: 9)
                             }
                             AppText(msg.time, style: Type.micro, color: msg.mine ? Color.white.opacity(0.7) : Light.muted, sizeOverride: 10)
-                            if msg.mine { ChatIco.doubleTick(read: true, side: 13 * scale) }
+                            if msg.mine { ChatIco.deliveryMark(msg.delivery, side: 13 * scale) }
                         }
                     }
                     .padding(.horizontal, 12 * scale)
@@ -794,7 +815,10 @@ struct ChatThreadView: View {
     @ViewBuilder
     private var infoOverlay: some View {
         if let info = infoMsg {
-            MessageInfoSheet(msg: info, theme: theme, onDismiss: { infoMsg = nil })
+            MessageInfoSheet(
+                msg: info, theme: theme, onDismiss: { infoMsg = nil },
+                seenAt: inbox.seenAt(chat.id, info), deliveredAt: inbox.deliveredAt(chat.id, info)
+            )
         }
     }
 

@@ -84,7 +84,7 @@ struct ChatProfileView: View {
                     .onTapGesture { showOptions = false }
                 VStack(alignment: .leading, spacing: 0) {
                     profileMenuRow(Copy.t(.inboxRestrict), Light.text) { ChatIco.restrict(Light.textSoft, side: 18 * scale) }
-                    profileMenuRow(Copy.t(.inboxBlock), Light.text) { ChatIco.blockUser(Light.textSoft, side: 18 * scale) }
+                    profileMenuRow(Copy.t((inbox.chat(chat.id)?.blocked ?? false) ? .inboxUnblock : .inboxBlock), Light.text) { ChatIco.blockUser(Light.textSoft, side: 18 * scale) }
                     profileMenuRow(Copy.t(.inboxReport), Color(rgb: 0xEF4444)) { ChatIco.report(Color(rgb: 0xEF4444), side: 18 * scale) }
                     profileMenuRow(Copy.t(.inboxShareProfile), Light.text) { ChatIco.share(Light.textSoft, side: 18 * scale) }
                     profileMenuRow(Copy.t(.inboxExportChat), Light.text) { ChatIco.exportChat(Light.textSoft, side: 18 * scale) }
@@ -135,7 +135,13 @@ struct ChatProfileView: View {
 
     private func profileMenuRow<V: View>(_ label: String, _ color: Color, last: Bool = false, @ViewBuilder icon: () -> V) -> some View {
         Button {
-            if label == Copy.t(.inboxClearChat) { inbox.clear(chatId: chat.id) }
+            switch label {
+            case Copy.t(.inboxClearChat): inbox.clear(chatId: chat.id)
+            case Copy.t(.inboxBlock): inbox.block(chatId: chat.id, on: true)
+            case Copy.t(.inboxUnblock): inbox.block(chatId: chat.id, on: false)
+            case Copy.t(.inboxReport): inbox.report(chatId: chat.id)
+            default: break
+            }
             showOptions = false
         } label: {
             HStack(spacing: 12 * scale) {

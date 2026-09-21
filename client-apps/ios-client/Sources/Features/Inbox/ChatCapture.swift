@@ -536,12 +536,19 @@ struct LocalThumb: View {
                 Image(uiImage: image).resizable().scaledToFill()
             }
         }
-        .onAppear {
+        .task(id: url) {
             guard let url, image == nil else { return }
-            DispatchQueue.global(qos: .userInitiated).async {
-                let decoded = UIImage(contentsOfFile: url.path)
-                DispatchQueue.main.async { image = decoded }
+            // Attachments that came over the wire are https URLs; the shared
+            // image loader has the disk cache and the off-thread decode.
+            if url.scheme?.hasPrefix("http") == true {
+                if let hit = ImageLoader.shared.cached(url) { image = hit; return }
+                let loaded = await ImageLoader.shared.load(url)
+                if !Task.isCancelled { image = loaded }
+                return
             }
+            let path = url.path
+            let decoded = await Task.detached(priority: .userInitiated) { UIImage(contentsOfFile: path) }.value
+            if !Task.isCancelled { image = decoded }
         }
     }
 }

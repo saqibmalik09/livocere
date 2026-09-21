@@ -127,30 +127,74 @@ let chatThemes: [ChatTheme] = [
     ChatTheme(label: "Slate", bg: 0xF8FAFC, start: 0x475569, end: 0x94A3B8),
 ]
 
+/// The inbox as the screens see it, backed by the chat service.
+///
+/// Rows and threads keep small local `Int` ids (the views key on them) mapped
+/// to server conversation ids. Sends are optimistic: the bubble appears at
+/// once with a clock tick, the server's row replaces it on ack, and receipts
+/// off the shared stream move the tick to delivered and seen. One process-wide
+/// instance: the tab bar badge, the list and the open thread all read it.
+@MainActor
 final class InboxController: ObservableObject {
-    @Published var chats: [InboxChat]
-    @Published var threads: [Int: [ChatMessage]]
-    @Published var pinned: Set<Int> = [4]
+    static let shared = InboxController(appName: Brand.current.name)
+
+    @Published var chats: [InboxChat] = []
+    @Published var threads: [Int: [ChatMessage]] = [:]
+    @Published var pinned: Set<Int> = []
     @Published var muted: Set<Int> = []
     @Published var archived: Set<Int> = []
     @Published var nicknames: [String: String] = [:]
     @Published var themes: [Int: Int] = [:]
     @Published var wallpapers: [Int: String] = [:]
     @Published var bubbleColors: [Int: UInt32] = [:]
-    @Published var vanish: VanishTimer = .off
+    /// Writing this from the UI changes the open chat's timer on the server.
+    @Published var vanish: VanishTimer = .off {
+        didSet { if !paintingVanish, vanish != oldValue { setVanish(vanish) } }
+    }
     @Published var mediaVisibility = true
     @Published var readReceipts = true
     @Published var followingBack: Set<String> = []
     @Published var myStory: String?
     @Published var pollMine: [Int64: Set<Int>] = [:]
     @Published var pollTally: [Int64: [Int]] = [:]
+    /// Peers typing right now, by local chat id.
+    @Published var typing: Set<Int> = []
+    /// Search hits for the "+" screen, as chat rows (unbound until picked).
+    @Published var peopleResults: [InboxChat] = []
+    /// Set while the inbox has never been read from the server this session.
+    @Published var loading = true
+    /// Non-empty after a send or an action the server refused; the UI shows it once.
+    @Published var notice = ""
 
     let activity: [ActivityItem]
     let followers: [FollowNotice]
     let system: [SystemNotice]
     let stories: [InboxChat]
 
-    private var clock: Int64 = 1000
+    private var convOf: [Int: Int64] = [:]
+    private var localOf: [Int64: Int] = [:]
+    private var convs: [Int: ConversationData] = [:]
+    private var loaded: Set<Int> = []
+    /// Message seq by message id, for tick and receipt lookups.
+    private var seqs: [Int64: Int64] = [:]
+    private var outbox: [String: Pending] = [:]
+    private var nextChatId = 1
+    private var localClock: Int64 = -1
+    private var opened: Int?
+    private var userId: Int64 = 0
+    private var tokens: [LiveFeed.Token] = []
+    private var expiryTask: Task<Void, Never>?
+    private var searchTask: Task<Void, Never>?
+    private var typingTask: Task<Void, Never>?
+    private var typingSentAt: TimeInterval = 0
+    private var paintingVanish = false
+
+    private struct Pending {
+        var chatId: Int
+        var localId: Int64
+        var task: Task<Void, Never>?
+    }
+
     private let stamp: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
@@ -163,13 +207,90 @@ final class InboxController: ObservableObject {
 
     init(appName: String) {
         let seed = InboxCatalog.load(appName)
-        chats = seed.chats
         activity = seed.activity
         followers = seed.followers
         system = seed.system
-        stories = Array(seed.chats.prefix(4))
-        threads = seed.threads
+        stories = []
     }
+
+    // MARK: - lifecycle
+
+    /// Binds to the signed-in account and starts listening. Idempotent.
+    func attach() {
+        let me = Xani.currentUserId
+        if me != 0, me != userId {
+            if userId != 0 { reset() }
+            userId = me
+        }
+        if tokens.isEmpty {
+            let live = LiveFeed.shared
+            tokens = [
+                live.listenChat { [weak self] ev in self?.onEvent(ev) },
+                live.listenConnected { [weak self] in self?.resync() },
+                live.listenResync { [weak self] in self?.resync() },
+            ]
+            expiryTask = Task { [weak self] in await self?.expiryLoop() }
+        }
+        if loading { refresh() }
+    }
+
+    func signedOut() {
+        reset()
+        userId = 0
+    }
+
+    private func reset() {
+        tokens.forEach { LiveFeed.shared.stopListening($0) }
+        tokens = []
+        expiryTask?.cancel()
+        expiryTask = nil
+        outbox.values.forEach { $0.task?.cancel() }
+        outbox = [:]
+        chats = []
+        threads = [:]
+        convOf = [:]
+        localOf = [:]
+        convs = [:]
+        loaded = []
+        seqs = [:]
+        pinned = []
+        muted = []
+        archived = []
+        typing = []
+        peopleResults = []
+        loading = true
+        opened = nil
+    }
+
+    /// Re-reads the inbox page. Cheap: one indexed read per 50 chats.
+    func refresh() {
+        Task {
+            let r = await Xani.chat.inbox()
+            guard let page = r.value else { return }
+            page.items.forEach { absorb($0, bump: false) }
+            // Chats the server no longer lists (deleted on another device) go.
+            if page.next.isEmpty {
+                let present = Set(page.items.map(\.id))
+                chats.filter { !$0.group && $0.peerId != 0 && convOf[$0.id].map { !present.contains($0) } == true }
+                    .forEach { drop($0.id) }
+            }
+            sortChats()
+            loading = false
+        }
+    }
+
+    /// After a reconnect: refresh the list and pull what the open thread missed.
+    private func resync() {
+        refresh()
+        guard let id = opened, let conv = convOf[id] else { return }
+        let last = (threads[id] ?? []).last { $0.id > 0 }
+        Task {
+            let r = await Xani.chat.messages(conv, afterSeq: seqOf(id, last), limit: 100)
+            r.value?.sorted { $0.seq < $1.seq }.forEach { absorbMessage($0) }
+        }
+    }
+
+    // MARK: - reads the screens use
 
     func chat(_ id: Int) -> InboxChat? { chats.first { $0.id == id } }
 
@@ -181,61 +302,398 @@ final class InboxController: ObservableObject {
         min(max(themes[id] ?? 0, 0), chatThemes.count - 1)
     }
 
+    /// Ensures a thread's history is on its way; the views read `threads[id]`.
+    func ensureLoaded(_ chatId: Int) {
+        if !loaded.contains(chatId), convOf[chatId] != nil { loadHistory(chatId) }
+    }
+
+    /// "Online", "typing…", or "Last seen 5m ago" for the thread header.
+    func presence(_ chat: InboxChat) -> String {
+        if typing.contains(chat.id) { return Copy.t(.inboxTyping) }
+        if chat.online { return Copy.t(.inboxOnline) }
+        if chat.lastSeenAt > 0 { return Copy.t(.inboxLastSeen, ["t": ago(chat.lastSeenAt)]) }
+        return Copy.t(.inboxOffline)
+    }
+
+    /// When the other side read `msg`; empty if not yet.
+    func seenAt(_ chatId: Int, _ msg: ChatMessage) -> String {
+        guard let c = convs[chatId], let s = seqs[msg.id] else { return "" }
+        return s <= c.peerReadSeq && c.peerReadAt > 0 ? clock(c.peerReadAt) : ""
+    }
+
+    /// When the other side's phone received `msg`; empty if not yet.
+    func deliveredAt(_ chatId: Int, _ msg: ChatMessage) -> String {
+        guard let c = convs[chatId], let s = seqs[msg.id] else { return "" }
+        return s <= c.peerDeliveredSeq && c.peerDeliveredAt > 0 ? clock(c.peerDeliveredAt) : ""
+    }
+
+    /// The screen tells us which thread is on screen so reads are acked as they land.
+    func opened(_ chatId: Int?) {
+        opened = chatId
+        if let chatId {
+            paintVanish(Self.vanishOf(convs[chatId]?.vanishSeconds ?? 0))
+            ensureLoaded(chatId)
+            markRead(chatId)
+        } else {
+            stopTyping()
+        }
+    }
+
+    // MARK: - chat-level actions
+
+    func togglePin(_ id: Int) {
+        let on = !pinned.contains(id)
+        if on { pinned.insert(id) } else { pinned.remove(id) }
+        settings(id, pinned: on)
+    }
+
+    func toggleMute(_ id: Int) {
+        let on = !muted.contains(id)
+        if on { muted.insert(id) } else { muted.remove(id) }
+        settings(id, muted: on)
+    }
+
+    func toggleArchive(_ id: Int) {
+        let on = !archived.contains(id)
+        if on { archived.insert(id) } else { archived.remove(id) }
+        settings(id, archived: on)
+    }
+
+    private func settings(_ id: Int, pinned: Bool? = nil, muted: Bool? = nil, archived: Bool? = nil) {
+        guard let conv = convOf[id] else { return }
+        Task {
+            let r = await Xani.chat.settings(conv, pinned: pinned, muted: muted, archived: archived)
+            if let c = r.value { absorb(c, bump: false) }
+        }
+    }
+
+    private func setVanish(_ timer: VanishTimer) {
+        guard let id = opened, let conv = convOf[id] else { return }
+        let seconds: Int
+        switch timer {
+        case .off: seconds = 0
+        case .seen: seconds = -1
+        case .hours: seconds = 24 * 3600
+        case .days: seconds = 7 * 24 * 3600
+        }
+        convs[id]?.vanishSeconds = seconds
+        Task {
+            let r = await Xani.chat.settings(conv, vanishSeconds: seconds)
+            if let c = r.value { absorb(c, bump: false) }
+        }
+    }
+
+    private func paintVanish(_ v: VanishTimer) {
+        guard vanish != v else { return }
+        paintingVanish = true
+        vanish = v
+        paintingVanish = false
+    }
+
+    func markRead(_ id: Int) {
+        if let i = chats.firstIndex(where: { $0.id == id }), chats[i].unread != 0 { chats[i].unread = 0 }
+        guard let conv = convOf[id], let c = convs[id], c.readSeq < c.lastSeq else { return }
+        convs[id]?.readSeq = c.lastSeq
+        convs[id]?.deliveredSeq = c.lastSeq
+        if c.vanishSeconds == Self.vanishSeen { armExpiry(id, upToSeq: c.lastSeq, theirs: true) }
+        Task {
+            let r = await Xani.chat.ack(conv, deliveredSeq: c.lastSeq, readSeq: c.lastSeq)
+            if let next = r.value { absorb(next, bump: false) }
+        }
+    }
+
+    /// Clears the history for this user only.
+    func clear(chatId: Int) {
+        threads[chatId] = []
+        bumpPreview(chatId, "", lift: false)
+        guard let conv = convOf[chatId] else { return }
+        Task { if let c = await Xani.chat.clear(conv).value { absorb(c, bump: false) } }
+    }
+
+    /// Removes the chat from this user's list. It returns, empty, on the next message.
+    func delete(chatId: Int) {
+        let conv = convOf[chatId]
+        drop(chatId)
+        if let conv { Task { await Xani.chat.delete(conv) } }
+    }
+
+    /// Blocks (or unblocks) the other person; their sends fail at the server from now on.
+    func block(chatId: Int, on: Bool = true) {
+        guard let i = chats.firstIndex(where: { $0.id == chatId }), chats[i].peerId != 0 else { return }
+        let peer = chats[i].peerId
+        chats[i].blocked = on
+        Task {
+            let r = await Xani.chat.block(peer, on: on)
+            if !r.ok, let j = chats.firstIndex(where: { $0.id == chatId }) {
+                chats[j].blocked = !on
+                notice = r.message
+            }
+        }
+    }
+
+    /// Files a report on the other person, optionally about one message.
+    func report(chatId: Int, msgId: Int64 = 0, reason: String = "") {
+        guard let peer = chat(chatId)?.peerId, peer != 0 else { return }
+        let conv = convOf[chatId] ?? 0
+        Task {
+            let r = await Xani.chat.report(peer, reason: reason, conversationId: conv, messageId: msgId > 0 ? msgId : 0)
+            if r.ok { notice = Copy.t(.inboxReported) }
+        }
+    }
+
+    /// Coalesced: the server hears "typing" at most every few seconds and "stopped" once.
+    func typing(chatId: Int) {
+        guard let conv = convOf[chatId] else { return }
+        let now = Date().timeIntervalSince1970
+        if now - typingSentAt > Self.typingEvery {
+            typingSentAt = now
+            Task { await Xani.chat.typing(conv, on: true) }
+        }
+        typingTask?.cancel()
+        typingTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.typingIdle * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.typingSentAt = 0
+            await Xani.chat.typing(conv, on: false)
+        }
+    }
+
+    private func stopTyping() {
+        typingTask?.cancel()
+        typingTask = nil
+        guard typingSentAt != 0 else { return }
+        typingSentAt = 0
+        guard let id = opened, let conv = convOf[id] else { return }
+        Task { await Xani.chat.typing(conv, on: false) }
+    }
+
+    // MARK: - people
+
+    /// Searches accounts by @username, email or name for the "+" screen.
+    func searchPeople(_ q: String) {
+        searchTask?.cancel()
+        let query = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty {
+            peopleResults = []
+            return
+        }
+        searchTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.searchDebounce * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            let r = await Xani.people.search(query)
+            guard !Task.isCancelled, let hits = r.value else { return }
+            self.peopleResults = hits.filter { $0.id != self.userId }.map { p in
+                self.chats.first { $0.peerId == p.id } ?? Self.row(for: p, id: 0)
+            }
+        }
+    }
+
+    /// Opens (or creates) the direct chat with a person picked from search.
+    func openDirect(person: InboxChat) -> InboxChat {
+        if let existing = chats.first(where: { !$0.group && $0.peerId != 0 && $0.peerId == person.peerId }) { return existing }
+        let id = nextId()
+        let chat = InboxChat(
+            id: id, name: person.name, handle: person.handle, preview: "", time: "", unread: 0,
+            initials: person.initials, color: person.color, peerId: person.peerId, avatarUrl: person.avatarUrl,
+            online: person.online, lastSeenAt: person.lastSeenAt, blocked: person.blocked, sortAt: Date().timeIntervalSince1970
+        )
+        chats.insert(chat, at: 0)
+        threads[id] = []
+        if person.peerId != 0 { bind(id, peerId: person.peerId) }
+        return chat
+    }
+
+    /// Opens a chat by display name — the path a shared contact card takes.
+    /// The row appears at once; the account is looked up behind it.
+    func openDirect(name: String) -> InboxChat {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let existing = chats.first(where: { !$0.group && $0.name.compare(n, options: .caseInsensitive) == .orderedSame }) {
+            return existing
+        }
+        let id = nextId()
+        let handle = "@" + String(n.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }.prefix(24))
+        let chat = InboxChat(
+            id: id, name: n.isEmpty ? "Chat" : n, handle: handle == "@" ? "@user" : handle,
+            preview: "", time: "", unread: 0, initials: Self.initials(n), color: Self.color(for: Int64(n.hashValue)),
+            sortAt: Date().timeIntervalSince1970
+        )
+        chats.insert(chat, at: 0)
+        threads[id] = []
+        let bare = n.hasPrefix("@") ? String(n.dropFirst()) : n
+        Task {
+            let hits = await Xani.people.search(bare, limit: 5).value ?? []
+            let hit = hits.first { $0.id != userId && ($0.username.compare(bare, options: .caseInsensitive) == .orderedSame || $0.fullName.compare(n, options: .caseInsensitive) == .orderedSame) }
+                ?? hits.first { $0.id != userId }
+            guard let hit else {
+                notice = "Couldn't find that account."
+                return
+            }
+            if let i = chats.firstIndex(where: { $0.id == id }) {
+                var row = Self.row(for: hit, id: id)
+                row.preview = chats[i].preview
+                row.time = chats[i].time
+                chats[i] = row
+            }
+            bind(id, peerId: hit.id)
+        }
+        return chat
+    }
+
+    /// Groups stay on the device until the group service lands.
+    func createGroup(name: String, members: [InboxChat]) -> InboxChat {
+        let id = nextId()
+        let chat = InboxChat(
+            id: id, name: name, handle: "group", preview: "You created this group", time: "now",
+            unread: 0, initials: String(name.prefix(2)).uppercased(), color: 0x7C3AED, group: true,
+            members: members.map { InboxMember(name: $0.name, handle: $0.handle, initials: $0.initials, color: $0.color) },
+            sortAt: Date().timeIntervalSince1970
+        )
+        chats.insert(chat, at: 0)
+        threads[id] = []
+        loaded.insert(id)
+        return chat
+    }
+
+    /// Resolves a local row to its server conversation, then flushes anything queued.
+    private func bind(_ chatId: Int, peerId: Int64) {
+        Task {
+            let r = await Xani.chat.open(peerId)
+            guard let conv = r.value else {
+                if r.code == "blocked" { notice = r.message }
+                return
+            }
+            // The same conversation may already sit in the list under another
+            // local id (opened from search while it existed offscreen).
+            if let existing = localOf[conv.id], existing != chatId {
+                let moving = threads.removeValue(forKey: chatId) ?? []
+                threads[existing, default: []].append(contentsOf: moving)
+                chats.removeAll { $0.id == chatId }
+                for (k, p) in outbox where p.chatId == chatId { outbox[k]?.chatId = existing }
+                absorb(conv, bump: false)
+                flushOutbox(existing)
+                return
+            }
+            convOf[chatId] = conv.id
+            localOf[conv.id] = chatId
+            absorb(conv, bump: false)
+            if !loaded.contains(chatId) { loadHistory(chatId) }
+            flushOutbox(chatId)
+        }
+    }
+
+    // MARK: - messages
+
     func send(chatId: Int, text: String, kind: MsgKind = .text, media: URL? = nil, replyTo: Int64? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || media != nil || kind != .text else { return }
-        clock += 1
+        localClock -= 1
+        let id = localClock
+        let clientId = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let msg = ChatMessage(
-            id: clock, chatId: chatId, mine: true, from: "You", initials: "ME", color: 0x8B5CF6,
-            text: trimmed, time: stamp.string(from: Date()), kind: kind, mediaURL: media, replyTo: replyTo
+            id: id, chatId: chatId, mine: true, from: "You", initials: "ME", color: 0x8B5CF6,
+            text: trimmed, time: stamp.string(from: Date()), kind: kind, mediaURL: media, replyTo: replyTo,
+            delivery: .sending, clientId: clientId
         )
         var list = threads[chatId] ?? []
         list.append(msg)
-        if list.count > 80 { list.removeFirst(list.count - 80) }
-        threads[chatId] = list
+        threads[chatId] = Self.trim(list)
+        bumpPreview(chatId, preview(of: msg))
+        stopTyping()
         if kind == .poll {
-            pollMine[msg.id] = []
-            pollTally[msg.id] = Array(repeating: 0, count: pollOptions(trimmed).count)
+            pollMine[id] = []
+            pollTally[id] = Array(repeating: 0, count: pollOptions(trimmed).count)
         }
-        if let i = chats.firstIndex(where: { $0.id == chatId }) {
-            chats[i].preview = preview(of: msg)
-            chats[i].time = "now"
-            chats[i].unread = 0
-            let row = chats.remove(at: i)
-            chats.insert(row, at: 0)
+        if chat(chatId)?.group == true {
+            // Local-only until groups ship; show it as sent so the demo thread reads.
+            replaceLocal(chatId, id) { $0.delivery = .sent }
+            return
+        }
+        outbox[clientId] = Pending(chatId: chatId, localId: id, task: nil)
+        if convOf[chatId] != nil { flushOutbox(chatId) }
+    }
+
+    private func flushOutbox(_ chatId: Int) {
+        guard let conv = convOf[chatId] else { return }
+        for (clientId, p) in outbox where p.chatId == chatId && p.task == nil {
+            guard let msg = (threads[chatId] ?? []).first(where: { $0.id == p.localId }) else {
+                outbox[clientId] = nil
+                continue
+            }
+            outbox[clientId]?.task = Task { [weak self] in await self?.deliver(conv, chatId, clientId, msg) }
         }
     }
 
-    func react(chatId: Int, msgId: Int64, emoji: String) {
-        guard var list = threads[chatId], let i = list.firstIndex(where: { $0.id == msgId }) else { return }
-        let others = list[i].reactors.filter { !$0.mine }
-        let mine = list[i].reactors.first(where: { $0.mine })
-        let next: [MsgReactor]
-        if mine?.emoji == emoji {
-            next = others
-        } else {
-            next = others + [MsgReactor(name: "You", initials: "ME", color: 0xFF8B5CF6, emoji: emoji, mine: true)]
+    /// Sends one message with idempotent retries; the server row replaces the guess.
+    private func deliver(_ conv: Int64, _ chatId: Int, _ clientId: String, _ msg: ChatMessage) async {
+        let replyTo = (msg.replyTo ?? 0) > 0 ? msg.replyTo! : 0
+        var backoff: UInt64 = 1_000_000_000
+        for attempt in 0..<Self.maxSendAttempts {
+            let r: ApiResponse<SendAck>
+            if let media = msg.mediaURL, Self.isUpload(msg.kind) {
+                r = await sendMedia(conv, clientId, msg, media, replyTo)
+            } else {
+                r = await Xani.chat.send(conv, clientId: clientId, body: msg.text.isEmpty ? preview(of: msg) : msg.text,
+                                         kind: Self.wireKind(msg.kind), replyTo: replyTo)
+            }
+            if let ack = r.value {
+                outbox[clientId] = nil
+                replaceLocal(chatId, msg.id) { local in
+                    let wire = self.fromWire(ack.message, chatId)
+                    let keep = local.mediaURL
+                    local = wire
+                    // Keep the phone's own copy on screen: it is already decoded
+                    // and it avoids downloading what we just sent.
+                    if let keep { local.mediaURL = keep }
+                }
+                absorb(ack.conversation, bump: false)
+                return
+            }
+            if r.isSessionExpired { return }
+            if (400..<500).contains(r.statusCode) {
+                // The server refused (blocked, too long, not a member): no retry
+                // will change that. Drop the bubble and tell the user once.
+                outbox[clientId] = nil
+                threads[chatId]?.removeAll { $0.id == msg.id }
+                notice = r.message
+                return
+            }
+            if attempt < Self.maxSendAttempts - 1 {
+                try? await Task.sleep(nanoseconds: backoff)
+                backoff = min(backoff * 2, 15_000_000_000)
+            }
         }
-        list[i].reactors = next
-        list[i].reaction = next.last?.emoji
-        threads[chatId] = list
+        // Leave it as Sending; the next reconnect flushes the outbox again.
+        outbox[clientId]?.task = nil
     }
 
-    func clearMineReaction(chatId: Int, msgId: Int64) {
-        guard var list = threads[chatId], let i = list.firstIndex(where: { $0.id == msgId }) else { return }
-        let next = list[i].reactors.filter { !$0.mine }
-        list[i].reactors = next
-        list[i].reaction = next.last?.emoji
-        threads[chatId] = list
+    private func sendMedia(_ conv: Int64, _ clientId: String, _ msg: ChatMessage, _ file: URL, _ replyTo: Int64) async -> ApiResponse<SendAck> {
+        let name = file.lastPathComponent
+        let mime = Self.mime(for: file, kind: msg.kind)
+        return await Xani.chat.sendMedia(
+            conv, clientId: clientId, kind: Self.wireKind(msg.kind), mime: mime, file: file,
+            caption: msg.kind == .document ? "" : msg.text,
+            fileName: msg.kind == .document ? (msg.text.isEmpty ? name : msg.text) : name,
+            durationMs: 0, replyTo: replyTo
+        )
     }
 
     func patch(chatId: Int, msgId: Int64, text: String) {
         guard var list = threads[chatId], let i = list.firstIndex(where: { $0.id == msgId }) else { return }
         let next = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if next == list[i].text { return }
+        let cur = list[i]
+        if next == cur.text || next.isEmpty { return }
         list[i].text = next
         list[i].edited = true
         threads[chatId] = list
+        bumpPreview(chatId, preview(of: list[i]), lift: false)
+        guard msgId > 0 else { return }
+        Task {
+            let r = await Xani.chat.edit(msgId, body: next)
+            if !r.ok, !r.isSessionExpired {
+                replaceLocal(chatId, msgId) { $0.text = cur.text; $0.edited = cur.edited }
+                notice = r.message
+            }
+        }
     }
 
     func votePoll(msgId: Int64, index: Int, optionCount: Int, multi: Bool) {
@@ -260,58 +718,474 @@ final class InboxController: ObservableObject {
         pollTally[msgId] = counts
     }
 
+    /// Toggles the signed-in user's reaction; one per person, as Instagram does it.
+    func react(chatId: Int, msgId: Int64, emoji: String) {
+        guard var list = threads[chatId], let i = list.firstIndex(where: { $0.id == msgId }) else { return }
+        let mine = list[i].reactors.first { $0.mine }
+        let clearing = mine?.emoji == emoji
+        let others = list[i].reactors.filter { !$0.mine }
+        let next = clearing ? others : others + [MsgReactor(name: "You", initials: "ME", color: 0x8B5CF6, emoji: emoji, mine: true)]
+        list[i].reactors = next
+        list[i].reaction = next.last?.emoji
+        threads[chatId] = list
+        if msgId > 0 { Task { await Xani.chat.react(msgId, emoji: clearing ? "" : emoji) } }
+    }
+
+    func clearMineReaction(chatId: Int, msgId: Int64) {
+        guard var list = threads[chatId], let i = list.firstIndex(where: { $0.id == msgId }) else { return }
+        let next = list[i].reactors.filter { !$0.mine }
+        list[i].reactors = next
+        list[i].reaction = next.last?.emoji
+        threads[chatId] = list
+        if msgId > 0 { Task { await Xani.chat.react(msgId, emoji: "") } }
+    }
+
+    /// Mine: unsent for everyone. Theirs: removed from this phone only.
     func unsend(chatId: Int, msgId: Int64) {
-        threads[chatId]?.removeAll { $0.id == msgId && $0.mine }
-    }
-
-    func clear(chatId: Int) {
-        threads[chatId] = []
-        if let i = chats.firstIndex(where: { $0.id == chatId }) { chats[i].preview = "" }
-    }
-
-    func markRead(_ id: Int) {
-        if let i = chats.firstIndex(where: { $0.id == id }) { chats[i].unread = 0 }
-    }
-
-    func togglePin(_ id: Int) { if pinned.contains(id) { pinned.remove(id) } else { pinned.insert(id) } }
-    func toggleMute(_ id: Int) { if muted.contains(id) { muted.remove(id) } else { muted.insert(id) } }
-    func toggleArchive(_ id: Int) { if archived.contains(id) { archived.remove(id) } else { archived.insert(id) } }
-
-    func createGroup(name: String, members: [InboxChat]) -> InboxChat {
-        let id = (chats.map(\.id).max() ?? 0) + 1
-        let chat = InboxChat(
-            id: id, name: name, handle: "group", preview: "You created this group", time: "now",
-            unread: 0, initials: String(name.prefix(2)).uppercased(), color: 0x7C3AED, group: true,
-            members: members.map { InboxMember(name: $0.name, handle: $0.handle, initials: $0.initials, color: $0.color) }
-        )
-        chats.insert(chat, at: 0)
-        threads[id] = []
-        return chat
-    }
-
-    func openDirect(name: String) -> InboxChat {
-        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let existing = chats.first(where: { !$0.group && $0.name.compare(n, options: .caseInsensitive) == .orderedSame }) {
-            return existing
+        guard var list = threads[chatId], let msg = list.first(where: { $0.id == msgId }) else { return }
+        list.removeAll { $0.id == msgId }
+        threads[chatId] = list
+        if msg.mine, msgId > 0 { Task { await Xani.chat.unsend(msgId) } }
+        if msg.mine, msgId < 0 {
+            // Still in flight: cancel the send; if it already landed, the ack path
+            // finds no bubble and the retry is skipped.
+            if let hit = outbox.first(where: { $0.value.localId == msgId }) {
+                hit.value.task?.cancel()
+                outbox[hit.key] = nil
+            }
         }
-        let id = (chats.map(\.id).max() ?? 0) + 1
-        let letters = n.filter { $0.isLetter || $0.isNumber }
-        let initials = String((letters.isEmpty ? n : letters).prefix(2)).uppercased()
-        let handle = "@" + String(n.lowercased().filter { $0.isLetter || $0.isNumber }.prefix(24))
-        let chat = InboxChat(
+        if let last = list.last { bumpPreview(chatId, preview(of: last), lift: false) }
+    }
+
+    // MARK: - stream
+
+    private func onEvent(_ ev: ChatEvent) {
+        switch ev {
+        case .message(let m):
+            absorbMessage(m)
+        case .receipt(let r):
+            guard let id = localOf[r.conversationId], let c = convs[id] else { return }
+            if r.userId == userId {
+                convs[id]?.readSeq = max(c.readSeq, r.readSeq)
+                convs[id]?.deliveredSeq = max(c.deliveredSeq, r.deliveredSeq)
+                return
+            }
+            convs[id]?.peerReadSeq = max(c.peerReadSeq, r.readSeq)
+            if r.readSeq > c.peerReadSeq { convs[id]?.peerReadAt = r.at }
+            convs[id]?.peerDeliveredSeq = max(c.peerDeliveredSeq, r.deliveredSeq)
+            if r.deliveredSeq > c.peerDeliveredSeq { convs[id]?.peerDeliveredAt = r.at }
+            repaintTicks(id)
+            if c.vanishSeconds == Self.vanishSeen, r.readSeq > 0 { armExpiry(id, upToSeq: r.readSeq, theirs: false) }
+        case .reaction(let r):
+            guard let id = localOf[r.conversationId], var list = threads[id],
+                  let i = list.firstIndex(where: { $0.id == r.messageId }) else { return }
+            let mine = r.userId == userId
+            let rest = list[i].reactors.filter { mine ? !$0.mine : $0.mine }
+            let next = r.emoji.isEmpty ? rest : rest + [reactor(id, mine: mine, emoji: r.emoji)]
+            list[i].reactors = next
+            list[i].reaction = next.last?.emoji
+            threads[id] = list
+        case .typing(let t):
+            guard let id = localOf[t.conversationId], t.userId != userId else { return }
+            if t.typing {
+                typing.insert(id)
+                Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(Self.typingShow * 1_000_000_000))
+                    self?.typing.remove(id)
+                }
+            } else {
+                typing.remove(id)
+            }
+        case .presence(let p):
+            for i in chats.indices where chats[i].peerId == p.userId {
+                chats[i].online = p.online
+                chats[i].lastSeenAt = p.online ? 0 : p.lastSeenAt
+            }
+        case .conversation(let c):
+            absorb(c, bump: false)
+        case .gone(let conv):
+            if let id = localOf[conv] { drop(id) }
+        }
+    }
+
+    /// A message from the stream or a resume read: place it, ack it, repaint the row.
+    private func absorbMessage(_ m: ChatMessageData) {
+        guard let id = localOf[m.conversationId] else {
+            // First word from someone new: fetch the row so the list has a name.
+            Task {
+                guard let conv = await Xani.chat.get(m.conversationId).value else { return }
+                absorb(conv, bump: true)
+                if localOf[m.conversationId] != nil { absorbMessage(m) }
+            }
+            return
+        }
+        var list = threads[id] ?? []
+        let mine = m.senderId == userId
+        if m.deleted {
+            list.removeAll { $0.id == m.id }
+            threads[id] = list
+            if let last = list.last { bumpPreview(id, preview(of: last), lift: false) }
+            return
+        }
+        let wire = fromWire(m, id)
+        if let existing = list.firstIndex(where: { $0.id == m.id }) {
+            var next = wire
+            next.mediaURL = list[existing].mediaURL ?? wire.mediaURL
+            next.reactors = list[existing].reactors
+            next.reaction = list[existing].reaction
+            list[existing] = next
+        } else if mine, let pendingIdx = list.firstIndex(where: { $0.id < 0 && $0.clientId == m.clientId }) {
+            var next = wire
+            next.mediaURL = list[pendingIdx].mediaURL ?? wire.mediaURL
+            list[pendingIdx] = next
+            outbox.removeValue(forKey: m.clientId)?.task?.cancel()
+        } else if loaded.contains(id) || !list.isEmpty {
+            insertBySeq(&list, wire)
+        }
+        // else: history not read yet; it arrives with the first page
+        threads[id] = Self.trim(list)
+        if let c = convs[id], m.seq > c.lastSeq { convs[id]?.lastSeq = m.seq }
+        if mine {
+            bumpPreview(id, preview(of: wire), lift: true)
+            return
+        }
+        let onScreen = opened == id
+        if let i = chats.firstIndex(where: { $0.id == id }) {
+            chats[i].preview = preview(of: wire)
+            chats[i].time = "now"
+            chats[i].unread = onScreen ? 0 : chats[i].unread + 1
+            chats[i].sortAt = Date().timeIntervalSince1970
+            if i > 0 { let row = chats.remove(at: i); chats.insert(row, at: 0) }
+        }
+        // Delivered the moment it is on the phone; read as well when the thread is open.
+        let readSeq: Int64 = onScreen ? m.seq : 0
+        if let c = convs[id] {
+            convs[id]?.deliveredSeq = max(c.deliveredSeq, m.seq)
+            if onScreen { convs[id]?.readSeq = max(c.readSeq, m.seq) }
+            if onScreen, c.vanishSeconds == Self.vanishSeen { armExpiry(id, upToSeq: m.seq, theirs: true) }
+        }
+        let conv = m.conversationId
+        Task { await Xani.chat.ack(conv, deliveredSeq: m.seq, readSeq: readSeq) }
+    }
+
+    private func loadHistory(_ chatId: Int) {
+        guard let conv = convOf[chatId] else { return }
+        loaded.insert(chatId)
+        Task {
+            let r = await Xani.chat.messages(conv, limit: Self.messageWindow)
+            guard let page = r.value else {
+                loaded.remove(chatId)
+                return
+            }
+            let pending = (threads[chatId] ?? []).filter { $0.id < 0 }
+            var list = page.sorted { $0.seq < $1.seq }.map { fromWire($0, chatId) }
+            list.append(contentsOf: pending)
+            threads[chatId] = list
+            if opened == chatId { markRead(chatId) }
+        }
+    }
+
+    // MARK: - shape mapping
+
+    /// Server row → list row. Assigns a local id on first sight.
+    private func absorb(_ c: ConversationData, bump: Bool) {
+        let id: Int
+        if let known = localOf[c.id] {
+            id = known
+        } else {
+            id = nextId()
+            localOf[c.id] = id
+            convOf[id] = c.id
+        }
+        convs[id] = c
+        let i = chats.firstIndex { $0.id == id }
+        let prev = i.map { chats[$0] }
+        let display = c.peer.fullName.isEmpty ? c.peer.username : c.peer.fullName
+        var row = InboxChat(
             id: id,
-            name: n.isEmpty ? "Chat" : n,
-            handle: handle.isEmpty ? "@user\(id)" : handle,
-            preview: "",
-            time: "now",
-            unread: 0,
-            initials: initials.isEmpty ? "?" : initials,
-            color: 0x7C3AED,
-            group: false
+            name: display.isEmpty ? (prev?.name ?? "User") : display,
+            handle: "@" + (c.peer.username.isEmpty ? String((prev?.handle ?? "@").dropFirst()) : c.peer.username),
+            preview: c.last.map { preview(of: fromWire($0, id)) } ?? (prev?.preview ?? ""),
+            time: c.last.map { ago($0.createdAt) } ?? (prev?.time ?? ""),
+            unread: opened == id ? 0 : c.unread,
+            initials: Self.initials(display),
+            color: Self.color(for: c.peer.id),
+            peerId: c.peer.id,
+            avatarUrl: c.peer.avatarUrl,
+            online: c.peer.online,
+            lastSeenAt: c.peer.lastSeenAt,
+            blocked: c.peer.blocked,
+            sortAt: c.sortAt
         )
-        chats.insert(chat, at: 0)
-        threads[id] = []
-        return chat
+        if row.sortAt == 0 { row.sortAt = prev?.sortAt ?? 0 }
+        if let i { chats[i] = row } else if bump { chats.insert(row, at: 0) } else { chats.append(row) }
+        if c.pinned { pinned.insert(id) } else { pinned.remove(id) }
+        if c.muted { muted.insert(id) } else { muted.remove(id) }
+        if c.archived { archived.insert(id) } else { archived.remove(id) }
+        if opened == id { paintVanish(Self.vanishOf(c.vanishSeconds)) }
+        repaintTicks(id)
+        if bump { sortChats() }
+    }
+
+    private static func row(for p: PersonData, id: Int) -> InboxChat {
+        let display = p.fullName.isEmpty ? p.username : p.fullName
+        return InboxChat(
+            id: id, name: display, handle: "@" + p.username, preview: "", time: "", unread: 0,
+            initials: initials(display), color: color(for: p.id), peerId: p.id, avatarUrl: p.avatarUrl
+        )
+    }
+
+    private func fromWire(_ m: ChatMessageData, _ chatId: Int) -> ChatMessage {
+        let mine = m.senderId == userId
+        let chat = chat(chatId)
+        seqs[m.id] = m.seq
+        let c = convs[chatId]
+        return ChatMessage(
+            id: m.id,
+            chatId: chatId,
+            mine: mine,
+            from: mine ? "You" : (chat?.name ?? ""),
+            initials: mine ? "ME" : (chat?.initials ?? "?"),
+            color: mine ? 0x8B5CF6 : (chat?.color ?? 0x7C3AED),
+            text: m.kind == "document" ? (m.mediaName.isEmpty ? m.body : m.mediaName) : m.body,
+            time: clock(m.createdAt),
+            kind: Self.localKind(m.kind),
+            mediaURL: m.mediaKey.isEmpty ? nil : MediaConfig.shared.url(m.mediaKey),
+            replyTo: m.replyTo > 0 ? m.replyTo : nil,
+            reaction: m.reactions.last?.emoji,
+            reactors: m.reactions.map { reactor(chatId, mine: $0.userId == userId, emoji: $0.emoji) },
+            edited: m.edited,
+            delivery: mine ? tick(for: m.seq, c) : .sent,
+            clientId: m.clientId,
+            expiresAt: m.expiresAt
+        )
+    }
+
+    private func tick(for seq: Int64, _ c: ConversationData?) -> Delivery {
+        guard let c else { return .sent }
+        if seq <= c.peerReadSeq { return .seen }
+        if seq <= c.peerDeliveredSeq { return .delivered }
+        return .sent
+    }
+
+    private func repaintTicks(_ chatId: Int) {
+        guard let c = convs[chatId], var list = threads[chatId] else { return }
+        var changed = false
+        for i in list.indices where list[i].mine && list[i].id > 0 {
+            guard let s = seqs[list[i].id] else { continue }
+            let d = tick(for: s, c)
+            if d != list[i].delivery {
+                list[i].delivery = d
+                changed = true
+            }
+        }
+        if changed { threads[chatId] = list }
+    }
+
+    private func reactor(_ chatId: Int, mine: Bool, emoji: String) -> MsgReactor {
+        if mine { return MsgReactor(name: "You", initials: "ME", color: 0x8B5CF6, emoji: emoji, mine: true) }
+        let c = chat(chatId)
+        return MsgReactor(name: c?.name ?? "", initials: c?.initials ?? "?", color: c?.color ?? 0x7C3AED, emoji: emoji)
+    }
+
+    private func replaceLocal(_ chatId: Int, _ localId: Int64, _ f: (inout ChatMessage) -> Void) {
+        guard var list = threads[chatId], let i = list.firstIndex(where: { $0.id == localId }) else { return }
+        f(&list[i])
+        threads[chatId] = list
+    }
+
+    private func insertBySeq(_ list: inout [ChatMessage], _ m: ChatMessage) {
+        let s = seqs[m.id] ?? Int64.max
+        // Newest almost always lands last; walk back only past in-flight bubbles.
+        var at = list.count
+        while at > 0 {
+            let prev = list[at - 1]
+            let ps = prev.id < 0 ? Int64.max : (seqs[prev.id] ?? 0)
+            if ps <= s { break }
+            at -= 1
+        }
+        list.insert(m, at: at)
+    }
+
+    private func seqOf(_ chatId: Int, _ m: ChatMessage?) -> Int64 {
+        if let m, let s = seqs[m.id] { return s }
+        return convs[chatId]?.lastSeq ?? 0
+    }
+
+    private func bumpPreview(_ chatId: Int, _ text: String, lift: Bool = true) {
+        guard let i = chats.firstIndex(where: { $0.id == chatId }) else { return }
+        chats[i].preview = text
+        chats[i].time = "now"
+        chats[i].unread = 0
+        chats[i].sortAt = Date().timeIntervalSince1970
+        if lift, i > 0 { let row = chats.remove(at: i); chats.insert(row, at: 0) }
+    }
+
+    private func sortChats() {
+        let sorted = chats.sorted { $0.sortAt > $1.sortAt }
+        if sorted != chats { chats = sorted }
+    }
+
+    private func drop(_ chatId: Int) {
+        chats.removeAll { $0.id == chatId }
+        threads[chatId] = nil
+        loaded.remove(chatId)
+        convs[chatId] = nil
+        if let conv = convOf.removeValue(forKey: chatId) { localOf[conv] = nil }
+        pinned.remove(chatId)
+        muted.remove(chatId)
+        archived.remove(chatId)
+    }
+
+    private func nextId() -> Int {
+        defer { nextChatId += 1 }
+        return nextChatId
+    }
+
+    // MARK: - disappearing messages
+
+    /// In "after seen" mode: `theirs` = the other side's messages up to
+    /// `upToSeq` were just read here; otherwise mine were read over there.
+    /// Either way they get the same one-minute fuse the server set.
+    private func armExpiry(_ chatId: Int, upToSeq: Int64, theirs: Bool) {
+        guard var list = threads[chatId] else { return }
+        let at = Date().timeIntervalSince1970 + Self.seenFuse
+        var changed = false
+        for i in list.indices {
+            let m = list[i]
+            if m.id < 0 || m.expiresAt > 0 || m.mine == theirs { continue }
+            guard let s = seqs[m.id], s <= upToSeq else { continue }
+            list[i].expiresAt = at
+            changed = true
+        }
+        if changed { threads[chatId] = list }
+    }
+
+    private func expiryLoop() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: UInt64(Self.expiryTick * 1_000_000_000))
+            let now = Date().timeIntervalSince1970
+            for (chatId, list) in threads {
+                let kept = list.filter { !($0.expiresAt > 0 && $0.expiresAt < now) }
+                if kept.count != list.count {
+                    threads[chatId] = kept
+                    bumpPreview(chatId, kept.last.map { preview(of: $0) } ?? "", lift: false)
+                }
+            }
+        }
+    }
+
+    // MARK: - formatting
+
+    private func clock(_ epoch: TimeInterval) -> String {
+        epoch <= 0 ? "" : stamp.string(from: Date(timeIntervalSince1970: epoch))
+    }
+
+    private func ago(_ epoch: TimeInterval) -> String {
+        guard epoch > 0 else { return "" }
+        let d = Int(max(0, Date().timeIntervalSince1970 - epoch))
+        switch d {
+        case ..<60: return "now"
+        case ..<3600: return "\(d / 60)m"
+        case ..<86_400: return "\(d / 3600)h"
+        case ..<(7 * 86_400): return "\(d / 86_400)d"
+        default: return "\(d / (7 * 86_400))w"
+        }
+    }
+
+    // MARK: - constants and pure helpers
+
+    private static let typingEvery: TimeInterval = 3
+    private static let typingIdle: TimeInterval = 4
+    private static let typingShow: TimeInterval = 6
+    private static let searchDebounce: TimeInterval = 0.18
+    private static let maxSendAttempts = 4
+    private static let vanishSeen = -1
+    private static let seenFuse: TimeInterval = 60
+    private static let expiryTick: TimeInterval = 5
+    private static let messageWindow = 200
+
+    static func vanishOf(_ seconds: Int) -> VanishTimer {
+        if seconds == 0 { return .off }
+        if seconds < 0 { return .seen }
+        return seconds <= 24 * 3600 ? .hours : .days
+    }
+
+    private static func trim(_ list: [ChatMessage]) -> [ChatMessage] {
+        list.count > messageWindow ? Array(list.suffix(messageWindow)) : list
+    }
+
+    private static func initials(_ name: String) -> String {
+        let parts = name.split(whereSeparator: \.isWhitespace).map(String.init)
+        switch parts.count {
+        case 0: return "?"
+        case 1:
+            let s = String(parts[0].filter { $0.isLetter || $0.isNumber }.prefix(2)).uppercased()
+            return s.isEmpty ? "?" : s
+        default: return (String(parts[0].prefix(1)) + String(parts[1].prefix(1))).uppercased()
+        }
+    }
+
+    private static let palette: [UInt32] = [0xEC4899, 0x0EA5E9, 0xF59E0B, 0x10B981, 0x8B5CF6, 0x7C3AED, 0xEF4444, 0x3B82F6]
+
+    private static func color(for id: Int64) -> UInt32 {
+        let mixed = UInt64(bitPattern: id) ^ (UInt64(bitPattern: id) >> 32)
+        return palette[Int(mixed % UInt64(palette.count))]
+    }
+
+    private static func wireKind(_ k: MsgKind) -> String {
+        switch k {
+        case .text: return "text"
+        case .image, .ai: return "image"
+        case .video: return "video"
+        case .voice: return "voice"
+        case .contact: return "contact"
+        case .location: return "location"
+        case .document: return "document"
+        case .poll: return "poll"
+        case .event: return "event"
+        }
+    }
+
+    private static func localKind(_ k: String) -> MsgKind {
+        switch k {
+        case "image": return .image
+        case "video": return .video
+        case "voice": return .voice
+        case "contact": return .contact
+        case "location": return .location
+        case "document": return .document
+        case "poll": return .poll
+        case "event": return .event
+        default: return .text
+        }
+    }
+
+    private static func isUpload(_ k: MsgKind) -> Bool {
+        k == .image || k == .video || k == .voice || k == .document || k == .ai
+    }
+
+    private static func mime(for file: URL, kind: MsgKind) -> String {
+        switch file.pathExtension.lowercased() {
+        case "jpg", "jpeg": return "image/jpeg"
+        case "png": return "image/png"
+        case "heic": return "image/heic"
+        case "webp": return "image/webp"
+        case "gif": return "image/gif"
+        case "mp4": return "video/mp4"
+        case "mov": return "video/quicktime"
+        case "m4a", "aac": return "audio/mp4"
+        case "mp3": return "audio/mpeg"
+        case "wav": return "audio/wav"
+        case "pdf": return "application/pdf"
+        default:
+            switch kind {
+            case .image, .ai: return "image/jpeg"
+            case .video: return "video/mp4"
+            case .voice: return "audio/mp4"
+            default: return "application/octet-stream"
+            }
+        }
     }
 }
 
@@ -391,92 +1265,25 @@ func openCalendar(_ e: EventPayload) {
     }
 }
 
+/// The notification lanes are still seeded until the activity service lands;
+/// chats come from the server.
 enum InboxCatalog {
     struct Seed {
-        let chats: [InboxChat]
-        let threads: [Int: [ChatMessage]]
         let activity: [ActivityItem]
         let followers: [FollowNotice]
         let system: [SystemNotice]
     }
 
     static func load(_ app: String) -> Seed {
-        let one: [InboxChat] = [
-            InboxChat(id: 0, name: "Maya Laurent", handle: "@maya_creates", preview: "Omg that collab was 🔥", time: "2m", unread: 3, initials: "ML", color: 0xEC4899),
-            InboxChat(id: 1, name: "Jay Ramos", handle: "@jay_music", preview: "Bro check this new beat 🎧", time: "18m", unread: 0, initials: "JR", color: 0x0EA5E9),
-            InboxChat(id: 2, name: "Zara K.", handle: "@zara_festivals", preview: "Are you going to the event?", time: "1h", unread: 1, initials: "ZK", color: 0xF59E0B),
-            InboxChat(id: 3, name: "Leo M.", handle: "@leo_street", preview: "Practice session tmrw 10am 🕺", time: "3h", unread: 0, initials: "LM", color: 0x10B981),
-            InboxChat(id: 4, name: "\(app) Team", handle: "@\(app.lowercased())_official", preview: "Your video got featured! 🎉", time: "1d", unread: 1, initials: "X", color: 0x8B5CF6),
-        ]
-        let groups: [InboxChat] = [
-            InboxChat(id: 100, name: "Dance Crew 🕺", handle: "group", preview: "Marcus: Let's practice tmrw!", time: "5m", unread: 7, initials: "DC", color: 0x7C3AED, group: true, members: [
-                InboxMember(name: "Marcus B.", handle: "@marcus_dance", initials: "MB", color: 0x7C3AED),
-                InboxMember(name: "Maya L.", handle: "@maya_creates", initials: "ML", color: 0xEC4899),
-                InboxMember(name: "Leo M.", handle: "@leo_street", initials: "LM", color: 0x10B981),
-            ]),
-            InboxChat(id: 101, name: "Music Vibes 🎵", handle: "group", preview: "Jay: New track dropping Friday 🔥", time: "1h", unread: 0, initials: "MV", color: 0xEC4899, group: true, members: [
-                InboxMember(name: "Jay Ramos", handle: "@jay_music", initials: "JR", color: 0x0EA5E9),
-                InboxMember(name: "SoulSinger", handle: "@soul_singer", initials: "SS", color: 0xEC4899),
-            ]),
-        ]
-        let chats = one + groups
-        var threads: [Int: [ChatMessage]] = [:]
-        for chat in chats {
-            threads[chat.id] = seedMessages(chat)
-        }
+        let official = "@\(app.lowercased())_official"
         return Seed(
-            chats: chats,
-            threads: threads,
             activity: [
-                ActivityItem(id: 0, type: "like", user: "Maya Laurent", handle: "@maya_creates", msg: "liked your video", time: "2m", initials: "ML", color: 0xEC4899),
-                ActivityItem(id: 1, type: "follow", user: "KingGamer", handle: "@king_gamer99", msg: "started following you", time: "14m", initials: "KG", color: 0x7C3AED),
-                ActivityItem(id: 2, type: "comment", user: "Jay Ramos", handle: "@jay_music", msg: "commented on your video: \"Bro this is fire 🔥\"", time: "1h", initials: "JR", color: 0x0EA5E9),
-                ActivityItem(id: 3, type: "save", user: "Zara K.", handle: "@zara_festivals", msg: "saved your video", time: "2h", initials: "ZK", color: 0xF59E0B),
-                ActivityItem(id: 4, type: "profile", user: "Leo M.", handle: "@leo_street", msg: "viewed your profile", time: "3h", initials: "LM", color: 0x10B981),
-                ActivityItem(id: 5, type: "system", user: app, handle: "@\(app.lowercased())_official", msg: "Your video 'Dance challenge 🔥' was featured on For You!", time: "1d", initials: "X", color: 0x8B5CF6),
+                ActivityItem(id: 5, type: "system", user: app, handle: official, msg: "Welcome to \(app)! Your For You feed is ready.", time: "now", initials: String(app.prefix(1)).uppercased(), color: 0x8B5CF6),
             ],
-            followers: [
-                FollowNotice(name: "SoulSinger", handle: "@soul_singer", initials: "SS", color: 0xEC4899, time: "5m"),
-                FollowNotice(name: "FitWithAli", handle: "@fit_ali", initials: "FA", color: 0x10B981, time: "22m"),
-            ],
+            followers: [],
             system: [
-                SystemNotice(title: "Weekly screen time", msg: "You spent 4h 32m on \(app) this week.", time: "1d"),
-                SystemNotice(title: "\(app) Update", msg: "New filters & effects are now available in Create!", time: "2d"),
-                SystemNotice(title: "Report update", msg: "We reviewed content you reported. Thank you.", time: "3d"),
+                SystemNotice(title: "\(app) Update", msg: "Chat is live: messages, photos, voice notes and disappearing messages.", time: "now"),
             ]
         )
-    }
-}
-
-private func seedMessages(_ chat: InboxChat) -> [ChatMessage] {
-    if chat.group {
-        let m = chat.members
-        func row(_ id: Int64, _ member: InboxMember?, _ text: String, _ time: String, mine: Bool = false) -> ChatMessage {
-            ChatMessage(id: id, chatId: chat.id, mine: mine, from: mine ? "You" : (member?.name ?? chat.name), initials: mine ? "ME" : (member?.initials ?? chat.initials), color: mine ? 0x8B5CF6 : (member?.color ?? chat.color), text: text, time: time)
-        }
-        return [
-            row(1, m[safe: 0], "yo everyone free this weekend?", "11:00"),
-            row(2, nil, "I'm free Saturday!", "11:01", mine: true),
-            row(3, m[safe: 1], "Same! what are we doing 👀", "11:02"),
-            row(4, m[safe: 0], "Let's practice the collab choreo 🔥🔥", "11:03"),
-            row(5, m[safe: 2], "I'm in but late, maybe 3pm?", "11:05"),
-            row(6, nil, "3pm works for me!", "11:06", mine: true),
-            row(7, m[safe: 1], "Let's gooo 🙌🙌", "11:07"),
-        ]
-    }
-    return [
-        ChatMessage(id: 1, chatId: chat.id, mine: false, from: chat.name, initials: chat.initials, color: chat.color, text: "Hey! Did you see that new dance trend? 🔥", time: "10:24"),
-        ChatMessage(id: 2, chatId: chat.id, mine: true, from: "You", initials: "ME", color: 0x8B5CF6, text: "Yes omg!! I've been practicing it all morning 😂", time: "10:25"),
-        ChatMessage(id: 3, chatId: chat.id, mine: false, from: chat.name, initials: chat.initials, color: chat.color, text: "We should collab on it! Could go viral fr", time: "10:26"),
-        ChatMessage(id: 4, chatId: chat.id, mine: true, from: "You", initials: "ME", color: 0x8B5CF6, text: "I'm in! My place this weekend?", time: "10:27"),
-        ChatMessage(id: 5, chatId: chat.id, mine: false, from: chat.name, initials: chat.initials, color: chat.color, text: "", time: "10:28", kind: .image),
-        ChatMessage(id: 6, chatId: chat.id, mine: true, from: "You", initials: "ME", color: 0x8B5CF6, text: "HAHA yes we're professionals now 😭✨", time: "10:29"),
-        ChatMessage(id: 7, chatId: chat.id, mine: false, from: chat.name, initials: chat.initials, color: chat.color, text: "Send me the audio link when you get a chance", time: "10:31"),
-    ]
-}
-
-private extension Array {
-    subscript(safe index: Int) -> Element? {
-        indices.contains(index) ? self[index] : nil
     }
 }

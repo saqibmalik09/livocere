@@ -150,6 +150,7 @@ struct ChatComposer: View {
                         }
                         .buttonStyle(PressScaleStyle())
                         TextField(Copy.t(.inboxTypeMessage), text: $draft)
+                            .onChange(of: draft) { next in if !next.isEmpty { inbox.typing(chatId: chat.id) } }
                             .font(.system(size: 15 * scale, weight: .medium))
                             .foregroundColor(vanish ? .white : Light.text)
                             .submitLabel(.send)
