@@ -4,7 +4,8 @@ import SwiftUI
 struct AppEntry: App {
     init() {
         // Binds the transport to the session and kicks off restoring a saved login.
-        // Both are non-blocking; the splash covers the round trip.
+        // Both are non-blocking; the splash covers the round trip. Google Sign-In
+        // is installed inside `start` when GOOGLE_IOS_CLIENT_ID is set.
         Xani.start()
     }
 

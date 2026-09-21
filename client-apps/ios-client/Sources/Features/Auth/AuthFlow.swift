@@ -31,7 +31,17 @@ struct AuthFlow: View {
             // the splash has already moved on. Onboarding is the only route that
             // auto-advances: past it the user is deliberately on a form, and signup
             // adopts a session of its own that must not skip the verification step.
-            if case .signedIn = state, route == .onboarding { enterApp() }
+            //
+            // Sign-out from Profile/Settings flips to signedOut while we are still on
+            // authenticated — send the user back to the auth wall.
+            switch state {
+            case .signedIn where route == .onboarding:
+                enterApp()
+            case .signedOut where route == .authenticated:
+                go(.choice)
+            default:
+                break
+            }
         }
     }
 

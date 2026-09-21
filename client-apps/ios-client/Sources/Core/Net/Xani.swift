@@ -7,12 +7,11 @@ import Foundation
 /// Google flow — the endpoint, the request, session adoption, account linking — is
 /// complete; only this one step is pluggable.
 ///
-/// To turn Google sign-in on:
-///  1. add the `GoogleSignIn-iOS` package to `project.yml`
-///  2. implement this protocol with `GIDSignIn.sharedInstance.signIn(...)`, returning
-///     `result.user.idToken?.tokenString`, and configure the **web** client id — the
-///     server verifies the token's audience against `auth.google_client_ids`
-///  3. install it with `Xani.use(googleProvider:)`
+/// To turn Google sign-in on, set `GOOGLE_IOS_CLIENT_ID` (and matching
+/// `GOOGLE_IOS_URL_SCHEME`) in Brand.xcconfig / brand.env. `WebGoogleSignIn` is
+/// installed at `start()`; when the id is empty the button soft-fails. Put the
+/// same iOS client id in the identity service `GOOGLE_CLIENT_IDS` (alongside the
+/// Android web client id).
 @MainActor
 protocol GoogleIdTokenProvider {
     /// Returns the ID token, or nil when the user cancelled. The implementation finds
@@ -59,6 +58,9 @@ enum Xani {
         Task { @MainActor in
             guard !started else { return }
             started = true
+            // Installs Google Sign-In when GOOGLE_IOS_CLIENT_ID is in Info.plist;
+            // WebGoogleSignIn.available is false otherwise, so the button soft-fails.
+            google = WebGoogleSignIn()
             await api.bind(tokens: session)
             await session.restore()
         }

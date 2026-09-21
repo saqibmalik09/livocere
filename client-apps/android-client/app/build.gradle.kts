@@ -31,6 +31,8 @@ android {
         buildConfigField("String", "APP_TAGLINE", "\"${brand("APP_TAGLINE", "")}\"")
         buildConfigField("String", "API_BASE_URL", "\"${brand("API_BASE_URL", "")}\"")
         buildConfigField("long", "SPLASH_MIN_MS", "${brand("SPLASH_MIN_MS", "900").toLong()}L")
+        // Web OAuth client id (NOT the Android client). Empty → Google button soft-fails.
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${brand("GOOGLE_WEB_CLIENT_ID", "")}\"")
 
         vectorDrawables.useSupportLibrary = false
     }
@@ -111,6 +113,11 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.core:core-ktx:1.17.0")
+
+    // Google Sign-In (Credential Manager). Only used when GOOGLE_WEB_CLIENT_ID is set.
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 
     // Installs the merged baseline profile (ours from src/main/baseline-prof.txt plus
     // the ones shipped inside the Compose artifacts) on API 26-30, where the platform

@@ -103,6 +103,30 @@ internal fun ProfileSettingsScreen(
                 ),
                 onAction = onAction,
             )
+
+            // Log out — Figma drawer also exposes this; settings is the other entry.
+            Box(
+                Modifier
+                    .padding(horizontal = rdp(16))
+                    .padding(top = rdp(28))
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(rdp(14)))
+                    .background(ProfileTokens.DangerSoft)
+                    .pressable(onClick = { onAction("logout") })
+                    .padding(vertical = rdp(14)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ProfileIco.Logout(ProfileTokens.Danger, rdp(18))
+                    Spacer(Modifier.size(rdp(10)))
+                    XaniText(
+                        copy.t(Copy.ProfileLogOut),
+                        Type.LabelBold,
+                        color = ProfileTokens.Danger,
+                        fontSizeOverride = 15f,
+                    )
+                }
+            }
         }
     }
 }

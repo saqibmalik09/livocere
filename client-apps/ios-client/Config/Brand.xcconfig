@@ -14,3 +14,10 @@ APP_BUNDLE_ID = app.xani
 SPLASH_MIN_MS = 900
 
 API_BASE_URL =
+
+// Google Sign-In — iOS OAuth client id (….apps.googleusercontent.com).
+// Leave empty to hide / soft-fail the Google button. Also set GOOGLE_CLIENT_IDS
+// on the identity service to the same value (plus the Android web client id).
+GOOGLE_IOS_CLIENT_ID = 478634587205-kj50e24sv6buu7m66jhprl6ca73hk1ao.apps.googleusercontent.com
+// Derived scheme: com.googleusercontent.apps.<prefix-before-.apps.googleusercontent.com>
+GOOGLE_IOS_URL_SCHEME = com.googleusercontent.apps.478634587205-kj50e24sv6buu7m66jhprl6ca73hk1ao

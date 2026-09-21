@@ -6,6 +6,7 @@ struct ProfileDrawer: View {
     var onClose: () -> Void
     var onEdit: () -> Void
     var onSettings: () -> Void
+    var onLogout: () -> Void = {}
     @Environment(\.uiScale) private var scale
     @Environment(\.brand) private var brand
     @Environment(\.systemSafeInsets) private var insets
@@ -94,7 +95,10 @@ struct ProfileDrawer: View {
                             VectorCanvas([.data("M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z", .stroke(Color(rgb: 0x555555), 1.7))], viewport: 24, side: 18 * scale)
                         }
 
-                        Button(action: close) {
+                        Button(action: {
+                            close()
+                            onLogout()
+                        }) {
                             HStack(spacing: 10 * scale) {
                                 VectorCanvas([.data("M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1", .stroke(ProfileTokens.danger, 1.7))], viewport: 24, side: 18 * scale)
                                 AppText(Copy.t(.profileLogOut), style: Type.labelBold, color: ProfileTokens.danger, sizeOverride: 15)
@@ -387,6 +391,7 @@ extension ProfileGender: Hashable {}
 
 struct ProfileSettingsView: View {
     var onBack: () -> Void
+    var onLogout: () -> Void = {}
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
 
@@ -440,6 +445,24 @@ struct ProfileSettingsView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous))
                         .padding(.horizontal, 16 * scale)
                     }
+
+                    Button(action: onLogout) {
+                        HStack(spacing: 10 * scale) {
+                            VectorCanvas(
+                                [.data("M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1", .stroke(ProfileTokens.danger, 1.7))],
+                                viewport: 24,
+                                side: 18 * scale
+                            )
+                            AppText(Copy.t(.profileLogOut), style: Type.labelBold, color: ProfileTokens.danger, sizeOverride: 15)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14 * scale)
+                        .background(ProfileTokens.dangerSoft)
+                        .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
+                    }
+                    .buttonStyle(PressScaleStyle(pressedScale: 0.97))
+                    .padding(.horizontal, 16 * scale)
+                    .padding(.top, 28 * scale)
                 }
                 .padding(.bottom, 40 * scale + insets.bottom)
             }

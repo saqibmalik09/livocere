@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.xani.core.device.DeviceClass
+import app.xani.core.net.Xani
 import app.xani.feature.main.LocalFeedBottomReserve
 import app.xani.i18n.Copy
 import app.xani.ui.components.SearchIcon
@@ -157,7 +158,10 @@ fun ProfileScreen(
                 drawer = false
                 route = ProfileRoute.Settings
             },
-            onAction = { drawer = false },
+            onAction = { action ->
+                drawer = false
+                if (action == "logout") Xani.session.signOut()
+            },
         )
 
         when (route) {
@@ -175,7 +179,9 @@ fun ProfileScreen(
             ProfileRoute.Settings -> ProfileSettingsScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
-                onAction = { },
+                onAction = { action ->
+                    if (action == "logout") Xani.session.signOut()
+                },
             )
             ProfileRoute.Stats -> ProfileStatsScreen(
                 copy = copy,

@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.core.view.ViewCompat
+import app.xani.core.net.CredentialGoogleSignIn
 import app.xani.core.net.Xani
 import app.xani.feature.auth.AuthFlow
 import app.xani.feature.auth.SessionExpiredGate
@@ -36,7 +37,7 @@ class MainActivity : ComponentActivity() {
         // object construction. The session restore it kicks off — and the /v1/auth/me
         // that follows — runs on a background dispatcher, so the splash still draws
         // immediately and the network never sits between process start and frame one.
-        Xani.init(this)
+        Xani.init(this, googleProvider = CredentialGoogleSignIn())
 
         setContent {
             CompositionLocalProvider(LocalBrand provides brand) {

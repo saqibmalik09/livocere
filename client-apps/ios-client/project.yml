@@ -78,6 +78,7 @@ targets:
         BrandTagline: $(APP_TAGLINE)
         SplashMinimumMilliseconds: $(SPLASH_MIN_MS)
         ApiBaseUrl: $(API_BASE_URL)
+        GoogleIosClientId: $(GOOGLE_IOS_CLIENT_ID)
         UIUserInterfaceStyle: Automatic
         UIViewControllerBasedStatusBarAppearance: true
         ITSAppUsesNonExemptEncryption: false
@@ -85,6 +86,16 @@ targets:
         # handover from the system launch image is invisible.
         UILaunchScreen:
           UIColorName: LaunchBackground
+        # Google OAuth redirect: com.googleusercontent.apps.<client-prefix>
+        # Resolved at runtime from GoogleIosClientId; CFBundleURLTypes must list
+        # the scheme. CI/local builds that set GOOGLE_IOS_CLIENT_ID should also
+        # inject the matching URL scheme (see Scripts/google-url-scheme.sh) or
+        # register it below once the client id is known.
+        CFBundleURLTypes:
+          - CFBundleURLName: GoogleSignIn
+            CFBundleTypeRole: Editor
+            CFBundleURLSchemes:
+              - $(GOOGLE_IOS_URL_SCHEME)
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

@@ -64,8 +64,17 @@ fun AuthFlow(
     // splash has already moved on. Onboarding is the only route that auto-advances:
     // past it the user is deliberately on a form, and signup adopts a session of its
     // own that must not skip the verification step.
+    //
+    // Sign-out from Profile/Settings flips to SignedOut while we are still on
+    // Authenticated — send the user back to the auth wall without losing the flow.
     LaunchedEffect(authState, route) {
-        if (route == AuthRoute.Onboarding && authState is AuthState.SignedIn) enterApp()
+        when {
+            route == AuthRoute.Onboarding && authState is AuthState.SignedIn -> enterApp()
+            route == AuthRoute.Authenticated && authState is AuthState.SignedOut -> {
+                controller.clearMessages()
+                route = AuthRoute.Choice
+            }
+        }
     }
 
     if (help.isNotEmpty()) {

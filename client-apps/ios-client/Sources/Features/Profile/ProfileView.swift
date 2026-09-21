@@ -60,7 +60,11 @@ struct ProfileView: View {
                     store: store,
                     onClose: { drawer = false },
                     onEdit: { drawer = false; route = .edit },
-                    onSettings: { drawer = false; route = .settings }
+                    onSettings: { drawer = false; route = .settings },
+                    onLogout: {
+                        drawer = false
+                        Xani.session.signOut()
+                    }
                 )
                 .transition(.opacity)
                 .zIndex(20)
@@ -75,7 +79,10 @@ struct ProfileView: View {
                 .transition(.move(edge: .trailing))
                 .zIndex(30)
             case .settings:
-                ProfileSettingsView(onBack: { route = .home })
+                ProfileSettingsView(
+                    onBack: { route = .home },
+                    onLogout: { Xani.session.signOut() }
+                )
                     .transition(.move(edge: .trailing))
                     .zIndex(30)
             case .stats:

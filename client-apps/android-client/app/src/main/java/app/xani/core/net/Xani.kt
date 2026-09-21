@@ -12,15 +12,10 @@ import app.xani.BuildConfig
  * the endpoint, the request, session adoption, account linking — is complete and
  * exercised by [AuthApi.signInWithGoogle]; only this one step is pluggable.
  *
- * To turn Google sign-in on:
- *  1. add to `app/build.gradle.kts`:
- *       implementation("androidx.credentials:credentials:1.6.0")
- *       implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
- *       implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
- *  2. implement this interface with `CredentialManager` + `GetGoogleIdOption`,
- *     passing the WEB client id (not the Android one — the server verifies the
- *     token's audience against `auth.google_client_ids`).
- *  3. pass it to [Xani.init].
+ * To turn Google sign-in on, set `GOOGLE_WEB_CLIENT_ID` (env / gradle property /
+ * brand.env). [MainActivity] installs [CredentialGoogleSignIn]; when the id is
+ * empty the provider reports unavailable and the button soft-fails. Pass the
+ * same web client id to the identity service as `GOOGLE_CLIENT_IDS`.
  */
 interface GoogleIdTokenProvider {
     /** Returns the ID token, or null when the user cancelled. */
