@@ -30,6 +30,7 @@ struct FeedCommentsSheet: View {
     @State private var dislikedIds: Set<Int64> = []
     @State private var openReplies: Set<Int64> = []
     @State private var draft = ""
+    @FocusState private var composing: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -98,10 +99,7 @@ struct FeedCommentsSheet: View {
                 .frame(maxHeight: .infinity)
 
                 HStack(spacing: 10 * scale) {
-                    Circle()
-                        .fill(Color(rgb: 0x7C3AED))
-                        .frame(width: 34 * scale, height: 34 * scale)
-                        .overlay(AppText("Y", style: Type.labelBold, color: .white, sizeOverride: 13))
+                    MyAvatar(size: 34)
                     ZStack(alignment: .leading) {
                         if draft.isEmpty {
                             AppText(
@@ -115,6 +113,7 @@ struct FeedCommentsSheet: View {
                                 .foregroundColor(Color(rgb: 0x111111))
                                 .tint(Color(rgb: 0x7C3AED))
                                 .submitLabel(.send)
+                                .focused($composing)
                                 .onSubmit(send)
                                 .onChange(of: draft) { v in if v.count > 1000 { draft = String(v.prefix(1000)) } }
                         }
@@ -124,13 +123,23 @@ struct FeedCommentsSheet: View {
                     .padding(.vertical, 10 * scale)
                     .background(Color(rgb: 0xF5F5F5))
                     .clipShape(Capsule())
-                    if !draft.trimmingCharacters(in: .whitespaces).isEmpty {
+                    // The whole pill is the tap target, not just the glyphs
+                    // inside it: anywhere in the capsule puts the caret in the
+                    // field and raises the keyboard.
+                    .contentShape(Capsule())
+                    .onTapGesture { if post.allowComments { composing = true } }
+                    if post.allowComments {
+                        // Always on screen, so there is visibly somewhere to
+                        // send to; it only lights up once there is something
+                        // to send.
+                        let ready = !draft.trimmingCharacters(in: .whitespaces).isEmpty
                         Button(action: send) {
                             Image(systemName: "arrow.up.circle.fill")
                                 .font(.system(size: 28 * scale))
-                                .foregroundColor(Color(rgb: 0x7C3AED))
+                                .foregroundColor(ready ? Color(rgb: 0x7C3AED) : Color(rgb: 0xDDDDDD))
                         }
                         .buttonStyle(.plain)
+                        .disabled(!ready)
                     }
                 }
                 .padding(.horizontal, 14 * scale)
@@ -195,12 +204,21 @@ struct FeedCommentsSheet: View {
         let open = openReplies.contains(c.id)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 10 * scale) {
-                Circle()
-                    .fill(Color(rgb: c.color))
-                    .frame(width: 38 * scale, height: 38 * scale)
-                    .overlay(AppText(String(c.user.prefix(1)).uppercased(), style: Type.labelBold, color: .white, sizeOverride: 14))
+                ZStack {
+                    Circle().fill(Color(rgb: c.color))
+                    if let u = c.avatarURL {
+                        RemoteImage(url: u, contentMode: .fill, fallback: .clear)
+                    } else {
+                        AppText(String(c.user.prefix(1)).uppercased(), style: Type.labelBold, color: .white, sizeOverride: 14)
+                    }
+                }
+                .frame(width: 38 * scale, height: 38 * scale)
+                .clipShape(Circle())
+                .onTapGesture { PersonRouter.shared.open(c.authorId) }
                 VStack(alignment: .leading, spacing: 3 * scale) {
                     AppText(c.user, style: Type.label, color: Color(rgb: 0x888888), sizeOverride: 13)
+                        .contentShape(Rectangle())
+                        .onTapGesture { PersonRouter.shared.open(c.authorId) }
                     AppText(c.text, style: Type.caption, color: Color(rgb: 0x111111), sizeOverride: 14)
                     HStack {
                         AppText(c.time, style: Type.caption, color: Color(rgb: 0xAAAAAA), sizeOverride: 12)
@@ -467,7 +485,13 @@ struct FeedSearchPage: View {
                                 .padding(24 * scale)
                         }
                         ForEach(people) { p in
-                            PersonRow(person: p)
+                            PersonRow(person: p) { hit in
+                                // Leave search behind: the profile is the
+                                // destination, and coming back to a stale
+                                // result list is not what the tap asked for.
+                                dismiss()
+                                PersonRouter.shared.open(hit.id)
+                            }
                         }
                         Spacer().frame(height: 40 * scale)
                     }

@@ -282,6 +282,7 @@ struct HomeView: View {
                             overlayPost = post
                             overlay = .sound
                         },
+                        onOpenProfile: { PersonRouter.shared.open(post.authorId) },
                         onTap: { paused.toggle() },
                         onDoubleTap: { pos in
                             heartSeq += 1
@@ -376,6 +377,7 @@ struct FeedPageView: View {
     let onMute: () -> Void
     let onComments: () -> Void
     let onSound: () -> Void
+    var onOpenProfile: () -> Void = {}
     let onTap: () -> Void
     let onDoubleTap: (CGPoint) -> Void
     let onHeartDone: (Int) -> Void
@@ -431,6 +433,8 @@ struct FeedPageView: View {
                 VStack(alignment: .leading, spacing: 5 * scale) {
                     HStack(spacing: 6 * scale) {
                         AppText(post.creator.handle, style: Type.labelBold, color: .white, sizeOverride: 15)
+                            .contentShape(Rectangle())
+                            .onTapGesture { onOpenProfile() }
                         if post.creator.verified {
                             VectorCanvas(
                                 [
@@ -474,11 +478,19 @@ struct FeedPageView: View {
 
             VStack(spacing: 20 * scale) {
                 ZStack(alignment: .bottom) {
-                    Circle()
-                        .fill(color)
-                        .overlay(Circle().stroke(Color.white, lineWidth: 2 * scale))
-                        .frame(width: 48 * scale, height: 48 * scale)
-                        .overlay(AppText(post.creator.initials, style: Type.labelBold, color: .white, sizeOverride: 15))
+                    ZStack {
+                        Circle().fill(color)
+                        if let u = post.creator.avatarURL {
+                            RemoteImage(url: u, contentMode: .fill, fallback: .clear)
+                        } else {
+                            AppText(post.creator.initials, style: Type.labelBold, color: .white, sizeOverride: 15)
+                        }
+                    }
+                    .frame(width: 48 * scale, height: 48 * scale)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(Color.white, lineWidth: 2 * scale))
+                    .contentShape(Circle())
+                    .onTapGesture { onOpenProfile() }
                     Button(action: onFollow) {
                         Text(followed ? "✓" : "+")
                             .font(.system(size: 11 * scale, weight: .bold))

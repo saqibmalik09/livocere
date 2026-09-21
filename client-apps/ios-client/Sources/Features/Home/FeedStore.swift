@@ -6,6 +6,9 @@ struct Creator: Equatable {
     let verified: Bool
     let initials: String
     let color: UInt32
+    /// The author's picture, ready to fetch. Empty until they set one, which is
+    /// when the initials on their gradient are what the rail shows.
+    var avatarURL: URL?
 }
 
 enum FeedKind { case video, photo, text }
@@ -14,7 +17,7 @@ enum FeedKind { case video, photo, text }
 /// fields are what the poster area plays. Built from the wire shape in `FeedRepo`.
 struct FeedPost: Identifiable, Equatable {
     let id: Int64
-    let creator: Creator
+    var creator: Creator
     let description: String
     let sound: String
     var likes: String
@@ -89,6 +92,8 @@ struct FeedComment: Identifiable, Equatable {
     let time: String
     let likes: Int
     let color: UInt32
+    var authorId: Int64 = 0
+    var avatarURL: URL?
     var replies: [FeedReply] = []
 }
 
@@ -189,6 +194,20 @@ final class FeedRepo: ObservableObject {
         LiveFeed.shared.listenPosts { [weak self] p in self?.onPostEvent(p) }
         LiveFeed.shared.listenPostsGone { [weak self] id in self?.onPostGone(id) }
         LiveFeed.shared.listenCounts { [weak self] id, c in self?.applyCounts(id, c) }
+        // A new profile picture has to reach the cards the user already posted.
+        // Those cards were built from a payload that carried the old key, and
+        // the server does not republish a post because its author changed their
+        // face — so the one surface that knows patches them here.
+        LiveFeed.shared.listenProfile { [weak self] data in self?.applyMyAvatar(data.avatarUrl) }
+    }
+
+    private func applyMyAvatar(_ key: String) {
+        guard userId != 0 else { return }
+        let url = MediaConfig.shared.url(key)
+        guard !items.isEmpty else { return }
+        for i in items.indices where items[i].authorId == userId && items[i].creator.avatarURL != url {
+            items[i].creator.avatarURL = url
+        }
     }
 
     func signedIn(_ id: Int64) {
@@ -635,6 +654,7 @@ final class FeedRepo: ObservableObject {
             // completed): the profile cache knows exactly who that is.
             let me = ProfileStore.shared.snapshot
             a.username = me.username; a.fullName = me.displayName; a.verified = me.verified
+            a.avatarUrl = me.avatarUrl
         }
         if p.authorId != 0, p.authorId != userId { FollowStore.shared.learn(p.authorId, following: p.following) }
         let handle = a.username.isEmpty ? "@user" : "@\(a.username)"
@@ -643,7 +663,8 @@ final class FeedRepo: ObservableObject {
         let post = FeedPost(
             id: p.id,
             creator: Creator(handle: handle, name: name, verified: a.verified,
-                             initials: Self.initials(name.isEmpty ? a.username : name), color: Self.palette(p.authorId)),
+                             initials: Self.initials(name.isEmpty ? a.username : name), color: Self.palette(p.authorId),
+                             avatarURL: MediaConfig.shared.url(a.avatarUrl)),
             description: p.caption,
             sound: kind == .video ? "Original sound – \(handle)" : "",
             likes: "", comments: "", shares: "", saves: "",
@@ -673,14 +694,23 @@ final class FeedRepo: ObservableObject {
 
     private func comment(_ c: CommentData) -> FeedComment {
         var user = c.author.username
-        if user.isEmpty, c.author.id != 0, c.author.id == userId { user = ProfileStore.shared.snapshot.username }
+        var avatar = c.author.avatarUrl
+        if c.author.id != 0, c.author.id == userId {
+            // My own comment, posted optimistically: the server has not echoed
+            // the row yet, so my name and picture come from the profile cache.
+            let me = ProfileStore.shared.snapshot
+            if user.isEmpty { user = me.username }
+            if avatar.isEmpty { avatar = me.avatarUrl }
+        }
         return FeedComment(
             id: c.id,
             user: user.isEmpty ? "user" : user,
             text: c.body,
             time: Self.relativeTime(c.createdAt),
             likes: c.likes,
-            color: Self.palette(c.author.id)
+            color: Self.palette(c.author.id),
+            authorId: c.author.id,
+            avatarURL: MediaConfig.shared.url(avatar)
         )
     }
 

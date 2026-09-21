@@ -41,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
@@ -48,6 +50,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.xani.core.media.RemoteImage
+import app.xani.feature.profile.MyAvatar
+import app.xani.feature.social.PersonRouter
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -97,6 +102,14 @@ internal fun FeedCommentsSheet(
     var dislikedIds by remember { mutableStateOf(setOf<Long>()) }
     var openReplies by remember { mutableStateOf(setOf<Long>()) }
     var draft by remember(post.id) { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+
+    fun submit() {
+        val body = draft.trim()
+        if (body.isEmpty()) return
+        onSend(body)
+        draft = ""
+    }
 
     LaunchedEffect(Unit) { enter.animateTo(0f, tween(420, easing = FastOutSlowInEasing)) }
     // Re-reads the thread in the chosen order. Also the first read, so opening
@@ -253,20 +266,22 @@ internal fun FeedCommentsSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(rdp(10)),
             ) {
-                Box(
-                    Modifier
-                        .size(rdp(34))
-                        .clip(CircleShape)
-                        .background(Color(0xFF7C3AED)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    XaniText("Y", Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
-                }
+                MyAvatar(size = rdp(34))
                 Box(
                     Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(rdp(22)))
                         .background(Color(0xFFF5F5F5))
+                        // The whole pill is the tap target, not just the glyphs
+                        // inside it: anywhere in the box puts the caret in the
+                        // field and raises the keyboard.
+                        .then(
+                            if (post.allowComments) {
+                                Modifier.pressable(pressedScale = 1f) { focus.requestFocus() }
+                            } else {
+                                Modifier
+                            },
+                        )
                         .padding(horizontal = rdp(14), vertical = rdp(10)),
                 ) {
                     if (draft.isEmpty()) {
@@ -285,32 +300,38 @@ internal fun FeedCommentsSheet(
                             cursorBrush = SolidColor(Color(0xFF7C3AED)),
                             maxLines = 4,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = {
-                                if (draft.isNotBlank()) {
-                                    onSend(draft)
-                                    draft = ""
-                                }
-                            }),
-                            modifier = Modifier.fillMaxWidth(),
+                            keyboardActions = KeyboardActions(onSend = { submit() }),
+                            modifier = Modifier.fillMaxWidth().focusRequester(focus),
                         )
                     }
                 }
-                if (draft.isNotBlank()) {
-                    XaniText(
-                        copy.t(Copy.HomeReply).ifBlank { "Send" },
-                        Type.LabelBold,
-                        color = Color(0xFF7C3AED),
-                        fontSizeOverride = 14f,
-                        modifier = Modifier.pressable(onClick = {
-                            onSend(draft)
-                            draft = ""
-                        }),
-                    )
+                if (post.allowComments) {
+                    // Always on screen, so there is visibly somewhere to send
+                    // to; it only lights up once there is something to send.
+                    val ready = draft.isNotBlank()
+                    Box(
+                        Modifier
+                            .size(rdp(36))
+                            .clip(CircleShape)
+                            .background(if (ready) Color(0xFF7C3AED) else Color(0xFFEDEDED))
+                            .pressable(onClick = { submit() }),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SendGlyph(if (ready) Color.White else Color(0xFFAAAAAA))
+                    }
                 }
             }
         }
     }
 }
+
+/** Paper plane on the send button. */
+@Composable
+private fun SendGlyph(tint: Color) = VectorCanvas(
+    shapes = listOf(VShape.D("M3 11.5L21 3l-8 18-2.2-7.2L3 11.5z", fill(tint))),
+    viewport = 24f,
+    modifier = Modifier.size(rdp(17)),
+)
 
 @Composable
 private fun SortOption(label: String, on: Boolean, onClick: () -> Unit) {
@@ -342,14 +363,30 @@ private fun CommentRow(
                 Modifier
                     .size(rdp(38))
                     .clip(CircleShape)
-                    .background(Color(comment.color)),
+                    .background(Color(comment.color))
+                    .pressable(pressedScale = 0.94f) { PersonRouter.open(comment.authorId) },
                 contentAlignment = Alignment.Center,
             ) {
-                XaniText(comment.user.take(1).uppercase(), Type.LabelBold, color = Color.White, fontSizeOverride = 14f)
+                if (comment.avatarUrl.isNotEmpty()) {
+                    RemoteImage(
+                        url = comment.avatarUrl,
+                        modifier = Modifier.fillMaxSize(),
+                        maxEdge = 160,
+                        fallback = Color.Transparent,
+                    )
+                } else {
+                    XaniText(comment.user.take(1).uppercase(), Type.LabelBold, color = Color.White, fontSizeOverride = 14f)
+                }
             }
             Spacer(Modifier.width(rdp(10)))
             Column(Modifier.weight(1f)) {
-                XaniText(comment.user, Type.Label, color = Color(0xFF888888), fontSizeOverride = 13f)
+                XaniText(
+                    comment.user,
+                    Type.Label,
+                    color = Color(0xFF888888),
+                    fontSizeOverride = 13f,
+                    modifier = Modifier.pressable(pressedScale = 1f) { PersonRouter.open(comment.authorId) },
+                )
                 XaniText(
                     comment.text,
                     Type.Caption,

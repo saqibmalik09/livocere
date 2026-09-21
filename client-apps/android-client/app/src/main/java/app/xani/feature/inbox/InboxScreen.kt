@@ -118,6 +118,14 @@ fun InboxScreen(
     LaunchedEffect(immersive) { onImmersive(immersive) }
     // The store acks reads for the thread on screen as messages land.
     LaunchedEffect(openId) { inbox.opened(openId) }
+    // "Message" pressed on somebody's profile: the shell has already moved to
+    // this tab, so all that is left is to open the thread it asked for.
+    LaunchedEffect(inbox.openRequest.value) {
+        inbox.openRequest.value?.let { requested ->
+            openId = requested
+            inbox.openRequestHandled()
+        }
+    }
     LaunchedEffect(inbox.unreadTotal, inbox.chats.size, inbox.muted.value) { onUnread(inbox.unreadTotal) }
     DisposableEffect(Unit) { onDispose { onImmersive(false) } }
 

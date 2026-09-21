@@ -17,15 +17,25 @@ struct MainShell: View {
     @State private var inboxImmersive = false
     @State private var profileImmersive = false
     @State private var inboxUnread = 0
+    @ObservedObject private var people = PersonRouter.shared
+    @ObservedObject private var inbox = InboxController.shared
+    @EnvironmentObject private var session: SessionManager
     private let device = DeviceClass.current()
 
     private var tab: MainTab { MainTab(rawValue: stored) ?? .home }
 
+    private var myId: Int64 {
+        if case let .signedIn(user, _) = session.state { return Int64(user.id) ?? 0 }
+        return 0
+    }
+
     var body: some View {
         let reserve = 70 * scale + insets.bottom
         let pinOff = device.pinHomeOffTab
-        let hideBar = (tab == .inbox && inboxImmersive) || tab == .create || (tab == .profile && profileImmersive)
-        let chromeLight = tab.cinematic ? false : scheme != .dark
+        let person = people.top
+        let hideBar = (tab == .inbox && inboxImmersive) || tab == .create
+            || (tab == .profile && profileImmersive) || person != nil
+        let chromeLight = person != nil ? scheme != .dark : (tab.cinematic ? false : scheme != .dark)
 
         ZStack {
             (chromeLight ? Light.background : Dark.background)
@@ -68,6 +78,16 @@ struct MainShell: View {
                 }
             }
 
+            // Somebody else's profile, over whichever tab is showing. It is a
+            // stack because a profile leads to more profiles: back unwinds one
+            // at a time, and the tab underneath is never disturbed.
+            if let id = person {
+                PersonProfileView(userId: id, onClose: { people.back() })
+                    .id(id)
+                    .transition(.opacity)
+                    .zIndex(10)
+            }
+
             if !hideBar {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
@@ -83,7 +103,28 @@ struct MainShell: View {
             }
         }
         .environment(\.feedBottomReserve, reserve)
-        .statusBar(lightBackground: tab.cinematic ? false : nil)
+        .statusBar(lightBackground: statusBarLight(overProfile: person != nil))
+        // "Message" on a profile: the thread lives on the Inbox tab, so the
+        // shell goes there and the profile stack closes behind it.
+        .onChange(of: inbox.openRequest) { request in
+            guard request != nil else { return }
+            people.clear()
+            go(.inbox)
+        }
+        // Tapping your own handle in the feed is a request for your profile,
+        // not a read-only copy of it.
+        .onChange(of: people.stack) { stack in
+            guard let id = stack.last, id == myId else { return }
+            people.clear()
+            go(.profile)
+        }
+    }
+
+    /// A public profile is a light surface whichever tab it covers, so the
+    /// status bar has to follow it rather than the tab underneath.
+    private func statusBarLight(overProfile: Bool) -> Bool? {
+        if overProfile { return true }
+        return tab.cinematic ? false : nil
     }
 
     private func keep(_ t: MainTab) -> Bool {
@@ -91,6 +132,7 @@ struct MainShell: View {
     }
 
     private func go(_ next: MainTab) {
+        people.clear()
         guard tab != next else { return }
         inboxImmersive = false
         profileImmersive = false

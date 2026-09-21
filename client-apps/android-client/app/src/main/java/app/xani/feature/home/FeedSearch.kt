@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import app.xani.core.net.PersonData
 import app.xani.core.net.Xani
 import app.xani.feature.social.FollowStore
+import app.xani.feature.social.PersonRouter
 import app.xani.feature.social.PersonRow
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
@@ -195,7 +196,11 @@ internal fun FeedSearchPage(
                         )
                     }
                 }
-                items(people, key = { it.id }) { p -> PersonRow(person = p, copy = copy) }
+                items(people, key = { it.id }) { p ->
+                    // Tapping a hit opens that account's profile, which is also
+                    // what records the visit on their side.
+                    PersonRow(person = p, copy = copy, onOpen = { PersonRouter.open(it.id) })
+                }
                 item(key = "pad") { Spacer(Modifier.size(rdp(40))) }
             }
             return@Column

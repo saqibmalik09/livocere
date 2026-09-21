@@ -37,6 +37,7 @@ import app.xani.core.net.AuthState
 import app.xani.core.net.Xani
 import app.xani.core.result.Envelope
 import app.xani.feature.social.FollowStore
+import app.xani.feature.social.PersonRouter
 import app.xani.i18n.Copy
 import app.xani.ui.components.SearchIcon
 import app.xani.ui.components.XaniText
@@ -192,6 +193,7 @@ fun HomeScreen(
                             overlayPost = post
                             overlay = HomeOverlay.Sound
                         },
+                        onOpenProfile = { post -> PersonRouter.open(post.authorId) },
                     )
                     PageDots(
                         count = posts.size,

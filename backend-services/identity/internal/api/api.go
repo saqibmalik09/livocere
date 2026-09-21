@@ -110,6 +110,9 @@ func New(d Deps) http.Handler {
 	get("/v1/profile/me", readLimit, h.authed(h.profileMe))
 	get("/v1/profile/username/check", typeLimit, h.authed(h.profileUsernameCheck))
 	get("/v1/profile/stream", streamLimit, h.authed(h.profileStream))
+	// Who opened this profile, newest first. One row per person for the month,
+	// so the list is people, not taps.
+	get("/v1/profile/visits", readLimit, h.authed(h.profileVisits))
 	post("/v1/profile/update", loginLimit, h.authed(h.requirePerm("account.edit_profile", h.profileUpdate)))
 	post("/v1/profile/status", typeLimit, h.authed(h.requirePerm("account.edit_profile", h.profileStatus)))
 	post("/v1/profile/username", codeLimit, h.authed(h.requirePerm("account.edit_profile", h.profileUsername)))

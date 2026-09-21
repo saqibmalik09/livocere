@@ -15,8 +15,6 @@ struct ProfileView: View {
 
     @State private var filter: ProfileFilter = .posts
     @State private var sort: ProfileSort = .latest
-    @State private var showSearch = false
-    @State private var query = ""
     @State private var statusSheet = false
     /// Camera or gallery for the profile picture.
     @State private var photoSheet = false
@@ -50,9 +48,7 @@ struct ProfileView: View {
         case .locked: raw = mine.items.filter { $0.isPrivate }
         default: raw = []
         }
-        let sorted = sort == .popular ? raw.sorted { $0.rank > $1.rank } : raw
-        if query.isEmpty { return sorted }
-        return sorted.filter { $0.caption.localizedCaseInsensitiveContains(query) || $0.views.localizedCaseInsensitiveContains(query) }
+        return sort == .popular ? raw.sorted { $0.rank > $1.rank } : raw
     }
 
     var body: some View {
@@ -116,6 +112,10 @@ struct ProfileView: View {
                     .zIndex(30)
             case .stats:
                 ProfileStatsView(store: store, kind: statsKind, onBack: { route = .home })
+                    .transition(.move(edge: .trailing))
+                    .zIndex(30)
+            case .visits:
+                ProfileVisitsView(store: store, onBack: { route = .home })
                     .transition(.move(edge: .trailing))
                     .zIndex(30)
             case .home:
@@ -236,6 +236,7 @@ struct ProfileView: View {
         case .signedOut:
             store.signedOut()
             mine.signedOut()
+            PersonRouter.shared.clear()
             AvatarStore.shared.signedOut()
             InboxController.shared.signedOut()
         default: break
@@ -245,24 +246,23 @@ struct ProfileView: View {
     private var header: some View {
         VStack(spacing: 0) {
             HStack {
-                Button(action: {
-                    showSearch.toggle()
-                    if !showSearch { query = "" }
-                }) {
-                    // Figma foot mark
-                    VectorCanvas(
-                        [
-                            .ellipse(12, 19, 5.5, 3.5, .fill(ProfileTokens.text.opacity(0.85))),
-                            .ellipse(7.5, 11.5, 2.2, 2.8, .fill(ProfileTokens.text.opacity(0.85))),
-                            .ellipse(10.8, 9.5, 1.7, 2.4, .fill(ProfileTokens.text.opacity(0.85))),
-                            .ellipse(13.8, 9.8, 1.5, 2.1, .fill(ProfileTokens.text.opacity(0.85))),
-                            .ellipse(16.4, 11, 1.3, 1.9, .fill(ProfileTokens.text.opacity(0.85))),
-                            .ellipse(18.2, 12.8, 1.1, 1.6, .fill(ProfileTokens.text.opacity(0.85))),
-                        ],
-                        viewport: 24,
-                        side: 22 * scale
-                    )
-                    .frame(minWidth: 44, minHeight: 44)
+                // How many people have opened this profile, and the way in to
+                // who they were. It sits where the old profile search did:
+                // searching your own grid is a niche thing to want, and knowing
+                // who is looking at you is not.
+                Button(action: { route = .visits }) {
+                    HStack(spacing: 5 * scale) {
+                        VectorCanvas(
+                            [
+                                .data("M1 9s3-5.5 8-5.5S17 9 17 9s-3 5.5-8 5.5S1 9 1 9z", .stroke(ProfileTokens.text, 1.5)),
+                                .circle(9, 9, 2.4, .fill(ProfileTokens.text)),
+                            ],
+                            viewport: 18,
+                            side: 19 * scale
+                        )
+                        AppText(store.snapshot.profileViews, style: Type.labelBold, color: ProfileTokens.text, sizeOverride: 13)
+                    }
+                    .frame(minHeight: 44, alignment: .leading)
                 }
                 .buttonStyle(PressScaleStyle())
                 Spacer()
@@ -301,25 +301,6 @@ struct ProfileView: View {
             }
             .padding(.horizontal, 20 * scale)
             .padding(.top, 14 * scale)
-
-            if showSearch {
-                HStack(spacing: 10 * scale) {
-                    Icon.search(14 * scale, tint: ProfileTokens.accent)
-                    TextField(Copy.t(.profileSearch), text: $query)
-                        .font(.system(size: 14 * scale, weight: .medium))
-                        .foregroundColor(ProfileTokens.text)
-                }
-                .padding(.horizontal, 14 * scale)
-                .padding(.vertical, 10 * scale)
-                .background(ProfileTokens.bg2)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12 * scale, style: .continuous)
-                        .stroke(ProfileTokens.borderStrong, lineWidth: 1 * scale)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 12 * scale, style: .continuous))
-                .padding(.horizontal, 20 * scale)
-                .padding(.top, 10 * scale)
-            }
 
             VStack(spacing: 12 * scale) {
                 ZStack(alignment: .top) {

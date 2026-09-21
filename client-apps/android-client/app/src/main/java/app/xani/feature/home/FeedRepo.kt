@@ -158,6 +158,26 @@ object FeedRepo {
                     )
                 }
             }
+            // My picture changed (here or on another device): repaint my own
+            // cards so the face on my posts is the one I just set, without
+            // re-reading the feed.
+            scope.launch {
+                ProfileStore.state.collect { me -> applyMyAvatar(MediaConfig.url(me.avatarUrl.ifEmpty { null })) }
+            }
+        }
+    }
+
+    private fun applyMyAvatar(url: String) {
+        val id = userId
+        if (id == 0L) return
+        _state.update { s ->
+            if (s.items.none { it.authorId == id && it.creator.avatarUrl != url }) return@update s
+            s.copy(
+                items = s.items.map { post ->
+                    if (post.authorId != id || post.creator.avatarUrl == url) post
+                    else post.copy(creator = post.creator.copy(avatarUrl = url))
+                },
+            )
         }
     }
 
@@ -593,11 +613,18 @@ object FeedRepo {
 
     internal fun toCard(p: PostData): FeedPost {
         var a = p.author
-        if (a.username.isEmpty() && p.authorId != 0L && p.authorId == userId) {
-            // The author's own post before the server hydrated it (an upload just
-            // completed): the profile cache knows exactly who that is.
+        if (p.authorId != 0L && p.authorId == userId) {
+            // My own post. The profile cache is fresher than the row the post
+            // was written with, so the card carries the name and the picture I
+            // have right now — including a post published before my first
+            // avatar, which would otherwise show initials forever.
             val me = ProfileStore.state.value
-            a = a.copy(username = me.username, fullName = me.displayName, verified = me.verified)
+            a = a.copy(
+                username = a.username.ifEmpty { me.username },
+                fullName = a.fullName.ifEmpty { me.displayName },
+                avatarUrl = me.avatarUrl.ifEmpty { a.avatarUrl },
+                verified = a.verified || me.verified,
+            )
         }
         if (p.authorId != 0L && p.authorId != userId) FollowStore.learn(p.authorId, p.following)
         val handle = if (a.username.isNotEmpty()) "@${a.username}" else "@user"
@@ -615,6 +642,7 @@ object FeedRepo {
                 verified = a.verified,
                 initials = initials(name.ifBlank { a.username }),
                 color = paletteFor(p.authorId),
+                avatarUrl = MediaConfig.url(a.avatarUrl.ifEmpty { null }),
             ),
             description = p.caption,
             sound = if (kind == FeedKind.Video) "Original sound – $handle" else "",
@@ -646,7 +674,14 @@ object FeedRepo {
 
     private fun toComment(c: CommentData): FeedComment {
         var user = c.author.username
-        if (user.isEmpty() && c.author.id != 0L && c.author.id == userId) user = ProfileStore.state.value.username
+        var avatar = c.author.avatarUrl
+        if (c.author.id != 0L && c.author.id == userId) {
+            val me = ProfileStore.state.value
+            if (user.isEmpty()) user = me.username
+            // My own comment, posted optimistically: the server has not echoed
+            // the row yet, so my picture comes from the profile cache.
+            if (avatar.isEmpty()) avatar = me.avatarUrl
+        }
         return FeedComment(
             id = c.id,
             user = user.ifBlank { "user" },
@@ -654,6 +689,8 @@ object FeedRepo {
             time = relativeTime(c.createdAt),
             likes = c.likes,
             color = paletteFor(c.author.id),
+            authorId = c.author.id,
+            avatarUrl = MediaConfig.url(avatar.ifEmpty { null }),
         )
     }
 

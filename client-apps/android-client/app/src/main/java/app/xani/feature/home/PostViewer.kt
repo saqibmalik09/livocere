@@ -29,6 +29,7 @@ import app.xani.core.net.PostData
 import app.xani.core.net.Xani
 import app.xani.feature.main.LocalFeedBottomReserve
 import app.xani.feature.social.FollowStore
+import app.xani.feature.social.PersonRouter
 import app.xani.i18n.Copy
 import app.xani.ui.components.pressable
 import kotlinx.coroutines.launch
@@ -131,6 +132,12 @@ fun PostViewer(
                 onPage = {},
                 onComments = { comments = true },
                 onSound = {},
+                onOpenProfile = {
+                    // Closes this viewer first: the profile is the destination,
+                    // not a layer over a playing video.
+                    onClose()
+                    PersonRouter.open(card.authorId)
+                },
             )
         }
 

@@ -139,6 +139,8 @@ final class InboxController: ObservableObject {
     static let shared = InboxController(appName: Brand.current.name)
 
     @Published var chats: [InboxChat] = []
+    /// A thread another screen wants opened; see `requestChat`.
+    @Published var openRequest: Int?
     @Published var threads: [Int: [ChatMessage]] = [:]
     @Published var pinned: Set<Int> = []
     @Published var muted: Set<Int> = []
@@ -246,6 +248,7 @@ final class InboxController: ObservableObject {
         expiryTask = nil
         outbox.values.forEach { $0.task?.cancel() }
         outbox = [:]
+        openRequest = nil
         chats = []
         threads = [:]
         convOf = [:]
@@ -487,6 +490,18 @@ final class InboxController: ObservableObject {
             }
         }
     }
+
+    /// A chat another tab asked for — "Message" on somebody's profile. The
+    /// shell switches to Inbox when this is set, and the inbox opens the thread
+    /// and clears it. Going through state rather than a call keeps the profile
+    /// screen out of the business of knowing where the inbox lives.
+    func requestChat(_ person: PersonData) {
+        guard person.id != 0, person.id != userId else { return }
+        let existing = chats.first { !$0.group && $0.peerId == person.id }
+        openRequest = openDirect(person: existing ?? Self.row(for: person, id: 0)).id
+    }
+
+    func openRequestHandled() { openRequest = nil }
 
     /// Opens (or creates) the direct chat with a person picked from search.
     func openDirect(person: InboxChat) -> InboxChat {

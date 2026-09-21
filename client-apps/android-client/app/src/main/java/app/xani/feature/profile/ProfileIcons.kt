@@ -172,6 +172,26 @@ internal object ProfileIco {
         modifier = Modifier.size(size),
     )
 
+    /** Profile visits: who has been looking. */
+    @Composable
+    fun Eye(tint: Color, size: Dp = rdp(20)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D("M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z", stroke(tint, 1.7f)),
+            VShape.Circle(12f, 12f, 2.8f, stroke(tint, 1.7f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
+    fun Message(tint: Color, size: Dp = rdp(16)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D("M21 11.5a8.4 8.4 0 01-9 8.4 9.5 9.5 0 01-2.7-.4L4 21l1.5-4.2A8.2 8.2 0 013 11.5C3 6.8 7 3 12 3s9 3.8 9 8.5z", stroke(tint, 1.7f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
     @Composable
     fun Path(d: String, tint: Color, size: Dp = rdp(18)) = VectorCanvas(
         shapes = listOf(VShape.D(d, stroke(tint, 1.7f))),

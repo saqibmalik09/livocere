@@ -6,7 +6,7 @@ enum ProfileSort { case latest, popular }
 enum ProfileStatsKind { case following, followers, receiving }
 enum ProfileGender { case male, female, preferNot }
 enum ReceivingPeriod { case daily, weekly, monthly }
-enum ProfileRoute { case home, edit, settings, stats }
+enum ProfileRoute { case home, edit, settings, stats, visits }
 
 /// One grid cell. `views` doubles as the searchable label; `likes` is the count shown.
 struct ProfilePost: Identifiable, Equatable {
@@ -187,6 +187,8 @@ struct ProfileSnapshot {
     var verified: Bool
     var following: String
     var followers: String
+    /// How many people have opened this profile, as the header chip shows it.
+    var profileViews: String
     var receiving: String
     var coins: String
     var diamonds: String
@@ -400,6 +402,9 @@ final class ProfileStore: ObservableObject {
         let feed = LiveFeed.shared
         feed.listenProfile { [weak self] data in self?.apply(data, local: false) }
         feed.listenBalance { [weak self] balance in self?.applyBalance(balance) }
+        // A visit carries no rev, so it cannot ride the profile event: it is its
+        // own frame, and the counter moves the instant somebody opens the profile.
+        feed.listenProfileViews { [weak self] views in self?.applyViews(views) }
         feed.listenResync { [weak self] in self?.refresh() }
     }
 
@@ -612,6 +617,7 @@ final class ProfileStore: ObservableObject {
         next.usernameCooldownDays = data.usernameCooldownDays
         next.followers = compact(Int64(data.followers))
         next.following = compact(Int64(data.following))
+        next.profileViews = compact(data.profileViews)
         snapshot = next
         persist(data)
     }
@@ -621,6 +627,12 @@ final class ProfileStore: ObservableObject {
     func setFollowing(count: Int) {
         var next = snapshot
         next.following = compact(Int64(count))
+        snapshot = next
+    }
+
+    private func applyViews(_ views: Int64) {
+        var next = snapshot
+        next.profileViews = compact(views)
         snapshot = next
     }
 
@@ -688,6 +700,7 @@ final class ProfileStore: ObservableObject {
         verified: false,
         following: "0",
         followers: "0",
+        profileViews: "0",
         receiving: "3.2K",
         coins: "0",
         diamonds: "0",

@@ -78,6 +78,7 @@ enum class ProfileRoute {
     Edit,
     Settings,
     Stats,
+    Visits,
 }
 
 /** One grid cell. [views] doubles as the searchable label; [likes] is the count shown. */
@@ -169,6 +170,8 @@ data class ProfileSnapshot(
     val avatarUrl: String,
     val following: String,
     val followers: String,
+    /** People who opened this profile, as the header shows it ("1.2K"). */
+    val profileViews: String,
     val receiving: String,
     val coins: String,
     val diamonds: String,
@@ -287,6 +290,13 @@ object ProfileStore {
             // movement land here.
             scope.launch { LiveFeed.profile.collect { if (userId != 0L) apply(it, local = false) } }
             scope.launch { LiveFeed.balance.collect { if (userId != 0L) applyBalance(it) } }
+            // Somebody just opened this profile. One number, so it is patched in
+            // place rather than costing a re-read of the whole screen.
+            scope.launch {
+                LiveFeed.profileViews.collect { views ->
+                    if (userId != 0L) _state.update { it.copy(profileViews = compact(views)) }
+                }
+            }
             scope.launch { LiveFeed.resync.collect { if (userId != 0L) refresh() } }
         }
     }
@@ -557,6 +567,7 @@ object ProfileStore {
                 usernameCooldownDays = data.usernameCooldownDays,
                 followers = compact(data.followers.toLong()),
                 following = compact(data.following.toLong()),
+                profileViews = compact(data.profileViews),
             )
         }
         persist(data)
@@ -666,6 +677,7 @@ private val Seed = ProfileSnapshot(
     avatarUrl = "",
     following = "0",
     followers = "0",
+    profileViews = "0",
     receiving = "3.2K",
     coins = "0",
     diamonds = "0",

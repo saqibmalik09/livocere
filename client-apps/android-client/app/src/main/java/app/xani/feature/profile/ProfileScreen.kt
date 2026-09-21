@@ -1,4 +1,4 @@
-package app.xani.feature.profile
+﻿package app.xani.feature.profile
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -29,7 +29,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -45,7 +44,6 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -60,16 +58,14 @@ import app.xani.feature.home.PostViewer
 import app.xani.feature.inbox.InboxController
 import app.xani.feature.main.LocalFeedBottomReserve
 import app.xani.i18n.Copy
-import app.xani.ui.components.SearchIcon
 import app.xani.ui.components.XaniMark
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
-import app.xani.ui.theme.responsive
 
 /**
- * UpdatedFigma Profile — home grid + right drawer + edit/settings/stats overlays.
+ * UpdatedFigma Profile â€” home grid + right drawer + edit/settings/stats overlays.
  * Snapshot comes from [ProfileStore]; overlays never remount the grid while open.
  */
 @Composable
@@ -113,8 +109,6 @@ fun ProfileScreen(
 
     var filter by rememberSaveable { mutableStateOf(ProfileFilter.Posts) }
     var sort by rememberSaveable { mutableStateOf(ProfileSort.Latest) }
-    var showSearch by rememberSaveable { mutableStateOf(false) }
-    var query by rememberSaveable { mutableStateOf("") }
     var statusSheet by rememberSaveable { mutableStateOf(false) }
     /** Camera-or-gallery for the profile picture. */
     var photoSheet by rememberSaveable { mutableStateOf(false) }
@@ -160,7 +154,7 @@ fun ProfileScreen(
 
     val mine by MyPosts.state.collectAsState()
 
-    // A post can go away while the app is showing it — deleted here, or on the
+    // A post can go away while the app is showing it â€” deleted here, or on the
     // user's other device. Close whatever is pointing at it rather than leave a
     // viewer playing a post that no longer exists.
     LaunchedEffect(mine.raw) {
@@ -168,15 +162,13 @@ fun ProfileScreen(
         acting?.let { if (it.id !in mine.raw) acting = null }
         editing?.let { if (it.id !in mine.raw) editing = null }
     }
-    val posts = remember(mine.items, sort, query, filter) {
+    val posts = remember(mine.items, sort, filter) {
         val raw = when (filter) {
             ProfileFilter.Posts -> mine.items.filter { !it.isPrivate }
             ProfileFilter.Private -> mine.items.filter { it.isPrivate }
             else -> emptyList()
         }
-        val sorted = if (sort == ProfileSort.Popular) raw.sortedByDescending { it.rank } else raw
-        if (query.isBlank()) sorted
-        else sorted.filter { it.caption.contains(query, ignoreCase = true) || it.views.contains(query, ignoreCase = true) }
+        if (sort == ProfileSort.Popular) raw.sortedByDescending { it.rank } else raw
     }
 
     Box(Modifier.fillMaxSize().background(ProfileTokens.Bg)) {
@@ -194,13 +186,7 @@ fun ProfileScreen(
                     copy = copy,
                     handle = handle,
                     snapshot = snapshot,
-                    showSearch = showSearch,
-                    query = query,
-                    onSearchToggle = {
-                        showSearch = !showSearch
-                        if (!showSearch) query = ""
-                    },
-                    onQuery = { query = it },
+                    onVisits = { route = ProfileRoute.Visits },
                     status = snapshot.status,
                     whatsOnMind = copy.t(Copy.ProfileWhatsOnMind),
                     onOpenStatus = { statusSheet = true },
@@ -281,6 +267,11 @@ fun ProfileScreen(
                 snapshot = snapshot,
                 onBack = { route = ProfileRoute.Home },
             )
+            ProfileRoute.Visits -> ProfileVisitsScreen(
+                copy = copy,
+                snapshot = snapshot,
+                onBack = { route = ProfileRoute.Home },
+            )
             ProfileRoute.Home -> Unit
         }
 
@@ -340,10 +331,7 @@ private fun ProfileHeader(
     copy: Copy,
     handle: String,
     snapshot: ProfileSnapshot,
-    showSearch: Boolean,
-    query: String,
-    onSearchToggle: () -> Unit,
-    onQuery: (String) -> Unit,
+    onVisits: () -> Unit,
     status: String,
     whatsOnMind: String,
     onOpenStatus: () -> Unit,
@@ -359,14 +347,34 @@ private fun ProfileHeader(
 ) {
     val context = LocalContext.current
     Column(Modifier.fillMaxWidth()) {
-        // Figma: foot · @handle · share + hamburger
+        // Figma: foot Â· @handle Â· share + hamburger
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = rdp(20), end = rdp(20), top = rdp(14)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Hit(onClick = onSearchToggle) { ProfileIco.Foot(ProfileTokens.Text) }
+            // Top-left is who has been looking at this profile: the eye and the
+            // count, straight into the visits list. (It used to open a search
+            // field over the user's own grid, which is not a thing anybody was
+            // looking for on their own profile.)
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(rdp(16)))
+                    .background(ProfileTokens.AccentSoft)
+                    .pressable(onClick = onVisits)
+                    .padding(horizontal = rdp(10), vertical = rdp(5)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(rdp(5)),
+            ) {
+                ProfileIco.Eye(ProfileTokens.AccentDeep, rdp(17))
+                XaniText(
+                    snapshot.profileViews,
+                    Type.LabelBold,
+                    color = ProfileTokens.AccentDeep,
+                    fontSizeOverride = 13f,
+                )
+            }
             Spacer(Modifier.weight(1f))
             XaniText(handle, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 16f)
             Spacer(Modifier.weight(1f))
@@ -381,35 +389,6 @@ private fun ProfileHeader(
             ) { ProfileIco.Share(ProfileTokens.Text, rdp(18)) }
             Spacer(Modifier.width(rdp(8)))
             Hit(onClick = onDrawer) { ProfileIco.Hamburger(ProfileTokens.Text) }
-        }
-
-        if (showSearch) {
-            Row(
-                modifier = Modifier
-                    .padding(start = rdp(20), end = rdp(20), top = rdp(10))
-                    .clip(RoundedCornerShape(rdp(12)))
-                    .background(ProfileTokens.Bg2)
-                    .border(rdp(1), ProfileTokens.BorderStrong, RoundedCornerShape(rdp(12)))
-                    .padding(horizontal = rdp(14), vertical = rdp(10)),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(rdp(10)),
-            ) {
-                SearchIcon(rdp(14), ProfileTokens.Accent)
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQuery,
-                    singleLine = true,
-                    textStyle = Type.Label.responsive().copy(color = ProfileTokens.Text),
-                    cursorBrush = SolidColor(ProfileTokens.Accent),
-                    modifier = Modifier.weight(1f),
-                    decorationBox = { inner ->
-                        if (query.isEmpty()) {
-                            XaniText(copy.t(Copy.ProfileSearch), Type.Label, color = ProfileTokens.Muted)
-                        }
-                        inner()
-                    },
-                )
-            }
         }
 
         Column(
@@ -431,7 +410,7 @@ private fun ProfileHeader(
                     // it; the new one is on screen before the upload finishes.
                     MyAvatar(size = rdp(84), onPick = onPickPhoto)
                 }
-                // Status tooltip floats over the avatar — tap opens the write sheet.
+                // Status tooltip floats over the avatar â€” tap opens the write sheet.
                 StatusTooltip(
                     text = status.ifBlank { whatsOnMind },
                     muted = status.isBlank(),
@@ -496,8 +475,8 @@ private fun ProfileHeader(
                     .padding(top = rdp(10)),
                 horizontalArrangement = Arrangement.spacedBy(rdp(10)),
             ) {
-                Wallet("🪙", snapshot.coins, copy.t(Copy.ProfileCoins))
-                Wallet("💎", snapshot.diamonds, copy.t(Copy.ProfileDiamonds))
+                Wallet("ðŸª™", snapshot.coins, copy.t(Copy.ProfileCoins))
+                Wallet("ðŸ’Ž", snapshot.diamonds, copy.t(Copy.ProfileDiamonds))
             }
 
             Box(
@@ -560,7 +539,7 @@ private fun ProfileHeader(
 
 /**
  * One grid tile. The thumbnail paints over the author gradient (the gradient is
- * what a text post — or a still-processing upload — shows); the like count sits
+ * what a text post â€” or a still-processing upload â€” shows); the like count sits
  * bottom-left where the Figma tile keeps its counter.
  */
 @Composable
@@ -725,7 +704,7 @@ private fun RowScope.Stat(value: String, label: String, divider: Boolean, onClic
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         XaniText(value, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 18f)
-        XaniText("$label ›", Type.Caption, color = ProfileTokens.AccentDeep, fontSizeOverride = 11f)
+        XaniText("$label â€º", Type.Caption, color = ProfileTokens.AccentDeep, fontSizeOverride = 11f)
     }
 }
 

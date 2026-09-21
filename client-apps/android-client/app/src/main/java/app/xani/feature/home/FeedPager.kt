@@ -101,6 +101,8 @@ internal fun FeedPager(
     onPage: (Int) -> Unit,
     onComments: (FeedPost) -> Unit,
     onSound: (FeedPost) -> Unit,
+    /** The picture or the handle was tapped: open that account's profile. */
+    onOpenProfile: (FeedPost) -> Unit = {},
 ) {
     val bottom = LocalFeedBottomReserve.current
     val pagerState = rememberPagerState(pageCount = { posts.size })
@@ -155,6 +157,7 @@ internal fun FeedPager(
             onFollow = { onFollow(post.creator.handle) },
             onComments = { onComments(post) },
             onSound = { onSound(post) },
+            onOpenProfile = { onOpenProfile(post) },
         )
     }
 }
@@ -183,6 +186,7 @@ private fun FeedPage(
     onFollow: () -> Unit,
     onComments: () -> Unit,
     onSound: () -> Unit,
+    onOpenProfile: () -> Unit,
 ) {
     val heartScale by animateFloatAsState(
         targetValue = if (liked) 1.14f else 1f,
@@ -285,15 +289,28 @@ private fun FeedPage(
                         .size(rdp(48))
                         .clip(CircleShape)
                         .background(Color(post.creator.color))
-                        .border(rdp(2), Color.White, CircleShape),
+                        .border(rdp(2), Color.White, CircleShape)
+                        .pressable(pressedScale = 0.94f, onClick = onOpenProfile),
                     contentAlignment = Alignment.Center,
                 ) {
-                    XaniText(
-                        text = post.creator.initials,
-                        style = Type.LabelBold,
-                        color = Color.White,
-                        fontSizeOverride = 15f,
-                    )
+                    // The author's picture when they have one. It is the same
+                    // cached decode the rest of the app uses, at rail size, so a
+                    // scroll costs no new bitmap.
+                    if (post.creator.avatarUrl.isNotEmpty()) {
+                        RemoteImage(
+                            url = post.creator.avatarUrl,
+                            modifier = Modifier.fillMaxSize(),
+                            maxEdge = 160,
+                            fallback = Color.Transparent,
+                        )
+                    } else {
+                        XaniText(
+                            text = post.creator.initials,
+                            style = Type.LabelBold,
+                            color = Color.White,
+                            fontSizeOverride = 15f,
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -347,6 +364,7 @@ private fun FeedPage(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(rdp(6)),
+                modifier = Modifier.pressable(pressedScale = 0.98f, onClick = onOpenProfile),
             ) {
                 XaniText(
                     text = post.creator.handle,

@@ -38,6 +38,7 @@ object LiveFeed {
     private val _posts = bus<PostData>()
     private val _postsGone = bus<Long>()
     private val _counts = bus<PostCountsEvent>()
+    private val _profileViews = bus<Long>()
     private val _resync = bus<Unit>()
     private val _chat = MutableSharedFlow<ChatEvent>(
         replay = 0,
@@ -68,6 +69,9 @@ object LiveFeed {
      * someone else is, and their grid still has to show the new number.
      */
     val counts: SharedFlow<PostCountsEvent> = _counts
+
+    /** Somebody opened this account's profile: the new visit count. */
+    val profileViews: SharedFlow<Long> = _profileViews
 
     /** Fired when the server says the client fell behind: re-read, do not patch. */
     val resync: SharedFlow<Unit> = _resync
@@ -117,6 +121,7 @@ object LiveFeed {
                         onPost = { _posts.tryEmit(it) },
                         onPostGone = { _postsGone.tryEmit(it) },
                         onCounts = { json -> PostCountsEvent.from(json)?.let { _counts.tryEmit(it) } },
+                        onProfileViews = { _profileViews.tryEmit(it) },
                         onResync = { _resync.tryEmit(Unit); _chat.tryEmit(ChatEvent.Resync) },
                         onChat = { name, data -> ChatEvent.from(name, data)?.let { _chat.tryEmit(it) } },
                     )

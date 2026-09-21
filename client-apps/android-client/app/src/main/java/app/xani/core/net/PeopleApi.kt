@@ -55,6 +55,29 @@ data class PeoplePage(val items: List<PersonData>, val next: String) {
     }
 }
 
+/** One row of "who viewed my profile": the person and when they last came by. */
+@Immutable
+data class VisitData(val person: PersonData, val at: String, val visits: Int) {
+    companion object {
+        fun from(json: JSONObject) = VisitData(
+            person = PersonData.from(json.obj("person") ?: JSONObject()),
+            at = json.str("at"),
+            visits = json.int("visits"),
+        )
+    }
+}
+
+/** One page of profile visits. */
+@Immutable
+data class VisitPage(val items: List<VisitData>, val next: String) {
+    companion object {
+        fun from(data: JSONObject) = VisitPage(
+            items = data.objects("items").map(VisitData::from),
+            next = data.str("next_cursor").ifEmpty { data.str("next") },
+        )
+    }
+}
+
 /** Typed people + follow-graph endpoints bound to the live session. */
 class PeopleApi internal constructor(private val api: ApiClient) {
 
@@ -64,8 +87,27 @@ class PeopleApi internal constructor(private val api: ApiClient) {
             it.objects("items").map(PersonData::from)
         }
 
-    suspend fun get(id: Long): ApiResponse<PersonData> =
-        api.get("/v1/users/$id", authenticated = true) { PersonData.from(it.obj("user") ?: JSONObject()) }
+    /**
+     * One person's public profile. [visit] is the profile screen opening it,
+     * which is what counts as a profile visit for its owner — any other reader
+     * of this route (a chat header, a post's author) passes false and moves no
+     * number.
+     */
+    suspend fun get(id: Long, visit: Boolean = false): ApiResponse<PersonData> = api.get(
+        "/v1/users/$id",
+        if (visit) mapOf("visit" to "1") else emptyMap(),
+        authenticated = true,
+    ) { PersonData.from(it.obj("user") ?: JSONObject()) }
+
+    /** Who opened my profile this month, latest first. */
+    suspend fun visits(cursor: String = "", limit: Int = 30): ApiResponse<VisitPage> = api.get(
+        "/v1/profile/visits",
+        buildMap {
+            put("limit", limit.toString())
+            if (cursor.isNotEmpty()) put("cursor", cursor)
+        },
+        authenticated = true,
+    ) { VisitPage.from(it) }
 
     suspend fun follow(id: Long, on: Boolean): ApiResponse<FollowAck> =
         api.post("/v1/users/$id/follow", jsonOf("on" to on), authenticated = true) { data ->

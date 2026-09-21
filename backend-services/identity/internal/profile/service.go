@@ -153,6 +153,9 @@ type View struct {
 	// follow toggle and are pushed on the stream so the screen never re-reads.
 	Followers int32 `json:"followers"`
 	Following int32 `json:"following"`
+	// ProfileViews is how many people have opened this profile. Only the owner
+	// is ever told this number; it moves on the stream as visitors arrive.
+	ProfileViews int64 `json:"profile_views"`
 }
 
 // Availability answers the username field while the user is still typing.
@@ -487,9 +490,10 @@ func viewOf(p store.Profile) View {
 		Balance: BalanceView{
 			Coins: p.Coins, Diamonds: p.Diamonds, Beans: p.Beans, Rev: p.WalletRev,
 		},
-		CreatedAt: p.CreatedAt,
-		Followers: p.FollowerCount,
-		Following: p.FollowingCount,
+		CreatedAt:    p.CreatedAt,
+		Followers:    p.FollowerCount,
+		Following:    p.FollowingCount,
+		ProfileViews: p.ProfileViews,
 	}
 }
 

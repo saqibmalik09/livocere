@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,8 +23,12 @@ import app.xani.core.isolate.FeatureGate
 import app.xani.feature.create.CreateScreen
 import app.xani.feature.games.GamesScreen
 import app.xani.feature.home.HomeScreen
+import app.xani.feature.inbox.InboxController
 import app.xani.feature.inbox.InboxScreen
+import app.xani.feature.profile.PersonProfileScreen
 import app.xani.feature.profile.ProfileScreen
+import app.xani.feature.profile.ProfileStore
+import app.xani.feature.social.PersonRouter
 import app.xani.feature.upload.PostingStrip
 import app.xani.i18n.rememberCopy
 import app.xani.ui.theme.Colors
@@ -46,11 +52,17 @@ fun MainShell() {
     val reserve = feedBottomReserve()
     val pinOff = device.pinHomeOffTab
 
-    val chromeLight = if (tab.cinematic) false else !Colors.isDark
-    SystemBarIcons(lightBackground = chromeLight)
-    MatchWindowTo(if (chromeLight) Colors.Background else Dark.Background)
+    // Somebody else's profile, opened from a feed card, a search hit or a list.
+    // It lives here rather than inside a tab because every tab can raise it and
+    // it has to cover the bottom bar while it is up.
+    val people by PersonRouter.stack.collectAsState()
+    val person = people.lastOrNull()
 
-    BackHandler(enabled = tab != MainTab.Home && !inboxImmersive) {
+    val chromeLight = if (tab.cinematic) false else !Colors.isDark
+    SystemBarIcons(lightBackground = if (person != null) true else chromeLight)
+    MatchWindowTo(if (person != null || chromeLight) Colors.Background else Dark.Background)
+
+    BackHandler(enabled = tab != MainTab.Home && !inboxImmersive && person == null) {
         tab = MainTab.Home
     }
 
@@ -62,9 +74,29 @@ fun MainShell() {
         tab = next
     }
 
+    // "Message" on a profile: the shell owns the tab, so it is the one that can
+    // move to Inbox. The inbox itself opens the thread and clears the request.
+    val chatRequest by InboxController.shared.openRequest
+    LaunchedEffect(chatRequest) {
+        if (chatRequest != null) {
+            PersonRouter.clear()
+            go(MainTab.Inbox)
+        }
+    }
+
+    // A tap on my own name anywhere is my own profile, with my own controls —
+    // not a visitor's view of myself.
+    LaunchedEffect(person) {
+        if (person != null && person == ProfileStore.currentUserId) {
+            PersonRouter.clear()
+            go(MainTab.Profile)
+        }
+    }
+
     val hideBar = (tab == MainTab.Inbox && inboxImmersive) ||
         tab == MainTab.Create ||
-        (tab == MainTab.Profile && profileImmersive)
+        (tab == MainTab.Profile && profileImmersive) ||
+        person != null
     val showHome = pinOff || tab == MainTab.Home
     fun keep(t: MainTab) = tab == t || (pinOff && t in visited)
 
@@ -117,9 +149,22 @@ fun MainShell() {
                 }
             }
 
+            person?.let { id ->
+                Box(Modifier.fillMaxSize().zIndex(4f)) {
+                    FeatureGate(name = "person", light = true) {
+                        PersonProfileScreen(
+                            userId = id,
+                            copy = copy,
+                            device = device,
+                            onClose = { PersonRouter.back() },
+                        )
+                    }
+                }
+            }
+
             // Posting / Posted strip follows the user across tabs; hidden while
             // the camera or a full-screen surface owns the top edge.
-            if (tab != MainTab.Create) {
+            if (tab != MainTab.Create && person == null) {
                 PostingStrip(copy = copy, modifier = Modifier.align(Alignment.TopCenter).zIndex(3f))
             }
 

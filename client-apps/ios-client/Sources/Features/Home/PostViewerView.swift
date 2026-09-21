@@ -43,6 +43,11 @@ struct PostViewerView: View {
                     onMute: { muted.toggle() },
                     onComments: { comments = true },
                     onSound: {},
+                    onOpenProfile: {
+                        let author = p.authorId
+                        onClose()
+                        PersonRouter.shared.open(author)
+                    },
                     onTap: { paused.toggle() },
                     onDoubleTap: { pos in
                         heartSeq += 1

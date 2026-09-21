@@ -47,10 +47,13 @@ data class ProfileData(
     val balance: Balance = Balance(),
     val followers: Int = 0,
     val following: Int = 0,
+    /** How many people have opened this profile. Only the owner is told. */
+    val profileViews: Long = 0,
 ) {
     fun toJson(): JSONObject = jsonOf(
         "followers" to followers,
         "following" to following,
+        "profile_views" to profileViews,
         "id" to id.toString(),
         "username" to username,
         "full_name" to fullName,
@@ -90,6 +93,7 @@ data class ProfileData(
             balance = json.obj("balance")?.let(Balance::from) ?: Balance(),
             followers = json.int("followers"),
             following = json.int("following"),
+            profileViews = json.long("profile_views"),
         )
     }
 }
@@ -190,6 +194,7 @@ class ProfileApi internal constructor(private val api: ApiClient) {
         onPost: (PostData) -> Unit,
         onPostGone: (Long) -> Unit,
         onCounts: (JSONObject) -> Unit,
+        onProfileViews: (Long) -> Unit,
         onResync: () -> Unit,
         onChat: (name: String, data: JSONObject) -> Unit = { _, _ -> },
     ) = api.stream("/v1/profile/stream") { name, json ->
@@ -203,6 +208,8 @@ class ProfileApi internal constructor(private val api: ApiClient) {
             // stream because I am not subscribed to my post's topic while a
             // stranger is the one watching it.
             "counts" -> onCounts(data)
+            // Somebody opened my profile: the header's visit count, nothing else.
+            "profile_views" -> onProfileViews(data.long("profile_views"))
             "resync" -> onResync()
             // Chat rides the same connection: one socket per device.
             else -> if (name.startsWith("chat_")) onChat(name, data)

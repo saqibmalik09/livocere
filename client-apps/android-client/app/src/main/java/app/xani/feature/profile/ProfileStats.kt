@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.Dp
 import app.xani.core.net.PersonData
 import app.xani.core.net.Xani
 import app.xani.feature.social.FollowStore
+import app.xani.feature.social.PersonRouter
 import app.xani.feature.social.PersonRow
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
@@ -182,7 +183,13 @@ private fun PeopleList(copy: Copy, kind: ProfileStatsKind) {
             )
         }
         items.forEachIndexed { i, p ->
-            PersonRow(person = p, copy = copy, dark = true, showMeta = false)
+            PersonRow(
+                person = p,
+                copy = copy,
+                dark = true,
+                showMeta = false,
+                onOpen = { PersonRouter.open(it.id) },
+            )
             if (i < items.lastIndex) {
                 Box(Modifier.fillMaxWidth().padding(horizontal = rdp(20)).height(rdp(1)).background(ProfileTokens.Border))
             }

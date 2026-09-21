@@ -9,6 +9,10 @@ import (
 )
 
 // userGet is another account's public header plus the caller's relation to it.
+//
+// `?visit=1` is the profile screen opening, which is the one caller that counts
+// as a visit. Every other reader of this route (a chat header, a post's author)
+// is not somebody looking at a profile and must not move the number.
 func (h *handlers) userGet(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)
 	if err != nil {
@@ -20,7 +24,20 @@ func (h *handlers) userGet(w http.ResponseWriter, r *http.Request, p principal) 
 		httpx.WriteError(w, err)
 		return
 	}
+	if r.URL.Query().Get("visit") == "1" {
+		h.profile.Visit(r.Context(), p.UserID, id)
+	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"user": view})
+}
+
+// profileVisits pages who opened the caller's profile this month, latest first.
+func (h *handlers) profileVisits(w http.ResponseWriter, r *http.Request, p principal) {
+	items, next, err := h.profile.Visitors(r.Context(), p.UserID, r.URL.Query().Get("cursor"), queryLimit(r, 30, 50))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteList(w, "OK", items, next)
 }
 
 // userFollow sets (on=true, the default) or clears a follow. Body: {"on": bool}.

@@ -62,11 +62,17 @@ struct InboxView: View {
         .onAppear {
             inbox.attach()
             onUnread(inbox.unreadTotal)
+            // The request can be set before this pane exists — the profile that
+            // made it lives on another tab, and that tab may never have been
+            // visited this session.
+            consumeOpenRequest()
         }
         // Keep the realtime socket open while this pane lives: messages, ticks
         // and presence arrive on it, not by polling.
         .task { await LiveFeed.shared.hold() }
         .onChange(of: openId) { id in inbox.opened(id) }
+        // "Message" from somebody's profile, which lives on another tab.
+        .onChange(of: inbox.openRequest) { _ in consumeOpenRequest() }
         .onChange(of: inbox.unreadTotal) { v in onUnread(v) }
         .onChange(of: immersive) { v in
             if shown == nil { onImmersive(v) }
@@ -82,6 +88,15 @@ struct InboxView: View {
         .alert(Copy.t(.inboxChatOpenFail), isPresented: $chatError) {
             Button(Copy.t(.inboxOk), role: .cancel) { chatError = false }
         }
+    }
+
+    private func consumeOpenRequest() {
+        guard let id = inbox.openRequest else { return }
+        newChat = false
+        newGroup = false
+        storyCreate = false
+        openChat(id)
+        inbox.openRequestHandled()
     }
 
     private func openChat(_ id: Int) {

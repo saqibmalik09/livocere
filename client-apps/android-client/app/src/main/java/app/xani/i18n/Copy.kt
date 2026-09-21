@@ -194,6 +194,13 @@ class Copy(private val lang: String) {
         const val ProfileBio = "profile.bio"
         const val ProfileSave = "profile.save"
         const val ProfileReceiving = "profile.receiving"
+        const val ProfileViews = "profile.views"
+        const val ProfileVisitsTitle = "profile.visits_title"
+        const val ProfileVisitsEmpty = "profile.visits_empty"
+        const val ProfileVisitsMonth = "profile.visits_month"
+        const val ProfileMessage = "profile.message"
+        const val ProfilePosts = "profile.posts"
+        const val ProfileNoPostsYet = "profile.no_posts_yet"
         const val ProfileEditTitle = "profile.edit_title"
         const val ProfilePostEdit = "profile.post_edit"
         const val ProfilePostDelete = "profile.post_delete"
@@ -659,6 +666,13 @@ private val En = mapOf(
     Copy.ProfileBio to "Creator · Dancer · Dreamer",
     Copy.ProfileSave to "Save",
     Copy.ProfileReceiving to "Receiving",
+    Copy.ProfileViews to "Views",
+    Copy.ProfileVisitsTitle to "Profile visits",
+    Copy.ProfileVisitsEmpty to "No visits yet",
+    Copy.ProfileVisitsMonth to "Last 30 days",
+    Copy.ProfileMessage to "Message",
+    Copy.ProfilePosts to "Posts",
+    Copy.ProfileNoPostsYet to "No posts yet",
     Copy.ProfileEditTitle to "Edit profile",
     Copy.ProfilePostEdit to "Edit post",
     Copy.ProfilePostDelete to "Delete post",

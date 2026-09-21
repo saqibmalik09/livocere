@@ -9,6 +9,8 @@ data class Creator(
     val verified: Boolean,
     val initials: String,
     val color: Long,
+    /** Absolute URL of the author's picture; empty falls back to [initials]. */
+    val avatarUrl: String = "",
 )
 
 enum class FeedKind { Video, Photo, Text }
@@ -115,6 +117,10 @@ data class FeedComment(
     val likes: Int,
     val color: Long,
     val replies: List<FeedReply> = emptyList(),
+    /** Who wrote it, so the row can open their profile. */
+    val authorId: Long = 0,
+    /** Absolute URL of their picture; empty falls back to the first letter. */
+    val avatarUrl: String = "",
 )
 
 @Immutable

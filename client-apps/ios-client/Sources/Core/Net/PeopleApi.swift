@@ -63,6 +63,31 @@ struct PeoplePage: Equatable {
     var next: String
 }
 
+/// One visitor on the "who viewed me" list: the person, when they were last
+/// here, and how many times they have been.
+struct VisitData: Decodable, Equatable, Identifiable {
+    var person: PersonData = PersonData()
+    /// RFC 3339, formatted for display by the same helper the feed uses.
+    var at: String = ""
+    var visits: Int = 1
+
+    var id: Int64 { person.id }
+
+    private enum CodingKeys: String, CodingKey { case person, at, visits }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        person = (try? c.decode(PersonData.self, forKey: .person)) ?? PersonData()
+        at = (try? c.decode(String.self, forKey: .at)) ?? ""
+        visits = (try? c.decode(Int.self, forKey: .visits)) ?? 1
+    }
+}
+
+struct VisitPage: Equatable {
+    var items: [VisitData]
+    var next: String
+}
+
 private struct UserEnvelope: Decodable { let user: PersonData }
 private struct FollowEnvelope: Decodable { let follow: FollowAck }
 
@@ -76,8 +101,21 @@ struct PeopleApi {
                       as: ItemsResponse<PersonData>.self).map(\.items)
     }
 
-    func get(_ id: Int64) async -> ApiResponse<PersonData> {
-        await api.get("/v1/users/\(id)", authenticated: true, as: UserEnvelope.self).map(\.user)
+    /// Reads one person. `visit: true` also records that the caller opened their
+    /// profile, which is what feeds the owner's view counter and visitor list —
+    /// so a row rendered in a list costs nothing, and only a real open counts.
+    func get(_ id: Int64, visit: Bool = false) async -> ApiResponse<PersonData> {
+        await api.get("/v1/users/\(id)", query: visit ? ["visit": "1"] : [:],
+                      authenticated: true, as: UserEnvelope.self).map(\.user)
+    }
+
+    /// Who opened the signed-in account's profile, latest first.
+    func visits(cursor: String = "", limit: Int = 30) async -> ApiResponse<VisitPage> {
+        var query = ["limit": String(limit)]
+        if !cursor.isEmpty { query["cursor"] = cursor }
+        return await api.get("/v1/profile/visits", query: query, authenticated: true,
+                             as: ItemsResponse<VisitData>.self)
+            .map { VisitPage(items: $0.items, next: $0.nextCursor ?? "") }
     }
 
     func follow(_ id: Int64, on: Bool) async -> ApiResponse<FollowAck> {

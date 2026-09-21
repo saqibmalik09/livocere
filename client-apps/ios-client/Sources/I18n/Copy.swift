@@ -46,6 +46,7 @@ enum CopyKey: String {
     case profileLatest, profilePopular, profileSearch, profileName, profileStatus, profileWhatsOnMind, profileStatusTitle, profileCopied, profileUsernameLocked, profileUsernameAgainIn, profileBio
     case profileUsernameAvailable, profileUsernameTaken, profileUsernameRule, profileUsernameChecking, profileSaveFailed
     case profilePhotoTitle, profilePhotoCamera, profilePhotoGallery, profilePhotoAdd, profilePhotoUploading
+    case profileViews, profileVisitsTitle, profileVisitsEmpty, profileVisitsMonth, profileMessage, profilePosts, profileNoPostsYet
     case uploadPostingPct, uploadProcessing, uploadPosted, uploadFailed, uploadRetry, uploadCancel, uploadQueued
     case uploadFormTitle, uploadCaptionHint, uploadWhoCanSee, uploadPublic, uploadFriends, uploadPrivate
     case uploadAllowComments, uploadAllowDuet, uploadPostBtn, uploadDetails, uploadDuration, uploadSize
@@ -204,6 +205,9 @@ private let En: [CopyKey: String] = [
     .profilePhotoTitle: "Profile photo", .profilePhotoCamera: "Take a photo",
     .profilePhotoGallery: "Choose from gallery", .profilePhotoAdd: "Add a photo",
     .profilePhotoUploading: "Uploading…",
+    .profileViews: "Views", .profileVisitsTitle: "Profile visits", .profileVisitsEmpty: "No visits yet",
+    .profileVisitsMonth: "Last 30 days", .profileMessage: "Message", .profilePosts: "Posts",
+    .profileNoPostsYet: "No posts yet",
     .uploadPostingPct: "Posting… {pct}%", .uploadProcessing: "Finishing your post…", .uploadPosted: "Posted",
     .uploadFailed: "Couldn't post", .uploadRetry: "Retry", .uploadCancel: "Cancel", .uploadQueued: "Waiting…",
     .uploadFormTitle: "New post", .uploadCaptionHint: "Describe your post…", .uploadWhoCanSee: "Who can see this",

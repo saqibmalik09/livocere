@@ -115,6 +115,14 @@ class InboxController private constructor(seed: InboxSnapshot) {
     /** Search hits for the "+" screen, as chat rows (unbound until picked). */
     val peopleResults = mutableStateOf<List<InboxChat>>(emptyList())
 
+    /**
+     * A chat another tab asked for — "Message" on somebody's profile. The shell
+     * moves to Inbox, the inbox opens this thread and clears it. Kept here
+     * rather than passed between screens because the two surfaces live on
+     * different tabs and neither owns the other.
+     */
+    val openRequest = mutableStateOf<Int?>(null)
+
     /** Set while the inbox has never been read from the server this session. */
     val loading = mutableStateOf(true)
 
@@ -179,6 +187,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
         archived.value = emptySet()
         typing.value = emptySet()
         peopleResults.value = emptyList()
+        openRequest.value = null
         loading.value = true
         opened = null
     }
@@ -415,6 +424,22 @@ class InboxController private constructor(seed: InboxSnapshot) {
         threads[id] = mutableStateListOf()
         if (person.peerId != 0L) bind(id, person.peerId)
         return chat
+    }
+
+    /**
+     * "Message" on somebody's profile: finds or creates their chat and asks the
+     * shell to show it. Returns nothing the caller has to act on — the request
+     * is state, so the profile can close itself immediately.
+     */
+    fun requestChat(person: PersonData) {
+        if (person.id == 0L || person.id == userId) return
+        val existing = chats.firstOrNull { !it.group && it.peerId == person.id }
+        openRequest.value = (existing ?: openDirect(rowFor(person, id = 0))).id
+    }
+
+    /** The inbox has taken the request and opened the thread. */
+    fun openRequestHandled() {
+        openRequest.value = null
     }
 
     /**

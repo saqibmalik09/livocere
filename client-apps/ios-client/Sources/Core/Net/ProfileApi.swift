@@ -31,6 +31,8 @@ struct ProfileData: Codable, Equatable {
     var balance: Balance = Balance()
     var followers: Int = 0
     var following: Int = 0
+    /// How many people have opened this profile.
+    var profileViews: Int64 = 0
 
     // Every field is optional on the wire: a server that renames or drops one must
     // degrade a row on the screen, not fail the decode for the whole profile.
@@ -52,6 +54,7 @@ struct ProfileData: Codable, Equatable {
         balance = (try? c.decode(Balance.self, forKey: .balance)) ?? Balance()
         followers = (try? c.decode(Int.self, forKey: .followers)) ?? 0
         following = (try? c.decode(Int.self, forKey: .following)) ?? 0
+        profileViews = (try? c.decode(Int64.self, forKey: .profileViews)) ?? 0
     }
 
     init() {}
@@ -137,6 +140,7 @@ struct ProfileApi {
         onPostGone: @escaping @Sendable (Int64) -> Void = { _ in },
         onCounts: @escaping @Sendable (Int64, LiveCounts) -> Void = { _, _ in },
         onChat: @escaping @Sendable (ChatEvent) -> Void = { _ in },
+        onProfileViews: @escaping @Sendable (Int64) -> Void = { _ in },
         onOpen: @escaping @Sendable () -> Void = {},
         onResync: @escaping @Sendable () -> Void
     ) async {
@@ -173,6 +177,10 @@ struct ProfileApi {
                    let id = Int64(frame.data.postId) {
                     onCounts(id, frame.data.resolved)
                 }
+            case "profile_views":
+                if let frame = try? decoder.decode(Frame<ViewsFrame>.self, from: data) {
+                    onProfileViews(frame.data.profileViews)
+                }
             case "resync":
                 onResync()
             default:
@@ -187,6 +195,11 @@ struct ProfileApi {
 
     private struct PostGone: Decodable {
         let postId: String
+    }
+
+    /// Somebody new opened this profile.
+    private struct ViewsFrame: Decodable {
+        let profileViews: Int64
     }
 
     /// Engagement on one of the account's own posts, on the profile topic.
