@@ -57,6 +57,7 @@ import app.xani.core.net.AuthState
 import app.xani.core.net.PostData
 import app.xani.core.net.Xani
 import app.xani.feature.home.PostViewer
+import app.xani.feature.inbox.InboxController
 import app.xani.feature.main.LocalFeedBottomReserve
 import app.xani.i18n.Copy
 import app.xani.ui.components.SearchIcon
@@ -94,6 +95,7 @@ fun ProfileScreen(
                 ProfileStore.signedOut()
                 MyPosts.signedOut()
                 AvatarStore.signedOut()
+                InboxController.shared.signedOut()
             }
             return@LaunchedEffect
         }

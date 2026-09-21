@@ -8,6 +8,9 @@ enum InboxLane: String, CaseIterable {
 
 enum MsgKind { case text, image, video, voice, contact, location, document, poll, event, ai }
 enum VanishTimer { case off, seen, hours, days }
+
+/// Where one of my messages is: on its way, on the server, on their phone, read.
+enum Delivery { case sending, sent, delivered, seen }
 enum ThreadPane { case chat, profile, search, theme, nicknames, disappear, media, audioCall, videoCall }
 
 struct InboxMember: Identifiable, Equatable {
@@ -29,6 +32,17 @@ struct InboxChat: Identifiable, Equatable {
     let color: UInt32
     var group: Bool = false
     var members: [InboxMember] = []
+    /// The other account's id; 0 for groups and for a row still being resolved.
+    var peerId: Int64 = 0
+    /// Storage key or absolute URL; empty paints initials.
+    var avatarUrl: String = ""
+    var online: Bool = false
+    /// Epoch seconds of their last device leaving; 0 while online or unknown.
+    var lastSeenAt: TimeInterval = 0
+    /// The signed-in user has blocked this person.
+    var blocked: Bool = false
+    /// Epoch seconds of the last activity, for ordering.
+    var sortAt: TimeInterval = 0
 }
 
 struct MsgReactor: Equatable {
@@ -54,6 +68,11 @@ struct ChatMessage: Identifiable, Equatable {
     var reaction: String? = nil
     var reactors: [MsgReactor] = []
     var edited: Bool = false
+    var delivery: Delivery = .sent
+    /// The phone's own name for a send, so an ack or a stream echo finds the bubble.
+    var clientId: String = ""
+    /// Epoch seconds when a disappearing message leaves the screen; 0 for never.
+    var expiresAt: TimeInterval = 0
 }
 
 struct ActivityItem: Identifiable {

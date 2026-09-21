@@ -821,6 +821,9 @@ internal fun MessageInfoSheet(
     msg: ChatMessage,
     theme: ChatTheme,
     onDismiss: () -> Unit,
+    /** Clock times from the other side's receipts; empty until they happen. */
+    seenAt: String = "",
+    deliveredAt: String = "",
 ) {
     Box(
         Modifier
@@ -883,19 +886,21 @@ internal fun MessageInfoSheet(
                     ) {
                         XaniText(msg.time, Type.Micro, color = Color.White.copy(alpha = 0.7f), fontSizeOverride = 10f)
                         Spacer(Modifier.width(rdp(4)))
-                        ChatIco.DoubleTick(true)
+                        if (msg.mine) ChatIco.DeliveryMark(msg.delivery, rdp(12))
                     }
                 }
             }
-            Column(
-                Modifier
-                    .padding(horizontal = rdp(16))
-                    .clip(RoundedCornerShape(rdp(16)))
-                    .background(Color.White)
-                    .border(rdp(1), Color(0xFFF0F0F0), RoundedCornerShape(rdp(16))),
-            ) {
-                InfoLine(copy.t(Copy.InboxSeen), copy.t(Copy.InboxJustNow), true)
-                InfoLine(copy.t(Copy.InboxDelivered), copy.t(Copy.InboxMinutesAgo, "n" to "4"), false)
+            if (msg.mine) {
+                Column(
+                    Modifier
+                        .padding(horizontal = rdp(16))
+                        .clip(RoundedCornerShape(rdp(16)))
+                        .background(Color.White)
+                        .border(rdp(1), Color(0xFFF0F0F0), RoundedCornerShape(rdp(16))),
+                ) {
+                    InfoLine(copy.t(Copy.InboxSeen), seenAt.ifEmpty { "—" }, seenAt.isNotEmpty())
+                    InfoLine(copy.t(Copy.InboxDelivered), deliveredAt.ifEmpty { "—" }, false)
+                }
             }
         }
     }

@@ -83,6 +83,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import app.xani.core.isolate.runFeature
+import app.xani.core.media.ImageLoader
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -302,7 +303,10 @@ fun LocalThumb(
             return@LaunchedEffect
         }
         val decoded = withContext(Dispatchers.IO) {
-            decodeSampled(context, Uri.parse(uri), maxEdge)
+            // Attachments that came over the wire are https URLs; the shared
+            // image loader has the disk cache and the same bounded decode.
+            if (uri!!.startsWith("http")) ImageLoader.load(uri, maxEdge)
+            else decodeSampled(context, Uri.parse(uri), maxEdge)
         }
         if (decoded != null) {
             ThumbMem.put(key, decoded)

@@ -302,6 +302,12 @@ class Copy(private val lang: String) {
         const val InboxMyStory = "inbox.my_story"
         const val InboxMessage = "inbox.message"
         const val InboxOnline = "inbox.online"
+        const val InboxOffline = "inbox.offline"
+        const val InboxTyping = "inbox.typing"
+        const val InboxLastSeen = "inbox.last_seen"
+        const val InboxBlocked = "inbox.blocked"
+        const val InboxUnblock = "inbox.unblock"
+        const val InboxReported = "inbox.reported"
         const val InboxMembers = "inbox.members"
         const val InboxVanish = "inbox.vanish"
         const val InboxGallery = "inbox.gallery"
@@ -730,6 +736,12 @@ private val En = mapOf(
     Copy.InboxMyStory to "My story",
     Copy.InboxMessage to "Message",
     Copy.InboxOnline to "Online",
+    Copy.InboxOffline to "Offline",
+    Copy.InboxTyping to "typing…",
+    Copy.InboxLastSeen to "Last seen {t} ago",
+    Copy.InboxBlocked to "You blocked this account",
+    Copy.InboxUnblock to "Unblock",
+    Copy.InboxReported to "Thanks. We'll review this.",
     Copy.InboxMembers to "members",
     Copy.InboxVanish to "Vanish Mode · Messages disappear after seen",
     Copy.InboxGallery to "Gallery",

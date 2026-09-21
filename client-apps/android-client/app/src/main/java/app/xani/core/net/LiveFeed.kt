@@ -39,6 +39,20 @@ object LiveFeed {
     private val _postsGone = bus<Long>()
     private val _counts = bus<PostCountsEvent>()
     private val _resync = bus<Unit>()
+    private val _chat = MutableSharedFlow<ChatEvent>(
+        replay = 0,
+        // Chat bursts (a reconnect replays receipts and typing) must not shed
+        // a message; the consumer drains on its own dispatcher.
+        extraBufferCapacity = 256,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /** Everything chat: messages, receipts, reactions, typing, presence, settings. */
+    val chat: SharedFlow<ChatEvent> = _chat
+
+    /** Connection state, so the thread header can say "Connecting…" honestly. */
+    private val _connected = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val connected: kotlinx.coroutines.flow.StateFlow<Boolean> = _connected
 
     val profile: SharedFlow<ProfileData> = _profile
     val balance: SharedFlow<Balance> = _balance
@@ -94,14 +108,21 @@ object LiveFeed {
             holders++
             if (job?.isActive == true) return
             job = scope.launch {
-                Xani.profile.stream(
-                    onProfile = { _profile.tryEmit(it) },
-                    onBalance = { _balance.tryEmit(it) },
-                    onPost = { _posts.tryEmit(it) },
-                    onPostGone = { _postsGone.tryEmit(it) },
-                    onCounts = { json -> PostCountsEvent.from(json)?.let { _counts.tryEmit(it) } },
-                    onResync = { _resync.tryEmit(Unit) },
-                )
+                try {
+                    Xani.profile.stream(
+                        // The first frame on every (re)connection is the profile
+                        // snapshot: that is the moment the socket is known good.
+                        onProfile = { _profile.tryEmit(it); _connected.value = true },
+                        onBalance = { _balance.tryEmit(it) },
+                        onPost = { _posts.tryEmit(it) },
+                        onPostGone = { _postsGone.tryEmit(it) },
+                        onCounts = { json -> PostCountsEvent.from(json)?.let { _counts.tryEmit(it) } },
+                        onResync = { _resync.tryEmit(Unit); _chat.tryEmit(ChatEvent.Resync) },
+                        onChat = { name, data -> ChatEvent.from(name, data)?.let { _chat.tryEmit(it) } },
+                    )
+                } finally {
+                    _connected.value = false
+                }
             }
         }
     }
@@ -112,6 +133,7 @@ object LiveFeed {
             if (holders == 0) {
                 job?.cancel()
                 job = null
+                _connected.value = false
             }
         }
     }
@@ -122,6 +144,33 @@ object LiveFeed {
             job?.cancel()
             job = null
             holders = 0
+            _connected.value = false
+        }
+    }
+}
+
+/** One chat frame off the stream, already typed. */
+sealed class ChatEvent {
+    data class Message(val message: ChatMessageData) : ChatEvent()
+    data class Receipt(val receipt: ReceiptEvent) : ChatEvent()
+    data class Reaction(val reaction: ReactionEvent) : ChatEvent()
+    data class Typing(val typing: TypingEvent) : ChatEvent()
+    data class Presence(val presence: PresenceEvent) : ChatEvent()
+    data class Conversation(val conversation: ConversationData) : ChatEvent()
+    data class Gone(val conversationId: Long) : ChatEvent()
+    /** The server said frames were shed, or the socket reconnected: re-read, do not patch. */
+    data object Resync : ChatEvent()
+
+    companion object {
+        fun from(name: String, data: org.json.JSONObject): ChatEvent? = when (name) {
+            "chat_message" -> Message(ChatMessageData.from(data))
+            "chat_receipt" -> Receipt(ReceiptEvent.from(data))
+            "chat_reaction" -> Reaction(ReactionEvent.from(data))
+            "chat_typing" -> Typing(TypingEvent.from(data))
+            "chat_presence" -> Presence(PresenceEvent.from(data))
+            "chat_conversation" -> Conversation(ConversationData.from(data))
+            "chat_gone" -> data.id("conversation_id").takeIf { it > 0 }?.let(::Gone)
+            else -> null
         }
     }
 }

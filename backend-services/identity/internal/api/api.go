@@ -13,6 +13,7 @@ import (
 
 	"xani.dev/identity/internal/auth"
 	"xani.dev/identity/internal/authz"
+	"xani.dev/identity/internal/chat"
 	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/profile"
 	"xani.dev/identity/internal/settings"
@@ -27,6 +28,7 @@ type handlers struct {
 	settings *settings.Cache
 	profile  *profile.Service
 	media    *media.Service
+	chat     *chat.Service
 	// mediaBase is the public prefix clients put in front of relative media
 	// keys; reported in /v1/config, never stored in a row.
 	mediaBase string
@@ -38,13 +40,14 @@ type Deps struct {
 	Settings  *settings.Cache
 	Profiles  *profile.Service
 	Media     *media.Service
+	Chat      *chat.Service
 	MediaBase string
 }
 
 // New builds the router with rate limits on the abuse-prone routes.
 func New(d Deps) http.Handler {
 	mux := http.NewServeMux()
-	h := &handlers{svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media, mediaBase: d.MediaBase}
+	h := &handlers{svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media, chat: d.Chat, mediaBase: d.MediaBase}
 
 	// Limits are per IP+route. Codes and password attempts are the cheapest
 	// thing to brute force, so they get the tightest budget.
@@ -157,6 +160,29 @@ func New(d Deps) http.Handler {
 	post("/v1/users/{id}/follow", typeLimit, h.authed(h.userFollow))
 	get("/v1/users/{id}/followers", readLimit, h.authed(h.userFollowers))
 	get("/v1/users/{id}/following", readLimit, h.authed(h.userFollowing))
+	post("/v1/users/{id}/block", loginLimit, h.authed(h.userBlock))
+	post("/v1/users/{id}/report", loginLimit, h.authed(h.userReport))
+
+	// ─── authenticated: chat ───────────────────────────────────────────────
+	// Writes are HTTP and answer with the canonical row; delivery to the other
+	// side rides the per-user stream (/v1/profile/stream) as chat_* events.
+	// Sends, acks and typing run at the typing budget: they are the normal
+	// cadence of a conversation, not abuse. Each message is idempotent on the
+	// client's own id, so a retried send never doubles a bubble.
+	post("/v1/chats/direct", loginLimit, h.authed(h.chatOpen))
+	get("/v1/chats", readLimit, h.authed(h.chatInbox))
+	get("/v1/chats/{id}", readLimit, h.authed(h.chatGet))
+	get("/v1/chats/{id}/messages", readLimit, h.authed(h.chatMessages))
+	post("/v1/chats/{id}/messages", typeLimit, h.authed(h.chatSend))
+	put("/v1/chats/{id}/media", partLimit, h.authed(h.chatSendMedia))
+	post("/v1/chats/{id}/ack", typeLimit, h.authed(h.chatAck))
+	post("/v1/chats/{id}/typing", typeLimit, h.authed(h.chatTyping))
+	post("/v1/chats/{id}/settings", loginLimit, h.authed(h.chatSettings))
+	post("/v1/chats/{id}/clear", loginLimit, h.authed(h.chatClear))
+	del("/v1/chats/{id}", loginLimit, h.authed(h.chatDelete))
+	post("/v1/messages/{id}/react", typeLimit, h.authed(h.messageReact))
+	post("/v1/messages/{id}/edit", loginLimit, h.authed(h.messageEdit))
+	del("/v1/messages/{id}", loginLimit, h.authed(h.messageUnsend))
 
 	// ─── authenticated + permission gated: roles and permissions ───────────
 	get("/v1/rbac/catalog", readLimit, h.authed(h.requirePerm("admin.view_dashboard", h.rbacCatalog)))

@@ -96,9 +96,14 @@ fun ChatComposer(
     modifier: Modifier = Modifier,
     injectPaste: String? = null,
     onInjected: () -> Unit = {},
+    /** Fires as the draft grows so the other side can see "typing…". */
+    onTyping: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     var draft by remember { mutableStateOf(TextFieldValue()) }
+    LaunchedEffect(draft.text.isNotEmpty(), draft.text.length) {
+        if (draft.text.isNotEmpty()) onTyping()
+    }
     var editMenu by remember { mutableStateOf(false) }
     var attach by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }

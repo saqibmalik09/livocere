@@ -269,10 +269,14 @@ private fun ProfileMain(
                     ProfileMenuRow(copy.t(Copy.InboxRestrict), Colors.Text, { menu = false; optionsMenu = false }) {
                         ChatIco.Restrict(Colors.TextSoft)
                     }
-                    ProfileMenuRow(copy.t(Copy.InboxBlock), Colors.Text, { menu = false; optionsMenu = false }) {
+                    ProfileMenuRow(
+                        copy.t(if (chat.blocked) Copy.InboxUnblock else Copy.InboxBlock),
+                        Colors.Text,
+                        { menu = false; optionsMenu = false; inbox.block(chat.id, on = !chat.blocked) },
+                    ) {
                         ChatIco.BlockUser(Colors.TextSoft)
                     }
-                    ProfileMenuRow(copy.t(Copy.InboxReport), Color(0xFFEF4444), { menu = false; optionsMenu = false }) {
+                    ProfileMenuRow(copy.t(Copy.InboxReport), Color(0xFFEF4444), { menu = false; optionsMenu = false; inbox.report(chat.id) }) {
                         ChatIco.Report(Color(0xFFEF4444))
                     }
                     ProfileMenuRow(copy.t(Copy.InboxShareProfile), Colors.Text, { menu = false; optionsMenu = false }) {

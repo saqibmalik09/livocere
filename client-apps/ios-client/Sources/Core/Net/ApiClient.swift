@@ -166,13 +166,64 @@ actor ApiClient {
         }
     }
 
+    /// PUTs a file straight from disk — a chat attachment — with the message's
+    /// fields in the query and headers. URLSession streams the file, so a clip
+    /// never sits in memory, and the one-shot semantics match `putBytes`: the
+    /// caller owns retries, keyed by its own client id.
+    func putFile<T: Decodable>(
+        _ path: String,
+        query: [String: String],
+        headers: [String: String] = [:],
+        file: URL,
+        contentType: String,
+        as type: T.Type
+    ) async -> ApiResponse<T> {
+        guard !baseURL.isEmpty, let url = buildURL(path: path, query: query) else {
+            return .failure(0, "not_configured", "This build has no server configured.")
+        }
+        var bearer = await tokens?.accessToken()
+        guard bearer != nil else { return .sessionExpired }
+
+        var attempt = 0
+        while true {
+            var request = URLRequest(url: url)
+            request.httpMethod = "PUT"
+            request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+            headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
+            request.setValue("Bearer \(bearer ?? "")", forHTTPHeaderField: "Authorization")
+
+            let raw: RawResponse
+            do {
+                let (data, response) = try await uploadSession.upload(for: request, fromFile: file)
+                raw = RawResponse(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data, timedOut: false)
+            } catch let error as URLError {
+                raw = RawResponse(status: Self.transportStatus, body: Data(), timedOut: error.code == .timedOut)
+            } catch {
+                raw = RawResponse(status: Self.transportStatus, body: Data(), timedOut: false)
+            }
+
+            if raw.status == 401, attempt == 0 {
+                guard let renewed = await tokens?.renew(staleToken: bearer) else { return .sessionExpired }
+                bearer = renewed
+                attempt += 1
+                continue
+            }
+            return decode(raw, as: type)
+        }
+    }
+
     /// Opens a Server-Sent Events stream and reports every frame to `onEvent`,
     /// reconnecting until the calling task is cancelled.
     ///
     /// Realtime is an enhancement, not a dependency: a stream that cannot connect
     /// backs off and retries while the screen keeps serving its cache, so a proxy
     /// that blocks streaming costs freshness and nothing else.
-    func stream(_ path: String, onEvent: @escaping @Sendable (String, Data) -> Void) async {
+    func stream(
+        _ path: String,
+        onOpen: @escaping @Sendable () -> Void = {},
+        onEvent: @escaping @Sendable (String, Data) -> Void
+    ) async {
         guard !baseURL.isEmpty, let url = buildURL(path: path, query: [:]) else { return }
         var backoff = Self.minBackoff
         while !Task.isCancelled {
@@ -181,7 +232,7 @@ actor ApiClient {
                 // this loop must not spin against a closed door.
                 return
             }
-            let clean = await read(url: url, bearer: bearer, onEvent: onEvent)
+            let clean = await read(url: url, bearer: bearer, onOpen: onOpen, onEvent: onEvent)
             if Task.isCancelled { return }
             // A clean end is the server rotating the connection (it does that every
             // ten minutes), so reconnect at once; a failure earns backoff.
@@ -195,6 +246,7 @@ actor ApiClient {
     private func read(
         url: URL,
         bearer: String,
+        onOpen: @escaping @Sendable () -> Void,
         onEvent: @escaping @Sendable (String, Data) -> Void
     ) async -> Bool {
         var request = URLRequest(url: url)
@@ -206,6 +258,7 @@ actor ApiClient {
         do {
             let (bytes, response) = try await streamSession.bytes(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
+            onOpen()
 
             var event = ""
             var payload = ""

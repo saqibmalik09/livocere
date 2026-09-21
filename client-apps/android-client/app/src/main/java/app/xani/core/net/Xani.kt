@@ -78,6 +78,9 @@ object Xani {
     /** Typed people, search and follow-graph endpoints bound to the live session. */
     val people: PeopleApi get() = PeopleApi(api)
 
+    /** Typed one-to-one chat endpoints bound to the live session. */
+    val chat: ChatApi get() = ChatApi(api)
+
     fun init(context: Context, googleProvider: GoogleIdTokenProvider = NoGoogleSignIn) {
         if (initialized) return
         synchronized(this) {

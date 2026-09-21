@@ -332,14 +332,18 @@ fun ChatThread(
                     .padding(horizontal = rdp(4)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    Modifier
-                        .size(rdp(40))
-                        .clip(if (chat.group) RoundedCornerShape(rdp(12)) else CircleShape)
-                        .background(chat.tint),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    XaniText(chat.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+                if (chat.group) {
+                    Box(
+                        Modifier
+                            .size(rdp(40))
+                            .clip(RoundedCornerShape(rdp(12)))
+                            .background(chat.tint),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        XaniText(chat.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+                    }
+                } else {
+                    ChatAvatar(chat, rdp(40), fontSize = 13f, showOnline = true)
                 }
                 Spacer(Modifier.width(rdp(10)))
                 Column(Modifier.weight(1f)) {
@@ -347,8 +351,9 @@ fun ChatThread(
                     XaniText(
                         when {
                             chat.group -> copy.t(Copy.InboxOnlineShort, "n" to chat.members.size.coerceAtLeast(1).toString())
-                            vanishOn -> "Vanish mode on"
-                            else -> copy.t(Copy.InboxOnline)
+                            chat.blocked -> copy.t(Copy.InboxBlocked)
+                            vanishOn && chat.id !in inbox.typing.value -> "Vanish mode on"
+                            else -> inbox.presence(chat, copy)
                         },
                         Type.Micro,
                         color = subColor,
@@ -571,6 +576,7 @@ fun ChatThread(
                 },
             injectPaste = injectPaste,
             onInjected = { injectPaste = null },
+            onTyping = { inbox.typing(chat.id) },
         )
     }
 
@@ -691,7 +697,12 @@ fun ChatThread(
         )
     }
     infoMsg?.let { info ->
-        MessageInfoSheet(copy, info, theme, onDismiss = { infoMsg = null })
+        MessageInfoSheet(
+            copy, info, theme,
+            onDismiss = { infoMsg = null },
+            seenAt = inbox.seenAt(chat.id, info),
+            deliveredAt = inbox.deliveredAt(chat.id, info),
+        )
     }
     if (copied) {
         Box(
@@ -703,6 +714,26 @@ fun ChatThread(
                 .padding(horizontal = rdp(16), vertical = rdp(8)),
         ) {
             XaniText(copy.t(Copy.InboxCopied), Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+        }
+    }
+    // What the server refused (blocked, too long, offline), shown once, same pill.
+    val notice = inbox.notice.value
+    LaunchedEffect(notice) {
+        if (notice.isNotEmpty()) {
+            delay(2400)
+            if (inbox.notice.value == notice) inbox.notice.value = ""
+        }
+    }
+    if (notice.isNotEmpty()) {
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = rdp(96))
+                .clip(RoundedCornerShape(rdp(20)))
+                .background(Color(0xE6111111))
+                .padding(horizontal = rdp(16), vertical = rdp(8)),
+        ) {
+            XaniText(notice, Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
         }
     }
     val liveReactors = reactorsOf?.let { open -> msgs.firstOrNull { it.id == open.id } }
@@ -927,7 +958,7 @@ private fun MessageBubble(
                                     XaniText(msg.time, Type.Micro, color = Color.White.copy(alpha = 0.9f), fontSizeOverride = 10f)
                                     if (mine) {
                                         Spacer(Modifier.width(rdp(3)))
-                                        ChatIco.DoubleTick(msg.delivery == Delivery.Seen || msg.delivery == Delivery.Delivered, rdp(12))
+                                        ChatIco.DeliveryMark(msg.delivery, rdp(12))
                                     }
                                 }
                             }
@@ -944,7 +975,7 @@ private fun MessageBubble(
                                     )
                                     if (mine) {
                                         Spacer(Modifier.width(rdp(3)))
-                                        ChatIco.DoubleTick(msg.delivery == Delivery.Seen || msg.delivery == Delivery.Delivered, rdp(12))
+                                        ChatIco.DeliveryMark(msg.delivery, rdp(12))
                                     }
                                 }
                             }
@@ -1012,7 +1043,7 @@ private fun MessageBubble(
                     XaniText(msg.time, Type.Micro, color = if (mine) Color.White.copy(alpha = 0.7f) else Colors.Sub, fontSizeOverride = 11f)
                     if (mine) {
                         Spacer(Modifier.width(rdp(3)))
-                        ChatIco.DoubleTick(msg.delivery == Delivery.Seen || msg.delivery == Delivery.Delivered, rdp(12))
+                        ChatIco.DeliveryMark(msg.delivery, rdp(12))
                     }
                 }
             }

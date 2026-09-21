@@ -56,6 +56,15 @@ enum Xani {
     /// Typed people, search and follow-graph endpoints.
     static var people: PeopleApi { PeopleApi(api: api) }
 
+    /// Typed chat endpoints.
+    static var chat: ChatApi { ChatApi(api: api) }
+
+    /// The signed-in account's id; 0 when signed out.
+    static var currentUserId: Int64 {
+        if case .signedIn(let user, _) = session.state { return Int64(user.id) ?? 0 }
+        return 0
+    }
+
     private static var started = false
 
     /// Binds the transport to the session and restores any persisted login.

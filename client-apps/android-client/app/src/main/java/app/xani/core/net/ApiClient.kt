@@ -8,6 +8,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
@@ -120,6 +121,94 @@ class ApiClient internal constructor(
                 continue
             }
             return decode(raw, map)
+        }
+    }
+
+    /**
+     * Streams one file to a PUT endpoint without holding it in memory: [open]
+     * is called per attempt and the stream is copied to the socket in 64 KiB
+     * writes. Used for chat attachments, where a clip can be tens of MB and
+     * the phone must keep scrolling while it goes.
+     *
+     * The server is idempotent on the client id in [query], so a transport
+     * failure is retried once here.
+     */
+    internal suspend fun <T> putStream(
+        path: String,
+        query: Map<String, String>,
+        headers: Map<String, String>,
+        contentType: String,
+        length: Long,
+        open: () -> InputStream?,
+        map: (JSONObject) -> T,
+    ): ApiResponse<T> {
+        if (baseUrl.isBlank()) {
+            return ApiResponse.failure(0, "not_configured", "This build has no server configured.")
+        }
+        var bearer = tokens?.accessToken() ?: return ApiResponse.sessionExpired()
+        var attempt = 0
+        while (true) {
+            val raw = withContext(Dispatchers.IO) { executeStream(path, query, headers, contentType, length, open, bearer) }
+            if (raw.status == HttpURLConnection.HTTP_UNAUTHORIZED && attempt == 0) {
+                bearer = tokens?.renew(bearer) ?: return ApiResponse.sessionExpired()
+                attempt++
+                continue
+            }
+            if (raw.status == STATUS_TRANSPORT && attempt < 1) {
+                attempt++
+                continue
+            }
+            return decode(raw, map)
+        }
+    }
+
+    private fun executeStream(
+        path: String,
+        query: Map<String, String>,
+        headers: Map<String, String>,
+        contentType: String,
+        length: Long,
+        open: () -> InputStream?,
+        bearer: String,
+    ): RawResponse {
+        var connection: HttpURLConnection? = null
+        return try {
+            val input = open() ?: return RawResponse(0, "", timeout = false)
+            connection = (URL(buildUrl(path, query)).openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = STREAM_UPLOAD_READ_TIMEOUT_MS
+                instanceFollowRedirects = false
+                doOutput = true
+                setFixedLengthStreamingMode(length)
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Content-Type", contentType)
+                setRequestProperty("User-Agent", userAgent)
+                setRequestProperty("Authorization", "Bearer $bearer")
+                headers.forEach { (k, v) -> if (v.isNotEmpty()) setRequestProperty(k, v) }
+            }
+            input.use { src ->
+                connection.outputStream.use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    var left = length
+                    while (left > 0) {
+                        val n = src.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        left -= n
+                    }
+                }
+            }
+            val status = connection.responseCode
+            val stream = if (status >= 400) connection.errorStream else connection.inputStream
+            val payload = stream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+            RawResponse(status, payload, timeout = false)
+        } catch (e: SocketTimeoutException) {
+            RawResponse(STATUS_TRANSPORT, "", timeout = true)
+        } catch (e: IOException) {
+            RawResponse(STATUS_TRANSPORT, "", timeout = false)
+        } finally {
+            connection?.disconnect()
         }
     }
 
@@ -413,6 +502,9 @@ class ApiClient internal constructor(
         // A part is acknowledged only after the server has streamed it to storage
         // and checked the hash; on a slow link that is well past 20s.
         const val UPLOAD_READ_TIMEOUT_MS = 120_000
+        // A chat clip is stored and its message written before the reply; give a
+        // 100 MB file on a weak link the room the server gives it.
+        const val STREAM_UPLOAD_READ_TIMEOUT_MS = 300_000
         const val STREAM_IDLE_TIMEOUT_MS = 45_000
         const val MIN_BACKOFF_MS = 1_000L
         const val MAX_BACKOFF_MS = 30_000L

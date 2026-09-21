@@ -368,6 +368,37 @@ func (t Tools) ProcessAvatar(ctx context.Context, src, work string, p Probe) (Ou
 	return Output{Name: "a", Path: path, Mime: "image/jpeg", Width: edge, Height: edge}, nil
 }
 
+// ChatImageEdge bounds a picture sent in a chat. A phone screen is under 1600
+// px on its long side; anything larger is bytes the receiver pays for and
+// never sees.
+const ChatImageEdge = 1600
+
+// ProcessChatImage re-encodes a picture for a message: longest side capped at
+// [ChatImageEdge], never upscaled, metadata stripped (a photo sent to a
+// stranger must not carry the sender's GPS), orientation baked in.
+func (t Tools) ProcessChatImage(ctx context.Context, src, work string, p Probe) (Output, error) {
+	if p.Width <= 0 || p.Height <= 0 {
+		return Output{}, fmt.Errorf("image has no dimensions")
+	}
+	w, h := p.Width, p.Height
+	if long := max(w, h); long > ChatImageEdge {
+		scale := float64(ChatImageEdge) / float64(long)
+		w = max(2, int32(float64(w)*scale)) &^ 1
+		h = max(2, int32(float64(h)*scale)) &^ 1
+	}
+	path := filepath.Join(work, "i.jpg")
+	if err := t.run(ctx, []string{
+		"-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+		"-i", src, "-frames:v", "1",
+		"-vf", fmt.Sprintf("scale=%d:%d:flags=lanczos", w, h),
+		"-q:v", "4", "-pix_fmt", "yuvj420p", "-map_metadata", "-1",
+		path,
+	}, time.Minute); err != nil {
+		return Output{}, err
+	}
+	return Output{Name: "i", Path: path, Mime: "image/jpeg", Width: w, Height: h}, nil
+}
+
 func (t Tools) run(ctx context.Context, args []string, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

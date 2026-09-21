@@ -23,6 +23,7 @@ import (
 	"xani.dev/identity/internal/auth"
 	"xani.dev/identity/internal/authz"
 	"xani.dev/identity/internal/blob"
+	"xani.dev/identity/internal/chat"
 	"xani.dev/identity/internal/config"
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/media"
@@ -210,10 +211,18 @@ func serve() error {
 	}
 	profiles := profile.New(profile.Deps{Store: st, Hub: hub, IDs: ids.Next, Avatars: avatarsOrNil(avatars)})
 
+	// Chat: messages fan out on the same hub as everything else (one stream per
+	// device); attachments land under their own prefix in the object store; the
+	// disappearing-message sweeper runs here until a scheduler owns it.
+	chatSvc := chat.New(chat.Deps{
+		Store: st, Blob: objects, Hub: hub, IDs: ids.Next, Tools: tools, Work: cfg.Media.WorkDir,
+	})
+	chatSvc.Start(ctx)
+
 	server := &http.Server{
 		Addr: cfg.Addr,
 		Handler: api.New(api.Deps{
-			Auth: svc, Settings: cache, Profiles: profiles, Media: mediaSvc, MediaBase: cfg.Media.PublicBase,
+			Auth: svc, Settings: cache, Profiles: profiles, Media: mediaSvc, Chat: chatSvc, MediaBase: cfg.Media.PublicBase,
 		}),
 		// Header read stays tight so slowloris cannot hold sockets open.
 		// Body and response deadlines are per-handler: JSON endpoints use the

@@ -22,6 +22,8 @@ final class LiveFeed {
     private var onPost: [Token: (PostData) -> Void] = [:]
     private var onPostGone: [Token: (Int64) -> Void] = [:]
     private var onCounts: [Token: (Int64, LiveCounts) -> Void] = [:]
+    private var onChat: [Token: (ChatEvent) -> Void] = [:]
+    private var onConnected: [Token: () -> Void] = [:]
     private var onResync: [Token: () -> Void] = [:]
     private var nextToken = 0
 
@@ -52,6 +54,15 @@ final class LiveFeed {
     @discardableResult
     func listenCounts(_ f: @escaping (Int64, LiveCounts) -> Void) -> Token { let t = token(); onCounts[t] = f; return t }
 
+    /// Chat traffic for the signed-in account: messages, receipts, reactions,
+    /// typing, presence, row updates.
+    @discardableResult
+    func listenChat(_ f: @escaping (ChatEvent) -> Void) -> Token { let t = token(); onChat[t] = f; return t }
+
+    /// Fires each time the socket (re)connects, so a listener can fetch what it missed.
+    @discardableResult
+    func listenConnected(_ f: @escaping () -> Void) -> Token { let t = token(); onConnected[t] = f; return t }
+
     @discardableResult
     func listenResync(_ f: @escaping () -> Void) -> Token { let t = token(); onResync[t] = f; return t }
 
@@ -73,6 +84,8 @@ final class LiveFeed {
         onPost[t] = nil
         onPostGone[t] = nil
         onCounts[t] = nil
+        onChat[t] = nil
+        onConnected[t] = nil
         onResync[t] = nil
     }
 
@@ -106,6 +119,8 @@ final class LiveFeed {
                 onPost: { p in Task { @MainActor in self?.onPost.values.forEach { $0(p) } } },
                 onPostGone: { id in Task { @MainActor in self?.onPostGone.values.forEach { $0(id) } } },
                 onCounts: { id, c in Task { @MainActor in self?.onCounts.values.forEach { $0(id, c) } } },
+                onChat: { ev in Task { @MainActor in self?.onChat.values.forEach { $0(ev) } } },
+                onOpen: { Task { @MainActor in self?.onConnected.values.forEach { $0() } } },
                 onResync: { Task { @MainActor in self?.onResync.values.forEach { $0() } } }
             )
         }

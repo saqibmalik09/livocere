@@ -214,6 +214,13 @@ func (h *handlers) profileStream(w http.ResponseWriter, r *http.Request, p princ
 	}
 	defer sub.Close()
 
+	// This stream is also what "online" means: chat presence counts open
+	// streams, and the last one closing starts the last-seen clock.
+	if h.chat != nil {
+		h.chat.Connected(p.UserID)
+		defer h.chat.Disconnected(p.UserID)
+	}
+
 	// The server has a 15s write timeout for requests; a stream must opt out of
 	// it or it would be cut mid-life. Each write still gets its own deadline.
 	rc := http.NewResponseController(w)

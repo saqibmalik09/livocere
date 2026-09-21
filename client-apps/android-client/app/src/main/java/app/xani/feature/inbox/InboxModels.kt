@@ -70,6 +70,17 @@ data class InboxChat(
     val color: Long,
     val group: Boolean = false,
     val members: List<Member> = emptyList(),
+    /** The other account's id; 0 for groups and for a row still being resolved. */
+    val peerId: Long = 0L,
+    /** Storage key or absolute URL; empty paints initials. */
+    val avatarUrl: String = "",
+    val online: Boolean = false,
+    /** Epoch ms of their last device leaving; 0 while online or unknown. */
+    val lastSeenAt: Long = 0L,
+    /** The signed-in user has blocked this person. */
+    val blocked: Boolean = false,
+    /** Epoch ms of the last activity, for ordering. */
+    val sortAt: Long = 0L,
 ) {
     val tint: Color get() = Color(color)
 }
@@ -108,6 +119,10 @@ data class ChatMessage(
     val reactors: List<MsgReactor> = emptyList(),
     val delivery: Delivery = Delivery.Sent,
     val edited: Boolean = false,
+    /** The phone's own name for a send, so an ack or a stream echo finds the bubble. */
+    val clientId: String = "",
+    /** Epoch ms when a disappearing message leaves the screen; 0 for never. */
+    val expiresAt: Long = 0L,
 )
 
 @Immutable

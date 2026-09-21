@@ -41,6 +41,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -81,6 +83,13 @@ fun InboxScreen(
     val inbox = remember(brand.name) {
         InboxController.from(host.run(Envelope.fail("unavailable", "inbox")) { InboxController.seed(brand.name) })
     }
+    val context = LocalContext.current
+    // Bind to the account and keep the realtime socket open while this pane
+    // lives: messages, ticks and presence arrive on it, not by polling.
+    LaunchedEffect(inbox) {
+        inbox.attach(context)
+        inbox.observeLive()
+    }
     var lane by rememberSaveable { mutableStateOf(InboxLane.Chats) }
     var query by rememberSaveable { mutableStateOf("") }
     var showSearch by rememberSaveable { mutableStateOf(false) }
@@ -107,6 +116,8 @@ fun InboxScreen(
     )
     val immersive = openId != null || overlay != InboxOverlay.None || storyId != null
     LaunchedEffect(immersive) { onImmersive(immersive) }
+    // The store acks reads for the thread on screen as messages land.
+    LaunchedEffect(openId) { inbox.opened(openId) }
     LaunchedEffect(inbox.unreadTotal, inbox.chats.size, inbox.muted.value) { onUnread(inbox.unreadTotal) }
     DisposableEffect(Unit) { onDispose { onImmersive(false) } }
 
@@ -266,7 +277,7 @@ fun InboxScreen(
                 onNewGroup = { overlay = InboxOverlay.NewGroup },
                 onPick = { person ->
                     overlay = InboxOverlay.None
-                    val next = inbox.openDirect(person.name)
+                    val next = inbox.openDirect(person)
                     onImmersive(true)
                     inbox.markRead(next.id)
                     heldChat = next
@@ -533,14 +544,24 @@ private fun ChatRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            Box(
-                Modifier
-                    .size(rdp(50))
-                    .clip(if (chat.group) RoundedCornerShape(rdp(16)) else CircleShape)
-                    .background(chat.tint.copy(alpha = if (muted || dim) 0.45f else 1f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                XaniText(chat.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 16f)
+            if (chat.group) {
+                Box(
+                    Modifier
+                        .size(rdp(50))
+                        .clip(RoundedCornerShape(rdp(16)))
+                        .background(chat.tint.copy(alpha = if (muted || dim) 0.45f else 1f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    XaniText(chat.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 16f)
+                }
+            } else {
+                ChatAvatar(
+                    chat,
+                    rdp(50),
+                    fontSize = 16f,
+                    showOnline = chat.unread == 0 || muted,
+                    modifier = Modifier.alpha(if (muted || dim) 0.45f else 1f),
+                )
             }
             if (chat.unread > 0 && !muted) {
                 Box(
@@ -686,8 +707,13 @@ internal fun NewChatScreen(
     onPick: (InboxChat) -> Unit,
 ) {
     var q by remember { mutableStateOf("") }
-    val people = inbox.chats.filter {
-        !it.group && (q.isBlank() || it.name.contains(q, true) || it.handle.contains(q, true))
+    // Empty query: the people already in the inbox. Typing: the account
+    // directory (@username, name or email), answered per keystroke.
+    LaunchedEffect(q) { inbox.searchPeople(q) }
+    val people = if (q.isBlank()) {
+        inbox.chats.filter { !it.group && it.peerId != 0L }
+    } else {
+        inbox.peopleResults.value
     }
     Column(
         Modifier
@@ -759,7 +785,8 @@ internal fun NewChatScreen(
             )
         }
         LazyColumn {
-            items(people, key = { it.id }) { chat ->
+            // Search hits are unbound rows (id 0); the account id is the stable key.
+            items(people, key = { it.peerId }) { chat ->
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -767,9 +794,7 @@ internal fun NewChatScreen(
                         .padding(horizontal = rdp(20), vertical = rdp(12)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(rdp(46)).clip(CircleShape).background(chat.tint), contentAlignment = Alignment.Center) {
-                        XaniText(chat.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 15f)
-                    }
+                    ChatAvatar(chat, rdp(46), fontSize = 15f)
                     Spacer(Modifier.width(rdp(14)))
                     Column(Modifier.weight(1f)) {
                         XaniText(chat.name, Type.LabelStrong, color = Colors.Text)
@@ -1193,7 +1218,7 @@ private fun ChatContextMenu(
                 Type.LabelStrong,
                 color = Color(0xFFEF4444),
                 modifier = Modifier.fillMaxWidth().pressable {
-                    inbox.archive(chat.id)
+                    inbox.delete(chat.id)
                     onDismiss()
                 }.padding(horizontal = rdp(20), vertical = rdp(12)),
             )

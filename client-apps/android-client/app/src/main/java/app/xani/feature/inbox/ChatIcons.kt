@@ -302,6 +302,32 @@ object ChatIco {
         )
     }
 
+    /**
+     * WhatsApp-grade receipt mark: clock while the server has not acked,
+     * one tick once stored, two grey once the other phone has it, two blue
+     * once it has been read.
+     */
+    @Composable
+    fun DeliveryMark(delivery: Delivery, size: Dp = rdp(13)) {
+        when (delivery) {
+            Delivery.Sending -> VectorCanvas(
+                listOf(
+                    VShape.Circle(9f, 9f, 6f, stroke(Color(0xFF9CA3AF), 1.4f)),
+                    VShape.D("M9 5.5v3.5l2.2 2", stroke(Color(0xFF9CA3AF), 1.4f)),
+                ),
+                18f,
+                Modifier.size(size),
+            )
+            Delivery.Sent -> VectorCanvas(
+                listOf(VShape.D("M4.5 10.2l3.4 3.3 6.6-8.2", stroke(Color(0xFF9CA3AF), 1.45f))),
+                18f,
+                Modifier.size(size),
+            )
+            Delivery.Delivered -> DoubleTick(read = false, size = size)
+            Delivery.Seen -> DoubleTick(read = true, size = size)
+        }
+    }
+
     @Composable
     fun Clock(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
         listOf(

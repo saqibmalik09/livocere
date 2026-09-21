@@ -191,6 +191,7 @@ class ProfileApi internal constructor(private val api: ApiClient) {
         onPostGone: (Long) -> Unit,
         onCounts: (JSONObject) -> Unit,
         onResync: () -> Unit,
+        onChat: (name: String, data: JSONObject) -> Unit = { _, _ -> },
     ) = api.stream("/v1/profile/stream") { name, json ->
         val data = json.obj("data") ?: JSONObject()
         when (name) {
@@ -203,6 +204,8 @@ class ProfileApi internal constructor(private val api: ApiClient) {
             // stranger is the one watching it.
             "counts" -> onCounts(data)
             "resync" -> onResync()
+            // Chat rides the same connection: one socket per device.
+            else -> if (name.startsWith("chat_")) onChat(name, data)
         }
     }
 }

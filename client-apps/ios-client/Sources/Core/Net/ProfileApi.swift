@@ -136,9 +136,16 @@ struct ProfileApi {
         onPost: @escaping @Sendable (PostData) -> Void = { _ in },
         onPostGone: @escaping @Sendable (Int64) -> Void = { _ in },
         onCounts: @escaping @Sendable (Int64, LiveCounts) -> Void = { _, _ in },
+        onChat: @escaping @Sendable (ChatEvent) -> Void = { _ in },
+        onOpen: @escaping @Sendable () -> Void = {},
         onResync: @escaping @Sendable () -> Void
     ) async {
-        await api.stream("/v1/profile/stream") { name, data in
+        await api.stream("/v1/profile/stream", onOpen: onOpen) { name, data in
+            // Chat rides the same socket under its own prefix.
+            if name.hasPrefix("chat_") {
+                if let ev = ChatEvent.decode(name: name, data: data) { onChat(ev) }
+                return
+            }
             // The decoder is built per frame rather than captured: a stream handler
             // crosses concurrency domains, and frames arrive seconds apart.
             let decoder = JSONDecoder()
