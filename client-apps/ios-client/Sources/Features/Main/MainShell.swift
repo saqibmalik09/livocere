@@ -11,6 +11,7 @@ struct MainShell: View {
     @Environment(\.systemSafeInsets) private var insets
     @Environment(\.uiScale) private var scale
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var scenePhase
 
     @SceneStorage("main.tab") private var stored = MainTab.home.rawValue
     @State private var visited: Set<MainTab> = [.home]
@@ -106,6 +107,19 @@ struct MainShell: View {
         .statusBar(lightBackground: statusBarLight(overProfile: person != nil))
         // "Message" on a profile: the thread lives on the Inbox tab, so the
         // shell goes there and the profile stack closes behind it.
+        // One realtime socket for the whole signed-in session, owned by the
+        // shell rather than by whichever screen happens to want freshness.
+        //
+        // This is what makes chat behave: a message, a tick or "online" has to
+        // arrive while the user is on Home, and the other side has to see them
+        // as online for as long as the app is in front of them — not only while
+        // the inbox is the visible tab. The task dies with the scene going to
+        // the background, so a phone in a pocket holds no stream.
+        .task(id: scenePhase == .active) {
+            guard scenePhase == .active else { return }
+            inbox.attach()
+            await LiveFeed.shared.hold()
+        }
         .onChange(of: inbox.openRequest) { request in
             guard request != nil else { return }
             people.clear()

@@ -47,10 +47,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import app.xani.feature.social.PersonRouter
 import app.xani.i18n.Copy
 import app.xani.ui.components.SearchIcon
 import app.xani.ui.components.XaniText
@@ -141,14 +143,25 @@ private fun ProfileMain(
                 .padding(top = rdp(8)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(
-                Modifier
-                    .size(rdp(96))
-                    .clip(if (chat.group) RoundedCornerShape(rdp(28)) else CircleShape)
-                    .background(chat.tint),
-                contentAlignment = Alignment.Center,
-            ) {
-                XaniText(chat.initials, Type.H1, color = Color.White, fontSizeOverride = 32f)
+            if (chat.group) {
+                Box(
+                    Modifier
+                        .size(rdp(96))
+                        .clip(RoundedCornerShape(rdp(28)))
+                        .background(chat.tint),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    XaniText(chat.initials, Type.H1, color = Color.White, fontSizeOverride = 32f)
+                }
+            } else {
+                // Their real picture, and a tap goes to their profile — the same
+                // thing tapping a face does anywhere else in the app.
+                ChatAvatar(
+                    chat,
+                    rdp(96),
+                    fontSize = 32f,
+                    modifier = Modifier.pressable { PersonRouter.open(chat.peerId) },
+                )
             }
             Spacer(Modifier.height(rdp(12)))
             XaniText(inbox.displayName(chat), Type.H2, color = Colors.Text, fontSizeOverride = 22f)
@@ -157,13 +170,35 @@ private fun ProfileMain(
                 Type.Caption,
                 color = Colors.Sub,
             )
+            // "What's on your mind" belongs to the person, so it reads the same
+            // here as it does on their profile.
+            if (chat.status.isNotBlank()) {
+                Spacer(Modifier.height(rdp(8)))
+                Box(
+                    Modifier
+                        .padding(horizontal = rdp(28))
+                        .clip(RoundedCornerShape(rdp(14)))
+                        .background(Colors.Surface)
+                        .border(rdp(1), Colors.Border, RoundedCornerShape(rdp(14)))
+                        .padding(horizontal = rdp(14), vertical = rdp(8)),
+                ) {
+                    XaniText(
+                        chat.status,
+                        Type.Caption,
+                        color = Colors.Text,
+                        align = TextAlign.Center,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         Row(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = rdp(16), vertical = rdp(20)),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            ProfileAction(copy.t(Copy.InboxProfile), false, { }) { ChatIco.Person(Colors.Text) }
+            ProfileAction(copy.t(Copy.InboxProfile), false, { PersonRouter.open(chat.peerId) }) { ChatIco.Person(Colors.Text) }
             ProfileAction(copy.t(Copy.InboxSearch).substringBefore(" "), false, { onPane(ThreadPane.Search) }) {
                 ChatIco.Search(Colors.Text)
             }

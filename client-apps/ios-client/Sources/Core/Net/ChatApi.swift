@@ -9,6 +9,8 @@ struct ChatPeer: Decodable, Equatable {
     var fullName = ""
     var avatarUrl = ""
     var verified = false
+    /// Their "what's on your mind"; empty when they have not set one.
+    var status = ""
     var online = false
     /// Epoch seconds of the last device leaving; 0 while online or unknown.
     var lastSeenAt: TimeInterval = 0
@@ -16,7 +18,7 @@ struct ChatPeer: Decodable, Equatable {
     var blocked = false
 
     private enum CodingKeys: String, CodingKey {
-        case id, username, fullName, avatarUrl, verified, online, lastSeenAt, blocked
+        case id, username, fullName, avatarUrl, verified, status, online, lastSeenAt, blocked
     }
 
     init() {}
@@ -28,6 +30,7 @@ struct ChatPeer: Decodable, Equatable {
         fullName = c.str(.fullName)
         avatarUrl = c.str(.avatarUrl)
         verified = c.bool(.verified)
+        status = c.str(.status)
         online = c.bool(.online)
         lastSeenAt = c.epoch(.lastSeenAt)
         blocked = c.bool(.blocked)

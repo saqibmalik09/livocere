@@ -312,7 +312,10 @@ struct ChatComposer: View {
         }
         if !mediaQueue.isEmpty {
             for (i, url) in mediaQueue.enumerated() {
-                inbox.send(chatId: chat.id, text: i == 0 ? cap : "", kind: .image, media: url, replyTo: reply?.id)
+                // The picker hands back pictures and clips through the same
+                // callback. Sending a clip as a picture is refused by the
+                // server (and rightly so), so the kind comes from the file.
+                inbox.send(chatId: chat.id, text: i == 0 ? cap : "", kind: attachmentKind(url), media: url, replyTo: reply?.id)
             }
             mediaQueue = []
             pending = nil

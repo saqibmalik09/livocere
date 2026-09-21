@@ -114,6 +114,9 @@ type PeerView struct {
 	FullName  string `json:"full_name"`
 	AvatarURL string `json:"avatar_url,omitempty"`
 	Verified  bool   `json:"verified"`
+	// Status is their "what's on your mind", shown under the name in the
+	// thread so the header reads like their profile does.
+	Status string `json:"status,omitempty"`
 	// Online is whether any of their devices holds a stream right now.
 	Online bool `json:"online"`
 	// LastSeenAt is when their last device left; empty while online or never.
@@ -353,6 +356,7 @@ func (s *Service) views(ctx context.Context, userID int64, convs []store.Convers
 		v := s.view(c, userID)
 		if a, ok := authors[c.PeerID]; ok {
 			v.Peer.Username, v.Peer.FullName, v.Peer.AvatarURL, v.Peer.Verified = a.Username, a.FullName, a.AvatarURL, a.Verified
+			v.Peer.Status = a.Status
 		}
 		v.Peer.Online = s.presence.online(c.PeerID)
 		if !v.Peer.Online {

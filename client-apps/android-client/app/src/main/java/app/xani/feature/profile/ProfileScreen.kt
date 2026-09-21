@@ -2,6 +2,10 @@
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +48,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -112,6 +117,8 @@ fun ProfileScreen(
     var statusSheet by rememberSaveable { mutableStateOf(false) }
     /** Camera-or-gallery for the profile picture. */
     var photoSheet by rememberSaveable { mutableStateOf(false) }
+    /** Held the picture: showing it large. */
+    var pictureOpen by rememberSaveable { mutableStateOf(false) }
 
     var drawer by rememberSaveable { mutableStateOf(false) }
     var route by rememberSaveable { mutableStateOf(ProfileRoute.Home) }
@@ -191,6 +198,7 @@ fun ProfileScreen(
                     whatsOnMind = copy.t(Copy.ProfileWhatsOnMind),
                     onOpenStatus = { statusSheet = true },
                     onPickPhoto = { photoSheet = true },
+                    onHoldPhoto = { pictureOpen = true },
                     filter = filter,
                     onFilter = { filter = it },
                     sort = sort,
@@ -311,6 +319,10 @@ fun ProfileScreen(
             AvatarPickerSheet(copy = copy, onClose = { photoSheet = false })
         }
 
+        if (pictureOpen) {
+            MyPicturePane(handle = handle, onClose = { pictureOpen = false })
+        }
+
         if (toast.isNotEmpty()) {
             Box(
                 Modifier
@@ -326,6 +338,38 @@ fun ProfileScreen(
     }
 }
 
+/**
+ * The signed-in account's own picture, large. A circle on a dimmed screen —
+ * the same thing holding anyone else's picture does, so the gesture means one
+ * thing everywhere.
+ */
+@Composable
+private fun MyPicturePane(handle: String, onClose: () -> Unit) {
+    val grow = remember { Animatable(0.82f) }
+    LaunchedEffect(Unit) { grow.animateTo(1f, tween(200, easing = FastOutSlowInEasing)) }
+    BackHandler(onBack = onClose)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.86f))
+            .pressable(pressedScale = 1f, onClick = onClose),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.graphicsLayer { scaleX = grow.value; scaleY = grow.value }) {
+                MyAvatar(size = rdp(240))
+            }
+            XaniText(
+                handle,
+                Type.LabelBold,
+                color = Color.White,
+                fontSizeOverride = 15f,
+                modifier = Modifier.padding(top = rdp(18)),
+            )
+        }
+    }
+}
+
 @Composable
 private fun ProfileHeader(
     copy: Copy,
@@ -336,6 +380,7 @@ private fun ProfileHeader(
     whatsOnMind: String,
     onOpenStatus: () -> Unit,
     onPickPhoto: () -> Unit,
+    onHoldPhoto: () -> Unit,
     filter: ProfileFilter,
     onFilter: (ProfileFilter) -> Unit,
     sort: ProfileSort,
@@ -397,18 +442,23 @@ private fun ProfileHeader(
                 .padding(start = rdp(24), end = rdp(24), top = rdp(18)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box {
+            // Centred: the tooltip above is wider than the picture, and a Box
+            // sizes to its widest child, so without this the avatar sits at
+            // the left edge of the tooltip rather than under the middle of it.
+            Box(contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
                         .size(rdp(90))
-                        .clip(CircleShape)
-                        .background(ProfileTokens.AvatarRing)
+                        // Painted, not clipped: a clip here cuts the camera
+                        // badge in half where it overlaps the ring.
+                        .background(ProfileTokens.AvatarRing, CircleShape)
                         .padding(rdp(3)),
                     contentAlignment = Alignment.Center,
                 ) {
                     // Tap anywhere on the picture (or the camera badge) to change
                     // it; the new one is on screen before the upload finishes.
-                    MyAvatar(size = rdp(84), onPick = onPickPhoto)
+                    // Hold to see it full size, as on anyone else's profile.
+                    MyAvatar(size = rdp(84), onPick = onPickPhoto, onHold = onHoldPhoto)
                 }
                 // Status tooltip floats over the avatar â€” tap opens the write sheet.
                 StatusTooltip(

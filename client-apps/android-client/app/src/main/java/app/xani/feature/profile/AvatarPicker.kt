@@ -17,6 +17,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -78,6 +81,8 @@ fun MyAvatar(
     name: String? = null,
     /** Shows the camera badge and makes the whole avatar tappable. */
     onPick: (() -> Unit)? = null,
+    /** Press and hold to see the picture full size. */
+    onHold: (() -> Unit)? = null,
 ) {
     val profile by ProfileStore.state.collectAsState()
     val upload by AvatarStore.state.collectAsState()
@@ -90,7 +95,17 @@ fun MyAvatar(
                 .fillMaxSize()
                 .clip(CircleShape)
                 .background(Brush.linearGradient(listOf(ProfileTokens.Accent, ProfileTokens.AccentDeep)))
-                .then(if (onPick != null) Modifier.pressable(onClick = onPick) else Modifier),
+                .then(
+                    when {
+                        onPick == null && onHold == null -> Modifier
+                        else -> Modifier.combinedClickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onPick?.invoke() },
+                            onLongClick = onHold?.let { { it() } },
+                        )
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             val preview = upload.preview
@@ -126,6 +141,11 @@ fun MyAvatar(
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
+                    // Dead-on BottomEnd puts the badge's centre exactly on the
+                    // circle at 45°, so half of it hangs off the picture (and
+                    // gets cut by any ring drawn around it). Pulling it in by
+                    // a tenth of the avatar seats it on the edge instead.
+                    .offset(x = -size * 0.05f, y = -size * 0.05f)
                     .size(size * 0.3f)
                     .clip(CircleShape)
                     .background(ProfileTokens.AccentDeep)

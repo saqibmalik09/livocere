@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.xani.core.device.DeviceClass
+import app.xani.feature.social.PersonRouter
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -103,6 +104,14 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/**
+ * "No message" for the thread's selection state.
+ *
+ * Zero is the only id no bubble can have: the server hands out positive
+ * snowflakes and a send in flight carries a negative local id.
+ */
+private const val NoMsg = 0L
+
 @Composable
 fun ChatThread(
     chat: InboxChat,
@@ -113,34 +122,44 @@ fun ChatThread(
     onOpenContact: (String) -> Unit,
 ) {
     var pane by remember { mutableStateOf(ThreadPane.Chat) }
+    // Dark is what "these messages disappear" looks like. It follows the rule
+    // saved on the conversation, not just the swipe, so turning the timer on
+    // from settings (or the other side turning it on) dims the thread too.
     var vanishOn by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var reply by remember { mutableStateOf<ChatMessage?>(null) }
-    var longPress by remember { mutableLongStateOf(-1L) }
+    // 0 is "nothing selected": a server id is a positive snowflake and a
+    // message still being sent carries a negative local id, so zero is the one
+    // value that can never name a bubble. (-1 cannot be used as the sentinel —
+    // it is the first local id handed out, which would select the first message
+    // the user sends and leave the overlay impossible to dismiss.)
+    var longPress by remember { mutableLongStateOf(NoMsg) }
     val pins = remember { mutableStateListOf<Long>() }
     var pinShow by remember { mutableIntStateOf(0) }
     var share by remember { mutableStateOf(false) }
     var forward by remember { mutableStateOf<ChatMessage?>(null) }
     var emojiOpen by remember { mutableStateOf(false) }
     var infoMsg by remember { mutableStateOf<ChatMessage?>(null) }
-    var blinkId by remember { mutableLongStateOf(-1L) }
-    var flashId by remember { mutableLongStateOf(-1L) }
+    var blinkId by remember { mutableLongStateOf(NoMsg) }
+    var flashId by remember { mutableLongStateOf(NoMsg) }
     var copied by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
     var injectPaste by remember { mutableStateOf<String?>(null) }
     var edit by remember { mutableStateOf<ChatMessage?>(null) }
     var viewMedia by remember { mutableStateOf<ChatMessage?>(null) }
     var editEvent by remember { mutableStateOf<ChatMessage?>(null) }
-    var pulseId by remember { mutableLongStateOf(-1L) }
+    var pulseId by remember { mutableLongStateOf(NoMsg) }
     var reactorsOf by remember { mutableStateOf<ChatMessage?>(null) }
     val ctx = LocalContext.current
+    val vanishRule = inbox.vanish.value
+    LaunchedEffect(vanishRule) { vanishOn = vanishRule != VanishTimer.Off }
     LaunchedEffect(pane) {
-        if (pane != ThreadPane.Chat) pulseId = -1L
+        if (pane != ThreadPane.Chat) pulseId = NoMsg
     }
     LaunchedEffect(pulseId) {
-        if (pulseId < 0) return@LaunchedEffect
+        if (pulseId == NoMsg) return@LaunchedEffect
         delay(680)
-        pulseId = -1L
+        pulseId = NoMsg
     }
 
     BackHandler {
@@ -153,7 +172,7 @@ fun ChatThread(
             emojiOpen -> emojiOpen = false
             infoMsg != null -> infoMsg = null
             menu -> menu = false
-            longPress >= 0 -> longPress = -1
+            longPress != NoMsg -> longPress = NoMsg
             share -> share = false
             forward != null -> forward = null
             vanishOn -> vanishOn = false
@@ -241,14 +260,14 @@ fun ChatThread(
         }
     }
     LaunchedEffect(blinkId) {
-        if (blinkId < 0) return@LaunchedEffect
+        if (blinkId == NoMsg) return@LaunchedEffect
         delay(850)
-        blinkId = -1
+        blinkId = NoMsg
     }
     LaunchedEffect(flashId) {
-        if (flashId < 0) return@LaunchedEffect
+        if (flashId == NoMsg) return@LaunchedEffect
         delay(520)
-        flashId = -1
+        flashId = NoMsg
     }
     LaunchedEffect(copied) {
         if (!copied) return@LaunchedEffect
@@ -343,7 +362,16 @@ fun ChatThread(
                         XaniText(chat.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
                     }
                 } else {
-                    ChatAvatar(chat, rdp(40), fontSize = 13f, showOnline = true)
+                    // The face goes to the person; the name goes to the chat's
+                    // own settings, which is the only way into theme, media and
+                    // the disappearing rule.
+                    ChatAvatar(
+                        chat,
+                        rdp(40),
+                        fontSize = 13f,
+                        showOnline = true,
+                        modifier = Modifier.pressable { PersonRouter.open(chat.peerId) },
+                    )
                 }
                 Spacer(Modifier.width(rdp(10)))
                 Column(Modifier.weight(1f)) {
@@ -452,6 +480,22 @@ fun ChatThread(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = rdp(8)),
                 verticalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
+                // reverseLayout: the first item is the one at the bottom, which
+                // is where a bubble of dots belongs while they write.
+                if (chat.id in inbox.typing.value) {
+                    item(key = "typing", contentType = "typing") {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(rdp(18), rdp(18), rdp(18), rdp(6)))
+                                    .background(theirBg)
+                                    .padding(horizontal = rdp(16), vertical = rdp(12)),
+                            ) {
+                                TypingDots(if (vanishOn) Color.White.copy(alpha = 0.7f) else Colors.Sub)
+                            }
+                        }
+                    }
+                }
                 itemsIndexed(
                     msgs.asReversed(),
                     key = { _, m -> m.id },
@@ -495,7 +539,7 @@ fun ChatThread(
                         },
                         onReplySwipe = {
                             reply = msg
-                            longPress = -1
+                            longPress = NoMsg
                         },
                         onForward = {
                             keyboard?.hide()
@@ -608,44 +652,44 @@ fun ChatThread(
             onReact = {
                 inbox.react(chat.id, actionMsg.id, it)
                 pulseId = actionMsg.id
-                longPress = -1
+                longPress = NoMsg
             },
             onPlus = { emojiOpen = true },
             onReply = {
                 reply = actionMsg
                 edit = null
-                longPress = -1
+                longPress = NoMsg
             },
             onEdit = {
                 edit = actionMsg
                 reply = null
-                longPress = -1
+                longPress = NoMsg
             },
             onForward = {
                 keyboard?.hide()
                 focus.clearFocus()
                 forward = actionMsg
-                longPress = -1
+                longPress = NoMsg
             },
             onCopy = {
                 val text = actionMsg.text.ifBlank { previewOf(actionMsg) }
                 clipboard.setText(AnnotatedString(text))
                 copied = true
-                longPress = -1
+                longPress = NoMsg
             },
-            onDownload = { longPress = -1 },
+            onDownload = { longPress = NoMsg },
             onMore = {
                 moreOpen = true
             },
             onDelete = {
                 inbox.unsend(chat.id, actionMsg.id)
-                longPress = -1
+                longPress = NoMsg
             },
             onUnsend = {
                 inbox.unsend(chat.id, actionMsg.id)
-                longPress = -1
+                longPress = NoMsg
             },
-            onDismiss = { longPress = -1 },
+            onDismiss = { longPress = NoMsg },
         )
     }
     if (moreOpen && actionMsg != null) {
@@ -662,24 +706,24 @@ fun ChatThread(
                     pinShow = pins.lastIndex
                 }
                 moreOpen = false
-                longPress = -1
+                longPress = NoMsg
             },
             onInfo = {
                 infoMsg = actionMsg
                 moreOpen = false
-                longPress = -1
+                longPress = NoMsg
             },
             onReport = {
                 moreOpen = false
-                longPress = -1
+                longPress = NoMsg
             },
             onTranslate = {
                 moreOpen = false
-                longPress = -1
+                longPress = NoMsg
             },
             onDismiss = {
                 moreOpen = false
-                longPress = -1
+                longPress = NoMsg
             },
         )
     }
@@ -691,7 +735,7 @@ fun ChatThread(
                 inbox.react(chat.id, actionMsg.id, it)
                 pulseId = actionMsg.id
                 emojiOpen = false
-                longPress = -1
+                longPress = NoMsg
             },
             onDismiss = { emojiOpen = false },
         )
@@ -749,7 +793,7 @@ fun ChatThread(
             onDismiss = { reactorsOf = null },
             onRemoveMine = {
                 inbox.clearMineReaction(chat.id, liveReactors.id)
-                pulseId = -1L
+                pulseId = NoMsg
             },
         )
     }

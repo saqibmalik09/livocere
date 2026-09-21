@@ -16,10 +16,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.zIndex
 import app.xani.core.device.rememberDeviceClass
 import app.xani.core.isolate.FeatureGate
+import app.xani.core.net.AppForeground
+import app.xani.core.net.LiveFeed
+import kotlinx.coroutines.flow.collectLatest
 import app.xani.feature.create.CreateScreen
 import app.xani.feature.games.GamesScreen
 import app.xani.feature.home.HomeScreen
@@ -57,6 +61,20 @@ fun MainShell() {
     // it has to cover the bottom bar while it is up.
     val people by PersonRouter.stack.collectAsState()
     val person = people.lastOrNull()
+
+    // One realtime socket for the whole signed-in session, owned by the shell
+    // rather than by whichever screen happens to want freshness.
+    //
+    // This is what makes chat behave: a message, a tick or "online" has to
+    // arrive while the user is on Home, and the other side has to see them as
+    // online for as long as the app is in front of them — not only while the
+    // inbox is the visible tab. collectLatest drops the hold the moment the
+    // app is backgrounded, so a phone in a pocket holds no stream.
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        InboxController.shared.attach(context)
+        AppForeground.visible.collectLatest { visible -> if (visible) LiveFeed.hold() }
+    }
 
     val chromeLight = if (tab.cinematic) false else !Colors.isDark
     SystemBarIcons(lightBackground = if (person != null) true else chromeLight)

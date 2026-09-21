@@ -78,7 +78,7 @@ enum CopyKey: String {
     case inboxWriteMsg, inboxYourReactions, inboxReactions, inboxTapToRemove, inboxYou, inboxCustomize, inboxSearchShort, inboxSendBtn
     case inboxAddToStory, inboxShareStoryShort, inboxWhatsApp, inboxCopyLink, inboxWhatsAppStatus, inboxShareStatusShort, inboxSnapchat, inboxMessenger, inboxSms, inboxLink, inboxFacebook
     case inboxJustNow, inboxMinutesAgo
-    case inboxOffline, inboxTyping, inboxLastSeen, inboxBlocked, inboxUnblock, inboxReported
+    case inboxOffline, inboxTyping, inboxLastSeen, inboxBlocked, inboxUnblock, inboxReported, inboxPeople
     case inboxPaste, inboxSelectAll, inboxImages, inboxReels, inboxCopied, inboxDocs, inboxLinks
     case inboxAllowPhotos
     case inboxWallpaper, inboxBubbleColor, inboxApply, inboxContacts, inboxAllowContacts
@@ -226,7 +226,7 @@ private let En: [CopyKey: String] = [
     .inboxChatOpenFail: "Couldn't open this chat. Please try again.", .inboxOk: "OK",
     .youHandle: "@you_{wordmark}",
     .inboxChats: "Chats", .inboxNotifications: "Notifications", .inboxActivity: "Activity",
-    .inboxSearch: "Search users, sounds, videos…", .inboxPinned: "PINNED", .inboxAll: "ALL MESSAGES",
+    .inboxSearch: "Search messages and people", .inboxPinned: "PINNED", .inboxAll: "ALL MESSAGES",
     .inboxArchived: "Archived", .inboxNewGroup: "New Group", .inboxNewChat: "New Chat",
     .inboxGroupName: "Group name", .inboxInviteLink: "Invite link", .inboxCreate: "Create", .inboxCancel: "Cancel",
     .inboxMyStory: "My story", .inboxMessage: "Message", .inboxOnline: "Online", .inboxMembers: "members",
@@ -276,7 +276,7 @@ private let En: [CopyKey: String] = [
     .inboxWhatsAppStatus: "WhatsApp Status", .inboxShareStatusShort: "Status", .inboxSnapchat: "Snapchat",
     .inboxMessenger: "Messenger", .inboxSms: "SMS", .inboxLink: "Link", .inboxFacebook: "Facebook",
     .inboxJustNow: "Just now", .inboxMinutesAgo: "{n} minutes ago",
-    .inboxOffline: "Offline", .inboxTyping: "typing…", .inboxLastSeen: "Last seen {t} ago",
+    .inboxPeople: "People", .inboxOffline: "Offline", .inboxTyping: "typing…", .inboxLastSeen: "Last seen {t} ago",
     .inboxBlocked: "You blocked this account", .inboxUnblock: "Unblock", .inboxReported: "Thanks. We'll review this.",
     .inboxPaste: "Paste", .inboxSelectAll: "Select all",
     .inboxImages: "Images", .inboxReels: "Reels",

@@ -153,7 +153,10 @@ fun ChatComposer(
         }
         if (mediaQueue.isNotEmpty()) {
             mediaQueue.forEachIndexed { i, uri ->
-                onMedia(uri, MsgKind.Image, if (i == 0) cap else "")
+                // The picker hands back pictures and clips through the same
+                // callback. Sending a clip as a picture is refused by the
+                // server (and rightly so), so the kind comes from the file.
+                onMedia(uri, attachmentKind(ctx, uri), if (i == 0) cap else "")
             }
             mediaQueue.clear()
             pending = null

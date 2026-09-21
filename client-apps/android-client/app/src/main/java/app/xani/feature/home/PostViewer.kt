@@ -127,6 +127,7 @@ fun PostViewer(
                 onHold = { holding = it },
                 onMute = { muted = !muted },
                 onLike = { react(like = true) },
+                onLikeOn = { if (!card.liked) react(like = true) },
                 onSave = { react(like = false) },
                 onFollow = { FollowStore.set(card.authorId, !following) },
                 onPage = {},

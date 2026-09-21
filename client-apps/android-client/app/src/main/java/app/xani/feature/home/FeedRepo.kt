@@ -368,6 +368,15 @@ object FeedRepo {
 
     fun toggleSave(id: Long) = react(id, like = false)
 
+    /**
+     * Turns the like on and leaves it on. A double tap on a post is affection
+     * repeated, not a switch: doing it twice must not take the like back.
+     */
+    fun likeOn(id: Long) {
+        if (_state.value.items.firstOrNull { it.id == id }?.liked == true) return
+        react(id, like = true)
+    }
+
     private fun react(id: Long, like: Boolean) {
         val before = _state.value.items.firstOrNull { it.id == id } ?: return
         val on = if (like) !before.liked else !before.saved

@@ -5,6 +5,22 @@ import UIKit
 import Photos
 import Contacts
 
+/// What kind of message a picked file becomes.
+///
+/// The visual picker returns pictures and clips through one callback, and the
+/// server validates the bytes against the kind it is told, so the kind has to
+/// come from the file rather than from which button was pressed.
+func attachmentKind(_ url: URL) -> MsgKind {
+    if let type = UTType(filenameExtension: url.pathExtension.lowercased()) {
+        if type.conforms(to: .movie) || type.conforms(to: .video) { return .video }
+        if type.conforms(to: .image) { return .image }
+        if type.conforms(to: .audio) { return .voice }
+    }
+    // Unknown type: guessing "picture" on a clip is the one guess the server
+    // always rejects, so check the extensions that matter by hand.
+    return ["mp4", "mov", "m4v", "3gp", "webm", "mkv", "avi"].contains(url.pathExtension.lowercased()) ? .video : .image
+}
+
 struct MediaPicker: UIViewControllerRepresentable {
     var source: UIImagePickerController.SourceType
     var onPick: (URL) -> Void

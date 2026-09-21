@@ -174,6 +174,7 @@ fun HomeScreen(
                         onHold = { holding = it },
                         onMute = { muted = !muted },
                         onLike = { id -> FeedRepo.toggleLike(id) },
+                        onLikeOn = { id -> FeedRepo.likeOn(id) },
                         onSave = { id -> FeedRepo.toggleSave(id) },
                         onFollow = { handle ->
                             posts.firstOrNull { it.creator.handle == handle }?.let { p ->
@@ -194,13 +195,6 @@ fun HomeScreen(
                             overlay = HomeOverlay.Sound
                         },
                         onOpenProfile = { post -> PersonRouter.open(post.authorId) },
-                    )
-                    PageDots(
-                        count = posts.size,
-                        index = page.coerceIn(0, posts.lastIndex),
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = rdp(6)),
                     )
                 }
             }
@@ -224,7 +218,6 @@ fun HomeScreen(
                 copy = copy,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .statusBarsPadding()
                     .graphicsLayer { alpha = topAlpha },
             )
         }
@@ -301,6 +294,11 @@ private fun HomeTopBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            // Solid black, matching the bottom bar. The lanes used to read on
+            // top of whatever poster happened to be behind them, which made
+            // the strip a different colour on every card.
+            .background(Color.Black)
+            .statusBarsPadding()
             .padding(top = rdp(6), bottom = rdp(8)),
     ) {
         Row(

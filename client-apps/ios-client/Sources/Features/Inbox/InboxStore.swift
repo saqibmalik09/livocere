@@ -36,6 +36,8 @@ struct InboxChat: Identifiable, Equatable {
     var peerId: Int64 = 0
     /// Storage key or absolute URL; empty paints initials.
     var avatarUrl: String = ""
+    /// Their "what's on your mind", shown on the chat's profile pane.
+    var status: String = ""
     var online: Bool = false
     /// Epoch seconds of their last device leaving; 0 while online or unknown.
     var lastSeenAt: TimeInterval = 0
@@ -219,21 +221,34 @@ final class InboxController: ObservableObject {
 
     /// Binds to the signed-in account and starts listening. Idempotent.
     func attach() {
-        let me = Xani.currentUserId
-        if me != 0, me != userId {
-            if userId != 0 { reset() }
-            userId = me
-        }
+        adoptAccount()
         if tokens.isEmpty {
             let live = LiveFeed.shared
             tokens = [
                 live.listenChat { [weak self] ev in self?.onEvent(ev) },
                 live.listenConnected { [weak self] in self?.resync() },
                 live.listenResync { [weak self] in self?.resync() },
+                // The shell attaches before the profile has necessarily
+                // landed, so the account may still be unknown here. The
+                // stream's first frame is the profile: take the id from it
+                // rather than leaving every "is this mine?" test answering no.
+                live.listenProfile { [weak self] _ in self?.adoptAccount() },
             ]
             expiryTask = Task { [weak self] in await self?.expiryLoop() }
         }
         if loading { refresh() }
+    }
+
+    private func adoptAccount() {
+        let me = Xani.currentUserId
+        guard me != 0, me != userId else { return }
+        // Never through reset(): that drops the listeners, one of which is the
+        // caller here.
+        if userId != 0 {
+            clearState()
+            refresh()
+        }
+        userId = me
     }
 
     func signedOut() {
@@ -246,6 +261,10 @@ final class InboxController: ObservableObject {
         tokens = []
         expiryTask?.cancel()
         expiryTask = nil
+        clearState()
+    }
+
+    private func clearState() {
         outbox.values.forEach { $0.task?.cancel() }
         outbox = [:]
         openRequest = nil
@@ -285,6 +304,9 @@ final class InboxController: ObservableObject {
     /// After a reconnect: refresh the list and pull what the open thread missed.
     private func resync() {
         refresh()
+        // The socket is back, so the network is: every queued send gets another
+        // go, not just the one in the thread on screen.
+        Set(outbox.values.map(\.chatId)).forEach { flushOutbox($0) }
         guard let id = opened, let conv = convOf[id] else { return }
         let last = (threads[id] ?? []).last { $0.id > 0 }
         Task {
@@ -296,6 +318,16 @@ final class InboxController: ObservableObject {
     // MARK: - reads the screens use
 
     func chat(_ id: Int) -> InboxChat? { chats.first { $0.id == id } }
+
+    /// Whether anything said in this chat contains `q`.
+    ///
+    /// Only the window already in memory is searched — the point is to find
+    /// the conversation, and the thread's own search takes it from there. It
+    /// runs per keystroke over a bounded list, so it never touches the network.
+    func mentions(_ chatId: Int, _ q: String) -> Bool {
+        guard !q.isEmpty, let list = threads[chatId] else { return false }
+        return list.contains { $0.text.localizedCaseInsensitiveContains(q) }
+    }
 
     func displayName(_ chat: InboxChat) -> String {
         nicknames[chat.handle] ?? chat.name
@@ -337,6 +369,10 @@ final class InboxController: ObservableObject {
             paintVanish(Self.vanishOf(convs[chatId]?.vanishSeconds ?? 0))
             ensureLoaded(chatId)
             markRead(chatId)
+            // Anything that ran out of retries while the app was backgrounded
+            // is still on screen with a clock on it. Opening the thread is the
+            // moment the user expects it to go: try again now.
+            flushOutbox(chatId)
         } else {
             stopTyping()
         }
@@ -927,6 +963,7 @@ final class InboxController: ObservableObject {
             color: Self.color(for: c.peer.id),
             peerId: c.peer.id,
             avatarUrl: c.peer.avatarUrl,
+            status: c.peer.status,
             online: c.peer.online,
             lastSeenAt: c.peer.lastSeenAt,
             blocked: c.peer.blocked,
@@ -946,7 +983,8 @@ final class InboxController: ObservableObject {
         let display = p.fullName.isEmpty ? p.username : p.fullName
         return InboxChat(
             id: id, name: display, handle: "@" + p.username, preview: "", time: "", unread: 0,
-            initials: initials(display), color: color(for: p.id), peerId: p.id, avatarUrl: p.avatarUrl
+            initials: initials(display), color: color(for: p.id), peerId: p.id, avatarUrl: p.avatarUrl,
+            status: p.status
         )
     }
 

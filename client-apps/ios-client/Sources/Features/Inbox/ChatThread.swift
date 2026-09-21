@@ -1,6 +1,15 @@
 import SwiftUI
 import UIKit
 
+/// "No message is selected."
+///
+/// It cannot be -1: a message the device has made but the server has not
+/// accepted yet is numbered downwards from -1, so -1 as a sentinel means the
+/// first message you send in a session is treated as the selected one — the
+/// action sheet opens by itself and nothing dismisses it. Zero is never a
+/// message id, local or remote.
+private let NoMsg: Int64 = 0
+
 struct ChatThreadView: View {
     let chat: InboxChat
     @ObservedObject var inbox: InboxController
@@ -15,7 +24,7 @@ struct ChatThreadView: View {
     @State private var menu = false
     @State private var reply: ChatMessage?
     @State private var edit: ChatMessage?
-    @State private var longPress: Int64 = -1
+    @State private var longPress: Int64 = NoMsg
     @State private var pins: [Int64] = []
     @State private var pinShow = 0
     @State private var share = false
@@ -23,17 +32,17 @@ struct ChatThreadView: View {
     @State private var emojiOpen = false
     @State private var infoMsg: ChatMessage?
     @State private var forward: ChatMessage?
-    @State private var blinkId: Int64 = -1
-    @State private var flashId: Int64 = -1
+    @State private var blinkId: Int64 = NoMsg
+    @State private var flashId: Int64 = NoMsg
     @State private var copied = false
     @State private var moreOpen = false
     @State private var injectPaste: String?
     @State private var scrolledAway = false
     @State private var viewMedia: ChatMessage?
     @State private var editEvent: ChatMessage?
-    @State private var pulseId: Int64 = -1
+    @State private var pulseId: Int64 = NoMsg
     @State private var reactorsOf: ChatMessage?
-    @State private var jumpId: Int64 = -1
+    @State private var jumpId: Int64 = NoMsg
     @FocusState private var composerFocus: Bool
 
     var body: some View {
@@ -114,7 +123,7 @@ struct ChatThreadView: View {
                             let id = pins.indices.contains(pinShow) ? pins[pinShow] : pinMsg.id
                             withAnimation { proxy.scrollTo(id, anchor: .center) }
                             blinkId = id
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { blinkId = -1 }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { blinkId = NoMsg }
                             if pins.count > 1 { pinShow = (pinShow + 1) % pins.count }
                         }
                         Button {
@@ -151,7 +160,7 @@ struct ChatThreadView: View {
                                     if msg.kind == .event { editEvent = msg; return }
                                     if msg.kind == .location { openMaps(msg.text); return }
                                     flashId = msg.id
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.52) { flashId = -1 }
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.52) { flashId = NoMsg }
                                 }
                                 .onLongPressGesture {
                                     dismissKeyboard()
@@ -197,12 +206,12 @@ struct ChatThreadView: View {
                     }
                 }
                 .onChange(of: jumpId) { id in
-                    guard id >= 0 else { return }
+                    guard id != NoMsg else { return }
                     withAnimation(.easeOut(duration: 0.16)) { proxy.scrollTo(id, anchor: .center) }
                     blinkId = id
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
-                        blinkId = -1
-                        jumpId = -1
+                        blinkId = NoMsg
+                        jumpId = NoMsg
                     }
                 }
             }
@@ -254,12 +263,12 @@ struct ChatThreadView: View {
         }
         .offset(y: -swipe)
         .onChange(of: pane) { next in
-            if next != .chat { pulseId = -1 }
+            if next != .chat { pulseId = NoMsg }
         }
         .onChange(of: pulseId) { id in
-            guard id >= 0 else { return }
+            guard id != NoMsg else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.68) {
-                if pulseId == id { pulseId = -1 }
+                if pulseId == id { pulseId = NoMsg }
             }
         }
         .navigationBarHidden(true)
@@ -684,7 +693,7 @@ struct ChatThreadView: View {
                 onDismiss: { reactorsOf = nil },
                 onRemoveMine: {
                     inbox.clearMineReaction(chatId: chat.id, msgId: live.id)
-                    pulseId = -1
+                    pulseId = NoMsg
                 }
             )
         }
@@ -723,7 +732,7 @@ struct ChatThreadView: View {
 
     @ViewBuilder
     private var reactOverlay: some View {
-        if longPress >= 0, let target = msgs.first(where: { $0.id == longPress }), !emojiOpen, !moreOpen {
+        if longPress != NoMsg, let target = msgs.first(where: { $0.id == longPress }), !emojiOpen, !moreOpen {
             MessageActionOverlay(
                 msg: target,
                 vanish: vanish,
@@ -731,30 +740,30 @@ struct ChatThreadView: View {
                 onReact: {
                     inbox.react(chatId: chat.id, msgId: target.id, emoji: $0)
                     pulseId = target.id
-                    longPress = -1
+                    longPress = NoMsg
                 },
                 onPlus: { emojiOpen = true },
-                onReply: { reply = target; edit = nil; composerFocus = true; longPress = -1 },
-                onEdit: { edit = target; reply = nil; composerFocus = true; longPress = -1 },
-                onForward: { dismissKeyboard(); forward = target; longPress = -1 },
+                onReply: { reply = target; edit = nil; composerFocus = true; longPress = NoMsg },
+                onEdit: { edit = target; reply = nil; composerFocus = true; longPress = NoMsg },
+                onForward: { dismissKeyboard(); forward = target; longPress = NoMsg },
                 onCopy: {
                     UIPasteboard.general.string = target.text.isEmpty ? preview(of: target) : target.text
                     copied = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { copied = false }
-                    longPress = -1
+                    longPress = NoMsg
                 },
-                onDownload: { longPress = -1 },
+                onDownload: { longPress = NoMsg },
                 onMore: { moreOpen = true },
-                onDelete: { inbox.unsend(chatId: chat.id, msgId: target.id); longPress = -1 },
-                onUnsend: { inbox.unsend(chatId: chat.id, msgId: target.id); longPress = -1 },
-                onDismiss: { longPress = -1 }
+                onDelete: { inbox.unsend(chatId: chat.id, msgId: target.id); longPress = NoMsg },
+                onUnsend: { inbox.unsend(chatId: chat.id, msgId: target.id); longPress = NoMsg },
+                onDismiss: { longPress = NoMsg }
             )
         }
     }
 
     @ViewBuilder
     private var moreOverlay: some View {
-        if moreOpen, longPress >= 0, let target = msgs.first(where: { $0.id == longPress }) {
+        if moreOpen, longPress != NoMsg, let target = msgs.first(where: { $0.id == longPress }) {
             MsgMoreSheet(
                 msg: target,
                 pinned: pins.contains(target.id),
@@ -766,26 +775,26 @@ struct ChatThreadView: View {
                         pinShow = pins.count - 1
                     }
                     moreOpen = false
-                    longPress = -1
+                    longPress = NoMsg
                 },
-                onInfo: { infoMsg = target; moreOpen = false; longPress = -1 },
-                onReport: { moreOpen = false; longPress = -1 },
-                onTranslate: { moreOpen = false; longPress = -1 },
-                onDismiss: { moreOpen = false; longPress = -1 }
+                onInfo: { infoMsg = target; moreOpen = false; longPress = NoMsg },
+                onReport: { moreOpen = false; longPress = NoMsg },
+                onTranslate: { moreOpen = false; longPress = NoMsg },
+                onDismiss: { moreOpen = false; longPress = NoMsg }
             )
         }
     }
 
     @ViewBuilder
     private var emojiOverlay: some View {
-        if emojiOpen, longPress >= 0, let target = msgs.first(where: { $0.id == longPress }) {
+        if emojiOpen, longPress != NoMsg, let target = msgs.first(where: { $0.id == longPress }) {
             EmojiPickSheet(
                 selected: target.reaction,
                 onPick: {
                     inbox.react(chatId: chat.id, msgId: target.id, emoji: $0)
                     pulseId = target.id
                     emojiOpen = false
-                    longPress = -1
+                    longPress = NoMsg
                 },
                 onDismiss: { emojiOpen = false }
             )

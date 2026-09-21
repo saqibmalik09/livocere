@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.core.view.ViewCompat
 import app.xani.core.isolate.CrashLog
+import app.xani.core.net.AppForeground
 import app.xani.core.net.CredentialGoogleSignIn
 import app.xani.core.net.Xani
 import app.xani.feature.auth.AuthFlow
@@ -71,6 +72,20 @@ class MainActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         ViewCompat.requestApplyInsets(window.decorView)
+    }
+
+    /**
+     * Started/stopped is what "the user has this app in front of them" means,
+     * and it is what the realtime socket — and therefore "online" — follows.
+     */
+    override fun onStart() {
+        super.onStart()
+        AppForeground.onStart()
+    }
+
+    override fun onStop() {
+        AppForeground.onStop()
+        super.onStop()
     }
 
     override fun onResume() {

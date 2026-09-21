@@ -157,6 +157,9 @@ struct InboxView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12 * scale))
                     .padding(.horizontal, 20 * scale)
                     .padding(.top, 8 * scale)
+                    // People who are not in the inbox yet are found in the
+                    // directory, debounced inside the controller.
+                    .onChange(of: query) { next in inbox.searchPeople(next) }
             }
             HStack(spacing: 6 * scale) {
                 ForEach(InboxLane.allCases, id: \.self) { tab in
@@ -187,8 +190,18 @@ struct InboxView: View {
     private var chatsTab: some View {
         let pinned = inbox.pinned
         let archived = inbox.archived
-        let filtered = inbox.chats.filter { !archived.contains($0.id) && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.handle.localizedCaseInsensitiveContains(query)) }
-            .sorted { (pinned.contains($0.id) ? 1 : 0) > (pinned.contains($1.id) ? 1 : 0) }
+        // Searching an inbox means finding a conversation: by who it is with,
+        // or by something said in it. Anything not already in the inbox is a
+        // person, listed separately below.
+        let filtered = inbox.chats.filter {
+            !archived.contains($0.id) && (query.isEmpty
+                || $0.name.localizedCaseInsensitiveContains(query)
+                || $0.handle.localizedCaseInsensitiveContains(query)
+                || inbox.mentions($0.id, query))
+        }
+        .sorted { (pinned.contains($0.id) ? 1 : 0) > (pinned.contains($1.id) ? 1 : 0) }
+        let known = Set(inbox.chats.map(\.peerId))
+        let newPeople = query.isEmpty ? [] : inbox.peopleResults.filter { !known.contains($0.peerId) }
         let archivedChats = inbox.chats.filter { archived.contains($0.id) }
         return ZStack(alignment: .bottomTrailing) {
             ScrollView {
@@ -208,6 +221,20 @@ struct InboxView: View {
                                 .padding(.vertical, 6 * scale)
                         }
                         chatRow(chat)
+                    }
+                    if !newPeople.isEmpty {
+                        AppText(Copy.t(.inboxPeople), style: Type.micro, color: Light.muted, sizeOverride: 11)
+                            .padding(.horizontal, 20 * scale)
+                            .padding(.vertical, 6 * scale)
+                        ForEach(newPeople) { person in
+                            personRow(person)
+                        }
+                    }
+                    if filtered.isEmpty && newPeople.isEmpty && !query.isEmpty {
+                        AppText(Copy.t(.inboxNoResults).replacingOccurrences(of: "{q}", with: query),
+                                style: Type.caption, color: Light.sub)
+                            .padding(.horizontal, 20 * scale)
+                            .padding(.vertical, 24 * scale)
                     }
                     if !archivedChats.isEmpty {
                         Button { archivedOpen.toggle() } label: {
@@ -280,7 +307,16 @@ struct InboxView: View {
                         Spacer()
                         AppText(chat.time, style: Type.micro, color: Light.muted, sizeOverride: 12)
                     }
-                    AppText(chat.preview, style: Type.caption, color: chat.unread > 0 && !muted ? Color(rgb: 0x7C3AED) : Light.sub, lineLimit: 1)
+                    // Somebody writing to you outranks whatever they last
+                    // said: the row says so before the message lands.
+                    if inbox.typing.contains(chat.id) {
+                        HStack(spacing: 6 * scale) {
+                            TypingDots(tint: Dark.primary, dot: 5 * scale)
+                            AppText(Copy.t(.inboxTyping), style: Type.caption, color: Dark.primary, lineLimit: 1)
+                        }
+                    } else {
+                        AppText(chat.preview, style: Type.caption, color: chat.unread > 0 && !muted ? Color(rgb: 0x7C3AED) : Light.sub, lineLimit: 1)
+                    }
                 }
                 if chat.unread > 0 && !muted {
                     Circle().fill(Gradients.brand).frame(width: 20 * scale, height: 20 * scale)
@@ -292,6 +328,29 @@ struct InboxView: View {
             .contentShape(Rectangle())
         }
         .simultaneousGesture(LongPressGesture().onEnded { _ in context = chat })
+        .buttonStyle(PressScaleStyle(pressedScale: 0.99))
+    }
+
+    /// A search hit who has no conversation yet: tapping starts one.
+    private func personRow(_ person: InboxChat) -> some View {
+        Button {
+            let chat = inbox.openDirect(person: person)
+            query = ""
+            showSearch = false
+            openChat(chat.id)
+        } label: {
+            HStack(spacing: 14 * scale) {
+                ChatAvatar(chat: person, size: 50 * scale, showOnline: true)
+                VStack(alignment: .leading, spacing: 3 * scale) {
+                    AppText(person.name, style: Type.label, color: Light.text, sizeOverride: 17)
+                    AppText(person.handle, style: Type.caption, color: Light.sub, lineLimit: 1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 20 * scale)
+            .padding(.vertical, 11 * scale)
+            .contentShape(Rectangle())
+        }
         .buttonStyle(PressScaleStyle(pressedScale: 0.99))
     }
 

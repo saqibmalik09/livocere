@@ -151,7 +151,7 @@ func (s *Service) people(ctx context.Context, viewerID int64, list []store.Autho
 		out = append(out, PersonView{
 			ID: strconv.FormatInt(a.ID, 10), Username: a.Username, FullName: a.FullName,
 			AvatarURL: a.AvatarURL, Verified: a.Verified, Followers: a.FollowerCount,
-			Following: following[a.ID], FollowsYou: followsYou[a.ID],
+			Following: following[a.ID], FollowsYou: followsYou[a.ID], Status: a.Status,
 		})
 	}
 	return out, nil

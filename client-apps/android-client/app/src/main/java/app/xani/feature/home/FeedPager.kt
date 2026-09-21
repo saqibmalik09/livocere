@@ -96,6 +96,8 @@ internal fun FeedPager(
     onHold: (Boolean) -> Unit,
     onMute: () -> Unit,
     onLike: (Long) -> Unit,
+    /** Turns the like on, idempotently — what a double tap means. */
+    onLikeOn: (Long) -> Unit,
     onSave: (Long) -> Unit,
     onFollow: (String) -> Unit,
     onPage: (Int) -> Unit,
@@ -145,14 +147,26 @@ internal fun FeedPager(
             onTap = onPauseToggle,
             onHold = onHold,
             onMute = onMute,
+            // A double tap is affection, never its withdrawal: it plays the
+            // heart every time and only ever turns the like on. Taking a like
+            // back is the rail button's job, where it is deliberate.
             onDoubleTap = { pos ->
                 heartSeq += 1
                 val g = HeartGrads[heartSeq % HeartGrads.size]
                 heart = HeartSpawn(heartSeq, pos.x, pos.y, g.first, g.second)
-                if (!isLiked) onLike(post.id)
+                onLikeOn(post.id)
             },
             onHeartDone = { key -> if (heart?.key == key) heart = null },
-            onLike = { onLike(post.id) },
+            // Pressing the heart in the rail reads as the same gesture, so it
+            // gets the same animation — centred, since there is no tap point.
+            onLike = {
+                if (!isLiked) {
+                    heartSeq += 1
+                    val g = HeartGrads[heartSeq % HeartGrads.size]
+                    heart = HeartSpawn(heartSeq, Float.NaN, Float.NaN, g.first, g.second)
+                }
+                onLike(post.id)
+            },
             onSave = { onSave(post.id) },
             onFollow = { onFollow(post.creator.handle) },
             onComments = { onComments(post) },
@@ -250,7 +264,13 @@ private fun FeedPage(
         )
 
         // Double-tap heart — floats up, pops, wobbles; one alive at a time.
-        heart?.let { DoubleTapHeart(it, onDone = onHeartDone) }
+        heart?.let {
+            DoubleTapHeart(
+                it,
+                onDone = onHeartDone,
+                modifier = if (it.x.isNaN()) Modifier.align(Alignment.Center) else Modifier,
+            )
+        }
 
         // Paused overlay: mute (tappable) + play state (taps fall through)
         PauseOverlay(
@@ -413,20 +433,23 @@ private fun FeedPage(
  * of siblings per frame.
  */
 @Composable
-private fun DoubleTapHeart(spawn: HeartSpawn, onDone: (Int) -> Unit) {
+private fun DoubleTapHeart(spawn: HeartSpawn, onDone: (Int) -> Unit, modifier: Modifier = Modifier) {
     val progress = remember(spawn.key) { Animatable(0f) }
     LaunchedEffect(spawn.key) {
         progress.animateTo(1f, tween(1150, easing = LinearEasing))
         onDone(spawn.key)
     }
+    // NaN means "no tap point" — the rail button — and the caller has aligned
+    // us to the middle of the card instead, so only the float-up is applied.
+    val centred = spawn.x.isNaN()
     val side = rdp(110)
     Box(
-        Modifier
+        modifier
             .size(side)
             .graphicsLayer {
                 val p = progress.value
-                translationX = spawn.x - size.width / 2f
-                translationY = spawn.y - size.height / 2f - 130f * density * p
+                translationX = if (centred) 0f else spawn.x - size.width / 2f
+                translationY = (if (centred) 0f else spawn.y - size.height / 2f) - 130f * density * p
                 val pop = if (p < 0.14f) 0.4f + (p / 0.14f) * 0.75f else 1.15f - 0.15f * ((p - 0.14f) / 0.86f)
                 scaleX = pop
                 scaleY = pop
@@ -791,25 +814,3 @@ internal fun MuteButton(
     }
 }
 
-@Composable
-internal fun PageDots(
-    count: Int,
-    index: Int,
-    modifier: Modifier = Modifier,
-) {
-    if (count <= 1) return
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(rdp(4)),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        repeat(count) { i ->
-            Box(
-                Modifier
-                    .size(width = rdp(3), height = if (i == index) rdp(16) else rdp(4))
-                    .clip(CircleShape)
-                    .background(if (i == index) Color.White else Color.White.copy(alpha = 0.3f)),
-            )
-        }
-    }
-}

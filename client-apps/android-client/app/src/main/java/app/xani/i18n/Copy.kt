@@ -346,6 +346,7 @@ class Copy(private val lang: String) {
         const val InboxSystem = "inbox.system"
         const val InboxTypeSearch = "inbox.type_search"
         const val InboxNoResults = "inbox.no_results"
+        const val InboxPeople = "inbox.people"
         const val InboxSeen = "inbox.seen"
         const val InboxDelivered = "inbox.delivered"
         const val InboxRecents = "inbox.recents"
@@ -737,7 +738,7 @@ private val En = mapOf(
     Copy.InboxChats to "Chats",
     Copy.InboxNotifications to "Notifications",
     Copy.InboxActivity to "Activity",
-    Copy.InboxSearch to "Search users, sounds, videos…",
+    Copy.InboxSearch to "Search messages and people",
     Copy.InboxPinned to "PINNED",
     Copy.InboxAll to "ALL MESSAGES",
     Copy.InboxArchived to "Archived",
@@ -787,6 +788,7 @@ private val En = mapOf(
     Copy.InboxSystem to "SYSTEM",
     Copy.InboxTypeSearch to "Type to search messages",
     Copy.InboxNoResults to "No results for \"{q}\"",
+    Copy.InboxPeople to "People",
     Copy.InboxSeen to "Seen",
     Copy.InboxDelivered to "Delivered",
     Copy.InboxRecents to "Recents",

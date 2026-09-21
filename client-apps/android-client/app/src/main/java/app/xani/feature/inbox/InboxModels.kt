@@ -74,6 +74,8 @@ data class InboxChat(
     val peerId: Long = 0L,
     /** Storage key or absolute URL; empty paints initials. */
     val avatarUrl: String = "",
+    /** Their "what's on your mind", shown on the chat's profile pane. */
+    val status: String = "",
     val online: Boolean = false,
     /** Epoch ms of their last device leaving; 0 while online or unknown. */
     val lastSeenAt: Long = 0L,

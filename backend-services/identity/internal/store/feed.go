@@ -87,15 +87,18 @@ type Author struct {
 	AvatarURL     string
 	Verified      bool
 	FollowerCount int32
+	// Status is the one-line "what's on your mind": it belongs to the person,
+	// so it travels with them onto a card, a search hit or a chat header.
+	Status string
 }
 
 // authorCols is the Author projection; every people list uses it.
 const authorCols = `u.id, u.username, coalesce(p.full_name,''), coalesce(p.avatar_url,''),
-	u.email_verified_at IS NOT NULL, u.follower_count`
+	u.email_verified_at IS NOT NULL, u.follower_count, coalesce(p.status,'')`
 
 func scanAuthor(row rowScanner) (Author, error) {
 	var a Author
-	err := row.Scan(&a.ID, &a.Username, &a.FullName, &a.AvatarURL, &a.Verified, &a.FollowerCount)
+	err := row.Scan(&a.ID, &a.Username, &a.FullName, &a.AvatarURL, &a.Verified, &a.FollowerCount, &a.Status)
 	return a, err
 }
 

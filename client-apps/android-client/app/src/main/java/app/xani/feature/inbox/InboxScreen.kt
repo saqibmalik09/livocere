@@ -408,19 +408,44 @@ private fun ChatList(
     val pinned = inbox.pinned.value
     val muted = inbox.muted.value
     val archived = inbox.archived.value
+    val searching = query.isNotBlank()
+    // A chat matches on who it is with *or* on something said in it, which is
+    // how people actually look for a conversation ("where did she send the
+    // address?"). Both sides are already on the device, so it answers per
+    // keystroke with no request.
     val filtered = remember(query, inbox.chats.size, archived, pinned, seq) {
-        inbox.chats.filter { it.id !in archived && (query.isBlank() || it.name.contains(query, true) || it.handle.contains(query, true)) }
-            .sortedByDescending { if (it.id in pinned) 1 else 0 }
+        inbox.chats.filter { c ->
+            c.id !in archived && (!searching || c.name.contains(query, true) || c.handle.contains(query, true) || inbox.mentions(c.id, query))
+        }.sortedByDescending { if (it.id in pinned) 1 else 0 }
     }
     val pinnedChats = remember(filtered, pinned) { filtered.filter { it.id in pinned } }
     val restChats = remember(filtered, pinned) { filtered.filter { it.id !in pinned } }
     val archivedChats = remember(inbox.chats.size, archived, seq) { inbox.chats.filter { it.id in archived } }
+    val typingNow = inbox.typing.value
+
+    // …and accounts the user has never messaged, so "start a chat with X" does
+    // not mean going through the "+" screen first.
+    LaunchedEffect(query) { inbox.searchPeople(if (searching) query else "") }
+    val known = remember(inbox.chats.size, seq) { inbox.chats.mapNotNull { it.peerId.takeIf { p -> p != 0L } }.toSet() }
+    val newPeople = if (searching) inbox.peopleResults.value.filter { it.peerId !in known } else emptyList()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = bottom + rdp(72)),
     ) {
-        item(key = "stories") {
+        if (searching) {
+            if (filtered.isEmpty() && newPeople.isEmpty()) {
+                item(key = "no-hits") {
+                    XaniText(
+                        copy.t(Copy.InboxNoResults, "q" to query),
+                        Type.Caption,
+                        color = Colors.Muted,
+                        modifier = Modifier.fillMaxWidth().padding(rdp(28)),
+                        align = TextAlign.Center,
+                    )
+                }
+            }
+        } else item(key = "stories") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -480,7 +505,7 @@ private fun ChatList(
                 XaniText(copy.t(Copy.InboxPinned), Type.Micro, color = Colors.Muted, modifier = Modifier.padding(horizontal = rdp(20), vertical = rdp(6)), fontSizeOverride = 12f)
             }
             items(pinnedChats, key = { it.id }, contentType = { "chat" }) { chat ->
-                ChatRow(chat, muted = chat.id in muted, pinned = true, onOpen = { onOpen(chat.id) }, onContext = { onContext(chat.id) })
+                ChatRow(chat, muted = chat.id in muted, pinned = true, typing = chat.id in typingNow, onOpen = { onOpen(chat.id) }, onContext = { onContext(chat.id) })
             }
         }
         if (restChats.isNotEmpty()) {
@@ -488,10 +513,24 @@ private fun ChatList(
                 XaniText(copy.t(Copy.InboxAll), Type.Micro, color = Colors.Muted, modifier = Modifier.padding(horizontal = rdp(20), vertical = rdp(6)), fontSizeOverride = 12f)
             }
             items(restChats, key = { it.id }, contentType = { "chat" }) { chat ->
-                ChatRow(chat, muted = chat.id in muted, pinned = false, onOpen = { onOpen(chat.id) }, onContext = { onContext(chat.id) })
+                ChatRow(chat, muted = chat.id in muted, pinned = false, typing = chat.id in typingNow, onOpen = { onOpen(chat.id) }, onContext = { onContext(chat.id) })
             }
         }
-        if (archivedChats.isNotEmpty()) {
+        if (newPeople.isNotEmpty()) {
+            item(key = "people-label") {
+                XaniText(copy.t(Copy.InboxPeople), Type.Micro, color = Colors.Muted, modifier = Modifier.padding(horizontal = rdp(20), vertical = rdp(6)), fontSizeOverride = 12f)
+            }
+            items(newPeople, key = { "p-${it.peerId}" }, contentType = { "person" }) { person ->
+                ChatRow(
+                    person,
+                    muted = false,
+                    pinned = false,
+                    onOpen = { onOpen(inbox.openDirect(person).id) },
+                    onContext = {},
+                )
+            }
+        }
+        if (archivedChats.isNotEmpty() && !searching) {
             item(key = "archived") {
                 Row(
                     Modifier
@@ -536,6 +575,7 @@ private fun ChatRow(
     muted: Boolean,
     pinned: Boolean,
     dim: Boolean = false,
+    typing: Boolean = false,
     onOpen: () -> Unit,
     onContext: () -> Unit,
 ) {
@@ -600,13 +640,30 @@ private fun ChatRow(
                 XaniText(chat.time, Type.Micro, color = Colors.Muted, fontSizeOverride = 12f)
             }
             Spacer(Modifier.height(rdp(3)))
-            XaniText(
-                chat.preview,
-                Type.Caption,
-                color = if (chat.unread > 0 && !muted) Color(0xFF7C3AED) else Colors.Sub,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            // What they are doing beats what they last said: while the other
+            // side is typing, the row says so instead of showing history.
+            if (typing) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    XaniText(
+                        chat.name.substringBefore(' ').ifBlank { chat.name } + " typing",
+                        Type.Caption,
+                        color = Dark.Accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(Modifier.width(rdp(4)))
+                    TypingDots(Dark.Accent, rdp(4))
+                }
+            } else {
+                XaniText(
+                    chat.preview,
+                    Type.Caption,
+                    color = if (chat.unread > 0 && !muted) Color(0xFF7C3AED) else Colors.Sub,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (chat.unread > 0 && !muted) {
             Spacer(Modifier.width(rdp(8)))

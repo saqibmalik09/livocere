@@ -90,6 +90,7 @@ import app.xani.ui.components.pressable
 import app.xani.ui.theme.Dark
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -197,6 +198,28 @@ class VoiceCapture(private val context: Context) {
         stop()?.delete()
     }
 }
+
+/**
+ * What kind of message a picked file becomes.
+ *
+ * The visual picker returns pictures and clips through one callback, and the
+ * server validates the bytes against the kind it is told, so the kind has to
+ * come from the file rather than from which button was pressed.
+ */
+fun attachmentKind(context: Context, uri: Uri): MsgKind {
+    val mime = runFeature("") { context.contentResolver.getType(uri).orEmpty() }
+    return when {
+        mime.startsWith("video/") -> MsgKind.Video
+        mime.startsWith("image/") -> MsgKind.Image
+        mime.startsWith("audio/") -> MsgKind.Voice
+        // Unknown type: the extension is the only hint left, and guessing
+        // "picture" on a clip is the one guess the server always rejects.
+        uri.toString().substringAfterLast('.', "").lowercase(Locale.US) in videoExts -> MsgKind.Video
+        else -> MsgKind.Image
+    }
+}
+
+private val videoExts = setOf("mp4", "mov", "m4v", "3gp", "webm", "mkv", "avi")
 
 data class CaptureLaunchers(
     val takePhoto: () -> Unit,

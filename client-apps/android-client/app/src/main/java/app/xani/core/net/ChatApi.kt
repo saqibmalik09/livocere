@@ -17,6 +17,8 @@ data class ChatPeer(
     val fullName: String,
     val avatarUrl: String,
     val verified: Boolean,
+    /** Their "what's on your mind"; empty when they have not set one. */
+    val status: String,
     val online: Boolean,
     /** Epoch ms of the last device leaving; 0 while online or unknown. */
     val lastSeenAt: Long,
@@ -30,6 +32,7 @@ data class ChatPeer(
             fullName = json.str("full_name"),
             avatarUrl = json.str("avatar_url"),
             verified = json.bool("verified"),
+            status = json.str("status"),
             online = json.bool("online"),
             lastSeenAt = json.epoch("last_seen_at"),
             blocked = json.bool("blocked"),

@@ -21,6 +21,7 @@ import app.xani.core.result.Envelope
 import app.xani.feature.profile.ProfileStore
 import app.xani.i18n.Copy
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -150,30 +151,45 @@ class InboxController private constructor(seed: InboxSnapshot) {
         appContext = context.applicationContext
         val me = ProfileStore.currentUserId
         if (me != 0L && me != userId) {
-            if (userId != 0L) reset()
+            if (userId != 0L) clearState()
             userId = me
         }
         if (live?.isActive != true) {
             live = scope.launch {
                 launch { LiveFeed.chat.collect { onEvent(it) } }
                 launch { LiveFeed.connected.collectLatest { up -> if (up) resync() } }
+                // The shell attaches before the profile has necessarily landed,
+                // so the account may still be unknown here. The stream's first
+                // frame is the profile: take the id from it rather than leaving
+                // every "is this mine?" test answering no.
+                launch { LiveFeed.profile.collect { adoptAccount() } }
                 launch { expiryLoop() }
             }
         }
         if (loading.value) refresh()
     }
 
+    private fun adoptAccount() {
+        val me = ProfileStore.currentUserId
+        if (me == 0L || me == userId) return
+        // Never through reset(): this runs inside the live job, which reset()
+        // cancels — the listener would take itself down mid-switch.
+        if (userId != 0L) clearState()
+        userId = me
+        refresh()
+    }
+
     /** Holds the realtime socket for as long as the caller's coroutine lives. */
     suspend fun observeLive(): Nothing = LiveFeed.hold()
 
     fun signedOut() {
-        reset()
+        live?.cancel()
+        live = null
+        clearState()
         userId = 0L
     }
 
-    private fun reset() {
-        live?.cancel()
-        live = null
+    private fun clearState() {
         outbox.values.forEach { it.job?.cancel() }
         outbox.clear()
         chats.clear()
@@ -212,6 +228,9 @@ class InboxController private constructor(seed: InboxSnapshot) {
     /** After a reconnect: refresh the list and pull what the open thread missed. */
     private fun resync() {
         refresh()
+        // The socket is back, so the network is: every queued send gets another
+        // go, not just the one in the thread on screen.
+        outbox.values.map { it.chatId }.distinct().forEach { flushOutbox(it) }
         val id = opened ?: return
         val conv = convOf[id] ?: return
         val last = thread(id).lastOrNull { it.id > 0 }
@@ -230,6 +249,19 @@ class InboxController private constructor(seed: InboxSnapshot) {
     }
 
     fun chat(id: Int): InboxChat? = chats.firstOrNull { it.id == id }
+
+    /**
+     * Whether anything said in this chat contains [q].
+     *
+     * Only the window already in memory is searched — the point is to find the
+     * conversation, and the thread's own search takes it from there. It runs
+     * per keystroke over a bounded list, so it never touches the network.
+     */
+    fun mentions(chatId: Int, q: String): Boolean {
+        if (q.isBlank()) return false
+        val list = threads[chatId] ?: return false
+        return list.any { it.text.contains(q, ignoreCase = true) }
+    }
 
     fun displayName(chat: InboxChat): String =
         nicknames[chat.handle]?.takeIf { it.isNotBlank() } ?: chat.name
@@ -264,6 +296,10 @@ class InboxController private constructor(seed: InboxSnapshot) {
         if (chatId != null) {
             vanishState.paint(vanishOf(convs[chatId]?.vanishSeconds ?: 0))
             markRead(chatId)
+            // Anything that ran out of retries while the app was backgrounded is
+            // still on screen with a clock on it. Opening the thread is the
+            // moment the user expects it to go: try again now.
+            flushOutbox(chatId)
         } else {
             stopTyping()
         }
@@ -579,8 +615,13 @@ class InboxController private constructor(seed: InboxSnapshot) {
         val conv = convOf[chatId] ?: return
         outbox.filter { it.value.chatId == chatId && it.value.job == null }.forEach { (clientId, p) ->
             val msg = thread(chatId).firstOrNull { it.id == p.localId } ?: run { outbox.remove(clientId); return@forEach }
-            val job = scope.launch { deliver(conv, chatId, clientId, msg) }
+            // LAZY, then start: the scope dispatches on Main.immediate, so an
+            // eager launch runs `deliver` inline and can finish — and clear the
+            // outbox entry — before the assignment below, which would then put
+            // a finished send back in the queue forever.
+            val job = scope.launch(start = CoroutineStart.LAZY) { deliver(conv, chatId, clientId, msg) }
             outbox[clientId] = p.copy(job = job)
+            job.start()
         }
     }
 
@@ -878,6 +919,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
             color = colorFor(c.peer.id),
             peerId = c.peer.id,
             avatarUrl = c.peer.avatarUrl,
+            status = c.peer.status,
             online = c.peer.online,
             lastSeenAt = c.peer.lastSeenAt,
             blocked = c.peer.blocked,
@@ -903,6 +945,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
         color = colorFor(p.id),
         peerId = p.id,
         avatarUrl = p.avatarUrl,
+        status = p.status,
     )
 
     /** Message seq by message id, for tick and receipt lookups. */
