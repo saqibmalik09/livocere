@@ -78,7 +78,7 @@ final class AuthController: ObservableObject {
         }
     }
 
-    func signInWithGoogle(onDone: @escaping () -> Void) {
+    func signInWithGoogle(onDone: @escaping (_ created: Bool) -> Void) {
         perform {
             guard let idToken = await Xani.google.idToken(), !idToken.isEmpty else {
                 // Cancelled, or this build has no Google provider wired.
@@ -93,6 +93,21 @@ final class AuthController: ObservableObject {
             )
             guard let session = self.unwrap(response) else { return }
             Xani.session.adopt(session)
+            onDone(session.created)
+        }
+    }
+
+    func completeSocialProfile(_ form: CompleteProfileForm, onDone: @escaping () -> Void) {
+        perform {
+            let response = await Xani.auth.completeSocialProfile(
+                fullName: form.fullName,
+                username: form.username,
+                birthday: form.birthday,
+                newPassword: form.password,
+                confirmPassword: form.confirmPassword
+            )
+            guard let payload = self.unwrap(response) else { return }
+            Xani.session.updateUser(payload.user)
             onDone()
         }
     }

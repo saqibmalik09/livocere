@@ -162,6 +162,33 @@ func (h *handlers) activatePassword(w http.ResponseWriter, r *http.Request, p pr
 		map[string]bool{"password_login_active": true})
 }
 
+func (h *handlers) completeSocialProfile(w http.ResponseWriter, r *http.Request, p principal) {
+	var req struct {
+		FullName        string `json:"full_name"`
+		Username        string `json:"username"`
+		Birthday        string `json:"birthday"`
+		NewPassword     string `json:"new_password"`
+		ConfirmPassword string `json:"confirm_password"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	user, err := h.svc.CompleteSocialProfile(r.Context(), p.UserID, auth.CompleteSocialInput{
+		FullName:        req.FullName,
+		Username:        req.Username,
+		Birthday:        req.Birthday,
+		NewPassword:     req.NewPassword,
+		ConfirmPassword: req.ConfirmPassword,
+	}, httpx.ClientIP(r))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Profile ready. You can also sign in with your username and password.",
+		map[string]any{"user": user})
+}
+
 // ─── recovery ────────────────────────────────────────────────────────────────
 
 // findAccount answers "which account is this?" with a masked hint. It never

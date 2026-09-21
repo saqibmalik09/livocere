@@ -3,11 +3,13 @@ import UIKit
 
 struct ProfileView: View {
     let device: DeviceClass
+    var onImmersive: (Bool) -> Void = { _ in }
 
     @Environment(\.brand) private var brand
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
     @Environment(\.feedBottomReserve) private var reserve
+    @EnvironmentObject private var session: SessionManager
     @StateObject private var store = ProfileStore.shared
 
     @State private var filter: ProfileFilter = .posts
@@ -97,7 +99,21 @@ struct ProfileView: View {
         .onAppear {
             status = store.snapshot.status
             draft = status
+            syncAccount()
         }
+        .onChange(of: session.state) { _ in syncAccount() }
+        .onChange(of: drawer) { _ in onImmersive(drawer || route != .home) }
+        .onChange(of: route) { _ in onImmersive(drawer || route != .home) }
+    }
+
+    private func syncAccount() {
+        guard case let .signedIn(user, _) = session.state else { return }
+        store.applyAccount(
+            displayName: user.fullName,
+            username: user.username,
+            email: user.email,
+            bio: user.bio
+        )
     }
 
     private var header: some View {
@@ -229,6 +245,9 @@ struct ProfileView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 10 * scale, style: .continuous))
                     }
                     .buttonStyle(PressScaleStyle())
+                }
+                if !store.snapshot.email.isEmpty {
+                    AppText(store.snapshot.email, style: Type.caption, color: ProfileTokens.muted)
                 }
 
                 if editing {

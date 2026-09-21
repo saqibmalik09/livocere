@@ -54,7 +54,13 @@ fun AuthFlow(
 
     fun startProvider(provider: String) {
         if (provider == "google") {
-            controller.signInWithGoogle(context) { enterApp() }
+            controller.signInWithGoogle(context) { created ->
+                if (created) {
+                    route = AuthRoute.CompleteProfile
+                } else {
+                    enterApp()
+                }
+            }
         } else {
             controller.reportUnsupportedProvider(provider)
         }
@@ -198,6 +204,19 @@ fun AuthFlow(
             onResend = controller::resendCode,
             onSkip = { enterApp() },
         )
+
+        AuthRoute.CompleteProfile -> {
+            val signedIn = authState as? AuthState.SignedIn
+            CompleteProfileScreen(
+                appName = brand.name,
+                user = signedIn?.user ?: Xani.session.lastKnownUser ?: app.xani.core.net.AccountUser.Empty,
+                busy = controller.busy,
+                error = controller.error,
+                onSubmit = { form ->
+                    controller.completeSocialProfile(form) { enterApp() }
+                },
+            )
+        }
 
         AuthRoute.Authenticated -> MainShell()
     }

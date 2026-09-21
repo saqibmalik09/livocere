@@ -107,7 +107,7 @@ class AuthController(private val scope: CoroutineScope) {
         }
     }
 
-    fun signInWithGoogle(context: Context, onDone: () -> Unit) {
+    fun signInWithGoogle(context: Context, onDone: (created: Boolean) -> Unit) {
         run {
             val idToken = Xani.google.idToken(context)
             if (idToken.isNullOrBlank()) {
@@ -120,6 +120,22 @@ class AuthController(private val scope: CoroutineScope) {
             val response = Xani.auth.signInWithGoogle(idToken, DialCountries.deviceIso(context))
             handle(response) { session ->
                 Xani.session.adopt(session)
+                onDone(session.created)
+            }
+        }
+    }
+
+    fun completeSocialProfile(form: CompleteProfileForm, onDone: () -> Unit) {
+        run {
+            val response = Xani.auth.completeSocialProfile(
+                fullName = form.fullName,
+                username = form.username,
+                birthday = form.birthday,
+                newPassword = form.password,
+                confirmPassword = form.confirmPassword,
+            )
+            handle(response) { user ->
+                Xani.session.updateUser(user)
                 onDone()
             }
         }

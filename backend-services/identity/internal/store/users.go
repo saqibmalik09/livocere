@@ -78,27 +78,35 @@ type Account struct {
 	Location  string
 	AvatarURL string
 	Bio       string
+	Birthday  string // YYYY-MM-DD, empty when unset
 }
 
 // GetAccount reads the user + profile in a single indexed join.
 func (s *Store) GetAccount(ctx context.Context, id int64) (Account, error) {
 	var a Account
+	var birthday *time.Time
 	err := s.pool.QueryRow(ctx,
 		`SELECT u.id, u.username, coalesce(u.email::text,''), coalesce(u.phone,''),
 		        coalesce(u.country,''), coalesce(u.country_id,0), u.state,
 		        u.email_verified_at IS NOT NULL, u.phone_verified_at IS NOT NULL, u.created_at,
 		        coalesce(p.full_name,''), coalesce(p.location,''),
-		        coalesce(p.avatar_url,''), coalesce(p.bio,'')
+		        coalesce(p.avatar_url,''), coalesce(p.bio,''), p.birthday
 		 FROM users u
 		 LEFT JOIN profiles p ON p.user_id = u.id
 		 WHERE u.id = $1`, id,
 	).Scan(&a.ID, &a.Username, &a.Email, &a.Phone, &a.Country, &a.CountryID, &a.State,
 		&a.EmailVerified, &a.PhoneVerified, &a.CreatedAt,
-		&a.FullName, &a.Location, &a.AvatarURL, &a.Bio)
+		&a.FullName, &a.Location, &a.AvatarURL, &a.Bio, &birthday)
 	if noRows(err) {
 		return Account{}, ErrNotFound
 	}
-	return a, err
+	if err != nil {
+		return Account{}, err
+	}
+	if birthday != nil {
+		a.Birthday = birthday.Format("2006-01-02")
+	}
+	return a, nil
 }
 
 // MarkEmailVerified is idempotent.
@@ -246,10 +254,47 @@ func (s *Store) ActivatePassword(ctx context.Context, userID int64, hash string)
 	return err
 }
 
+// UpdateSocialProfile writes display name, username and birthday for a social
+// onboarding completion. Username conflicts with other accounts return a unique
+// violation the service maps to a friendly error.
+func (s *Store) UpdateSocialProfile(ctx context.Context, userID int64, username, fullName string, birthday *time.Time) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx,
+		`UPDATE users SET username = $2, updated_at = now() WHERE id = $1`,
+		userID, username,
+	); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE profiles SET full_name = $2, birthday = $3, updated_at = now() WHERE user_id = $1`,
+		userID, fullName, birthday,
+	); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // UsernameTaken is a fast existence probe used by username generation.
 func (s *Store) UsernameTaken(ctx context.Context, username string) (bool, error) {
 	var one int
 	err := s.pool.QueryRow(ctx, `SELECT 1 FROM users WHERE username = $1`, username).Scan(&one)
+	if noRows(err) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// UsernameTakenByOther is true when another account already owns the username.
+func (s *Store) UsernameTakenByOther(ctx context.Context, username string, userID int64) (bool, error) {
+	var one int
+	err := s.pool.QueryRow(ctx,
+		`SELECT 1 FROM users WHERE username = $1 AND id <> $2`, username, userID,
+	).Scan(&one)
 	if noRows(err) {
 		return false, nil
 	}

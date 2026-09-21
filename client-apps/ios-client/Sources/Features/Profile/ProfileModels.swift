@@ -43,6 +43,7 @@ struct ProfileDraft {
 struct ProfileSnapshot {
     var displayName: String
     var username: String
+    var email: String
     var bio: String
     var status: String
     var gender: ProfileGender
@@ -123,6 +124,14 @@ final class ProfileStore: ObservableObject {
         )
     }
 
+    func applyAccount(displayName: String, username: String, email: String, bio: String = "") {
+        if displayName.isEmpty && username.isEmpty { return }
+        if !displayName.isEmpty { snapshot.displayName = displayName }
+        if !username.isEmpty { snapshot.username = username }
+        if !email.isEmpty { snapshot.email = email }
+        if !bio.isEmpty { snapshot.bio = bio }
+    }
+
     private static let seedPeople: [ProfilePerson] = [
         ProfilePerson(id: "1", name: "alex_k", handle: "@alex_k", initials: "AK", tintA: 0x8B5CF6, tintB: 0xEC4899, mutual: true, diamonds: "124"),
         ProfilePerson(id: "2", name: "zara_w", handle: "@zara_w", initials: "ZW", tintA: 0x10B981, tintB: 0x3B82F6, mutual: true, diamonds: "62"),
@@ -135,6 +144,7 @@ final class ProfileStore: ObservableObject {
     private static let seed = ProfileSnapshot(
         displayName: "Your Name",
         username: "you_xani",
+        email: "",
         bio: "✨ Creator · Dancer · Dreamer\n📍 Los Angeles, CA\n🔗 xani.app/you",
         status: "✨ Living the moment",
         gender: .preferNot,

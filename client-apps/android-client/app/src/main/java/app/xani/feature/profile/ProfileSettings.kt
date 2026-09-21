@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import app.xani.feature.main.LocalFeedBottomReserve
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -60,7 +61,7 @@ internal fun ProfileSettingsScreen(
             Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = rdp(40)),
+                .padding(bottom = rdp(40) + LocalFeedBottomReserve.current),
         ) {
             SettingsGroup(
                 title = copy.t(Copy.ProfileDrawerAccount),

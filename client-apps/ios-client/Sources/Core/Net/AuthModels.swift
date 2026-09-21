@@ -26,12 +26,13 @@ struct AccountUser: Decodable, Equatable {
     let avatarURL: String
     let location: String
     let bio: String
+    let birthday: String
     let country: Country?
 
     enum CodingKeys: String, CodingKey {
         case id, username, fullName, email, phone, emailVerified
         case avatarURL = "avatarUrl"
-        case location, bio, country
+        case location, bio, birthday, country
     }
 
     init(from decoder: Decoder) throws {
@@ -45,12 +46,13 @@ struct AccountUser: Decodable, Equatable {
         avatarURL = (try? container.decode(String.self, forKey: .avatarURL)) ?? ""
         location = (try? container.decode(String.self, forKey: .location)) ?? ""
         bio = (try? container.decode(String.self, forKey: .bio)) ?? ""
+        birthday = (try? container.decode(String.self, forKey: .birthday)) ?? ""
         country = try? container.decodeIfPresent(Country.self, forKey: .country)
     }
 
     private init() {
         id = ""; username = ""; fullName = ""; email = ""; phone = ""
-        emailVerified = false; avatarURL = ""; location = ""; bio = ""; country = nil
+        emailVerified = false; avatarURL = ""; location = ""; bio = ""; birthday = ""; country = nil
     }
 
     static let empty = AccountUser()
@@ -189,6 +191,11 @@ struct MeResponse: Decodable {
         user = (try? container.decode(AccountUser.self, forKey: .user)) ?? .empty
         access = (try? Access(from: decoder)) ?? .none
     }
+}
+
+/// Result of post-Google profile completion.
+struct CompleteSocialPayload: Decodable {
+    let user: AccountUser
 }
 
 /// Server bootstrap: the app name and which sign-in methods are live.

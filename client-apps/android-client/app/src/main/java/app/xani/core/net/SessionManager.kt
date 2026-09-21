@@ -131,6 +131,14 @@ class SessionManager internal constructor(
         _state.value = AuthState.SignedIn(session.user, session.access)
     }
 
+    /** Updates cached identity after profile completion without rotating tokens. */
+    fun updateUser(user: AccountUser) {
+        val access = currentAccess
+        lastKnownUser = user
+        store.saveUser(user, access)
+        _state.value = AuthState.SignedIn(user, access)
+    }
+
     /** User-initiated sign out. Revokes the family server-side, best effort. */
     fun signOut() {
         val refresh = tokens?.refreshToken

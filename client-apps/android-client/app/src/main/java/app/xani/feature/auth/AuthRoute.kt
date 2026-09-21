@@ -8,6 +8,7 @@ enum class AuthRoute {
     LogIn,
     ResetPassword,
     VerifyOtp,
+    CompleteProfile,
     Authenticated,
 }
 

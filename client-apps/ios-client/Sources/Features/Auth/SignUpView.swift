@@ -220,10 +220,10 @@ func ageYears(from birthday: Date, now: Date = Date()) -> Int? {
     Calendar.current.dateComponents([.year], from: birthday, to: now).year
 }
 
-private func defaultBirthday() -> Date {
+func defaultBirthday() -> Date {
     Calendar.current.date(byAdding: .year, value: -18, to: Date()) ?? Date()
 }
 
-private func earliestBirthday() -> Date {
+func earliestBirthday() -> Date {
     Calendar.current.date(byAdding: .year, value: -120, to: Date()) ?? Date.distantPast
 }

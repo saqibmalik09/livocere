@@ -140,6 +140,23 @@ struct AuthApi {
         ], authenticated: true)
     }
 
+    /// Post-Google onboarding: name, username, birthday + password.
+    func completeSocialProfile(
+        fullName: String,
+        username: String,
+        birthday: String,
+        newPassword: String,
+        confirmPassword: String
+    ) async -> ApiResponse<CompleteSocialPayload> {
+        await api.post("/v1/auth/profile/complete", body: [
+            "full_name": fullName,
+            "username": username,
+            "birthday": birthday,
+            "new_password": newPassword,
+            "confirm_password": confirmPassword,
+        ], authenticated: true, as: CompleteSocialPayload.self)
+    }
+
     @discardableResult
     func verifyEmail(code: String) async -> ApiResponse<EmptyPayload> {
         await api.post("/v1/auth/email/verify", body: ["code": code], authenticated: true)

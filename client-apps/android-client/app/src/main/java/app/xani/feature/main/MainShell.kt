@@ -40,6 +40,7 @@ fun MainShell() {
     var tab by rememberSaveable { mutableStateOf(MainTab.Home) }
     var visited by remember { mutableStateOf(setOf(MainTab.Home)) }
     var inboxImmersive by rememberSaveable { mutableStateOf(false) }
+    var profileImmersive by rememberSaveable { mutableStateOf(false) }
     var inboxUnread by rememberSaveable { mutableStateOf(0) }
     val reserve = feedBottomReserve()
     val pinOff = device.pinHomeOffTab
@@ -55,11 +56,14 @@ fun MainShell() {
     fun go(next: MainTab) {
         if (tab == next) return
         inboxImmersive = false
+        profileImmersive = false
         visited = visited + next
         tab = next
     }
 
-    val hideBar = (tab == MainTab.Inbox && inboxImmersive) || tab == MainTab.Create
+    val hideBar = (tab == MainTab.Inbox && inboxImmersive) ||
+        tab == MainTab.Create ||
+        (tab == MainTab.Profile && profileImmersive)
     val showHome = pinOff || tab == MainTab.Home
     fun keep(t: MainTab) = tab == t || (pinOff && t in visited)
 
@@ -103,7 +107,11 @@ fun MainShell() {
             if (keep(MainTab.Profile)) {
                 AlivePane(active = tab == MainTab.Profile) {
                     FeatureGate(name = "profile", light = chromeLight) {
-                        ProfileScreen(copy = copy, device = device)
+                        ProfileScreen(
+                            copy = copy,
+                            device = device,
+                            onImmersive = { profileImmersive = it },
+                        )
                     }
                 }
             }

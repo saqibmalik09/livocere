@@ -28,6 +28,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +48,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.xani.core.device.DeviceClass
+import app.xani.core.net.AuthState
 import app.xani.core.net.Xani
 import app.xani.feature.main.LocalFeedBottomReserve
 import app.xani.i18n.Copy
@@ -65,10 +68,24 @@ import app.xani.ui.theme.responsive
 fun ProfileScreen(
     copy: Copy,
     device: DeviceClass,
+    onImmersive: (Boolean) -> Unit = {},
 ) {
     var snapshot by remember { mutableStateOf(ProfileStore.load()) }
     val bottom = LocalFeedBottomReserve.current
     val handle = "@${snapshot.username}"
+
+    // Prefill from the live session whenever the signed-in user changes.
+    val authState by Xani.session.state.collectAsState()
+    LaunchedEffect(authState) {
+        val user = (authState as? AuthState.SignedIn)?.user ?: return@LaunchedEffect
+        ProfileStore.applyAccount(
+            displayName = user.fullName,
+            username = user.username,
+            email = user.email,
+            bio = user.bio,
+        )
+        snapshot = ProfileStore.load()
+    }
 
     var filter by rememberSaveable { mutableStateOf(ProfileFilter.Posts) }
     var sort by rememberSaveable { mutableStateOf(ProfileSort.Latest) }
@@ -81,6 +98,10 @@ fun ProfileScreen(
     var drawer by rememberSaveable { mutableStateOf(false) }
     var route by rememberSaveable { mutableStateOf(ProfileRoute.Home) }
     var statsKind by rememberSaveable { mutableStateOf(ProfileStatsKind.Following) }
+
+    LaunchedEffect(drawer, route) {
+        onImmersive(drawer || route != ProfileRoute.Home)
+    }
 
     val posts = remember(snapshot, sort, query, filter) {
         val raw = when (filter) {
@@ -347,6 +368,14 @@ private fun ProfileHeader(
                 ) {
                     XaniText(copy.t(Copy.ProfileCopy), Type.LabelBold, color = ProfileTokens.AccentDeep, fontSizeOverride = 11f)
                 }
+            }
+            if (snapshot.email.isNotBlank()) {
+                XaniText(
+                    snapshot.email,
+                    Type.Caption,
+                    color = ProfileTokens.Muted,
+                    modifier = Modifier.padding(top = rdp(4)),
+                )
             }
 
             if (editingStatus) {

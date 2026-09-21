@@ -172,13 +172,14 @@ extension AccountUser {
         self.init(
             id: id, username: username, fullName: fullName, email: email,
             phone: "", emailVerified: emailVerified, avatarURL: avatarURL,
-            location: "", bio: "", country: nil
+            location: "", bio: "", birthday: "", country: nil
         )
     }
 
     init(
         id: String, username: String, fullName: String, email: String, phone: String,
-        emailVerified: Bool, avatarURL: String, location: String, bio: String, country: Country?
+        emailVerified: Bool, avatarURL: String, location: String, bio: String,
+        birthday: String = "", country: Country?
     ) {
         self.id = id
         self.username = username
@@ -189,6 +190,7 @@ extension AccountUser {
         self.avatarURL = avatarURL
         self.location = location
         self.bio = bio
+        self.birthday = birthday
         self.country = country
     }
 }

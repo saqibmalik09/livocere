@@ -8,6 +8,7 @@ enum AuthRoute: String {
     case logIn
     case resetPassword
     case verifyOtp
+    case completeProfile
     case authenticated
 }
 

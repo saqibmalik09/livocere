@@ -40,10 +40,11 @@ data class AccountUser(
     val avatarUrl: String,
     val location: String,
     val bio: String,
+    val birthday: String,
     val country: Country?,
 ) {
     companion object {
-        val Empty = AccountUser(0, "", "", "", "", false, "", "", "", null)
+        val Empty = AccountUser(0, "", "", "", "", false, "", "", "", "", null)
 
         fun from(json: JSONObject) = AccountUser(
             id = json.id("id"),
@@ -55,6 +56,7 @@ data class AccountUser(
             avatarUrl = json.str("avatar_url"),
             location = json.str("location"),
             bio = json.str("bio"),
+            birthday = json.str("birthday"),
             country = json.obj("country")?.let(Country::from),
         )
     }

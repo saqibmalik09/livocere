@@ -133,6 +133,19 @@ struct AuthFlow: View {
                 onSkip: { enterApp() }
             )
 
+        case .completeProfile:
+            CompleteProfileView(
+                user: {
+                    if case let .signedIn(user, _) = session.state { return user }
+                    return session.lastKnownUser ?? .empty
+                }(),
+                busy: controller.busy,
+                error: controller.error,
+                onSubmit: { form in
+                    controller.completeSocialProfile(form) { enterApp() }
+                }
+            )
+
         case .authenticated:
             MainShell()
         }
@@ -143,7 +156,13 @@ struct AuthFlow: View {
             controller.reportUnsupportedProvider(provider)
             return
         }
-        controller.signInWithGoogle { enterApp() }
+        controller.signInWithGoogle { created in
+            if created {
+                go(.completeProfile)
+            } else {
+                enterApp()
+            }
+        }
     }
 
     private func enterApp() {

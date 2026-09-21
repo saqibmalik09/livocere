@@ -155,6 +155,7 @@ type UserView struct {
 	AvatarURL     string       `json:"avatar_url"`
 	Location      string       `json:"location"`
 	Bio           string       `json:"bio"`
+	Birthday      string       `json:"birthday,omitempty"` // YYYY-MM-DD
 	Country       *CountryView `json:"country"`
 	CreatedAt     time.Time    `json:"created_at"`
 }
@@ -516,6 +517,83 @@ func (s *Service) ActivatePassword(ctx context.Context, userID int64, newPasswor
 	return nil
 }
 
+// CompleteSocialInput is the post-Google onboarding form: identity fields plus
+// a password so the account can also sign in with email/username.
+type CompleteSocialInput struct {
+	FullName        string
+	Username        string
+	Birthday        string // YYYY-MM-DD
+	NewPassword     string
+	ConfirmPassword string
+}
+
+const minSocialAgeYears = 13
+
+// CompleteSocialProfile updates name/username/birthday and activates password
+// login for a freshly created Google account.
+func (s *Service) CompleteSocialProfile(ctx context.Context, userID int64, in CompleteSocialInput, ip string) (UserView, error) {
+	in.FullName = strings.TrimSpace(in.FullName)
+	in.Username = strings.TrimSpace(in.Username)
+	in.Birthday = strings.TrimSpace(in.Birthday)
+	switch {
+	case in.FullName == "" || len(in.FullName) > 80:
+		return UserView{}, httpx.E(http.StatusBadRequest, "invalid_full_name", "Enter your full name (max 80 characters).")
+	case !ValidUsername(in.Username):
+		return UserView{}, httpx.E(http.StatusBadRequest, "invalid_username", "Username must be 3-30 letters, numbers, dots or underscores.")
+	}
+	born, err := time.Parse("2006-01-02", in.Birthday)
+	if err != nil {
+		return UserView{}, httpx.E(http.StatusBadRequest, "invalid_birthday", "Enter a valid birthday.")
+	}
+	age := ageYears(born, time.Now())
+	if age < minSocialAgeYears {
+		return UserView{}, httpx.E(http.StatusForbidden, "underage", "You must be at least 13 to use this app.")
+	}
+	if in.NewPassword != in.ConfirmPassword {
+		return UserView{}, httpx.E(http.StatusBadRequest, "password_mismatch", "Passwords do not match.")
+	}
+	if err := password.CheckPolicy(in.NewPassword); err != nil {
+		return UserView{}, httpx.E(http.StatusBadRequest, "weak_password", "Password must be 8-128 characters.")
+	}
+
+	taken, err := s.store.UsernameTakenByOther(ctx, in.Username, userID)
+	if err != nil {
+		return UserView{}, fmt.Errorf("username probe: %w", err)
+	}
+	if taken {
+		return UserView{}, httpx.E(http.StatusConflict, "duplicate_username", "That username is taken.")
+	}
+
+	if err := s.store.UpdateSocialProfile(ctx, userID, in.Username, in.FullName, &born); err != nil {
+		if c, ok := store.UniqueViolation(err); ok {
+			return UserView{}, duplicateError(c)
+		}
+		return UserView{}, fmt.Errorf("update profile: %w", err)
+	}
+	if err := s.ActivatePassword(ctx, userID, in.NewPassword, in.ConfirmPassword, ip); err != nil {
+		var hx *httpx.Error
+		if errors.As(err, &hx) && hx.Code == "already_active" {
+			// Password was set on a previous attempt; profile update still counts.
+		} else {
+			return UserView{}, err
+		}
+	}
+
+	acct, err := s.store.GetAccount(ctx, userID)
+	if err != nil {
+		return UserView{}, fmt.Errorf("reload account: %w", err)
+	}
+	return s.userView(acct), nil
+}
+
+func ageYears(born, now time.Time) int {
+	years := now.Year() - born.Year()
+	if now.YearDay() < born.YearDay() {
+		years--
+	}
+	return years
+}
+
 // ─── refresh rotation with reuse detection ───────────────────────────────────
 
 // Refresh rotates a refresh token and returns a fresh session. A replayed
@@ -771,7 +849,7 @@ func (s *Service) userView(a store.Account) UserView {
 		ID: a.ID, Username: a.Username, FullName: a.FullName,
 		Email: a.Email, Phone: a.Phone, EmailVerified: a.EmailVerified,
 		AvatarURL: a.AvatarURL, Location: a.Location, Bio: a.Bio,
-		CreatedAt: a.CreatedAt,
+		Birthday: a.Birthday, CreatedAt: a.CreatedAt,
 	}
 	if a.CountryID != 0 {
 		if c, ok := s.ref.CountryByID(a.CountryID); ok {

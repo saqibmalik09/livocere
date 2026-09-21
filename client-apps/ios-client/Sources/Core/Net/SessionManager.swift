@@ -114,6 +114,19 @@ final class SessionManager: ObservableObject {
         state = .signedIn(session.user, session.access)
     }
 
+    /// Updates cached identity after profile completion without rotating tokens.
+    func updateUser(_ user: AccountUser) {
+        let access: Access
+        if case let .signedIn(_, current) = state {
+            access = current
+        } else {
+            access = .none
+        }
+        lastKnownUser = user
+        store.save(user: user, access: access)
+        state = .signedIn(user, access)
+    }
+
     /// User-initiated sign out. Revokes the family server-side, best effort.
     func signOut() {
         let refresh = tokens?.refreshToken

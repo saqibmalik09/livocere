@@ -15,6 +15,7 @@ struct MainShell: View {
     @SceneStorage("main.tab") private var stored = MainTab.home.rawValue
     @State private var visited: Set<MainTab> = [.home]
     @State private var inboxImmersive = false
+    @State private var profileImmersive = false
     @State private var inboxUnread = 0
     private let device = DeviceClass.current()
 
@@ -23,7 +24,7 @@ struct MainShell: View {
     var body: some View {
         let reserve = 70 * scale + insets.bottom
         let pinOff = device.pinHomeOffTab
-        let hideBar = (tab == .inbox && inboxImmersive) || tab == .create
+        let hideBar = (tab == .inbox && inboxImmersive) || tab == .create || (tab == .profile && profileImmersive)
         let chromeLight = tab.cinematic ? false : scheme != .dark
 
         ZStack {
@@ -61,7 +62,9 @@ struct MainShell: View {
             }
             if keep(.profile) {
                 alive(.profile) {
-                    FeatureGate(light: chromeLight) { ProfileView(device: device) }
+                    FeatureGate(light: chromeLight) {
+                        ProfileView(device: device, onImmersive: { profileImmersive = $0 })
+                    }
                 }
             }
 
@@ -84,6 +87,7 @@ struct MainShell: View {
     private func go(_ next: MainTab) {
         guard tab != next else { return }
         inboxImmersive = false
+        profileImmersive = false
         visited.insert(next)
         stored = next.rawValue
     }

@@ -98,6 +98,7 @@ data class ProfileDraft(
 data class ProfileSnapshot(
     val displayName: String,
     val username: String,
+    val email: String,
     val bio: String,
     val status: String,
     val gender: ProfileGender,
@@ -135,6 +136,22 @@ object ProfileStore {
     }
 
     fun load(): ProfileSnapshot = cached
+
+    /** Seeds display fields from the signed-in account (Google / email). */
+    fun applyAccount(
+        displayName: String,
+        username: String,
+        email: String,
+        bio: String = "",
+    ) {
+        if (displayName.isBlank() && username.isBlank()) return
+        cached = cached.copy(
+            displayName = displayName.ifBlank { cached.displayName },
+            username = username.ifBlank { cached.username },
+            email = email.ifBlank { cached.email },
+            bio = bio.ifBlank { cached.bio },
+        )
+    }
 
     fun save(draft: ProfileDraft) {
         cached = cached.copy(
@@ -174,6 +191,7 @@ private val SeedPeople = listOf(
 private val Seed = ProfileSnapshot(
     displayName = "Your Name",
     username = "you_xani",
+    email = "",
     bio = "✨ Creator · Dancer · Dreamer\n📍 Los Angeles, CA\n🔗 xani.app/you",
     status = "✨ Living the moment",
     gender = ProfileGender.PreferNot,

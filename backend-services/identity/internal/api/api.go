@@ -64,6 +64,7 @@ func New(svc *auth.Service, cache *settings.Cache) http.Handler {
 	// ─── authenticated: self service ───────────────────────────────────────
 	get("/v1/auth/me", readLimit, h.authed(h.me))
 	post("/v1/auth/password/activate", loginLimit, h.authed(h.activatePassword))
+	post("/v1/auth/profile/complete", loginLimit, h.authed(h.completeSocialProfile))
 	post("/v1/auth/email/verify", codeLimit, h.authed(h.verifyEmail))
 	post("/v1/auth/email/resend", codeLimit, h.authed(h.resendEmailCode))
 

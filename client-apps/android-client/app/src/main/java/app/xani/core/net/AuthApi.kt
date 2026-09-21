@@ -137,6 +137,30 @@ class AuthApi internal constructor(private val api: ApiClient) {
         authenticated = true,
     )
 
+    /**
+     * Post-Google onboarding: name, username, birthday + password so the account
+     * can also sign in with credentials.
+     */
+    suspend fun completeSocialProfile(
+        fullName: String,
+        username: String,
+        birthday: String,
+        newPassword: String,
+        confirmPassword: String,
+    ): ApiResponse<AccountUser> = api.post(
+        "/v1/auth/profile/complete",
+        jsonOf(
+            "full_name" to fullName,
+            "username" to username,
+            "birthday" to birthday,
+            "new_password" to newPassword,
+            "confirm_password" to confirmPassword,
+        ),
+        authenticated = true,
+    ) { data ->
+        data.obj("user")?.let(AccountUser::from) ?: AccountUser.Empty
+    }
+
     suspend fun verifyEmail(code: String): ApiResponse<Unit> =
         api.post("/v1/auth/email/verify", jsonOf("code" to code), authenticated = true)
 
