@@ -116,6 +116,18 @@ struct ProfileApi {
                       authenticated: true, as: UsernameCheck.self)
     }
 
+    /// Replaces the profile picture with `jpeg` and answers with the profile as
+    /// everyone will now see it.
+    ///
+    /// The bytes go up raw rather than as a multipart form: there is exactly one
+    /// field, and a form would cost a base64-ish envelope and a parse on both
+    /// ends for nothing. The server stores each upload under its own revision,
+    /// so the returned URL is a new key and no cache anywhere has to be purged.
+    func setAvatar(_ jpeg: Data) async -> ApiResponse<ProfileData> {
+        await api.putBytes("/v1/profile/avatar", body: jpeg, contentType: "image/jpeg",
+                           as: ProfileEnvelope.self).map(\.profile)
+    }
+
     /// Subscribes to profile and balance changes for the signed-in account. Runs
     /// until the calling task is cancelled.
     func stream(
@@ -123,6 +135,7 @@ struct ProfileApi {
         onBalance: @escaping @Sendable (Balance) -> Void,
         onPost: @escaping @Sendable (PostData) -> Void = { _ in },
         onPostGone: @escaping @Sendable (Int64) -> Void = { _ in },
+        onCounts: @escaping @Sendable (Int64, LiveCounts) -> Void = { _, _ in },
         onResync: @escaping @Sendable () -> Void
     ) async {
         await api.stream("/v1/profile/stream") { name, data in
@@ -148,6 +161,11 @@ struct ProfileApi {
                    let id = Int64(frame.data.postId) {
                     onPostGone(id)
                 }
+            case "counts":
+                if let frame = try? decoder.decode(Frame<OwnCounts>.self, from: data),
+                   let id = Int64(frame.data.postId) {
+                    onCounts(id, frame.data.resolved)
+                }
             case "resync":
                 onResync()
             default:
@@ -162,5 +180,16 @@ struct ProfileApi {
 
     private struct PostGone: Decodable {
         let postId: String
+    }
+
+    /// Engagement on one of the account's own posts, on the profile topic.
+    private struct OwnCounts: Decodable {
+        let postId: String
+        var counts: PostCounts?
+
+        var resolved: LiveCounts {
+            guard let c = counts else { return LiveCounts() }
+            return LiveCounts(likes: c.likes, comments: c.comments, saves: c.saves, shares: c.shares, views: c.views)
+        }
     }
 }

@@ -589,7 +589,10 @@ struct FeedPageView: View {
                     AppText(post.creator.initials, style: Type.wordmark, color: Color.white.opacity(0.18), sizeOverride: 96)
                 }
                 if post.kind == .video, let v = post.videoURL {
-                    FeedVideoView(url: v, playing: playing, muted: muted, fill: fill)
+                    FeedVideoView(url: v, playing: playing, muted: muted, fill: fill) { at, total in
+                        let id = post.id
+                        Task { @MainActor in FeedRepo.shared.noteWatch(id, position: at, duration: total) }
+                    }
                 }
             }
             .frame(width: w, height: h)

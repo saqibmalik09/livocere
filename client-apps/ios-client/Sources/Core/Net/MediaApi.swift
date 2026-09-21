@@ -354,6 +354,14 @@ struct MediaApi {
         await api.post("/v1/posts/\(postId)/save", body: ["on": on], authenticated: true, as: SaveEnvelope.self).map(\.save)
     }
 
+    /// Counts a watch. Fire-and-forget: the server stores one row per viewer per
+    /// post, so a duplicate is a cheap success and the caller never has to
+    /// remember across installs whether it already sent this.
+    @discardableResult
+    func view(_ postId: Int64) async -> ApiResponse<EmptyPayload> {
+        await api.post("/v1/posts/\(postId)/view", body: [:], authenticated: true)
+    }
+
     /// `sort` is "top" (most liked) or "" / "new" for newest first.
     func comments(_ postId: Int64, cursor: String = "", limit: Int = 30, sort: String = "") async -> ApiResponse<ItemsResponse<CommentData>> {
         var query = ["limit": String(limit)]
@@ -428,8 +436,10 @@ struct MediaApi {
         var counts: PostCounts?
 
         var resolved: LiveCounts {
-            guard let c = counts else { return LiveCounts(likes: like, comments: nil, saves: save, shares: nil) }
-            return LiveCounts(likes: c.likes, comments: c.comments, saves: c.saves, shares: c.shares)
+            guard let c = counts else {
+                return LiveCounts(likes: like, comments: nil, saves: save, shares: nil, views: nil)
+            }
+            return LiveCounts(likes: c.likes, comments: c.comments, saves: c.saves, shares: c.shares, views: c.views)
         }
     }
 }

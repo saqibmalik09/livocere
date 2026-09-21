@@ -14,14 +14,18 @@ struct FeedVideoView: UIViewRepresentable {
     let playing: Bool
     let muted: Bool
     var fill: Bool = true
+    /// Playback position and clip length, reported while this clip plays.
+    var onProgress: ((Double, Double) -> Void)?
 
     func makeUIView(context: Context) -> PlayerView {
         let v = PlayerView()
+        v.onProgress = onProgress
         v.load(url)
         return v
     }
 
     func updateUIView(_ v: PlayerView, context: Context) {
+        v.onProgress = onProgress
         if v.url != url { v.load(url) }
         v.layer.contentsGravity = fill ? .resizeAspectFill : .resizeAspect
         v.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
@@ -37,6 +41,8 @@ struct FeedVideoView: UIViewRepresentable {
         private var player: AVQueuePlayer?
         private var looper: AVPlayerLooper?
         private var readyObs: NSKeyValueObservation?
+        private var timeObs: Any?
+        var onProgress: ((Double, Double) -> Void)?
 
         override class var layerClass: AnyClass { AVPlayerLayer.self }
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
@@ -68,6 +74,18 @@ struct FeedVideoView: UIViewRepresentable {
                     UIView.animate(withDuration: 0.12) { self.alpha = 1 }
                 }
             }
+            // Twice a second is fine enough to spot a 20% threshold on the
+            // shortest clip the product allows, and AVFoundation only fires it
+            // while the player is actually running.
+            timeObs = p.addPeriodicTimeObserver(
+                forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
+                queue: .main
+            ) { [weak self] time in
+                guard let self, let item = self.player?.currentItem else { return }
+                let duration = item.duration.seconds
+                guard duration.isFinite, duration > 0 else { return }
+                self.onProgress?(time.seconds, duration)
+            }
         }
 
         func set(playing: Bool, muted: Bool) {
@@ -82,6 +100,8 @@ struct FeedVideoView: UIViewRepresentable {
 
         func tear() {
             readyObs = nil
+            if let timeObs { player?.removeTimeObserver(timeObs) }
+            timeObs = nil
             player?.pause()
             looper?.disableLooping()
             looper = nil

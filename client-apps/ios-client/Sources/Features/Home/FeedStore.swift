@@ -32,6 +32,7 @@ struct FeedPost: Identifiable, Equatable {
     var commentCount = 0
     var saveCount = 0
     var shareCount = 0
+    var viewCount: Int64 = 0
     var allowComments = true
     /// Server truth on first paint: the viewer follows this author.
     var following = false
@@ -45,6 +46,7 @@ struct LiveCounts: Equatable {
     var comments: Int?
     var saves: Int?
     var shares: Int?
+    var views: Int64?
 }
 
 enum LiveKind { case video, audio }
@@ -186,6 +188,7 @@ final class FeedRepo: ObservableObject {
         restore()
         LiveFeed.shared.listenPosts { [weak self] p in self?.onPostEvent(p) }
         LiveFeed.shared.listenPostsGone { [weak self] id in self?.onPostGone(id) }
+        LiveFeed.shared.listenCounts { [weak self] id, c in self?.applyCounts(id, c) }
     }
 
     func signedIn(_ id: Int64) {
@@ -210,6 +213,7 @@ final class FeedRepo: ObservableObject {
         commentSort = [:]
         counts = [:]
         countsOrder = []
+        counted = []
         unwatch()
         FollowStore.shared.signedOut()
         cursor = ""
@@ -331,6 +335,36 @@ final class FeedRepo: ObservableObject {
         }
     }
 
+    // MARK: - Views
+
+    /// Share of a clip that has to be watched before it counts as a view — 20
+    /// seconds of a 100-second video. The server reports the same number in
+    /// /v1/config; this is the floor if that read has not landed yet.
+    private let viewThreshold = 0.20
+
+    /// Posts this process has already counted a watch for, so a looping clip
+    /// sends one request and not one per lap. It is a hint, not the rule: the
+    /// server stores one row per viewer per post, so the count stays honest
+    /// across reinstalls and across devices no matter what this set says.
+    private var counted: Set<Int64> = []
+
+    /// Playback progress for the clip on screen, reported twice a second by
+    /// `FeedVideoView`.
+    ///
+    /// Position, not elapsed time, is what is measured, so scrubbing to the end
+    /// does not earn a view and leaving the phone paused does not either.
+    func noteWatch(_ postId: Int64, position: Double, duration: Double) {
+        guard postId > 0, duration > 0, position / duration >= viewThreshold else { return }
+        guard !counted.contains(postId) else { return }
+        counted.insert(postId)
+        Task {
+            let r = await Xani.media.view(postId)
+            // A failure that is not "your session ended" means the watch was
+            // real but unrecorded; allow the next lap to try again.
+            if r.error, !r.isSessionExpired { counted.remove(postId) }
+        }
+    }
+
     // MARK: - Reactions
 
     func toggleLike(_ id: Int64) { react(id, like: true) }
@@ -435,18 +469,20 @@ final class FeedRepo: ObservableObject {
 
     /// A counter frame for one post. The server sends the whole rail, so one
     /// frame repaints likes, comments and saves together.
-    private func applyCounts(_ postId: Int64, _ c: LiveCounts) {
+    func applyCounts(_ postId: Int64, _ c: LiveCounts) {
         patch(postId) { p in
             if let v = c.likes { p.likeCount = v }
             if let v = c.saves { p.saveCount = v }
             if let v = c.comments { p.commentCount = v }
             if let v = c.shares { p.shareCount = v }
+            if let v = c.views { p.viewCount = v }
         }
         note(postId) { cur in
             if let v = c.likes { cur.likes = v }
             if let v = c.saves { cur.saves = v }
             if let v = c.comments { cur.comments = v }
             if let v = c.shares { cur.shares = v }
+            if let v = c.views { cur.views = v }
         }
     }
 
@@ -619,6 +655,7 @@ final class FeedRepo: ObservableObject {
             liked: p.liked, saved: p.saved,
             likeCount: p.counts.likes, commentCount: p.counts.comments,
             saveCount: p.counts.saves, shareCount: p.counts.shares,
+            viewCount: p.counts.views,
             allowComments: p.allowComments,
             following: p.following
         )

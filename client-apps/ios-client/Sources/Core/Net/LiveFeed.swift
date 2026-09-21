@@ -21,6 +21,7 @@ final class LiveFeed {
     private var onBalance: [Token: (Balance) -> Void] = [:]
     private var onPost: [Token: (PostData) -> Void] = [:]
     private var onPostGone: [Token: (Int64) -> Void] = [:]
+    private var onCounts: [Token: (Int64, LiveCounts) -> Void] = [:]
     private var onResync: [Token: () -> Void] = [:]
     private var nextToken = 0
 
@@ -44,6 +45,13 @@ final class LiveFeed {
     @discardableResult
     func listenPostsGone(_ f: @escaping (Int64) -> Void) -> Token { let t = token(); onPostGone[t] = f; return t }
 
+    /// Engagement on one of the signed-in account's own posts — a stranger's
+    /// like, comment or counted watch. It arrives here rather than on the post's
+    /// own topic because the author is not watching their own post while
+    /// someone else is, and their grid still has to show the new number.
+    @discardableResult
+    func listenCounts(_ f: @escaping (Int64, LiveCounts) -> Void) -> Token { let t = token(); onCounts[t] = f; return t }
+
     @discardableResult
     func listenResync(_ f: @escaping () -> Void) -> Token { let t = token(); onResync[t] = f; return t }
 
@@ -64,6 +72,7 @@ final class LiveFeed {
         onBalance[t] = nil
         onPost[t] = nil
         onPostGone[t] = nil
+        onCounts[t] = nil
         onResync[t] = nil
     }
 
@@ -96,6 +105,7 @@ final class LiveFeed {
                 onBalance: { b in Task { @MainActor in self?.onBalance.values.forEach { $0(b) } } },
                 onPost: { p in Task { @MainActor in self?.onPost.values.forEach { $0(p) } } },
                 onPostGone: { id in Task { @MainActor in self?.onPostGone.values.forEach { $0(id) } } },
+                onCounts: { id, c in Task { @MainActor in self?.onCounts.values.forEach { $0(id, c) } } },
                 onResync: { Task { @MainActor in self?.onResync.values.forEach { $0() } } }
             )
         }

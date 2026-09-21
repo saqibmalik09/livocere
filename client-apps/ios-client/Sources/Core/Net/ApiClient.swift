@@ -125,7 +125,8 @@ actor ApiClient {
     func putBytes<T: Decodable>(
         _ path: String,
         body: Data,
-        sha256Hex: String,
+        sha256Hex: String = "",
+        contentType: String = "application/octet-stream",
         as type: T.Type
     ) async -> ApiResponse<T> {
         guard !baseURL.isEmpty, let url = buildURL(path: path, query: [:]) else {
@@ -139,8 +140,10 @@ actor ApiClient {
             var request = URLRequest(url: url)
             request.httpMethod = "PUT"
             request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-            request.setValue(sha256Hex, forHTTPHeaderField: "X-Part-Sha256")
+            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+            // Only the resumable pipeline checksums its parts; an avatar is one
+            // shot with nothing to resume, so there is nothing to verify against.
+            if !sha256Hex.isEmpty { request.setValue(sha256Hex, forHTTPHeaderField: "X-Part-Sha256") }
             request.setValue("Bearer \(bearer ?? "")", forHTTPHeaderField: "Authorization")
 
             let raw: RawResponse

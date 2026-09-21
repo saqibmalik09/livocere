@@ -45,6 +45,7 @@ enum CopyKey: String {
     case profileCoins, profileDiamonds, profileEdit, profileShare
     case profileLatest, profilePopular, profileSearch, profileName, profileStatus, profileWhatsOnMind, profileStatusTitle, profileCopied, profileUsernameLocked, profileUsernameAgainIn, profileBio
     case profileUsernameAvailable, profileUsernameTaken, profileUsernameRule, profileUsernameChecking, profileSaveFailed
+    case profilePhotoTitle, profilePhotoCamera, profilePhotoGallery, profilePhotoAdd, profilePhotoUploading
     case uploadPostingPct, uploadProcessing, uploadPosted, uploadFailed, uploadRetry, uploadCancel, uploadQueued
     case uploadFormTitle, uploadCaptionHint, uploadWhoCanSee, uploadPublic, uploadFriends, uploadPrivate
     case uploadAllowComments, uploadAllowDuet, uploadPostBtn, uploadDetails, uploadDuration, uploadSize
@@ -199,6 +200,9 @@ private let En: [CopyKey: String] = [
     .profileUsernameRule: "3–24 characters: letters, numbers, dot or underscore",
     .profileUsernameChecking: "Checking…",
     .profileSaveFailed: "Could not save. We put your profile back.",
+    .profilePhotoTitle: "Profile photo", .profilePhotoCamera: "Take a photo",
+    .profilePhotoGallery: "Choose from gallery", .profilePhotoAdd: "Add a photo",
+    .profilePhotoUploading: "Uploading…",
     .uploadPostingPct: "Posting… {pct}%", .uploadProcessing: "Finishing your post…", .uploadPosted: "Posted",
     .uploadFailed: "Couldn't post", .uploadRetry: "Retry", .uploadCancel: "Cancel", .uploadQueued: "Waiting…",
     .uploadFormTitle: "New post", .uploadCaptionHint: "Describe your post…", .uploadWhoCanSee: "Who can see this",

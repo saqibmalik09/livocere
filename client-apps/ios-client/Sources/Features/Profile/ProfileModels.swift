@@ -12,8 +12,8 @@ enum ProfileRoute { case home, edit, settings, stats }
 struct ProfilePost: Identifiable, Equatable {
     let id: Int64
     let color: UInt32
-    let views: String
-    let rank: Float
+    var views: String
+    var rank: Float
     var thumbURL: URL?
     var likes: String = "0"
     var kind: String = "video" // video | photo | text
@@ -41,6 +41,7 @@ final class MyPosts: ObservableObject {
     private init() {
         LiveFeed.shared.listenPosts { [weak self] p in self?.onEvent(p) }
         LiveFeed.shared.listenPostsGone { [weak self] id in self?.onGone(id) }
+        LiveFeed.shared.listenCounts { [weak self] id, c in self?.onCounts(id, c) }
     }
 
     func bind(_ id: Int64) {
@@ -102,6 +103,28 @@ final class MyPosts: ObservableObject {
         loaded = true
     }
 
+    /// Somebody else watched, liked or commented on one of these posts. The cell
+    /// repaints from the server's numbers while the author is looking at the
+    /// grid — no pull to refresh, no re-read of the page.
+    private func onCounts(_ postId: Int64, _ c: LiveCounts) {
+        guard let i = items.firstIndex(where: { $0.id == postId }) else { return }
+        var cell = items[i]
+        if let v = c.views { cell.views = FeedRepo.compact(v) }
+        if let v = c.likes {
+            cell.likes = FeedRepo.compact(Int64(v))
+            cell.rank = Float(v)
+        }
+        items[i] = cell
+        if var post = raw[postId] {
+            if let v = c.views { post.counts.views = v }
+            if let v = c.likes { post.counts.likes = v }
+            if let v = c.comments { post.counts.comments = v }
+            if let v = c.saves { post.counts.saves = v }
+            if let v = c.shares { post.counts.shares = v }
+            raw[postId] = post
+        }
+    }
+
     /// The author deleted this post: the cell goes, here and everywhere else.
     private func onGone(_ postId: Int64) {
         items.removeAll { $0.id == postId }
@@ -158,6 +181,8 @@ struct ProfileSnapshot {
     var email: String
     var bio: String
     var status: String
+    /// Storage key of the stored profile picture, empty until one is set.
+    var avatarUrl: String
     var gender: ProfileGender
     var verified: Bool
     var following: String
@@ -578,6 +603,7 @@ final class ProfileStore: ObservableObject {
         }
         if !data.username.isEmpty { next.username = data.username }
         if !data.email.isEmpty { next.email = data.email }
+        next.avatarUrl = data.avatarUrl
         next.verified = data.emailVerified
         next.coins = compact(data.balance.coins)
         next.diamonds = compact(data.balance.diamonds)
@@ -657,6 +683,7 @@ final class ProfileStore: ObservableObject {
         email: "",
         bio: "",
         status: "",
+        avatarUrl: "",
         gender: .preferNot,
         verified: false,
         following: "0",

@@ -24,6 +24,14 @@ struct CompleteProfileView: View {
     @State private var birthday = defaultBirthday()
     @State private var password = ""
     @State private var confirm = ""
+    @State private var photoSheet = false
+    @ObservedObject private var avatars = AvatarStore.shared
+
+    private var photoLabel: String {
+        if !avatars.error.isEmpty { return avatars.error }
+        if avatars.uploading { return Copy.t(.profilePhotoUploading) }
+        return Copy.t(.profilePhotoAdd)
+    }
 
     private var age: Int? { ageYears(from: birthday) }
     private var tooYoung: Bool { (age ?? 13) < 13 }
@@ -36,6 +44,15 @@ struct CompleteProfileView: View {
     }
 
     var body: some View {
+        ZStack {
+            form
+            if photoSheet {
+                AvatarPickerSheet(onClose: { photoSheet = false })
+            }
+        }
+    }
+
+    private var form: some View {
         AuthScaffold(background: Light.background) {
             VStack(spacing: 12 * scale) {
                 AppText("Finish your profile", style: Type.h1, color: Light.text, alignment: .center)
@@ -49,26 +66,14 @@ struct CompleteProfileView: View {
                     AppText(user.email, style: Type.caption, color: Light.muted, alignment: .center)
                 }
 
-                ZStack(alignment: .bottomTrailing) {
-                    Circle()
-                        .fill(Color(rgb: 0xF0EEFF))
-                        .frame(width: 90 * scale, height: 90 * scale)
-                        .overlay(BrandMark(side: 44 * scale))
-                        .overlay(Circle().stroke(ProfileTokens.hairline, lineWidth: 3 * scale))
-                    Circle()
-                        .fill(ProfileTokens.text)
-                        .frame(width: 28 * scale, height: 28 * scale)
-                        .overlay(
-                            VectorCanvas(
-                                [.data("M4 7h3l1-2h4l1 2h3v9H4V7z M9 11a3 3 0 106 0 3 3 0 00-6 0z", .stroke(.white, 1.4))],
-                                viewport: 20,
-                                side: 14 * scale
-                            )
-                        )
-                        .overlay(Circle().stroke(Color.white, lineWidth: 2 * scale))
-                }
-                .padding(.top, 8 * scale)
-                AppText("Add a profile photo", style: Type.caption, color: ProfileTokens.accentDeep)
+                // The picture is stored the moment it is picked, on its own
+                // endpoint — it is not part of this form's submit. Someone who
+                // abandons the rest of signup still has the face they chose,
+                // and a failed name or password never costs them the upload.
+                MyAvatar(size: 90, name: fullName.isEmpty ? username : fullName) { photoSheet = true }
+                    .padding(.top, 8 * scale)
+                AppText(photoLabel, style: Type.caption,
+                        color: avatars.error.isEmpty ? ProfileTokens.accentDeep : ProfileTokens.danger)
 
                 CountedField(value: $fullName, placeholder: "Full name", maxCharacters: 30)
                 CountedField(

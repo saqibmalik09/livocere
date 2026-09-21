@@ -107,6 +107,7 @@ struct PostViewerView: View {
             if let v = c.comments { p.commentCount = v }
             if let v = c.saves { p.saveCount = v }
             if let v = c.shares { p.shareCount = v }
+            if let v = c.views { p.viewCount = v }
             post = FeedRepo.withCounts(p)
         }
     }

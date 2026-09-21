@@ -18,6 +18,8 @@ struct ProfileView: View {
     @State private var showSearch = false
     @State private var query = ""
     @State private var statusSheet = false
+    /// Camera or gallery for the profile picture.
+    @State private var photoSheet = false
     @State private var toast = ""
     @State private var handleFlash = false
     @State private var drawer = false
@@ -33,7 +35,7 @@ struct ProfileView: View {
     private var handle: String { "@\(store.snapshot.username)" }
 
     private var immersive: Bool {
-        drawer || route != .home || statusSheet || viewing != nil || acting != nil || editing != nil
+        drawer || route != .home || statusSheet || photoSheet || viewing != nil || acting != nil || editing != nil
     }
 
     private var signedInID: String {
@@ -130,6 +132,12 @@ struct ProfileView: View {
                 .zIndex(40)
             }
 
+            if photoSheet {
+                AvatarPickerSheet(onClose: { photoSheet = false })
+                    .transition(.opacity)
+                    .zIndex(42)
+            }
+
             if let raw = viewing {
                 PostViewerView(initial: raw, onClose: { viewing = nil })
                     .transition(.opacity)
@@ -185,6 +193,7 @@ struct ProfileView: View {
         .onChange(of: drawer) { _ in onImmersive(immersive) }
         .onChange(of: route) { _ in onImmersive(immersive) }
         .onChange(of: statusSheet) { _ in onImmersive(immersive) }
+        .onChange(of: photoSheet) { _ in onImmersive(immersive) }
         .onChange(of: viewing?.id) { _ in onImmersive(immersive) }
         .onChange(of: acting?.id) { _ in onImmersive(immersive) }
         .onChange(of: editing?.id) { _ in onImmersive(immersive) }
@@ -227,6 +236,7 @@ struct ProfileView: View {
         case .signedOut:
             store.signedOut()
             mine.signedOut()
+            AvatarStore.shared.signedOut()
         default: break
         }
     }
@@ -312,21 +322,13 @@ struct ProfileView: View {
 
             VStack(spacing: 12 * scale) {
                 ZStack(alignment: .top) {
-                    ZStack(alignment: .bottomTrailing) {
-                        Circle()
-                            .fill(ProfileTokens.cta)
-                            .frame(width: 90 * scale, height: 90 * scale)
-                            .overlay(
-                                Circle()
-                                    .fill(Color(rgb: 0xF0EEFF))
-                                    .padding(3 * scale)
-                                    .overlay(BrandMark(side: 44 * scale))
-                            )
+                    ZStack(alignment: .bottomLeading) {
+                        MyAvatar(size: 90) { photoSheet = true }
                         Circle()
                             .fill(ProfileTokens.online)
                             .overlay(Circle().stroke(Color.white, lineWidth: 2.5 * scale))
                             .frame(width: 14 * scale, height: 14 * scale)
-                            .offset(x: -4 * scale, y: -4 * scale)
+                            .offset(x: 4 * scale, y: -4 * scale)
                     }
                     .padding(.top, 18 * scale)
 
