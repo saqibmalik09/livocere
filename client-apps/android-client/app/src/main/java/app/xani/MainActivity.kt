@@ -3,12 +3,14 @@ package app.xani
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.core.view.ViewCompat
+import app.xani.core.isolate.CrashLog
 import app.xani.core.net.CredentialGoogleSignIn
 import app.xani.core.net.Xani
 import app.xani.feature.auth.AuthFlow
@@ -39,6 +41,10 @@ class MainActivity : ComponentActivity() {
         // that follows — runs on a background dispatcher, so the splash still draws
         // immediately and the network never sits between process start and frame one.
         Xani.init(this, googleProvider = CredentialGoogleSignIn())
+
+        // If the process died last time, say why. `adb logcat -s XaniCrash` turns
+        // "it crashes when I post" into a stack trace without a crash SDK.
+        CrashLog.consume()?.let { Log.e("XaniCrash", "previous death:\n$it") }
 
         setContent {
             CompositionLocalProvider(LocalBrand provides brand) {

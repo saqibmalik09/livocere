@@ -2,6 +2,7 @@ package app.xani.core.net
 
 import android.content.Context
 import app.xani.BuildConfig
+import app.xani.core.isolate.CrashLog
 import app.xani.feature.profile.ProfileStore
 import app.xani.feature.upload.UploadManager
 
@@ -77,6 +78,9 @@ object Xani {
         synchronized(this) {
             if (initialized) return
             val app = context.applicationContext
+            // Before anything else: a death during startup is the one we most
+            // need the reason for.
+            CrashLog.install(app)
             deviceKey = DeviceIdentity.key(app)
             google = googleProvider
             api = ApiClient(baseUrl = baseUrl(), userAgent = userAgent())

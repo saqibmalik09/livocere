@@ -9,8 +9,10 @@ final class MediaConfig {
 
     private(set) var baseURL = ""
     private(set) var maxVideoSeconds = 600
-    private(set) var maxVideoBytes: Int64 = 2048 << 20
-    private(set) var maxImageBytes: Int64 = 25 << 20
+    // Fallbacks only, for the first launch before /v1/config answers. Kept equal to
+    // the server's defaults so a file the server would take is never refused here.
+    private(set) var maxVideoBytes: Int64 = 500 << 20
+    private(set) var maxImageBytes: Int64 = 500 << 20
     private(set) var maxCaption = 2200
 
     private let defaults = UserDefaults.standard

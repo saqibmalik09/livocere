@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
+import app.xani.core.isolate.runFeature
 import app.xani.core.net.MediaConfig
 import app.xani.core.net.PostForm
 import app.xani.feature.inbox.LocalThumb
@@ -90,6 +91,7 @@ fun PostFormScreen(
     var problem by remember { mutableStateOf<MediaProblem?>(null) }
     var probed by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
+    var posting by remember { mutableStateOf(false) }
     val slide = remember { Animatable(1f) }
 
     LaunchedEffect(Unit) { slide.animateTo(0f, tween(360, easing = FastOutSlowInEasing)) }
@@ -237,13 +239,19 @@ fun PostFormScreen(
                         if (canPost) Brush.horizontalGradient(listOf(Accent, Pink))
                         else Brush.horizontalGradient(listOf(Line, Line)),
                     )
-                    .pressable(enabled = canPost, pressedScale = 0.98f) {
+                    .pressable(enabled = canPost && !posting, pressedScale = 0.98f) {
                         val i = info ?: return@pressable
-                        UploadManager.enqueue(
-                            i,
-                            PostForm(caption = caption.trim(), visibility = visibility, allowComments = comments, allowDuet = duet),
-                        )
-                        onPosted()
+                        posting = true
+                        // Queueing must never take the app down with it: on a bad
+                        // handoff the form stays put and the user can press again.
+                        val queued = runFeature(false) {
+                            UploadManager.enqueue(
+                                i,
+                                PostForm(caption = caption.trim(), visibility = visibility, allowComments = comments, allowDuet = duet),
+                            )
+                            true
+                        }
+                        if (queued) onPosted() else posting = false
                     },
                 contentAlignment = Alignment.Center,
             ) {

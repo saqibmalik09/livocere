@@ -43,7 +43,14 @@ class UploadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        runFeature(Unit) { startForegroundCompat(build(0f, 0, active = true)) }
+        // The system started us as a foreground service, so it will kill the whole
+        // process if startForeground never lands (ForegroundServiceDidNotStartInTime).
+        // Swallowing that failure is not an option: either we go foreground or we
+        // stop right now and let the upload run while the app is alive.
+        if (!startForegroundCompat(build(0f, 0, active = true))) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (observe == null) {
             observe = scope.launch {
                 UploadManager.tasks.collectLatest { tasks ->
@@ -68,11 +75,18 @@ class UploadService : Service() {
         super.onDestroy()
     }
 
-    private fun startForegroundCompat(n: Notification) {
+    /** True once the notification is showing. Tries the typed call, then the plain one. */
+    private fun startForegroundCompat(n: Notification): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
+            val typed = runFeature(false) {
+                startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                true
+            }
+            if (typed) return true
+        }
+        return runFeature(false) {
             startForeground(NOTIFICATION_ID, n)
+            true
         }
     }
 

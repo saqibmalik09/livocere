@@ -23,6 +23,7 @@ object MediaConfig {
     private const val KEY_CAPTION = "caption"
     private const val KEY_AT = "at"
     private const val REFRESH_MS = 6 * 60 * 60 * 1000L
+    private const val DEFAULT_MB = 500L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val refreshing = Mutex()
@@ -38,12 +39,15 @@ object MediaConfig {
     var maxVideoSeconds: Int = 600
         private set
 
+    // Fallbacks only, for the first launch before /v1/config answers. Kept equal
+    // to the server's defaults so a file the server would take is never refused
+    // locally, and one it would reject is never uploaded for nothing.
     @Volatile
-    var maxVideoBytes: Long = 2048L shl 20
+    var maxVideoBytes: Long = DEFAULT_MB shl 20
         private set
 
     @Volatile
-    var maxImageBytes: Long = 25L shl 20
+    var maxImageBytes: Long = DEFAULT_MB shl 20
         private set
 
     @Volatile
@@ -56,8 +60,8 @@ object MediaConfig {
         prefs = p
         baseUrl = p.getString(KEY_BASE, "").orEmpty()
         maxVideoSeconds = p.getInt(KEY_VIDEO_SEC, 600)
-        maxVideoBytes = p.getInt(KEY_VIDEO_MB, 2048).toLong() shl 20
-        maxImageBytes = p.getInt(KEY_IMAGE_MB, 25).toLong() shl 20
+        maxVideoBytes = p.getInt(KEY_VIDEO_MB, DEFAULT_MB.toInt()).toLong() shl 20
+        maxImageBytes = p.getInt(KEY_IMAGE_MB, DEFAULT_MB.toInt()).toLong() shl 20
         maxCaption = p.getInt(KEY_CAPTION, 2200)
         if (baseUrl.isEmpty() || System.currentTimeMillis() - p.getLong(KEY_AT, 0L) > REFRESH_MS) {
             scope.launch { refresh() }
