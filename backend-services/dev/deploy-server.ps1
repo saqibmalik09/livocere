@@ -82,7 +82,7 @@ $url = "postgres://${DbUser}:${DbPass}@127.0.0.1:${PgPort}/${DbName}?sslmode=dis
     "PASETO_SEED=$seed"
     "CELL_ID=0"
     "WORKER_ID=0"
-    "GOOGLE_CLIENT_IDS="
+    "GOOGLE_CLIENT_IDS=478634587205-js6vd3832ag5sdtkndi9b9cjt2ad6feg.apps.googleusercontent.com,478634587205-kj50e24sv6buu7m66jhprl6ca73hk1ao.apps.googleusercontent.com"
 ) | Set-Content -Path $EnvFile -Encoding ascii
 Write-Step "wrote $EnvFile (user $DbUser, api :$ApiPort)"
 
