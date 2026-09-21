@@ -351,6 +351,8 @@ object UploadManager {
             val post = r.value
             if (post != null) {
                 finishComplete(task, post.id, post)
+                // The grid reserves its "Posting…" tile from this same event.
+                LiveFeed.emitPost(post)
                 return
             }
             when {
@@ -421,7 +423,10 @@ object UploadManager {
 
     private suspend fun refreshProcessing() {
         for (t in _tasks.value.filter { it.state == UploadState.Processing && it.postId != 0L }) {
-            Xani.media.post(t.postId).value?.let { finishComplete(t, it.id, it) }
+            Xani.media.post(t.postId).value?.let {
+                finishComplete(t, it.id, it)
+                if (it.isLive || it.isFailed) LiveFeed.emitPost(it)
+            }
         }
     }
 

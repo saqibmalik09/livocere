@@ -42,6 +42,13 @@ final class LiveFeed {
     @discardableResult
     func listenResync(_ f: @escaping () -> Void) -> Token { let t = token(); onResync[t] = f; return t }
 
+    /// A post state learned from a direct response (text post, complete call)
+    /// rather than the stream, fanned out on the same bus so the feed, the grid
+    /// and the posting strip update from one event whichever path it took.
+    func emitPost(_ post: PostData) {
+        onPost.values.forEach { $0(post) }
+    }
+
     func stopListening(_ t: Token) {
         onProfile[t] = nil
         onBalance[t] = nil

@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.xani.core.device.DeviceClass
+import app.xani.core.media.RemoteImage
 import app.xani.core.net.AuthState
 import app.xani.core.net.Xani
 import app.xani.feature.main.LocalFeedBottomReserve
@@ -85,9 +86,13 @@ fun ProfileScreen(
     LaunchedEffect(signedIn?.user?.id ?: 0L) {
         val user = signedIn?.user
         if (user == null) {
-            if (authState is AuthState.SignedOut) ProfileStore.signedOut()
+            if (authState is AuthState.SignedOut) {
+                ProfileStore.signedOut()
+                MyPosts.signedOut()
+            }
             return@LaunchedEffect
         }
+        MyPosts.bind(user.id)
         ProfileStore.signedIn(
             id = user.id,
             fullName = user.fullName,
@@ -135,14 +140,16 @@ fun ProfileScreen(
         onImmersive(drawer || route != ProfileRoute.Home || statusSheet)
     }
 
-    val posts = remember(snapshot, sort, query, filter) {
+    val mine by MyPosts.state.collectAsState()
+    val posts = remember(mine.items, sort, query, filter) {
         val raw = when (filter) {
-            ProfileFilter.Posts -> snapshot.posts
+            ProfileFilter.Posts -> mine.items.filter { !it.isPrivate }
+            ProfileFilter.Private -> mine.items.filter { it.isPrivate }
             else -> emptyList()
         }
         val sorted = if (sort == ProfileSort.Popular) raw.sortedByDescending { it.rank } else raw
         if (query.isBlank()) sorted
-        else sorted.filter { it.views.contains(query, ignoreCase = true) }
+        else sorted.filter { it.caption.contains(query, ignoreCase = true) || it.views.contains(query, ignoreCase = true) }
     }
 
     Box(Modifier.fillMaxSize().background(ProfileTokens.Bg)) {
@@ -183,8 +190,21 @@ fun ProfileScreen(
                     },
                 )
             }
+            if (posts.isEmpty() && mine.loaded && filter == ProfileFilter.Posts) {
+                item(span = { GridItemSpan(3) }, key = "empty") {
+                    XaniText(
+                        copy.t(Copy.ProfileNoPosts),
+                        Type.Caption,
+                        color = ProfileTokens.Muted,
+                        align = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = rdp(40)),
+                    )
+                }
+            }
             items(posts, key = { it.id }) { post ->
-                PostCell(post, device)
+                // Ask for the next page while the last row is still off-screen.
+                if (post.id == posts.lastOrNull()?.id) LaunchedEffect(post.id) { MyPosts.loadMore() }
+                PostCell(post, device, copy)
             }
         }
 
@@ -490,8 +510,13 @@ private fun ProfileHeader(
     }
 }
 
+/**
+ * One grid tile. The thumbnail paints over the author gradient (the gradient is
+ * what a text post — or a still-processing upload — shows); the like count sits
+ * bottom-left where the Figma tile keeps its counter.
+ */
 @Composable
-private fun PostCell(post: ProfilePost, device: DeviceClass) {
+private fun PostCell(post: ProfilePost, device: DeviceClass, copy: Copy) {
     val color = Color(post.color)
     Box(
         modifier = Modifier
@@ -510,6 +535,29 @@ private fun PostCell(post: ProfilePost, device: DeviceClass) {
             }
             .pressable(onClick = { }),
     ) {
+        if (post.thumbUrl.isNotEmpty()) {
+            RemoteImage(
+                url = post.thumbUrl,
+                modifier = Modifier.fillMaxSize(),
+                maxEdge = 360,
+                fallback = Color.Transparent,
+            )
+        } else if (post.kind == "text" && post.caption.isNotEmpty()) {
+            XaniText(
+                post.caption,
+                Type.LabelBold,
+                color = Color.White,
+                fontSizeOverride = 11f,
+                maxLines = 6,
+                overflow = TextOverflow.Ellipsis,
+                align = TextAlign.Center,
+                modifier = Modifier.align(Alignment.Center).padding(rdp(8)),
+            )
+        }
+        when (post.state) {
+            "processing" -> StateBadge(copy.t(Copy.HomePosting), Modifier.align(Alignment.Center))
+            "failed" -> StateBadge(copy.t(Copy.HomeFailed), Modifier.align(Alignment.Center))
+        }
         Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -517,10 +565,39 @@ private fun PostCell(post: ProfilePost, device: DeviceClass) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(rdp(3)),
         ) {
-            ProfileIco.Play(Color.White, rdp(10))
-            XaniText(post.views, Type.LabelBold, color = Color.White, fontSizeOverride = 10f)
+            ProfileIco.HeartSmall(Color.White, rdp(10))
+            XaniText(post.likes, Type.LabelBold, color = Color.White, fontSizeOverride = 10f)
+        }
+        if (post.kind == "video" && post.durationMs > 0) {
+            XaniText(
+                formatClip(post.durationMs),
+                Type.LabelBold,
+                color = Color.White,
+                fontSizeOverride = 9f,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(rdp(4)),
+            )
+        }
+        if (post.isPrivate) {
+            Box(Modifier.align(Alignment.TopEnd).padding(rdp(4))) { ProfileIco.LockTab(Color.White) }
         }
     }
+}
+
+@Composable
+private fun StateBadge(label: String, modifier: Modifier) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(rdp(8)))
+            .background(Color.Black.copy(alpha = 0.55f))
+            .padding(horizontal = rdp(8), vertical = rdp(4)),
+    ) {
+        XaniText(label, Type.LabelBold, color = Color.White, fontSizeOverride = 10f)
+    }
+}
+
+private fun formatClip(ms: Int): String {
+    val s = ms / 1000
+    return "%d:%02d".format(s / 60, s % 60)
 }
 
 @Composable

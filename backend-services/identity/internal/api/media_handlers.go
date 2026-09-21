@@ -169,15 +169,142 @@ func (h *handlers) postGet(w http.ResponseWriter, r *http.Request, p principal) 
 // postsMine is the caller's grid, keyset paginated.
 func (h *handlers) postsMine(w http.ResponseWriter, r *http.Request, p principal) {
 	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit <= 0 || limit > 50 {
-		limit = 24
-	}
-	items, next, err := h.media.Mine(r.Context(), p.UserID, before, limit)
+	items, next, err := h.media.Mine(r.Context(), p.UserID, before, queryLimit(r, 24, 50))
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
 	httpx.WriteList(w, "OK", items, next)
+}
+
+// postsByUser is another user's grid: live public posts only.
+func (h *handlers) postsByUser(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	items, next, err := h.media.UserPosts(r.Context(), p.UserID, id, before, queryLimit(r, 24, 50))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteList(w, "OK", items, next)
+}
+
+// postText publishes a text-only post.
+func (h *handlers) postText(w http.ResponseWriter, r *http.Request, p principal) {
+	var req struct {
+		Text          string `json:"text"`
+		Visibility    string `json:"visibility"`
+		AllowComments *bool  `json:"allow_comments"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	view, err := h.media.CreateText(r.Context(), p.UserID, media.CompleteInput{
+		Caption: req.Text, Visibility: req.Visibility, AllowComments: req.AllowComments,
+	})
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Posted.", map[string]any{"post": view})
+}
+
+// feed is the For You page. `cursor` empty = head.
+func (h *handlers) feed(w http.ResponseWriter, r *http.Request, p principal) {
+	items, next, err := h.media.Feed(r.Context(), p.UserID, r.URL.Query().Get("cursor"), queryLimit(r, 12, 30))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteList(w, "OK", items, next)
+}
+
+func (h *handlers) postLike(w http.ResponseWriter, r *http.Request, p principal) {
+	h.react(w, r, p, "like")
+}
+
+func (h *handlers) postSave(w http.ResponseWriter, r *http.Request, p principal) {
+	h.react(w, r, p, "save")
+}
+
+// react sets (on=true) or clears a like/save. Body: {"on": bool}. Missing body
+// means on=true so a bare POST from any client is a like.
+func (h *handlers) react(w http.ResponseWriter, r *http.Request, p principal, kind string) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	on := true
+	if r.ContentLength > 0 {
+		var req struct {
+			On *bool `json:"on"`
+		}
+		if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		if req.On != nil {
+			on = *req.On
+		}
+	}
+	view, err := h.media.React(r.Context(), p.UserID, id, kind, on)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{kind: view})
+}
+
+// postComments pages a post's comments, newest first.
+func (h *handlers) postComments(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	items, next, err := h.media.Comments(r.Context(), id, r.URL.Query().Get("cursor"), queryLimit(r, 30, 50))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteList(w, "OK", items, next)
+}
+
+// postComment adds a comment; answers with it and the post's new count.
+func (h *handlers) postComment(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		Body     string `json:"body"`
+		ParentID string `json:"parent_id"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	parent, _ := strconv.ParseInt(req.ParentID, 10, 64)
+	view, count, err := h.media.Comment(r.Context(), p.UserID, id, parent, req.Body)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"comment": view, "count": count})
+}
+
+func queryLimit(r *http.Request, def, max int) int {
+	n, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if n <= 0 || n > max {
+		return def
+	}
+	return n
 }
 

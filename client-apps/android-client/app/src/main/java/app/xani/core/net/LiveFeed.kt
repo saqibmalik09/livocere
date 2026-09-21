@@ -45,6 +45,15 @@ object LiveFeed {
     /** Fired when the server says the client fell behind: re-read, do not patch. */
     val resync: SharedFlow<Unit> = _resync
 
+    /**
+     * A post state the app learned from a direct response (text post, complete
+     * call) rather than the stream. Fanned out on the same bus so the feed, the
+     * grid and the posting strip update from one event, whichever path it took.
+     */
+    fun emitPost(post: PostData) {
+        _posts.tryEmit(post)
+    }
+
     private val lock = Any()
     private var holders = 0
     private var job: Job? = null

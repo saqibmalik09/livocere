@@ -126,7 +126,14 @@ private struct PostStudio: View {
                 CreateTextPostView(
                     onClose: { textPost = false },
                     onPost: { body in
-                        session.submit(CreateDraft(kind: .text, text: body))
+                        session.remember(CreateDraft(kind: .text, text: body))
+                        // No bytes to move: one request, live on return, fanned
+                        // out on the post bus so For You and the grid show it at once.
+                        Task {
+                            if let post = await Xani.media.postText(body).value {
+                                LiveFeed.shared.emitPost(post)
+                            }
+                        }
                         textPost = false
                         onClose()
                     }

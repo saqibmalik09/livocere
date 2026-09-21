@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +32,8 @@ import androidx.compose.ui.unit.dp
 import app.xani.core.device.DeviceClass
 import app.xani.core.device.rememberReduceMotion
 import app.xani.core.isolate.LocalFeatureHost
+import app.xani.core.net.AuthState
+import app.xani.core.net.Xani
 import app.xani.core.result.Envelope
 import app.xani.i18n.Copy
 import app.xani.ui.components.SearchIcon
@@ -62,11 +65,7 @@ fun HomeScreen(
     var lane by rememberSaveable { mutableStateOf(HomeLane.ForYou) }
     var muted by rememberSaveable { mutableStateOf(false) }
     var page by rememberSaveable { mutableIntStateOf(0) }
-    var liked by rememberSaveable { mutableStateOf(listOf<Int>()) }
-    var saved by rememberSaveable { mutableStateOf(listOf<Int>()) }
-    var followed by rememberSaveable {
-        mutableStateOf(listOf("@maya_creates", "@leo_street"))
-    }
+    var followed by rememberSaveable { mutableStateOf(listOf<String>()) }
     var paused by remember { mutableStateOf(false) }
     var holding by remember { mutableStateOf(false) }
     var overlay by remember { mutableStateOf(HomeOverlay.None) }
@@ -74,26 +73,40 @@ fun HomeScreen(
     var viewing by remember { mutableStateOf<LiveTile?>(null) }
     var minimized by remember { mutableStateOf<LiveTile?>(null) }
 
-    val likedSet = remember(liked) { liked.toSet() }
-    val savedSet = remember(saved) { saved.toSet() }
     val followedSet = remember(followed) { followed.toSet() }
 
-    val feed: Envelope<FeedPage> = when (lane) {
-        HomeLane.Live -> Envelope.empty()
-        HomeLane.Following -> host.run(Envelope.fail("unavailable", "feed")) {
-            FeedStore.following(followedSet)
+    // The feed: disk head paints first, the network replaces it, pages stream in
+    // ahead of the scroll. Liked/saved come from the cards themselves (server
+    // truth + the optimistic flip), so one event updates every surface.
+    val feedState by FeedRepo.state.collectAsState()
+    val authState by Xani.session.state.collectAsState()
+    LaunchedEffect((authState as? AuthState.SignedIn)?.user?.id ?: 0L) {
+        val user = (authState as? AuthState.SignedIn)?.user
+        if (user == null) {
+            if (authState is AuthState.SignedOut) FeedRepo.signedOut()
+            return@LaunchedEffect
         }
-        HomeLane.ForYou -> host.run(Envelope.fail("unavailable", "feed")) {
-            FeedStore.forYou()
-        }
+        FeedRepo.signedIn(user.id)
+        FeedRepo.ensureLoaded()
     }
+    LaunchedEffect(active, lane) {
+        if (active && lane != HomeLane.Live) FeedRepo.ensureLoaded()
+    }
+
+    val posts: List<FeedPost> = when (lane) {
+        HomeLane.Live -> emptyList()
+        HomeLane.Following -> remember(feedState.items, followedSet) {
+            feedState.items.filter { it.creator.handle in followedSet }
+        }
+        HomeLane.ForYou -> feedState.items
+    }
+    val likedSet = remember(posts) { posts.asSequence().filter { it.liked }.map { it.id }.toSet() }
+    val savedSet = remember(posts) { posts.asSequence().filter { it.saved }.map { it.id }.toSet() }
     val live: Envelope<List<LiveTile>> = if (lane == HomeLane.Live) {
         host.run(Envelope.fail("unavailable", "live")) { FeedStore.live() }
     } else {
         Envelope.empty()
     }
-
-    val posts = feed.data?.items.orEmpty()
     val liveTiles = live.data.orEmpty()
 
     // Leaving the surface releases gesture states — no stale pause/2× on return.
@@ -127,7 +140,11 @@ fun HomeScreen(
             }
             HomeLane.Following, HomeLane.ForYou -> {
                 if (posts.isEmpty()) {
-                    if (lane == HomeLane.Following) EmptyFollowing(copy)
+                    when {
+                        lane == HomeLane.Following -> EmptyFollowing(copy)
+                        feedState.refreshing && !feedState.loaded -> Unit // black until the head lands (sub-second)
+                        else -> EmptyFeed(copy, offline = feedState.offline, onRetry = { FeedRepo.refresh() })
+                    }
                 } else {
                     FeedPager(
                         posts = posts,
@@ -144,12 +161,13 @@ fun HomeScreen(
                         onPauseToggle = { paused = !paused },
                         onHold = { holding = it },
                         onMute = { muted = !muted },
-                        onLike = { id -> liked = liked.toggle(id) },
-                        onSave = { id -> saved = saved.toggle(id) },
+                        onLike = { id -> FeedRepo.toggleLike(id) },
+                        onSave = { id -> FeedRepo.toggleSave(id) },
                         onFollow = { handle -> followed = followed.toggle(handle) },
                         onPage = {
                             if (it != page) paused = false
                             page = it
+                            if (lane == HomeLane.ForYou) FeedRepo.onPage(it)
                         },
                         onComments = { post ->
                             overlayPost = post
@@ -232,13 +250,15 @@ fun HomeScreen(
         when (overlay) {
             HomeOverlay.Search -> FeedSearchPage(copy = copy, onClose = { overlay = HomeOverlay.None })
             HomeOverlay.Comments -> overlayPost?.let { post ->
-                val comments = host.run(Envelope.fail("unavailable", "comments")) {
-                    FeedStore.comments(post.id)
-                }
+                // The card in the list is the live one (count moves as comments land).
+                val current = posts.firstOrNull { it.id == post.id } ?: post
+                val allComments by FeedRepo.comments.collectAsState()
+                LaunchedEffect(post.id) { FeedRepo.loadComments(post.id) }
                 FeedCommentsSheet(
-                    post = post,
-                    comments = comments.data.orEmpty(),
+                    post = current,
+                    comments = allComments[post.id].orEmpty(),
                     copy = copy,
+                    onSend = { body -> FeedRepo.addComment(post.id, body) },
                     onClose = { overlay = HomeOverlay.None },
                 )
             }
@@ -387,8 +407,31 @@ private fun BellIcon() {
     )
 }
 
-private fun List<Int>.toggle(id: Int): List<Int> =
-    if (id in this) this - id else this + id
+/** Empty For You: nothing published yet, or offline with no cached head. */
+@Composable
+private fun EmptyFeed(copy: Copy, offline: Boolean, onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        XaniText(
+            text = copy.t(if (offline) Copy.HomeFeedOffline else Copy.HomeFeedEmpty),
+            style = Type.Label,
+            color = Color.White.copy(alpha = 0.5f),
+            align = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = rdp(32)),
+        )
+        if (offline) {
+            XaniText(
+                text = copy.t(Copy.HomeFeedRetry),
+                style = Type.LabelBold,
+                color = Color.White,
+                modifier = Modifier.padding(top = rdp(14)).pressable(onClick = onRetry),
+            )
+        }
+    }
+}
 
 private fun List<String>.toggle(value: String): List<String> =
     if (value in this) this - value else this + value

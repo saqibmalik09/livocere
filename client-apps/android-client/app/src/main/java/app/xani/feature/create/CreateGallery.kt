@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,10 +44,17 @@ import app.xani.feature.inbox.mediaReadPerms
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
+import app.xani.ui.theme.Dark
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+/** One device item. `uri` is the typed Video/Images URI so probes and uploads see the right MIME. */
+@Immutable
+internal data class GalleryItem(val uri: Uri, val video: Boolean, val durationMs: Long)
+
+private enum class GalleryFilter { All, Videos, Photos }
 
 @Composable
 internal fun DeviceGallery(
@@ -56,7 +64,8 @@ internal fun DeviceGallery(
 ) {
     val context = LocalContext.current
     var allowed by remember { mutableStateOf(hasMediaRead(context)) }
-    var items by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var items by remember { mutableStateOf<List<GalleryItem>>(emptyList()) }
+    var filter by remember { mutableStateOf(GalleryFilter.All) }
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         allowed = granted.values.any { it }
     }
@@ -66,6 +75,13 @@ internal fun DeviceGallery(
     }
     LaunchedEffect(allowed) {
         if (allowed) items = withContext(Dispatchers.IO) { loadDeviceMedia(context) }
+    }
+    val shown = remember(items, filter) {
+        when (filter) {
+            GalleryFilter.All -> items
+            GalleryFilter.Videos -> items.filter { it.video }
+            GalleryFilter.Photos -> items.filter { !it.video }
+        }
     }
     Column(
         Modifier
@@ -87,6 +103,14 @@ internal fun DeviceGallery(
             Spacer(Modifier.weight(1f))
             Box(Modifier.size(rdp(36)))
         }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = rdp(12), vertical = rdp(4)),
+            horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+        ) {
+            GalleryChip(copy.t(Copy.CreateGalleryAll), filter == GalleryFilter.All) { filter = GalleryFilter.All }
+            GalleryChip(copy.t(Copy.CreateGalleryVideos), filter == GalleryFilter.Videos) { filter = GalleryFilter.Videos }
+            GalleryChip(copy.t(Copy.CreateGalleryPhotos), filter == GalleryFilter.Photos) { filter = GalleryFilter.Photos }
+        }
         if (!allowed) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 XaniText(copy.t(Copy.InboxAllowPhotos), Type.Caption, color = Color.White.copy(alpha = 0.55f), fontSizeOverride = 14f)
@@ -99,27 +123,76 @@ internal fun DeviceGallery(
                 horizontalArrangement = Arrangement.spacedBy(rdp(3)),
                 verticalArrangement = Arrangement.spacedBy(rdp(3)),
             ) {
-                items(items, key = { it.toString() }, contentType = { "media" }) { uri ->
-                    LocalThumb(
-                        uri = uri.toString(),
-                        modifier = Modifier
+                items(shown, key = { it.uri.toString() }, contentType = { if (it.video) "video" else "photo" }) { item ->
+                    Box(
+                        Modifier
                             .aspectRatio(1f)
                             .clip(RoundedCornerShape(rdp(4)))
-                            .pressable { onPick(uri) },
-                        fallback = Color(0xFF2A2A2E),
-                        maxEdge = 220,
-                    )
+                            .pressable { onPick(item.uri) },
+                    ) {
+                        LocalThumb(
+                            uri = item.uri.toString(),
+                            modifier = Modifier.fillMaxSize(),
+                            fallback = Color(0xFF2A2A2E),
+                            maxEdge = 220,
+                        )
+                        if (item.video) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(rdp(4))
+                                    .clip(RoundedCornerShape(rdp(4)))
+                                    .background(Color.Black.copy(alpha = 0.6f))
+                                    .padding(horizontal = rdp(5), vertical = rdp(1)),
+                            ) {
+                                XaniText(
+                                    formatDuration(item.durationMs),
+                                    Type.LabelBold,
+                                    color = Color.White,
+                                    fontSizeOverride = 10f,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-private fun loadDeviceMedia(context: Context, limit: Int = 160): List<Uri> = runFeature(emptyList()) {
+@Composable
+private fun GalleryChip(label: String, on: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(rdp(16)))
+            .background(if (on) Color.White else Color.White.copy(alpha = 0.1f))
+            .pressable(onClick = onClick)
+            .padding(horizontal = rdp(14), vertical = rdp(6)),
+    ) {
+        XaniText(label, Type.LabelBold, color = if (on) Color.Black else Color.White, fontSizeOverride = 12f)
+    }
+}
+
+internal fun formatDuration(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    val m = s / 60
+    return if (m >= 60) "%d:%02d:%02d".format(m / 60, m % 60, s % 60) else "%d:%02d".format(m, s % 60)
+}
+
+/**
+ * Newest photos and videos together, one query. Each row becomes a typed
+ * Images/Video URI (not the generic files/ one) so `getType`, thumbnails and
+ * the upload probe all see the real item kind.
+ */
+private fun loadDeviceMedia(context: Context, limit: Int = 240): List<GalleryItem> = runFeature(emptyList()) {
     val uri = MediaStore.Files.getContentUri("external")
     context.contentResolver.query(
         uri,
-        arrayOf(MediaStore.Files.FileColumns._ID),
+        arrayOf(
+            MediaStore.Files.FileColumns._ID,
+            MediaStore.Files.FileColumns.MEDIA_TYPE,
+            MediaStore.Files.FileColumns.DURATION,
+        ),
         "${MediaStore.Files.FileColumns.MEDIA_TYPE}=? OR ${MediaStore.Files.FileColumns.MEDIA_TYPE}=?",
         arrayOf(
             MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
@@ -127,11 +200,17 @@ private fun loadDeviceMedia(context: Context, limit: Int = 160): List<Uri> = run
         ),
         "${MediaStore.Files.FileColumns.DATE_ADDED} DESC",
     )?.use { c ->
-        val out = ArrayList<Uri>(limit)
-        var n = 0
-        while (c.moveToNext() && n < limit) {
-            out.add(ContentUris.withAppendedId(uri, c.getLong(0)))
-            n += 1
+        val out = ArrayList<GalleryItem>(limit)
+        while (c.moveToNext() && out.size < limit) {
+            val id = c.getLong(0)
+            val video = c.getInt(1) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+            val duration = if (c.isNull(2)) 0L else c.getLong(2)
+            val typed = if (video) {
+                ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
+            } else {
+                ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+            }
+            out.add(GalleryItem(typed, video, duration))
         }
         out
     } ?: emptyList()

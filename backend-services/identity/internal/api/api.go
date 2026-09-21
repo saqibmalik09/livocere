@@ -118,8 +118,19 @@ func New(d Deps) http.Handler {
 	put("/v1/media/uploads/{id}/parts/{n}", partLimit, h.authed(h.mediaPart))
 	post("/v1/media/uploads/{id}/complete", loginLimit, h.authed(h.mediaComplete))
 	post("/v1/media/uploads/{id}/abort", loginLimit, h.authed(h.mediaAbort))
+	post("/v1/posts/text", loginLimit, h.authed(h.postText))
 	get("/v1/posts/mine", readLimit, h.authed(h.postsMine))
 	get("/v1/posts/{id}", readLimit, h.authed(h.postGet))
+	get("/v1/users/{id}/posts", readLimit, h.authed(h.postsByUser))
+
+	// ─── authenticated: feed + engagement ──────────────────────────────────
+	// The feed head is one shared cached read; deeper pages are keyset reads.
+	// Like/save are idempotent set-operations that answer with the true count.
+	get("/v1/feed", readLimit, h.authed(h.feed))
+	post("/v1/posts/{id}/like", typeLimit, h.authed(h.postLike))
+	post("/v1/posts/{id}/save", typeLimit, h.authed(h.postSave))
+	get("/v1/posts/{id}/comments", readLimit, h.authed(h.postComments))
+	post("/v1/posts/{id}/comments", loginLimit, h.authed(h.postComment))
 
 	// ─── authenticated + permission gated: roles and permissions ───────────
 	get("/v1/rbac/catalog", readLimit, h.authed(h.requirePerm("admin.view_dashboard", h.rbacCatalog)))

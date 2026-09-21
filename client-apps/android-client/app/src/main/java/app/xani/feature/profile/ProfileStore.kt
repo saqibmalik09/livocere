@@ -80,12 +80,20 @@ enum class ProfileRoute {
     Stats,
 }
 
+/** One grid cell. [views] doubles as the searchable label; [likes] is the count shown. */
 @Immutable
 data class ProfilePost(
-    val id: Int,
+    val id: Long,
     val color: Long,
     val views: String,
     val rank: Float,
+    val thumbUrl: String = "",
+    val likes: String = "0",
+    val kind: String = "video", // video | photo | text
+    val state: String = "live", // processing | live | failed
+    val caption: String = "",
+    val isPrivate: Boolean = false,
+    val durationMs: Int = 0,
 )
 
 @Immutable
@@ -637,14 +645,8 @@ private val Seed = ProfileSnapshot(
     beans = "0",
     balanceCoins = "0",
     usernameCooldownDays = 0,
-    posts = listOf(
-        ProfilePost(0, 0xFF7C3AED, "24.3K", 24.3f),
-        ProfilePost(1, 0xFF10B981, "18.1K", 18.1f),
-        ProfilePost(2, 0xFFEC4899, "41.2K", 41.2f),
-        ProfilePost(3, 0xFF0EA5E9, "9.7K", 9.7f),
-        ProfilePost(4, 0xFFF59E0B, "32.8K", 32.8f),
-        ProfilePost(5, 0xFF8B5CF6, "15.5K", 15.5f),
-    ),
+    // The grid is served by [MyPosts] from /v1/posts/mine, not this snapshot.
+    posts = emptyList(),
     people = SeedPeople,
     receivingDaily = ProfileReceivingSummary("340", "1,240", "18"),
     receivingWeekly = ProfileReceivingSummary("2.1K", "7.8K", "112"),

@@ -1,0 +1,296 @@
+package store
+
+import (
+	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// ─── feed reads ──────────────────────────────────────────────────────────────
+
+// ListFeed is the For You candidate read: live public posts, newest first,
+// keyset on id. It hits posts_feed_idx only. Ranking, when it arrives, takes
+// these rows as input; nothing about the storage contract changes.
+func (s *Store) ListFeed(ctx context.Context, beforeID int64, limit int) ([]Post, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	if beforeID <= 0 {
+		beforeID = 1<<63 - 1
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT `+postCols+` FROM posts
+		 WHERE state = $1 AND visibility = $2 AND id < $3
+		 ORDER BY id DESC LIMIT $4`, PostLive, VisibilityPublic, beforeID, limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanPosts(rows)
+}
+
+// AssetsByIDs loads a page's assets in one round trip.
+func (s *Store) AssetsByIDs(ctx context.Context, ids []int64) (map[int64]Asset, error) {
+	out := make(map[int64]Asset, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, owner_id, kind, state, source_key, source_bytes, mime, width, height, duration_ms,
+		        captured_at, attempts, error, created_at, ready_at
+		 FROM media_assets WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a Asset
+		if err := rows.Scan(&a.ID, &a.OwnerID, &a.Kind, &a.State, &a.SourceKey, &a.SourceBytes, &a.Mime, &a.Width, &a.Height,
+			&a.DurationMs, &a.CapturedAt, &a.Attempts, &a.Error, &a.CreatedAt, &a.ReadyAt); err != nil {
+			return nil, err
+		}
+		out[a.ID] = a
+	}
+	return out, rows.Err()
+}
+
+// RenditionsByAssets loads every produced file for a page of assets at once.
+func (s *Store) RenditionsByAssets(ctx context.Context, assetIDs []int64) (map[int64][]Rendition, error) {
+	out := make(map[int64][]Rendition, len(assetIDs))
+	if len(assetIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT asset_id, name, key, mime, width, height, bytes, bitrate
+		 FROM media_renditions WHERE asset_id = ANY($1) ORDER BY asset_id, name`, assetIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var r Rendition
+		if err := rows.Scan(&id, &r.Name, &r.Key, &r.Mime, &r.Width, &r.Height, &r.Bytes, &r.Bitrate); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], r)
+	}
+	return out, rows.Err()
+}
+
+// Author is the slice of a profile a feed card shows.
+type Author struct {
+	ID        int64
+	Username  string
+	FullName  string
+	AvatarURL string
+	Verified  bool
+}
+
+// AuthorsByIDs loads the authors of a page in one read.
+func (s *Store) AuthorsByIDs(ctx context.Context, ids []int64) (map[int64]Author, error) {
+	out := make(map[int64]Author, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT u.id, u.username, coalesce(p.full_name,''), coalesce(p.avatar_url,''), u.email_verified_at IS NOT NULL
+		 FROM users u LEFT JOIN profiles p ON p.user_id = u.id
+		 WHERE u.id = ANY($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a Author
+		if err := rows.Scan(&a.ID, &a.Username, &a.FullName, &a.AvatarURL, &a.Verified); err != nil {
+			return nil, err
+		}
+		out[a.ID] = a
+	}
+	return out, rows.Err()
+}
+
+// ViewerFlags answers "which of these did I like / save" for a page in two
+// primary-key probes.
+func (s *Store) ViewerFlags(ctx context.Context, userID int64, postIDs []int64) (liked, saved map[int64]bool, err error) {
+	liked = make(map[int64]bool, len(postIDs))
+	saved = make(map[int64]bool, len(postIDs))
+	if userID == 0 || len(postIDs) == 0 {
+		return liked, saved, nil
+	}
+	if err = s.markFlags(ctx, `SELECT post_id FROM post_likes WHERE user_id = $1 AND post_id = ANY($2)`, userID, postIDs, liked); err != nil {
+		return nil, nil, err
+	}
+	if err = s.markFlags(ctx, `SELECT post_id FROM post_saves WHERE user_id = $1 AND post_id = ANY($2)`, userID, postIDs, saved); err != nil {
+		return nil, nil, err
+	}
+	return liked, saved, nil
+}
+
+func (s *Store) markFlags(ctx context.Context, sql string, userID int64, ids []int64, into map[int64]bool) error {
+	rows, err := s.pool.Query(ctx, sql, userID, ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		into[id] = true
+	}
+	return rows.Err()
+}
+
+// ─── engagement writes ───────────────────────────────────────────────────────
+
+// SetReaction flips a like or save. Idempotent: liking twice is one like. The
+// counter moves only when a row actually appears or disappears, in the same
+// transaction, so display and truth cannot diverge. Returns the new count.
+func (s *Store) SetReaction(ctx context.Context, table string, postID, userID int64, on bool) (int32, error) {
+	var rowsTable, counter string
+	switch table {
+	case "like":
+		rowsTable, counter = "post_likes", "like_count"
+	case "save":
+		rowsTable, counter = "post_saves", "save_count"
+	default:
+		return 0, ErrNotFound
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Only live posts take reactions; the lock serialises counter updates.
+	var state int16
+	if err := tx.QueryRow(ctx, `SELECT state FROM posts WHERE id = $1 FOR UPDATE`, postID).Scan(&state); err != nil {
+		if noRows(err) {
+			return 0, ErrNotFound
+		}
+		return 0, err
+	}
+	if state != PostLive {
+		return 0, ErrNotFound
+	}
+	var changed int64
+	if on {
+		tag, err := tx.Exec(ctx,
+			`INSERT INTO `+rowsTable+` (post_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, postID, userID)
+		if err != nil {
+			return 0, err
+		}
+		changed = tag.RowsAffected()
+	} else {
+		tag, err := tx.Exec(ctx, `DELETE FROM `+rowsTable+` WHERE post_id = $1 AND user_id = $2`, postID, userID)
+		if err != nil {
+			return 0, err
+		}
+		changed = -tag.RowsAffected()
+	}
+	var count int32
+	if changed != 0 {
+		err = tx.QueryRow(ctx,
+			`UPDATE posts SET `+counter+` = GREATEST(0, `+counter+` + $2) WHERE id = $1 RETURNING `+counter, postID, changed,
+		).Scan(&count)
+	} else {
+		err = tx.QueryRow(ctx, `SELECT `+counter+` FROM posts WHERE id = $1`, postID).Scan(&count)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return count, tx.Commit(ctx)
+}
+
+// Comment is one visible comment.
+type Comment struct {
+	ID        int64
+	PostID    int64
+	UserID    int64
+	ParentID  int64
+	Body      string
+	LikeCount int32
+	CreatedAt time.Time
+}
+
+// AddComment inserts a comment and bumps the post counter atomically. Returns
+// the stored comment and the new count.
+func (s *Store) AddComment(ctx context.Context, c Comment) (Comment, int32, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return Comment{}, 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var state int16
+	var allow bool
+	if err := tx.QueryRow(ctx, `SELECT state, allow_comments FROM posts WHERE id = $1 FOR UPDATE`, c.PostID).Scan(&state, &allow); err != nil {
+		if noRows(err) {
+			return Comment{}, 0, ErrNotFound
+		}
+		return Comment{}, 0, err
+	}
+	if state != PostLive {
+		return Comment{}, 0, ErrNotFound
+	}
+	if !allow {
+		return Comment{}, 0, ErrCommentsOff
+	}
+	var parent *int64
+	if c.ParentID != 0 {
+		parent = &c.ParentID
+	}
+	if err := tx.QueryRow(ctx,
+		`INSERT INTO post_comments (id, post_id, user_id, parent_id, body) VALUES ($1, $2, $3, $4, $5)
+		 RETURNING created_at`, c.ID, c.PostID, c.UserID, parent, c.Body,
+	).Scan(&c.CreatedAt); err != nil {
+		return Comment{}, 0, err
+	}
+	var count int32
+	if err := tx.QueryRow(ctx,
+		`UPDATE posts SET comment_count = comment_count + 1 WHERE id = $1 RETURNING comment_count`, c.PostID,
+	).Scan(&count); err != nil {
+		return Comment{}, 0, err
+	}
+	return c, count, tx.Commit(ctx)
+}
+
+// ListComments pages a post's visible comments, newest first, keyset on id.
+func (s *Store) ListComments(ctx context.Context, postID, beforeID int64, limit int) ([]Comment, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 30
+	}
+	if beforeID <= 0 {
+		beforeID = 1<<63 - 1
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, post_id, user_id, coalesce(parent_id,0), body, like_count, created_at
+		 FROM post_comments WHERE post_id = $1 AND state = 1 AND id < $2
+		 ORDER BY id DESC LIMIT $3`, postID, beforeID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Comment
+	for rows.Next() {
+		var c Comment
+		if err := rows.Scan(&c.ID, &c.PostID, &c.UserID, &c.ParentID, &c.Body, &c.LikeCount, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// CreateTextPost publishes a text-only post; it is live immediately because
+// there is nothing to process.
+func (s *Store) CreateTextPost(ctx context.Context, p Post) (Post, error) {
+	return scanPost(s.pool.QueryRow(ctx,
+		`INSERT INTO posts (id, author_id, kind, caption, visibility, allow_comments, allow_duet, state, published_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, false, $7, now())
+		 RETURNING `+postCols,
+		p.ID, p.AuthorID, PostText, p.Caption, p.Visibility, p.AllowComments, PostLive))
+}

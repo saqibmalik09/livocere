@@ -42,6 +42,13 @@ struct Rendition: Decodable, Equatable {
 
     private enum CodingKeys: String, CodingKey { case key, mime, w, h, bytes, kbps }
 
+    init(key: String, mime: String, width: Int = 0, height: Int = 0) {
+        self.key = key
+        self.mime = mime
+        self.width = width
+        self.height = height
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         key = (try? c.decode(String.self, forKey: .key)) ?? ""
@@ -53,15 +60,68 @@ struct Rendition: Decodable, Equatable {
     }
 }
 
+/// The author slice a feed card shows.
+struct PostAuthor: Decodable, Equatable {
+    var id: Int64 = 0
+    var username: String = ""
+    var fullName: String = ""
+    var avatarUrl: String = ""
+    var verified: Bool = false
+
+    static let unknown = PostAuthor()
+
+    private enum CodingKeys: String, CodingKey { case id, username, fullName, avatarUrl, verified }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let s = try? c.decode(String.self, forKey: .id) { id = Int64(s) ?? 0 } else { id = (try? c.decode(Int64.self, forKey: .id)) ?? 0 }
+        username = (try? c.decode(String.self, forKey: .username)) ?? ""
+        fullName = (try? c.decode(String.self, forKey: .fullName)) ?? ""
+        avatarUrl = (try? c.decode(String.self, forKey: .avatarUrl)) ?? ""
+        verified = (try? c.decode(Bool.self, forKey: .verified)) ?? false
+    }
+}
+
+/// Display counters — straight off the post row.
+struct PostCounts: Decodable, Equatable {
+    var likes: Int = 0
+    var comments: Int = 0
+    var saves: Int = 0
+    var shares: Int = 0
+    var views: Int64 = 0
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey { case likes, comments, saves, shares, views }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        likes = (try? c.decode(Int.self, forKey: .likes)) ?? 0
+        comments = (try? c.decode(Int.self, forKey: .comments)) ?? 0
+        saves = (try? c.decode(Int.self, forKey: .saves)) ?? 0
+        shares = (try? c.decode(Int.self, forKey: .shares)) ?? 0
+        views = (try? c.decode(Int64.self, forKey: .views)) ?? 0
+    }
+}
+
 /// A post: what the author sees while it processes and what the feed plays.
 struct PostData: Decodable, Equatable {
     var id: Int64 = 0
+    var authorId: Int64 = 0
+    /// video · photo · text
     var kind: String = ""
     /// processing · live · failed · hidden · removed
     var state: String = "processing"
     var caption: String = ""
     var visibility: String = "public"
     var createdAt: String = ""
+    var author: PostAuthor = .unknown
+    var counts = PostCounts()
+    var liked = false
+    var saved = false
+    var allowComments = true
     var mediaState: String = ""
     var width: Int = 0
     var height: Int = 0
@@ -71,25 +131,57 @@ struct PostData: Decodable, Equatable {
 
     var isLive: Bool { state == "live" }
     var isFailed: Bool { state == "failed" }
+    var isVideo: Bool { kind == "video" }
+    var isText: Bool { kind == "text" }
 
     /// Best still for a grid cell.
     var thumbKey: String? {
         renditions["thumb"]?.key ?? renditions["poster"]?.key ?? renditions["md"]?.key
     }
 
-    private enum CodingKeys: String, CodingKey { case id, kind, state, caption, visibility, createdAt, media }
+    /// Full-screen still: the poster for video, the largest image otherwise.
+    var posterKey: String? {
+        renditions["poster"]?.key ?? renditions["full"]?.key ?? renditions["md"]?.key ?? renditions["thumb"]?.key
+    }
+
+    /// width / height; 9:16 when unknown.
+    var aspect: CGFloat { width > 0 && height > 0 ? CGFloat(width) / CGFloat(height) : 9.0 / 16.0 }
+
+    /// The tallest ladder rung that fits `maxHeight`; the smallest rung when nothing fits.
+    func videoKey(maxHeight: Int) -> String? {
+        var best: Rendition?
+        var smallest: Rendition?
+        for (name, r) in renditions where name.hasSuffix("p") && r.mime.hasPrefix("video/") {
+            if smallest == nil || r.height < smallest!.height { smallest = r }
+            if r.height <= maxHeight, best == nil || r.height > best!.height { best = r }
+        }
+        return (best ?? smallest)?.key
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, authorId, kind, state, caption, visibility, createdAt, media, author, counts, viewer, allowComments
+    }
     private enum MediaKeys: String, CodingKey { case state, w, h, durationMs, renditions, error }
+    private enum ViewerKeys: String, CodingKey { case liked, saved }
 
     init() {}
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         if let s = try? c.decode(String.self, forKey: .id) { id = Int64(s) ?? 0 } else { id = (try? c.decode(Int64.self, forKey: .id)) ?? 0 }
+        if let s = try? c.decode(String.self, forKey: .authorId) { authorId = Int64(s) ?? 0 } else { authorId = (try? c.decode(Int64.self, forKey: .authorId)) ?? 0 }
         kind = (try? c.decode(String.self, forKey: .kind)) ?? ""
         state = (try? c.decode(String.self, forKey: .state)) ?? "processing"
         caption = (try? c.decode(String.self, forKey: .caption)) ?? ""
         visibility = (try? c.decode(String.self, forKey: .visibility)) ?? "public"
         createdAt = (try? c.decode(String.self, forKey: .createdAt)) ?? ""
+        author = (try? c.decode(PostAuthor.self, forKey: .author)) ?? .unknown
+        counts = (try? c.decode(PostCounts.self, forKey: .counts)) ?? PostCounts()
+        allowComments = (try? c.decode(Bool.self, forKey: .allowComments)) ?? true
+        if let v = try? c.nestedContainer(keyedBy: ViewerKeys.self, forKey: .viewer) {
+            liked = (try? v.decode(Bool.self, forKey: .liked)) ?? false
+            saved = (try? v.decode(Bool.self, forKey: .saved)) ?? false
+        }
         if let m = try? c.nestedContainer(keyedBy: MediaKeys.self, forKey: .media) {
             mediaState = (try? m.decode(String.self, forKey: .state)) ?? ""
             width = (try? m.decode(Int.self, forKey: .w)) ?? 0
@@ -98,6 +190,54 @@ struct PostData: Decodable, Equatable {
             renditions = (try? m.decode([String: Rendition].self, forKey: .renditions)) ?? [:]
             error = (try? m.decode(String.self, forKey: .error)) ?? ""
         }
+    }
+}
+
+/// One page of posts.
+struct PostPage: Equatable {
+    var items: [PostData]
+    var next: String
+}
+
+/// One comment with its author.
+struct CommentData: Decodable, Equatable, Identifiable {
+    var id: Int64 = 0
+    var postId: Int64 = 0
+    var parentId: Int64 = 0
+    var author: PostAuthor = .unknown
+    var body: String = ""
+    var likes: Int = 0
+    var createdAt: String = ""
+
+    private enum CodingKeys: String, CodingKey { case id, postId, parentId, author, body, likes, createdAt }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func id64(_ k: CodingKeys) -> Int64 {
+            if let s = try? c.decode(String.self, forKey: k) { return Int64(s) ?? 0 }
+            return (try? c.decode(Int64.self, forKey: k)) ?? 0
+        }
+        id = id64(.id)
+        postId = id64(.postId)
+        parentId = id64(.parentId)
+        author = (try? c.decode(PostAuthor.self, forKey: .author)) ?? .unknown
+        body = (try? c.decode(String.self, forKey: .body)) ?? ""
+        likes = (try? c.decode(Int.self, forKey: .likes)) ?? 0
+        createdAt = (try? c.decode(String.self, forKey: .createdAt)) ?? ""
+    }
+}
+
+/// Server ack for a like/save: the true count the optimistic number snaps to.
+struct ReactionAck: Decodable, Equatable {
+    var on: Bool = true
+    var count: Int = 0
+
+    private enum CodingKeys: String, CodingKey { case on, count }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        on = (try? c.decode(Bool.self, forKey: .on)) ?? true
+        count = (try? c.decode(Int.self, forKey: .count)) ?? 0
     }
 }
 
@@ -123,6 +263,12 @@ struct PostForm: Equatable, Codable {
 
 private struct UploadEnvelope: Decodable { let upload: UploadSession }
 private struct PostEnvelope: Decodable { let post: PostData }
+private struct LikeEnvelope: Decodable { let like: ReactionAck }
+private struct SaveEnvelope: Decodable { let save: ReactionAck }
+private struct CommentEnvelope: Decodable {
+    let comment: CommentData
+    let count: Int
+}
 
 /// Typed media endpoints. The upload protocol is: `open` → `putPart` for every
 /// part (parallel, any order, retried individually) → `complete`. `status` is the
@@ -169,10 +315,53 @@ struct MediaApi {
         await api.get("/v1/posts/\(id)", authenticated: true, as: PostEnvelope.self).map(\.post)
     }
 
-    func mine(before: Int64 = 0, limit: Int = 24) async -> ApiResponse<[PostData]> {
+    func mine(before: Int64 = 0, limit: Int = 24) async -> ApiResponse<PostPage> {
         var query = ["limit": String(limit)]
         if before > 0 { query["before"] = String(before) }
         return await api.get("/v1/posts/mine", query: query, authenticated: true,
-                             as: ItemsResponse<PostData>.self).map(\.items)
+                             as: ItemsResponse<PostData>.self).map { PostPage(items: $0.items, next: $0.nextCursor ?? "") }
+    }
+
+    func byUser(_ userId: Int64, before: Int64 = 0, limit: Int = 24) async -> ApiResponse<PostPage> {
+        var query = ["limit": String(limit)]
+        if before > 0 { query["before"] = String(before) }
+        return await api.get("/v1/users/\(userId)/posts", query: query, authenticated: true,
+                             as: ItemsResponse<PostData>.self).map { PostPage(items: $0.items, next: $0.nextCursor ?? "") }
+    }
+
+    /// The For You page; empty cursor is the head.
+    func feed(cursor: String = "", limit: Int = 12) async -> ApiResponse<PostPage> {
+        var query = ["limit": String(limit)]
+        if !cursor.isEmpty { query["cursor"] = cursor }
+        return await api.get("/v1/feed", query: query, authenticated: true,
+                             as: ItemsResponse<PostData>.self).map { PostPage(items: $0.items, next: $0.nextCursor ?? "") }
+    }
+
+    func postText(_ text: String, visibility: String = "public") async -> ApiResponse<PostData> {
+        await api.post("/v1/posts/text", body: ["text": text, "visibility": visibility],
+                       authenticated: true, as: PostEnvelope.self).map(\.post)
+    }
+
+    func like(_ postId: Int64, on: Bool) async -> ApiResponse<ReactionAck> {
+        await api.post("/v1/posts/\(postId)/like", body: ["on": on], authenticated: true, as: LikeEnvelope.self).map(\.like)
+    }
+
+    func save(_ postId: Int64, on: Bool) async -> ApiResponse<ReactionAck> {
+        await api.post("/v1/posts/\(postId)/save", body: ["on": on], authenticated: true, as: SaveEnvelope.self).map(\.save)
+    }
+
+    func comments(_ postId: Int64, cursor: String = "", limit: Int = 30) async -> ApiResponse<ItemsResponse<CommentData>> {
+        var query = ["limit": String(limit)]
+        if !cursor.isEmpty { query["cursor"] = cursor }
+        return await api.get("/v1/posts/\(postId)/comments", query: query, authenticated: true,
+                             as: ItemsResponse<CommentData>.self)
+    }
+
+    /// Returns the stored comment and the post's new comment count.
+    func comment(_ postId: Int64, body: String, parentId: Int64 = 0) async -> ApiResponse<(CommentData, Int)> {
+        var payload: [String: Any] = ["body": body]
+        if parentId > 0 { payload["parent_id"] = String(parentId) }
+        return await api.post("/v1/posts/\(postId)/comments", body: payload, authenticated: true,
+                              as: CommentEnvelope.self).map { ($0.comment, $0.count) }
     }
 }

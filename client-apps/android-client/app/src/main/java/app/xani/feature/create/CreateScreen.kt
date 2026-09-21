@@ -59,6 +59,7 @@ import app.xani.feature.inbox.CameraPreview
 import app.xani.feature.inbox.LocalThumb
 import app.xani.feature.inbox.TextureHolder
 import app.xani.feature.upload.PostFormScreen
+import app.xani.feature.upload.TextPoster
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -232,7 +233,8 @@ private fun PostStudio(
             copy = copy,
             onClose = { textPost = false },
             onPost = { body ->
-                CreateSession.submit(CreateDraft(kind = CreateDraftKind.Text, text = body))
+                CreateSession.remember(CreateDraft(kind = CreateDraftKind.Text, text = body))
+                TextPoster.post(body)
                 textPost = false
                 onClose()
             },

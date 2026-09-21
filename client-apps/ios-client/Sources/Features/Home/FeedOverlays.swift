@@ -6,21 +6,28 @@ struct FeedCommentsSheet: View {
     let post: FeedPost
     let comments: [FeedComment]
     var onClose: () -> Void
+    var onSend: (String) -> Void = { _ in }
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
     @State private var ready = false
     @State private var dragY: CGFloat = 0
     @State private var sortMenu = false
-    @State private var likedIds: Set<Int> = []
-    @State private var dislikedIds: Set<Int> = []
-    @State private var openReplies: Set<Int> = []
+    @State private var likedIds: Set<Int64> = []
+    @State private var dislikedIds: Set<Int64> = []
+    @State private var openReplies: Set<Int64> = []
+    @State private var draft = ""
 
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
                 Color(rgb: post.creator.color).opacity(0.5)
-                AppText(post.creator.initials, style: Type.wordmark, color: Color.white.opacity(0.25), sizeOverride: 56)
+                if let u = post.posterURL {
+                    RemoteImage(url: u, contentMode: .fill, fallback: .clear)
+                } else {
+                    AppText(post.creator.initials, style: Type.wordmark, color: Color.white.opacity(0.25), sizeOverride: 56)
+                }
             }
+            .clipped()
             .frame(height: UIScreen.main.bounds.height * (ready ? 0.38 : 1.0))
             .animation(.easeInOut(duration: 0.42), value: ready)
             .contentShape(Rectangle())
@@ -49,6 +56,11 @@ struct FeedCommentsSheet: View {
                 ZStack(alignment: .topTrailing) {
                     ScrollView {
                         LazyVStack(spacing: 0) {
+                            if comments.isEmpty {
+                                AppText(Copy.t(.homeCommentsEmpty), style: Type.caption, color: Color(rgb: 0xAAAAAA), alignment: .center, sizeOverride: 14)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(28 * scale)
+                            }
                             ForEach(comments) { c in
                                 commentRow(c)
                             }
@@ -75,12 +87,36 @@ struct FeedCommentsSheet: View {
                         .fill(Color(rgb: 0x7C3AED))
                         .frame(width: 34 * scale, height: 34 * scale)
                         .overlay(AppText("Y", style: Type.labelBold, color: .white, sizeOverride: 13))
-                    AppText(Copy.t(.homeAddComment), style: Type.caption, color: Color(rgb: 0xAAAAAA), sizeOverride: 14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14 * scale)
-                        .padding(.vertical, 10 * scale)
-                        .background(Color(rgb: 0xF5F5F5))
-                        .clipShape(Capsule())
+                    ZStack(alignment: .leading) {
+                        if draft.isEmpty {
+                            AppText(
+                                Copy.t(post.allowComments ? .homeAddComment : .homeCommentsOff),
+                                style: Type.caption, color: Color(rgb: 0xAAAAAA), sizeOverride: 14
+                            )
+                        }
+                        if post.allowComments {
+                            TextField("", text: $draft)
+                                .font(.system(size: 14 * scale))
+                                .foregroundColor(Color(rgb: 0x111111))
+                                .tint(Color(rgb: 0x7C3AED))
+                                .submitLabel(.send)
+                                .onSubmit(send)
+                                .onChange(of: draft) { v in if v.count > 1000 { draft = String(v.prefix(1000)) } }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14 * scale)
+                    .padding(.vertical, 10 * scale)
+                    .background(Color(rgb: 0xF5F5F5))
+                    .clipShape(Capsule())
+                    if !draft.trimmingCharacters(in: .whitespaces).isEmpty {
+                        Button(action: send) {
+                            Image(systemName: "arrow.up.circle.fill")
+                                .font(.system(size: 28 * scale))
+                                .foregroundColor(Color(rgb: 0x7C3AED))
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
                 .padding(.horizontal, 14 * scale)
                 .padding(.vertical, 10 * scale)
@@ -111,6 +147,13 @@ struct FeedCommentsSheet: View {
     private func dismiss() {
         withAnimation(.easeInOut(duration: 0.38)) { ready = false }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) { onClose() }
+    }
+
+    private func send() {
+        let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return }
+        onSend(body)
+        draft = ""
     }
 
     private func sortBtn(_ label: String) -> some View {

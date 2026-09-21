@@ -52,15 +52,60 @@ data class Rendition(
     }
 }
 
+/** The author slice a feed card shows. */
+@Immutable
+data class PostAuthor(
+    val id: Long,
+    val username: String,
+    val fullName: String,
+    val avatarUrl: String,
+    val verified: Boolean,
+) {
+    companion object {
+        val Unknown = PostAuthor(0, "", "", "", false)
+        fun from(json: JSONObject?): PostAuthor = json?.let {
+            PostAuthor(
+                id = it.id("id"),
+                username = it.str("username"),
+                fullName = it.str("full_name"),
+                avatarUrl = it.str("avatar_url"),
+                verified = it.bool("verified"),
+            )
+        } ?: Unknown
+    }
+}
+
+/** Display counters — straight off the post row, no client math. */
+@Immutable
+data class PostCounts(
+    val likes: Int = 0,
+    val comments: Int = 0,
+    val saves: Int = 0,
+    val shares: Int = 0,
+    val views: Long = 0,
+) {
+    companion object {
+        fun from(json: JSONObject?): PostCounts = json?.let {
+            PostCounts(it.int("likes"), it.int("comments"), it.int("saves"), it.int("shares"), it.long("views"))
+        } ?: PostCounts()
+    }
+}
+
 /** A post: what the author sees while it processes and what the feed plays. */
 @Immutable
 data class PostData(
     val id: Long,
-    val kind: String,
+    val authorId: Long,
+    val kind: String, // video | photo | text
     val state: String, // processing | live | failed | hidden | removed
     val caption: String,
     val visibility: String,
     val createdAt: String,
+    val author: PostAuthor = PostAuthor.Unknown,
+    val counts: PostCounts = PostCounts(),
+    val liked: Boolean = false,
+    val saved: Boolean = false,
+    val allowComments: Boolean = true,
     val mediaState: String = "",
     val width: Int = 0,
     val height: Int = 0,
@@ -70,9 +115,32 @@ data class PostData(
 ) {
     val isLive: Boolean get() = state == "live"
     val isFailed: Boolean get() = state == "failed"
+    val isVideo: Boolean get() = kind == "video"
+    val isText: Boolean get() = kind == "text"
 
     /** Best still for a grid cell. */
     val thumbKey: String? get() = renditions["thumb"]?.key ?: renditions["poster"]?.key ?: renditions["md"]?.key
+
+    /** Full-screen still: the poster for video, the largest image otherwise. */
+    val posterKey: String? get() = renditions["poster"]?.key ?: renditions["full"]?.key ?: renditions["md"]?.key ?: renditions["thumb"]?.key
+
+    /** Width/height as the feed should letterbox it; 9:16 when unknown. */
+    val aspect: Float get() = if (width > 0 && height > 0) width.toFloat() / height else 9f / 16f
+
+    /**
+     * Video rendition for this device class: the tallest ladder rung that fits
+     * [maxHeight]; the smallest rung when nothing fits (a 144p rung always plays).
+     */
+    fun videoKey(maxHeight: Int): String? {
+        var best: Rendition? = null
+        var smallest: Rendition? = null
+        for ((name, r) in renditions) {
+            if (!name.endsWith("p") || r.mime.startsWith("video/").not()) continue
+            if (smallest == null || r.height < smallest.height) smallest = r
+            if (r.height <= maxHeight && (best == null || r.height > best.height)) best = r
+        }
+        return (best ?: smallest)?.key
+    }
 
     companion object {
         fun from(json: JSONObject): PostData {
@@ -85,13 +153,20 @@ data class PostData(
                     r.optJSONObject(name)?.let { rends[name] = Rendition.from(it) }
                 }
             }
+            val viewer = json.obj("viewer")
             return PostData(
                 id = json.id("id"),
+                authorId = json.id("author_id"),
                 kind = json.str("kind"),
                 state = json.str("state", "processing"),
                 caption = json.str("caption"),
                 visibility = json.str("visibility", "public"),
                 createdAt = json.str("created_at"),
+                author = PostAuthor.from(json.obj("author")),
+                counts = PostCounts.from(json.obj("counts")),
+                liked = viewer?.bool("liked") ?: false,
+                saved = viewer?.bool("saved") ?: false,
+                allowComments = json.bool("allow_comments", true),
                 mediaState = media?.str("state").orEmpty(),
                 width = media?.int("w") ?: 0,
                 height = media?.int("h") ?: 0,
@@ -102,6 +177,46 @@ data class PostData(
         }
     }
 }
+
+/** One page of posts plus the raw envelope data (for the on-disk head cache). */
+@Immutable
+data class PostPage(val items: List<PostData>, val next: String, val raw: String) {
+    companion object {
+        fun from(data: JSONObject) = PostPage(
+            items = data.objects("items").map(PostData::from),
+            next = data.str("next_cursor").ifEmpty { data.str("next") },
+            raw = data.toString(),
+        )
+    }
+}
+
+/** One comment with its author. */
+@Immutable
+data class CommentData(
+    val id: Long,
+    val postId: Long,
+    val parentId: Long,
+    val author: PostAuthor,
+    val body: String,
+    val likes: Int,
+    val createdAt: String,
+) {
+    companion object {
+        fun from(json: JSONObject) = CommentData(
+            id = json.id("id"),
+            postId = json.id("post_id"),
+            parentId = json.id("parent_id"),
+            author = PostAuthor.from(json.obj("author")),
+            body = json.str("body"),
+            likes = json.int("likes"),
+            createdAt = json.str("created_at"),
+        )
+    }
+}
+
+/** Server ack for a like/save: the true count the optimistic number snaps to. */
+@Immutable
+data class ReactionAck(val postId: Long, val on: Boolean, val count: Int)
 
 /** Everything the client declares before the first byte. */
 data class UploadDeclaration(
@@ -172,12 +287,66 @@ class MediaApi internal constructor(private val api: ApiClient) {
     suspend fun post(id: Long): ApiResponse<PostData> =
         api.get("/v1/posts/$id", authenticated = true) { PostData.from(it.obj("post") ?: JSONObject()) }
 
-    suspend fun mine(before: Long = 0, limit: Int = 24): ApiResponse<List<PostData>> = api.get(
+    suspend fun mine(before: Long = 0, limit: Int = 24): ApiResponse<PostPage> = api.get(
         "/v1/posts/mine",
         buildMap {
             put("limit", limit.toString())
             if (before > 0) put("before", before.toString())
         },
         authenticated = true,
-    ) { data -> data.objects("items").map(PostData::from) }
+    ) { PostPage.from(it) }
+
+    suspend fun byUser(userId: Long, before: Long = 0, limit: Int = 24): ApiResponse<PostPage> = api.get(
+        "/v1/users/$userId/posts",
+        buildMap {
+            put("limit", limit.toString())
+            if (before > 0) put("before", before.toString())
+        },
+        authenticated = true,
+    ) { PostPage.from(it) }
+
+    /** The For You page; empty cursor is the head. */
+    suspend fun feed(cursor: String = "", limit: Int = 12): ApiResponse<PostPage> = api.get(
+        "/v1/feed",
+        buildMap {
+            put("limit", limit.toString())
+            if (cursor.isNotEmpty()) put("cursor", cursor)
+        },
+        authenticated = true,
+    ) { PostPage.from(it) }
+
+    suspend fun postText(text: String, visibility: String = "public"): ApiResponse<PostData> = api.post(
+        "/v1/posts/text",
+        jsonOf("text" to text, "visibility" to visibility),
+        authenticated = true,
+    ) { PostData.from(it.obj("post") ?: JSONObject()) }
+
+    suspend fun like(postId: Long, on: Boolean): ApiResponse<ReactionAck> =
+        api.post("/v1/posts/$postId/like", jsonOf("on" to on), authenticated = true) { ack(it.obj("like"), postId) }
+
+    suspend fun save(postId: Long, on: Boolean): ApiResponse<ReactionAck> =
+        api.post("/v1/posts/$postId/save", jsonOf("on" to on), authenticated = true) { ack(it.obj("save"), postId) }
+
+    suspend fun comments(postId: Long, cursor: String = "", limit: Int = 30): ApiResponse<Pair<List<CommentData>, String>> =
+        api.get(
+            "/v1/posts/$postId/comments",
+            buildMap {
+                put("limit", limit.toString())
+                if (cursor.isNotEmpty()) put("cursor", cursor)
+            },
+            authenticated = true,
+        ) { data -> data.objects("items").map(CommentData::from) to data.str("next_cursor").ifEmpty { data.str("next") } }
+
+    /** Returns the stored comment and the post's new comment count. */
+    suspend fun comment(postId: Long, body: String, parentId: Long = 0): ApiResponse<Pair<CommentData, Int>> = api.post(
+        "/v1/posts/$postId/comments",
+        jsonOf("body" to body, "parent_id" to (if (parentId > 0) parentId.toString() else null)),
+        authenticated = true,
+    ) { data -> CommentData.from(data.obj("comment") ?: JSONObject()) to data.int("count") }
+
+    private fun ack(json: JSONObject?, postId: Long) = ReactionAck(
+        postId = json?.id("post_id")?.takeIf { it > 0 } ?: postId,
+        on = json?.bool("on") ?: true,
+        count = json?.int("count") ?: 0,
+    )
 }

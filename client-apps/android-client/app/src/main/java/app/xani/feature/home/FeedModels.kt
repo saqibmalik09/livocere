@@ -11,9 +11,16 @@ data class Creator(
     val color: Long,
 )
 
+enum class FeedKind { Video, Photo, Text }
+
+/**
+ * One feed card. The display strings ([likes], [comments]…) are what the chrome
+ * renders; the media fields are what the poster area plays. Built from the wire
+ * shape in [FeedRepo], never in a composable.
+ */
 @Immutable
 data class FeedPost(
-    val id: Int,
+    val id: Long,
     val creator: Creator,
     val description: String,
     val sound: String,
@@ -21,6 +28,21 @@ data class FeedPost(
     val comments: String,
     val shares: String,
     val saves: String,
+    val kind: FeedKind = FeedKind.Video,
+    val authorId: Long = 0,
+    /** Absolute URL of the still shown under (and before) the video; empty for text. */
+    val posterUrl: String = "",
+    /** Absolute URL of the rung for this device; empty for photo/text. */
+    val videoUrl: String = "",
+    /** width / height; 9:16 when unknown. */
+    val aspect: Float = 9f / 16f,
+    val liked: Boolean = false,
+    val saved: Boolean = false,
+    val likeCount: Int = 0,
+    val commentCount: Int = 0,
+    val saveCount: Int = 0,
+    val shareCount: Int = 0,
+    val allowComments: Boolean = true,
 )
 
 enum class LiveKind { Video, Audio }
@@ -57,7 +79,7 @@ data class LiveChatLine(val id: Int, val user: String, val text: String, val tin
 
 @Immutable
 data class FeedReply(
-    val id: Int,
+    val id: Long,
     val user: String,
     val text: String,
     val time: String,
@@ -67,7 +89,7 @@ data class FeedReply(
 
 @Immutable
 data class FeedComment(
-    val id: Int,
+    val id: Long,
     val user: String,
     val text: String,
     val time: String,

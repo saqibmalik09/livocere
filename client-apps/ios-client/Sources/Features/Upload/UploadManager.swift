@@ -318,6 +318,8 @@ final class UploadManager: ObservableObject {
             let r = await Xani.media.complete(task.sessionId, form: task.form)
             if let post = r.value {
                 finishComplete(task, postId: post.id, post: post)
+                // The grid reserves its "Posting…" tile from this same event.
+                LiveFeed.shared.emitPost(post)
                 return
             }
             if r.isSessionExpired { park(task.id, r); return }
@@ -383,7 +385,10 @@ final class UploadManager: ObservableObject {
 
     private func refreshProcessing() async {
         for t in tasks where t.state == .processing && t.postId != 0 {
-            if let p = await Xani.media.post(t.postId).value { finishComplete(t, postId: p.id, post: p) }
+            if let p = await Xani.media.post(t.postId).value {
+                finishComplete(t, postId: p.id, post: p)
+                if p.isLive || p.isFailed { LiveFeed.shared.emitPost(p) }
+            }
         }
     }
 

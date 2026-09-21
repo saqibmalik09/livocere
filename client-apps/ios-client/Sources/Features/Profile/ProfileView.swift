@@ -11,6 +11,7 @@ struct ProfileView: View {
     @Environment(\.feedBottomReserve) private var reserve
     @EnvironmentObject private var session: SessionManager
     @StateObject private var store = ProfileStore.shared
+    @ObservedObject private var mine = MyPosts.shared
 
     @State private var filter: ProfileFilter = .posts
     @State private var sort: ProfileSort = .latest
@@ -31,10 +32,15 @@ struct ProfileView: View {
     }
 
     private var posts: [ProfilePost] {
-        let raw = filter == .posts ? store.snapshot.posts : []
+        let raw: [ProfilePost]
+        switch filter {
+        case .posts: raw = mine.items.filter { !$0.isPrivate }
+        case .locked: raw = mine.items.filter { $0.isPrivate }
+        default: raw = []
+        }
         let sorted = sort == .popular ? raw.sorted { $0.rank > $1.rank } : raw
         if query.isEmpty { return sorted }
-        return sorted.filter { $0.views.localizedCaseInsensitiveContains(query) }
+        return sorted.filter { $0.caption.localizedCaseInsensitiveContains(query) || $0.views.localizedCaseInsensitiveContains(query) }
     }
 
     var body: some View {
@@ -43,17 +49,16 @@ struct ProfileView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     header
+                    if posts.isEmpty, mine.loaded, filter == .posts {
+                        AppText(Copy.t(.profileNoPosts), style: Type.caption, color: ProfileTokens.muted, alignment: .center)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 40 * scale)
+                    }
                     LazyVGrid(columns: columns, spacing: 2 * scale) {
                         ForEach(posts) { post in
-                            ZStack(alignment: .bottomLeading) {
-                                Rectangle().fill(Color(rgb: post.color))
-                                HStack(spacing: 3 * scale) {
-                                    VectorCanvas([.data("M2 1L9 5 2 9z", .fill(.white))], viewport: 10, side: 10 * scale)
-                                    AppText(post.views, style: Type.labelBold, color: .white, sizeOverride: 10)
-                                }
-                                .padding(4 * scale)
-                            }
-                            .aspectRatio(9 / 14, contentMode: .fit)
+                            postCell(post)
+                                .aspectRatio(9 / 14, contentMode: .fit)
+                                .onAppear { if post.id == posts.last?.id { mine.loadMore() } }
                         }
                     }
                 }
@@ -159,8 +164,12 @@ struct ProfileView: View {
 
     private func syncAccount() {
         switch session.state {
-        case .signedIn(let user, _): store.signedIn(user: user)
-        case .signedOut: store.signedOut()
+        case .signedIn(let user, _):
+            store.signedIn(user: user)
+            mine.bind(Int64(user.id) ?? 0)
+        case .signedOut:
+            store.signedOut()
+            mine.signedOut()
         default: break
         }
     }
@@ -426,6 +435,51 @@ struct ProfileView: View {
                 .padding(.vertical, 8 * scale)
             }
         }
+    }
+
+    /// One grid tile: thumbnail over the author gradient (the gradient is what a
+    /// text post or a still-processing upload shows); like count bottom-left.
+    private func postCell(_ post: ProfilePost) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            Rectangle().fill(Color(rgb: post.color))
+            if let u = post.thumbURL {
+                RemoteImage(url: u, contentMode: .fill, fallback: .clear)
+            } else if post.kind == "text", !post.caption.isEmpty {
+                AppText(post.caption, style: Type.labelBold, color: .white, alignment: .center, lineLimit: 6, sizeOverride: 11)
+                    .padding(8 * scale)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            if post.state == "processing" || post.state == "failed" {
+                AppText(Copy.t(post.state == "processing" ? .homePosting : .homeFailed), style: Type.labelBold, color: .white, sizeOverride: 10)
+                    .padding(.horizontal, 8 * scale)
+                    .padding(.vertical, 4 * scale)
+                    .background(Color.black.opacity(0.55))
+                    .clipShape(RoundedRectangle(cornerRadius: 8 * scale, style: .continuous))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            HStack(spacing: 3 * scale) {
+                VectorCanvas(
+                    [.data("M9 15s-7-4.5-7-9A4 4 0 019 4.6 4 4 0 0116 6c0 4.5-7 9-7 9z", .fill(.white))],
+                    viewport: 18,
+                    side: 10 * scale
+                )
+                AppText(post.likes, style: Type.labelBold, color: .white, sizeOverride: 10)
+            }
+            .padding(4 * scale)
+            if post.kind == "video", post.durationMs > 0 {
+                AppText(String(format: "%d:%02d", post.durationMs / 60000, (post.durationMs / 1000) % 60), style: Type.labelBold, color: .white, sizeOverride: 9)
+                    .padding(4 * scale)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
+            if post.isPrivate {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 10 * scale))
+                    .foregroundColor(.white)
+                    .padding(4 * scale)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            }
+        }
+        .clipped()
     }
 
     private func stat(_ value: String, _ label: String, action: @escaping () -> Void) -> some View {

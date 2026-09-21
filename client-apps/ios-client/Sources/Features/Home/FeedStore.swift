@@ -8,15 +8,31 @@ struct Creator: Equatable {
     let color: UInt32
 }
 
+enum FeedKind { case video, photo, text }
+
+/// One feed card. The display strings are what the chrome renders; the media
+/// fields are what the poster area plays. Built from the wire shape in `FeedRepo`.
 struct FeedPost: Identifiable, Equatable {
-    let id: Int
+    let id: Int64
     let creator: Creator
     let description: String
     let sound: String
-    let likes: String
-    let comments: String
-    let shares: String
-    let saves: String
+    var likes: String
+    var comments: String
+    var shares: String
+    var saves: String
+    var kind: FeedKind = .video
+    var authorId: Int64 = 0
+    var posterURL: URL?
+    var videoURL: URL?
+    var aspect: CGFloat = 9.0 / 16.0
+    var liked = false
+    var saved = false
+    var likeCount = 0
+    var commentCount = 0
+    var saveCount = 0
+    var shareCount = 0
+    var allowComments = true
 }
 
 enum LiveKind { case video, audio }
@@ -44,7 +60,7 @@ struct LiveCountry: Identifiable, Equatable {
 }
 
 struct FeedReply: Identifiable, Equatable {
-    let id: Int
+    let id: Int64
     let user: String
     let text: String
     let time: String
@@ -53,7 +69,7 @@ struct FeedReply: Identifiable, Equatable {
 }
 
 struct FeedComment: Identifiable, Equatable {
-    let id: Int
+    let id: Int64
     let user: String
     let text: String
     let time: String
@@ -62,32 +78,15 @@ struct FeedComment: Identifiable, Equatable {
     var replies: [FeedReply] = []
 }
 
-struct FeedPage {
-    let items: [FeedPost]
-    let cursor: String?
-}
-
 enum HomeLane: String {
     case following, forYou, live
 }
 
+/// Live-lane reference data (typed seed until the live service ships). The For
+/// You feed itself lives in `FeedRepo`.
 enum FeedStore {
-    static func forYou() -> Envelope<FeedPage> {
-        .ok(FeedPage(items: catalog, cursor: "fy:5"), cursor: "fy:5")
-    }
-
-    static func following(_ followed: Set<String>) -> Envelope<FeedPage> {
-        let items = catalog.filter { followed.contains($0.creator.handle) }
-        if items.isEmpty { return .empty(cursor: "fol:0") }
-        return .ok(FeedPage(items: items, cursor: "fol:\(items.count)"), cursor: "fol:\(items.count)")
-    }
-
     static func live() -> Envelope<[LiveTile]> {
         .ok(liveCatalog, cursor: "live:\(liveCatalog.count)")
-    }
-
-    static func comments(_ postId: Int) -> Envelope<[FeedComment]> {
-        .ok(commentCatalog, cursor: "c:\(postId)")
     }
 
     static let countries: [LiveCountry] = [
@@ -118,13 +117,329 @@ enum FeedStore {
     ]
 }
 
-private let catalog: [FeedPost] = [
-    FeedPost(id: 0, creator: Creator(handle: "@marcus_dance", name: "Marcus B.", verified: true, initials: "MB", color: 0x7C3AED), description: "Best dance challenge of 2024 🔥 who's doing it with me?? #fyp #dancechallenge #viral", sound: "As It Was – Harry Styles (Remix)", likes: "847.3K", comments: "12.4K", shares: "28.6K", saves: "41.2K"),
-    FeedPost(id: 1, creator: Creator(handle: "@maya_creates", name: "Maya Laurent", verified: true, initials: "ML", color: 0xEC4899), description: "GRWM for my first brand collab 💜✨ details in bio! #fashion #grwm #lifestyle", sound: "Espresso – Sabrina Carpenter", likes: "523.1K", comments: "8.7K", shares: "15.2K", saves: "67.8K"),
-    FeedPost(id: 2, creator: Creator(handle: "@jay_music", name: "Jay Ramos", verified: false, initials: "JR", color: 0x0EA5E9), description: "Dropped the new verse 🎤 what do y'all think?? 👇 #music #rap #newmusic", sound: "Original Sound – Jay Ramos", likes: "1.2M", comments: "34.5K", shares: "89.3K", saves: "102.4K"),
-    FeedPost(id: 3, creator: Creator(handle: "@zara_festivals", name: "Zara K.", verified: true, initials: "ZK", color: 0xF59E0B), description: "This concert was INSANE 🎪🔊 you had to be there!! #concert #festival #music", sound: "Blinding Lights – The Weeknd", likes: "382.7K", comments: "5.1K", shares: "11.4K", saves: "29.6K"),
-    FeedPost(id: 4, creator: Creator(handle: "@leo_street", name: "Leo M.", verified: false, initials: "LM", color: 0x10B981), description: "Street freestyle 🕺 catch me every Friday downtown! #streetdance #freestyle", sound: "HIGHEST IN THE ROOM – Travis Scott", likes: "291.4K", comments: "3.8K", shares: "9.7K", saves: "18.3K"),
-]
+/// The For You feed as the app sees it.
+///
+/// Open: the last head page paints from disk before any request, then the network
+/// page replaces it. Scroll: the next page is requested four cards early, so the
+/// pager never waits, and the next posters are warmed as each page lands.
+/// Interact: like/save flip the card and count at once; the server's count snaps
+/// in with the ack; a failure rolls back. The user's own post arrives on the post
+/// bus and is inserted at the head.
+@MainActor
+final class FeedRepo: ObservableObject {
+    static let shared = FeedRepo()
+
+    @Published private(set) var items: [FeedPost] = []
+    @Published private(set) var comments: [Int64: [FeedComment]] = [:]
+    @Published private(set) var refreshing = false
+    @Published private(set) var loading = false
+    @Published private(set) var loaded = false
+    @Published private(set) var offline = false
+
+    private var cursor = ""
+    private var userId: Int64 = 0
+    private let defaults = UserDefaults.standard
+    private let keyHead = "xani.feed.head"
+    private let keyUser = "xani.feed.user"
+    private let loadAhead = 4
+    private let warmAhead = 3
+    private var maxVideoHeight: Int {
+        switch DeviceClass.current() {
+        case .low: return 360
+        case .mid: return 480
+        case .high: return 720
+        }
+    }
+
+    private init() {
+        userId = Int64(defaults.integer(forKey: keyUser))
+        restore()
+        LiveFeed.shared.listenPosts { [weak self] p in self?.onPostEvent(p) }
+    }
+
+    func signedIn(_ id: Int64) {
+        if userId != 0, userId != id {
+            items = []
+            cursor = ""
+            loaded = false
+            defaults.removeObject(forKey: keyHead)
+        }
+        userId = id
+        defaults.set(Int(id), forKey: keyUser)
+        ensureLoaded()
+    }
+
+    func signedOut() {
+        userId = 0
+        items = []
+        comments = [:]
+        cursor = ""
+        loaded = false
+        defaults.removeObject(forKey: keyHead)
+        defaults.removeObject(forKey: keyUser)
+    }
+
+    func ensureLoaded() {
+        if loaded || refreshing { return }
+        refresh()
+    }
+
+    func refresh() {
+        if refreshing { return }
+        refreshing = true
+        Task {
+            let r = await Xani.media.feed()
+            if let page = r.value {
+                persistHead(page)
+                items = page.items.map(card)
+                cursor = page.next
+                loaded = true
+                offline = false
+                warm(from: 0)
+            } else {
+                offline = r.isTransport
+                loaded = !items.isEmpty
+            }
+            refreshing = false
+        }
+    }
+
+    func loadMore() {
+        if loading || cursor.isEmpty { return }
+        loading = true
+        let c = cursor
+        Task {
+            let r = await Xani.media.feed(cursor: c)
+            if let page = r.value {
+                var seen = Set(items.map(\.id))
+                let fresh = page.items.map(card).filter { seen.insert($0.id).inserted }
+                let from = items.count
+                items.append(contentsOf: fresh)
+                cursor = page.next
+                warm(from: from)
+            } else {
+                offline = r.isTransport
+            }
+            loading = false
+        }
+    }
+
+    /// The pager's settled index; drives the next page and poster warming.
+    func onPage(_ index: Int) {
+        if index >= items.count - loadAhead { loadMore() }
+        warm(from: index + 1)
+    }
+
+    private func warm(from: Int) {
+        for i in from ..< min(items.count, from + warmAhead) {
+            if let u = items[i].posterURL { ImageLoader.shared.prefetch(u) }
+        }
+    }
+
+    // MARK: - Reactions
+
+    func toggleLike(_ id: Int64) { react(id, like: true) }
+    func toggleSave(_ id: Int64) { react(id, like: false) }
+
+    private func react(_ id: Int64, like: Bool) {
+        guard let before = items.first(where: { $0.id == id }) else { return }
+        let on = like ? !before.liked : !before.saved
+        patch(id) { p in
+            if like { p.liked = on; p.likeCount = max(0, p.likeCount + (on ? 1 : -1)) }
+            else { p.saved = on; p.saveCount = max(0, p.saveCount + (on ? 1 : -1)) }
+        }
+        Task {
+            let r = like ? await Xani.media.like(id, on: on) : await Xani.media.save(id, on: on)
+            if let ack = r.value {
+                patch(id) { p in
+                    if like { p.liked = ack.on; p.likeCount = ack.count } else { p.saved = ack.on; p.saveCount = ack.count }
+                }
+            } else if !r.isSessionExpired {
+                patch(id) { p in
+                    if like { p.liked = before.liked; p.likeCount = before.likeCount }
+                    else { p.saved = before.saved; p.saveCount = before.saveCount }
+                }
+            }
+        }
+    }
+
+    private func patch(_ id: Int64, _ fn: (inout FeedPost) -> Void) {
+        guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+        var p = items[i]
+        fn(&p)
+        items[i] = Self.withCounts(p)
+    }
+
+    // MARK: - Comments
+
+    func loadComments(_ postId: Int64) {
+        Task {
+            if let page = await Xani.media.comments(postId).value {
+                comments[postId] = page.items.map(comment)
+            }
+        }
+    }
+
+    func addComment(_ postId: Int64, _ body: String) {
+        let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        Task {
+            if let (c, count) = await Xani.media.comment(postId, body: text).value {
+                comments[postId] = [comment(c)] + (comments[postId] ?? [])
+                patch(postId) { $0.commentCount = count }
+            }
+        }
+    }
+
+    // MARK: - Live
+
+    private func onPostEvent(_ p: PostData) {
+        guard p.isLive, p.visibility == "public", !items.contains(where: { $0.id == p.id }) else { return }
+        items.insert(card(p), at: 0)
+        loaded = true
+    }
+
+    // MARK: - Mapping
+
+    private func persistHead(_ page: PostPage) {
+        // Store the ids-free projection we can rebuild cards from: the raw JSON is
+        // not available past the decoder, so keep the decoded page as property list.
+        let enc = try? JSONEncoder().encode(page.items.map(HeadEntry.init))
+        defaults.set(enc, forKey: keyHead)
+        defaults.set(page.next, forKey: keyHead + ".next")
+    }
+
+    private func restore() {
+        guard let data = defaults.data(forKey: keyHead),
+              let entries = try? JSONDecoder().decode([HeadEntry].self, from: data) else { return }
+        items = entries.map { card($0.post) }
+        cursor = defaults.string(forKey: keyHead + ".next") ?? ""
+        loaded = !items.isEmpty
+    }
+
+    /// A codable copy of the fields a card needs, so the head survives a relaunch.
+    private struct HeadEntry: Codable {
+        var id: Int64, authorId: Int64, kind: String, caption: String, visibility: String
+        var username: String, fullName: String, verified: Bool
+        var likes: Int, comments: Int, saves: Int, shares: Int
+        var liked: Bool, saved: Bool, allowComments: Bool
+        var w: Int, h: Int, poster: String?, video: [String: String]
+
+        init(_ p: PostData) {
+            id = p.id; authorId = p.authorId; kind = p.kind; caption = p.caption; visibility = p.visibility
+            username = p.author.username; fullName = p.author.fullName; verified = p.author.verified
+            likes = p.counts.likes; comments = p.counts.comments; saves = p.counts.saves; shares = p.counts.shares
+            liked = p.liked; saved = p.saved; allowComments = p.allowComments
+            w = p.width; h = p.height; poster = p.posterKey
+            video = p.renditions.filter { $0.key.hasSuffix("p") }.mapValues(\.key)
+        }
+
+        var post: PostData {
+            var p = PostData()
+            p.id = id; p.authorId = authorId; p.kind = kind; p.caption = caption; p.visibility = visibility
+            p.state = "live"
+            var a = PostAuthor(); a.id = authorId; a.username = username; a.fullName = fullName; a.verified = verified
+            p.author = a
+            var c = PostCounts(); c.likes = likes; c.comments = comments; c.saves = saves; c.shares = shares
+            p.counts = c
+            p.liked = liked; p.saved = saved; p.allowComments = allowComments
+            p.width = w; p.height = h
+            var r: [String: Rendition] = [:]
+            if let poster { r["poster"] = Rendition(key: poster, mime: "image/jpeg") }
+            for (name, key) in video { r[name] = Rendition(key: key, mime: "video/mp4", height: Int(name.dropLast()) ?? 0) }
+            p.renditions = r
+            return p
+        }
+    }
+
+    func card(_ p: PostData) -> FeedPost {
+        let a = p.author
+        let handle = a.username.isEmpty ? "@user" : "@\(a.username)"
+        let name = a.fullName.isEmpty ? a.username : a.fullName
+        let kind: FeedKind = p.kind == "photo" ? .photo : (p.kind == "text" ? .text : .video)
+        let post = FeedPost(
+            id: p.id,
+            creator: Creator(handle: handle, name: name, verified: a.verified,
+                             initials: Self.initials(name.isEmpty ? a.username : name), color: Self.palette(p.authorId)),
+            description: p.caption,
+            sound: kind == .video ? "Original sound – \(handle)" : "",
+            likes: "", comments: "", shares: "", saves: "",
+            kind: kind,
+            authorId: p.authorId,
+            posterURL: MediaConfig.shared.url(p.posterKey),
+            videoURL: kind == .video ? MediaConfig.shared.url(p.videoKey(maxHeight: maxVideoHeight)) : nil,
+            aspect: p.aspect,
+            liked: p.liked, saved: p.saved,
+            likeCount: p.counts.likes, commentCount: p.counts.comments,
+            saveCount: p.counts.saves, shareCount: p.counts.shares,
+            allowComments: p.allowComments
+        )
+        return Self.withCounts(post)
+    }
+
+    private static func withCounts(_ p: FeedPost) -> FeedPost {
+        var q = p
+        q.likes = compact(Int64(p.likeCount))
+        q.comments = compact(Int64(p.commentCount))
+        q.saves = compact(Int64(p.saveCount))
+        q.shares = compact(Int64(p.shareCount))
+        return q
+    }
+
+    private func comment(_ c: CommentData) -> FeedComment {
+        FeedComment(
+            id: c.id,
+            user: c.author.username.isEmpty ? "user" : c.author.username,
+            text: c.body,
+            time: Self.relativeTime(c.createdAt),
+            likes: c.likes,
+            color: Self.palette(c.author.id)
+        )
+    }
+
+    private static let paletteColors: [UInt32] = [0x7C3AED, 0xEC4899, 0x0EA5E9, 0xF59E0B, 0x10B981, 0x6366F1, 0xEF4444, 0xF472B6]
+
+    static func palette(_ id: Int64) -> UInt32 {
+        paletteColors[Int((UInt64(bitPattern: id) >> 7) % UInt64(paletteColors.count))]
+    }
+
+    static func initials(_ name: String) -> String {
+        let parts = name.split(whereSeparator: { $0 == " " || $0 == "_" || $0 == "." }).map(String.init)
+        switch parts.count {
+        case 0: return "•"
+        case 1: return String(parts[0].prefix(2)).uppercased()
+        default: return (String(parts[0].prefix(1)) + String(parts[1].prefix(1))).uppercased()
+        }
+    }
+
+    /// 847300 → "847.3K", 1200000 → "1.2M".
+    static func compact(_ n: Int64) -> String {
+        func trim(_ v: Double) -> String {
+            let s = String(format: "%.1f", v)
+            return s.hasSuffix(".0") ? String(s.dropLast(2)) : s
+        }
+        switch n {
+        case ..<1_000: return String(n)
+        case ..<1_000_000: return trim(Double(n) / 1_000) + "K"
+        case ..<1_000_000_000: return trim(Double(n) / 1_000_000) + "M"
+        default: return trim(Double(n) / 1_000_000_000) + "B"
+        }
+    }
+
+    private static let iso = ISO8601DateFormatter()
+
+    static func relativeTime(_ rfc3339: String) -> String {
+        guard let t = iso.date(from: rfc3339) else { return "" }
+        let d = max(0, Int(Date().timeIntervalSince(t)))
+        switch d {
+        case ..<60: return "now"
+        case ..<3600: return "\(d / 60)m"
+        case ..<86400: return "\(d / 3600)h"
+        case ..<(86400 * 7): return "\(d / 86400)d"
+        default: return "\(d / (86400 * 7))w"
+        }
+    }
+}
 
 private let liveCatalog: [LiveTile] = [
     LiveTile(id: 0, host: "@king_gamer99", name: "KingGamer", viewers: "12.4K", category: "Gaming", initials: "KG", color: 0x7C3AED, flag: "🇺🇸", country: "US", diamonds: "45.2K"),
@@ -135,20 +450,4 @@ private let liveCatalog: [LiveTile] = [
     LiveTile(id: 5, host: "@comedy_rex", name: "ComedyKing", viewers: "1.9K", category: "Comedy", initials: "CK", color: 0xEF4444, flag: "🇮🇳", country: "IN", diamonds: "5.8K", pk: true),
     LiveTile(id: 6, host: "@dj_nova", name: "DJ Nova", viewers: "9.3K", category: "Music", initials: "DN", color: 0x6366F1, flag: "🇦🇪", country: "AE", diamonds: "27.5K"),
     LiveTile(id: 7, host: "@talk_zoe", name: "Zoe Talks", viewers: "4.4K", category: "Chat", initials: "ZT", color: 0xF472B6, flag: "🇹🇷", country: "TR", diamonds: "12.9K", kind: .audio),
-]
-
-private let commentCatalog: [FeedComment] = [
-    FeedComment(id: 1, user: "sarah_jj", text: "This is literally the best video I've seen all week 😭🔥", time: "2h", likes: 1240, color: 0xEC4899, replies: [
-        FeedReply(id: 11, user: "marcus_dance", text: "appreciate you!! 💜", time: "1h", likes: "234", color: 0x7C3AED),
-        FeedReply(id: 12, user: "leo_street", text: "fr fr", time: "45m", likes: "18", color: 0x10B981),
-    ]),
-    FeedComment(id: 2, user: "dev_mm", text: "the transition at 0:07 is so clean 👏", time: "3h", likes: 856, color: 0x0EA5E9),
-    FeedComment(id: 3, user: "nova.star", text: "tutorial pls!! I need to learn this 🙏", time: "5h", likes: 642, color: 0xF59E0B, replies: [
-        FeedReply(id: 31, user: "marcus_dance", text: "coming this weekend!", time: "4h", likes: "156", color: 0x7C3AED),
-    ]),
-    FeedComment(id: 4, user: "rex_c", text: "who else is here before 1M views 😂", time: "6h", likes: 421, color: 0xEF4444),
-    FeedComment(id: 5, user: "mia_j", text: "the sound is stuck in my head now", time: "8h", likes: 287, color: 0xA78BFA),
-    FeedComment(id: 6, user: "sky_lines", text: "POV: you've watched this 12 times already", time: "10h", likes: 198, color: 0x34D399),
-    FeedComment(id: 7, user: "zara.k", text: "okay but the outfit tho ✨", time: "12h", likes: 154, color: 0xF472B6),
-    FeedComment(id: 8, user: "jay_music", text: "beat goes hard 🎧", time: "14h", likes: 96, color: 0x60A5FA),
 ]

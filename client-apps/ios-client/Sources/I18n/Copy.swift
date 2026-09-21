@@ -4,6 +4,7 @@ enum CopyKey: String {
     case tabHome, tabGames, tabCreate, tabInbox, tabProfile
     case homeForYou, homeFollowing, homeLive, homeFollowEmpty, liveBadge
     case homeCommentsCount, homeReply, homeViewReplies, homeAddComment
+    case homeFeedEmpty, homeFeedOffline, homeFeedRetry, homeCommentsEmpty, homeCommentsOff, homePosting, homeFailed, profileNoPosts
     case homeSortTop, homeSortNewest, homeSortMedia
     case homeSoundOriginal, homeSoundPosts, homeSoundSave, homeSoundUse, homeSoundStory, homeSoundFind
     case homeSearchHint, homeSearchGo, homeSearchRecent, homeSearchSeeMore, homeSearchYouMayLike, homeSearchRefresh
@@ -114,6 +115,10 @@ private let En: [CopyKey: String] = [
     .homeForYou: "For You", .homeFollowing: "Following", .homeLive: "Live",
     .homeFollowEmpty: "Follow creators to see their videos", .liveBadge: "LIVE",
     .homeCommentsCount: "{n} comments", .homeReply: "Reply", .homeViewReplies: "View {n} replies", .homeAddComment: "Add comment…",
+    .homeFeedEmpty: "Nothing here yet. Be the first to post.", .homeFeedOffline: "You're offline. Showing what we have.",
+    .homeFeedRetry: "Retry", .homeCommentsEmpty: "No comments yet. Say something nice.",
+    .homeCommentsOff: "Comments are off for this post.", .homePosting: "Posting…", .homeFailed: "Couldn't process",
+    .profileNoPosts: "No posts yet",
     .homeSortTop: "Top comments", .homeSortNewest: "Newest first", .homeSortMedia: "With media",
     .homeSoundOriginal: "Original Sound", .homeSoundPosts: "{n} posts", .homeSoundSave: "Save",
     .homeSoundUse: "Use sound", .homeSoundStory: "Post to Story", .homeSoundFind: "Find related content",

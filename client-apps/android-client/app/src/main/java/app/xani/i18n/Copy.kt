@@ -148,6 +148,17 @@ class Copy(private val lang: String) {
         const val CreateArrangeHint = "create.arrange_hint"
         const val CreateStartAudioRoom = "create.start_audio_room"
         const val CreateLiveChatHint = "create.live_chat_hint"
+        const val CreateGalleryAll = "create.gallery_all"
+        const val CreateGalleryVideos = "create.gallery_videos"
+        const val CreateGalleryPhotos = "create.gallery_photos"
+        const val HomeFeedEmpty = "home.feed_empty"
+        const val HomeFeedOffline = "home.feed_offline"
+        const val HomeFeedRetry = "home.feed_retry"
+        const val HomeCommentsEmpty = "home.comments_empty"
+        const val HomeCommentsOff = "home.comments_off"
+        const val HomePosting = "home.posting"
+        const val HomeFailed = "home.failed"
+        const val ProfileNoPosts = "profile.no_posts"
         const val InboxTitle = "inbox.title"
         const val InboxBody = "inbox.body"
         const val ProfileCopy = "profile.copy"
@@ -582,6 +593,17 @@ private val En = mapOf(
     Copy.CreateArrangeHint to "{n} seats · tap a seat to claim host · drag to reorder",
     Copy.CreateStartAudioRoom to "Start Audio Room",
     Copy.CreateLiveChatHint to "Say something…",
+    Copy.CreateGalleryAll to "All",
+    Copy.CreateGalleryVideos to "Videos",
+    Copy.CreateGalleryPhotos to "Photos",
+    Copy.HomeFeedEmpty to "Nothing here yet. Be the first to post.",
+    Copy.HomeFeedOffline to "You're offline. Showing what we have.",
+    Copy.HomeFeedRetry to "Retry",
+    Copy.HomeCommentsEmpty to "No comments yet. Say something nice.",
+    Copy.HomeCommentsOff to "Comments are off for this post.",
+    Copy.HomePosting to "Posting…",
+    Copy.HomeFailed to "Couldn't process",
+    Copy.ProfileNoPosts to "No posts yet",
     Copy.InboxTitle to "Inbox",
     Copy.InboxBody to "Chats, notifications, and activity arrive next.",
     Copy.ProfileCopy to "Copy",

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,10 +44,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.xani.core.device.DeviceClass
+import app.xani.core.media.FeedVideo
+import app.xani.core.media.RemoteImage
 import app.xani.feature.main.LocalFeedBottomReserve
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
@@ -79,8 +85,8 @@ internal fun FeedPager(
     active: Boolean,
     device: DeviceClass,
     reduceMotion: Boolean,
-    liked: Set<Int>,
-    saved: Set<Int>,
+    liked: Set<Long>,
+    saved: Set<Long>,
     followed: Set<String>,
     muted: Boolean,
     paused: Boolean,
@@ -89,8 +95,8 @@ internal fun FeedPager(
     onPauseToggle: () -> Unit,
     onHold: (Boolean) -> Unit,
     onMute: () -> Unit,
-    onLike: (Int) -> Unit,
-    onSave: (Int) -> Unit,
+    onLike: (Long) -> Unit,
+    onSave: (Long) -> Unit,
     onFollow: (String) -> Unit,
     onPage: (Int) -> Unit,
     onComments: (FeedPost) -> Unit,
@@ -126,6 +132,8 @@ internal fun FeedPager(
             saved = post.id in saved,
             followed = post.creator.handle in followed,
             spin = active && !muted && !reduceMotion && !paused && device != DeviceClass.Low,
+            // Only the settled page plays; neighbours stay prepared (buffered) and silent.
+            playing = active && !paused && page == pagerState.settledPage,
             paused = paused,
             holding = holding,
             muted = muted,
@@ -158,6 +166,7 @@ private fun FeedPage(
     saved: Boolean,
     followed: Boolean,
     spin: Boolean,
+    playing: Boolean,
     paused: Boolean,
     holding: Boolean,
     muted: Boolean,
@@ -207,7 +216,7 @@ private fun FeedPage(
                 )
             },
     ) {
-        Poster(post)
+        Poster(post, playing = playing, muted = muted)
         if (dimAlpha > 0f) {
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = dimAlpha }.background(Color.Black))
         }
@@ -360,7 +369,7 @@ private fun FeedPage(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = rdp(5), bottom = rdp(10)),
             )
-            Row(
+            if (post.sound.isNotEmpty()) Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(rdp(8)),
                 modifier = Modifier.pressable(onClick = onSound),
@@ -505,8 +514,17 @@ private fun SpeakerGlyph(muted: Boolean) {
     }
 }
 
+/**
+ * The media layer under the chrome.
+ *  - video: poster still first (from cache or one request), the clip fades in on
+ *    its first rendered frame — never a black page, never a spinner
+ *  - photo: the full rendition, letterboxed to its true aspect on the gradient
+ *  - text: the author's gradient with the body set large
+ * A post whose aspect matches the screen fills it; anything else is fitted, so a
+ * landscape clip or a square photo is never cropped or stretched.
+ */
 @Composable
-private fun Poster(post: FeedPost) {
+private fun Poster(post: FeedPost, playing: Boolean, muted: Boolean) {
     val color = Color(post.creator.color)
     Box(
         Modifier
@@ -521,13 +539,58 @@ private fun Poster(post: FeedPost) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        XaniText(
-            text = post.creator.initials,
-            style = Type.Wordmark,
-            color = Color.White.copy(alpha = 0.18f),
-            fontSizeOverride = 96f,
-        )
+        when (post.kind) {
+            FeedKind.Text -> {
+                XaniText(
+                    text = post.description,
+                    style = Type.LabelBold,
+                    color = Color.White,
+                    fontSizeOverride = if (post.description.length > 120) 20f else 26f,
+                    align = TextAlign.Center,
+                    maxLines = 14,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = rdp(28), vertical = rdp(120)),
+                )
+            }
+            FeedKind.Photo, FeedKind.Video -> {
+                val fill = fillsScreen(post.aspect)
+                val media = if (fill) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(post.aspect)
+                Box(media, contentAlignment = Alignment.Center) {
+                    if (post.posterUrl.isNotEmpty()) {
+                        RemoteImage(
+                            url = post.posterUrl,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = if (fill) ContentScale.Crop else ContentScale.Fit,
+                            fallback = Color.Transparent,
+                        )
+                    } else if (post.videoUrl.isEmpty()) {
+                        XaniText(
+                            text = post.creator.initials,
+                            style = Type.Wordmark,
+                            color = Color.White.copy(alpha = 0.18f),
+                            fontSizeOverride = 96f,
+                        )
+                    }
+                    if (post.kind == FeedKind.Video && post.videoUrl.isNotEmpty()) {
+                        FeedVideo(
+                            url = post.videoUrl,
+                            playing = playing,
+                            muted = muted,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
+        }
     }
+}
+
+/** Within ~12% of the screen's own aspect: fill and crop, like every short-video app. */
+@Composable
+private fun fillsScreen(aspect: Float): Boolean {
+    val cfg = LocalConfiguration.current
+    val screen = cfg.screenWidthDp.toFloat() / cfg.screenHeightDp.coerceAtLeast(1)
+    return aspect <= screen * 1.12f
 }
 
 @Composable

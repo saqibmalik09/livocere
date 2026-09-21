@@ -24,6 +24,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,9 +38,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -63,6 +69,7 @@ internal fun FeedCommentsSheet(
     comments: List<FeedComment>,
     copy: Copy,
     onClose: () -> Unit,
+    onSend: (String) -> Unit = {},
 ) {
     val enter = remember { Animatable(1f) } // 1 = offscreen, 0 = settled
     val scope = rememberCoroutineScope()
@@ -70,9 +77,10 @@ internal fun FeedCommentsSheet(
     var dragY by remember { mutableStateOf(0f) }
     var sort by remember { mutableStateOf(CommentSort.Top) }
     var sortMenu by remember { mutableStateOf(false) }
-    var likedIds by remember { mutableStateOf(setOf<Int>()) }
-    var dislikedIds by remember { mutableStateOf(setOf<Int>()) }
-    var openReplies by remember { mutableStateOf(setOf<Int>()) }
+    var likedIds by remember { mutableStateOf(setOf<Long>()) }
+    var dislikedIds by remember { mutableStateOf(setOf<Long>()) }
+    var openReplies by remember { mutableStateOf(setOf<Long>()) }
+    var draft by remember(post.id) { mutableStateOf("") }
 
     LaunchedEffect(Unit) { enter.animateTo(0f, tween(420, easing = FastOutSlowInEasing)) }
 
@@ -166,6 +174,17 @@ internal fun FeedCommentsSheet(
                     Modifier.fillMaxSize(),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = rdp(16)),
                 ) {
+                    if (comments.isEmpty()) {
+                        item(key = "empty") {
+                            XaniText(
+                                copy.t(Copy.HomeCommentsEmpty),
+                                Type.Caption,
+                                color = Color(0xFFAAAAAA),
+                                fontSizeOverride = 14f,
+                                modifier = Modifier.fillMaxWidth().padding(rdp(28)),
+                            )
+                        }
+                    }
                     items(comments, key = { it.id }) { c ->
                         CommentRow(
                             comment = c,
@@ -227,11 +246,42 @@ internal fun FeedCommentsSheet(
                         .background(Color(0xFFF5F5F5))
                         .padding(horizontal = rdp(14), vertical = rdp(10)),
                 ) {
+                    if (draft.isEmpty()) {
+                        XaniText(
+                            if (post.allowComments) copy.t(Copy.HomeAddComment) else copy.t(Copy.HomeCommentsOff),
+                            Type.Caption,
+                            color = Color(0xFFAAAAAA),
+                            fontSizeOverride = 14f,
+                        )
+                    }
+                    if (post.allowComments) {
+                        BasicTextField(
+                            value = draft,
+                            onValueChange = { if (it.length <= 1000) draft = it },
+                            textStyle = Type.Caption.copy(color = Color(0xFF111111), fontSize = 14.sp),
+                            cursorBrush = SolidColor(Color(0xFF7C3AED)),
+                            maxLines = 4,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = {
+                                if (draft.isNotBlank()) {
+                                    onSend(draft)
+                                    draft = ""
+                                }
+                            }),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                if (draft.isNotBlank()) {
                     XaniText(
-                        copy.t(Copy.HomeAddComment),
-                        Type.Caption,
-                        color = Color(0xFFAAAAAA),
+                        copy.t(Copy.HomeReply).ifBlank { "Send" },
+                        Type.LabelBold,
+                        color = Color(0xFF7C3AED),
                         fontSizeOverride = 14f,
+                        modifier = Modifier.pressable(onClick = {
+                            onSend(draft)
+                            draft = ""
+                        }),
                     )
                 }
             }
@@ -412,4 +462,4 @@ private fun MiniPoster(post: FeedPost) {
     }
 }
 
-private fun Set<Int>.flip(id: Int): Set<Int> = if (id in this) this - id else this + id
+private fun Set<Long>.flip(id: Long): Set<Long> = if (id in this) this - id else this + id

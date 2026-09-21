@@ -335,6 +335,15 @@ private object ThumbMem {
 }
 
 private fun decodeSampled(context: Context, uri: Uri, maxEdge: Int): Bitmap? = runFeature(null) {
+    // MediaStore items (photos AND videos) get a frame from the provider's own
+    // thumbnail path: it is the only decoder that understands a video URI, and it
+    // reuses the system thumbnail cache, so a 4-column grid does not decode
+    // 160 full-size originals.
+    if (Build.VERSION.SDK_INT >= 29 && uri.authority == MediaStore.AUTHORITY) {
+        runFeature<Bitmap?>(null) {
+            context.contentResolver.loadThumbnail(uri, android.util.Size(maxEdge, maxEdge), null)
+        }?.let { return@runFeature it }
+    }
     if (Build.VERSION.SDK_INT >= 28) {
         val source = ImageDecoder.createSource(context.contentResolver, uri)
         ImageDecoder.decodeBitmap(source) { decoder, info, _ ->

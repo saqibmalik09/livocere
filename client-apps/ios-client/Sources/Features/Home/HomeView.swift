@@ -31,10 +31,10 @@ struct HomeView: View {
     @State private var lane: HomeLane = .forYou
     @State private var muted = false
     @State private var index = 0
-    @State private var liked: Set<Int> = []
-    @State private var saved: Set<Int> = []
-    @State private var followed: Set<String> = ["@maya_creates", "@leo_street"]
+    @State private var followed: Set<String> = []
     @State private var drag: CGFloat = 0
+    @ObservedObject private var feed = FeedRepo.shared
+    @ObservedObject private var session = Xani.session
     @State private var paused = false
     @State private var holding = false
     @State private var overlay: HomeOverlay = .none
@@ -48,8 +48,8 @@ struct HomeView: View {
         let posts: [FeedPost] = {
             switch lane {
             case .live: return []
-            case .following: return FeedStore.following(followed).data?.items ?? []
-            case .forYou: return FeedStore.forYou().data?.items ?? []
+            case .following: return feed.items.filter { followed.contains($0.creator.handle) }
+            case .forYou: return feed.items
             }
         }()
         let live = lane == .live ? (FeedStore.live().data ?? []) : []
@@ -66,7 +66,11 @@ struct HomeView: View {
                 .padding(.top, insets.top + 56 * scale)
             case .following, .forYou:
                 if posts.isEmpty {
-                    if lane == .following { emptyFollowing }
+                    if lane == .following {
+                        emptyFollowing
+                    } else if !(feed.refreshing && !feed.loaded) {
+                        emptyFeed
+                    }
                 } else {
                     pager(posts)
                     dots(posts.count)
@@ -113,11 +117,13 @@ struct HomeView: View {
             case .comments:
                 if let post = overlayPost {
                     FeedCommentsSheet(
-                        post: post,
-                        comments: FeedStore.comments(post.id).data ?? [],
-                        onClose: { overlay = .none }
+                        post: feed.items.first(where: { $0.id == post.id }) ?? post,
+                        comments: feed.comments[post.id] ?? [],
+                        onClose: { overlay = .none },
+                        onSend: { body in feed.addComment(post.id, body) }
                     )
                     .zIndex(50)
+                    .onAppear { feed.loadComments(post.id) }
                 }
             case .sound:
                 if let post = overlayPost {
@@ -131,11 +137,42 @@ struct HomeView: View {
             index = 0
             drag = 0
             paused = false
+            if lane != .live { feed.ensureLoaded() }
         }
         .onChange(of: active) { on in
             if !on {
                 holding = false
                 paused = false
+            } else if lane != .live {
+                feed.ensureLoaded()
+            }
+        }
+        .onChange(of: index) { i in
+            if lane == .forYou { feed.onPage(i) }
+        }
+        .onChange(of: session.userId) { id in
+            if id == 0 { feed.signedOut() } else { feed.signedIn(id) }
+        }
+        .onAppear {
+            if session.userId != 0 { feed.signedIn(session.userId) }
+        }
+    }
+
+    /// Empty For You: nothing published yet, or offline with no cached head.
+    private var emptyFeed: some View {
+        VStack(spacing: 14 * scale) {
+            AppText(
+                Copy.t(feed.offline ? .homeFeedOffline : .homeFeedEmpty),
+                style: Type.label,
+                color: Color.white.opacity(0.5),
+                alignment: .center
+            )
+            .padding(.horizontal, 32 * scale)
+            if feed.offline {
+                Button(action: { feed.refresh() }) {
+                    AppText(Copy.t(.homeFeedRetry), style: Type.labelBold, color: .white)
+                }
+                .buttonStyle(PressScaleStyle())
             }
         }
     }
@@ -212,16 +249,17 @@ struct HomeView: View {
                     let post = posts[i]
                     FeedPageView(
                         post: post,
-                        liked: liked.contains(post.id),
-                        saved: saved.contains(post.id),
+                        liked: post.liked,
+                        saved: post.saved,
                         followed: followed.contains(post.creator.handle),
                         spin: active && !muted && !reduceMotion && !paused && !holding && device != .low,
+                        playing: active && overlay == .none && !paused && i == index && drag == 0,
                         paused: paused,
                         holding: holding,
                         muted: muted,
                         heart: i == index ? heart : nil,
-                        onLike: { toggle(&liked, post.id) },
-                        onSave: { toggle(&saved, post.id) },
+                        onLike: { feed.toggleLike(post.id) },
+                        onSave: { feed.toggleSave(post.id) },
                         onFollow: { toggle(&followed, post.creator.handle) },
                         onMute: { muted.toggle() },
                         onComments: {
@@ -237,7 +275,7 @@ struct HomeView: View {
                             heartSeq += 1
                             let g = HeartGrads[heartSeq % HeartGrads.count]
                             heart = HeartSpawn(id: heartSeq, x: pos.x, y: pos.y, a: g.0, b: g.1)
-                            if !liked.contains(post.id) { liked.insert(post.id) }
+                            if !post.liked { feed.toggleLike(post.id) }
                         },
                         onHeartDone: { id in if heart?.id == id { heart = nil } },
                         onHold: { holding = $0 }
@@ -315,6 +353,7 @@ struct FeedPageView: View {
     let saved: Bool
     let followed: Bool
     let spin: Bool
+    let playing: Bool
     let paused: Bool
     let holding: Bool
     let muted: Bool
@@ -342,7 +381,7 @@ struct FeedPageView: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            AppText(post.creator.initials, style: Type.wordmark, color: Color.white.opacity(0.18), sizeOverride: 96)
+            poster(in: geo.size)
 
             Color.black.opacity(paused ? 0.28 : 0)
                 .animation(.easeInOut(duration: 0.3), value: paused)
@@ -396,20 +435,22 @@ struct FeedPageView: View {
                         style: Type.caption,
                         color: Color.white.opacity(0.88)
                     )
-                    Button(action: onSound) {
-                        HStack(spacing: 8 * scale) {
-                            VectorCanvas(
-                                [
-                                    .circle(7, 7, 5, .stroke(Color.white.opacity(0.7), 1.2)),
-                                    .circle(7, 7, 2, .fill(Color.white.opacity(0.7))),
-                                ],
-                                viewport: 14,
-                                side: 14 * scale
-                            )
-                            AppText(post.sound, style: Type.label, color: Color.white.opacity(0.75), sizeOverride: 12, lineLimit: 1)
+                    if !post.sound.isEmpty {
+                        Button(action: onSound) {
+                            HStack(spacing: 8 * scale) {
+                                VectorCanvas(
+                                    [
+                                        .circle(7, 7, 5, .stroke(Color.white.opacity(0.7), 1.2)),
+                                        .circle(7, 7, 2, .fill(Color.white.opacity(0.7))),
+                                    ],
+                                    viewport: 14,
+                                    side: 14 * scale
+                                )
+                                AppText(post.sound, style: Type.label, color: Color.white.opacity(0.75), sizeOverride: 12, lineLimit: 1)
+                            }
                         }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
                 .padding(.leading, 14 * scale)
                 Spacer(minLength: 68 * scale)
@@ -506,6 +547,45 @@ struct FeedPageView: View {
         }
     }
 
+    /// The media layer under the chrome: poster still first, the clip fades in on
+    /// its first frame; photos letterbox to their true aspect; text sets the body
+    /// large on the author gradient. Anything within ~12% of the screen's own
+    /// aspect fills and crops, like every short-video app.
+    @ViewBuilder
+    private func poster(in size: CGSize) -> some View {
+        switch post.kind {
+        case .text:
+            AppText(
+                post.description,
+                style: Type.labelBold,
+                color: .white,
+                alignment: .center,
+                lineLimit: 14,
+                sizeOverride: post.description.count > 120 ? 20 : 26
+            )
+            .padding(.horizontal, 28 * scale)
+            .padding(.vertical, 120 * scale)
+        case .photo, .video:
+            let screen = size.width / max(size.height, 1)
+            let fill = post.aspect <= screen * 1.12
+            let w = size.width
+            let h = fill ? size.height : w / max(post.aspect, 0.1)
+            ZStack {
+                if let u = post.posterURL {
+                    RemoteImage(url: u, contentMode: fill ? .fill : .fit, fallback: .clear)
+                } else if post.videoURL == nil {
+                    AppText(post.creator.initials, style: Type.wordmark, color: Color.white.opacity(0.18), sizeOverride: 96)
+                }
+                if post.kind == .video, let v = post.videoURL {
+                    FeedVideoView(url: v, playing: playing, muted: muted, fill: fill)
+                }
+            }
+            .frame(width: w, height: h)
+            .clipped()
+            .frame(width: size.width, height: size.height)
+        }
+    }
+
     private var pauseOverlay: some View {
         VStack(spacing: 14 * scale) {
             Button(action: onMute) {
@@ -586,4 +666,13 @@ private struct DoubleTapHeartView: View {
 
 private func toggle<T: Hashable>(_ set: inout Set<T>, _ value: T) {
     if set.contains(value) { set.remove(value) } else { set.insert(value) }
+}
+
+private extension SessionManager {
+    /// The signed-in account id, 0 when signed out; keyed so a silent token
+    /// renew does not re-bind the feed.
+    var userId: Int64 {
+        if case .signedIn(let user, _) = state { return Int64(user.id) ?? 0 }
+        return 0
+    }
 }

@@ -66,6 +66,9 @@ var ErrUploadClosed = errors.New("store: upload closed")
 // ErrUploadIncomplete is returned by CompleteUpload when parts are missing.
 var ErrUploadIncomplete = errors.New("store: upload incomplete")
 
+// ErrCommentsOff is returned when the author disabled comments on a post.
+var ErrCommentsOff = errors.New("store: comments disabled")
+
 // Upload is one resumable session.
 type Upload struct {
 	ID         int64
@@ -198,7 +201,8 @@ type Asset struct {
 	ReadyAt     *time.Time
 }
 
-// Post is a published (or publishing) item.
+// Post is a published (or publishing) item. Counters ride on the row so a
+// feed page never counts anything.
 type Post struct {
 	ID            int64
 	AuthorID      int64
@@ -209,8 +213,41 @@ type Post struct {
 	AllowComments bool
 	AllowDuet     bool
 	State         int16
+	LikeCount     int32
+	CommentCount  int32
+	SaveCount     int32
+	ShareCount    int32
+	ViewCount     int64
 	CreatedAt     time.Time
 	PublishedAt   *time.Time
+}
+
+// postCols is the one column list every post read uses, so a new counter is
+// added in exactly one place.
+const postCols = `id, author_id, kind, coalesce(asset_id,0), caption, visibility, allow_comments, allow_duet, state,
+	like_count, comment_count, save_count, share_count, view_count, created_at, published_at`
+
+func scanPost(row rowScanner) (Post, error) {
+	var p Post
+	err := row.Scan(&p.ID, &p.AuthorID, &p.Kind, &p.AssetID, &p.Caption, &p.Visibility, &p.AllowComments, &p.AllowDuet,
+		&p.State, &p.LikeCount, &p.CommentCount, &p.SaveCount, &p.ShareCount, &p.ViewCount, &p.CreatedAt, &p.PublishedAt)
+	if noRows(err) {
+		return Post{}, ErrNotFound
+	}
+	return p, err
+}
+
+func scanPosts(rows pgx.Rows) ([]Post, error) {
+	defer rows.Close()
+	var out []Post
+	for rows.Next() {
+		p, err := scanPost(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
 
 // Rendition is one produced file.
@@ -322,16 +359,8 @@ func getAsset(ctx context.Context, q querier, id int64) (Asset, error) {
 }
 
 func getPostByAsset(ctx context.Context, q querier, assetID int64) (Post, error) {
-	var p Post
-	err := q.QueryRow(ctx,
-		`SELECT id, author_id, kind, coalesce(asset_id,0), caption, visibility, allow_comments, allow_duet, state, created_at, published_at
-		 FROM posts WHERE asset_id = $1 ORDER BY id LIMIT 1`, assetID,
-	).Scan(&p.ID, &p.AuthorID, &p.Kind, &p.AssetID, &p.Caption, &p.Visibility, &p.AllowComments, &p.AllowDuet,
-		&p.State, &p.CreatedAt, &p.PublishedAt)
-	if noRows(err) {
-		return Post{}, ErrNotFound
-	}
-	return p, err
+	return scanPost(q.QueryRow(ctx,
+		`SELECT `+postCols+` FROM posts WHERE asset_id = $1 ORDER BY id LIMIT 1`, assetID))
 }
 
 // GetAsset reads one asset.
@@ -353,16 +382,7 @@ func (s *Store) AbortUpload(ctx context.Context, id int64) error {
 
 // GetPost reads one post.
 func (s *Store) GetPost(ctx context.Context, id int64) (Post, error) {
-	var p Post
-	err := s.pool.QueryRow(ctx,
-		`SELECT id, author_id, kind, coalesce(asset_id,0), caption, visibility, allow_comments, allow_duet, state, created_at, published_at
-		 FROM posts WHERE id = $1`, id,
-	).Scan(&p.ID, &p.AuthorID, &p.Kind, &p.AssetID, &p.Caption, &p.Visibility, &p.AllowComments, &p.AllowDuet,
-		&p.State, &p.CreatedAt, &p.PublishedAt)
-	if noRows(err) {
-		return Post{}, ErrNotFound
-	}
-	return p, err
+	return scanPost(s.pool.QueryRow(ctx, `SELECT `+postCols+` FROM posts WHERE id = $1`, id))
 }
 
 // ListRenditions returns every produced file for an asset.
@@ -394,27 +414,20 @@ func (s *Store) ListAuthorPosts(ctx context.Context, authorID, beforeID int64, l
 		beforeID = 1<<63 - 1
 	}
 	states := []int16{PostLive}
+	visibilities := []int16{VisibilityPublic}
 	if includeProcessing {
+		// The owner: every state, every audience.
 		states = append(states, PostProcessing, PostFailed)
+		visibilities = append(visibilities, VisibilityFriends, VisibilityPrivate)
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, author_id, kind, coalesce(asset_id,0), caption, visibility, allow_comments, allow_duet, state, created_at, published_at
-		 FROM posts WHERE author_id = $1 AND id < $2 AND state = ANY($3)
-		 ORDER BY id DESC LIMIT $4`, authorID, beforeID, states, limit)
+		`SELECT `+postCols+` FROM posts
+		 WHERE author_id = $1 AND id < $2 AND state = ANY($3) AND visibility = ANY($4)
+		 ORDER BY id DESC LIMIT $5`, authorID, beforeID, states, visibilities, limit)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []Post
-	for rows.Next() {
-		var p Post
-		if err := rows.Scan(&p.ID, &p.AuthorID, &p.Kind, &p.AssetID, &p.Caption, &p.Visibility, &p.AllowComments,
-			&p.AllowDuet, &p.State, &p.CreatedAt, &p.PublishedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, p)
-	}
-	return out, rows.Err()
+	return scanPosts(rows)
 }
 
 // ─── jobs (outbox) ───────────────────────────────────────────────────────────

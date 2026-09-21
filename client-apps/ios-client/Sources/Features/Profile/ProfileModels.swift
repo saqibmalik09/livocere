@@ -8,11 +8,105 @@ enum ProfileGender { case male, female, preferNot }
 enum ReceivingPeriod { case daily, weekly, monthly }
 enum ProfileRoute { case home, edit, settings, stats }
 
-struct ProfilePost: Identifiable {
-    let id: Int
+/// One grid cell. `views` doubles as the searchable label; `likes` is the count shown.
+struct ProfilePost: Identifiable, Equatable {
+    let id: Int64
     let color: UInt32
     let views: String
     let rank: Float
+    var thumbURL: URL?
+    var likes: String = "0"
+    var kind: String = "video" // video | photo | text
+    var state: String = "live" // processing | live | failed
+    var caption: String = ""
+    var isPrivate = false
+    var durationMs = 0
+}
+
+/// The signed-in user's own grid: every post in every state, newest first, keyset
+/// paged from `/v1/posts/mine`. A post that goes live or fails arrives on the post
+/// bus and replaces its cell in place — no re-read.
+@MainActor
+final class MyPosts: ObservableObject {
+    static let shared = MyPosts()
+
+    @Published private(set) var items: [ProfilePost] = []
+    @Published private(set) var loaded = false
+    private var cursor = ""
+    private var userId: Int64 = 0
+    private var loading = false
+
+    private init() {
+        LiveFeed.shared.listenPosts { [weak self] p in self?.onEvent(p) }
+    }
+
+    func bind(_ id: Int64) {
+        if userId != id {
+            userId = id
+            items = []
+            cursor = ""
+            loaded = false
+        }
+        if !loaded { refresh() }
+    }
+
+    func signedOut() {
+        userId = 0
+        items = []
+        cursor = ""
+        loaded = false
+    }
+
+    func refresh() {
+        if loading { return }
+        loading = true
+        Task {
+            if let page = await Xani.media.mine().value {
+                items = page.items.map(Self.cell)
+                cursor = page.next
+                loaded = true
+                for c in items.prefix(12) { if let u = c.thumbURL { ImageLoader.shared.prefetch(u) } }
+            }
+            loading = false
+        }
+    }
+
+    func loadMore() {
+        if loading || cursor.isEmpty { return }
+        loading = true
+        let before = Int64(cursor) ?? 0
+        Task {
+            if let page = await Xani.media.mine(before: before).value {
+                var seen = Set(items.map(\.id))
+                items.append(contentsOf: page.items.map(Self.cell).filter { seen.insert($0.id).inserted })
+                cursor = page.next
+            }
+            loading = false
+        }
+    }
+
+    private func onEvent(_ p: PostData) {
+        guard userId != 0, p.authorId == 0 || p.authorId == userId else { return }
+        let c = Self.cell(p)
+        if let i = items.firstIndex(where: { $0.id == p.id }) { items[i] = c } else { items.insert(c, at: 0) }
+        loaded = true
+    }
+
+    private static func cell(_ p: PostData) -> ProfilePost {
+        ProfilePost(
+            id: p.id,
+            color: FeedRepo.palette(p.id),
+            views: FeedRepo.compact(p.counts.views),
+            rank: Float(p.counts.likes),
+            thumbURL: MediaConfig.shared.url(p.thumbKey),
+            likes: FeedRepo.compact(Int64(p.counts.likes)),
+            kind: p.kind,
+            state: p.state,
+            caption: p.caption,
+            isPrivate: p.visibility == "private",
+            durationMs: p.durationMs
+        )
+    }
 }
 
 struct ProfilePerson: Identifiable {
@@ -547,14 +641,8 @@ final class ProfileStore: ObservableObject {
         beans: "0",
         balanceCoins: "0",
         usernameCooldownDays: 0,
-        posts: [
-            ProfilePost(id: 0, color: 0x7C3AED, views: "24.3K", rank: 24.3),
-            ProfilePost(id: 1, color: 0x10B981, views: "18.1K", rank: 18.1),
-            ProfilePost(id: 2, color: 0xEC4899, views: "41.2K", rank: 41.2),
-            ProfilePost(id: 3, color: 0x0EA5E9, views: "9.7K", rank: 9.7),
-            ProfilePost(id: 4, color: 0xF59E0B, views: "32.8K", rank: 32.8),
-            ProfilePost(id: 5, color: 0x8B5CF6, views: "15.5K", rank: 15.5),
-        ],
+        // The grid is served by `MyPosts` from /v1/posts/mine, not this snapshot.
+        posts: [],
         people: seedPeople,
         receivingDaily: ProfileReceivingSummary(diamonds: "340", coins: "1,240", gifts: "18"),
         receivingWeekly: ProfileReceivingSummary(diamonds: "2.1K", coins: "7.8K", gifts: "112"),

@@ -59,7 +59,7 @@ type Deps struct {
 	Kick func()
 }
 
-// Service owns upload sessions and post reads.
+// Service owns upload sessions, post reads and the feed.
 type Service struct {
 	st     *store.Store
 	blob   blob.Store
@@ -67,6 +67,7 @@ type Service struct {
 	ids    func() int64
 	limits Limits
 	kick   func()
+	feed   *headCache
 }
 
 // New builds the service.
@@ -77,7 +78,7 @@ func New(d Deps) *Service {
 	if d.Kick == nil {
 		d.Kick = func() {}
 	}
-	return &Service{st: d.Store, blob: d.Blob, hub: d.Hub, ids: d.IDs, limits: d.Limits, kick: d.Kick}
+	return &Service{st: d.Store, blob: d.Blob, hub: d.Hub, ids: d.IDs, limits: d.Limits, kick: d.Kick, feed: newHeadCache(feedHeadTTL)}
 }
 
 // Limits exposes the active rules (reported in /v1/config so the app can
@@ -328,15 +329,9 @@ func (s *Service) Complete(ctx context.Context, userID, id int64, in CompleteInp
 		return PostView{}, httpx.E(http.StatusUnprocessableEntity, "caption_too_long",
 			fmt.Sprintf("Captions can be up to %d characters.", s.limits.MaxCaption))
 	}
-	vis := store.VisibilityPublic
-	switch in.Visibility {
-	case "", "public":
-	case "friends":
-		vis = store.VisibilityFriends
-	case "private":
-		vis = store.VisibilityPrivate
-	default:
-		return PostView{}, httpx.E(http.StatusUnprocessableEntity, "invalid_visibility", "Visibility is not valid.")
+	vis, err := parseVisibility(in.Visibility)
+	if err != nil {
+		return PostView{}, err
 	}
 	allowComments := in.AllowComments == nil || *in.AllowComments
 	allowDuet := in.AllowDuet == nil || *in.AllowDuet
@@ -411,19 +406,46 @@ type MediaView struct {
 	Error      string                   `json:"error,omitempty"`
 }
 
+// AuthorView is the author slice a feed card renders.
+type AuthorView struct {
+	ID        string `json:"id"`
+	Username  string `json:"username"`
+	FullName  string `json:"full_name"`
+	AvatarURL string `json:"avatar_url,omitempty"`
+	Verified  bool   `json:"verified"`
+}
+
+// CountsView are the display counters; they come off the post row.
+type CountsView struct {
+	Likes    int32 `json:"likes"`
+	Comments int32 `json:"comments"`
+	Saves    int32 `json:"saves"`
+	Shares   int32 `json:"shares"`
+	Views    int64 `json:"views"`
+}
+
+// ViewerView is what the caller did to this post.
+type ViewerView struct {
+	Liked bool `json:"liked"`
+	Saved bool `json:"saved"`
+}
+
 // PostView is the wire shape of a post.
 type PostView struct {
-	ID            string     `json:"id"`
-	AuthorID      string     `json:"author_id"`
-	Kind          string     `json:"kind"`
-	State         string     `json:"state"`
-	Caption       string     `json:"caption"`
-	Visibility    string     `json:"visibility"`
-	AllowComments bool       `json:"allow_comments"`
-	AllowDuet     bool       `json:"allow_duet"`
-	CreatedAt     string     `json:"created_at"`
-	PublishedAt   string     `json:"published_at,omitempty"`
-	Media         *MediaView `json:"media,omitempty"`
+	ID            string      `json:"id"`
+	AuthorID      string      `json:"author_id"`
+	Author        *AuthorView `json:"author,omitempty"`
+	Kind          string      `json:"kind"`
+	State         string      `json:"state"`
+	Caption       string      `json:"caption"`
+	Visibility    string      `json:"visibility"`
+	AllowComments bool        `json:"allow_comments"`
+	AllowDuet     bool        `json:"allow_duet"`
+	Counts        CountsView  `json:"counts"`
+	Viewer        ViewerView  `json:"viewer"`
+	CreatedAt     string      `json:"created_at"`
+	PublishedAt   string      `json:"published_at,omitempty"`
+	Media         *MediaView  `json:"media,omitempty"`
 }
 
 // Post reads one post. Owners see every state; others only live public posts.
@@ -435,46 +457,104 @@ func (s *Service) Post(ctx context.Context, viewerID, postID int64) (PostView, e
 	if p.AuthorID != viewerID && (p.State != store.PostLive || p.Visibility != store.VisibilityPublic) {
 		return PostView{}, httpx.E(http.StatusNotFound, "not_found", "That post is not available.")
 	}
-	return s.load(ctx, p)
+	return s.load(ctx, viewerID, p)
 }
 
 // Mine lists the caller's posts, newest first, including ones still processing.
 func (s *Service) Mine(ctx context.Context, userID, beforeID int64, limit int) ([]PostView, string, error) {
-	posts, err := s.st.ListAuthorPosts(ctx, userID, beforeID, limit, true)
+	return s.UserPosts(ctx, userID, userID, beforeID, limit)
+}
+
+// UserPosts is a profile grid. The owner sees every state and audience;
+// anyone else sees live public posts only.
+func (s *Service) UserPosts(ctx context.Context, viewerID, authorID, beforeID int64, limit int) ([]PostView, string, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 24
+	}
+	posts, err := s.st.ListAuthorPosts(ctx, authorID, beforeID, limit, viewerID == authorID)
 	if err != nil {
 		return nil, "", err
 	}
-	out := make([]PostView, 0, len(posts))
-	for _, p := range posts {
-		v, err := s.load(ctx, p)
-		if err != nil {
-			continue
-		}
-		out = append(out, v)
+	out, err := s.loadMany(ctx, viewerID, posts)
+	if err != nil {
+		return nil, "", err
 	}
-	next := ""
-	if len(posts) == limit && len(posts) > 0 {
-		next = strconv.FormatInt(posts[len(posts)-1].ID, 10)
-	}
-	return out, next, nil
+	return out, nextCursor(posts, limit), nil
 }
 
-func (s *Service) load(ctx context.Context, p store.Post) (PostView, error) {
-	if p.AssetID == 0 {
-		return s.postView(p, store.Asset{}, nil), nil
+func nextCursor(posts []store.Post, limit int) string {
+	if len(posts) == limit && len(posts) > 0 {
+		return strconv.FormatInt(posts[len(posts)-1].ID, 10)
 	}
-	a, err := s.st.GetAsset(ctx, p.AssetID)
+	return ""
+}
+
+func (s *Service) load(ctx context.Context, viewerID int64, p store.Post) (PostView, error) {
+	views, err := s.loadMany(ctx, viewerID, []store.Post{p})
 	if err != nil {
-		return PostView{}, mapErr(err)
+		return PostView{}, err
 	}
-	var rends []store.Rendition
-	if a.State == store.AssetReady {
-		rends, err = s.st.ListRenditions(ctx, a.ID)
-		if err != nil {
-			return PostView{}, err
+	if len(views) == 0 {
+		return PostView{}, httpx.E(http.StatusNotFound, "not_found", "That post is not available.")
+	}
+	return views[0], nil
+}
+
+// loadMany hydrates a page of posts in five round trips regardless of page
+// size: assets, renditions, authors, likes, saves. No per-row reads.
+func (s *Service) loadMany(ctx context.Context, viewerID int64, posts []store.Post) ([]PostView, error) {
+	if len(posts) == 0 {
+		return []PostView{}, nil
+	}
+	assetIDs := make([]int64, 0, len(posts))
+	authorIDs := make([]int64, 0, len(posts))
+	postIDs := make([]int64, 0, len(posts))
+	seenAuthor := map[int64]bool{}
+	for _, p := range posts {
+		postIDs = append(postIDs, p.ID)
+		if p.AssetID != 0 {
+			assetIDs = append(assetIDs, p.AssetID)
+		}
+		if !seenAuthor[p.AuthorID] {
+			seenAuthor[p.AuthorID] = true
+			authorIDs = append(authorIDs, p.AuthorID)
 		}
 	}
-	return s.postView(p, a, rends), nil
+	assets, err := s.st.AssetsByIDs(ctx, assetIDs)
+	if err != nil {
+		return nil, err
+	}
+	readyIDs := make([]int64, 0, len(assets))
+	for id, a := range assets {
+		if a.State == store.AssetReady {
+			readyIDs = append(readyIDs, id)
+		}
+	}
+	rends, err := s.st.RenditionsByAssets(ctx, readyIDs)
+	if err != nil {
+		return nil, err
+	}
+	authors, err := s.st.AuthorsByIDs(ctx, authorIDs)
+	if err != nil {
+		return nil, err
+	}
+	liked, saved, err := s.st.ViewerFlags(ctx, viewerID, postIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PostView, 0, len(posts))
+	for _, p := range posts {
+		v := s.postView(p, assets[p.AssetID], rends[p.AssetID])
+		if a, ok := authors[p.AuthorID]; ok {
+			v.Author = &AuthorView{
+				ID: strconv.FormatInt(a.ID, 10), Username: a.Username, FullName: a.FullName,
+				AvatarURL: a.AvatarURL, Verified: a.Verified,
+			}
+		}
+		v.Viewer = ViewerView{Liked: liked[p.ID], Saved: saved[p.ID]}
+		out = append(out, v)
+	}
+	return out, nil
 }
 
 func (s *Service) postView(p store.Post, a store.Asset, rends []store.Rendition) PostView {
@@ -487,7 +567,10 @@ func (s *Service) postView(p store.Post, a store.Asset, rends []store.Rendition)
 		Visibility:    visibilityName(p.Visibility),
 		AllowComments: p.AllowComments,
 		AllowDuet:     p.AllowDuet,
-		CreatedAt:     p.CreatedAt.UTC().Format(time.RFC3339),
+		Counts: CountsView{
+			Likes: p.LikeCount, Comments: p.CommentCount, Saves: p.SaveCount, Shares: p.ShareCount, Views: p.ViewCount,
+		},
+		CreatedAt: p.CreatedAt.UTC().Format(time.RFC3339),
 	}
 	if p.PublishedAt != nil {
 		v.PublishedAt = p.PublishedAt.UTC().Format(time.RFC3339)
@@ -518,9 +601,12 @@ func (s *Service) publishPost(ctx context.Context, postID int64) {
 	if err != nil {
 		return
 	}
-	v, err := s.load(ctx, p)
+	v, err := s.load(ctx, p.AuthorID, p)
 	if err != nil {
 		return
+	}
+	if p.State == store.PostLive && p.Visibility == store.VisibilityPublic {
+		s.feed.invalidate()
 	}
 	s.hub.Publish(p.AuthorID, live.Event{Kind: live.KindPost, Rev: p.ID, Data: v})
 }

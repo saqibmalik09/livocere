@@ -166,6 +166,13 @@ internal object ProfileIco {
     )
 
     @Composable
+    fun HeartSmall(tint: Color, size: Dp = rdp(10)) = VectorCanvas(
+        shapes = listOf(VShape.D("M9 15s-7-4.5-7-9A4 4 0 019 4.6 4 4 0 0116 6c0 4.5-7 9-7 9z", fill(tint))),
+        viewport = 18f,
+        modifier = Modifier.size(size),
+    )
+
+    @Composable
     fun Path(d: String, tint: Color, size: Dp = rdp(18)) = VectorCanvas(
         shapes = listOf(VShape.D(d, stroke(tint, 1.7f))),
         viewport = 24f,
