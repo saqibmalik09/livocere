@@ -1,80 +1,145 @@
 #!/usr/bin/env bash
-# Redeploy the identity API onto a droplet that deploy-server.sh already provisioned.
+# One-command update for the identity API on a droplet that deploy-server.sh
+# already provisioned.
 #
-# Use this — not deploy-server.sh — for every code change. It does four things and
-# touches nothing else: sync the source, apply pending migrations, rebuild, restart.
-# Postgres, pgweb, nginx, certbot, MySQL, phpMyAdmin and Laravel are left alone.
+#   sudo bash /root/Xani/backend-services/dev/update-server.sh
+#   # after first run you can also:
+#   sudo xani-deploy
 #
-#   sudo bash /root/tiktok-global-platform/backend-services/dev/update-server.sh
+# What it does (and nothing else):
+#   1. git pull          in the checkout that holds this script (e.g. /root/Xani)
+#   2. rsync             → /opt/xani/backend-services  (never touches .env)
+#   3. migrate           pending SQL (goose) — safe to re-run
+#   4. build             identity-server into /opt/xani (atomic replace)
+#   5. restart           xani-identity + health check
 #
-# Codes (email verification, password reset) currently go to the service log rather
-# than to an inbox, because no SMTP provider is configured yet. To read one:
-#
-#   journalctl -u xani-identity -n 50 | grep 'notify'
-#
-# That prints the masked destination. To print the code itself while testing, set
-# AUTH_ECHO_CODES=1 in the env file below and restart — it also returns the code in
-# the API response, so never leave it on once real users exist.
+# Postgres, pgweb, nginx, certbot, MySQL, phpMyAdmin, Laravel are left alone.
+# Existing /opt/xani/backend-services/dev/.env is NEVER overwritten.
 
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-/opt/xani/backend-services}"
-REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# Repo root that contains identity/ (…/backend-services). Script lives in …/dev/.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+# Git root is usually one level above backend-services (…/Xani).
+GIT_ROOT="$(cd "$REPO_DIR/.." && pwd)"
 ENV_FILE="$APP_DIR/dev/.env"
 SERVICE="xani-identity"
 
+need_root() {
+  if [ "$(id -u)" -ne 0 ]; then
+    echo "ERROR: run as root:  sudo bash $0" >&2
+    exit 1
+  fi
+}
+
+need_root
+
 if [ ! -s "$ENV_FILE" ]; then
-  echo "ERROR: ${ENV_FILE} is missing. Run deploy-server.sh first." >&2
+  echo "ERROR: ${ENV_FILE} is missing. Run deploy-server.sh once first." >&2
   exit 1
 fi
 
-export PATH="/usr/local/go/bin:${PATH}"
-command -v go >/dev/null 2>&1 || { echo "ERROR: go is not on PATH." >&2; exit 1; }
+export PATH="/usr/local/go/bin:/usr/local/bin:${PATH}"
+command -v go >/dev/null 2>&1 || { echo "ERROR: go is not on PATH (/usr/local/go/bin)." >&2; exit 1; }
 
-echo "==> syncing source into ${APP_DIR}"
+# ─── 1) pull latest code ─────────────────────────────────────────────────────
+if [ -d "$GIT_ROOT/.git" ]; then
+  echo "==> git pull  (${GIT_ROOT})"
+  (
+    cd "$GIT_ROOT"
+    git fetch --prune origin
+    BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)"
+    if git show-ref --verify --quiet "refs/remotes/origin/${BRANCH}"; then
+      git pull --ff-only origin "$BRANCH"
+    elif git show-ref --verify --quiet refs/remotes/origin/main; then
+      git pull --ff-only origin main
+    else
+      git pull --ff-only
+    fi
+    echo "    HEAD $(git rev-parse --short HEAD)  $(git log -1 --pretty=%s)"
+  )
+else
+  echo "==> no .git at ${GIT_ROOT} — skipping pull (using local files)"
+fi
+
+# ─── 2) sync source into the live app dir ────────────────────────────────────
+echo "==> syncing  ${REPO_DIR}  →  ${APP_DIR}"
 if [ "$(readlink -f "$REPO_DIR")" != "$(readlink -f "$APP_DIR")" ]; then
   rsync -a --delete \
-    --exclude 'dev/pgsql' --exclude 'dev/pgdata' --exclude 'dev/.env' \
-    --exclude 'dev/.paseto_seed' --exclude 'dev/*.zip' --exclude 'dev/pgweb.exe' \
+    --exclude 'dev/pgsql' \
+    --exclude 'dev/pgdata' \
+    --exclude 'dev/.env' \
+    --exclude 'dev/.paseto_seed' \
+    --exclude 'dev/*.zip' \
+    --exclude 'dev/pgweb.exe' \
     --exclude 'identity-server' \
+    --exclude 'identity-server.new' \
+    --exclude '.git' \
     "$REPO_DIR/" "$APP_DIR/"
+else
+  echo "    (already running from ${APP_DIR})"
 fi
+
+# ─── ensure common env keys exist (never overwrite existing values) ──────────
+ensure_env() {
+  local key="$1" value="$2"
+  if grep -qE "^[[:space:]]*${key}=" "$ENV_FILE" 2>/dev/null; then
+    return 0
+  fi
+  echo "==> adding missing ${key} to ${ENV_FILE}"
+  printf '\n%s=%s\n' "$key" "$value" >> "$ENV_FILE"
+}
+
+ensure_env "GOOGLE_CLIENT_IDS" \
+  "478634587205-js6vd3832ag5sdtkndi9b9cjt2ad6feg.apps.googleusercontent.com,478634587205-kj50e24sv6buu7m66jhprl6ca73hk1ao.apps.googleusercontent.com"
+# Testing default; change to 72h in .env when done testing.
+ensure_env "AUTH_REFRESH_TTL" "10m"
 
 set -a
 # shellcheck disable=SC1090
 . "$ENV_FILE"
 set +a
 
-echo "==> applying pending migrations"
+# ─── 3) migrations ───────────────────────────────────────────────────────────
+echo "==> migrate"
 (cd "$APP_DIR/identity" && go run ./cmd/identity migrate)
 
-# Build to a temp path and move into place. A failed build then leaves the running
-# binary untouched instead of truncating it and taking the API down.
-echo "==> building"
+# ─── 4) build (atomic) ───────────────────────────────────────────────────────
+echo "==> build"
 (cd "$APP_DIR/identity" && go build -o "$APP_DIR/identity-server.new" ./cmd/identity)
 mv -f "$APP_DIR/identity-server.new" "$APP_DIR/identity-server"
-
+chmod 755 "$APP_DIR/identity-server"
 chown -R xani:xani "$APP_DIR"
 
-echo "==> restarting ${SERVICE}"
+# ─── install one-word command ────────────────────────────────────────────────
+INSTALL_BIN="/usr/local/bin/xani-deploy"
+cat > "$INSTALL_BIN" <<EOF
+#!/usr/bin/env bash
+exec sudo bash "${APP_DIR}/dev/update-server.sh" "\$@"
+EOF
+chmod 755 "$INSTALL_BIN"
+
+# ─── 5) restart + health ─────────────────────────────────────────────────────
+echo "==> restart ${SERVICE}"
+systemctl daemon-reload
 systemctl restart "$SERVICE"
 
-# Wait for the port to answer before declaring success, so a crash-on-boot shows up
-# here rather than in a user's app.
 ADDR="${IDENTITY_ADDR:-0.0.0.0:8081}"
 PORT="${ADDR##*:}"
 for _ in $(seq 1 30); do
   if curl -fsS --max-time 2 "http://127.0.0.1:${PORT}/healthz" >/dev/null 2>&1; then
     echo
-    echo "healthz  ok"
-    echo "config   $(curl -fsS "http://127.0.0.1:${PORT}/v1/config")"
+    echo "OK  healthz"
+    echo "    config  $(curl -fsS "http://127.0.0.1:${PORT}/v1/config")"
     echo
-    echo "Expect the envelope: {\"statusCode\":200,\"error\":false,\"message\":...,\"data\":{...}}"
+    echo "Next time:  sudo xani-deploy"
     exit 0
   fi
   sleep 1
 done
 
 echo "ERROR: ${SERVICE} did not become healthy. Recent log:" >&2
-journalctl -u "$SERVICE" -n 40 --no-pager >&2
+journalctl -u "$SERVICE" -n 50 --no-pager >&2
 exit 1
