@@ -279,11 +279,21 @@ class ApiClient internal constructor(
             return if (raw.timeout) ApiResponse.timeout() else ApiResponse.offline()
         }
         val json = runCatching { JSONObject(raw.body) }.getOrNull()
-            ?: return ApiResponse.failure(
-                raw.status,
-                ApiResponse.CODE_MALFORMED,
-                "The server sent something unexpected. Try again.",
-            )
+            ?: run {
+                // Not our envelope: a proxy answered instead of the service (413 on a
+                // body the proxy thinks is too large, 502/504 when it gave up). Carry
+                // the status in the message — an opaque string here costs hours.
+                Log.w(TAG, "non-envelope response: HTTP ${raw.status} ${raw.body.take(120)}")
+                return ApiResponse.failure(
+                    raw.status,
+                    ApiResponse.CODE_MALFORMED,
+                    if (raw.status > 0) {
+                        "The server sent something unexpected (HTTP ${raw.status}). Try again."
+                    } else {
+                        "The server sent something unexpected. Try again."
+                    },
+                )
+            }
 
         val isError = json.bool("error", raw.status >= 400)
         val message = json.str("message")

@@ -168,21 +168,41 @@ set +a
 # site. Nothing else in the file is touched; a failed nginx -t restores the
 # backup and leaves the running config as it was.
 MEDIA_SNIPPET="$APP_DIR/dev/nginx-xani-media.conf"
-if [ -f "$NGINX_SITE" ] && ! grep -q "nginx-xani-media.conf" "$NGINX_SITE"; then
-  echo "==> nginx: adding media include to ${NGINX_SITE}"
-  cp -a "$NGINX_SITE" "${NGINX_SITE}.bak.$(date +%s)"
-  sed -i -E "s|^([[:space:]]*)client_max_body_size 1m;|\1client_max_body_size 1m;\n\1include ${MEDIA_SNIPPET};|" "$NGINX_SITE"
-  if nginx -t >/dev/null 2>&1; then
-    systemctl reload nginx
-    echo "    nginx reloaded"
+if [ -f "$NGINX_SITE" ]; then
+  # certbot copies the port-80 server block to make the 443 one, and it may have
+  # been copied BEFORE the media include existed. A block without the include
+  # answers a 4 MiB upload part with a 413 HTML page (and a slow one with 504),
+  # which a client can only surface as "the server sent something unexpected".
+  # So normalise every server block on each deploy instead of patching once:
+  # drop the include lines, widen the body limit, re-add one include per block.
+  # grep -c prints 0 and exits 1 when nothing matches; keep the count, drop the exit.
+  BLOCKS="$(grep -cE '^[[:space:]]*server[[:space:]]*\{' "$NGINX_SITE" || true)"
+  INCLUDES="$(grep -cF 'nginx-xani-media.conf' "$NGINX_SITE" || true)"
+  LIMITS="$(grep -cE '^[[:space:]]*client_max_body_size' "$NGINX_SITE" || true)"
+  if [ "$INCLUDES" != "$BLOCKS" ] || [ "$LIMITS" != "$BLOCKS" ] ||
+     grep -qE '^[[:space:]]*client_max_body_size[[:space:]]+1m;' "$NGINX_SITE"; then
+    echo "==> nginx: normalising media rules (${BLOCKS} server blocks, ${INCLUDES} includes)"
+    cp -a "$NGINX_SITE" "${NGINX_SITE}.bak.$(date +%s)"
+    sed -i -E "\|include[[:space:]]+.*nginx-xani-media\.conf;|d" "$NGINX_SITE"
+    # One part is at most 16 MiB; JSON bodies stay bounded inside the service.
+    sed -i -E "s|^([[:space:]]*)client_max_body_size[[:space:]]+[^;]+;|\1client_max_body_size 17m;|" "$NGINX_SITE"
+    sed -i -E "s|^([[:space:]]*)client_max_body_size 17m;|\1client_max_body_size 17m;\n\1include ${MEDIA_SNIPPET};|" "$NGINX_SITE"
+    if nginx -t >/dev/null 2>&1; then
+      systemctl reload nginx
+      echo "    nginx reloaded ($(grep -cF 'nginx-xani-media.conf' "$NGINX_SITE" || true) includes)"
+    else
+      echo "WARN: nginx -t failed; restoring backup. Upload parts may 413." >&2
+      cp -a "$(ls -t "${NGINX_SITE}".bak.* | head -n1)" "$NGINX_SITE"
+      nginx -t >&2 || true
+    fi
   else
-    echo "WARN: nginx -t failed after adding the media include; restoring backup." >&2
-    cp -a "$(ls -t "${NGINX_SITE}".bak.* | head -n1)" "$NGINX_SITE"
-    nginx -t >&2 || true
+    # Snippet contents may have changed with this deploy.
+    nginx -t >/dev/null 2>&1 && systemctl reload nginx || true
   fi
-elif [ -f "$NGINX_SITE" ]; then
-  # Snippet may have changed with this deploy.
-  nginx -t >/dev/null 2>&1 && systemctl reload nginx || true
+  if [ "$(grep -cF 'nginx-xani-media.conf' "$NGINX_SITE" || true)" -lt "$BLOCKS" ]; then
+    echo "WARN: ${NGINX_SITE} has ${BLOCKS} server blocks but fewer media includes." >&2
+    echo "      Add 'include ${MEDIA_SNIPPET};' to every server block by hand." >&2
+  fi
 fi
 
 # ─── 3) migrations ───────────────────────────────────────────────────────────
@@ -216,6 +236,25 @@ for _ in $(seq 1 30); do
     echo
     echo "OK  healthz"
     echo "    config  $(curl -fsS "http://127.0.0.1:${PORT}/v1/config")"
+    # Push a real 4 MiB part through nginx. Unauthenticated, so the service must
+    # answer 401 as JSON; a 413 means some server block still caps the body and
+    # every upload would fail in the app with an unparseable HTML error page.
+    if [ -f "$NGINX_SITE" ]; then
+      PROBE_HOST="$(grep -m1 -E '^[[:space:]]*server_name' "$NGINX_SITE" | awk '{print $2}' | tr -d ';')"
+      PROBE_BODY="$(mktemp)"
+      head -c 4194304 /dev/zero >"$PROBE_BODY"
+      PROBE_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 \
+        -X PUT -H "Host: ${PROBE_HOST}" -H 'Content-Type: application/octet-stream' \
+        --data-binary "@${PROBE_BODY}" \
+        "http://127.0.0.1/v1/media/uploads/1/parts/0" || echo 000)"
+      rm -f "$PROBE_BODY"
+      if [ "$PROBE_CODE" = "401" ]; then
+        echo "    uploads  4 MiB part reached the service (401 as expected)"
+      else
+        echo "    uploads  WARN: 4 MiB part returned HTTP ${PROBE_CODE}, expected 401." >&2
+        echo "             413 = a server block still caps client_max_body_size." >&2
+      fi
+    fi
     echo
     echo "Next time:  sudo xani-deploy"
     exit 0

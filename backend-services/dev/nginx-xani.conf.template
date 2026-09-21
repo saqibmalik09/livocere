@@ -24,8 +24,12 @@ server {
     listen [::]:80;
     server_name DOMAIN_API;
 
-    client_max_body_size 1m;
-    # Upload parts (17m) and /media static files. Kept in one file so the live
+    # 17m covers one upload part (max 16 MiB + headers). JSON endpoints are
+    # bounded by the service itself (64 KiB), so a generous limit here cannot be
+    # abused — and a stricter server-level value would make nginx answer a part
+    # with a 413 HTML page, which every client can only report as "unexpected".
+    client_max_body_size 17m;
+    # Upload parts and /media static files. Kept in one file so the live
     # site and this template cannot drift.
     include /opt/xani/backend-services/dev/nginx-xani-media.conf;
 
@@ -53,8 +57,8 @@ server {
         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Connection        "";
-        proxy_read_timeout 30s;
-        proxy_send_timeout 15s;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
         proxy_pass http://xani_identity_8081;
     }
 }

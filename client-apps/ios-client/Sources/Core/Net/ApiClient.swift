@@ -269,8 +269,12 @@ actor ApiClient {
             return raw.timedOut ? .timedOut : .offline
         }
         guard let envelope = try? decoder.decode(ApiEnvelope.self, from: raw.body) else {
+            // Not our envelope: a proxy answered instead of the service (413 on a body
+            // it thinks is too large, 502/504 when it gave up). Carry the status in the
+            // message — an opaque string here costs hours.
+            let suffix = raw.status > 0 ? " (HTTP \(raw.status))" : ""
             return .failure(raw.status, ApiResponse<T>.Code.malformed,
-                            "The server sent something unexpected. Try again.")
+                            "The server sent something unexpected\(suffix). Try again.")
         }
 
         let statusCode = envelope.statusCode ?? raw.status
