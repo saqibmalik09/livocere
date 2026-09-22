@@ -501,6 +501,7 @@ private struct LiveRoomView: View {
         (3, "jey", "Love the vibe!", Color(rgb: 0x34D399)),
     ]
     @State private var msgSeq = 100
+    @StateObject private var games = LiveGamesModel()
 
     var body: some View {
         ZStack {
@@ -641,6 +642,9 @@ private struct LiveRoomView: View {
                     .background(CreateTokens.livePill)
                     .clipShape(Capsule())
 
+                    toolBtn(active: true) { games.showSheet = true } icon: {
+                        GamesGlyph(on: true, side: 20 * scale)
+                    }
                     toolBtn(active: micOn) { micOn.toggle() } icon: {
                         CreateIco.mic(micOn ? .white : Color.white.opacity(0.35), side: 18 * scale, off: !micOn)
                     }
@@ -663,6 +667,9 @@ private struct LiveRoomView: View {
                 .padding(.horizontal, 12 * scale)
                 .padding(.bottom, insets.bottom + 10 * scale)
             }
+
+            // Half-mode games layer over the broadcast — catalog sheet + game sheet.
+            LiveGamesOverlay(model: games)
         }
         .task {
             let start = Date()

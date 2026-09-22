@@ -52,6 +52,10 @@ fun MainShell() {
     var visited by remember { mutableStateOf(setOf(MainTab.Home)) }
     var inboxImmersive by rememberSaveable { mutableStateOf(false) }
     var profileImmersive by rememberSaveable { mutableStateOf(false) }
+    // Games/Home go full-bleed too: an open game (Games tab) and a live broadcast
+    // (Home tab) each own the whole screen, so the bottom nav steps aside.
+    var gamesImmersive by rememberSaveable { mutableStateOf(false) }
+    var homeImmersive by rememberSaveable { mutableStateOf(false) }
     var inboxUnread by rememberSaveable { mutableStateOf(0) }
     val reserve = feedBottomReserve()
     val pinOff = device.pinHomeOffTab
@@ -114,6 +118,8 @@ fun MainShell() {
     val hideBar = (tab == MainTab.Inbox && inboxImmersive) ||
         tab == MainTab.Create ||
         (tab == MainTab.Profile && profileImmersive) ||
+        (tab == MainTab.Games && gamesImmersive) ||
+        (tab == MainTab.Home && homeImmersive) ||
         person != null
     val showHome = pinOff || tab == MainTab.Home
     fun keep(t: MainTab) = tab == t || (pinOff && t in visited)
@@ -123,13 +129,20 @@ fun MainShell() {
             if (showHome) {
                 AlivePane(active = tab == MainTab.Home) {
                     FeatureGate(name = "home") {
-                        HomeScreen(active = tab == MainTab.Home, device = device, copy = copy)
+                        HomeScreen(
+                            active = tab == MainTab.Home,
+                            device = device,
+                            copy = copy,
+                            onImmersive = { homeImmersive = it },
+                        )
                     }
                 }
             }
             if (keep(MainTab.Games)) {
                 AlivePane(active = tab == MainTab.Games) {
-                    FeatureGate(name = "games", light = chromeLight) { GamesScreen(copy) }
+                    FeatureGate(name = "games", light = chromeLight) {
+                        GamesScreen(copy, onImmersive = { gamesImmersive = it })
+                    }
                 }
             }
             if (keep(MainTab.Create)) {

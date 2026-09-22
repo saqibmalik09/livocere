@@ -48,6 +48,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import app.xani.feature.games.LiveGamesOverlay
+import app.xani.feature.games.rememberLiveGamesState
+import app.xani.feature.main.GamesMark
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -93,6 +96,7 @@ internal fun LiveViewerScreen(
     var followedHost by remember { mutableStateOf(false) }
     var msgSeq by remember { mutableIntStateOf(100) }
     var heartSeq by remember { mutableIntStateOf(0) }
+    val gamesState = rememberLiveGamesState()
     val chat = remember {
         mutableStateListOf(
             ViewerChat(1, "alex99", "fire stream 🔥", Color(0xFFF472B6)),
@@ -410,6 +414,17 @@ internal fun LiveViewerScreen(
                     Modifier
                         .size(rdp(44))
                         .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        .pressable(pressedScale = 0.88f, onClick = { gamesState.showSheet = true }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GamesMark(size = rdp(20), tint = Color.White)
+                }
+                Box(
+                    Modifier
+                        .size(rdp(44))
+                        .clip(CircleShape)
                         .background(Color(0x33EC4899))
                         .border(1.dp, Color(0x66EC4899), CircleShape)
                         .pressable(pressedScale = 0.88f, onClick = {
@@ -489,6 +504,9 @@ internal fun LiveViewerScreen(
                 onCancel = { exitSheet = false },
             )
         }
+
+        // Half-mode games layer over the broadcast — catalog sheet + game sheet.
+        LiveGamesOverlay(state = gamesState, copy = copy)
     }
 }
 

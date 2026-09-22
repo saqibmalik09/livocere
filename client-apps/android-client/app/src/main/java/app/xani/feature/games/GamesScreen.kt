@@ -1,13 +1,5 @@
 package app.xani.feature.games
 
-import android.annotation.SuppressLint
-import android.graphics.Color as AndroidColor
-import android.view.ViewGroup
-import android.webkit.WebChromeClient
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +18,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,7 +32,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.viewinterop.AndroidView
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.GameCard
 import app.xani.core.net.Xani
@@ -62,7 +52,7 @@ import kotlinx.coroutines.launch
  * coin balance.
  */
 @Composable
-fun GamesScreen(copy: Copy) {
+fun GamesScreen(copy: Copy, onImmersive: (Boolean) -> Unit = {}) {
     val bottom = LocalFeedBottomReserve.current
     val scope = rememberCoroutineScope()
     var games by remember { mutableStateOf<List<GameCard>>(emptyList()) }
@@ -70,6 +60,10 @@ fun GamesScreen(copy: Copy) {
     var failed by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf<GameCard?>(null) }
     var playUrl by remember { mutableStateOf("") }
+
+    // A game owns the whole screen: tell the shell to drop its bottom nav while
+    // one is open, and restore it when the player closes the game.
+    LaunchedEffect(playing, playUrl) { onImmersive(playing != null && playUrl.isNotEmpty()) }
 
     suspend fun refresh() {
         loading = true
@@ -87,10 +81,8 @@ fun GamesScreen(copy: Copy) {
     LaunchedEffect(Unit) { refresh() }
 
     if (playing != null && playUrl.isNotEmpty()) {
-        GameWebPane(
-            title = playing!!.name,
+        GameFullScreen(
             url = playUrl,
-            copy = copy,
             onClose = {
                 playing = null
                 playUrl = ""
@@ -224,72 +216,3 @@ private fun GameTile(game: GameCard, onOpen: () -> Unit) {
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun GameWebPane(title: String, url: String, copy: Copy, onClose: () -> Unit) {
-    BackHandler(onBack = onClose)
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .statusBarsPadding(),
-    ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = rdp(12), vertical = rdp(10)),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier
-                    .size(rdp(36))
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.1f))
-                    .pressable(onClick = onClose),
-                contentAlignment = Alignment.Center,
-            ) {
-                XaniText("←", Type.LabelBold, color = Color.White, fontSizeOverride = 16f)
-            }
-            Spacer(Modifier.size(rdp(10)))
-            XaniText(
-                title,
-                Type.LabelBold,
-                color = Color.White,
-                fontSizeOverride = 15f,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                    setBackgroundColor(AndroidColor.BLACK)
-                    // Games call the tenant host from JS (userInfo / submitFlow).
-                    // Third-party cookies + DOM storage are required for that hop
-                    // and for the Wave socket bootstrap that follows.
-                    android.webkit.CookieManager.getInstance().setAcceptCookie(true)
-                    android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.databaseEnabled = true
-                    settings.mediaPlaybackRequiresUserGesture = false
-                    settings.cacheMode = WebSettings.LOAD_DEFAULT
-                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                    settings.userAgentString = settings.userAgentString + " XaniGames/1.0"
-                    webViewClient = WebViewClient()
-                    webChromeClient = WebChromeClient()
-                    loadUrl(url)
-                }
-            },
-            update = { view ->
-                if (view.url != url) view.loadUrl(url)
-            },
-            modifier = Modifier.fillMaxSize().weight(1f),
-        )
-    }
-}

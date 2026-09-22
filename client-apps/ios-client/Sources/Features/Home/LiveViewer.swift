@@ -15,6 +15,7 @@ struct LiveViewerScreen: View {
     @State private var followedHost = false
     @State private var msgSeq = 100
     @State private var heartSeq = 0
+    @StateObject private var games = LiveGamesModel()
     @State private var chat: [(id: Int, user: String, text: String, tint: Color)] = [
         (1, "alex99", "fire stream 🔥", Color(rgb: 0xF472B6)),
         (2, "zara_k", "omg I love this!", Color(rgb: 0x34D399)),
@@ -89,6 +90,9 @@ struct LiveViewerScreen: View {
                     onCancel: { exitSheet = false }
                 )
             }
+
+            // Half-mode games layer over the broadcast — catalog sheet + game sheet.
+            LiveGamesOverlay(model: games)
         }
         .offset(x: UIScreen.main.bounds.width * slide, y: swipeY)
         .opacity(abs(swipeY) > 1 ? max(0.3, 1 - abs(swipeY) / 200) : 1)
@@ -240,6 +244,15 @@ struct LiveViewerScreen: View {
                     if chat.count > 20 { chat.removeFirst() }
                     chatDraft = ""
                 }
+
+            Button(action: { games.showSheet = true }) {
+                GamesGlyph(on: true, side: 20 * scale)
+                    .frame(width: 44 * scale, height: 44 * scale)
+                    .background(Color.white.opacity(0.08))
+                    .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 1))
+                    .clipShape(Circle())
+            }
+            .buttonStyle(PressScaleStyle(pressedScale: 0.88))
 
             Button(action: {
                 heartSeq += 1

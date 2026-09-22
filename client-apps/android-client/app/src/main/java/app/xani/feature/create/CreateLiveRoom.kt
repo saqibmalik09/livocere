@@ -37,7 +37,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
+import app.xani.feature.games.LiveGamesOverlay
+import app.xani.feature.games.rememberLiveGamesState
 import app.xani.feature.inbox.CameraPreview
+import app.xani.feature.main.GamesMark
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -77,6 +80,7 @@ internal fun CreateLiveRoom(
     }
     val listState = rememberLazyListState()
     var msgSeq by remember { mutableIntStateOf(100) }
+    val gamesState = rememberLiveGamesState()
 
     LaunchedEffect(Unit) {
         val start = SystemClock.elapsedRealtime()
@@ -302,6 +306,9 @@ internal fun CreateLiveRoom(
                         },
                     )
                 }
+                LiveTool(active = true, onClick = { gamesState.showSheet = true }) {
+                    GamesMark(size = rdp(20), tint = Color.White)
+                }
                 LiveTool(active = micOn, onClick = { micOn = !micOn }) {
                     CreateIco.Mic(if (micOn) Color.White else Color.White.copy(alpha = 0.35f), rdp(18), off = !micOn)
                 }
@@ -322,6 +329,9 @@ internal fun CreateLiveRoom(
                 }
             }
         }
+
+        // Half-mode games layer over the broadcast — catalog sheet + game sheet.
+        LiveGamesOverlay(state = gamesState, copy = copy)
     }
 }
 

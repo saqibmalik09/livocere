@@ -22,6 +22,7 @@ let HeartGrads: [(Color, Color)] = [
 struct HomeView: View {
     let active: Bool
     let device: DeviceClass
+    var onImmersive: (Bool) -> Void = { _ in }
 
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
@@ -164,6 +165,9 @@ struct HomeView: View {
         .onChange(of: session.userId) { id in
             if id == 0 { feed.signedOut() } else { feed.signedIn(id) }
         }
+        // A full-screen live broadcast owns the screen: the shell drops its
+        // bottom nav while one is open, so only the viewer's own back remains.
+        .onChange(of: viewing?.id) { _ in onImmersive(viewing != nil) }
         .onAppear {
             if session.userId != 0 { feed.signedIn(session.userId) }
         }

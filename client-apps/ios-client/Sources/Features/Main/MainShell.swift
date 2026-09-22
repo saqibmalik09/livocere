@@ -17,6 +17,10 @@ struct MainShell: View {
     @State private var visited: Set<MainTab> = [.home]
     @State private var inboxImmersive = false
     @State private var profileImmersive = false
+    // Games/Home go full-bleed too: an open game (Games tab) and a live broadcast
+    // (Home tab) each own the whole screen, so the bottom nav steps aside.
+    @State private var gamesImmersive = false
+    @State private var homeImmersive = false
     @State private var inboxUnread = 0
     @ObservedObject private var people = PersonRouter.shared
     @ObservedObject private var inbox = InboxController.shared
@@ -35,7 +39,10 @@ struct MainShell: View {
         let pinOff = device.pinHomeOffTab
         let person = people.top
         let hideBar = (tab == .inbox && inboxImmersive) || tab == .create
-            || (tab == .profile && profileImmersive) || person != nil
+            || (tab == .profile && profileImmersive)
+            || (tab == .games && gamesImmersive)
+            || (tab == .home && homeImmersive)
+            || person != nil
         let chromeLight = person != nil ? scheme != .dark : (tab.cinematic ? false : scheme != .dark)
 
         ZStack {
@@ -45,13 +52,13 @@ struct MainShell: View {
             if pinOff || tab == .home {
                 alive(.home) {
                     FeatureGate(light: false) {
-                        HomeView(active: tab == .home, device: device)
+                        HomeView(active: tab == .home, device: device, onImmersive: { homeImmersive = $0 })
                     }
                 }
             }
             if keep(.games) {
                 alive(.games) {
-                    FeatureGate(light: chromeLight) { GamesView() }
+                    FeatureGate(light: chromeLight) { GamesView(onImmersive: { gamesImmersive = $0 }) }
                 }
             }
             if keep(.create) {

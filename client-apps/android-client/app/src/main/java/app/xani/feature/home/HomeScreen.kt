@@ -61,6 +61,7 @@ fun HomeScreen(
     active: Boolean,
     device: DeviceClass,
     copy: Copy,
+    onImmersive: (Boolean) -> Unit = {},
 ) {
     val host = LocalFeatureHost.current
     val reduceMotion = rememberReduceMotion()
@@ -74,6 +75,10 @@ fun HomeScreen(
     var overlayPost by remember { mutableStateOf<FeedPost?>(null) }
     var viewing by remember { mutableStateOf<LiveTile?>(null) }
     var minimized by remember { mutableStateOf<LiveTile?>(null) }
+
+    // A full-screen live broadcast owns the screen: the shell drops its bottom
+    // nav while one is open, so only the viewer's own back (top-left) remains.
+    LaunchedEffect(viewing) { onImmersive(viewing != null) }
 
     // The feed: disk head paints first, the network replaces it, pages stream in
     // ahead of the scroll. Liked/saved come from the cards themselves (server
