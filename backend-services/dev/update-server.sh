@@ -173,22 +173,51 @@ set +a
 # site. Nothing else in the file is touched; a failed nginx -t restores the
 # backup and leaves the running config as it was.
 MEDIA_SNIPPET="$APP_DIR/dev/nginx-xani-media.conf"
+# Backups live outside sites-available so the next deploy never greps them
+# (writing "${site}.bak.$ts" next to the live file caused an exponential pile
+# of nested xani-identity.bak.*.bak.* files that each deploy re-processed).
+NGINX_BAK_DIR="/var/backups/xani-nginx"
 
 # certbot does not edit the file we ship: it writes its own 443 server block,
 # often in a separate file, copied from the port-80 block as it looked back then.
 # A 443 block without these rules answers an upload part with a 413 or 504 HTML
 # page — which a client can only report as "the server sent something
 # unexpected" — and its own `return 301` sends the app to a redirect it will not
-# follow. So find every file that proxies to identity and normalise all of them,
-# every deploy, instead of patching one file once.
+# follow. So find every live file that proxies to identity and normalise all of
+# them, every deploy, instead of patching one file once.
 nginx_media_sites() {
+  # Skip *.bak.* — those are snapshots, not live vhosts. Including them made
+  # every deploy back up the backups and print thousands of "==> nginx:" lines.
   grep -rlF 'xani_identity_8081' /etc/nginx/sites-available /etc/nginx/sites-enabled \
-    /etc/nginx/conf.d 2>/dev/null | sort -u || true
+    /etc/nginx/conf.d 2>/dev/null \
+    | grep -vE '\.bak(\.|$)' \
+    | sort -u || true
+}
+
+# One-shot cleanup of the nested bak pile left by older deploys. Live configs
+# are never named *.bak.*; nginx only loads sites-enabled links, so removing
+# these files cannot take the API offline.
+prune_nginx_site_baks() {
+  local n=0
+  local f
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    rm -f -- "$f"
+    n=$((n + 1))
+  done < <(
+    find /etc/nginx/sites-available /etc/nginx/sites-enabled /etc/nginx/conf.d \
+      -type f \( -name '*.bak.*' -o -name '*.bak' \) 2>/dev/null || true
+  )
+  if [ "$n" -gt 0 ]; then
+    echo "==> nginx: removed ${n} stale site backup(s) from sites-available/enabled"
+  fi
 }
 
 normalise_site() {
   site="$1"
   [ -f "$site" ] || return 0
+  # Never treat a backup as a live site (belt-and-suspenders with the grep filter).
+  case "$site" in *.bak|*.bak.*) return 0 ;; esac
   # grep -c prints 0 and exits 1 when nothing matches; keep the count, drop the exit.
   blocks="$(grep -cE '^[[:space:]]*server[[:space:]]*\{' "$site" || true)"
   [ "${blocks:-0}" -gt 0 ] || return 0
@@ -199,7 +228,9 @@ normalise_site() {
     return 0
   fi
   echo "==> nginx: ${site}  (${blocks} server blocks, ${includes} media includes)"
-  cp -a "$site" "${site}.bak.$(date +%s)"
+  mkdir -p "$NGINX_BAK_DIR"
+  bak="${NGINX_BAK_DIR}/$(basename "$site").bak.$(date +%s)"
+  cp -a "$site" "$bak"
   sed -i -E "\|include[[:space:]]+.*nginx-xani-media\.conf;|d" "$site"
   # A part is at most 16 MiB; JSON bodies stay bounded inside the service itself.
   sed -i -E "s|^([[:space:]]*)client_max_body_size[[:space:]]+[^;]+;|\1client_max_body_size ${PART_LIMIT};|" "$site"
@@ -213,12 +244,13 @@ normalise_site() {
     echo "    ok  $(grep -cF 'nginx-xani-media.conf' "$site" || true) includes"
   else
     echo "WARN: nginx -t failed for ${site}; restoring backup. Upload parts may 413." >&2
-    cp -a "$(ls -t "${site}".bak.* | head -n1)" "$site"
+    cp -a "$bak" "$site"
     nginx -t >&2 || true
   fi
 }
 
 PART_LIMIT="17m"
+prune_nginx_site_baks
 for site in $(nginx_media_sites); do
   normalise_site "$site"
 done
