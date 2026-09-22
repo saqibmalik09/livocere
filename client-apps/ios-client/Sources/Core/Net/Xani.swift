@@ -59,6 +59,9 @@ enum Xani {
     /// Typed chat endpoints.
     static var chat: ChatApi { ChatApi(api: api) }
 
+    /// Typed Wave Games catalog.
+    static var games: GamesApi { GamesApi(api: api) }
+
     /// The signed-in account's id; 0 when signed out.
     static var currentUserId: Int64 {
         if case .signedIn(let user, _) = session.state { return Int64(user.id) ?? 0 }

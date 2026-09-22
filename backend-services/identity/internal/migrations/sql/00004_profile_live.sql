@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS wallets (
 CREATE TABLE IF NOT EXISTS wallet_entries (
     id         BIGINT PRIMARY KEY,
     user_id    BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    kind       SMALLINT    NOT NULL, -- 1 topup · 2 gift_sent · 3 gift_received · 4 payout · 5 adjust
+    kind       SMALLINT    NOT NULL, -- 1 topup · 2 gift_sent · 3 gift_received · 4 payout · 5 adjust · 6 game_bet · 7 game_win
     coins      BIGINT      NOT NULL DEFAULT 0, -- signed deltas
     diamonds   BIGINT      NOT NULL DEFAULT 0,
     beans      BIGINT      NOT NULL DEFAULT 0,

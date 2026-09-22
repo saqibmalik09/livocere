@@ -25,6 +25,7 @@ import (
 	"xani.dev/identity/internal/blob"
 	"xani.dev/identity/internal/chat"
 	"xani.dev/identity/internal/config"
+	"xani.dev/identity/internal/games"
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/migrations"
@@ -219,10 +220,17 @@ func serve() error {
 	})
 	chatSvc.Start(ctx)
 
+	gamesSvc := &games.Service{
+		Profiles:  profiles,
+		Catalog:   games.NewCatalogSource(),
+		MediaBase: cfg.Media.PublicBase,
+	}
+
 	server := &http.Server{
 		Addr: cfg.Addr,
 		Handler: api.New(api.Deps{
-			Auth: svc, Settings: cache, Profiles: profiles, Media: mediaSvc, Chat: chatSvc, MediaBase: cfg.Media.PublicBase,
+			Auth: svc, Settings: cache, Profiles: profiles, Media: mediaSvc, Chat: chatSvc,
+			Games: gamesSvc, MediaBase: cfg.Media.PublicBase,
 		}),
 		// Header read stays tight so slowloris cannot hold sockets open.
 		// Body and response deadlines are per-handler: JSON endpoints use the

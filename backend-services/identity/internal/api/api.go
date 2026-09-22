@@ -14,6 +14,7 @@ import (
 	"xani.dev/identity/internal/auth"
 	"xani.dev/identity/internal/authz"
 	"xani.dev/identity/internal/chat"
+	"xani.dev/identity/internal/games"
 	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/profile"
 	"xani.dev/identity/internal/settings"
@@ -24,11 +25,12 @@ import (
 const maxBody = 64 << 10 // 64 KiB — auth payloads are tiny
 
 type handlers struct {
-	svc      *auth.Service
-	settings *settings.Cache
-	profile  *profile.Service
-	media    *media.Service
-	chat     *chat.Service
+	svc       *auth.Service
+	settings  *settings.Cache
+	profile   *profile.Service
+	media     *media.Service
+	chat      *chat.Service
+	games     *games.Service
 	// mediaBase is the public prefix clients put in front of relative media
 	// keys; reported in /v1/config, never stored in a row.
 	mediaBase string
@@ -41,13 +43,17 @@ type Deps struct {
 	Profiles  *profile.Service
 	Media     *media.Service
 	Chat      *chat.Service
+	Games     *games.Service
 	MediaBase string
 }
 
 // New builds the router with rate limits on the abuse-prone routes.
 func New(d Deps) http.Handler {
 	mux := http.NewServeMux()
-	h := &handlers{svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media, chat: d.Chat, mediaBase: d.MediaBase}
+	h := &handlers{
+		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
+		chat: d.Chat, games: d.Games, mediaBase: d.MediaBase,
+	}
 
 	// Limits are per IP+route. Codes and password attempts are the cheapest
 	// thing to brute force, so they get the tightest budget.
@@ -186,6 +192,14 @@ func New(d Deps) http.Handler {
 	post("/v1/messages/{id}/react", typeLimit, h.authed(h.messageReact))
 	post("/v1/messages/{id}/edit", loginLimit, h.authed(h.messageEdit))
 	del("/v1/messages/{id}", loginLimit, h.authed(h.messageUnsend))
+
+	// ─── games (Wave tenant + catalog) ─────────────────────────────────────
+	// Catalog is an authenticated read so only signed-in users see playable
+	// URLs. Wave calls /wave/game/* with the same access token the WebView
+	// put in ?token= — those routes speak Wave's success/message/data shape.
+	get("/v1/games/catalog", readLimit, h.authed(h.gamesCatalog))
+	get("/wave/game/userInfo", readLimit, h.waveUserInfo)
+	post("/wave/game/submitFlow", typeLimit, h.waveSubmitFlow)
 
 	// ─── authenticated + permission gated: roles and permissions ───────────
 	get("/v1/rbac/catalog", readLimit, h.authed(h.requirePerm("admin.view_dashboard", h.rbacCatalog)))

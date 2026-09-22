@@ -81,6 +81,9 @@ object Xani {
     /** Typed one-to-one chat endpoints bound to the live session. */
     val chat: ChatApi get() = ChatApi(api)
 
+    /** Typed Wave Games catalog. */
+    val games: GamesApi get() = GamesApi(api)
+
     fun init(context: Context, googleProvider: GoogleIdTokenProvider = NoGoogleSignIn) {
         if (initialized) return
         synchronized(this) {

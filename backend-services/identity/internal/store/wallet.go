@@ -14,6 +14,8 @@ const (
 	WalletGiftReceived int16 = 3
 	WalletPayout       int16 = 4
 	WalletAdjust       int16 = 5
+	WalletGameBet      int16 = 6 // Wave submitFlow type=1 (debit coins)
+	WalletGameWin      int16 = 7 // Wave submitFlow type=2 (credit coins)
 )
 
 // Balance is the wallet row clients render.

@@ -13,7 +13,7 @@ enum CopyKey: String {
     case liveSearchCountry, liveNoCountries, liveEvent, liveFeatured, liveFeaturedSub
     case liveTrendingNow, livePkBattles, liveNow, liveCount, liveFollow, liveSendGift, liveSaySomething
     case liveLeaveTitle, liveMinimize, liveMinimizeSub, liveClose, liveCloseSub, liveCancelStay
-    case gamesTitle, gamesBody, comingSoon
+    case gamesTitle, gamesBody, gamesRefresh, gamesLoading, gamesUnavailable, gamesRetry, gamesEmpty, comingSoon
     case createTitle, createBody
     case createAddSound, createPost, createGoLive, createGoLiveTitle, createGoLiveBtn
     case createPhoto, createText, createTextHint, create5m, create60s, create15s
@@ -139,7 +139,14 @@ private let En: [CopyKey: String] = [
     .liveFollow: "Follow", .liveSendGift: "Send Gift", .liveSaySomething: "Say something…",
     .liveLeaveTitle: "Leave this broadcast?", .liveMinimize: "Minimize", .liveMinimizeSub: "Keep watching in mini player",
     .liveClose: "Close", .liveCloseSub: "Leave this stream", .liveCancelStay: "Cancel, stay in stream",
-    .gamesTitle: "Games", .gamesBody: "Third-party games integration coming soon.", .comingSoon: "COMING SOON",
+    .gamesTitle: "Games",
+    .gamesBody: "Play full-mode games with your coin balance.",
+    .gamesRefresh: "Refresh",
+    .gamesLoading: "Loading games…",
+    .gamesUnavailable: "Games are temporarily unavailable. Try again shortly.",
+    .gamesRetry: "Try again",
+    .gamesEmpty: "No games available right now.",
+    .comingSoon: "COMING SOON",
     .createTitle: "Create", .createBody: "Shoot, upload, or go live.",
     .createAddSound: "Add sound", .createPost: "Post", .createGoLive: "Live",
     .createGoLiveTitle: "Live", .createGoLiveBtn: "Go LIVE",

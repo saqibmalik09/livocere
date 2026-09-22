@@ -417,7 +417,7 @@ func (s *Service) Move(ctx context.Context, in EntryInput) (BalanceView, error) 
 		return BalanceView{}, httpx.E(http.StatusUnprocessableEntity, "missing_idempotency_key",
 			"Every wallet movement needs a unique reference.")
 	}
-	if in.Kind < store.WalletTopup || in.Kind > store.WalletAdjust {
+	if in.Kind < store.WalletTopup || in.Kind > store.WalletGameWin {
 		return BalanceView{}, httpx.E(http.StatusUnprocessableEntity, "invalid_kind",
 			"That is not a wallet movement type.")
 	}

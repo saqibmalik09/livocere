@@ -42,6 +42,7 @@ func (h *handlers) config(w http.ResponseWriter, r *http.Request) {
 		"chat_max_body":     h.chat.Limits().MaxBody,
 		"chat_max_media_mb": h.chat.Limits().MaxMediaBytes >> 20,
 		"chat_max_image_mb": h.chat.Limits().MaxImageBytes >> 20,
+		"games_enabled":     h.games != nil && h.games.Catalog != nil,
 	})
 }
 

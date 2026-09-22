@@ -78,6 +78,11 @@ class Copy(private val lang: String) {
         const val LiveCancelStay = "live.cancel_stay"
         const val GamesTitle = "games.title"
         const val GamesBody = "games.body"
+        const val GamesRefresh = "games.refresh"
+        const val GamesLoading = "games.loading"
+        const val GamesUnavailable = "games.unavailable"
+        const val GamesRetry = "games.retry"
+        const val GamesEmpty = "games.empty"
         const val ComingSoon = "reserved.badge"
         const val CreateTitle = "create.title"
         const val CreateBody = "create.body"
@@ -550,7 +555,12 @@ private val En = mapOf(
     Copy.LiveCloseSub to "Leave this stream",
     Copy.LiveCancelStay to "Cancel, stay in stream",
     Copy.GamesTitle to "Games",
-    Copy.GamesBody to "Third-party games integration coming soon.",
+    Copy.GamesBody to "Play full-mode games with your coin balance.",
+    Copy.GamesRefresh to "Refresh",
+    Copy.GamesLoading to "Loading games…",
+    Copy.GamesUnavailable to "Games are temporarily unavailable. Pull refresh to try again.",
+    Copy.GamesRetry to "Try again",
+    Copy.GamesEmpty to "No games available right now.",
     Copy.ComingSoon to "COMING SOON",
     Copy.CreateTitle to "Create",
     Copy.CreateBody to "Shoot, upload, or go live.",
