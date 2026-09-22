@@ -269,11 +269,18 @@ private fun GameWebPane(title: String, url: String, copy: Copy, onClose: () -> U
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
                     setBackgroundColor(AndroidColor.BLACK)
+                    // Games call the tenant host from JS (userInfo / submitFlow).
+                    // Third-party cookies + DOM storage are required for that hop
+                    // and for the Wave socket bootstrap that follows.
+                    android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+                    android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.databaseEnabled = true
                     settings.mediaPlaybackRequiresUserGesture = false
                     settings.cacheMode = WebSettings.LOAD_DEFAULT
                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    settings.userAgentString = settings.userAgentString + " XaniGames/1.0"
                     webViewClient = WebViewClient()
                     webChromeClient = WebChromeClient()
                     loadUrl(url)

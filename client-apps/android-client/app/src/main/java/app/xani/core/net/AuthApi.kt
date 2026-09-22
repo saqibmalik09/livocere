@@ -137,6 +137,21 @@ class AuthApi internal constructor(private val api: ApiClient) {
         authenticated = true,
     )
 
+    /** Updates password for accounts that already have email/username login. */
+    suspend fun changePassword(
+        currentPassword: String,
+        newPassword: String,
+        confirmPassword: String,
+    ): ApiResponse<Unit> = api.post(
+        "/v1/auth/password/change",
+        jsonOf(
+            "current_password" to currentPassword,
+            "new_password" to newPassword,
+            "confirm_password" to confirmPassword,
+        ),
+        authenticated = true,
+    )
+
     /**
      * Post-Google onboarding: name, username, birthday + password so the account
      * can also sign in with credentials.

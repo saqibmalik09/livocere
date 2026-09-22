@@ -122,6 +122,7 @@ struct SessionStore {
                 "email": user.email,
                 "email_verified": user.emailVerified,
                 "avatar_url": user.avatarURL,
+                "password_login_active": user.passwordLoginActive,
                 "roles": access.roles,
                 "permissions": access.permissions,
             ],
@@ -140,7 +141,8 @@ struct SessionStore {
             fullName: raw["full_name"] as? String ?? "",
             email: raw["email"] as? String ?? "",
             emailVerified: raw["email_verified"] as? Bool ?? false,
-            avatarURL: raw["avatar_url"] as? String ?? ""
+            avatarURL: raw["avatar_url"] as? String ?? "",
+            passwordLoginActive: raw["password_login_active"] as? Bool ?? false
         )
         let access = Access(
             roles: raw["roles"] as? [String] ?? [],
@@ -167,19 +169,21 @@ extension AccountUser {
         fullName: String,
         email: String,
         emailVerified: Bool,
-        avatarURL: String
+        avatarURL: String,
+        passwordLoginActive: Bool = false
     ) {
         self.init(
             id: id, username: username, fullName: fullName, email: email,
             phone: "", emailVerified: emailVerified, avatarURL: avatarURL,
-            location: "", bio: "", birthday: "", country: nil
+            location: "", bio: "", birthday: "", country: nil,
+            passwordLoginActive: passwordLoginActive
         )
     }
 
     init(
         id: String, username: String, fullName: String, email: String, phone: String,
         emailVerified: Bool, avatarURL: String, location: String, bio: String,
-        birthday: String = "", country: Country?
+        birthday: String = "", country: Country?, passwordLoginActive: Bool = false
     ) {
         self.id = id
         self.username = username
@@ -192,5 +196,14 @@ extension AccountUser {
         self.bio = bio
         self.birthday = birthday
         self.country = country
+        self.passwordLoginActive = passwordLoginActive
+    }
+
+    func withPasswordLoginActive(_ active: Bool) -> AccountUser {
+        AccountUser(
+            id: id, username: username, fullName: fullName, email: email, phone: phone,
+            emailVerified: emailVerified, avatarURL: avatarURL, location: location,
+            bio: bio, birthday: birthday, country: country, passwordLoginActive: active
+        )
     }
 }

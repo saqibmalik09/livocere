@@ -185,6 +185,25 @@ func (h *handlers) activatePassword(w http.ResponseWriter, r *http.Request, p pr
 		map[string]bool{"password_login_active": true})
 }
 
+func (h *handlers) changePassword(w http.ResponseWriter, r *http.Request, p principal) {
+	var req struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+		ConfirmPassword string `json:"confirm_password"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if err := h.svc.ChangePassword(r.Context(), p.UserID,
+		req.CurrentPassword, req.NewPassword, req.ConfirmPassword, httpx.ClientIP(r)); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Password updated.",
+		map[string]bool{"password_updated": true})
+}
+
 func (h *handlers) completeSocialProfile(w http.ResponseWriter, r *http.Request, p principal) {
 	var req struct {
 		FullName        string `json:"full_name"`

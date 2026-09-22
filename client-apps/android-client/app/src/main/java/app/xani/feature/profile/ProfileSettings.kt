@@ -33,8 +33,14 @@ internal fun ProfileSettingsScreen(
     copy: Copy,
     onBack: () -> Unit,
     onAction: (String) -> Unit,
+    passwordLoginActive: Boolean = false,
 ) {
     BackHandler(onBack = onBack)
+    val passwordLabel = if (passwordLoginActive) {
+        copy.t(Copy.ProfileChangePassword)
+    } else {
+        copy.t(Copy.ProfileActivatePassword)
+    }
     Column(
         Modifier
             .fillMaxSize()
@@ -67,7 +73,7 @@ internal fun ProfileSettingsScreen(
                 title = copy.t(Copy.ProfileDrawerAccount),
                 items = listOf(
                     copy.t(Copy.ProfileSwitchAccounts) to "switch",
-                    copy.t(Copy.ProfileAccountSettings) to "account",
+                    passwordLabel to "password",
                 ),
                 onAction = onAction,
             )

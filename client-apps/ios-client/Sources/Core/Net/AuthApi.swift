@@ -140,6 +140,20 @@ struct AuthApi {
         ], authenticated: true)
     }
 
+    /// Updates password for accounts that already have email/username login.
+    @discardableResult
+    func changePassword(
+        currentPassword: String,
+        newPassword: String,
+        confirmPassword: String
+    ) async -> ApiResponse<EmptyPayload> {
+        await api.post("/v1/auth/password/change", body: [
+            "current_password": currentPassword,
+            "new_password": newPassword,
+            "confirm_password": confirmPassword,
+        ], authenticated: true)
+    }
+
     /// Post-Google onboarding: name, username, birthday + password.
     func completeSocialProfile(
         fullName: String,

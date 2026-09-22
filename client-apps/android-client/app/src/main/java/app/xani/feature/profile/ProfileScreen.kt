@@ -265,9 +265,17 @@ fun ProfileScreen(
             ProfileRoute.Settings -> ProfileSettingsScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
+                passwordLoginActive = Xani.session.lastKnownUser?.passwordLoginActive == true,
                 onAction = { action ->
-                    if (action == "logout") Xani.session.signOut()
+                    when (action) {
+                        "logout" -> Xani.session.signOut()
+                        "password" -> route = ProfileRoute.Password
+                    }
                 },
+            )
+            ProfileRoute.Password -> ProfilePasswordScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Settings },
             )
             ProfileRoute.Stats -> ProfileStatsScreen(
                 copy = copy,

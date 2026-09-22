@@ -107,8 +107,14 @@ struct ProfileView: View {
             case .settings:
                 ProfileSettingsView(
                     onBack: { route = .home },
-                    onLogout: { Xani.session.signOut() }
+                    onLogout: { Xani.session.signOut() },
+                    onPassword: { route = .password },
+                    passwordLoginActive: Xani.session.lastKnownUser?.passwordLoginActive == true
                 )
+                    .transition(.move(edge: .trailing))
+                    .zIndex(30)
+            case .password:
+                ProfilePasswordView(onBack: { route = .settings })
                     .transition(.move(edge: .trailing))
                     .zIndex(30)
             case .stats:

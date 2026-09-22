@@ -42,9 +42,10 @@ data class AccountUser(
     val bio: String,
     val birthday: String,
     val country: Country?,
+    val passwordLoginActive: Boolean = false,
 ) {
     companion object {
-        val Empty = AccountUser(0, "", "", "", "", false, "", "", "", "", null)
+        val Empty = AccountUser(0, "", "", "", "", false, "", "", "", "", null, false)
 
         fun from(json: JSONObject) = AccountUser(
             id = json.id("id"),
@@ -58,6 +59,7 @@ data class AccountUser(
             bio = json.str("bio"),
             birthday = json.str("birthday"),
             country = json.obj("country")?.let(Country::from),
+            passwordLoginActive = json.bool("password_login_active"),
         )
     }
 }

@@ -171,18 +171,19 @@ func countryView(c store.Country) *CountryView {
 
 // UserView is the account as the client needs it.
 type UserView struct {
-	ID            int64        `json:"id,string"` // int64 as a string: JS loses precision past 2^53
-	Username      string       `json:"username"`
-	FullName      string       `json:"full_name"`
-	Email         string       `json:"email"`
-	Phone         string       `json:"phone"`
-	EmailVerified bool         `json:"email_verified"`
-	AvatarURL     string       `json:"avatar_url"`
-	Location      string       `json:"location"`
-	Bio           string       `json:"bio"`
-	Birthday      string       `json:"birthday,omitempty"` // YYYY-MM-DD
-	Country       *CountryView `json:"country"`
-	CreatedAt     time.Time    `json:"created_at"`
+	ID                  int64        `json:"id,string"` // int64 as a string: JS loses precision past 2^53
+	Username            string       `json:"username"`
+	FullName            string       `json:"full_name"`
+	Email               string       `json:"email"`
+	Phone               string       `json:"phone"`
+	EmailVerified       bool         `json:"email_verified"`
+	AvatarURL           string       `json:"avatar_url"`
+	Location            string       `json:"location"`
+	Bio                 string       `json:"bio"`
+	Birthday            string       `json:"birthday,omitempty"` // YYYY-MM-DD
+	Country             *CountryView `json:"country"`
+	PasswordLoginActive bool         `json:"password_login_active"`
+	CreatedAt           time.Time    `json:"created_at"`
 }
 
 // TokenPair is the credential half of a session. Both absolute timestamps and
@@ -542,6 +543,44 @@ func (s *Service) ActivatePassword(ctx context.Context, userID int64, newPasswor
 	return nil
 }
 
+// ChangePassword updates the password for an account that already has one.
+// Requires the current password so a stolen session alone cannot rotate it.
+func (s *Service) ChangePassword(ctx context.Context, userID int64, current, newPassword, confirm, ip string) error {
+	log := func(outcome int16, msg string) {
+		s.attempts.Log(store.Attempt{Kind: store.KindPasswordChange, UserID: userID, IP: ip, Outcome: outcome, Message: msg})
+	}
+	if newPassword != confirm {
+		return httpx.E(http.StatusBadRequest, "password_mismatch", "Passwords do not match.")
+	}
+	if err := password.CheckPolicy(newPassword); err != nil {
+		return httpx.E(http.StatusBadRequest, "weak_password", "Password must be 8-128 characters.")
+	}
+	hash, err := s.store.GetPasswordHash(ctx, userID)
+	if errors.Is(err, store.ErrNotFound) {
+		return httpx.E(http.StatusConflict, "password_login_inactive",
+			"Activate password login first.")
+	}
+	if err != nil {
+		return fmt.Errorf("credentials: %w", err)
+	}
+	if password.Verify(current, hash) != nil {
+		log(store.OutcomeBadCredentials, "wrong current password")
+		return httpx.E(http.StatusUnauthorized, "wrong_password", "Current password is incorrect.")
+	}
+	if current == newPassword {
+		return httpx.E(http.StatusBadRequest, "same_password", "Choose a different password.")
+	}
+	newHash, err := password.Hash(newPassword)
+	if err != nil {
+		return fmt.Errorf("hash: %w", err)
+	}
+	if err := s.store.SetPassword(ctx, userID, newHash); err != nil {
+		return fmt.Errorf("set password: %w", err)
+	}
+	log(store.OutcomeOK, "password changed")
+	return nil
+}
+
 // CompleteSocialInput is the post-Google onboarding form: identity fields plus
 // a password so the account can also sign in with email/username.
 type CompleteSocialInput struct {
@@ -877,7 +916,8 @@ func (s *Service) userView(a store.Account) UserView {
 		ID: a.ID, Username: a.Username, FullName: a.FullName,
 		Email: a.Email, Phone: a.Phone, EmailVerified: a.EmailVerified,
 		AvatarURL: a.AvatarURL, Location: a.Location, Bio: a.Bio,
-		Birthday: a.Birthday, CreatedAt: a.CreatedAt,
+		Birthday: a.Birthday, PasswordLoginActive: a.PasswordLoginActive,
+		CreatedAt: a.CreatedAt,
 	}
 	if a.CountryID != 0 {
 		if c, ok := s.ref.CountryByID(a.CountryID); ok {

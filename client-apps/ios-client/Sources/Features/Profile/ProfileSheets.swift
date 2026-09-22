@@ -467,16 +467,40 @@ extension ProfileGender: Hashable {}
 struct ProfileSettingsView: View {
     var onBack: () -> Void
     var onLogout: () -> Void = {}
+    var onPassword: () -> Void = {}
+    var passwordLoginActive: Bool = false
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
 
-    private let groups: [(String, [String])] = [
-        (Copy.t(.profileDrawerAccount), [Copy.t(.profileSwitchAccounts), Copy.t(.profileAccountSettings)]),
-        (Copy.t(.profilePrivacySafety), [Copy.t(.profilePrivacy), Copy.t(.profileDms), Copy.t(.profileBlocked), Copy.t(.profileSafeMode)]),
-        (Copy.t(.profileContentDisplay), [Copy.t(.profileDisplay), Copy.t(.profileLanguage), Copy.t(.profileTranslation)]),
-        (Copy.t(.profileNotifications), [Copy.t(.profileNotifications)]),
-        (Copy.t(.profileSupportLegal), [Copy.t(.profileHelpCentre), Copy.t(.profileTerms), Copy.t(.profileLocationContacts)]),
-    ]
+    private var passwordLabel: String {
+        passwordLoginActive ? Copy.t(.profileChangePassword) : Copy.t(.profileActivatePassword)
+    }
+
+    private var groups: [(String, [(String, String)])] {
+        [
+            (Copy.t(.profileDrawerAccount), [
+                (Copy.t(.profileSwitchAccounts), "switch"),
+                (passwordLabel, "password"),
+            ]),
+            (Copy.t(.profilePrivacySafety), [
+                (Copy.t(.profilePrivacy), "privacy"),
+                (Copy.t(.profileDms), "dms"),
+                (Copy.t(.profileBlocked), "blocked"),
+                (Copy.t(.profileSafeMode), "safe"),
+            ]),
+            (Copy.t(.profileContentDisplay), [
+                (Copy.t(.profileDisplay), "display"),
+                (Copy.t(.profileLanguage), "language"),
+                (Copy.t(.profileTranslation), "translation"),
+            ]),
+            (Copy.t(.profileNotifications), [(Copy.t(.profileNotifications), "notifications")]),
+            (Copy.t(.profileSupportLegal), [
+                (Copy.t(.profileHelpCentre), "help"),
+                (Copy.t(.profileTerms), "terms"),
+                (Copy.t(.profileLocationContacts), "location"),
+            ]),
+        ]
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -504,13 +528,19 @@ struct ProfileSettingsView: View {
                             .padding(.bottom, 8 * scale)
                         VStack(spacing: 0) {
                             ForEach(Array(group.1.enumerated()), id: \.offset) { i, item in
-                                HStack {
-                                    AppText(item, style: Type.label, color: ProfileTokens.text, sizeOverride: 15)
-                                    Spacer()
-                                    VectorCanvas([.data("M6 4l4 4-4 4", .stroke(Color(rgb: 0xCCCCCC), 1.6))], viewport: 16, side: 16 * scale)
+                                Button {
+                                    if item.1 == "password" { onPassword() }
+                                } label: {
+                                    HStack {
+                                        AppText(item.0, style: Type.label, color: ProfileTokens.text, sizeOverride: 15)
+                                        Spacer()
+                                        VectorCanvas([.data("M6 4l4 4-4 4", .stroke(Color(rgb: 0xCCCCCC), 1.6))], viewport: 16, side: 16 * scale)
+                                    }
+                                    .padding(.horizontal, 18 * scale)
+                                    .padding(.vertical, 15 * scale)
+                                    .contentShape(Rectangle())
                                 }
-                                .padding(.horizontal, 18 * scale)
-                                .padding(.vertical, 15 * scale)
+                                .buttonStyle(.plain)
                                 if i < group.1.count - 1 {
                                     Rectangle().fill(ProfileTokens.rowLine).frame(height: 1)
                                 }
@@ -543,6 +573,132 @@ struct ProfileSettingsView: View {
             }
         }
         .background(ProfileTokens.bg2.ignoresSafeArea())
+    }
+}
+
+struct ProfilePasswordView: View {
+    var onBack: () -> Void
+    @Environment(\.uiScale) private var scale
+    @Environment(\.systemSafeInsets) private var insets
+
+    @State private var passwordActive = Xani.session.lastKnownUser?.passwordLoginActive == true
+    @State private var current = ""
+    @State private var password = ""
+    @State private var confirm = ""
+    @State private var busy = false
+    @State private var error = ""
+
+    private var match: Bool {
+        password.isEmpty || confirm.isEmpty || password == confirm
+    }
+
+    private var valid: Bool {
+        if passwordActive {
+            return current.count >= 8 && password.count >= 8 && password == confirm && password != current
+        }
+        return password.count >= 8 && password == confirm
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10 * scale) {
+                Button(action: onBack) {
+                    VectorCanvas([.data("M14 4L7 11l7 7", .stroke(ProfileTokens.text, 2))], viewport: 22, side: 22 * scale)
+                        .frame(width: 40 * scale, height: 40 * scale)
+                }
+                .buttonStyle(.plain)
+                AppText(
+                    passwordActive ? Copy.t(.profileChangePassword) : Copy.t(.profileActivatePassword),
+                    style: Type.labelBold,
+                    color: ProfileTokens.text,
+                    sizeOverride: 17
+                )
+                Spacer()
+            }
+            .padding(.horizontal, 20 * scale)
+            .padding(.top, insets.top + 8 * scale)
+            .padding(.bottom, 16 * scale)
+            .background(Color.white)
+            Rectangle().fill(ProfileTokens.hairline).frame(height: 1)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16 * scale) {
+                    AppText(
+                        passwordActive ? Copy.t(.profileChangePasswordHint) : Copy.t(.profileActivatePasswordHint),
+                        style: Type.caption,
+                        color: Color(rgb: 0x888888),
+                        sizeOverride: 13
+                    )
+
+                    VStack(spacing: 12 * scale) {
+                        if passwordActive {
+                            PasswordField(value: $current, placeholder: Copy.t(.profileCurrentPassword))
+                        }
+                        PasswordField(value: $password, placeholder: Copy.t(.profileNewPassword), showStrength: true)
+                        PasswordField(value: $confirm, placeholder: Copy.t(.profileConfirmPassword), submitLabel: .done)
+                        if !match {
+                            AppText(Copy.t(.profilePasswordMismatch), style: Type.caption, color: Light.error)
+                        }
+                    }
+                    .padding(16 * scale)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous))
+
+                    if !error.isEmpty {
+                        AppText(error, style: Type.caption, color: Light.error, sizeOverride: 13)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
+
+                    PrimaryCta(
+                        title: passwordActive ? Copy.t(.profileUpdatePassword) : Copy.t(.profileActivatePassword),
+                        enabled: valid && !busy,
+                        loading: busy
+                    ) {
+                        Task { await submit() }
+                    }
+                }
+                .padding(.horizontal, 20 * scale)
+                .padding(.top, 24 * scale)
+                .padding(.bottom, 40 * scale + insets.bottom)
+            }
+        }
+        .background(ProfileTokens.bg2.ignoresSafeArea())
+        .task {
+            let me = await Xani.auth.me()
+            if me.ok, let user = me.data?.user {
+                passwordActive = user.passwordLoginActive
+                Xani.session.updateUser(user)
+            }
+        }
+    }
+
+    @MainActor
+    private func submit() async {
+        busy = true
+        error = ""
+        let response: ApiResponse<EmptyPayload>
+        if passwordActive {
+            response = await Xani.auth.changePassword(
+                currentPassword: current,
+                newPassword: password,
+                confirmPassword: confirm
+            )
+        } else {
+            response = await Xani.auth.activatePassword(
+                newPassword: password,
+                confirmPassword: confirm
+            )
+        }
+        busy = false
+        guard response.ok else {
+            error = response.message.isEmpty ? "Could not update password." : response.message
+            return
+        }
+        if let user = Xani.session.lastKnownUser {
+            Xani.session.updateUser(user.withPasswordLoginActive(true))
+        }
+        passwordActive = true
+        onBack()
     }
 }
 

@@ -76,6 +76,31 @@ func NewCatalogSource() *CatalogSource {
 	}
 }
 
+// tenantBaseOverride is appended as tenantBase= on every play URL so the game
+// WebView calls userInfo on the live identity host even when Wave admin still
+// lists an outdated productionBaseUrl (e.g. apex vs api subdomain).
+func tenantBaseOverride() string {
+	for _, k := range []string{"GAMES_TENANT_BASE_URL", "IDENTITY_PUBLIC_URL"} {
+		if v := strings.TrimRight(strings.TrimSpace(os.Getenv(k)), "/"); v != "" {
+			return v
+		}
+	}
+	// Matches client-apps/brand.env API_BASE_URL for this product.
+	return "https://api.smilee.online"
+}
+
+func withTenantBase(play string) string {
+	base := tenantBaseOverride()
+	if base == "" || strings.Contains(play, "tenantBase=") {
+		return play
+	}
+	sep := "?"
+	if strings.Contains(play, "?") {
+		sep = "&"
+	}
+	return play + sep + "tenantBase=" + url.QueryEscape(base)
+}
+
 // FullMode returns full-mode games, serving a short-lived cache so opening the
 // Games tab never storms Wave and never blocks the UI on a cold miss twice.
 func (s *CatalogSource) FullMode(ctx context.Context) (Catalog, error) {
@@ -184,7 +209,7 @@ func (s *CatalogSource) fetch(ctx context.Context) (Catalog, error) {
 		}
 		cards = append(cards, GameCard{
 			ID: g.ID, GameID: id, Name: g.Name, RouteSlug: g.RouteSlug,
-			ListingImage: listing, PlayURL: play, SheetHeightPercent: h,
+			ListingImage: listing, PlayURL: withTenantBase(play), SheetHeightPercent: h,
 		})
 	}
 

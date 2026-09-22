@@ -48,6 +48,7 @@ internal class SessionStore(context: Context) {
             .putString(KEY_EMAIL, user.email)
             .putBoolean(KEY_EMAIL_VERIFIED, user.emailVerified)
             .putString(KEY_AVATAR, user.avatarUrl)
+            .putBoolean(KEY_PASSWORD_LOGIN, user.passwordLoginActive)
             .putStringSet(KEY_ROLES, access.roles.toSet())
             .putStringSet(KEY_PERMISSIONS, access.permissions)
             .apply()
@@ -63,6 +64,7 @@ internal class SessionStore(context: Context) {
             email = prefs.getString(KEY_EMAIL, "").orEmpty(),
             emailVerified = prefs.getBoolean(KEY_EMAIL_VERIFIED, false),
             avatarUrl = prefs.getString(KEY_AVATAR, "").orEmpty(),
+            passwordLoginActive = prefs.getBoolean(KEY_PASSWORD_LOGIN, false),
         )
     }
 
@@ -87,6 +89,7 @@ internal class SessionStore(context: Context) {
         const val KEY_EMAIL = "email"
         const val KEY_EMAIL_VERIFIED = "email_verified"
         const val KEY_AVATAR = "avatar_url"
+        const val KEY_PASSWORD_LOGIN = "password_login_active"
         const val KEY_ROLES = "roles"
         const val KEY_PERMISSIONS = "permissions"
     }

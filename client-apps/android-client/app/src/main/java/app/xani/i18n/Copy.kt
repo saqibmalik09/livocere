@@ -250,6 +250,15 @@ class Copy(private val lang: String) {
         const val ProfileFollowingBtn = "profile.following_btn"
         const val ProfileSwitchAccounts = "profile.switch_accounts"
         const val ProfileAccountSettings = "profile.account_settings"
+        const val ProfileActivatePassword = "profile.activate_password"
+        const val ProfileChangePassword = "profile.change_password"
+        const val ProfileActivatePasswordHint = "profile.activate_password_hint"
+        const val ProfileChangePasswordHint = "profile.change_password_hint"
+        const val ProfileCurrentPassword = "profile.current_password"
+        const val ProfileNewPassword = "profile.new_password"
+        const val ProfileConfirmPassword = "profile.confirm_password"
+        const val ProfilePasswordMismatch = "profile.password_mismatch"
+        const val ProfileUpdatePassword = "profile.update_password"
         const val ProfilePrivacySafety = "profile.privacy_safety"
         const val ProfilePrivacy = "profile.privacy"
         const val ProfileDms = "profile.dms"
@@ -728,6 +737,15 @@ private val En = mapOf(
     Copy.ProfileFollowingBtn to "Following",
     Copy.ProfileSwitchAccounts to "Switch accounts",
     Copy.ProfileAccountSettings to "Account settings",
+    Copy.ProfileActivatePassword to "Activate password login",
+    Copy.ProfileChangePassword to "Change password",
+    Copy.ProfileActivatePasswordHint to "Add a password so you can also sign in with your email or username.",
+    Copy.ProfileChangePasswordHint to "Enter your current password, then choose a new one.",
+    Copy.ProfileCurrentPassword to "Current password",
+    Copy.ProfileNewPassword to "New password (at least 8 characters)",
+    Copy.ProfileConfirmPassword to "Confirm new password",
+    Copy.ProfilePasswordMismatch to "Passwords do not match.",
+    Copy.ProfileUpdatePassword to "Update password",
     Copy.ProfilePrivacySafety to "Privacy & Safety",
     Copy.ProfilePrivacy to "Privacy",
     Copy.ProfileDms to "Direct messages",

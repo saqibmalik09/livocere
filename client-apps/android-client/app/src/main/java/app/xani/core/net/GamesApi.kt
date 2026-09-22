@@ -27,15 +27,13 @@ data class GameCard(
         )
     }
 
-    /** Replace `{token}` (and bare `token=` empty) with the signed-in access token. */
+    /** Replace `{token}` with a URL-encoded access token for the game WebView. */
     fun openUrl(accessToken: String): String {
         val t = accessToken.trim()
         if (t.isEmpty() || playUrl.isEmpty()) return playUrl
-        var url = playUrl.replace("{token}", t, ignoreCase = false)
-        if (url.contains("token={token}", ignoreCase = true)) {
-            url = url.replace("{token}", t)
-        }
-        return url
+        val encoded = java.net.URLEncoder.encode(t, Charsets.UTF_8.name())
+            .replace("+", "%20")
+        return playUrl.replace("{token}", encoded)
     }
 }
 

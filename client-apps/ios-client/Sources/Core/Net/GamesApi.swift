@@ -14,11 +14,14 @@ struct GameCard: Decodable, Equatable, Identifiable {
     /// Prefer Wave's gameId when present so list keys stay stable across refreshes.
     var identity: Int64 { gameId > 0 ? gameId : id }
 
-    /// Replace `{token}` with the signed-in access token.
+    /// Replace `{token}` with a URL-encoded access token for the game WebView.
     func openUrl(accessToken: String) -> String {
         let t = accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, !playUrl.isEmpty else { return playUrl }
-        return playUrl.replacingOccurrences(of: "{token}", with: t)
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        let encoded = t.addingPercentEncoding(withAllowedCharacters: allowed) ?? t
+        return playUrl.replacingOccurrences(of: "{token}", with: encoded)
     }
 }
 

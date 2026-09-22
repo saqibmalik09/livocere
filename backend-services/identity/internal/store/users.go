@@ -74,11 +74,12 @@ func (s *Store) GetUserByID(ctx context.Context, id int64) (User, error) {
 // query. Never two round trips for one screen.
 type Account struct {
 	User
-	FullName  string
-	Location  string
-	AvatarURL string
-	Bio       string
-	Birthday  string // YYYY-MM-DD, empty when unset
+	FullName            string
+	Location            string
+	AvatarURL           string
+	Bio                 string
+	Birthday            string // YYYY-MM-DD, empty when unset
+	PasswordLoginActive bool   // credentials row present — email/username login works
 }
 
 // GetAccount reads the user + profile in a single indexed join.
@@ -90,13 +91,15 @@ func (s *Store) GetAccount(ctx context.Context, id int64) (Account, error) {
 		        coalesce(u.country,''), coalesce(u.country_id,0), u.state,
 		        u.email_verified_at IS NOT NULL, u.phone_verified_at IS NOT NULL, u.created_at,
 		        coalesce(p.full_name,''), coalesce(p.location,''),
-		        coalesce(p.avatar_url,''), coalesce(p.bio,''), p.birthday
+		        coalesce(p.avatar_url,''), coalesce(p.bio,''), p.birthday,
+		        EXISTS (SELECT 1 FROM credentials c WHERE c.user_id = u.id)
 		 FROM users u
 		 LEFT JOIN profiles p ON p.user_id = u.id
 		 WHERE u.id = $1`, id,
 	).Scan(&a.ID, &a.Username, &a.Email, &a.Phone, &a.Country, &a.CountryID, &a.State,
 		&a.EmailVerified, &a.PhoneVerified, &a.CreatedAt,
-		&a.FullName, &a.Location, &a.AvatarURL, &a.Bio, &birthday)
+		&a.FullName, &a.Location, &a.AvatarURL, &a.Bio, &birthday,
+		&a.PasswordLoginActive)
 	if noRows(err) {
 		return Account{}, ErrNotFound
 	}

@@ -28,11 +28,12 @@ struct AccountUser: Decodable, Equatable {
     let bio: String
     let birthday: String
     let country: Country?
+    let passwordLoginActive: Bool
 
     enum CodingKeys: String, CodingKey {
         case id, username, fullName, email, phone, emailVerified
         case avatarURL = "avatarUrl"
-        case location, bio, birthday, country
+        case location, bio, birthday, country, passwordLoginActive
     }
 
     init(from decoder: Decoder) throws {
@@ -48,11 +49,13 @@ struct AccountUser: Decodable, Equatable {
         bio = (try? container.decode(String.self, forKey: .bio)) ?? ""
         birthday = (try? container.decode(String.self, forKey: .birthday)) ?? ""
         country = try? container.decodeIfPresent(Country.self, forKey: .country)
+        passwordLoginActive = (try? container.decode(Bool.self, forKey: .passwordLoginActive)) ?? false
     }
 
     private init() {
         id = ""; username = ""; fullName = ""; email = ""; phone = ""
-        emailVerified = false; avatarURL = ""; location = ""; bio = ""; birthday = ""; country = nil
+        emailVerified = false; avatarURL = ""; location = ""; bio = ""; birthday = ""
+        country = nil; passwordLoginActive = false
     }
 
     static let empty = AccountUser()

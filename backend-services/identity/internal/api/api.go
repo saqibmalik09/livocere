@@ -106,6 +106,7 @@ func New(d Deps) http.Handler {
 	// ─── authenticated: self service ───────────────────────────────────────
 	get("/v1/auth/me", readLimit, h.authed(h.me))
 	post("/v1/auth/password/activate", loginLimit, h.authed(h.activatePassword))
+	post("/v1/auth/password/change", loginLimit, h.authed(h.changePassword))
 	post("/v1/auth/profile/complete", loginLimit, h.authed(h.completeSocialProfile))
 	post("/v1/auth/email/verify", codeLimit, h.authed(h.verifyEmail))
 	post("/v1/auth/email/resend", codeLimit, h.authed(h.resendEmailCode))
@@ -198,8 +199,11 @@ func New(d Deps) http.Handler {
 	// URLs. Wave calls /wave/game/* with the same access token the WebView
 	// put in ?token= — those routes speak Wave's success/message/data shape.
 	get("/v1/games/catalog", readLimit, h.authed(h.gamesCatalog))
-	get("/wave/game/userInfo", readLimit, h.waveUserInfo)
-	post("/wave/game/submitFlow", typeLimit, h.waveSubmitFlow)
+	get("/wave/game/userInfo", readLimit, waveCORS(h.waveUserInfo))
+	post("/wave/game/submitFlow", typeLimit, waveCORS(h.waveSubmitFlow))
+	// Browsers preflight bearer POSTs; answer without hitting rate limits.
+	mux.Handle("OPTIONS /wave/game/userInfo", waveCORS(func(http.ResponseWriter, *http.Request) {}))
+	mux.Handle("OPTIONS /wave/game/submitFlow", waveCORS(func(http.ResponseWriter, *http.Request) {}))
 
 	// ─── authenticated + permission gated: roles and permissions ───────────
 	get("/v1/rbac/catalog", readLimit, h.authed(h.requirePerm("admin.view_dashboard", h.rbacCatalog)))

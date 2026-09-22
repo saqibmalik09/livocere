@@ -77,6 +77,7 @@ enum class ProfileRoute {
     Home,
     Edit,
     Settings,
+    Password,
     Stats,
     Visits,
 }

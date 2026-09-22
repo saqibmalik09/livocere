@@ -37,7 +37,10 @@ enum CopyKey: String {
     case profileSettings, profileHelpCentre, profileReportProblem, profileTerms, profileLogOut
     case profileTopSenders, profileGifts, profileDaily, profileWeekly, profileMonthly, profileMutual
     case profileUnfollow, profileFollowBack, profileFollow, profileFollowingBtn
-    case profileSwitchAccounts, profileAccountSettings, profilePrivacySafety, profilePrivacy, profileDms
+    case profileSwitchAccounts, profileAccountSettings, profileActivatePassword, profileChangePassword
+    case profileActivatePasswordHint, profileChangePasswordHint
+    case profileCurrentPassword, profileNewPassword, profileConfirmPassword, profilePasswordMismatch, profileUpdatePassword
+    case profilePrivacySafety, profilePrivacy, profileDms
     case profileBlocked, profileSafeMode, profileContentDisplay, profileDisplay, profileLanguage, profileTranslation
     case profileNotifications, profileSupportLegal, profileLocationContacts, profileVersion
     case inboxTitle, inboxBody
@@ -191,6 +194,15 @@ private let En: [CopyKey: String] = [
     .profileUnfollow: "Unfollow", .profileFollowBack: "Follow Back", .profileFollow: "Follow",
     .profileFollowingBtn: "Following",
     .profileSwitchAccounts: "Switch accounts", .profileAccountSettings: "Account settings",
+    .profileActivatePassword: "Activate password login",
+    .profileChangePassword: "Change password",
+    .profileActivatePasswordHint: "Add a password so you can also sign in with your email or username.",
+    .profileChangePasswordHint: "Enter your current password, then choose a new one.",
+    .profileCurrentPassword: "Current password",
+    .profileNewPassword: "New password (at least 8 characters)",
+    .profileConfirmPassword: "Confirm new password",
+    .profilePasswordMismatch: "Passwords do not match.",
+    .profileUpdatePassword: "Update password",
     .profilePrivacySafety: "Privacy & Safety", .profilePrivacy: "Privacy", .profileDms: "Direct messages",
     .profileBlocked: "Blocked accounts", .profileSafeMode: "Safe mode",
     .profileContentDisplay: "Content & Display", .profileDisplay: "Display",
