@@ -60,7 +60,7 @@ struct ChatThreadView: View {
 
     private var theme: ChatTheme { chatThemes[inbox.themeIndex(for: chat.id)] }
     private var bg: Color {
-        if vanish { return Color(rgb: 0x0D0D12) }
+        if vanish { return Color.black }
         return theme.label == "Default" ? Light.background : Color(rgb: theme.bg)
     }
     private var msgs: [ChatMessage] { inbox.threads[chat.id] ?? [] }
@@ -71,7 +71,8 @@ struct ChatThreadView: View {
     private var presenceLine: String {
         if chat.group { return Copy.t(.inboxOnlineShort, ["n": "\(max(chat.members.count, 1))"]) }
         if live.blocked { return Copy.t(.inboxBlocked) }
-        if vanish, !inbox.typing.contains(chat.id) { return "Vanish mode on" }
+        if inbox.typing.contains(chat.id) { return Copy.t(.inboxTyping) }
+        if vanish { return "Vanish mode on" }
         return inbox.presence(live)
     }
 
@@ -188,6 +189,18 @@ struct ChatThreadView: View {
                                     }
                                 }
                         }
+                        // The other side is writing: a bubble-shaped promise
+                        // at the foot of the thread, where their message will
+                        // land.
+                        if inbox.typing.contains(chat.id) {
+                            TypingDots(tint: vanish ? Color.white.opacity(0.75) : Light.sub, dot: 7 * scale)
+                                .padding(.horizontal, 14 * scale)
+                                .padding(.vertical, 10 * scale)
+                                .background(vanish ? Color.white.opacity(0.1) : Light.surface)
+                                .clipShape(Capsule())
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.top, 4 * scale)
+                        }
                     }
                     .padding(.horizontal, 12 * scale)
                     .padding(.vertical, 8 * scale)
@@ -265,6 +278,11 @@ struct ChatThreadView: View {
         .onChange(of: pane) { next in
             if next != .chat { pulseId = NoMsg }
         }
+        // Disappearing messages are the dark surface. Setting a timer from the
+        // menu has to darken the thread exactly as the swipe does, otherwise
+        // the one signal that messages are vanishing is a line of small text.
+        .onChange(of: inbox.vanish) { rule in vanish = rule != .off }
+        .onAppear { vanish = inbox.vanish != .off }
         .onChange(of: pulseId) { id in
             guard id != NoMsg else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.68) {
@@ -283,7 +301,13 @@ struct ChatThreadView: View {
                     .foregroundColor(vanish ? .white : Light.text)
                     .frame(width: 36 * scale, height: 36 * scale)
             }
-            Button { pane = .profile } label: {
+            Button {
+                if !chat.group, live.peerId != 0 {
+                    PersonRouter.shared.open(live.peerId)
+                } else {
+                    pane = .profile
+                }
+            } label: {
                 HStack(spacing: 10 * scale) {
                     if chat.group {
                         initials(chat.initials, color: chat.color, group: true, size: 40)
@@ -298,6 +322,15 @@ struct ChatThreadView: View {
                             color: live.online || inbox.typing.contains(chat.id) ? Color(rgb: 0x10B981) : (vanish ? Color.white.opacity(0.6) : Light.sub),
                             sizeOverride: 11
                         )
+                        if !chat.group, !live.status.isEmpty, !inbox.typing.contains(chat.id) {
+                            AppText(
+                                live.status,
+                                style: Type.micro,
+                                color: vanish ? Color.white.opacity(0.55) : Light.sub,
+                                sizeOverride: 10,
+                                lineLimit: 1
+                            )
+                        }
                     }
                     Spacer(minLength: 0)
                 }

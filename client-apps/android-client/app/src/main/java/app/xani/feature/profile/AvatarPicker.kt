@@ -52,6 +52,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.MediaConfig
 import app.xani.feature.home.FeedRepo
@@ -89,23 +90,31 @@ fun MyAvatar(
     val initialsFrom = name?.takeIf { it.isNotBlank() }
         ?: profile.displayName.ifBlank { profile.username }
 
-    Box(modifier.size(size)) {
+    // Layout is larger than the face when the camera badge is on, so parents
+    // that clip to the reported size cannot cut the badge in half.
+    val badge = if (onPick != null) size * 0.3f else 0.dp
+    val pad = badge * 0.28f
+    Box(
+        modifier
+            .size(size + pad * 2)
+            .then(
+                when {
+                    onPick == null && onHold == null -> Modifier
+                    else -> Modifier.combinedClickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onPick?.invoke() },
+                        onLongClick = onHold?.let { { it() } },
+                    )
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
         Box(
             Modifier
-                .fillMaxSize()
+                .size(size)
                 .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(ProfileTokens.Accent, ProfileTokens.AccentDeep)))
-                .then(
-                    when {
-                        onPick == null && onHold == null -> Modifier
-                        else -> Modifier.combinedClickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = { onPick?.invoke() },
-                            onLongClick = onHold?.let { { it() } },
-                        )
-                    },
-                ),
+                .background(Brush.linearGradient(listOf(ProfileTokens.Accent, ProfileTokens.AccentDeep))),
             contentAlignment = Alignment.Center,
         ) {
             val preview = upload.preview
@@ -141,12 +150,8 @@ fun MyAvatar(
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    // Dead-on BottomEnd puts the badge's centre exactly on the
-                    // circle at 45°, so half of it hangs off the picture (and
-                    // gets cut by any ring drawn around it). Pulling it in by
-                    // a tenth of the avatar seats it on the edge instead.
-                    .offset(x = -size * 0.05f, y = -size * 0.05f)
-                    .size(size * 0.3f)
+                    .padding(end = pad * 0.15f, bottom = pad * 0.15f)
+                    .size(badge)
                     .clip(CircleShape)
                     .background(ProfileTokens.AccentDeep)
                     .border(rdp(2), Color.White, CircleShape)

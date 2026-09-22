@@ -79,7 +79,6 @@ struct HomeView: View {
                     }
                 } else {
                     pager(posts)
-                    dots(posts.count)
                 }
             }
 
@@ -190,7 +189,7 @@ struct HomeView: View {
     }
 
     private var topBar: some View {
-        VStack {
+        VStack(spacing: 0) {
             HStack {
                 Spacer()
                 Button(action: { overlay = .search }) {
@@ -220,8 +219,12 @@ struct HomeView: View {
                 }
             )
             .padding(.top, insets.top + 6 * scale)
-            Spacer()
+            .padding(.bottom, 8 * scale)
+            Spacer(minLength: 0)
         }
+        // Solid black like the bottom bar — not a see-through strip that picks
+        // up whatever colour the poster behind it happens to be.
+        .background(Color.black.ignoresSafeArea(edges: .top))
         .allowsHitTesting(true)
     }
 
@@ -264,13 +267,22 @@ struct HomeView: View {
                         liked: post.liked,
                         saved: post.saved,
                         followed: isFollowed(post),
-                        spin: active && !muted && !reduceMotion && !paused && !holding && device != .low,
                         playing: active && overlay == .none && !paused && i == index && drag == 0,
                         paused: paused,
                         holding: holding,
                         muted: muted,
                         heart: i == index ? heart : nil,
-                        onLike: { feed.toggleLike(post.id) },
+                        // Pressing the heart in the rail reads as the same
+                        // gesture as a double tap, so it gets the same
+                        // animation — centred, since there is no tap point.
+                        onLike: {
+                            if !post.liked {
+                                heartSeq += 1
+                                let g = HeartGrads[heartSeq % HeartGrads.count]
+                                heart = HeartSpawn(id: heartSeq, x: .nan, y: .nan, a: g.0, b: g.1)
+                            }
+                            feed.toggleLike(post.id)
+                        },
                         onSave: { feed.toggleSave(post.id) },
                         onFollow: { follows.set(post.authorId, on: !isFollowed(post)) },
                         onMute: { muted.toggle() },
@@ -284,11 +296,15 @@ struct HomeView: View {
                         },
                         onOpenProfile: { PersonRouter.shared.open(post.authorId) },
                         onTap: { paused.toggle() },
+                        // A double tap is affection, never its withdrawal: it
+                        // plays the heart every time and only ever turns the
+                        // like on. Taking a like back is the rail button's
+                        // job, where it is deliberate.
                         onDoubleTap: { pos in
                             heartSeq += 1
                             let g = HeartGrads[heartSeq % HeartGrads.count]
                             heart = HeartSpawn(id: heartSeq, x: pos.x, y: pos.y, a: g.0, b: g.1)
-                            if !post.liked { feed.toggleLike(post.id) }
+                            feed.likeOn(post.id)
                         },
                         onHeartDone: { id in if heart?.id == id { heart = nil } },
                         onHold: { holding = $0 }
@@ -325,25 +341,6 @@ struct HomeView: View {
             }
     }
 
-    private func dots(_ count: Int) -> some View {
-        Group {
-            if count > 1 {
-                HStack {
-                    Spacer()
-                    VStack(spacing: 4 * scale) {
-                        ForEach(0..<count, id: \.self) { i in
-                            Capsule()
-                                .fill(i == index ? Color.white : Color.white.opacity(0.3))
-                                .frame(width: 3 * scale, height: (i == index ? 16 : 4) * scale)
-                        }
-                    }
-                    .padding(.trailing, 6 * scale)
-                    .opacity(holding ? 0 : 1)
-                }
-            }
-        }
-    }
-
     private var emptyFollowing: some View {
         VStack(spacing: 12 * scale) {
             VectorCanvas(
@@ -365,7 +362,6 @@ struct FeedPageView: View {
     let liked: Bool
     let saved: Bool
     let followed: Bool
-    let spin: Bool
     let playing: Bool
     let paused: Bool
     let holding: Bool
@@ -536,20 +532,6 @@ struct FeedPageView: View {
                         side: 28 * scale
                     )
                 }
-
-                ZStack {
-                    Circle()
-                        .fill(LinearGradient(colors: [Color(rgb: 0x1A1A2E), color], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    Circle()
-                        .stroke(Color.white.opacity(0.12), lineWidth: 3 * scale)
-                    Circle()
-                        .fill(Color(rgb: 0x0D0D1A))
-                        .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 2 * scale))
-                        .frame(width: 14 * scale, height: 14 * scale)
-                }
-                .frame(width: 46 * scale, height: 46 * scale)
-                .rotationEffect(.degrees(spin ? 360 : 0))
-                .animation(spin ? .linear(duration: 8).repeatForever(autoreverses: false) : .default, value: spin)
             }
             .padding(.trailing, 10 * scale)
             .padding(.bottom, reserve + 24 * scale)

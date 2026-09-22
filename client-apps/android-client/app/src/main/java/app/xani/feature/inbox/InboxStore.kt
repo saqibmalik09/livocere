@@ -296,6 +296,8 @@ class InboxController private constructor(seed: InboxSnapshot) {
         if (chatId != null) {
             vanishState.paint(vanishOf(convs[chatId]?.vanishSeconds ?: 0))
             markRead(chatId)
+            // A thread opened from search may not have a server id yet.
+            ensureBound(chatId)
             // Anything that ran out of retries while the app was backgrounded is
             // still on screen with a clock on it. Opening the thread is the
             // moment the user expects it to go: try again now.
@@ -608,7 +610,16 @@ class InboxController private constructor(seed: InboxSnapshot) {
             return
         }
         outbox[clientId] = Pending(chatId, id, null)
-        if (convOf[chatId] != null) flushOutbox(chatId)
+        // A brand-new chat may not have its server id yet: open it, then flush.
+        // Without that the bubble sits on a clock forever.
+        if (convOf[chatId] != null) flushOutbox(chatId) else ensureBound(chatId)
+    }
+
+    /** Opens the direct conversation when we know the peer but not the server id. */
+    private fun ensureBound(chatId: Int) {
+        val peer = chat(chatId)?.peerId ?: return
+        if (peer == 0L || convOf[chatId] != null) return
+        bind(chatId, peer)
     }
 
     private fun flushOutbox(chatId: Int) {
@@ -643,6 +654,10 @@ class InboxController private constructor(seed: InboxSnapshot) {
                         // Keep the phone's own copy on screen: the thumbnail is
                         // already decoded and it avoids downloading what we just sent.
                         mediaUri = local.mediaUri ?: fromWire(ack.message, chatId).mediaUri,
+                        // The ack means the server has it — never leave the clock
+                        // on after a successful round trip.
+                        delivery = tickFor(ack.message.seq, convs[chatId]).takeIf { it != Delivery.Sending }
+                            ?: Delivery.Sent,
                     )
                 }
                 absorb(ack.conversation, bump = false)
@@ -655,7 +670,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
                 outbox.remove(clientId)
                 thread(chatId).removeAll { it.id == msg.id }
                 touch()
-                notice.value = r.message
+                notice.value = r.message.ifBlank { "Couldn't send." }
                 return
             }
             if (attempt < MAX_SEND_ATTEMPTS - 1) {
@@ -665,6 +680,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
         }
         // Leave it as Sending; the next reconnect flushes the outbox again.
         outbox[clientId]?.let { outbox[clientId] = it.copy(job = null) }
+        notice.value = "Still sending… check your connection."
     }
 
     private suspend fun sendMedia(conv: Long, clientId: String, msg: ChatMessage, replyTo: Long) =
@@ -673,7 +689,14 @@ class InboxController private constructor(seed: InboxSnapshot) {
             val uri = Uri.parse(msg.mediaUri)
             val (name, size) = ctx?.let { describe(it, uri) } ?: ("" to -1L)
             val mime = ctx?.contentResolver?.getType(uri) ?: defaultMime(msg.kind)
-            val length = if (size > 0) size else ctx?.contentResolver?.openInputStream(uri)?.use { it.available().toLong() } ?: 0L
+            // OpenableColumns.SIZE is often -1 for camera/capture Uris, and
+            // InputStream.available() is a buffer hint — not the file length.
+            // Without a real Content-Length the PUT is refused and the bubble
+            // sits on a clock forever.
+            val length = when {
+                size > 0L -> size
+                else -> ctx?.let { measure(it, uri) } ?: 0L
+            }
             if (length <= 0L) {
                 return@withContext app.xani.core.net.ApiResponse.failure<app.xani.core.net.SendAck>(422, "empty_file", "That file could not be read.")
             }
@@ -1229,6 +1252,29 @@ class InboxController private constructor(seed: InboxSnapshot) {
                 val s = c.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !c.isNull(it) }?.let { c.getLong(it) } ?: -1L
                 n to s
             } ?: ("" to -1L)
+        }
+
+        /** Byte length when the provider refuses to report SIZE (camera captures). */
+        private fun measure(context: Context, uri: Uri): Long = runFeature(0L) {
+            if (uri.scheme == "file") {
+                return@runFeature java.io.File(uri.path.orEmpty()).length()
+            }
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { fd ->
+                val len = fd.length
+                if (len > 0L) return@runFeature len
+            }
+            // Last resort: count the stream. Chat videos are short; this stays
+            // on Dispatchers.IO and never touches the UI thread.
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val buf = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                }
+                total
+            } ?: 0L
         }
     }
 }

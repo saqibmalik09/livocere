@@ -13,6 +13,8 @@ struct MyAvatar: View {
     var name: String = ""
     /// Present when the avatar is tappable: shows the camera badge.
     var onPick: (() -> Void)?
+    /// Press and hold to see the picture full size.
+    var onHold: (() -> Void)? = nil
 
     @Environment(\.uiScale) private var scale
     @ObservedObject private var avatars = AvatarStore.shared
@@ -21,8 +23,10 @@ struct MyAvatar: View {
     var body: some View {
         let who = name.isEmpty ? (store.snapshot.displayName.isEmpty ? store.snapshot.username : store.snapshot.displayName) : name
         let side = size * scale
+        let badge = onPick == nil ? 0 : side * 0.3
+        let pad = badge * 0.28
 
-        ZStack(alignment: .bottomTrailing) {
+        ZStack {
             ZStack {
                 Circle().fill(ProfileTokens.cta)
                 if let preview = avatars.preview {
@@ -47,11 +51,17 @@ struct MyAvatar: View {
                     .overlay(Image(systemName: "camera.fill")
                         .font(.system(size: side * 0.14, weight: .semibold))
                         .foregroundColor(.white))
-                    .frame(width: side * 0.3, height: side * 0.3)
+                    .frame(width: badge, height: badge)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .padding(pad * 0.15)
             }
         }
+        // Layout is larger than the face when the camera badge is on, so a
+        // parent that clips to the reported size cannot cut the badge in half.
+        .frame(width: side + pad * 2, height: side + pad * 2)
         .contentShape(Circle())
         .onTapGesture { onPick?() }
+        .onLongPressGesture { onHold?() }
     }
 }
 

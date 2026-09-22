@@ -355,8 +355,13 @@ private fun MyPicturePane(handle: String, onClose: () -> Unit) {
             .pressable(pressedScale = 1f, onClick = onClose),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.graphicsLayer { scaleX = grow.value; scaleY = grow.value }) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { scaleX = grow.value; scaleY = grow.value },
+                contentAlignment = Alignment.Center,
+            ) {
                 MyAvatar(size = rdp(240))
             }
             XaniText(
@@ -446,11 +451,11 @@ private fun ProfileHeader(
             // sizes to its widest child, so without this the avatar sits at
             // the left edge of the tooltip rather than under the middle of it.
             Box(contentAlignment = Alignment.Center) {
+                // Room for the camera badge: the ring used to be only 3dp wider
+                // than the face, which clipped half the badge.
                 Box(
                     modifier = Modifier
-                        .size(rdp(90))
-                        // Painted, not clipped: a clip here cuts the camera
-                        // badge in half where it overlaps the ring.
+                        .size(rdp(108))
                         .background(ProfileTokens.AvatarRing, CircleShape)
                         .padding(rdp(3)),
                     contentAlignment = Alignment.Center,
@@ -460,7 +465,7 @@ private fun ProfileHeader(
                     // Hold to see it full size, as on anyone else's profile.
                     MyAvatar(size = rdp(84), onPick = onPickPhoto, onHold = onHoldPhoto)
                 }
-                // Status tooltip floats over the avatar â€” tap opens the write sheet.
+                // Status tooltip floats over the avatar — tap opens the write sheet.
                 StatusTooltip(
                     text = status.ifBlank { whatsOnMind },
                     muted = status.isBlank(),

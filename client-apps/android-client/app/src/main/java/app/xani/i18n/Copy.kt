@@ -738,7 +738,7 @@ private val En = mapOf(
     Copy.InboxChats to "Chats",
     Copy.InboxNotifications to "Notifications",
     Copy.InboxActivity to "Activity",
-    Copy.InboxSearch to "Search messages and people",
+    Copy.InboxSearch to "Search chats and people",
     Copy.InboxPinned to "PINNED",
     Copy.InboxAll to "ALL MESSAGES",
     Copy.InboxArchived to "Archived",

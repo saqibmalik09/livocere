@@ -229,7 +229,7 @@ fun ChatComposer(
         onInjected()
     }
 
-    val bg = if (vanish) Color(0xFF0D0D12) else Colors.Background
+    val bg = if (vanish) Color.Black else Colors.Background
     val field = if (vanish) Color.White.copy(alpha = 0.06f) else Colors.Surface
     val border = if (vanish) Color.White.copy(alpha = 0.1f) else Colors.Border
     val textColor = if (vanish) Color.White else Colors.Text
@@ -845,7 +845,7 @@ private fun AttachSheet(
         Triple(copy.t(Copy.InboxEvent), 6, onEvent),
         Triple(copy.t(Copy.InboxAi), 7, onAi),
     )
-    val bg = if (vanish) Color(0xFF0D0D12) else Colors.Background
+    val bg = if (vanish) Color.Black else Colors.Background
     val tile = if (vanish) Color.White.copy(alpha = 0.08f) else Colors.Surface
     Column(
         modifier = Modifier
@@ -934,7 +934,7 @@ private fun ComposerEmojiPad(
     vanish: Boolean,
     onPick: (String) -> Unit,
 ) {
-    val bg = if (vanish) Color(0xFF0D0D12) else Colors.Background
+    val bg = if (vanish) Color.Black else Colors.Background
     Column(
         Modifier
             .fillMaxWidth()

@@ -110,7 +110,7 @@ import kotlinx.coroutines.launch
  * Zero is the only id no bubble can have: the server hands out positive
  * snowflakes and a send in flight carries a negative local id.
  */
-private const val NoMsg = 0L
+private const val NoMsg = Long.MIN_VALUE
 
 @Composable
 fun ChatThread(
@@ -199,7 +199,7 @@ fun ChatThread(
 
     val theme = ChatThemes[inbox.themeOf(chat.id)]
     val sysBg = Colors.Background
-    val bg = if (vanishOn) Color(0xFF0D0D12) else if (theme.label == "Default") sysBg else Color(theme.bg)
+    val bg = if (vanishOn) Color.Black else if (theme.label == "Default") sysBg else Color(theme.bg)
     val nameColor = if (vanishOn) Color.White else Colors.Text
     val subColor = if (vanishOn) Color(0xFF34D399) else Color(0xFF10B981)
     val headerBorder = if (vanishOn) Color.White.copy(alpha = 0.06f) else Colors.Border
@@ -347,7 +347,10 @@ fun ChatThread(
             Row(
                 Modifier
                     .weight(1f)
-                    .pressable { pane = ThreadPane.Profile }
+                    .pressable {
+                        if (!chat.group && chat.peerId != 0L) PersonRouter.open(chat.peerId)
+                        else pane = ThreadPane.Profile
+                    }
                     .padding(horizontal = rdp(4)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -362,15 +365,11 @@ fun ChatThread(
                         XaniText(chat.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
                     }
                 } else {
-                    // The face goes to the person; the name goes to the chat's
-                    // own settings, which is the only way into theme, media and
-                    // the disappearing rule.
                     ChatAvatar(
                         chat,
                         rdp(40),
                         fontSize = 13f,
                         showOnline = true,
-                        modifier = Modifier.pressable { PersonRouter.open(chat.peerId) },
                     )
                 }
                 Spacer(Modifier.width(rdp(10)))
@@ -380,13 +379,25 @@ fun ChatThread(
                         when {
                             chat.group -> copy.t(Copy.InboxOnlineShort, "n" to chat.members.size.coerceAtLeast(1).toString())
                             chat.blocked -> copy.t(Copy.InboxBlocked)
-                            vanishOn && chat.id !in inbox.typing.value -> "Vanish mode on"
+                            chat.id in inbox.typing.value -> copy.t(Copy.InboxTyping)
+                            vanishOn -> "Vanish mode on"
                             else -> inbox.presence(chat, copy)
                         },
                         Type.Micro,
                         color = subColor,
                         fontSizeOverride = 11f,
                     )
+                    // Their "what's on your mind" — same words as on the profile.
+                    if (!chat.group && chat.status.isNotBlank() && chat.id !in inbox.typing.value) {
+                        XaniText(
+                            chat.status,
+                            Type.Micro,
+                            color = if (vanishOn) Color.White.copy(alpha = 0.55f) else Colors.Muted,
+                            fontSizeOverride = 10f,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
             RoundIcon(callBg, onClick = { pane = ThreadPane.AudioCall }) {

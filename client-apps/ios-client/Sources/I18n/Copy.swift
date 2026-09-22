@@ -226,7 +226,7 @@ private let En: [CopyKey: String] = [
     .inboxChatOpenFail: "Couldn't open this chat. Please try again.", .inboxOk: "OK",
     .youHandle: "@you_{wordmark}",
     .inboxChats: "Chats", .inboxNotifications: "Notifications", .inboxActivity: "Activity",
-    .inboxSearch: "Search messages and people", .inboxPinned: "PINNED", .inboxAll: "ALL MESSAGES",
+    .inboxSearch: "Search chats and people", .inboxPinned: "PINNED", .inboxAll: "ALL MESSAGES",
     .inboxArchived: "Archived", .inboxNewGroup: "New Group", .inboxNewChat: "New Chat",
     .inboxGroupName: "Group name", .inboxInviteLink: "Invite link", .inboxCreate: "Create", .inboxCancel: "Cancel",
     .inboxMyStory: "My story", .inboxMessage: "Message", .inboxOnline: "Online", .inboxMembers: "members",

@@ -389,6 +389,12 @@ final class FeedRepo: ObservableObject {
     func toggleLike(_ id: Int64) { react(id, like: true) }
     func toggleSave(_ id: Int64) { react(id, like: false) }
 
+    /// Sets a like without taking one back — what a double tap means.
+    func likeOn(_ id: Int64) {
+        guard items.first(where: { $0.id == id })?.liked != true else { return }
+        react(id, like: true)
+    }
+
     private func react(_ id: Int64, like: Bool) {
         guard let before = items.first(where: { $0.id == id }) else { return }
         let on = like ? !before.liked : !before.saved

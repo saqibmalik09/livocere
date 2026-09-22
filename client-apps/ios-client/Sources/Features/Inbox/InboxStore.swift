@@ -369,6 +369,8 @@ final class InboxController: ObservableObject {
             paintVanish(Self.vanishOf(convs[chatId]?.vanishSeconds ?? 0))
             ensureLoaded(chatId)
             markRead(chatId)
+            // A thread opened from search may not have a server id yet.
+            ensureBound(chatId)
             // Anything that ran out of retries while the app was backgrounded
             // is still on screen with a clock on it. Opening the thread is the
             // moment the user expects it to go: try again now.
@@ -660,7 +662,19 @@ final class InboxController: ObservableObject {
             return
         }
         outbox[clientId] = Pending(chatId: chatId, localId: id, task: nil)
-        if convOf[chatId] != nil { flushOutbox(chatId) }
+        // A brand-new chat may not have its server id yet: open it, then flush.
+        // Without that the bubble sits on a clock forever.
+        if convOf[chatId] != nil {
+            flushOutbox(chatId)
+        } else {
+            ensureBound(chatId)
+        }
+    }
+
+    /// Opens the direct conversation when we know the peer but not the server id.
+    private func ensureBound(_ chatId: Int) {
+        guard let peer = chat(chatId)?.peerId, peer != 0, convOf[chatId] == nil else { return }
+        bind(chatId, peerId: peer)
     }
 
     private func flushOutbox(_ chatId: Int) {
@@ -695,6 +709,8 @@ final class InboxController: ObservableObject {
                     // Keep the phone's own copy on screen: it is already decoded
                     // and it avoids downloading what we just sent.
                     if let keep { local.mediaURL = keep }
+                    // The ack means the server has it — never leave the clock on.
+                    if local.delivery == .sending { local.delivery = .sent }
                 }
                 absorb(ack.conversation, bump: false)
                 return

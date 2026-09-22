@@ -34,6 +34,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -111,75 +113,85 @@ internal fun MessageActionOverlay(
 ) {
     val ink = if (vanish) Color.White else Color(0xFF111111)
     val icon = Color(0xFF333333)
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.45f))
-            .pressable(onClick = onDismiss),
+    // A Dialog, not a sibling Box: outside taps and the system back button
+    // dismiss it, and nothing under it can keep eating the gesture (which is
+    // what left the old overlay stuck until the process died).
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Column(
-            modifier = Modifier
-                .align(if (msg.mine) Alignment.CenterEnd else Alignment.CenterStart)
-                .padding(horizontal = rdp(10))
-                .width(rdp(280)),
-            horizontalAlignment = if (msg.mine) Alignment.End else Alignment.Start,
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .pressable(pressedScale = 1f, onClick = onDismiss),
         ) {
-            Row(
+            Column(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(rdp(40)))
-                    .background(Color.White.copy(alpha = 0.97f))
-                    .padding(horizontal = rdp(6), vertical = rdp(4)),
-                verticalAlignment = Alignment.CenterVertically,
+                    .align(if (msg.mine) Alignment.CenterEnd else Alignment.CenterStart)
+                    .padding(horizontal = rdp(10))
+                    .width(rdp(280))
+                    // The menu itself is not a dismiss target.
+                    .pressable(pressedScale = 1f, onClick = {}),
+                horizontalAlignment = if (msg.mine) Alignment.End else Alignment.Start,
             ) {
-                QuickReactions.forEach { em ->
-                    val on = selectedEmoji == em
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(rdp(40)))
+                        .background(Color.White.copy(alpha = 0.97f))
+                        .padding(horizontal = rdp(6), vertical = rdp(4)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    QuickReactions.forEach { em ->
+                        val on = selectedEmoji == em
+                        Box(
+                            Modifier
+                                .size(rdp(40))
+                                .clip(CircleShape)
+                                .background(if (on) Color(0xFFF3E8FF) else Color.Transparent)
+                                .pressable { onReact(em) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            XaniText(em, Type.Label, fontSizeOverride = 26f)
+                        }
+                    }
                     Box(
                         Modifier
                             .size(rdp(40))
                             .clip(CircleShape)
-                            .background(if (on) Color(0xFFF3E8FF) else Color.Transparent)
-                            .pressable { onReact(em) },
+                            .background(Color(0xFFF0F0F0))
+                            .pressable(onClick = onPlus),
                         contentAlignment = Alignment.Center,
                     ) {
-                        XaniText(em, Type.Label, fontSizeOverride = 26f)
+                        ChatIco.Plus(Color(0xFF555555), rdp(18))
                     }
                 }
-                Box(
+                Spacer(Modifier.height(rdp(6)))
+                Column(
                     Modifier
-                        .size(rdp(40))
-                        .clip(CircleShape)
-                        .background(Color(0xFFF0F0F0))
-                        .pressable(onClick = onPlus),
-                    contentAlignment = Alignment.Center,
+                        .width(rdp(210))
+                        .clip(RoundedCornerShape(rdp(16)))
+                        .background(Color.White),
                 ) {
-                    ChatIco.Plus(Color(0xFF555555), rdp(18))
-                }
-            }
-            Spacer(Modifier.height(rdp(6)))
-            Column(
-                Modifier
-                    .width(rdp(210))
-                    .clip(RoundedCornerShape(rdp(16)))
-                    .background(Color.White),
-            ) {
-                var expandDel by remember { mutableStateOf(false) }
-                ActionRow(copy.t(Copy.InboxReply), { ChatIco.Reply(icon) }, ink, onReply)
-                if (msg.mine && msg.kind == MsgKind.Text) {
-                    ActionRow(copy.t(Copy.InboxEdit), { ChatIco.Pencil(icon) }, ink, onEdit)
-                }
-                ActionRow(copy.t(Copy.InboxForward), { ChatIco.Forward(icon) }, ink, onForward)
-                ActionRow(copy.t(Copy.InboxDeleteMsg), { ChatIco.Trash(Color(0xFFEF4444), rdp(18)) }, Color(0xFFEF4444), { expandDel = !expandDel })
-                if (expandDel) {
-                    ActionRow(copy.t(Copy.InboxFromYou), { ChatIco.Trash(icon, rdp(16)) }, ink, onDelete)
-                    if (msg.mine) {
-                        ActionRow(copy.t(Copy.InboxEveryone), { ChatIco.Unsend(Color(0xFFEF4444), rdp(16)) }, Color(0xFFEF4444), onUnsend)
+                    var expandDel by remember { mutableStateOf(false) }
+                    ActionRow(copy.t(Copy.InboxReply), { ChatIco.Reply(icon) }, ink, onReply)
+                    if (msg.mine && msg.kind == MsgKind.Text) {
+                        ActionRow(copy.t(Copy.InboxEdit), { ChatIco.Pencil(icon) }, ink, onEdit)
                     }
+                    ActionRow(copy.t(Copy.InboxForward), { ChatIco.Forward(icon) }, ink, onForward)
+                    ActionRow(copy.t(Copy.InboxDeleteMsg), { ChatIco.Trash(Color(0xFFEF4444), rdp(18)) }, Color(0xFFEF4444), { expandDel = !expandDel })
+                    if (expandDel) {
+                        ActionRow(copy.t(Copy.InboxFromYou), { ChatIco.Trash(icon, rdp(16)) }, ink, onDelete)
+                        if (msg.mine) {
+                            ActionRow(copy.t(Copy.InboxEveryone), { ChatIco.Unsend(Color(0xFFEF4444), rdp(16)) }, Color(0xFFEF4444), onUnsend)
+                        }
+                    }
+                    ActionRow(copy.t(Copy.InboxCopyAction), { ChatIco.CopyLines(icon) }, ink, onCopy)
+                    if (msg.kind == MsgKind.Image || msg.kind == MsgKind.Video) {
+                        ActionRow(copy.t(Copy.InboxDownload), { ChatIco.Download(icon) }, ink, onDownload)
+                    }
+                    ActionRow(copy.t(Copy.InboxMore), { ChatIco.MoreH(icon, rdp(18)) }, ink, onMore, last = true)
                 }
-                ActionRow(copy.t(Copy.InboxCopyAction), { ChatIco.CopyLines(icon) }, ink, onCopy)
-                if (msg.kind == MsgKind.Image || msg.kind == MsgKind.Video) {
-                    ActionRow(copy.t(Copy.InboxDownload), { ChatIco.Download(icon) }, ink, onDownload)
-                }
-                ActionRow(copy.t(Copy.InboxMore), { ChatIco.MoreH(icon, rdp(18)) }, ink, onMore, last = true)
             }
         }
     }

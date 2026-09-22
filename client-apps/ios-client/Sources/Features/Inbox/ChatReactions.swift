@@ -32,7 +32,10 @@ struct MessageActionOverlay: View {
 
     var body: some View {
         ZStack(alignment: msg.mine ? .trailing : .leading) {
-            Color.black.opacity(0.45).ignoresSafeArea().onTapGesture(perform: onDismiss)
+            Color.black.opacity(0.45)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onDismiss)
             VStack(alignment: msg.mine ? .trailing : .leading, spacing: 6 * scale) {
                 HStack(spacing: 2 * scale) {
                     ForEach(QuickReactions, id: \.self) { em in
@@ -80,7 +83,13 @@ struct MessageActionOverlay: View {
             }
             .padding(.horizontal, 10 * scale)
             .frame(maxWidth: 280 * scale, alignment: msg.mine ? .trailing : .leading)
+            // Menu taps stay on the menu; outside taps hit the scrim above.
+            .highPriorityGesture(TapGesture().onEnded { })
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.clear)
+        .allowsHitTesting(true)
+        .zIndex(50)
     }
 
     private func action<V: View>(_ label: String, _ icon: () -> V, _ tap: @escaping () -> Void, red: Bool = false, last: Bool = false) -> some View {

@@ -27,8 +27,9 @@ type presence struct {
 const (
 	// Long enough to cover a stream rotation and a Wi-Fi/LTE handover, short
 	// enough that "online" is not a lie the other side stares at. Coming
-	// online is never delayed — only leaving is.
-	offlineGrace  = 10 * time.Second
+	// online is never delayed — only leaving is. Kept under a few seconds so
+	// a closed app reads as offline without a long stare at a green dot.
+	offlineGrace  = 3 * time.Second
 	presenceFan   = 64
 	presenceWrite = 10 * time.Second
 )

@@ -18,6 +18,7 @@ struct ProfileView: View {
     @State private var statusSheet = false
     /// Camera or gallery for the profile picture.
     @State private var photoSheet = false
+    @State private var pictureOpen = false
     @State private var toast = ""
     @State private var handleFlash = false
     @State private var drawer = false
@@ -33,7 +34,7 @@ struct ProfileView: View {
     private var handle: String { "@\(store.snapshot.username)" }
 
     private var immersive: Bool {
-        drawer || route != .home || statusSheet || photoSheet || viewing != nil || acting != nil || editing != nil
+        drawer || route != .home || statusSheet || photoSheet || pictureOpen || viewing != nil || acting != nil || editing != nil
     }
 
     private var signedInID: String {
@@ -136,6 +137,12 @@ struct ProfileView: View {
                 AvatarPickerSheet(onClose: { photoSheet = false })
                     .transition(.opacity)
                     .zIndex(42)
+            }
+
+            if pictureOpen {
+                MyPicturePane(handle: handle, onClose: { pictureOpen = false })
+                    .transition(.opacity)
+                    .zIndex(43)
             }
 
             if let raw = viewing {
@@ -304,15 +311,8 @@ struct ProfileView: View {
 
             VStack(spacing: 12 * scale) {
                 ZStack(alignment: .top) {
-                    ZStack(alignment: .bottomLeading) {
-                        MyAvatar(size: 90) { photoSheet = true }
-                        Circle()
-                            .fill(ProfileTokens.online)
-                            .overlay(Circle().stroke(Color.white, lineWidth: 2.5 * scale))
-                            .frame(width: 14 * scale, height: 14 * scale)
-                            .offset(x: 4 * scale, y: -4 * scale)
-                    }
-                    .padding(.top, 18 * scale)
+                    MyAvatar(size: 90, onPick: { photoSheet = true }, onHold: { pictureOpen = true })
+                        .padding(.top, 18 * scale)
 
                     Button(action: { statusSheet = true }) {
                         VStack(spacing: 0) {
@@ -601,5 +601,27 @@ private struct Triangle: Shape {
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
         path.closeSubpath()
         return path
+    }
+}
+
+/// Own picture, large — same centred circle as holding anyone else's.
+private struct MyPicturePane: View {
+    let handle: String
+    var onClose: () -> Void
+    @Environment(\.uiScale) private var scale
+    @State private var grow: CGFloat = 0.82
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.86).ignoresSafeArea()
+            VStack(spacing: 18 * scale) {
+                MyAvatar(size: 240)
+                    .scaleEffect(grow)
+                AppText(handle, style: Type.labelBold, color: .white, sizeOverride: 15)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { onClose() }
+        .onAppear { withAnimation(.easeOut(duration: 0.2)) { grow = 1 } }
     }
 }

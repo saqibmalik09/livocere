@@ -2,10 +2,7 @@ package app.xani.feature.home
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -84,7 +81,7 @@ internal fun FeedPager(
     posts: List<FeedPost>,
     active: Boolean,
     device: DeviceClass,
-    reduceMotion: Boolean,
+    @Suppress("UNUSED_PARAMETER") reduceMotion: Boolean,
     liked: Set<Long>,
     saved: Set<Long>,
     followed: Set<String>,
@@ -135,8 +132,6 @@ internal fun FeedPager(
             liked = isLiked,
             saved = post.id in saved,
             followed = post.creator.handle in followed,
-            spin = active && !muted && !reduceMotion && !paused && device != DeviceClass.Low,
-            // Only the settled page plays; neighbours stay prepared (buffered) and silent.
             playing = active && !paused && page == pagerState.settledPage,
             paused = paused,
             holding = holding,
@@ -182,7 +177,6 @@ private fun FeedPage(
     liked: Boolean,
     saved: Boolean,
     followed: Boolean,
-    spin: Boolean,
     playing: Boolean,
     paused: Boolean,
     holding: Boolean,
@@ -370,8 +364,6 @@ private fun FeedPage(
                 onClick = onSave,
             ) { BookmarkIcon(saved) }
             Action(label = post.shares, onClick = { }) { ShareIcon() }
-
-            Disc(spin = spin, seed = post.creator.color)
         }
 
         Column(
@@ -660,40 +652,6 @@ private fun Action(
             style = Type.LabelBold,
             color = if (active) activeColor else Color.White,
             fontSizeOverride = 12f,
-        )
-    }
-}
-
-@Composable
-private fun Disc(spin: Boolean, seed: Long) {
-    val angle = if (spin) {
-        val t = rememberInfiniteTransition(label = "disc")
-        t.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing)),
-            label = "spin",
-        ).value
-    } else {
-        0f
-    }
-    Box(
-        modifier = Modifier
-            .size(rdp(46))
-            .graphicsLayer { rotationZ = angle }
-            .clip(CircleShape)
-            .background(
-                Brush.linearGradient(listOf(Color(0xFF1A1A2E), Color(seed))),
-            )
-            .border(rdp(3), Color.White.copy(alpha = 0.12f), CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier
-                .size(rdp(14))
-                .clip(CircleShape)
-                .background(Color(0xFF0D0D1A))
-                .border(rdp(2), Color.White.copy(alpha = 0.25f), CircleShape),
         )
     }
 }

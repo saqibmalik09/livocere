@@ -23,6 +23,15 @@ struct ChatProfileView: View {
 
     @State private var showOptions = false
 
+    /// The live row, so presence, avatar and status follow the stream rather
+    /// than the snapshot this pane was opened with.
+    private var live: InboxChat { inbox.chat(chat.id) ?? chat }
+
+    private func openProfile() {
+        guard live.peerId != 0 else { return }
+        PersonRouter.shared.open(live.peerId)
+    }
+
     private var main: some View {
         ZStack(alignment: .topTrailing) {
             ScrollView {
@@ -34,13 +43,31 @@ struct ChatProfileView: View {
                     .padding(.horizontal, 12 * scale)
                     .padding(.top, insets.top)
                     VStack(spacing: 12 * scale) {
-                        initials(chat.initials, color: chat.color, group: chat.group, size: 96 * scale)
+                        // Their real picture, and a way through to the rest of
+                        // them, rather than initials on a pane that claims to
+                        // be a profile.
+                        if chat.group {
+                            initials(chat.initials, color: chat.color, group: true, size: 96 * scale)
+                        } else {
+                            ChatAvatar(chat: live, size: 96 * scale, showOnline: true)
+                                .onTapGesture { openProfile() }
+                        }
                         AppText(inbox.displayName(chat), style: Type.h2, color: Light.text, sizeOverride: 22)
                         AppText(chat.group ? Copy.t(.inboxOnlineShort, ["n": "\(max(chat.members.count, 1))"]) : chat.handle, style: Type.caption, color: Light.sub)
+                        // What they put on their profile travels with them.
+                        if !live.status.isEmpty {
+                            AppText(live.status, style: Type.caption, color: Light.text, lineLimit: 3)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 14 * scale)
+                                .padding(.vertical, 9 * scale)
+                                .background(Light.surface)
+                                .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
+                                .padding(.horizontal, 32 * scale)
+                        }
                     }
                     .padding(.top, 16 * scale)
                     HStack {
-                        profileAction(Copy.t(.inboxProfile), { }) { ChatIco.person(Light.text, side: 22 * scale) }
+                        profileAction(Copy.t(.inboxProfile), { openProfile() }) { ChatIco.person(Light.text, side: 22 * scale) }
                         profileAction("Search", { pane = .search }) { ChatIco.search(Light.text, side: 22 * scale) }
                         profileAction(inbox.muted.contains(chat.id) ? Copy.t(.inboxUnmute) : Copy.t(.inboxMute), { inbox.toggleMute(chat.id) }) {
                             ChatIco.bell(inbox.muted.contains(chat.id) ? Color(rgb: 0xEF4444) : Light.text, side: 22 * scale, muted: inbox.muted.contains(chat.id))

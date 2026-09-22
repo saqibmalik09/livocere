@@ -409,6 +409,11 @@ private fun ChatList(
     val muted = inbox.muted.value
     val archived = inbox.archived.value
     val searching = query.isNotBlank()
+    // Observe directory hits so typing a name redraws this list the moment
+    // the debounced search returns — reading `.value` outside remember is
+    // what keeps the subscription alive.
+    val peopleHits = inbox.peopleResults.value
+    val typingNow = inbox.typing.value
     // A chat matches on who it is with *or* on something said in it, which is
     // how people actually look for a conversation ("where did she send the
     // address?"). Both sides are already on the device, so it answers per
@@ -421,13 +426,12 @@ private fun ChatList(
     val pinnedChats = remember(filtered, pinned) { filtered.filter { it.id in pinned } }
     val restChats = remember(filtered, pinned) { filtered.filter { it.id !in pinned } }
     val archivedChats = remember(inbox.chats.size, archived, seq) { inbox.chats.filter { it.id in archived } }
-    val typingNow = inbox.typing.value
 
     // …and accounts the user has never messaged, so "start a chat with X" does
     // not mean going through the "+" screen first.
     LaunchedEffect(query) { inbox.searchPeople(if (searching) query else "") }
     val known = remember(inbox.chats.size, seq) { inbox.chats.mapNotNull { it.peerId.takeIf { p -> p != 0L } }.toSet() }
-    val newPeople = if (searching) inbox.peopleResults.value.filter { it.peerId !in known } else emptyList()
+    val newPeople = if (searching) peopleHits.filter { it.peerId !in known } else emptyList()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -645,7 +649,7 @@ private fun ChatRow(
             if (typing) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     XaniText(
-                        chat.name.substringBefore(' ').ifBlank { chat.name } + " typing",
+                        chat.name.substringBefore(' ').ifBlank { chat.name } + " typing…",
                         Type.Caption,
                         color = Dark.Accent,
                         maxLines = 1,
