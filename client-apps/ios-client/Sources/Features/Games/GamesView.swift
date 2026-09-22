@@ -191,29 +191,42 @@ struct GameFullScreen: View {
     }
 }
 
+/// Wave's suggested half-mode sheet height as a 0–1 fraction. Full-mode trays
+/// report 100 — never use that over a live; keep the stream visible above.
+private func halfSheetFraction(_ percent: Int) -> CGFloat {
+    let p: Int
+    switch percent {
+    case 35...80: p = percent
+    case 1...34: p = 40
+    default: p = 55
+    }
+    return CGFloat(p) / 100
+}
+
 /// Half-mode game: a partial-height sheet layered over the live broadcast, so
-/// the stream keeps playing behind it. Height follows Wave's suggested percent
-/// for the title (bounded to a sane band). Tap the scrim or back to dismiss.
+/// the stream keeps playing behind it. Height follows Wave's half-tray %.
 struct GameHalfSheet: View {
     let game: GameCard
     let url: String
     var onClose: () -> Void
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
-    @State private var enter: CGFloat = 1
+    @State private var slide: CGFloat = 1
+    @State private var scrim: CGFloat = 0
+    @State private var closing = false
 
-    private var fraction: CGFloat {
-        let p = (30...100).contains(game.sheetHeightPercent) ? game.sheetHeightPercent : 60
-        return CGFloat(p) / 100
-    }
+    private var fraction: CGFloat { halfSheetFraction(game.sheetHeightPercent) }
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .bottom) {
-                Color.black.opacity(0.5).ignoresSafeArea().onTapGesture(perform: onClose)
+                Color.black.opacity(0.48 * Double(scrim))
+                    .ignoresSafeArea()
+                    .onTapGesture(perform: dismiss)
+
                 VStack(spacing: 0) {
                     HStack(spacing: 10 * scale) {
-                        GameBackButton(onClose: onClose)
+                        GameBackButton(onClose: dismiss)
                         AppText(game.name, style: Type.labelBold, color: .white, sizeOverride: 14, lineLimit: 1)
                         Spacer()
                     }
@@ -229,11 +242,21 @@ struct GameHalfSheet: View {
                 .frame(height: geo.size.height * fraction)
                 .background(Color.black)
                 .clipShape(RoundedRectangle(cornerRadius: 20 * scale, style: .continuous))
-                .offset(y: geo.size.height * fraction * enter)
+                .offset(y: geo.size.height * fraction * slide)
             }
         }
         .ignoresSafeArea()
-        .onAppear { withAnimation(.easeInOut(duration: 0.32)) { enter = 0 } }
+        .onAppear {
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.92)) { slide = 0 }
+            withAnimation(.easeOut(duration: 0.22)) { scrim = 1 }
+        }
+    }
+
+    private func dismiss() {
+        guard !closing else { return }
+        closing = true
+        withAnimation(.easeIn(duration: 0.22)) { slide = 1; scrim = 0 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { onClose() }
     }
 }
 
@@ -288,9 +311,9 @@ struct LiveGamesOverlay: View {
                 GamesCatalogSheet(
                     onPick: { game in
                         Task {
+                            model.showSheet = false
                             guard let token = await Xani.session.accessToken(), !token.isEmpty else { return }
                             model.active = ActiveGame(game: game, url: game.openUrl(accessToken: token))
-                            model.showSheet = false
                         }
                     },
                     onClose: { model.showSheet = false }
@@ -303,8 +326,8 @@ struct LiveGamesOverlay: View {
     }
 }
 
-/// Bottom sheet that lists the Wave catalog. Picking a title hands back the game
-/// so the caller can open it in half mode over a live. Loads on show.
+/// Bottom sheet that lists Wave's half-mode tray. Picking a title hands back
+/// the game so the caller can open it half-height over a live.
 struct GamesCatalogSheet: View {
     var onPick: (GameCard) -> Void
     var onClose: () -> Void
@@ -312,6 +335,9 @@ struct GamesCatalogSheet: View {
     @Environment(\.systemSafeInsets) private var insets
     @State private var games: [GameCard] = []
     @State private var loading = true
+    @State private var slide: CGFloat = 1
+    @State private var scrim: CGFloat = 0
+    @State private var closing = false
 
     private let columns = [
         GridItem(.flexible(), spacing: 10),
@@ -322,7 +348,10 @@ struct GamesCatalogSheet: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .bottom) {
-                Color.black.opacity(0.5).ignoresSafeArea().onTapGesture(perform: onClose)
+                Color.black.opacity(0.48 * Double(scrim))
+                    .ignoresSafeArea()
+                    .onTapGesture(perform: dismiss)
+
                 VStack(spacing: 0) {
                     Capsule()
                         .fill(Color.white.opacity(0.18))
@@ -348,7 +377,7 @@ struct GamesCatalogSheet: View {
                         ScrollView {
                             LazyVGrid(columns: columns, spacing: 12 * scale) {
                                 ForEach(games) { game in
-                                    GameSheetTile(game: game) { onPick(game) }
+                                    GameSheetTile(game: game) { pick(game) }
                                 }
                             }
                             .padding(.horizontal, 14 * scale)
@@ -357,16 +386,56 @@ struct GamesCatalogSheet: View {
                     }
                     Color.clear.frame(height: insets.bottom)
                 }
-                .frame(height: geo.size.height * 0.62)
+                .frame(height: geo.size.height * 0.55)
                 .background(Color(rgb: 0x0C0C14))
                 .clipShape(RoundedRectangle(cornerRadius: 22 * scale, style: .continuous))
+                .offset(y: geo.size.height * 0.55 * slide)
             }
         }
         .ignoresSafeArea()
+        .onAppear {
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.92)) { slide = 0 }
+            withAnimation(.easeOut(duration: 0.22)) { scrim = 1 }
+        }
         .task {
-            games = await Xani.games.catalog().value?.games ?? []
+            let page = await Xani.games.catalog().value
+            if let half = page?.halfModeGames, !half.isEmpty {
+                games = half
+            } else {
+                games = (page?.games ?? []).map { $0.asHalfModeFallback() }
+            }
             loading = false
         }
+    }
+
+    private func dismiss() {
+        guard !closing else { return }
+        closing = true
+        withAnimation(.easeIn(duration: 0.22)) { slide = 1; scrim = 0 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { onClose() }
+    }
+
+    private func pick(_ game: GameCard) {
+        guard !closing else { return }
+        closing = true
+        withAnimation(.easeIn(duration: 0.2)) { slide = 1; scrim = 0 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { onPick(game) }
+    }
+}
+
+private extension GameCard {
+    /// Rewrite a full-mode card so a live sheet can still open it half-height.
+    func asHalfModeFallback() -> GameCard {
+        var next = self
+        var u = playUrl.replacingOccurrences(of: "embed=full", with: "embed=half")
+        if !u.contains("embed=") {
+            u += (u.contains("?") ? "&" : "?") + "embed=half"
+        }
+        next.playUrl = u
+        if !(35...80).contains(sheetHeightPercent) {
+            next.sheetHeightPercent = 55
+        }
+        return next
     }
 }
 

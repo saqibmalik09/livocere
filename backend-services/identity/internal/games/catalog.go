@@ -24,17 +24,18 @@ const (
 	catalogTimeout    = 6 * time.Second
 )
 
-// GameCard is one playable title as the Games tab lists it (full mode).
+// GameCard is one playable title as the Games tab / live sheet lists it.
 type GameCard struct {
 	ID           int64  `json:"id"`
 	GameID       int64  `json:"game_id"`
 	Name         string `json:"name"`
 	RouteSlug    string `json:"route_slug"`
 	ListingImage string `json:"listing_image"`
-	// PlayURL is the full-mode URL with token={token} still literal for the app
+	// PlayURL still contains the literal `{token}` placeholder for the app
 	// to replace with the signed-in access token.
 	PlayURL string `json:"play_url"`
-	// SheetHeightPercent is the suggested sheet height Wave reports for full mode.
+	// SheetHeightPercent is Wave's suggested host sheet height for this tray
+	// (100 for full-mode listing, typically ~50–60 for half-mode / live).
 	SheetHeightPercent int `json:"sheet_height_percent"`
 }
 
@@ -42,8 +43,12 @@ type GameCard struct {
 type Catalog struct {
 	AppKey   string     `json:"app_key"`
 	Frontend string     `json:"frontend_base_url"`
-	Games    []GameCard `json:"games"`
-	Fetched  time.Time  `json:"fetched_at"`
+	// Games is the full-mode tray (Games tab — full-screen WebView).
+	Games []GameCard `json:"games"`
+	// HalfModeGames is the half-mode tray (live broadcast bottom sheet —
+	// partial-height WebView with embed=half and Wave's suggested %).
+	HalfModeGames []GameCard `json:"half_mode_games"`
+	Fetched       time.Time  `json:"fetched_at"`
 }
 
 // CatalogSource pulls the partner list from Wave's admin API.
@@ -101,11 +106,12 @@ func withTenantBase(play string) string {
 	return play + sep + "tenantBase=" + url.QueryEscape(base)
 }
 
-// FullMode returns full-mode games, serving a short-lived cache so opening the
-// Games tab never storms Wave and never blocks the UI on a cold miss twice.
+// FullMode returns the catalog (full + half trays), serving a short-lived cache
+// so opening the Games tab / live sheet never storms Wave and never blocks the
+// UI on a cold miss twice.
 func (s *CatalogSource) FullMode(ctx context.Context) (Catalog, error) {
 	s.mu.Lock()
-	if time.Now().Before(s.until) && len(s.cached.Games) > 0 {
+	if time.Now().Before(s.until) && (len(s.cached.Games) > 0 || len(s.cached.HalfModeGames) > 0) {
 		out := s.cached
 		s.mu.Unlock()
 		return out, nil
@@ -119,7 +125,7 @@ func (s *CatalogSource) FullMode(ctx context.Context) (Catalog, error) {
 		s.mu.Lock()
 		stale := s.cached
 		s.mu.Unlock()
-		if len(stale.Games) > 0 {
+		if len(stale.Games) > 0 || len(stale.HalfModeGames) > 0 {
 			slog.Warn("games catalog refresh failed; serving stale", "err", err)
 			return stale, nil
 		}
@@ -170,9 +176,33 @@ func (s *CatalogSource) fetch(ctx context.Context) (Catalog, error) {
 		return Catalog{}, errCatalog("empty catalog")
 	}
 
-	cards := make([]GameCard, 0, len(data.FullModeGames))
-	seen := make(map[int64]struct{}, len(data.FullModeGames))
-	for _, g := range data.FullModeGames {
+	// Full-mode default height is 100 (Games tab owns the whole screen).
+	// Half-mode default is Wave's 60 — never treat a missing half % as fullscreen.
+	full := mapWaveGames(data.FullModeGames, 100)
+	if len(full) == 0 {
+		// Older Wave payloads only shipped a flat `games` array.
+		full = mapWaveGames(data.Games, 100)
+	}
+	half := mapWaveGames(data.HalfModeGames, 60)
+
+	return Catalog{
+		AppKey:        firstNonEmpty(data.AppKey, s.AppKey),
+		Frontend:      data.FrontendBaseURL,
+		Games:         full,
+		HalfModeGames: half,
+		Fetched:       time.Now().UTC(),
+	}, nil
+}
+
+// mapWaveGames turns one Wave tray into GameCards. defaultHeight is used when
+// Wave omits suggestedSheetHeightPercent (100 full / 60 half).
+func mapWaveGames(src []waveListGame, defaultHeight int) []GameCard {
+	if defaultHeight <= 0 {
+		defaultHeight = 60
+	}
+	out := make([]GameCard, 0, len(src))
+	seen := make(map[int64]struct{}, len(src))
+	for _, g := range src {
 		if !g.Playable && g.Status != "" && !strings.EqualFold(g.Status, "active") {
 			continue
 		}
@@ -201,37 +231,35 @@ func (s *CatalogSource) fetch(ctx context.Context) (Catalog, error) {
 		}
 		h := g.SuggestedSheetHeightPercent
 		if h <= 0 {
+			h = defaultHeight
+		}
+		if h > 100 {
 			h = 100
 		}
 		listing := ""
 		if g.Images != nil {
 			listing = strings.TrimSpace(g.Images.Listing)
 		}
-		cards = append(cards, GameCard{
+		out = append(out, GameCard{
 			ID: g.ID, GameID: id, Name: g.Name, RouteSlug: g.RouteSlug,
 			ListingImage: listing, PlayURL: withTenantBase(play), SheetHeightPercent: h,
 		})
 	}
-
-	return Catalog{
-		AppKey:   firstNonEmpty(data.AppKey, s.AppKey),
-		Frontend: data.FrontendBaseURL,
-		Games:    cards,
-		Fetched:  time.Now().UTC(),
-	}, nil
+	return out
 }
 
 type waveListResponse struct {
-	Success bool           `json:"success"`
-	Message string         `json:"message"`
-	Data    *waveListData  `json:"data"`
+	Success bool          `json:"success"`
+	Message string        `json:"message"`
+	Data    *waveListData `json:"data"`
 }
 
 type waveListData struct {
-	AppKey          string          `json:"appKey"`
-	FrontendBaseURL string          `json:"frontendBaseUrl"`
-	FullModeGames   []waveListGame  `json:"fullModeGames"`
-	Games           []waveListGame  `json:"games"`
+	AppKey          string         `json:"appKey"`
+	FrontendBaseURL string         `json:"frontendBaseUrl"`
+	FullModeGames   []waveListGame `json:"fullModeGames"`
+	HalfModeGames   []waveListGame `json:"halfModeGames"`
+	Games           []waveListGame `json:"games"`
 }
 
 type waveListGame struct {

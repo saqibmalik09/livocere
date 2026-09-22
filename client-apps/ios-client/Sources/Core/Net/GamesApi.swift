@@ -28,7 +28,10 @@ struct GameCard: Decodable, Equatable, Identifiable {
 struct GamesCatalog: Decodable, Equatable {
     var appKey: String = ""
     var frontendBaseUrl: String = ""
+    /// Full-mode tray — Games tab opens these fullscreen.
     var games: [GameCard] = []
+    /// Half-mode tray — live broadcast opens these in a partial-height sheet.
+    var halfModeGames: [GameCard] = []
 }
 
 private struct CatalogEnvelope: Decodable {

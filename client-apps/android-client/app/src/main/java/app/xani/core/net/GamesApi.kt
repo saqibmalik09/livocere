@@ -41,13 +41,17 @@ data class GameCard(
 data class GamesCatalog(
     val appKey: String,
     val frontendBaseUrl: String,
+    /** Full-mode tray — Games tab opens these fullscreen. */
     val games: List<GameCard>,
+    /** Half-mode tray — live broadcast opens these in a partial-height sheet. */
+    val halfModeGames: List<GameCard>,
 ) {
     companion object {
         fun from(json: JSONObject) = GamesCatalog(
             appKey = json.str("app_key"),
             frontendBaseUrl = json.str("frontend_base_url"),
             games = json.objects("games").map(GameCard::from),
+            halfModeGames = json.objects("half_mode_games").map(GameCard::from),
         )
     }
 }

@@ -28,6 +28,20 @@ func TestCatalogParsesFullMode(t *testing.T) {
 	        "url": "https://wavegames.online/games/dragonvstiger?appKey=ES5ajVSs48&gameId=82&embed=full",
 	        "urlTemplate": "https://wavegames.online/games/dragonvstiger?appKey=ES5ajVSs48&gameId=82&embed=full&token={token}"
 	      }
+	    ],
+	    "halfModeGames": [
+	      {
+	        "id": 82,
+	        "gameId": 82,
+	        "name": "Dragon Vs Tiger",
+	        "status": "active",
+	        "routeSlug": "dragonvstiger",
+	        "playable": true,
+	        "suggestedSheetHeightPercent": 55,
+	        "images": {"listing": "https://example.com/dvt.jpg"},
+	        "url": "https://wavegames.online/games/dragonvstiger?appKey=ES5ajVSs48&gameId=82&embed=half",
+	        "urlTemplate": "https://wavegames.online/games/dragonvstiger?appKey=ES5ajVSs48&gameId=82&embed=half&token={token}"
+	      }
 	    ]
 	  }
 	}`
@@ -55,7 +69,20 @@ func TestCatalogParsesFullMode(t *testing.T) {
 	if !strings.Contains(g.PlayURL, "{token}") {
 		t.Fatalf("play url missing token placeholder: %s", g.PlayURL)
 	}
+	if !strings.Contains(g.PlayURL, "embed=full") {
+		t.Fatalf("full play url missing embed=full: %s", g.PlayURL)
+	}
 	if g.ListingImage == "" {
 		t.Fatal("missing listing image")
+	}
+	if len(cat.HalfModeGames) != 1 {
+		t.Fatalf("half=%d", len(cat.HalfModeGames))
+	}
+	h := cat.HalfModeGames[0]
+	if h.SheetHeightPercent != 55 {
+		t.Fatalf("half height=%d want 55", h.SheetHeightPercent)
+	}
+	if !strings.Contains(h.PlayURL, "embed=half") {
+		t.Fatalf("half play url missing embed=half: %s", h.PlayURL)
 	}
 }

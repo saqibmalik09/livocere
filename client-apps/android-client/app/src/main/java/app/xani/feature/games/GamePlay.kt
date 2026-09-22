@@ -10,6 +10,8 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,7 +25,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
@@ -146,30 +148,65 @@ internal fun GameFullScreen(url: String, onClose: () -> Unit) {
 }
 
 /**
+ * Wave's suggested half-mode sheet height as a 0–1 fraction of the screen.
+ * Full-mode trays report 100 — never use that over a live; clamp to a band that
+ * keeps the stream visible above the game.
+ */
+internal fun halfSheetFraction(percent: Int): Float {
+    val p = when {
+        percent in 35..80 -> percent
+        percent in 1..34 -> 40
+        else -> 55 // missing / 100 (full-mode) → honest half
+    }
+    return p / 100f
+}
+
+/**
  * Half-mode game: a partial-height sheet layered over the live broadcast, so
  * the stream keeps playing behind it. Height follows Wave's suggested percent
- * for the title (bounded to a sane band). Tap the scrim, the handle's close, or
- * back to dismiss.
+ * for the half tray. Slide-up + fade scrim; reverse on dismiss.
  */
 @Composable
 internal fun GameHalfSheet(game: GameCard, url: String, onClose: () -> Unit) {
-    BackHandler(onBack = onClose)
-    val enter = remember { Animatable(1f) }
-    LaunchedEffect(Unit) { enter.animateTo(0f, tween(320, easing = FastOutSlowInEasing)) }
-    val fraction = (game.sheetHeightPercent.takeIf { it in 30..100 } ?: 60) / 100f
+    val scope = rememberCoroutineScope()
+    val slide = remember { Animatable(1f) }
+    val scrim = remember { Animatable(0f) }
+    var closing by remember { mutableStateOf(false) }
+    val fraction = halfSheetFraction(game.sheetHeightPercent)
+
+    fun dismiss() {
+        if (closing) return
+        closing = true
+        scope.launch {
+            launch { scrim.animateTo(0f, tween(180, easing = FastOutSlowInEasing)) }
+            slide.animateTo(1f, tween(240, easing = FastOutSlowInEasing))
+            onClose()
+        }
+    }
+
+    BackHandler(onBack = ::dismiss)
+    LaunchedEffect(Unit) {
+        launch { scrim.animateTo(1f, tween(220, easing = FastOutSlowInEasing)) }
+        slide.animateTo(
+            0f,
+            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        )
+    }
 
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.5f))
-                .pressable(pressedScale = 1f, onClick = onClose),
+                .graphicsLayer { alpha = scrim.value * 0.48f }
+                .background(Color.Black)
+                .pressable(pressedScale = 1f, onClick = ::dismiss),
         )
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .fillMaxHeight(fraction)
+                .graphicsLayer { translationY = size.height * slide.value }
                 .clip(RoundedCornerShape(topStart = rdp(20), topEnd = rdp(20)))
                 .background(Color.Black),
         ) {
@@ -181,7 +218,7 @@ internal fun GameHalfSheet(game: GameCard, url: String, onClose: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(rdp(10)),
             ) {
-                GameBackButton(onClick = onClose)
+                GameBackButton(onClick = ::dismiss)
                 XaniText(
                     game.name,
                     Type.LabelBold,
@@ -201,18 +238,43 @@ internal fun GameHalfSheet(game: GameCard, url: String, onClose: () -> Unit) {
 }
 
 /**
- * Bottom sheet that lists the Wave catalog. Picking a title hands back the game
- * so the caller can open it (half mode over a live). Loads the catalog on show.
+ * Bottom sheet that lists Wave's half-mode tray for a live broadcast. Picking a
+ * title hands back the game so the caller can open it half-height. Loads the
+ * half tray on show (falls back to full list rewritten to embed=half).
  */
 @Composable
 internal fun GamesCatalogSheet(copy: Copy, onPick: (GameCard) -> Unit, onClose: () -> Unit) {
-    BackHandler(onBack = onClose)
+    val scope = rememberCoroutineScope()
+    val slide = remember { Animatable(1f) }
+    val scrim = remember { Animatable(0f) }
+    var closing by remember { mutableStateOf(false) }
     var games by remember { mutableStateOf<List<GameCard>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
 
+    fun dismiss() {
+        if (closing) return
+        closing = true
+        scope.launch {
+            launch { scrim.animateTo(0f, tween(180, easing = FastOutSlowInEasing)) }
+            slide.animateTo(1f, tween(240, easing = FastOutSlowInEasing))
+            onClose()
+        }
+    }
+
+    BackHandler(onBack = ::dismiss)
     LaunchedEffect(Unit) {
+        launch { scrim.animateTo(1f, tween(220, easing = FastOutSlowInEasing)) }
+        slide.animateTo(
+            0f,
+            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        )
         val page = Xani.games.catalog().value
-        games = page?.games.orEmpty()
+        games = when {
+            page == null -> emptyList()
+            page.halfModeGames.isNotEmpty() -> page.halfModeGames
+            // Older identity builds only shipped the full tray — still open half.
+            else -> page.games.map { it.asHalfModeFallback() }
+        }
         loading = false
     }
 
@@ -220,14 +282,16 @@ internal fun GamesCatalogSheet(copy: Copy, onPick: (GameCard) -> Unit, onClose: 
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.5f))
-                .pressable(pressedScale = 1f, onClick = onClose),
+                .graphicsLayer { alpha = scrim.value * 0.48f }
+                .background(Color.Black)
+                .pressable(pressedScale = 1f, onClick = ::dismiss),
         )
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .fillMaxHeight(0.62f)
+                .fillMaxHeight(0.55f)
+                .graphicsLayer { translationY = size.height * slide.value }
                 .clip(RoundedCornerShape(topStart = rdp(22), topEnd = rdp(22)))
                 .background(Color(0xFF0C0C14))
                 .navigationBarsPadding(),
@@ -265,12 +329,29 @@ internal fun GamesCatalogSheet(copy: Copy, onPick: (GameCard) -> Unit, onClose: 
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     items(games, key = { it.gameId }) { game ->
-                        GameSheetTile(game = game, onOpen = { onPick(game) })
+                        GameSheetTile(game = game, onOpen = {
+                            if (closing) return@GameSheetTile
+                            closing = true
+                            scope.launch {
+                                launch { scrim.animateTo(0f, tween(160, easing = FastOutSlowInEasing)) }
+                                slide.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
+                                onPick(game)
+                            }
+                        })
                     }
                 }
             }
         }
     }
+}
+
+/** Rewrite a full-mode card so a live sheet can still open it half-height. */
+private fun GameCard.asHalfModeFallback(): GameCard {
+    val halfUrl = playUrl
+        .replace("embed=full", "embed=half")
+        .let { if (it.contains("embed=")) it else "$it${if (it.contains("?")) "&" else "?"}embed=half" }
+    val h = sheetHeightPercent.takeIf { it in 35..80 } ?: 55
+    return copy(playUrl = halfUrl, sheetHeightPercent = h)
 }
 
 @Composable
@@ -321,7 +402,7 @@ private fun GameSheetTile(game: GameCard, onOpen: () -> Unit) {
  * A self-contained launcher for half-mode games over a live surface: the games
  * icon the caller places, plus the catalog sheet and the half-mode sheet it
  * raises. Drop [LiveGamesOverlay] into a broadcast Box and trigger it with the
- * icon [LiveGamesButton] shares through [state].
+ * icon the host/viewer shares through [state].
  */
 internal class LiveGamesState {
     var showSheet by mutableStateOf(false)
@@ -341,9 +422,9 @@ internal fun LiveGamesOverlay(state: LiveGamesState, copy: Copy) {
             onPick = { game ->
                 scope.launch {
                     val token = Xani.session.accessToken().orEmpty()
+                    state.showSheet = false
                     if (token.isEmpty()) return@launch
                     state.active = game to game.openUrl(token)
-                    state.showSheet = false
                 }
             },
             onClose = { state.showSheet = false },
