@@ -110,6 +110,12 @@ type NewMessage struct {
 const messageCols = `id, conversation_id, seq, sender_id, kind, body, media_key, media_mime, media_bytes,
 	media_name, media_ms, coalesce(reply_to, 0), client_id, created_at, edited_at, deleted_at, expires_at`
 
+// messageColsX is messageCols with every column qualified for queries that
+// join `messages x` with conversation_members — both tables have a
+// conversation_id column, so unqualified names are ambiguous to Postgres.
+const messageColsX = `x.id, x.conversation_id, x.seq, x.sender_id, x.kind, x.body, x.media_key, x.media_mime, x.media_bytes,
+	x.media_name, x.media_ms, coalesce(x.reply_to, 0), x.client_id, x.created_at, x.edited_at, x.deleted_at, x.expires_at`
+
 func scanMessage(row rowScanner) (Message, error) {
 	var m Message
 	err := row.Scan(&m.ID, &m.ConversationID, &m.Seq, &m.SenderID, &m.Kind, &m.Body, &m.MediaKey, &m.MediaMime,
@@ -528,7 +534,7 @@ func (s *Store) ListMessages(ctx context.Context, userID, convID, beforeSeq, aft
 		beforeSeq = 1<<63 - 1
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT `+messageCols+` FROM messages x
+		`SELECT `+messageColsX+` FROM messages x
 		 JOIN conversation_members m ON m.conversation_id = x.conversation_id AND m.user_id = $1
 		 WHERE x.conversation_id = $2 AND x.seq < $3 AND x.seq > $4 AND x.seq > m.cleared_seq
 		   AND (x.expires_at IS NULL OR x.expires_at > now())
@@ -556,7 +562,7 @@ func (s *Store) LastMessages(ctx context.Context, userID int64, convIDs []int64)
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT DISTINCT ON (x.conversation_id) `+messageCols+`
+		`SELECT DISTINCT ON (x.conversation_id) `+messageColsX+`
 		 FROM messages x
 		 JOIN conversation_members m ON m.conversation_id = x.conversation_id AND m.user_id = $1
 		 WHERE x.conversation_id = ANY($2) AND x.seq > m.cleared_seq
@@ -590,7 +596,7 @@ func (s *Store) MessageByClientID(ctx context.Context, senderID int64, clientID 
 // GetMessage loads one message, checking the caller is in its chat.
 func (s *Store) GetMessage(ctx context.Context, userID, msgID int64) (Message, error) {
 	m, err := scanMessage(s.pool.QueryRow(ctx,
-		`SELECT `+messageCols+` FROM messages x
+		`SELECT `+messageColsX+` FROM messages x
 		 JOIN conversation_members m ON m.conversation_id = x.conversation_id AND m.user_id = $1
 		 WHERE x.id = $2`, userID, msgID))
 	if noRows(err) {
