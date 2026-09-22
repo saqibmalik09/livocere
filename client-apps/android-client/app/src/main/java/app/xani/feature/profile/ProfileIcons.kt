@@ -93,6 +93,31 @@ internal object ProfileIco {
         modifier = Modifier.size(size),
     )
 
+    /** Wallet row: coin (filled disc + rim). */
+    @Composable
+    fun Coin(tint: Color, size: Dp = rdp(20)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Circle(12f, 12f, 9f, fill(tint.copy(alpha = 0.18f))),
+            VShape.Circle(12f, 12f, 9f, stroke(tint, 1.6f)),
+            VShape.Circle(12f, 12f, 5.5f, stroke(tint, 1.4f)),
+            VShape.D("M12 8.2v7.6M10.2 10.2c.5-.7 1.4-1.1 2.3-1.1 1.4 0 2.3.7 2.3 1.7 0 2.2-4.6 1.1-4.6 3.2 0 .9.9 1.6 2.3 1.6.9 0 1.7-.3 2.2-.9", stroke(tint, 1.4f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    /** Wallet row: diamond gem. */
+    @Composable
+    fun Diamond(tint: Color, size: Dp = rdp(20)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D("M12 3l8 6.5-8 11.5L4 9.5z", fill(tint.copy(alpha = 0.18f))),
+            VShape.D("M12 3l8 6.5-8 11.5L4 9.5z", stroke(tint, 1.6f)),
+            VShape.D("M4 9.5h16M12 3l-3.5 6.5L12 21l3.5-11.5L12 3z", stroke(tint, 1.3f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
     @Composable
     fun Back(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
         shapes = listOf(VShape.D("M14 4L7 11l7 7", stroke(tint, 2f))),

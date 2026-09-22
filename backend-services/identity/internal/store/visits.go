@@ -105,7 +105,7 @@ func (s *Store) ListVisitors(ctx context.Context, ownerID int64, since time.Time
 	for rows.Next() {
 		var e VisitEdge
 		if err := rows.Scan(&e.Author.ID, &e.Author.Username, &e.Author.FullName, &e.Author.AvatarURL,
-			&e.Author.Verified, &e.Author.FollowerCount, &e.Visits, &e.LastAt); err != nil {
+			&e.Author.Verified, &e.Author.FollowerCount, &e.Author.Status, &e.Visits, &e.LastAt); err != nil {
 			return nil, "", err
 		}
 		out = append(out, e)

@@ -612,7 +612,8 @@ final class InboxController: ObservableObject {
         Task {
             let r = await Xani.chat.open(peerId)
             guard let conv = r.value else {
-                if r.code == "blocked" { notice = r.message }
+                notice = r.message.isEmpty ? "Couldn't open that chat." : r.message
+                failUnbound(chatId)
                 return
             }
             // The same conversation may already sit in the list under another
@@ -637,6 +638,7 @@ final class InboxController: ObservableObject {
     // MARK: - messages
 
     func send(chatId: Int, text: String, kind: MsgKind = .text, media: URL? = nil, replyTo: Int64? = nil) {
+        adoptAccount()
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || media != nil || kind != .text else { return }
         localClock -= 1
@@ -666,15 +668,35 @@ final class InboxController: ObservableObject {
         // Without that the bubble sits on a clock forever.
         if convOf[chatId] != nil {
             flushOutbox(chatId)
-        } else {
+        } else if let peer = chat(chatId)?.peerId, peer != 0 {
             ensureBound(chatId)
+        } else {
+            outbox[clientId] = nil
+            replaceLocal(chatId, id) { $0.delivery = .sent }
+            notice = "Couldn't reach that chat. Try again."
         }
     }
 
     /// Opens the direct conversation when we know the peer but not the server id.
     private func ensureBound(_ chatId: Int) {
-        guard let peer = chat(chatId)?.peerId, peer != 0, convOf[chatId] == nil else { return }
+        guard let peer = chat(chatId)?.peerId, peer != 0 else {
+            failUnbound(chatId)
+            return
+        }
+        if convOf[chatId] != nil {
+            flushOutbox(chatId)
+            return
+        }
         bind(chatId, peerId: peer)
+    }
+
+    private func failUnbound(_ chatId: Int) {
+        let stuck = outbox.filter { $0.value.chatId == chatId }
+        for (clientId, p) in stuck {
+            outbox[clientId] = nil
+            replaceLocal(chatId, p.localId) { $0.delivery = .sent }
+        }
+        if !stuck.isEmpty { notice = "Couldn't open that chat. Try again." }
     }
 
     private func flushOutbox(_ chatId: Int) {
@@ -709,13 +731,21 @@ final class InboxController: ObservableObject {
                     // Keep the phone's own copy on screen: it is already decoded
                     // and it avoids downloading what we just sent.
                     if let keep { local.mediaURL = keep }
-                    // The ack means the server has it — never leave the clock on.
+                    // Force mine + a non-clock tick even if the account id was
+                    // still unknown when the wire row was shaped.
+                    local.mine = true
+                    local.from = "You"
+                    local.initials = "ME"
                     if local.delivery == .sending { local.delivery = .sent }
                 }
                 absorb(ack.conversation, bump: false)
                 return
             }
-            if r.isSessionExpired { return }
+            if r.isSessionExpired {
+                outbox[clientId]?.task = nil
+                notice = "Session expired. Sign in again to send."
+                return
+            }
             if (400..<500).contains(r.statusCode) {
                 // The server refused (blocked, too long, not a member): no retry
                 // will change that. Drop the bubble and tell the user once.
@@ -887,6 +917,7 @@ final class InboxController: ObservableObject {
             return
         }
         var list = threads[id] ?? []
+        adoptAccount()
         let mine = m.senderId == userId
         if m.deleted {
             list.removeAll { $0.id == m.id }
@@ -903,7 +934,11 @@ final class InboxController: ObservableObject {
             list[existing] = next
         } else if mine, let pendingIdx = list.firstIndex(where: { $0.id < 0 && $0.clientId == m.clientId }) {
             var next = wire
+            next.mine = true
+            next.from = "You"
+            next.initials = "ME"
             next.mediaURL = list[pendingIdx].mediaURL ?? wire.mediaURL
+            if next.delivery == .sending { next.delivery = .sent }
             list[pendingIdx] = next
             outbox.removeValue(forKey: m.clientId)?.task?.cancel()
         } else if loaded.contains(id) || !list.isEmpty {
@@ -1005,6 +1040,7 @@ final class InboxController: ObservableObject {
     }
 
     private func fromWire(_ m: ChatMessageData, _ chatId: Int) -> ChatMessage {
+        adoptAccount()
         let mine = m.senderId == userId
         let chat = chat(chatId)
         seqs[m.id] = m.seq

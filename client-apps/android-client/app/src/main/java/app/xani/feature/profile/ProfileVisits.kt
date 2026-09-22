@@ -66,16 +66,17 @@ internal fun ProfileVisitsScreen(copy: Copy, snapshot: ProfileSnapshot, onBack: 
         loading = true
         val page = Xani.people.visits(after).value
         if (page != null) {
-            FollowStore.learn(page.items.map { it.person })
+            val rows = page.items.filter { it.person.id > 0L }
+            FollowStore.learn(rows.map { it.person })
             items = if (after.isEmpty()) {
-                page.items
+                rows
             } else {
                 val seen = items.mapTo(HashSet()) { it.person.id }
-                items + page.items.filter { seen.add(it.person.id) }
+                items + rows.filter { seen.add(it.person.id) }
             }
             cursor = page.next
-            loaded = true
         }
+        loaded = true
         loading = false
     }
 

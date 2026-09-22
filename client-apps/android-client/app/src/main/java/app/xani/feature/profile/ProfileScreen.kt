@@ -530,8 +530,12 @@ private fun ProfileHeader(
                     .padding(top = rdp(10)),
                 horizontalArrangement = Arrangement.spacedBy(rdp(10)),
             ) {
-                Wallet("ðŸª™", snapshot.coins, copy.t(Copy.ProfileCoins))
-                Wallet("ðŸ’Ž", snapshot.diamonds, copy.t(Copy.ProfileDiamonds))
+                Wallet(snapshot.coins, copy.t(Copy.ProfileCoins)) {
+                    ProfileIco.Coin(ProfileTokens.AccentDeep, rdp(20))
+                }
+                Wallet(snapshot.diamonds, copy.t(Copy.ProfileDiamonds)) {
+                    ProfileIco.Diamond(ProfileTokens.AccentDeep, rdp(20))
+                }
             }
 
             Box(
@@ -759,12 +763,18 @@ private fun RowScope.Stat(value: String, label: String, divider: Boolean, onClic
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         XaniText(value, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 18f)
-        XaniText("$label â€º", Type.Caption, color = ProfileTokens.AccentDeep, fontSizeOverride = 11f)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(rdp(2)),
+        ) {
+            XaniText(label, Type.Caption, color = ProfileTokens.AccentDeep, fontSizeOverride = 11f)
+            ProfileIco.Chevron(ProfileTokens.AccentDeep, rdp(11))
+        }
     }
 }
 
 @Composable
-private fun RowScope.Wallet(icon: String, value: String, label: String) {
+private fun RowScope.Wallet(value: String, label: String, icon: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .weight(1f)
@@ -774,7 +784,8 @@ private fun RowScope.Wallet(icon: String, value: String, label: String) {
             .padding(vertical = rdp(10)),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        XaniText(icon, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 18f)
+        icon()
+        Spacer(Modifier.height(rdp(4)))
         XaniText(value, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f)
         XaniText(label, Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 10f)
     }

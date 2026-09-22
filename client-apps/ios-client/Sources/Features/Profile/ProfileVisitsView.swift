@@ -90,15 +90,17 @@ struct ProfileVisitsView: View {
         guard !loading else { return }
         loading = true
         defer { loading = false }
-        guard let page = await Xani.people.visits(cursor: after).value else { return }
-        FollowStore.shared.learn(page.items.map(\.person))
-        if after.isEmpty {
-            items = page.items
-        } else {
-            var seen = Set(items.map(\.id))
-            items.append(contentsOf: page.items.filter { seen.insert($0.id).inserted })
+        if let page = await Xani.people.visits(cursor: after).value {
+            let rows = page.items.filter { $0.person.id > 0 }
+            FollowStore.shared.learn(rows.map(\.person))
+            if after.isEmpty {
+                items = rows
+            } else {
+                var seen = Set(items.map(\.id))
+                items.append(contentsOf: rows.filter { seen.insert($0.id).inserted })
+            }
+            cursor = page.next
         }
-        cursor = page.next
         loaded = true
     }
 }

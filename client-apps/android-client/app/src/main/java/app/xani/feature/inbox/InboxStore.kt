@@ -149,11 +149,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
     /** Binds to the signed-in account and starts listening. Idempotent. */
     fun attach(context: Context) {
         appContext = context.applicationContext
-        val me = ProfileStore.currentUserId
-        if (me != 0L && me != userId) {
-            if (userId != 0L) clearState()
-            userId = me
-        }
+        adoptAccount()
         if (live?.isActive != true) {
             live = scope.launch {
                 launch { LiveFeed.chat.collect { onEvent(it) } }
@@ -177,6 +173,15 @@ class InboxController private constructor(seed: InboxSnapshot) {
         if (userId != 0L) clearState()
         userId = me
         refresh()
+    }
+
+    /** Signed-in id, refreshed from the profile store if we attached early. */
+    private fun me(): Long {
+        if (userId == 0L) {
+            val id = ProfileStore.currentUserId
+            if (id != 0L) userId = id
+        }
+        return userId
     }
 
     /** Holds the realtime socket for as long as the caller's coroutine lives. */
@@ -543,6 +548,8 @@ class InboxController private constructor(seed: InboxSnapshot) {
             val conv = r.value
             if (conv == null) {
                 if (r.code == "blocked") notice.value = r.message
+                else notice.value = r.message.ifBlank { "Couldn't open that chat." }
+                failUnbound(chatId)
                 return@launch
             }
             // The same conversation may already sit in the list under another
@@ -574,6 +581,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
         mediaUri: String? = null,
         replyTo: Long? = null,
     ) {
+        me() // must know who "mine" is before the ack lands
         val trimmed = text.trim()
         if (trimmed.isEmpty() && mediaUri == null && kind == MsgKind.Text) return
         val list = thread(chatId)
@@ -612,14 +620,42 @@ class InboxController private constructor(seed: InboxSnapshot) {
         outbox[clientId] = Pending(chatId, id, null)
         // A brand-new chat may not have its server id yet: open it, then flush.
         // Without that the bubble sits on a clock forever.
-        if (convOf[chatId] != null) flushOutbox(chatId) else ensureBound(chatId)
+        val conv = convOf[chatId]
+        when {
+            conv != null -> flushOutbox(chatId)
+            (chat?.peerId ?: 0L) != 0L -> ensureBound(chatId)
+            else -> {
+                // No peer and no server id: nothing to deliver to. Surface it
+                // instead of leaving a silent clock on the bubble.
+                outbox.remove(clientId)
+                replaceLocal(chatId, id) { it.copy(delivery = Delivery.Sent) }
+                notice.value = "Couldn't reach that chat. Try again."
+            }
+        }
     }
 
     /** Opens the direct conversation when we know the peer but not the server id. */
     private fun ensureBound(chatId: Int) {
-        val peer = chat(chatId)?.peerId ?: return
-        if (peer == 0L || convOf[chatId] != null) return
+        val peer = chat(chatId)?.peerId ?: 0L
+        if (peer == 0L) {
+            failUnbound(chatId)
+            return
+        }
+        if (convOf[chatId] != null) {
+            flushOutbox(chatId)
+            return
+        }
         bind(chatId, peer)
+    }
+
+    /** Pending sends that can never leave the phone — drop the clock, tell the user. */
+    private fun failUnbound(chatId: Int) {
+        val stuck = outbox.filter { it.value.chatId == chatId }
+        stuck.forEach { (clientId, p) ->
+            outbox.remove(clientId)
+            replaceLocal(chatId, p.localId) { it.copy(delivery = Delivery.Sent) }
+        }
+        if (stuck.isNotEmpty()) notice.value = "Couldn't open that chat. Try again."
     }
 
     private fun flushOutbox(chatId: Int) {
@@ -630,7 +666,9 @@ class InboxController private constructor(seed: InboxSnapshot) {
             // eager launch runs `deliver` inline and can finish — and clear the
             // outbox entry — before the assignment below, which would then put
             // a finished send back in the queue forever.
-            val job = scope.launch(start = CoroutineStart.LAZY) { deliver(conv, chatId, clientId, msg) }
+            val job = scope.launch(start = CoroutineStart.LAZY) {
+                withContext(Dispatchers.IO) { deliver(conv, chatId, clientId, msg) }
+            }
             outbox[clientId] = p.copy(job = job)
             job.start()
         }
@@ -638,24 +676,38 @@ class InboxController private constructor(seed: InboxSnapshot) {
 
     /** Sends one message with idempotent retries; the server row replaces the guess. */
     private suspend fun deliver(conv: Long, chatId: Int, clientId: String, msg: ChatMessage) {
+        me()
         val replyTo = msg.replyTo?.takeIf { it > 0 } ?: 0L
         var backoff = 1_000L
+        var lastMessage = ""
         repeat(MAX_SEND_ATTEMPTS) { attempt ->
-            val r = if (msg.mediaUri != null && msg.kind.isUpload) {
-                sendMedia(conv, clientId, msg, replyTo)
-            } else {
-                Xani.chat.send(conv, clientId, msg.text.ifBlank { previewOf(msg) }, kind = wireKind(msg.kind), replyTo = replyTo)
+            val r = try {
+                if (msg.mediaUri != null && msg.kind.isUpload) {
+                    sendMedia(conv, clientId, msg, replyTo)
+                } else {
+                    Xani.chat.send(conv, clientId, msg.text.ifBlank { previewOf(msg) }, kind = wireKind(msg.kind), replyTo = replyTo)
+                }
+            } catch (t: Throwable) {
+                lastMessage = t.message.orEmpty()
+                if (attempt < MAX_SEND_ATTEMPTS - 1) {
+                    delay(backoff)
+                    backoff = (backoff * 2).coerceAtMost(15_000L)
+                }
+                return@repeat
             }
             val ack = r.value
             if (ack != null) {
                 outbox.remove(clientId)
+                // Keep mine=true and force a non-clock tick: fromWire alone can
+                // paint "theirs" when the account id was still 0 at attach time.
                 replaceLocal(chatId, msg.id) { local ->
-                    fromWire(ack.message, chatId).copy(
-                        // Keep the phone's own copy on screen: the thumbnail is
-                        // already decoded and it avoids downloading what we just sent.
-                        mediaUri = local.mediaUri ?: fromWire(ack.message, chatId).mediaUri,
-                        // The ack means the server has it — never leave the clock
-                        // on after a successful round trip.
+                    val wire = fromWire(ack.message, chatId)
+                    wire.copy(
+                        mine = true,
+                        from = "You",
+                        initials = "ME",
+                        color = 0xFF8B5CF6,
+                        mediaUri = local.mediaUri ?: wire.mediaUri,
                         delivery = tickFor(ack.message.seq, convs[chatId]).takeIf { it != Delivery.Sending }
                             ?: Delivery.Sent,
                     )
@@ -663,7 +715,12 @@ class InboxController private constructor(seed: InboxSnapshot) {
                 absorb(ack.conversation, bump = false)
                 return
             }
-            if (r.isSessionExpired) return
+            lastMessage = r.message
+            if (r.isSessionExpired) {
+                outbox[clientId]?.let { outbox[clientId] = it.copy(job = null) }
+                notice.value = "Session expired. Sign in again to send."
+                return
+            }
             if (r.statusCode in 400..499) {
                 // The server refused (blocked, too long, not a member): no retry
                 // will change that. Drop the bubble and tell the user once.
@@ -680,7 +737,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
         }
         // Leave it as Sending; the next reconnect flushes the outbox again.
         outbox[clientId]?.let { outbox[clientId] = it.copy(job = null) }
-        notice.value = "Still sending… check your connection."
+        notice.value = lastMessage.ifBlank { "Still sending… check your connection." }
     }
 
     private suspend fun sendMedia(conv: Long, clientId: String, msg: ChatMessage, replyTo: Long) =
@@ -803,7 +860,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
             is ChatEvent.Receipt -> {
                 val id = localOf[ev.receipt.conversationId] ?: return
                 val c = convs[id] ?: return
-                if (ev.receipt.userId == userId) {
+                if (ev.receipt.userId == me()) {
                     convs[id] = c.copy(readSeq = maxOf(c.readSeq, ev.receipt.readSeq), deliveredSeq = maxOf(c.deliveredSeq, ev.receipt.deliveredSeq))
                     return
                 }
@@ -822,7 +879,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
                 val i = list.indexOfFirst { it.id == ev.reaction.messageId }
                 if (i < 0) return
                 val cur = list[i]
-                val mine = ev.reaction.userId == userId
+                val mine = ev.reaction.userId == me()
                 val rest = cur.reactors.filterNot { if (mine) it.mine else !it.mine }
                 val next = if (ev.reaction.emoji.isEmpty()) rest else rest + reactor(id, mine, ev.reaction.emoji)
                 list[i] = cur.copy(reactors = next, reaction = next.lastOrNull()?.emoji)
@@ -830,7 +887,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
             }
             is ChatEvent.Typing -> {
                 val id = localOf[ev.typing.conversationId] ?: return
-                if (ev.typing.userId == userId) return
+                if (ev.typing.userId == me()) return
                 typing.value = if (ev.typing.typing) typing.value + id else typing.value - id
                 if (ev.typing.typing) scope.launch {
                     delay(TYPING_SHOW_MS)
@@ -858,7 +915,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
             id = localOf[m.conversationId] ?: return
         }
         val list = thread(id)
-        val mine = m.senderId == userId
+        val mine = m.senderId == me()
         if (m.deleted) {
             if (list.removeAll { it.id == m.id }) touch()
             list.lastOrNull()?.let { bumpPreview(id, previewOf(it), lift = false) }
@@ -870,7 +927,14 @@ class InboxController private constructor(seed: InboxSnapshot) {
         when {
             existing >= 0 -> list[existing] = wire.copy(mediaUri = list[existing].mediaUri ?: wire.mediaUri, reactors = list[existing].reactors, reaction = list[existing].reaction)
             pendingIdx >= 0 -> {
-                list[pendingIdx] = wire.copy(mediaUri = list[pendingIdx].mediaUri ?: wire.mediaUri)
+                list[pendingIdx] = wire.copy(
+                    mine = true,
+                    from = "You",
+                    initials = "ME",
+                    color = 0xFF8B5CF6,
+                    mediaUri = list[pendingIdx].mediaUri ?: wire.mediaUri,
+                    delivery = wire.delivery.takeIf { it != Delivery.Sending } ?: Delivery.Sent,
+                )
                 outbox.remove(m.clientId)?.job?.cancel()
             }
             id in loaded || list.isNotEmpty() -> insertBySeq(list, wire)
@@ -975,7 +1039,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
     private val seqs = HashMap<Long, Long>()
 
     private fun fromWire(m: ChatMessageData, chatId: Int): ChatMessage {
-        val mine = m.senderId == userId
+        val mine = m.senderId == me()
         val chat = chat(chatId)
         seqs[m.id] = m.seq
         val c = convs[chatId]
@@ -992,7 +1056,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
             mediaUri = m.mediaKey.takeIf { it.isNotEmpty() }?.let { MediaConfig.url(it) },
             replyTo = m.replyTo.takeIf { it > 0 },
             reaction = m.reactions.lastOrNull()?.emoji,
-            reactors = m.reactions.map { reactor(chatId, it.userId == userId, it.emoji) },
+            reactors = m.reactions.map { reactor(chatId, it.userId == me(), it.emoji) },
             delivery = if (!mine) Delivery.Sent else tickFor(m.seq, c),
             edited = m.edited,
             clientId = m.clientId,

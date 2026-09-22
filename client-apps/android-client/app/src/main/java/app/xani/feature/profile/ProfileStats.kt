@@ -120,9 +120,19 @@ internal fun ProfileStatsScreen(
                         .background(ProfileTokens.ReceivingWash)
                         .padding(rdp(16)),
                 ) {
-                    SummaryCell("💎", summary.diamonds, copy.t(Copy.ProfileDiamonds))
-                    SummaryCell("🪙", summary.coins, copy.t(Copy.ProfileCoins))
-                    SummaryCell("🎁", summary.gifts, copy.t(Copy.ProfileGifts))
+                    SummaryCell(summary.diamonds, copy.t(Copy.ProfileDiamonds)) {
+                        ProfileIco.Diamond(ProfileTokens.AccentDeep, rdp(22))
+                    }
+                    SummaryCell(summary.coins, copy.t(Copy.ProfileCoins)) {
+                        ProfileIco.Coin(ProfileTokens.AccentDeep, rdp(22))
+                    }
+                    SummaryCell(summary.gifts, copy.t(Copy.ProfileGifts)) {
+                        ProfileIco.Path(
+                            "M20 12v8a2 2 0 01-2 2H6a2 2 0 01-2-2v-8M12 2v6m0 0l-3-3m3 3l3-3M4 10h16",
+                            ProfileTokens.AccentDeep,
+                            rdp(22),
+                        )
+                    }
                 }
                 XaniText(
                     copy.t(Copy.ProfileTopSenders),
@@ -201,12 +211,13 @@ private fun PeopleList(copy: Copy, kind: ProfileStatsKind) {
 }
 
 @Composable
-private fun RowScope.SummaryCell(icon: String, value: String, label: String) {
+private fun RowScope.SummaryCell(value: String, label: String, icon: @Composable () -> Unit) {
     Column(
         Modifier.weight(1f),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        XaniText(icon, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 20f)
+        icon()
+        Spacer(Modifier.height(rdp(4)))
         XaniText(value, Type.LabelBold, color = ProfileTokens.AccentDeep, fontSizeOverride = 16f)
         XaniText(label, Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 10f)
     }
@@ -252,7 +263,7 @@ private fun SenderRow(person: ProfilePerson, rank: Int, diamonds: String) {
             XaniText(person.handle, Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 11f)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            XaniText("💎", Type.Caption, color = ProfileTokens.Text, fontSizeOverride = 13f)
+            ProfileIco.Diamond(ProfileTokens.AccentDeep, rdp(14))
             Spacer(Modifier.width(rdp(4)))
             XaniText(diamonds, Type.LabelBold, color = ProfileTokens.AccentDeep, fontSizeOverride = 14f)
         }

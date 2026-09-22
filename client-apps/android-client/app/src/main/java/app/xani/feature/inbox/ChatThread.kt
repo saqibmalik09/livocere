@@ -347,10 +347,9 @@ fun ChatThread(
             Row(
                 Modifier
                     .weight(1f)
-                    .pressable {
-                        if (!chat.group && chat.peerId != 0L) PersonRouter.open(chat.peerId)
-                        else pane = ThreadPane.Profile
-                    }
+                    // Name / chrome opens the chat's own settings (theme, media,
+                    // disappear). The face alone is the way to their public profile.
+                    .pressable { pane = ThreadPane.Profile }
                     .padding(horizontal = rdp(4)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -370,6 +369,10 @@ fun ChatThread(
                         rdp(40),
                         fontSize = 13f,
                         showOnline = true,
+                        modifier = Modifier.pressable {
+                            if (chat.peerId != 0L) PersonRouter.open(chat.peerId)
+                            else pane = ThreadPane.Profile
+                        },
                     )
                 }
                 Spacer(Modifier.width(rdp(10)))
@@ -387,7 +390,8 @@ fun ChatThread(
                         color = subColor,
                         fontSizeOverride = 11f,
                     )
-                    // Their "what's on your mind" — same words as on the profile.
+                    // Status sits under presence — chat settings stay on this
+                    // header tap; their public profile is the face above.
                     if (!chat.group && chat.status.isNotBlank() && chat.id !in inbox.typing.value) {
                         XaniText(
                             chat.status,

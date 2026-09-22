@@ -301,18 +301,17 @@ struct ChatThreadView: View {
                     .foregroundColor(vanish ? .white : Light.text)
                     .frame(width: 36 * scale, height: 36 * scale)
             }
-            Button {
-                if !chat.group, live.peerId != 0 {
-                    PersonRouter.shared.open(live.peerId)
-                } else {
-                    pane = .profile
-                }
-            } label: {
+            Button { pane = .profile } label: {
                 HStack(spacing: 10 * scale) {
                     if chat.group {
                         initials(chat.initials, color: chat.color, group: true, size: 40)
                     } else {
+                        // Face → their public profile; name/row → chat settings.
                         ChatAvatar(chat: live, size: 40, showOnline: true)
+                            .onTapGesture {
+                                if live.peerId != 0 { PersonRouter.shared.open(live.peerId) }
+                                else { pane = .profile }
+                            }
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         AppText(inbox.displayName(chat), style: Type.labelBold, color: vanish ? .white : Light.text, sizeOverride: 17)
