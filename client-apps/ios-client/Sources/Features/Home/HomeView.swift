@@ -267,6 +267,7 @@ struct HomeView: View {
                         liked: post.liked,
                         saved: post.saved,
                         followed: isFollowed(post),
+                        spin: active && overlay == .none && !paused && !muted && !holding && !reduceMotion && i == index && drag == 0,
                         playing: active && overlay == .none && !paused && i == index && drag == 0,
                         paused: paused,
                         holding: holding,
@@ -362,6 +363,7 @@ struct FeedPageView: View {
     let liked: Bool
     let saved: Bool
     let followed: Bool
+    var spin: Bool = false
     let playing: Bool
     let paused: Bool
     let holding: Bool
@@ -381,6 +383,7 @@ struct FeedPageView: View {
 
     @Environment(\.uiScale) private var scale
     @Environment(\.feedBottomReserve) private var reserve
+    @State private var discAngle: Double = 0
 
     var body: some View {
         let color = Color(rgb: post.creator.color)
@@ -428,7 +431,14 @@ struct FeedPageView: View {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 5 * scale) {
                     HStack(spacing: 6 * scale) {
-                        AppText(post.creator.handle, style: Type.labelBold, color: .white, sizeOverride: 15)
+                        AppText(
+                            post.creator.name.isEmpty
+                                ? String(post.creator.handle.drop(while: { $0 == "@" }))
+                                : post.creator.name,
+                            style: Type.labelBold,
+                            color: .white,
+                            sizeOverride: 15
+                        )
                             .contentShape(Rectangle())
                             .onTapGesture { onOpenProfile() }
                         if post.creator.verified {
@@ -532,6 +542,37 @@ struct FeedPageView: View {
                         side: 28 * scale
                     )
                 }
+                if !post.sound.isEmpty {
+                    Button(action: onSound) {
+                        ZStack {
+                            Circle()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color(rgb: 0x1A1A2E), Color(rgb: 0x7C3AED)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                            Circle()
+                                .stroke(Color.white.opacity(0.12), lineWidth: 3 * scale)
+                            ZStack {
+                                Circle().fill(color)
+                                if let u = post.creator.avatarURL {
+                                    RemoteImage(url: u, contentMode: .fill, fallback: .clear)
+                                } else {
+                                    AppText(post.creator.initials, style: Type.labelBold, color: .white, sizeOverride: 8)
+                                }
+                            }
+                            .frame(width: 22 * scale, height: 22 * scale)
+                            .clipShape(Circle())
+                            .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 2 * scale))
+                        }
+                        .frame(width: 46 * scale, height: 46 * scale)
+                        .rotationEffect(.degrees(spin ? discAngle : discAngle.truncatingRemainder(dividingBy: 360)))
+                    }
+                    .buttonStyle(PressScaleStyle(pressedScale: 0.92))
+                    .padding(.top, 4 * scale)
+                }
             }
             .padding(.trailing, 10 * scale)
             .padding(.bottom, reserve + 24 * scale)
@@ -550,6 +591,20 @@ struct FeedPageView: View {
             .onLongPressGesture(minimumDuration: 0.32, maximumDistance: 48, pressing: { pressing in
                 onHold(pressing)
             }, perform: {})
+            .onChange(of: spin) { _, on in
+                if on {
+                    discAngle = discAngle.truncatingRemainder(dividingBy: 360)
+                    withAnimation(.linear(duration: 4).repeatForever(autoreverses: false)) {
+                        discAngle += 360
+                    }
+                }
+            }
+            .onAppear {
+                guard spin else { return }
+                withAnimation(.linear(duration: 4).repeatForever(autoreverses: false)) {
+                    discAngle = 360
+                }
+            }
         }
     }
 

@@ -2,7 +2,11 @@ package app.xani.feature.home
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -136,6 +140,7 @@ internal fun FeedPager(
             paused = paused,
             holding = holding,
             muted = muted,
+            reduceMotion = reduceMotion,
             heart = heart,
             copy = copy,
             bottomReserve = bottom,
@@ -181,6 +186,7 @@ private fun FeedPage(
     paused: Boolean,
     holding: Boolean,
     muted: Boolean,
+    reduceMotion: Boolean,
     heart: HeartSpawn?,
     copy: Copy,
     bottomReserve: Dp,
@@ -364,6 +370,15 @@ private fun FeedPage(
                 onClick = onSave,
             ) { BookmarkIcon(saved) }
             Action(label = post.shares, onClick = { }) { ShareIcon() }
+            if (post.sound.isNotEmpty()) {
+                SoundDisc(
+                    spinning = playing && !muted && !reduceMotion && !holding,
+                    avatarUrl = post.creator.avatarUrl,
+                    initials = post.creator.initials,
+                    color = Color(post.creator.color),
+                    onClick = onSound,
+                )
+            }
         }
 
         Column(
@@ -379,7 +394,7 @@ private fun FeedPage(
                 modifier = Modifier.pressable(pressedScale = 0.98f, onClick = onOpenProfile),
             ) {
                 XaniText(
-                    text = post.creator.handle,
+                    text = post.creator.name.ifBlank { post.creator.handle.removePrefix("@") },
                     style = Type.LabelBold.copy(
                         shadow = Shadow(Color.Black.copy(alpha = 0.5f), Offset(0f, 1f), 4f),
                     ),
@@ -731,6 +746,65 @@ private fun SoundGlyph() {
         viewport = 14f,
         modifier = Modifier.size(rdp(14)),
     )
+}
+
+/**
+ * Corner vinyl: original-sound entry on the action rail. Spins while the clip
+ * is audible; a tap opens the sound page. The author's picture sits in the
+ * hub so the disc always belongs to this creator's original sound.
+ */
+@Composable
+private fun SoundDisc(
+    spinning: Boolean,
+    avatarUrl: String,
+    initials: String,
+    color: Color,
+    onClick: () -> Unit,
+) {
+    val angle by rememberInfiniteTransition(label = "sound-disc").animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(4_000, easing = LinearEasing), RepeatMode.Restart),
+        label = "disc-angle",
+    )
+    Box(
+        Modifier
+            .padding(top = rdp(4))
+            .size(rdp(46))
+            .graphicsLayer { if (spinning) rotationZ = angle }
+            .clip(CircleShape)
+            .border(rdp(3), Color.White.copy(alpha = 0.12f), CircleShape)
+            .pressable(pressedScale = 0.92f, onClick = onClick)
+            .drawWithCache {
+                val brush = Brush.linearGradient(
+                    listOf(Color(0xFF1A1A2E), Color(0xFF7C3AED)),
+                    start = Offset.Zero,
+                    end = Offset(size.width, size.height),
+                )
+                onDrawBehind { drawRect(brush) }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(rdp(22))
+                .clip(CircleShape)
+                .background(color)
+                .border(rdp(2), Color.White.copy(alpha = 0.25f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (avatarUrl.isNotEmpty()) {
+                RemoteImage(
+                    url = avatarUrl,
+                    modifier = Modifier.fillMaxSize(),
+                    maxEdge = 96,
+                    fallback = Color.Transparent,
+                )
+            } else {
+                XaniText(initials, Type.LabelBold, color = Color.White, fontSizeOverride = 8f)
+            }
+        }
+    }
 }
 
 @Composable

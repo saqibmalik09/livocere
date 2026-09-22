@@ -654,7 +654,12 @@ object FeedRepo {
                 avatarUrl = MediaConfig.url(a.avatarUrl.ifEmpty { null }),
             ),
             description = p.caption,
-            sound = if (kind == FeedKind.Video) "Original sound – $handle" else "",
+            sound = if (kind == FeedKind.Video) {
+                val who = name.ifBlank { handle.removePrefix("@") }.ifBlank { "user" }
+                "Original sound – $who"
+            } else {
+                ""
+            },
             likes = "", comments = "", shares = "", saves = "",
             kind = kind,
             authorId = p.authorId,

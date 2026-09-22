@@ -672,7 +672,10 @@ final class FeedRepo: ObservableObject {
                              initials: Self.initials(name.isEmpty ? a.username : name), color: Self.palette(p.authorId),
                              avatarURL: MediaConfig.shared.url(a.avatarUrl)),
             description: p.caption,
-            sound: kind == .video ? "Original sound – \(handle)" : "",
+            sound: kind == .video ? {
+                let who = name.isEmpty ? (handle.hasPrefix("@") ? String(handle.dropFirst()) : handle) : name
+                return "Original sound – \(who.isEmpty ? "user" : who)"
+            }() : "",
             likes: "", comments: "", shares: "", saves: "",
             kind: kind,
             authorId: p.authorId,
