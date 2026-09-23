@@ -12,7 +12,7 @@ rtc:
     enabled: true
     allow_pause: true
 redis:
-  address: 127.0.0.1:6379
+  address: 127.0.0.1:6389
 room:
   auto_create: true
   empty_timeout: 120

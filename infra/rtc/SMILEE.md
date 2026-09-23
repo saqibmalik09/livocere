@@ -37,24 +37,26 @@ with servers from `GET https://api.smilee.online/v1/calls/ice` (authed).
 
 ## Firebase FCM (incoming call when app is closed)
 
-### What you must give / upload
+### What you must upload (cannot be done from this chat)
 
-1. **Firebase Console** → Project settings → Service accounts →  
-   **Generate new private key** → JSON file.
-2. On the server:
+Do **not** paste the service-account JSON into chat. From your PC:
+
+1. Firebase Console → Project settings → Service accounts → **Generate new private key**
+2. Upload to the droplet:
+   ```bash
+   scp path\to\firebase-adminsdk.json root@168.144.65.62:/tmp/firebase-fcm.json
+   ```
+3. On the server:
    ```bash
    sudo mkdir -p /opt/xani/secrets
-   sudo nano /opt/xani/secrets/firebase-fcm.json   # paste the JSON
+   sudo mv /tmp/firebase-fcm.json /opt/xani/secrets/firebase-fcm.json
    sudo chmod 600 /opt/xani/secrets/firebase-fcm.json
    sudo chown xani:xani /opt/xani/secrets/firebase-fcm.json
    sudo xani-deploy
    ```
-3. Confirm log: `push: FCM ready project=<id>`
-4. **Android app** (build machine, not the API box):
-   - Firebase Console → add Android app with your `applicationId` (`app.xani` / `app.xani.debug`)
-   - Download `google-services.json` → `client-apps/android-client/app/`
-   - Enable Cloud Messaging API in Google Cloud for that project
-5. **iOS** (later for closed-app ring): APNs key in Firebase + `GoogleService-Info.plist`
+4. Confirm log: `push: FCM ready project=<id>`
+5. **Android** (build machine): add the app in Firebase, drop `google-services.json` in `client-apps/android-client/app/`, enable Cloud Messaging API.
+6. **iOS** later: APNs key in Firebase + `GoogleService-Info.plist`
 
 Server already:
 - `POST /v1/devices/push-token` `{ "token", "platform": "android"|"ios" }`
