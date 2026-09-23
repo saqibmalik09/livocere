@@ -118,14 +118,14 @@ object LiveSession {
      * closed by the server on this call, so "already live" cannot block a
      * host from going live again.
      */
-    fun goLive(video: Boolean, title: String, tint: String = "", password: String = "") {
+    fun goLive(video: Boolean, title: String, tint: String = "", audience: String = "public", password: String = "") {
         if (_state.value != null && _state.value?.over != true) return
         val mine = ++session
         val kind = if (video) "video" else "audio"
         _state.value = LiveUi(0L, LiveRole.Host, LivePhase.Connecting, LiveRoomData(0, 0, kind, title, 0, true), "sfu")
         hold = scope.launch { LiveFeed.hold() }
         scope.launch {
-            val r = Xani.calls.liveStart(kind, title, tint, password = password)
+            val r = Xani.calls.liveStart(kind, title, tint, audience = audience, password = password)
             val data = r.value
             if (mine != session) {
                 // The host left before the server answered: the room it just

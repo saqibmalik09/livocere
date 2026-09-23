@@ -121,6 +121,8 @@ data class LiveRoomData(
     val durationSeconds: Long = 0L,
     val peakViewers: Long = 0L,
     val guests: Int = 0,
+    /** public | friends | private. */
+    val audience: String = "public",
     /** Private room: joining needs the host's password. */
     val locked: Boolean = false,
 ) {
@@ -130,7 +132,8 @@ data class LiveRoomData(
             title = json.str("title"), viewers = json.long("viewers"), live = json.bool("live", true),
             host = LiveHostData.from(json.obj("host")), coverUrl = json.str("cover_url"), tint = json.str("tint"),
             startedAtMs = json.long("started_at_ms"), durationSeconds = json.long("duration_seconds"),
-            peakViewers = json.long("peak_viewers"), guests = json.int("guests"), locked = json.bool("locked"),
+            peakViewers = json.long("peak_viewers"), guests = json.int("guests"),
+            audience = json.str("audience", "public"), locked = json.bool("locked"),
         )
     }
 }
@@ -299,11 +302,15 @@ class CallApi internal constructor(private val api: ApiClient) {
         title: String,
         tint: String = "",
         coverUrl: String = "",
+        audience: String = "public",
         password: String = "",
     ): ApiResponse<LiveStartData> =
         api.post(
             "/v1/live/rooms",
-            jsonOf("kind" to kind, "title" to title, "tint" to tint, "cover_url" to coverUrl, "password" to password),
+            jsonOf(
+                "kind" to kind, "title" to title, "tint" to tint, "cover_url" to coverUrl,
+                "audience" to audience, "password" to password,
+            ),
             authenticated = true,
         ) { d ->
             val room = d.obj("room") ?: JSONObject()

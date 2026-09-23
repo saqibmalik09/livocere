@@ -111,13 +111,16 @@ func write(w http.ResponseWriter, env Envelope) {
 }
 
 // ReadJSON decodes a bounded request body into dst.
+//
+// Unknown fields are ignored on purpose: an app build is often a step ahead
+// of the server it talks to (store rollout vs. deploy window), and a new
+// optional field must degrade to "not set", never to a 400 on a core flow.
 func ReadJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) error {
 	if ct := r.Header.Get("Content-Type"); ct != "" && !strings.HasPrefix(ct, "application/json") {
 		return E(http.StatusUnsupportedMediaType, "unsupported_media_type", "Send JSON.")
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		return E(http.StatusBadRequest, "invalid_request", "The request body could not be read.")
 	}

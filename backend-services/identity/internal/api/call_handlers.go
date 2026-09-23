@@ -230,6 +230,7 @@ func (h *handlers) liveStart(w http.ResponseWriter, r *http.Request, p principal
 		Title    string `json:"title"`
 		CoverURL string `json:"cover_url"`
 		Tint     string `json:"tint"`
+		Audience string `json:"audience"`
 		Password string `json:"password"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
@@ -237,7 +238,8 @@ func (h *handlers) liveStart(w http.ResponseWriter, r *http.Request, p principal
 		return
 	}
 	res, err := h.live.Start(r.Context(), p.UserID, broadcast.StartInput{
-		Kind: req.Kind, Title: req.Title, CoverURL: req.CoverURL, Tint: req.Tint, Password: req.Password,
+		Kind: req.Kind, Title: req.Title, CoverURL: req.CoverURL, Tint: req.Tint,
+		Audience: req.Audience, Password: req.Password,
 	})
 	if err != nil {
 		httpx.WriteError(w, err)
@@ -251,7 +253,7 @@ func (h *handlers) liveOpen(w http.ResponseWriter, r *http.Request, p principal)
 		httpx.WriteList(w, "OK", []any{}, "")
 		return
 	}
-	httpx.WriteList(w, "OK", h.live.Open(p.UserID, queryLimit(r, 50, 100)), "")
+	httpx.WriteList(w, "OK", h.live.Open(r.Context(), p.UserID, queryLimit(r, 50, 100)), "")
 }
 
 // liveHeartbeat: host or viewer keepalive. Body {"mode": "sfu"|"hls"} (viewers).

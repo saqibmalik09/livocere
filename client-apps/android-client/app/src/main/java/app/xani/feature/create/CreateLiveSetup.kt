@@ -113,8 +113,10 @@ internal fun CreateLiveFlow(
         else -> 0
     }
     val audioReady = broadcast == LiveBroadcast.Audio && resolvedSeats > 0
-    val canGoVideo = broadcast == LiveBroadcast.Video
-    val canNextAudio = audioReady
+    // A private room without a password is refused by the server; gate it here.
+    val passwordOk = audience != LiveAudience.Private || password.isNotBlank()
+    val canGoVideo = broadcast == LiveBroadcast.Video && passwordOk
+    val canNextAudio = audioReady && passwordOk
 
     fun buildConfig(isVideo: Boolean) = LiveRoomConfig(
         isVideo = isVideo,

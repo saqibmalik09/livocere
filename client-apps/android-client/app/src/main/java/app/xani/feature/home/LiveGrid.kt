@@ -585,7 +585,7 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                 EyeGlyph()
                 XaniText(tile.viewers, Type.LabelBold, color = Color.White, fontSizeOverride = 9f)
             }
-            if (tile.locked) {
+            if (tile.locked || tile.friendsOnly) {
                 Row(
                     Modifier
                         .align(Alignment.BottomEnd)
@@ -597,7 +597,12 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                     horizontalArrangement = Arrangement.spacedBy(rdp(3)),
                 ) {
                     LockGlyph()
-                    XaniText(copy.t(Copy.LivePrivate), Type.LabelBold, color = Color.White, fontSizeOverride = 9f)
+                    XaniText(
+                        copy.t(if (tile.locked) Copy.LivePrivate else Copy.LiveFriends),
+                        Type.LabelBold,
+                        color = Color.White,
+                        fontSizeOverride = 9f,
+                    )
                 }
             }
         }

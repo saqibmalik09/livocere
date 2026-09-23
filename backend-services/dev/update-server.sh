@@ -190,7 +190,7 @@ if [ -s "$FCM_CREDS" ]; then
   echo "==> FCM file bootstrap present (${FCM_CREDS}); DB app_settings still preferred"
 else
   ensure_env "FCM_CREDENTIALS_FILE" ""
-  echo "==> FCM: no file bootstrap — set via PUT /v1/admin/settings/push/fcm after migrate"
+  echo "==> FCM: no file bootstrap (fine when app_settings.push.fcm_credentials is set)"
 fi
 
 mkdir -p "$MEDIA_ROOT" "$MEDIA_WORK"
@@ -315,10 +315,18 @@ chmod 755 "$APP_DIR/identity-server"
 chown -R xani:xani "$APP_DIR"
 
 # ─── install one-word command ────────────────────────────────────────────────
+# The wrapper must run the script from the git checkout, not from APP_DIR:
+# from APP_DIR there is no .git above it, the pull is skipped, and every
+# "deploy" rebuilds the same stale source (migrations stuck, new fields 400).
 INSTALL_BIN="/usr/local/bin/xani-deploy"
+if [ -d "$GIT_ROOT/.git" ]; then
+  DEPLOY_SCRIPT="${REPO_DIR}/dev/update-server.sh"
+else
+  DEPLOY_SCRIPT="${APP_DIR}/dev/update-server.sh"
+fi
 cat > "$INSTALL_BIN" <<EOF
 #!/usr/bin/env bash
-exec bash "${APP_DIR}/dev/update-server.sh" "\$@"
+exec bash "${DEPLOY_SCRIPT}" "\$@"
 EOF
 chmod 755 "$INSTALL_BIN"
 

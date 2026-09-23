@@ -84,6 +84,11 @@ internal fun CreateLiveRoom(
             config.isVideo,
             config.title,
             tint = hexOf(config.bannerTint),
+            audience = when (config.audience) {
+                LiveAudience.Public -> "public"
+                LiveAudience.Friends -> "friends"
+                LiveAudience.Private -> "private"
+            },
             // Only a Private room carries the password; the field may hold text
             // from a setup the host switched back to Public.
             password = if (config.audience == LiveAudience.Private) config.password.trim() else "",

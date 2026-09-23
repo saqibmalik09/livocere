@@ -90,6 +90,7 @@ class Copy(private val lang: String) {
         const val LiveWatching = "live.watching"
         const val LiveStartFailedTitle = "live.start_failed_title"
         const val LivePrivate = "live.private"
+        const val LiveFriends = "live.friends"
         const val LivePasswordTitle = "live.password_title"
         const val LivePasswordHint = "live.password_hint"
         const val LivePasswordJoin = "live.password_join"
@@ -617,6 +618,7 @@ private val En = mapOf(
     Copy.LiveWatching to "{n} watching",
     Copy.LiveStartFailedTitle to "Couldn't go live",
     Copy.LivePrivate to "Private",
+    Copy.LiveFriends to "Friends",
     Copy.LivePasswordTitle to "This live is private",
     Copy.LivePasswordHint to "Enter the password",
     Copy.LivePasswordJoin to "Join",

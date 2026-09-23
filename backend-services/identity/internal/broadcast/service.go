@@ -64,6 +64,12 @@ const (
 	maxOpenRooms  = 20_000
 	maxLiveLength = 12 * time.Hour
 
+	// Who may watch. Friends = people the host follows: the host's own circle,
+	// chosen by the host, checked against the follows table at the door.
+	AudiencePublic  = "public"
+	AudienceFriends = "friends"
+	AudiencePrivate = "private"
+
 	maxPasswordLen = 32
 	// bcrypt cost 10 ≈ 60 ms per check; with the per-user attempt limiter
 	// below, guessing a room password from a phone is not a strategy.
@@ -128,7 +134,8 @@ type room struct {
 	started  time.Time
 	coverURL string
 	tint     string
-	passHash string // bcrypt; "" is a public room
+	audience string // AudiencePublic | AudienceFriends | AudiencePrivate
+	passHash string // bcrypt; set only for a private room
 	hostInfo HostBrief
 
 	viewers  atomic.Int64 // len(present), mirrored for lock-free reads
@@ -202,6 +209,9 @@ type RoomView struct {
 	PeakViewers     int64     `json:"peak_viewers"`
 	Guests          int       `json:"guests"`
 	Live            bool      `json:"live"`
+	// Audience: public | friends | private. Friends rooms are listed only to
+	// the people the host follows; the door checks the same thing.
+	Audience string `json:"audience"`
 	// Locked: joining needs the host's password (the card shows a lock; the
 	// tap opens a prompt). The password itself never leaves the server.
 	Locked bool `json:"locked"`
@@ -257,7 +267,9 @@ type StartInput struct {
 	Title    string
 	CoverURL string
 	Tint     string
-	// Password, when set, makes the room private: viewers must present it to join.
+	// Audience: public (default) | friends | private.
+	Audience string
+	// Password is required for a private room; viewers must present it to join.
 	Password string
 }
 
@@ -285,9 +297,22 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 	if len(cover) > 512 {
 		cover = ""
 	}
+	audience := strings.ToLower(strings.TrimSpace(in.Audience))
+	if audience == "" {
+		audience = AudiencePublic
+	}
+	if audience != AudiencePublic && audience != AudienceFriends && audience != AudiencePrivate {
+		return StartResult{}, httpx.E(http.StatusBadRequest, "invalid_audience", "Audience must be public, friends or private.")
+	}
 	password := strings.TrimSpace(in.Password)
+	if audience != AudiencePrivate {
+		password = "" // a password only means something on a private room
+	}
 	if len(password) > maxPasswordLen {
 		return StartResult{}, httpx.E(http.StatusBadRequest, "invalid_password", "Password must be 32 characters or fewer.")
+	}
+	if audience == AudiencePrivate && password == "" {
+		return StartResult{}, httpx.E(http.StatusBadRequest, "password_required", "Set a password for a private live.")
 	}
 	var passHash string
 	if password != "" {
@@ -316,12 +341,13 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 	}
 	now := time.Now()
 	r := newRoom(s.ids(), host, in.Kind, title, now, cover, tint, brief)
+	r.audience = audience
 	r.passHash = passHash
 	r.hostSeen.Store(now.UnixMilli())
 
 	if err := s.st.InsertLiveRoom(ctx, store.LiveRoom{
 		ID: r.id, HostID: host, Kind: in.Kind, Title: title, StartedAt: now, CoverURL: cover, Tint: tint,
-		PasswordHash: passHash,
+		Audience: audience, PasswordHash: passHash,
 	}); err != nil {
 		slog.Error("live: insert room", "err", err)
 		return StartResult{}, mapErr(err)
@@ -456,8 +482,18 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, password strin
 		if blocked {
 			return JoinResult{}, httpx.E(http.StatusForbidden, "blocked", "You cannot watch this live.")
 		}
-		// Private room: the door needs the password. Guests the host pulled
+		// Friends room: only people the host follows. Guests the host pulled
 		// on stage and viewers already inside (a player restart) walk through.
+		if r.audience == AudienceFriends && !r.isInside(viewer) {
+			ok, err := s.st.FollowingFlags(ctx, r.host, []int64{viewer})
+			if err != nil {
+				return JoinResult{}, mapErr(err)
+			}
+			if !ok[viewer] {
+				return JoinResult{}, httpx.E(http.StatusForbidden, "friends_only", "This live is for the host's friends only.")
+			}
+		}
+		// Private room: the door needs the password.
 		if r.passHash != "" && !r.isInside(viewer) {
 			if password == "" {
 				return JoinResult{}, httpx.E(http.StatusForbidden, "password_required", "This live is private. Enter the password to join.")
@@ -560,17 +596,38 @@ func (s *Service) Get(roomID int64) (RoomView, error) {
 // Open lists rooms live now, busiest first then newest, bounded. The caller
 // becomes a directory watcher for watcherTTL and receives live_directory
 // frames as rooms start, end, or their audience moves.
-func (s *Service) Open(user int64, limit int) []RoomView {
+func (s *Service) Open(ctx context.Context, user int64, limit int) []RoomView {
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
 	s.watch(user)
 	s.mu.RLock()
 	rooms := make([]*room, 0, len(s.open))
+	var friendHosts []int64
 	for _, r := range s.open {
 		rooms = append(rooms, r)
+		if r.audience == AudienceFriends && r.host != user {
+			friendHosts = append(friendHosts, r.host)
+		}
 	}
 	s.mu.RUnlock()
+	// Friends rooms show only to the people those hosts follow: one probe
+	// for all of them ("which of these hosts follow me"), not one per card.
+	if len(friendHosts) > 0 {
+		allowed, err := s.st.FollowersOf(ctx, user, friendHosts)
+		if err != nil {
+			slog.Warn("live: friends filter", "err", err)
+			allowed = nil // fail closed: a friends room is hidden, never leaked
+		}
+		kept := rooms[:0]
+		for _, r := range rooms {
+			if r.audience == AudienceFriends && r.host != user && !allowed[r.host] {
+				continue
+			}
+			kept = append(kept, r)
+		}
+		rooms = kept
+	}
 	sort.Slice(rooms, func(i, j int) bool {
 		vi, vj := rooms[i].viewers.Load(), rooms[j].viewers.Load()
 		if vi != vj {
@@ -720,6 +777,10 @@ func (s *Service) reload(ctx context.Context) {
 			continue
 		}
 		r := newRoom(lr.ID, lr.HostID, lr.Kind, lr.Title, lr.StartedAt, lr.CoverURL, lr.Tint, briefs[lr.HostID])
+		r.audience = lr.Audience
+		if r.audience == "" {
+			r.audience = AudiencePublic
+		}
 		r.passHash = lr.PasswordHash
 		r.peak.Store(int64(lr.PeakViewers))
 		r.joins.Store(int64(lr.TotalJoins))
@@ -907,6 +968,25 @@ func (s *Service) directory(op string, view RoomView) {
 	s.wmu.RUnlock()
 	ev := live.Event{Kind: KindDirectory, Rev: now, Data: map[string]any{"op": op, "room": view}}
 	go func() {
+		if view.Audience == AudienceFriends && op != "remove" {
+			// A friends room is announced only to the host's circle: one probe
+			// over the live watcher set, then the fan-out is the same as public.
+			host, _ := strconv.ParseInt(view.HostID, 10, 64)
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			allowed, err := s.st.FollowingFlags(ctx, host, targets)
+			cancel()
+			if err != nil {
+				slog.Warn("live: friends directory", "err", err)
+				return // the listing refresh applies the same filter; nothing leaks
+			}
+			kept := targets[:0]
+			for _, u := range targets {
+				if allowed[u] || u == host {
+					kept = append(kept, u)
+				}
+			}
+			targets = kept
+		}
 		for _, u := range targets {
 			s.hub.Publish(u, ev)
 		}
@@ -930,7 +1010,7 @@ func (s *Service) view(r *room) RoomView {
 		StartedAt: r.started.UTC().Format(time.RFC3339Nano), StartedAtMs: r.started.UnixMilli(),
 		DurationSeconds: int64(time.Since(r.started) / time.Second),
 		Viewers: r.viewers.Load(), PeakViewers: r.peak.Load(), Guests: guests, Live: !r.ended.Load(),
-		Locked: r.passHash != "",
+		Audience: r.audience, Locked: r.passHash != "",
 	}
 }
 

@@ -95,6 +95,8 @@ data class LiveTile(
     val viewerCount: Long = 0L,
     /** Private room: the tap asks for the host's password before joining. */
     val locked: Boolean = false,
+    /** Friends room: listed to the host's circle only; the card says so. */
+    val friendsOnly: Boolean = false,
 )
 
 @Immutable
