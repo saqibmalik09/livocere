@@ -3,6 +3,8 @@ package push
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -28,62 +31,148 @@ type CallInvite struct {
 	Avatar   string
 }
 
-// Sender delivers high-priority FCM data messages. Nil-safe: a missing
-// credentials file makes every send a no-op so identity still boots.
+// Source returns the current FCM credential JSON and an optional project_id
+// override. Returning empty raw disables push until credentials appear (e.g.
+// after an admin PUT into app_settings).
+type Source func() (raw []byte, projectOverride string)
+
+// Sender delivers high-priority FCM data messages. Credentials are loaded
+// lazily from Source and rebuilt when the JSON fingerprint changes, so a
+// dashboard rotation takes effect without restarting identity.
 type Sender struct {
-	project string
-	ts      oauth2.TokenSource
-	client  *http.Client
+	source Source
+	client *http.Client
+
+	mu          sync.Mutex
+	project     string
+	ts          oauth2.TokenSource
+	fingerprint string
 }
 
-// NewFromFile builds a sender from a Firebase service-account JSON. Empty path
-// or a missing file returns a no-op sender (logged once), never an error that
-// would take the API down.
+// New builds a sender that pulls credentials from source on each send (cheap
+// when unchanged). A nil source yields a permanent no-op sender.
+func New(source Source) *Sender {
+	if source == nil {
+		return &Sender{}
+	}
+	return &Sender{
+		source: source,
+		client: &http.Client{Timeout: 8 * time.Second},
+	}
+}
+
+// NewFromFile is the optional disk bootstrap. Prefer app_settings via
+// SettingsSource; keep this for one-shot ops that already dropped a file.
 func NewFromFile(path, projectOverride string) *Sender {
+	return New(FileSource(path, projectOverride))
+}
+
+// FileSource reads a Firebase service-account file once per call (os.ReadFile
+// is fine — only hit when the in-memory fingerprint is empty or stale).
+func FileSource(path, projectOverride string) Source {
 	path = strings.TrimSpace(path)
-	if path == "" {
-		slog.Warn("push: FCM_CREDENTIALS_FILE unset; incoming-call push disabled")
-		return &Sender{}
+	projectOverride = strings.TrimSpace(projectOverride)
+	return func() ([]byte, string) {
+		if path == "" {
+			return nil, projectOverride
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil, projectOverride
+		}
+		return raw, projectOverride
 	}
-	raw, err := os.ReadFile(path)
+}
+
+// ChainSource returns the first non-empty credential blob from sources.
+func ChainSource(sources ...Source) Source {
+	return func() ([]byte, string) {
+		for _, s := range sources {
+			if s == nil {
+				continue
+			}
+			raw, proj := s()
+			if len(raw) > 0 {
+				return raw, proj
+			}
+		}
+		return nil, ""
+	}
+}
+
+// Ready is true when credentials resolve and a real send will leave the box.
+func (s *Sender) Ready() bool {
+	if s == nil {
+		return false
+	}
+	_ = s.ensure(context.Background())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ts != nil && s.project != ""
+}
+
+func (s *Sender) ensure(ctx context.Context) error {
+	if s == nil || s.source == nil {
+		return nil
+	}
+	raw, projectOverride := s.source()
+	if len(raw) == 0 {
+		s.mu.Lock()
+		s.ts, s.project, s.fingerprint = nil, "", ""
+		s.mu.Unlock()
+		return nil
+	}
+	sa, err := SelectServiceAccount(raw, "")
 	if err != nil {
-		slog.Warn("push: cannot read FCM credentials; incoming-call push disabled", "path", path, "err", err)
-		return &Sender{}
+		return err
 	}
-	creds, err := google.CredentialsFromJSON(context.Background(), raw,
+	sum := sha256.Sum256(sa)
+	fp := hex.EncodeToString(sum[:])
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if fp == s.fingerprint && s.ts != nil {
+		return nil
+	}
+	creds, err := google.CredentialsFromJSON(ctx, sa,
 		"https://www.googleapis.com/auth/firebase.messaging")
 	if err != nil {
 		slog.Warn("push: invalid FCM credentials JSON; incoming-call push disabled", "err", err)
-		return &Sender{}
+		s.ts, s.project, s.fingerprint = nil, "", ""
+		return err
 	}
 	project := strings.TrimSpace(projectOverride)
 	if project == "" {
-		var meta struct {
-			ProjectID string `json:"project_id"`
-		}
-		_ = json.Unmarshal(raw, &meta)
-		project = meta.ProjectID
+		project = projectIDFromSA(sa)
 	}
 	if project == "" {
-		slog.Warn("push: FCM project_id missing; set FCM_PROJECT_ID")
-		return &Sender{}
+		slog.Warn("push: FCM project_id missing")
+		s.ts, s.project, s.fingerprint = nil, "", ""
+		return fmt.Errorf("fcm project_id missing")
 	}
-	slog.Info("push: FCM ready", "project", project)
-	return &Sender{
-		project: project,
-		ts:      creds.TokenSource,
-		client:  &http.Client{Timeout: 8 * time.Second},
+	if s.fingerprint != fp {
+		slog.Info("push: FCM ready", "project", project)
 	}
+	s.project = project
+	s.ts = creds.TokenSource
+	s.fingerprint = fp
+	return nil
 }
-
-// Ready is true when a real send will leave the box.
-func (s *Sender) Ready() bool { return s != nil && s.ts != nil && s.project != "" }
 
 // SendCallInvite wakes a device for an incoming call. Failures are logged and
 // returned so the caller can drop a dead token; the call itself still rings
 // over the SSE stream for anyone who is online.
 func (s *Sender) SendCallInvite(ctx context.Context, inv CallInvite) error {
-	if !s.Ready() || inv.Token == "" {
+	if s == nil || inv.Token == "" {
+		return nil
+	}
+	if err := s.ensure(ctx); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	ts, project := s.ts, s.project
+	s.mu.Unlock()
+	if ts == nil || project == "" {
 		return nil
 	}
 	body := map[string]any{
@@ -123,11 +212,11 @@ func (s *Sender) SendCallInvite(ctx context.Context, inv CallInvite) error {
 	if err != nil {
 		return err
 	}
-	tok, err := s.ts.Token()
+	tok, err := ts.Token()
 	if err != nil {
 		return fmt.Errorf("fcm token: %w", err)
 	}
-	url := "https://fcm.googleapis.com/v1/projects/" + s.project + "/messages:send"
+	url := "https://fcm.googleapis.com/v1/projects/" + project + "/messages:send"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
 	if err != nil {
 		return err
@@ -165,4 +254,197 @@ func truncate(b []byte) string {
 		return s[:200]
 	}
 	return s
+}
+
+func projectIDFromSA(raw []byte) string {
+	var meta struct {
+		ProjectID string `json:"project_id"`
+	}
+	_ = json.Unmarshal(raw, &meta)
+	return strings.TrimSpace(meta.ProjectID)
+}
+
+// ─── credential document shapes ──────────────────────────────────────────────
+
+// fcmDoc is the multi-account wrapper stored in app_settings. A bare Firebase
+// service-account object is also accepted and normalized on write.
+type fcmDoc struct {
+	Default  string      `json:"default,omitempty"`
+	Accounts []fcmAccount `json:"accounts"`
+}
+
+type fcmAccount struct {
+	ID             string          `json:"id"`
+	ServiceAccount json.RawMessage `json:"service_account"`
+}
+
+// NormalizeFCMCredentials accepts either a raw Firebase SA JSON or the
+// multi-account wrapper and returns a canonical wrapper suitable for storage.
+func NormalizeFCMCredentials(raw []byte) (json.RawMessage, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, fmt.Errorf("empty credentials")
+	}
+	if !json.Valid(raw) {
+		return nil, fmt.Errorf("credentials must be JSON")
+	}
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return nil, fmt.Errorf("credentials must be a JSON object")
+	}
+	if _, ok := probe["accounts"]; ok {
+		var doc fcmDoc
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			return nil, fmt.Errorf("invalid multi-account credentials")
+		}
+		if len(doc.Accounts) == 0 {
+			return nil, fmt.Errorf("accounts list is empty")
+		}
+		ids := make(map[string]struct{}, len(doc.Accounts))
+		for i, a := range doc.Accounts {
+			id := strings.TrimSpace(a.ID)
+			if id == "" {
+				id = "default"
+				doc.Accounts[i].ID = id
+			}
+			if _, dup := ids[id]; dup {
+				return nil, fmt.Errorf("duplicate account id %q", id)
+			}
+			ids[id] = struct{}{}
+			if err := validateServiceAccount(a.ServiceAccount); err != nil {
+				return nil, fmt.Errorf("account %q: %w", id, err)
+			}
+		}
+		if doc.Default == "" {
+			doc.Default = doc.Accounts[0].ID
+		}
+		if _, ok := ids[doc.Default]; !ok {
+			return nil, fmt.Errorf("default account %q not in accounts", doc.Default)
+		}
+		out, err := json.Marshal(doc)
+		if err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	// Bare Firebase service-account file.
+	if err := validateServiceAccount(raw); err != nil {
+		return nil, err
+	}
+	doc := fcmDoc{
+		Default: "default",
+		Accounts: []fcmAccount{{
+			ID:             "default",
+			ServiceAccount: json.RawMessage(append([]byte(nil), raw...)),
+		}},
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// SelectServiceAccount picks one SA JSON from a stored blob (wrapper or bare).
+func SelectServiceAccount(raw []byte, accountID string) ([]byte, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, fmt.Errorf("empty credentials")
+	}
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return nil, err
+	}
+	if _, ok := probe["accounts"]; !ok {
+		if err := validateServiceAccount(raw); err != nil {
+			return nil, err
+		}
+		return raw, nil
+	}
+	var doc fcmDoc
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	want := strings.TrimSpace(accountID)
+	if want == "" {
+		want = doc.Default
+	}
+	if want == "" && len(doc.Accounts) > 0 {
+		want = doc.Accounts[0].ID
+	}
+	for _, a := range doc.Accounts {
+		if a.ID == want || (want == "" && a.ID == "default") {
+			if err := validateServiceAccount(a.ServiceAccount); err != nil {
+				return nil, err
+			}
+			return a.ServiceAccount, nil
+		}
+	}
+	return nil, fmt.Errorf("fcm account %q not found", want)
+}
+
+// FCMStatus is the safe, public summary for admin GET (no private keys).
+type FCMStatus struct {
+	Configured bool     `json:"configured"`
+	Default    string   `json:"default,omitempty"`
+	AccountIDs []string `json:"account_ids,omitempty"`
+	ProjectID  string   `json:"project_id,omitempty"`
+}
+
+// DescribeFCMCredentials summarizes stored credentials without leaking secrets.
+func DescribeFCMCredentials(raw []byte) FCMStatus {
+	if len(raw) == 0 || string(raw) == "null" {
+		return FCMStatus{Configured: false}
+	}
+	sa, err := SelectServiceAccount(raw, "")
+	if err != nil {
+		return FCMStatus{Configured: false}
+	}
+	status := FCMStatus{
+		Configured: true,
+		ProjectID:  projectIDFromSA(sa),
+	}
+	var probe map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &probe)
+	if _, ok := probe["accounts"]; ok {
+		var doc fcmDoc
+		if json.Unmarshal(raw, &doc) == nil {
+			status.Default = doc.Default
+			for _, a := range doc.Accounts {
+				status.AccountIDs = append(status.AccountIDs, a.ID)
+			}
+		}
+	} else {
+		status.Default = "default"
+		status.AccountIDs = []string{"default"}
+	}
+	return status
+}
+
+func validateServiceAccount(raw []byte) error {
+	if len(bytes.TrimSpace(raw)) == 0 || string(raw) == "null" {
+		return fmt.Errorf("service_account is empty")
+	}
+	var meta struct {
+		Type        string `json:"type"`
+		ProjectID   string `json:"project_id"`
+		PrivateKey  string `json:"private_key"`
+		ClientEmail string `json:"client_email"`
+	}
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return fmt.Errorf("service_account must be a JSON object")
+	}
+	if meta.Type != "" && meta.Type != "service_account" {
+		return fmt.Errorf("expected type service_account")
+	}
+	if strings.TrimSpace(meta.ProjectID) == "" {
+		return fmt.Errorf("project_id required")
+	}
+	if strings.TrimSpace(meta.PrivateKey) == "" {
+		return fmt.Errorf("private_key required")
+	}
+	if strings.TrimSpace(meta.ClientEmail) == "" {
+		return fmt.Errorf("client_email required")
+	}
+	return nil
 }

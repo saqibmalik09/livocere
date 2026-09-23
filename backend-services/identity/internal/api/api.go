@@ -253,6 +253,11 @@ func New(d Deps) http.Handler {
 	post("/v1/rbac/users/{id}/roles/revoke", loginLimit, h.authed(h.requirePerm("admin.assign_roles", h.revokeRole)))
 	post("/v1/rbac/users/{id}/permissions", loginLimit, h.authed(h.requirePerm("admin.manage_permissions", h.setUserPermission)))
 
+	// App settings: FCM service-account JSON in DB (dashboard-editable).
+	get("/v1/admin/settings/push/fcm", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFCMGet)))
+	put("/v1/admin/settings/push/fcm", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFCMPut)))
+	del("/v1/admin/settings/push/fcm", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFCMDelete)))
+
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))

@@ -178,21 +178,19 @@ else
 fi
 
 # ─── FCM: incoming-call push when the app is backgrounded / closed ───────────
-# Drop the Firebase service-account JSON on the box once:
-#   /opt/xani/secrets/firebase-fcm.json
-# Project id is read from the JSON; nothing else is hardcoded.
+# Preferred: store the Firebase service-account JSON in app_settings via
+#   PUT /v1/admin/settings/push/fcm  (admin.manage_settings)
+# Optional bootstrap: a file on disk if the DB row is still null.
 FCM_CREDS="${FCM_CREDENTIALS_FILE:-/opt/xani/secrets/firebase-fcm.json}"
 if [ -s "$FCM_CREDS" ]; then
   chmod 600 "$FCM_CREDS"
   chown xani:xani "$FCM_CREDS" 2>/dev/null || true
   set_env "FCM_CREDENTIALS_FILE" "$FCM_CREDS"
-  # Optional override if the JSON's project_id is wrong for this app.
   ensure_env "FCM_PROJECT_ID" ""
-  echo "==> FCM credentials present (${FCM_CREDS})"
+  echo "==> FCM file bootstrap present (${FCM_CREDS}); DB app_settings still preferred"
 else
   ensure_env "FCM_CREDENTIALS_FILE" ""
-  echo "WARN: no FCM service account at ${FCM_CREDS}" >&2
-  echo "      upload Firebase Admin JSON there, then re-run xani-deploy." >&2
+  echo "==> FCM: no file bootstrap — set via PUT /v1/admin/settings/push/fcm after migrate"
 fi
 
 mkdir -p "$MEDIA_ROOT" "$MEDIA_WORK"

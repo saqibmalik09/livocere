@@ -21,6 +21,9 @@ const (
 	KeySignupEnabled        = "auth.signup_enabled"
 	KeyGoogleEnabled        = "auth.google_enabled"
 	KeyGoogleClientIDs      = "auth.google_client_ids"
+	// KeyFCMCredentials holds the Firebase service-account JSON (or a multi-
+	// account wrapper). Rotated from the admin API / dashboard — not a file.
+	KeyFCMCredentials = "push.fcm_credentials"
 )
 
 const refreshEvery = 30 * time.Second
@@ -149,4 +152,29 @@ func (c *Cache) GoogleClientIDs() []string {
 		}
 	}
 	return c.envGoogleIDs
+}
+
+// FCMCredentialsJSON returns the stored push credential blob, or nil when
+// unset / null / empty object. Never logs the value.
+func (c *Cache) FCMCredentialsJSON() []byte {
+	v, ok := c.raw(KeyFCMCredentials)
+	if !ok || len(v) == 0 {
+		return nil
+	}
+	switch string(v) {
+	case "null", "{}", "[]":
+		return nil
+	}
+	return append([]byte(nil), v...)
+}
+
+// Put updates one key in the in-process snapshot immediately after a
+// successful DB write so callers do not wait for the 30s refresher.
+func (c *Cache) Put(key string, value json.RawMessage) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.data == nil {
+		c.data = make(map[string]json.RawMessage, 16)
+	}
+	c.data[key] = append(json.RawMessage(nil), value...)
 }

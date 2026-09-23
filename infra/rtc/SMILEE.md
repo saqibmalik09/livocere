@@ -37,32 +37,56 @@ with servers from `GET https://api.smilee.online/v1/calls/ice` (authed).
 
 ## Firebase FCM (incoming call when app is closed)
 
-### What you must upload (cannot be done from this chat)
+Credentials live in **Postgres `app_settings`** (`push.fcm_credentials`), not a file on disk.
+Rotate anytime from the admin API / dashboard — identity reloads within one send (no restart).
 
-Do **not** paste the service-account JSON into chat. From your PC:
+Do **not** paste the service-account JSON into chat.
+
+### One-time: store the Firebase JSON in the DB
 
 1. Firebase Console → Project settings → Service accounts → **Generate new private key**
-2. Upload to the droplet:
-   ```bash
-   scp path\to\firebase-adminsdk.json root@168.144.65.62:/tmp/firebase-fcm.json
-   ```
-3. On the server:
-   ```bash
-   sudo mkdir -p /opt/xani/secrets
-   sudo mv /tmp/firebase-fcm.json /opt/xani/secrets/firebase-fcm.json
-   sudo chmod 600 /opt/xani/secrets/firebase-fcm.json
-   sudo chown xani:xani /opt/xani/secrets/firebase-fcm.json
-   sudo xani-deploy
-   ```
-4. Confirm log: `push: FCM ready project=<id>`
-5. **Android** (build machine): add the app in Firebase, drop `google-services.json` in `client-apps/android-client/app/`, enable Cloud Messaging API.
-6. **iOS** later: APNs key in Firebase + `GoogleService-Info.plist`
+   (saves `*-firebase-adminsdk-*.json` on your PC).
+2. Get an access token for a user with permission `admin.manage_settings`.
+3. From your PC (PowerShell / bash) — file never needs to land on the droplet:
 
-Server already:
-- `POST /v1/devices/push-token` `{ "token", "platform": "android"|"ios" }`
-- On `call_invite`, FCM high-priority data message to every registered device
+```bash
+# Replace TOKEN and the JSON path. Host: api.smilee.online (or your identity URL).
+curl -fsS -X PUT "https://api.smilee.online/v1/admin/settings/push/fcm" \
+  -H "Authorization: Bearer TOKEN" \
+  -H "Content-Type: application/json" \
+  --data-binary @"C:\path\to\firebase-adminsdk.json"
+```
 
-Client still needs Firebase Messaging SDK to obtain a token and POST it (next app build once `google-services.json` is in the tree).
+4. Confirm (safe — no private key in response):
+
+```bash
+curl -fsS "https://api.smilee.online/v1/admin/settings/push/fcm" \
+  -H "Authorization: Bearer TOKEN"
+# → {"fcm":{"configured":true,"project_id":"...","default":"default","account_ids":["default"]}}
+```
+
+5. Identity logs `push: FCM ready project=<id>` on the next invite (or restart once after deploy of this change).
+
+Optional later: PUT a multi-account wrapper instead of a bare SA file:
+
+```json
+{
+  "default": "android",
+  "accounts": [
+    { "id": "android", "service_account": { "...full firebase json..." } },
+    { "id": "ios",     "service_account": { "...another sa..." } }
+  ]
+}
+```
+
+### Clients
+
+- **Android**: add the app in Firebase, drop `google-services.json` in `client-apps/android-client/app/`, enable Cloud Messaging API.
+- **iOS** later: APNs key in Firebase + `GoogleService-Info.plist`.
+- App registers: `POST /v1/devices/push-token` `{ "token", "platform": "android"|"ios" }`.
+- On `call_invite`, FCM high-priority data message to every registered device.
+
+Optional bootstrap only: `FCM_CREDENTIALS_FILE=/opt/xani/secrets/firebase-fcm.json` if the DB row is still null.
 
 ## Day-to-day
 

@@ -226,7 +226,12 @@ func serve() error {
 	// Calls: signalling rides the same per-user stream; media is peer-to-peer
 	// or on the SFU we run. Live rooms share the SFU token minter.
 	rtc := cfg.RTC
-	fcmSender := push.NewFromFile(os.Getenv("FCM_CREDENTIALS_FILE"), os.Getenv("FCM_PROJECT_ID"))
+	// FCM: app_settings first (dashboard / admin API), optional file as bootstrap.
+	fcmProject := os.Getenv("FCM_PROJECT_ID")
+	fcmSender := push.New(push.ChainSource(
+		func() ([]byte, string) { return cache.FCMCredentialsJSON(), fcmProject },
+		push.FileSource(os.Getenv("FCM_CREDENTIALS_FILE"), fcmProject),
+	))
 	callPush := &push.Bridge{Store: st, Sender: fcmSender}
 	callSvc := call.New(call.Deps{
 		Store: st, Hub: hub, IDs: ids.Next, Presence: chatSvc, Push: callPush,
