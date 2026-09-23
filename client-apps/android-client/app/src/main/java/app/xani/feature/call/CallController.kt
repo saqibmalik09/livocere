@@ -3,6 +3,8 @@ package app.xani.feature.call
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.SystemClock
 import android.view.View
 import app.xani.core.isolate.runFeature
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.UUID
@@ -78,6 +81,10 @@ object CallController {
     private var restarts = 0
     private var session = 0
 
+    // The path under the call (Wi-Fi ↔ cellular); a change restarts ICE at once.
+    private var network: Network? = null
+    private var lastIncomingCheckMs = 0L
+
     private class Outbound(val callId: Long, val toUser: Long, val toDevice: Long, val type: String, val payload: JSONObject)
 
     fun attach(context: Context) {
@@ -86,10 +93,20 @@ object CallController {
         app = context.applicationContext
         audio = CallAudio(app)
         scope.launch { LiveFeed.call.collect { runFeature(Unit) { onEvent(it) } } }
-        // The stream came back after a gap: ask the server whether the call survived.
+        // The stream came back after a gap: ask the server whether the call
+        // survived — or, with no call up, whether one started ringing while we
+        // were away (the invite frame went to a stream that did not exist yet).
         scope.launch {
-            LiveFeed.connected.drop(1).filter { it }.collect { runFeature(Unit) { resync() } }
+            LiveFeed.connected.drop(1).filter { it }.collect {
+                runFeature(Unit) { if (_state.value?.active == true) resync() else checkIncoming() }
+            }
         }
+        // Coming to the foreground is the same question, answered over HTTP
+        // even when the stream is still connecting.
+        scope.launch {
+            AppForeground.visible.filter { it }.collect { runFeature(Unit) { checkIncoming() } }
+        }
+        watchNetwork()
     }
 
     // ─── verbs ───────────────────────────────────────────────────────────────
@@ -148,6 +165,10 @@ object CallController {
         }
         update { it.copy(phase = CallPhase.Connecting) }
         audio?.beginCall(ui.speaker)
+        // ICE was fetched when the ring arrived: open the camera and start
+        // gathering now, in parallel with the accept round-trip, so the answer
+        // is ready the moment the caller's offer lands.
+        if (ui.mode == "p2p" && ice.servers.isNotEmpty() && peer == null) createPeer(ui.video)
         scope.launch {
             val r = Xani.calls.accept(ui.callId, relayOnly = false)
             if (mine != session) return@launch
@@ -159,9 +180,11 @@ object CallController {
             update { it.copy(mode = data.call.mode, participants = joined(data.call)) }
             CallService.ensureRunning(app)
             if (data.room != null) {
+                // Converted to a room while ringing: the early peer is not needed.
+                peer?.let { runFeature(Unit) { it.close() } }; peer = null
                 joinRoom(data.room, publish = true)
             } else {
-                if (createPeer(ui.video) == null) {
+                if (peer == null && createPeer(ui.video) == null) {
                     finish(CallOutcome.Failed); return@launch
                 }
                 // The caller's offer may have raced the accept response; replay it.
@@ -323,6 +346,83 @@ object CallController {
         // or the phone sits in a pocket playing a tone with nothing to tap.
         if (notify && !AppForeground.visible.value) IncomingCallNotifier.show(app, call.id, peer.name, video)
         scope.launch { Xani.calls.ring(call.id) }
+        warmForAccept(call.mode == "p2p")
+    }
+
+    /**
+     * Spend the ring on the slow parts of connecting: TURN credentials and the
+     * media engine (factory + GPU context, ~150 ms). Accept then only has to
+     * open the camera, so audio is flowing about a second sooner.
+     */
+    private fun warmForAccept(p2p: Boolean) {
+        if (!available) return
+        val mine = session
+        if (p2p && ice.servers.isEmpty()) {
+            scope.launch {
+                val r = Xani.calls.ice(relayOnly = false)
+                val cfg = r.value ?: return@launch
+                if (mine == session && ice.servers.isEmpty()) ice = cfg
+            }
+        }
+        if (engine == null) {
+            scope.launch {
+                val e = withContext(Dispatchers.Default) { RtcEngineFactory.create(app) } ?: return@launch
+                if (engine == null) engine = e else runFeature(Unit) { e.release() }
+            }
+        }
+    }
+
+    /**
+     * Nothing is ringing on this device, but the server may hold a call for
+     * us that started while the app was closed or the stream was down. Ring it
+     * now through the same path an invite frame takes.
+     */
+    private fun checkIncoming() {
+        if (_state.value?.active == true) return
+        if (Xani.session.state.value !is AuthState.SignedIn) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastIncomingCheckMs < 1_500L) return
+        lastIncomingCheckMs = now
+        scope.launch {
+            val r = Xani.calls.incoming()
+            val call = r.value ?: return@launch
+            if (call.state != "ringing" || call.id == 0L) return@launch
+            if (_state.value?.active == true) return@launch
+            onInvite(call)
+        }
+    }
+
+    // ─── network path ────────────────────────────────────────────────────────
+
+    private fun watchNetwork() {
+        val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
+        runFeature(Unit) {
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(net: Network) {
+                    scope.launch { runFeature(Unit) { onNetworkAvailable(net) } }
+                }
+
+                override fun onLost(net: Network) {
+                    scope.launch { if (network == net) network = null }
+                }
+            })
+        }
+    }
+
+    /**
+     * The default route moved (Wi-Fi → cellular, or back). ICE would notice in
+     * 10–15 s of silence; we restart it now so the gap is under a second. The
+     * offerer owns the restart; the answerer asks for one.
+     */
+    private fun onNetworkAvailable(net: Network) {
+        val prev = network
+        network = net
+        if (prev == null || prev == net) return
+        val ui = _state.value ?: return
+        if (!ui.inMedia || ui.mode != "p2p" || peer == null) return
+        restartTimer?.cancel(); restartTimer = null
+        restarts = 0
+        if (ui.outgoing) peer?.offer(iceRestart = true) else sendSignal("ice_restart", JSONObject())
     }
 
     /**

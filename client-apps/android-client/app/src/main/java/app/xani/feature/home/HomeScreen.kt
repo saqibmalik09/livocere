@@ -72,6 +72,22 @@ fun HomeScreen(
     var overlayPost by remember { mutableStateOf<FeedPost?>(null) }
     var viewing by remember { mutableStateOf<LiveTile?>(null) }
     var minimized by remember { mutableStateOf<LiveTile?>(null) }
+    // Private rooms: the tap asks for the password first; the answer travels
+    // with the viewer and comes back here when the server refuses it.
+    var askingPassword by remember { mutableStateOf<LiveTile?>(null) }
+    var passwordWrong by remember { mutableStateOf(false) }
+    var roomPassword by remember { mutableStateOf("") }
+    val openLive: (LiveTile) -> Unit = { tile ->
+        minimized = null
+        if (tile.locked) {
+            viewing = null
+            passwordWrong = false
+            askingPassword = tile
+        } else {
+            roomPassword = ""
+            viewing = tile
+        }
+    }
 
     // A full-screen live broadcast owns the screen: the shell drops its bottom
     // nav while one is open, so only the viewer's own back (top-left) remains.
@@ -150,7 +166,7 @@ fun HomeScreen(
                     tiles = liveTiles,
                     copy = copy,
                     loaded = directory.loaded,
-                    onOpen = { viewing = it; minimized = null },
+                    onOpen = openLive,
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
@@ -235,7 +251,8 @@ fun HomeScreen(
             LivePipCard(
                 stream = pip,
                 copy = copy,
-                onRestore = { viewing = pip; minimized = null },
+                // A locked room whose password was cleared by a public one in between asks again.
+                onRestore = { if (pip.locked && roomPassword.isEmpty()) openLive(pip) else { viewing = pip; minimized = null } },
                 onDismiss = { minimized = null },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -255,7 +272,7 @@ fun HomeScreen(
                         // The current room may already be gone from the list; step from where it was.
                         val base = if (idx >= 0) idx else 0
                         val next = ((base + dir) % liveTiles.size + liveTiles.size) % liveTiles.size
-                        viewing = liveTiles.getOrNull(next)?.takeIf { it.id != stream.id } ?: others.first()
+                        openLive(liveTiles.getOrNull(next)?.takeIf { it.id != stream.id } ?: others.first())
                     }
                 },
                 onMinimize = {
@@ -263,6 +280,26 @@ fun HomeScreen(
                     viewing = null
                 },
                 onClose = { viewing = null },
+                password = roomPassword,
+                onPasswordRejected = { wrong ->
+                    viewing = null
+                    passwordWrong = wrong
+                    askingPassword = stream
+                },
+            )
+        }
+
+        askingPassword?.let { tile ->
+            LivePasswordDialog(
+                stream = tile,
+                copy = copy,
+                wrong = passwordWrong,
+                onJoin = { pw ->
+                    roomPassword = pw
+                    askingPassword = null
+                    viewing = tile
+                },
+                onCancel = { askingPassword = null },
             )
         }
 

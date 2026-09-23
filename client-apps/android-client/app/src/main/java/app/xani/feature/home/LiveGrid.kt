@@ -585,6 +585,21 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                 EyeGlyph()
                 XaniText(tile.viewers, Type.LabelBold, color = Color.White, fontSizeOverride = 9f)
             }
+            if (tile.locked) {
+                Row(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(rdp(8))
+                        .clip(RoundedCornerShape(rdp(10)))
+                        .background(Color(0xCC17112B))
+                        .padding(horizontal = rdp(7), vertical = rdp(3)),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(rdp(3)),
+                ) {
+                    LockGlyph()
+                    XaniText(copy.t(Copy.LivePrivate), Type.LabelBold, color = Color.White, fontSizeOverride = 9f)
+                }
+            }
         }
         Column(Modifier.padding(rdp(10))) {
             Row(
@@ -637,6 +652,18 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
             }
         }
     }
+}
+
+@Composable
+internal fun LockGlyph(tint: Color = Color.White) {
+    VectorCanvas(
+        shapes = listOf(
+            VShape.D("M3 4.5V3.5a2 2 0 0 1 4 0v1", stroke(tint, 1.1f)),
+            VShape.D("M2 4.5h6v4H2z", fill(tint)),
+        ),
+        viewport = 10f,
+        modifier = Modifier.size(rdp(9)),
+    )
 }
 
 @Composable

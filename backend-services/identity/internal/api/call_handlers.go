@@ -56,6 +56,17 @@ func (h *handlers) callGet(w http.ResponseWriter, r *http.Request, p principal) 
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"call": view})
 }
 
+// callIncoming: the ringing call for this account, if any. Called when the
+// app comes to the foreground or the stream reconnects, so a ring that started
+// while the app was closed is not lost. Reply: {"call": view|null}.
+func (h *handlers) callIncoming(w http.ResponseWriter, r *http.Request, p principal) {
+	if h.calls == nil {
+		httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"call": nil})
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"call": h.calls.Incoming(p.UserID)})
+}
+
 // callRing: this device is showing the incoming screen.
 func (h *handlers) callRing(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)
@@ -219,13 +230,14 @@ func (h *handlers) liveStart(w http.ResponseWriter, r *http.Request, p principal
 		Title    string `json:"title"`
 		CoverURL string `json:"cover_url"`
 		Tint     string `json:"tint"`
+		Password string `json:"password"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
 	res, err := h.live.Start(r.Context(), p.UserID, broadcast.StartInput{
-		Kind: req.Kind, Title: req.Title, CoverURL: req.CoverURL, Tint: req.Tint,
+		Kind: req.Kind, Title: req.Title, CoverURL: req.CoverURL, Tint: req.Tint, Password: req.Password,
 	})
 	if err != nil {
 		httpx.WriteError(w, err)
@@ -276,13 +288,23 @@ func (h *handlers) liveGet(w http.ResponseWriter, r *http.Request, p principal) 
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"room": view})
 }
 
+// liveJoin: body (optional) {"password"} for a locked room.
 func (h *handlers) liveJoin(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	res, err := h.live.Join(r.Context(), p.UserID, id, h.reconnectGrace)
+	var req struct {
+		Password string `json:"password"`
+	}
+	if r.ContentLength > 0 {
+		if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+	}
+	res, err := h.live.Join(r.Context(), p.UserID, id, req.Password, h.reconnectGrace)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return

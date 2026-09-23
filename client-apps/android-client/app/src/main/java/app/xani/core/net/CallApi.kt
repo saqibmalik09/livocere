@@ -121,6 +121,8 @@ data class LiveRoomData(
     val durationSeconds: Long = 0L,
     val peakViewers: Long = 0L,
     val guests: Int = 0,
+    /** Private room: joining needs the host's password. */
+    val locked: Boolean = false,
 ) {
     companion object {
         fun from(json: JSONObject) = LiveRoomData(
@@ -128,7 +130,7 @@ data class LiveRoomData(
             title = json.str("title"), viewers = json.long("viewers"), live = json.bool("live", true),
             host = LiveHostData.from(json.obj("host")), coverUrl = json.str("cover_url"), tint = json.str("tint"),
             startedAtMs = json.long("started_at_ms"), durationSeconds = json.long("duration_seconds"),
-            peakViewers = json.long("peak_viewers"), guests = json.int("guests"),
+            peakViewers = json.long("peak_viewers"), guests = json.int("guests"), locked = json.bool("locked"),
         )
     }
 }
@@ -251,6 +253,10 @@ class CallApi internal constructor(private val api: ApiClient) {
     suspend fun get(callId: Long): ApiResponse<CallData> =
         api.get("/v1/calls/$callId", authenticated = true) { CallData.from(it.obj("call") ?: JSONObject()) }
 
+    /** The call ringing for this account right now, or null. */
+    suspend fun incoming(): ApiResponse<CallData?> =
+        api.get("/v1/calls/incoming", authenticated = true) { d -> d.obj("call")?.let(CallData::from) }
+
     suspend fun ring(callId: Long): ApiResponse<Unit> =
         api.post("/v1/calls/$callId/ring", JSONObject(), authenticated = true)
 
@@ -288,10 +294,16 @@ class CallApi internal constructor(private val api: ApiClient) {
 
     // ─── live ────────────────────────────────────────────────────────────────
 
-    suspend fun liveStart(kind: String, title: String, tint: String = "", coverUrl: String = ""): ApiResponse<LiveStartData> =
+    suspend fun liveStart(
+        kind: String,
+        title: String,
+        tint: String = "",
+        coverUrl: String = "",
+        password: String = "",
+    ): ApiResponse<LiveStartData> =
         api.post(
             "/v1/live/rooms",
-            jsonOf("kind" to kind, "title" to title, "tint" to tint, "cover_url" to coverUrl),
+            jsonOf("kind" to kind, "title" to title, "tint" to tint, "cover_url" to coverUrl, "password" to password),
             authenticated = true,
         ) { d ->
             val room = d.obj("room") ?: JSONObject()
@@ -318,8 +330,13 @@ class CallApi internal constructor(private val api: ApiClient) {
     suspend fun liveGet(roomId: Long): ApiResponse<LiveRoomData> =
         api.get("/v1/live/rooms/$roomId", authenticated = true) { LiveRoomData.from(it.obj("room") ?: JSONObject()) }
 
-    suspend fun liveJoin(roomId: Long): ApiResponse<LiveJoinData> =
-        api.post("/v1/live/rooms/$roomId/join", JSONObject(), authenticated = true) { d ->
+    /** 403 `password_required` / `wrong_password` for a locked room. */
+    suspend fun liveJoin(roomId: Long, password: String = ""): ApiResponse<LiveJoinData> =
+        api.post(
+            "/v1/live/rooms/$roomId/join",
+            if (password.isEmpty()) JSONObject() else jsonOf("password" to password),
+            authenticated = true,
+        ) { d ->
             LiveJoinData(
                 room = LiveRoomData.from(d.obj("room") ?: JSONObject()),
                 mode = d.str("mode", "hls"),

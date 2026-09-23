@@ -40,8 +40,12 @@ data class LiveUi(
     val peakViewers: Long = 0,
     val muted: Boolean = false,
     val cameraOff: Boolean = false,
-    /** host_ended · host_lost · lost · max_length · live_ended · live_unavailable · failed */
+    /**
+     * host_ended · host_lost · lost · max_length · live_ended · live_unavailable ·
+     * password_required · wrong_password · failed
+     */
     val endReason: String = "",
+    /** The server's sentence for a refused start/join (copy, not a code); empty otherwise. */
     val error: String = "",
     /** Server-side seconds live at the last sync, and the monotonic clock then. */
     val syncDurationSeconds: Long = 0L,
@@ -52,6 +56,10 @@ data class LiveUi(
     val mediaRev: Int = 0,
 ) {
     val over: Boolean get() = phase == LivePhase.Ended || phase == LivePhase.Ending
+
+    /** The door needs (a different) password; the viewer should be asked again, not told "ended". */
+    val needsPassword: Boolean
+        get() = phase == LivePhase.Ended && (endReason == "password_required" || endReason == "wrong_password")
 
     /**
      * Seconds live by the server's clock, advanced locally between syncs. A
@@ -110,18 +118,23 @@ object LiveSession {
      * closed by the server on this call, so "already live" cannot block a
      * host from going live again.
      */
-    fun goLive(video: Boolean, title: String, tint: String = "") {
+    fun goLive(video: Boolean, title: String, tint: String = "", password: String = "") {
         if (_state.value != null && _state.value?.over != true) return
         val mine = ++session
         val kind = if (video) "video" else "audio"
         _state.value = LiveUi(0L, LiveRole.Host, LivePhase.Connecting, LiveRoomData(0, 0, kind, title, 0, true), "sfu")
         hold = scope.launch { LiveFeed.hold() }
         scope.launch {
-            val r = Xani.calls.liveStart(kind, title, tint)
-            if (mine != session) return@launch
+            val r = Xani.calls.liveStart(kind, title, tint, password = password)
             val data = r.value
+            if (mine != session) {
+                // The host left before the server answered: the room it just
+                // opened has nobody behind it, so close it now, not at grace end.
+                if (r.ok && data != null) Xani.calls.liveEnd(data.room.id, "host_ended")
+                return@launch
+            }
             if (!r.ok || data == null) {
-                fail(r.code.ifBlank { "failed" }); return@launch
+                fail(r.code.ifBlank { "failed" }, r.message); return@launch
             }
             heartbeatSeconds = data.heartbeatSeconds.coerceIn(5, 60)
             graceSeconds = data.reconnectGraceSeconds.coerceIn(30, 600)
@@ -132,18 +145,19 @@ object LiveSession {
     }
 
     /** Watch. The server picks SFU or HLS; the UI renders whichever it got. */
-    fun watch(roomId: Long) {
+    fun watch(roomId: Long, password: String = "") {
         if (_state.value?.roomId == roomId && _state.value?.over != true) return
         leave()
         val mine = ++session
         _state.value = LiveUi(roomId, LiveRole.Viewer, LivePhase.Connecting, LiveRoomData(roomId, 0, "video", "", 0, true), "hls")
         hold = scope.launch { LiveFeed.hold() }
         scope.launch {
-            val r = Xani.calls.liveJoin(roomId)
+            val r = Xani.calls.liveJoin(roomId, password)
             if (mine != session) return@launch
             val data = r.value
             if (!r.ok || data == null) {
-                fail(if (r.statusCode == 410 || r.code == "not_found") "live_ended" else r.code.ifBlank { "failed" }); return@launch
+                fail(if (r.statusCode == 410 || r.code == "not_found") "live_ended" else r.code.ifBlank { "failed" }, r.message)
+                return@launch
             }
             heartbeatSeconds = data.heartbeatSeconds.coerceIn(5, 60)
             graceSeconds = data.reconnectGraceSeconds.coerceIn(30, 600)
@@ -166,10 +180,16 @@ object LiveSession {
     fun endLive(reason: String = "host_ended") {
         val ui = _state.value ?: return
         if (ui.role != LiveRole.Host || ui.over) return
-        val mine = session
         stopMedia()
         update { it.copy(phase = LivePhase.Ending, endReason = reason) }
-        if (ui.roomId == 0L) { update { it.copy(phase = LivePhase.Ended) }; return }
+        if (ui.roomId == 0L) {
+            // Start still in flight: bumping the session makes its reply close
+            // the room instead of joining it (see goLive).
+            teardown()
+            update { it.copy(phase = LivePhase.Ended) }
+            return
+        }
+        val mine = session
         scope.launch {
             var r = Xani.calls.liveEnd(ui.roomId, reason)
             if (!r.ok && r.isTransport) {
@@ -401,9 +421,9 @@ object LiveSession {
         syncAtMs = SystemClock.elapsedRealtime(),
     )
 
-    private fun fail(reason: String) {
+    private fun fail(reason: String, message: String = "") {
         teardown()
-        update { it.copy(phase = LivePhase.Ended, endReason = reason, error = reason) }
+        update { it.copy(phase = LivePhase.Ended, endReason = reason, error = message) }
     }
 
     /** Media and timers stop; the state stays so the surface can show why. */

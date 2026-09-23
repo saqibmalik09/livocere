@@ -35,6 +35,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/store"
@@ -61,6 +63,11 @@ const (
 	maxWatchers   = 50_000          // directory fanout ceiling per process
 	maxOpenRooms  = 20_000
 	maxLiveLength = 12 * time.Hour
+
+	maxPasswordLen = 32
+	// bcrypt cost 10 ≈ 60 ms per check; with the per-user attempt limiter
+	// below, guessing a room password from a phone is not a strategy.
+	passwordCost = 10
 )
 
 // Config is operator policy.
@@ -98,6 +105,10 @@ type Service struct {
 	wmu      sync.RWMutex
 	watchers map[int64]int64 // user → expiry unix ms
 
+	// passTries bounds password attempts per viewer: a person mistypes a
+	// few times a minute; a script does not get to try more.
+	passTries *httpx.RateLimiter
+
 	stop    chan struct{}
 	stopped chan struct{}
 	once    sync.Once
@@ -117,6 +128,7 @@ type room struct {
 	started  time.Time
 	coverURL string
 	tint     string
+	passHash string // bcrypt; "" is a public room
 	hostInfo HostBrief
 
 	viewers  atomic.Int64 // len(present), mirrored for lock-free reads
@@ -150,8 +162,9 @@ func New(d Deps) *Service {
 	return &Service{
 		st: d.Store, hub: d.Hub, ids: d.IDs, rooms: d.Rooms, cfg: d.Config,
 		open: make(map[int64]*room), byHost: make(map[int64]int64),
-		watchers: make(map[int64]int64),
-		stop:     make(chan struct{}), stopped: make(chan struct{}),
+		watchers:  make(map[int64]int64),
+		passTries: httpx.NewRateLimiter(10, 5, 200_000),
+		stop:      make(chan struct{}), stopped: make(chan struct{}),
 	}
 }
 
@@ -189,6 +202,9 @@ type RoomView struct {
 	PeakViewers     int64     `json:"peak_viewers"`
 	Guests          int       `json:"guests"`
 	Live            bool      `json:"live"`
+	// Locked: joining needs the host's password (the card shows a lock; the
+	// tap opens a prompt). The password itself never leaves the server.
+	Locked bool `json:"locked"`
 }
 
 // Summary is the host's end card and the row's final numbers.
@@ -241,6 +257,8 @@ type StartInput struct {
 	Title    string
 	CoverURL string
 	Tint     string
+	// Password, when set, makes the room private: viewers must present it to join.
+	Password string
 }
 
 // ─── host ────────────────────────────────────────────────────────────────────
@@ -250,7 +268,10 @@ type StartInput struct {
 // "I went live but I am not in the list" cannot happen.
 func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartResult, error) {
 	if s.rooms == nil {
-		return StartResult{}, errUnavailable()
+		// Operator problem, not a network one: say so, or every host is told
+		// to "check your connection" for a server that has no SFU configured.
+		return StartResult{}, httpx.E(http.StatusServiceUnavailable, "live_unavailable",
+			"Live streaming is not enabled on this server yet.")
 	}
 	if in.Kind != "audio" && in.Kind != "video" {
 		return StartResult{}, httpx.E(http.StatusBadRequest, "invalid_kind", "Live kind must be audio or video.")
@@ -263,6 +284,18 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 	cover := strings.TrimSpace(in.CoverURL)
 	if len(cover) > 512 {
 		cover = ""
+	}
+	password := strings.TrimSpace(in.Password)
+	if len(password) > maxPasswordLen {
+		return StartResult{}, httpx.E(http.StatusBadRequest, "invalid_password", "Password must be 32 characters or fewer.")
+	}
+	var passHash string
+	if password != "" {
+		h, err := bcrypt.GenerateFromPassword([]byte(password), passwordCost)
+		if err != nil {
+			return StartResult{}, errUnavailable()
+		}
+		passHash = string(h)
 	}
 
 	var replaced string
@@ -283,11 +316,14 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 	}
 	now := time.Now()
 	r := newRoom(s.ids(), host, in.Kind, title, now, cover, tint, brief)
+	r.passHash = passHash
 	r.hostSeen.Store(now.UnixMilli())
 
 	if err := s.st.InsertLiveRoom(ctx, store.LiveRoom{
 		ID: r.id, HostID: host, Kind: in.Kind, Title: title, StartedAt: now, CoverURL: cover, Tint: tint,
+		PasswordHash: passHash,
 	}); err != nil {
+		slog.Error("live: insert room", "err", err)
 		return StartResult{}, mapErr(err)
 	}
 	token, url, err := s.rooms.Token(call.RoomGrant{
@@ -407,7 +443,7 @@ func (s *Service) Guest(ctx context.Context, host, roomID, user int64) error {
 // Join hands viewer a door. SFU while seats last, HLS after. Rejoining is
 // idempotent for presence (one person is one viewer however many times their
 // player restarts) but counts as a join for the total.
-func (s *Service) Join(ctx context.Context, viewer, roomID int64, reconnectGrace time.Duration) (JoinResult, error) {
+func (s *Service) Join(ctx context.Context, viewer, roomID int64, password string, reconnectGrace time.Duration) (JoinResult, error) {
 	r := s.get(roomID)
 	if r == nil {
 		return JoinResult{}, errGone()
@@ -419,6 +455,19 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, reconnectGrace
 		}
 		if blocked {
 			return JoinResult{}, httpx.E(http.StatusForbidden, "blocked", "You cannot watch this live.")
+		}
+		// Private room: the door needs the password. Guests the host pulled
+		// on stage and viewers already inside (a player restart) walk through.
+		if r.passHash != "" && !r.isInside(viewer) {
+			if password == "" {
+				return JoinResult{}, httpx.E(http.StatusForbidden, "password_required", "This live is private. Enter the password to join.")
+			}
+			if !s.passTries.Allow(id64(viewer)) {
+				return JoinResult{}, httpx.E(http.StatusTooManyRequests, "too_many_attempts", "Too many attempts. Please wait a moment.")
+			}
+			if len(password) > maxPasswordLen || bcrypt.CompareHashAndPassword([]byte(r.passHash), []byte(password)) != nil {
+				return JoinResult{}, httpx.E(http.StatusForbidden, "wrong_password", "That password is not correct.")
+			}
 		}
 	}
 
@@ -671,6 +720,7 @@ func (s *Service) reload(ctx context.Context) {
 			continue
 		}
 		r := newRoom(lr.ID, lr.HostID, lr.Kind, lr.Title, lr.StartedAt, lr.CoverURL, lr.Tint, briefs[lr.HostID])
+		r.passHash = lr.PasswordHash
 		r.peak.Store(int64(lr.PeakViewers))
 		r.joins.Store(int64(lr.TotalJoins))
 		r.hostSeen.Store(now.UnixMilli())
@@ -689,6 +739,17 @@ func newRoom(id, host int64, kind, title string, started time.Time, cover, tint 
 		name: "live-" + strconv.FormatInt(id, 10), coverURL: cover, tint: tint, hostInfo: brief,
 		present: make(map[int64]*presence, 64), unique: make(map[int64]struct{}, 64), guests: map[int64]struct{}{},
 	}
+}
+
+// isInside: already counted as present or invited on stage.
+func (r *room) isInside(user int64) bool {
+	r.pmu.Lock()
+	defer r.pmu.Unlock()
+	if _, ok := r.present[user]; ok {
+		return true
+	}
+	_, ok := r.guests[user]
+	return ok
 }
 
 func (r *room) stats() store.LiveRoomStats {
@@ -869,6 +930,7 @@ func (s *Service) view(r *room) RoomView {
 		StartedAt: r.started.UTC().Format(time.RFC3339Nano), StartedAtMs: r.started.UnixMilli(),
 		DurationSeconds: int64(time.Since(r.started) / time.Second),
 		Viewers: r.viewers.Load(), PeakViewers: r.peak.Load(), Guests: guests, Live: !r.ended.Load(),
+		Locked: r.passHash != "",
 	}
 }
 

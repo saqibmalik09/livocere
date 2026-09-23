@@ -215,6 +215,7 @@ func New(d Deps) http.Handler {
 	// candidates in its first second, and that is a person, not abuse.
 	post("/v1/calls", loginLimit, h.authed(h.callStart))
 	get("/v1/calls/ice", readLimit, h.authed(h.callIce))
+	get("/v1/calls/incoming", readLimit, h.authed(h.callIncoming))
 	get("/v1/calls/{id}", readLimit, h.authed(h.callGet))
 	post("/v1/calls/{id}/ring", typeLimit, h.authed(h.callRing))
 	post("/v1/calls/{id}/accept", loginLimit, h.authed(h.callAccept))

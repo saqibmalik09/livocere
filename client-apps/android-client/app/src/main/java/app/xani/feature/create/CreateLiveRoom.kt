@@ -80,7 +80,14 @@ internal fun CreateLiveRoom(
     val live by LiveSession.state.collectAsState()
     val ctx = LocalContext.current
     DisposableEffect(config.isVideo, config.title) {
-        LiveSession.goLive(config.isVideo, config.title, tint = hexOf(config.bannerTint))
+        LiveSession.goLive(
+            config.isVideo,
+            config.title,
+            tint = hexOf(config.bannerTint),
+            // Only a Private room carries the password; the field may hold text
+            // from a setup the host switched back to Public.
+            password = if (config.audience == LiveAudience.Private) config.password.trim() else "",
+        )
         onDispose { LiveSession.leave() }
     }
     val viewers = live?.viewers?.toInt() ?: 0
@@ -371,7 +378,10 @@ internal fun CreateLiveRoom(
 
         // The end card: server clock and counters, whichever side ended it.
         live?.let { ui ->
-            if (ui.over) {
+            if (ui.over && ui.roomId == 0L && ui.endReason == "host_ended") {
+                // Cancelled before the server ever opened a room: nothing to summarise.
+                LaunchedEffect(Unit) { LiveSession.dismiss(); onEnd() }
+            } else if (ui.over) {
                 LiveEndCard(
                     copy = copy,
                     isVideo = config.isVideo,
@@ -417,14 +427,16 @@ private fun LiveEndCard(copy: Copy, isVideo: Boolean, ui: LiveUi, onOk: () -> Un
                 if (isVideo) CreateIco.Cam(Color.White, rdp(28)) else CreateIco.SoftMic(Color.White, rdp(28))
             }
             XaniText(
-                copy.t(Copy.LiveSummaryTitle),
+                copy.t(if (failed) Copy.LiveStartFailedTitle else Copy.LiveSummaryTitle),
                 Type.LabelBold,
                 color = Color.White,
                 fontSizeOverride = 18f,
                 modifier = Modifier.padding(top = rdp(14)),
             )
             val note = when {
-                failed -> copy.t(Copy.LiveSummaryFailed)
+                // The server's own reason when it gave one (SFU not enabled, already
+                // live elsewhere…); the connection line only for a real transport gap.
+                failed -> ui.error.ifBlank { copy.t(Copy.LiveSummaryFailed) }
                 (summary?.reason ?: ui.endReason) == "lost" || (summary?.reason ?: ui.endReason) == "host_lost" -> copy.t(Copy.LiveSummaryLost)
                 else -> ""
             }

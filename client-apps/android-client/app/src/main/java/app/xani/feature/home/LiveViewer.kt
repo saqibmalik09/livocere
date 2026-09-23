@@ -26,6 +26,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
@@ -94,6 +99,13 @@ internal fun LiveViewerScreen(
     onSwitch: (Int) -> Unit, // +1 next, -1 previous
     onMinimize: () -> Unit,
     onClose: () -> Unit,
+    /** The password the viewer typed for a locked room; empty for a public one. */
+    password: String = "",
+    /**
+     * The room needs a password the caller did not have (`wrong` false) or
+     * refused the one it sent (`wrong` true): re-ask; the room itself is fine.
+     */
+    onPasswordRejected: (wrong: Boolean) -> Unit = { onClose() },
 ) {
     val enter = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
@@ -121,7 +133,7 @@ internal fun LiveViewerScreen(
     val ctx = LocalContext.current
     if (stream.roomId != 0L) {
         DisposableEffect(stream.roomId) {
-            LiveSession.watch(stream.roomId)
+            LiveSession.watch(stream.roomId, password)
             onDispose { LiveSession.leave() }
         }
     }
@@ -560,12 +572,146 @@ internal fun LiveViewerScreen(
 
         // The room is over: say so once, and leave on OK. Nothing else on this
         // screen is tappable behind it, so a viewer never sits in a dead room.
-        if (session?.phase == LivePhase.Ended) {
+        if (session?.needsPassword == true) {
+            // Wrong (or missing) password: hand back to the prompt, not "ended".
+            val wrong = session.endReason == "wrong_password"
+            LaunchedEffect(session.roomId) { LiveSession.dismiss(); onPasswordRejected(wrong) }
+        } else if (session?.phase == LivePhase.Ended) {
             LiveEndedDialog(
-                message = copy.t(if (session.endReason == "lost") Copy.LiveConnectionLost else Copy.LiveHostEnded),
+                message = when {
+                    session.endReason == "lost" -> copy.t(Copy.LiveConnectionLost)
+                    session.endReason == "live_ended" || session.endReason == "host_ended" || session.endReason == "host_lost" ->
+                        copy.t(Copy.LiveHostEnded)
+                    else -> session.error.ifBlank { copy.t(Copy.LiveHostEnded) }
+                },
                 ok = copy.t(Copy.LiveOk),
                 onOk = { LiveSession.dismiss(); dismiss() },
             )
+        }
+    }
+}
+
+/**
+ * The door of a private room: asked on the listing tap, before anything joins.
+ * [wrong] is set when the server refused the previous attempt.
+ */
+@Composable
+internal fun LivePasswordDialog(
+    stream: LiveTile,
+    copy: Copy,
+    wrong: Boolean,
+    onJoin: (String) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var text by remember(stream.roomId) { mutableStateOf("") }
+    BackHandler(onBack = onCancel)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.62f))
+            .pressable(pressedScale = 1f, onClick = onCancel),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .padding(horizontal = rdp(32))
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(rdp(22)))
+                .background(Color(0xFF17112B))
+                .border(1.dp, Color(0x408B5CF6), RoundedCornerShape(rdp(22)))
+                .pressable(pressedScale = 1f, onClick = { })
+                .padding(horizontal = rdp(22), vertical = rdp(22)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(10))) {
+                PersonAvatar(stream.hostId, stream.name, stream.avatarUrl, rdp(40))
+                Column {
+                    XaniText(stream.name, Type.LabelBold, color = Color.White, fontSizeOverride = 15f)
+                    if (stream.host.isNotEmpty()) {
+                        XaniText(stream.host, Type.Caption, color = Color.White.copy(alpha = 0.55f), fontSizeOverride = 12f)
+                    }
+                }
+            }
+            XaniText(
+                copy.t(Copy.LivePasswordTitle),
+                Type.LabelBold,
+                color = Color.White,
+                fontSizeOverride = 15f,
+                align = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.padding(top = rdp(16)),
+            )
+            Box(
+                Modifier
+                    .padding(top = rdp(12))
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(rdp(14)))
+                    .border(
+                        1.dp,
+                        if (wrong) Color(0xFFEC4899) else Color.White.copy(alpha = 0.16f),
+                        RoundedCornerShape(rdp(14)),
+                    )
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .padding(horizontal = rdp(14), vertical = rdp(12)),
+            ) {
+                BasicTextField(
+                    value = text,
+                    onValueChange = { text = it.take(32) },
+                    singleLine = true,
+                    textStyle = Type.Label.copy(color = Color.White),
+                    cursorBrush = SolidColor(Color(0xFFEC4899)),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { if (text.isNotBlank()) onJoin(text.trim()) }),
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                    decorationBox = { inner ->
+                        Box {
+                            if (text.isEmpty()) {
+                                XaniText(copy.t(Copy.LivePasswordHint), Type.Label, color = Color.White.copy(alpha = 0.4f), fontSizeOverride = 14f)
+                            }
+                            inner()
+                        }
+                    },
+                )
+            }
+            if (wrong) {
+                XaniText(
+                    copy.t(Copy.LivePasswordWrong),
+                    Type.Caption,
+                    color = Color(0xFFF472B6),
+                    fontSizeOverride = 12f,
+                    align = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.padding(top = rdp(8)),
+                )
+            }
+            Row(
+                Modifier.padding(top = rdp(18)).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+            ) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(rdp(44))
+                        .clip(RoundedCornerShape(rdp(22)))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .pressable(onClick = onCancel),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    XaniText(copy.t(Copy.LivePasswordCancel), Type.LabelBold, color = Color.White, fontSizeOverride = 14f)
+                }
+                val ready = text.isNotBlank()
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(rdp(44))
+                        .clip(RoundedCornerShape(rdp(22)))
+                        .background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))))
+                        .graphicsLayer { alpha = if (ready) 1f else 0.45f }
+                        .pressable(enabled = ready, onClick = { onJoin(text.trim()) }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    XaniText(copy.t(Copy.LivePasswordJoin), Type.LabelBold, color = Color.White, fontSizeOverride = 14f)
+                }
+            }
         }
     }
 }

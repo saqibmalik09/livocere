@@ -204,6 +204,14 @@ func (r *registry) claim(callID int64, users ...int64) int64 {
 	return 0
 }
 
+// forUser answers which call (if any) this person is bound to right now.
+func (r *registry) forUser(user int64) int64 {
+	r.userMu.Lock()
+	id := r.byUser[user]
+	r.userMu.Unlock()
+	return id
+}
+
 // release frees users, but only if they are still bound to callID.
 func (r *registry) release(callID int64, users ...int64) {
 	r.userMu.Lock()

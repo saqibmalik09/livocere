@@ -681,6 +681,30 @@ func (s *Service) Get(ctx context.Context, user, callID int64) (CallView, error)
 	return s.view(c), nil
 }
 
+// Incoming is the "did I miss a ring?" read. A device that opens the app (or
+// reconnects its stream) while somebody is calling never saw the invite frame;
+// this hands it the ringing call so it can ring now. Nil when nothing is
+// ringing for this person.
+func (s *Service) Incoming(user int64) *CallView {
+	id := s.reg.forUser(user)
+	if id == 0 {
+		return nil
+	}
+	c := s.reg.get(id)
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	p, ok := c.Parts[user]
+	ringing := ok && c.State == StateRinging && (p.State == PartInvited || p.State == PartRinging)
+	c.mu.Unlock()
+	if !ringing {
+		return nil
+	}
+	v := s.view(c)
+	return &v
+}
+
 // Ice is a credential refresh for a long call.
 func (s *Service) Ice(user int64, relayOnly bool) IceConfig { return s.iceFor(user, relayOnly) }
 

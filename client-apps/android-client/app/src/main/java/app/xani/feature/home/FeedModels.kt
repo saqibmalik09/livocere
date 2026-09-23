@@ -93,6 +93,8 @@ data class LiveTile(
     val hostId: Long = 0L,
     val avatarUrl: String = "",
     val viewerCount: Long = 0L,
+    /** Private room: the tap asks for the host's password before joining. */
+    val locked: Boolean = false,
 )
 
 @Immutable

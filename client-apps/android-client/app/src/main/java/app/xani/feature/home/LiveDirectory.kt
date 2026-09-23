@@ -135,6 +135,7 @@ internal fun LiveRoomData.toTile(): LiveTile {
         hostId = hostId,
         avatarUrl = host.avatarUrl,
         viewerCount = viewers,
+        locked = locked,
     )
 }
 

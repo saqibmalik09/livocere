@@ -88,6 +88,13 @@ class Copy(private val lang: String) {
         const val LiveNoneLive = "live.none_live"
         const val LiveNoneLiveSub = "live.none_live_sub"
         const val LiveWatching = "live.watching"
+        const val LiveStartFailedTitle = "live.start_failed_title"
+        const val LivePrivate = "live.private"
+        const val LivePasswordTitle = "live.password_title"
+        const val LivePasswordHint = "live.password_hint"
+        const val LivePasswordJoin = "live.password_join"
+        const val LivePasswordWrong = "live.password_wrong"
+        const val LivePasswordCancel = "live.password_cancel"
         const val GamesTitle = "games.title"
         const val GamesBody = "games.body"
         const val GamesRefresh = "games.refresh"
@@ -608,6 +615,13 @@ private val En = mapOf(
     Copy.LiveNoneLive to "Nobody is live right now",
     Copy.LiveNoneLiveSub to "Go live and you'll show up here instantly.",
     Copy.LiveWatching to "{n} watching",
+    Copy.LiveStartFailedTitle to "Couldn't go live",
+    Copy.LivePrivate to "Private",
+    Copy.LivePasswordTitle to "This live is private",
+    Copy.LivePasswordHint to "Enter the password",
+    Copy.LivePasswordJoin to "Join",
+    Copy.LivePasswordWrong to "That password is not correct. Try again.",
+    Copy.LivePasswordCancel to "Cancel",
     Copy.GamesTitle to "Games",
     Copy.GamesBody to "Play full-mode games with your coin balance.",
     Copy.GamesRefresh to "Refresh",
