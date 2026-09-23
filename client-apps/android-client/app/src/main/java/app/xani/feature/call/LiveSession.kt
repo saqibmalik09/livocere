@@ -334,7 +334,9 @@ object LiveSession {
         val mine = session
         room = runFeature(null) {
             eng.joinRoom(sfu.url, sfu.token, video, publish, object : RtcRoom.Listener {
-                override fun onLink(link: RtcLink): Unit = post(mine) { onLink(link) }
+                // Qualified on purpose: an unqualified `onLink` here is this listener's
+                // own override, and post{} would recurse on Main until the ANR dialog.
+                override fun onLink(link: RtcLink): Unit = post(mine) { this@LiveSession.onLink(link) }
                 override fun onParticipants(userIds: List<Long>) = Unit
                 override fun onRemoteVideo(userId: Long, present: Boolean): Unit = post(mine) {
                     if (userId == _state.value?.room?.hostId) update { it.copy(mediaRev = it.mediaRev + 1) }

@@ -163,8 +163,14 @@ internal class LiveKitRoom(
         views.values.forEach { v -> runFeature(Unit) { v.release() } }
         views.clear()
         remoteTracks.clear()
-        runFeature(Unit) { room.disconnect() }
-        runFeature(Unit) { room.release() }
+        // Leaving tears down peer connections, the encoder and the EGL context:
+        // hundreds of milliseconds on a low-end phone. A viewer whose host just
+        // ended is on Main here, about to draw the dialog, so it goes off-thread.
+        val r = room
+        Thread({
+            runFeature(Unit) { r.disconnect() }
+            runFeature(Unit) { r.release() }
+        }, "livekit-close").start()
     }
 
     private fun RemoteParticipant.userId(): Long? = identity?.value?.toLongOrNull()
