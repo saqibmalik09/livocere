@@ -93,6 +93,17 @@ data class CallStartData(val call: CallData, val ice: IceConfigData, val calleeO
 data class CallAcceptData(val call: CallData, val ice: IceConfigData, val room: RoomJoinData?)
 
 @Immutable
+data class LiveHostData(val id: Long, val username: String, val fullName: String, val avatarUrl: String, val country: String) {
+    companion object {
+        val Empty = LiveHostData(0L, "", "", "", "")
+        fun from(json: JSONObject?) = if (json == null) Empty else LiveHostData(
+            id = json.id("id"), username = json.str("username"), fullName = json.str("full_name"),
+            avatarUrl = json.str("avatar_url"), country = json.str("country"),
+        )
+    }
+}
+
+@Immutable
 data class LiveRoomData(
     val id: Long,
     val hostId: Long,
@@ -100,17 +111,60 @@ data class LiveRoomData(
     val title: String,
     val viewers: Long,
     val live: Boolean,
+    val host: LiveHostData = LiveHostData.Empty,
+    val coverUrl: String = "",
+    /** #RRGGBB chosen at go-live; the listing card gradient when there is no cover. */
+    val tint: String = "",
+    /** Server clock, epoch ms. */
+    val startedAtMs: Long = 0L,
+    /** Server-computed seconds live at the time of this snapshot. */
+    val durationSeconds: Long = 0L,
+    val peakViewers: Long = 0L,
+    val guests: Int = 0,
 ) {
     companion object {
         fun from(json: JSONObject) = LiveRoomData(
             id = json.id("id"), hostId = json.id("host_id"), kind = json.str("kind", "video"),
             title = json.str("title"), viewers = json.long("viewers"), live = json.bool("live", true),
+            host = LiveHostData.from(json.obj("host")), coverUrl = json.str("cover_url"), tint = json.str("tint"),
+            startedAtMs = json.long("started_at_ms"), durationSeconds = json.long("duration_seconds"),
+            peakViewers = json.long("peak_viewers"), guests = json.int("guests"),
+        )
+    }
+}
+
+/** The host's end card: the server's clock and counters, never the phone's. */
+@Immutable
+data class LiveSummaryData(
+    val roomId: Long,
+    val durationSeconds: Int,
+    val peakViewers: Int,
+    val totalJoins: Int,
+    val uniqueViewers: Int,
+    val reason: String,
+) {
+    companion object {
+        fun from(json: JSONObject?) = LiveSummaryData(
+            roomId = json?.id("room_id") ?: 0L,
+            durationSeconds = json?.int("duration_seconds") ?: 0,
+            peakViewers = json?.int("peak_viewers") ?: 0,
+            totalJoins = json?.int("total_joins") ?: 0,
+            uniqueViewers = json?.int("unique_viewers") ?: 0,
+            reason = json?.str("reason") ?: "",
         )
     }
 }
 
 @Immutable
-data class LiveStartData(val room: LiveRoomData, val sfu: RoomJoinData, val hlsUrl: String)
+data class LiveStartData(
+    val room: LiveRoomData,
+    val sfu: RoomJoinData,
+    val hlsUrl: String,
+    val reconnectGraceSeconds: Int,
+    val heartbeatSeconds: Int,
+    /** A stale room this start replaced (the previous End never arrived). */
+    val replacedRoomId: Long,
+)
 
 @Immutable
 data class LiveJoinData(
@@ -120,7 +174,11 @@ data class LiveJoinData(
     val sfu: RoomJoinData?,
     val hlsUrl: String,
     val reconnectGraceSeconds: Int,
+    val heartbeatSeconds: Int,
 )
+
+@Immutable
+data class LiveHeartbeatData(val room: LiveRoomData, val live: Boolean)
 
 /** One call or live frame off the stream, already typed. */
 sealed class CallEvent {
@@ -142,7 +200,9 @@ sealed class CallEvent {
     data class Room(val room: RoomJoinData) : CallEvent()
     data class LiveViewers(val roomId: Long, val viewers: Long) : CallEvent()
     data class LiveGuest(val roomId: Long, val sfu: RoomJoinData) : CallEvent()
-    data class LiveEnded(val roomId: Long, val reason: String) : CallEvent()
+    data class LiveEnded(val roomId: Long, val reason: String, val summary: LiveSummaryData?) : CallEvent()
+    /** Live tab: a room appeared, changed audience, or went away. */
+    data class LiveDirectory(val op: String, val room: LiveRoomData) : CallEvent()
 
     companion object {
         fun from(name: String, data: JSONObject): CallEvent? = when (name) {
@@ -164,7 +224,8 @@ sealed class CallEvent {
             "call_room" -> Room(RoomJoinData.from(data))
             "live_viewers" -> LiveViewers(data.id("room_id"), data.long("viewers"))
             "live_guest" -> LiveGuest(data.id("room_id"), RoomJoinData.from(data.obj("sfu") ?: JSONObject()))
-            "live_ended" -> LiveEnded(data.id("room_id"), data.str("reason"))
+            "live_ended" -> LiveEnded(data.id("room_id"), data.str("reason"), data.obj("summary")?.let(LiveSummaryData::from))
+            "live_directory" -> data.obj("room")?.let { LiveDirectory(data.str("op", "upsert"), LiveRoomData.from(it)) }
             else -> null
         }
     }
@@ -227,13 +288,26 @@ class CallApi internal constructor(private val api: ApiClient) {
 
     // ─── live ────────────────────────────────────────────────────────────────
 
-    suspend fun liveStart(kind: String, title: String): ApiResponse<LiveStartData> =
-        api.post("/v1/live/rooms", jsonOf("kind" to kind, "title" to title), authenticated = true) { d ->
+    suspend fun liveStart(kind: String, title: String, tint: String = "", coverUrl: String = ""): ApiResponse<LiveStartData> =
+        api.post(
+            "/v1/live/rooms",
+            jsonOf("kind" to kind, "title" to title, "tint" to tint, "cover_url" to coverUrl),
+            authenticated = true,
+        ) { d ->
+            val room = d.obj("room") ?: JSONObject()
             LiveStartData(
-                room = LiveRoomData.from(d.obj("room") ?: JSONObject()),
+                room = LiveRoomData.from(room),
                 sfu = RoomJoinData.from(d.obj("sfu") ?: JSONObject()),
                 hlsUrl = d.str("hls_url"),
+                reconnectGraceSeconds = d.int("reconnect_grace_seconds", 180),
+                heartbeatSeconds = d.int("heartbeat_seconds", 15),
+                replacedRoomId = room.id("replaced_room_id"),
             )
+        }
+
+    suspend fun liveHeartbeat(roomId: Long, mode: String): ApiResponse<LiveHeartbeatData> =
+        api.post("/v1/live/rooms/$roomId/heartbeat", jsonOf("mode" to mode), authenticated = true) { d ->
+            LiveHeartbeatData(room = LiveRoomData.from(d.obj("room") ?: JSONObject()), live = d.bool("live", false))
         }
 
     suspend fun liveOpen(limit: Int = 50): ApiResponse<List<LiveRoomData>> =
@@ -252,14 +326,17 @@ class CallApi internal constructor(private val api: ApiClient) {
                 sfu = d.obj("sfu")?.let(RoomJoinData::from),
                 hlsUrl = d.str("hls_url"),
                 reconnectGraceSeconds = d.int("reconnect_grace_seconds", 150),
+                heartbeatSeconds = d.int("heartbeat_seconds", 20),
             )
         }
 
     suspend fun liveLeave(roomId: Long, mode: String): ApiResponse<Unit> =
         api.post("/v1/live/rooms/$roomId/leave", jsonOf("mode" to mode), authenticated = true)
 
-    suspend fun liveEnd(roomId: Long): ApiResponse<Unit> =
-        api.post("/v1/live/rooms/$roomId/end", JSONObject(), authenticated = true)
+    suspend fun liveEnd(roomId: Long, reason: String = "host_ended"): ApiResponse<LiveSummaryData> =
+        api.post("/v1/live/rooms/$roomId/end", jsonOf("reason" to reason), authenticated = true) { d ->
+            LiveSummaryData.from(d.obj("summary"))
+        }
 
     suspend fun liveGuest(roomId: Long, userId: Long): ApiResponse<Unit> =
         api.post("/v1/live/rooms/$roomId/guest", jsonOf("user_id" to userId.toString()), authenticated = true)

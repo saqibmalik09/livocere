@@ -2,6 +2,7 @@ package app.xani.feature.call.rtc
 
 import android.content.Context
 import android.view.View
+import app.xani.core.device.DeviceClass
 import app.xani.core.isolate.runFeature
 import app.xani.feature.call.RtcLink
 import app.xani.feature.call.RtcRoom
@@ -9,11 +10,17 @@ import io.livekit.android.LiveKit
 import io.livekit.android.RoomOptions
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
-import io.livekit.android.renderer.SurfaceViewRenderer
+import io.livekit.android.renderer.TextureViewRenderer
 import io.livekit.android.room.Room
+import io.livekit.android.room.participant.AudioTrackPublishDefaults
 import io.livekit.android.room.participant.RemoteParticipant
+import io.livekit.android.room.participant.VideoTrackPublishDefaults
 import io.livekit.android.room.track.LocalVideoTrack
+import io.livekit.android.room.track.LocalVideoTrackOptions
 import io.livekit.android.room.track.Track
+import io.livekit.android.room.track.VideoCaptureParameter
+import io.livekit.android.room.track.VideoCodec
+import io.livekit.android.room.track.VideoEncoding
 import io.livekit.android.room.track.VideoTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +33,17 @@ import kotlinx.coroutines.launch
  * token is the user id, so participant identities map straight to users.
  * Group calls, live host/guests and low-latency viewer seats all use this;
  * viewers pass `publish=false` and never touch mic or camera.
+ *
+ * Publish quality is a device-class ladder, not one number: a 2 GB phone
+ * encodes 360p@20 so it does not cook itself over an hour-long broadcast, a
+ * flagship sends 720p with simulcast so the SFU can hand weak viewers the
+ * small layer. H.264 rides the hardware encoder on every Android phone we
+ * ship to; VP8 falls back to software and is where the "phone heats up while
+ * live" reports come from.
+ *
+ * Renderers are TextureViews: a SurfaceView punches a hole in the window,
+ * which any Compose parent with alpha/translation (every slide-in screen we
+ * have) closes again, leaving the "I only see their profile" black frame.
  */
 internal class LiveKitRoom(
     app: Context,
@@ -36,10 +54,11 @@ internal class LiveKitRoom(
     private val listener: RtcRoom.Listener,
 ) : RtcRoom {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val room: Room = LiveKit.create(app, RoomOptions(adaptiveStream = true, dynacast = true))
+    private val room: Room = LiveKit.create(app, options(DeviceClass.read(app), publish))
     private val remoteTracks = HashMap<Long, VideoTrack>()
-    private val views = HashMap<Long, SurfaceViewRenderer>()
-    private var localView: SurfaceViewRenderer? = null
+    private val views = HashMap<Long, TextureViewRenderer>()
+    private var localView: TextureViewRenderer? = null
+    private var front = true
     private var closed = false
 
     init {
@@ -58,6 +77,12 @@ internal class LiveKitRoom(
             }
             listener.onLink(RtcLink.Connected)
             publishParticipants()
+            // Tracks that were already flowing before we subscribed to events.
+            room.remoteParticipants.values.forEach { p ->
+                val id = p.userId() ?: return@forEach
+                val t = p.getTrackPublication(Track.Source.CAMERA)?.track as? VideoTrack ?: return@forEach
+                attach(id, t)
+            }
         }
     }
 
@@ -70,19 +95,24 @@ internal class LiveKitRoom(
             is RoomEvent.TrackSubscribed -> {
                 val id = e.participant.userId() ?: return
                 val t = e.track as? VideoTrack ?: return
-                remoteTracks[id] = t
-                views[id]?.let { t.addRenderer(it) }
-                listener.onRemoteVideo(id, true)
+                attach(id, t)
             }
             is RoomEvent.TrackUnsubscribed -> {
                 val id = e.participant.userId() ?: return
                 if (e.track is VideoTrack) {
-                    remoteTracks.remove(id)?.let { t -> views[id]?.let { t.removeRenderer(it) } }
+                    remoteTracks.remove(id)?.let { t -> views[id]?.let { runFeature(Unit) { t.removeRenderer(it) } } }
                     listener.onRemoteVideo(id, false)
                 }
             }
             else -> Unit
         }
+    }
+
+    private fun attach(id: Long, t: VideoTrack) {
+        if (remoteTracks[id] === t) return
+        remoteTracks[id] = t
+        views[id]?.let { runFeature(Unit) { t.addRenderer(it) } }
+        listener.onRemoteVideo(id, true)
     }
 
     private fun publishParticipants() {
@@ -101,24 +131,26 @@ internal class LiveKitRoom(
 
     override fun switchCamera() {
         val track = room.localParticipant.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack ?: return
+        front = !front
         runFeature(Unit) { track.switchCamera() }
+        localView?.setMirror(front)
     }
 
     override fun localView(context: Context): View? {
         if (!publish) return null
         val track = room.localParticipant.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack ?: return null
-        return localView ?: SurfaceViewRenderer(context).also {
+        return localView ?: TextureViewRenderer(context).also {
             room.initVideoRenderer(it)
-            it.setMirror(true)
-            track.addRenderer(it)
+            it.setMirror(front)
+            runFeature(Unit) { track.addRenderer(it) }
             localView = it
         }
     }
 
     override fun remoteView(context: Context, userId: Long): View? {
-        return views[userId] ?: SurfaceViewRenderer(context).also {
+        return views[userId] ?: TextureViewRenderer(context).also {
             room.initVideoRenderer(it)
-            remoteTracks[userId]?.addRenderer(it)
+            remoteTracks[userId]?.let { t -> runFeature(Unit) { t.addRenderer(it) } }
             views[userId] = it
         }
     }
@@ -136,4 +168,32 @@ internal class LiveKitRoom(
     }
 
     private fun RemoteParticipant.userId(): Long? = identity?.value?.toLongOrNull()
+
+    private companion object {
+        /**
+         * Capture + encode ladder. Bitrates are ceilings; the SFU's congestion
+         * control and dynacast trim below them. Viewers never publish, so a
+         * viewer seat gets the defaults and pays nothing here.
+         */
+        fun options(device: DeviceClass, publish: Boolean): RoomOptions {
+            if (!publish) return RoomOptions(adaptiveStream = true, dynacast = true)
+            val (capture, encoding) = when (device) {
+                DeviceClass.Low -> VideoCaptureParameter(640, 360, 20) to VideoEncoding(600_000, 20)
+                DeviceClass.Mid -> VideoCaptureParameter(960, 540, 24) to VideoEncoding(1_200_000, 24)
+                DeviceClass.High -> VideoCaptureParameter(1280, 720, 24) to VideoEncoding(1_800_000, 24)
+            }
+            return RoomOptions(
+                adaptiveStream = true,
+                dynacast = true,
+                videoTrackCaptureDefaults = LocalVideoTrackOptions(captureParams = capture),
+                videoTrackPublishDefaults = VideoTrackPublishDefaults(
+                    videoEncoding = encoding,
+                    // Low devices send one layer: a second encoder is the heat we are avoiding.
+                    simulcast = device != DeviceClass.Low,
+                    videoCodec = VideoCodec.H264.codecName,
+                ),
+                audioTrackPublishDefaults = AudioTrackPublishDefaults(audioBitrate = 32_000, dtx = true),
+            )
+        }
+    }
 }

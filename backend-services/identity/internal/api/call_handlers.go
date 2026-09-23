@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"xani.dev/identity/internal/broadcast"
 	"xani.dev/identity/internal/call"
 	"xani.dev/pkg/httpx"
 )
@@ -214,14 +215,18 @@ func (h *handlers) liveStart(w http.ResponseWriter, r *http.Request, p principal
 		return
 	}
 	var req struct {
-		Kind  string `json:"kind"`
-		Title string `json:"title"`
+		Kind     string `json:"kind"`
+		Title    string `json:"title"`
+		CoverURL string `json:"cover_url"`
+		Tint     string `json:"tint"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	res, err := h.live.Start(r.Context(), p.UserID, req.Kind, req.Title)
+	res, err := h.live.Start(r.Context(), p.UserID, broadcast.StartInput{
+		Kind: req.Kind, Title: req.Title, CoverURL: req.CoverURL, Tint: req.Tint,
+	})
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
@@ -234,7 +239,27 @@ func (h *handlers) liveOpen(w http.ResponseWriter, r *http.Request, p principal)
 		httpx.WriteList(w, "OK", []any{}, "")
 		return
 	}
-	httpx.WriteList(w, "OK", h.live.Open(queryLimit(r, 50, 100)), "")
+	httpx.WriteList(w, "OK", h.live.Open(p.UserID, queryLimit(r, 50, 100)), "")
+}
+
+// liveHeartbeat: host or viewer keepalive. Body {"mode": "sfu"|"hls"} (viewers).
+// Answers with the room as it is now, so the count and "still live" ride here.
+func (h *handlers) liveHeartbeat(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		Mode string `json:"mode"`
+	}
+	if r.ContentLength > 0 {
+		if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", h.live.Heartbeat(p.UserID, id, req.Mode))
 }
 
 func (h *handlers) liveGet(w http.ResponseWriter, r *http.Request, p principal) {
@@ -272,8 +297,20 @@ func (h *handlers) liveLeave(w http.ResponseWriter, r *http.Request, p principal
 		httpx.WriteError(w, err)
 		return
 	}
+	h.live.Leave(p.UserID, id)
+	httpx.WriteJSON(w, http.StatusOK, "OK", nil)
+}
+
+// liveEnd closes the host's room and answers with the summary card numbers.
+// Body (optional): {"reason": "host_ended"|"lost"}.
+func (h *handlers) liveEnd(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
 	var req struct {
-		Mode string `json:"mode"`
+		Reason string `json:"reason"`
 	}
 	if r.ContentLength > 0 {
 		if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
@@ -281,21 +318,17 @@ func (h *handlers) liveLeave(w http.ResponseWriter, r *http.Request, p principal
 			return
 		}
 	}
-	h.live.Leave(id, req.Mode)
-	httpx.WriteJSON(w, http.StatusOK, "OK", nil)
-}
-
-func (h *handlers) liveEnd(w http.ResponseWriter, r *http.Request, p principal) {
-	id, err := pathID(r)
+	reason := ""
+	switch req.Reason {
+	case "host_ended", "lost", "battery", "background":
+		reason = req.Reason
+	}
+	sum, err := h.live.End(r.Context(), p.UserID, id, reason)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	if err := h.live.End(r.Context(), p.UserID, id, ""); err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, "Live ended.", nil)
+	httpx.WriteJSON(w, http.StatusOK, "Live ended.", map[string]any{"summary": sum})
 }
 
 // liveGuest: host invites a viewer to publish. Body: {"user_id"}.

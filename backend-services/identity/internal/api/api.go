@@ -233,6 +233,8 @@ func New(d Deps) http.Handler {
 	post("/v1/live/rooms/{id}/join", typeLimit, h.authed(h.liveJoin))
 	post("/v1/live/rooms/{id}/leave", typeLimit, h.authed(h.liveLeave))
 	post("/v1/live/rooms/{id}/end", loginLimit, h.authed(h.liveEnd))
+	// Keepalive every 15–20 s per device in a room; budget covers a household.
+	post("/v1/live/rooms/{id}/heartbeat", typeLimit, h.authed(h.liveHeartbeat))
 	post("/v1/live/rooms/{id}/guest", loginLimit, h.authed(h.liveGuest))
 
 	// ─── games (Wave tenant + catalog) ─────────────────────────────────────

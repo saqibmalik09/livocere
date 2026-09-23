@@ -252,6 +252,9 @@ func serve() error {
 			HLSBase: rtc.LiveHLSBase, SFUViewers: rtc.LiveSFUSeats, MaxGuests: rtc.LiveMaxGuests,
 		},
 	})
+	// Reloads rooms still open from before this process started (a deploy
+	// must not end anyone's broadcast) and runs presence sweeps + flushes.
+	liveSvc.Run(ctx)
 	defer liveSvc.Shutdown(context.Background())
 
 	gamesSvc := &games.Service{

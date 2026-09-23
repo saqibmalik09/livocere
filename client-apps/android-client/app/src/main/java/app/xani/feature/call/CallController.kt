@@ -7,6 +7,8 @@ import android.os.SystemClock
 import android.view.View
 import app.xani.core.isolate.runFeature
 import app.xani.core.net.ApiResponse
+import app.xani.core.net.AppForeground
+import app.xani.core.net.AuthState
 import app.xani.core.net.CallData
 import app.xani.core.net.CallEvent
 import app.xani.core.net.IceConfigData
@@ -26,7 +28,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.UUID
 
@@ -134,6 +138,7 @@ object CallController {
         if (ui.phase != CallPhase.Incoming) return
         val mine = session
         audio?.stopRingtone()
+        IncomingCallNotifier.cancel(app)
         ringTimer?.cancel()
         if (!available) {
             finish(CallOutcome.Unavailable); return
@@ -247,7 +252,13 @@ object CallController {
     fun localView(context: Context): View? = runFeature(null) { peer?.localView(context) ?: room?.localView(context) }
 
     fun remoteView(context: Context): View? = runFeature(null) {
-        peer?.remoteView(context) ?: _state.value?.participants?.firstOrNull()?.let { room?.remoteView(context, it) }
+        peer?.remoteView(context) ?: remoteUser()?.let { room?.remoteView(context, it) }
+    }
+
+    /** In a room the participant list includes us; the face on screen is the first other one. */
+    private fun remoteUser(): Long? {
+        val me = ProfileStore.currentUserId
+        return _state.value?.participants?.firstOrNull { it != me && it != 0L }
     }
 
     // ─── inbound events ──────────────────────────────────────────────────────
@@ -280,14 +291,14 @@ object CallController {
                 it.copy(participants = list)
             }
             is CallEvent.Room -> if (ui != null && ui.inMedia) migrateToRoom(e.room)
-            is CallEvent.LiveViewers, is CallEvent.LiveGuest, is CallEvent.LiveEnded -> Unit // owned by the live feature
+            is CallEvent.LiveViewers, is CallEvent.LiveGuest, is CallEvent.LiveEnded, is CallEvent.LiveDirectory -> Unit // owned by the live feature
         }
     }
 
-    private fun onInvite(call: CallData) {
+    private fun onInvite(call: CallData, notify: Boolean = true) {
         if (call.callerId == ProfileStore.currentUserId) return
         if (_state.value?.active == true) {
-            scope.launch { Xani.calls.reject(call.id, "busy") }
+            if (_state.value?.callId != call.id) scope.launch { Xani.calls.reject(call.id, "busy") }
             return
         }
         ++session
@@ -308,7 +319,71 @@ object CallController {
         peerUser = call.callerId
         audio?.startRingtone()
         startRingTimer(RING_TIMEOUT_MS)
+        // Nobody is looking at the app: the ring has to be a notification too,
+        // or the phone sits in a pocket playing a tone with nothing to tap.
+        if (notify && !AppForeground.visible.value) IncomingCallNotifier.show(app, call.id, peer.name, video)
         scope.launch { Xani.calls.ring(call.id) }
+    }
+
+    /**
+     * FCM woke us for a call. The notification goes up first, from the push
+     * payload alone, so the phone rings before any network; then the call is
+     * fetched and rung in-app through the same path the stream uses.
+     */
+    fun ringFromPush(callId: Long, callerName: String, video: Boolean) {
+        if (callId == 0L) return
+        val cur = _state.value
+        if (cur?.callId == callId) return
+        if (cur?.active == true) return // busy: the caller's ring times out or the stream path says busy
+        IncomingCallNotifier.show(app, callId, callerName, video)
+        scope.launch {
+            val call = fetchRinging(callId) ?: return@launch
+            if (_state.value?.active == true) return@launch
+            onInvite(call, notify = false)
+        }
+    }
+
+    /**
+     * The user tapped the ring notification (open / answer / decline). Cold
+     * start included: waits for the session, then hydrates the call if the
+     * in-app ring is not already up.
+     */
+    fun openFromNotification(callId: Long, action: String) {
+        if (callId == 0L) return
+        IncomingCallNotifier.cancel(app)
+        scope.launch {
+            val ui = _state.value
+            if (ui?.callId != callId || ui.phase != CallPhase.Incoming) {
+                if (ui?.active == true) return@launch
+                val call = fetchRinging(callId) ?: return@launch
+                if (_state.value?.active == true) return@launch
+                onInvite(call, notify = false)
+            }
+            val now = _state.value ?: return@launch
+            if (now.callId != callId || now.phase != CallPhase.Incoming) return@launch
+            when (action) {
+                IncomingCallNotifier.ACTION_DECLINE -> reject()
+                // Without permissions the incoming screen stays up and asks; accepting blind would fail.
+                IncomingCallNotifier.ACTION_ACCEPT -> if (hasMedia(now.video)) accept()
+            }
+        }
+    }
+
+    /** The call as the server sees it, or null (and the notification gone) when it is no longer ringing. */
+    private suspend fun fetchRinging(callId: Long): CallData? {
+        withTimeoutOrNull(8_000L) { Xani.session.state.first { it !is AuthState.Unknown } }
+        if (Xani.session.state.value !is AuthState.SignedIn) return null
+        var r = Xani.calls.get(callId)
+        if (!r.ok && r.isTransport) {
+            delay(500)
+            r = Xani.calls.get(callId)
+        }
+        val call = r.value
+        if (!r.ok || call == null || call.state != "ringing") {
+            IncomingCallNotifier.cancel(app)
+            return null
+        }
+        return call
     }
 
     private fun onSignal(s: CallEvent.Signal) {
@@ -368,6 +443,7 @@ object CallController {
         }?.also {
             peer = it
             it.setMuted(_state.value?.muted == true)
+            update { it.copy(mediaRev = it.mediaRev + 1) }
         }
     }
 
@@ -381,13 +457,19 @@ object CallController {
                 override fun onLink(link: RtcLink): Unit = post(mine) { this@CallController.onLink(link) }
                 override fun onParticipants(userIds: List<Long>): Unit = post(mine) { update { it.copy(participants = userIds) } }
                 override fun onRemoteVideo(userId: Long, present: Boolean): Unit = post(mine) {
-                    if (_state.value?.participants?.firstOrNull() == userId) update { it.copy(remoteVideo = present) }
+                    if (remoteUser() == userId) update { it.copy(remoteVideo = present, mediaRev = it.mediaRev + 1) }
                 }
             })
         }
         if (room == null) { finish(CallOutcome.Failed); return }
         room?.setMuted(ui.muted)
-        update { it.copy(mode = "sfu", phase = if (it.phase == CallPhase.Outgoing) it.phase else CallPhase.Connecting) }
+        update {
+            it.copy(
+                mode = "sfu",
+                phase = if (it.phase == CallPhase.Outgoing) it.phase else CallPhase.Connecting,
+                mediaRev = it.mediaRev + 1,
+            )
+        }
     }
 
     private fun migrateToRoom(join: RoomJoinData) {
@@ -551,6 +633,7 @@ object CallController {
 
     private fun teardown() {
         session++
+        IncomingCallNotifier.cancel(app)
         ringTimer?.cancel(); ringTimer = null
         graceTimer?.cancel(); graceTimer = null
         restartTimer?.cancel(); restartTimer = null

@@ -5,6 +5,7 @@ import app.xani.BuildConfig
 import app.xani.core.isolate.CrashLog
 import app.xani.feature.call.CallController
 import app.xani.feature.call.LiveSession
+import app.xani.feature.call.PushRegistrar
 import app.xani.feature.home.FeedRepo
 import app.xani.feature.profile.AvatarStore
 import app.xani.feature.profile.ProfileStore
@@ -109,6 +110,7 @@ object Xani {
             FeedRepo.attach(app)
             CallController.attach(app)
             LiveSession.attach(app)
+            PushRegistrar.attach(app)
             initialized = true
         }
         session.restore()

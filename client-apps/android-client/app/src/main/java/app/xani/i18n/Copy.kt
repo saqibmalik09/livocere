@@ -76,6 +76,18 @@ class Copy(private val lang: String) {
         const val LiveClose = "live.close"
         const val LiveCloseSub = "live.close_sub"
         const val LiveCancelStay = "live.cancel_stay"
+        const val LiveHostEnded = "live.host_ended"
+        const val LiveConnectionLost = "live.connection_lost"
+        const val LiveOk = "live.ok"
+        const val LiveSummaryTitle = "live.summary_title"
+        const val LiveSummaryLost = "live.summary_lost"
+        const val LiveSummaryDuration = "live.summary_duration"
+        const val LiveSummaryPeak = "live.summary_peak"
+        const val LiveSummaryJoins = "live.summary_joins"
+        const val LiveSummaryFailed = "live.summary_failed"
+        const val LiveNoneLive = "live.none_live"
+        const val LiveNoneLiveSub = "live.none_live_sub"
+        const val LiveWatching = "live.watching"
         const val GamesTitle = "games.title"
         const val GamesBody = "games.body"
         const val GamesRefresh = "games.refresh"
@@ -367,6 +379,7 @@ class Copy(private val lang: String) {
         const val CallEnded = "call.ended"
         const val CallOngoing = "call.ongoing"
         const val CallChannel = "call.channel"
+        const val CallIncomingChannel = "call.incoming_channel"
         const val CallAddPerson = "call.add_person"
         const val CallNobodyToAdd = "call.nobody_to_add"
         const val CallInCall = "call.in_call"
@@ -583,6 +596,18 @@ private val En = mapOf(
     Copy.LiveClose to "Close",
     Copy.LiveCloseSub to "Leave this stream",
     Copy.LiveCancelStay to "Cancel, stay in stream",
+    Copy.LiveHostEnded to "The host has ended this live",
+    Copy.LiveConnectionLost to "Your connection dropped and the live could not be rejoined",
+    Copy.LiveOk to "OK",
+    Copy.LiveSummaryTitle to "Your live has ended",
+    Copy.LiveSummaryLost to "Your connection dropped for too long, so the live was ended for everyone.",
+    Copy.LiveSummaryDuration to "Duration",
+    Copy.LiveSummaryPeak to "Peak viewers",
+    Copy.LiveSummaryJoins to "Joins",
+    Copy.LiveSummaryFailed to "Couldn't start the live. Check your connection and try again.",
+    Copy.LiveNoneLive to "Nobody is live right now",
+    Copy.LiveNoneLiveSub to "Go live and you'll show up here instantly.",
+    Copy.LiveWatching to "{n} watching",
     Copy.GamesTitle to "Games",
     Copy.GamesBody to "Play full-mode games with your coin balance.",
     Copy.GamesRefresh to "Refresh",
@@ -843,6 +868,7 @@ private val En = mapOf(
     Copy.CallEnded to "Call ended",
     Copy.CallOngoing to "Ongoing call",
     Copy.CallChannel to "Calls",
+    Copy.CallIncomingChannel to "Incoming calls",
     Copy.CallAddPerson to "Add person",
     Copy.CallNobodyToAdd to "Nobody else to add right now",
     Copy.CallInCall to "{n} in call",

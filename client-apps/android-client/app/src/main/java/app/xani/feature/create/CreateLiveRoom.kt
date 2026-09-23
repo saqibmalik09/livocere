@@ -1,6 +1,6 @@
 package app.xani.feature.create
 
-import android.os.SystemClock
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import app.xani.feature.call.LivePhase
 import app.xani.feature.call.LiveSession
+import app.xani.feature.call.LiveUi
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,14 +80,15 @@ internal fun CreateLiveRoom(
     val live by LiveSession.state.collectAsState()
     val ctx = LocalContext.current
     DisposableEffect(config.isVideo, config.title) {
-        LiveSession.goLive(config.isVideo, config.title)
+        LiveSession.goLive(config.isVideo, config.title, tint = hexOf(config.bannerTint))
         onDispose { LiveSession.leave() }
     }
     val viewers = live?.viewers?.toInt() ?: 0
     val micOn = live?.muted != true
     val camOn = live?.cameraOff != true
     val publishing = live?.phase == LivePhase.Live || live?.phase == LivePhase.Reconnecting
-    val hostView = remember(live?.roomId, live?.phase) { LiveSession.localView(ctx) }
+    val over = live?.over == true
+    val hostView = remember(live?.roomId, live?.mediaRev, over) { if (over) null else LiveSession.localView(ctx) }
     var draft by remember { mutableStateOf("") }
     val messages = remember {
         mutableStateListOf(
@@ -99,15 +101,15 @@ internal fun CreateLiveRoom(
     var msgSeq by remember { mutableIntStateOf(100) }
     val gamesState = rememberLiveGamesState()
 
-    LaunchedEffect(Unit) {
-        val start = SystemClock.elapsedRealtime()
+    // The clock is the server's: what the summary will say, not how long this
+    // screen has been composed. It stops when the room is over.
+    LaunchedEffect(live?.syncAtMs, over) {
+        if (over) return@LaunchedEffect
         while (true) {
+            elapsed = (live?.elapsedSeconds() ?: 0L).toInt()
             delay(1000)
-            elapsed = ((SystemClock.elapsedRealtime() - start) / 1000L).toInt()
         }
     }
-    // The server ended the room (or the media stack is missing): leave the surface.
-    LaunchedEffect(live?.phase) { if (live?.phase == LivePhase.Ended) onEnd() }
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
     }
@@ -120,7 +122,7 @@ internal fun CreateLiveRoom(
                 else Modifier.background(CreateTokens.LiveSetupWash),
             ),
     ) {
-        if (config.isVideo && camOn) {
+        if (config.isVideo && camOn && !over) {
             if (hostView != null) {
                 // The engine owns the camera while publishing; paint its preview.
                 AndroidView(factory = { hostView }, modifier = Modifier.fillMaxSize())
@@ -224,7 +226,7 @@ internal fun CreateLiveRoom(
                         .clip(CircleShape)
                         .background(pill)
                         .border(1.dp, pillBorder, CircleShape)
-                        .pressable(onClick = onEnd),
+                        .pressable(onClick = { LiveSession.endLive() }),
                     contentAlignment = Alignment.Center,
                 ) { CreateIco.Close(ink, rdp(14)) }
             }
@@ -350,8 +352,165 @@ internal fun CreateLiveRoom(
 
         // Half-mode games layer over the broadcast — catalog sheet + game sheet.
         LiveGamesOverlay(state = gamesState, copy = copy)
+
+        // Reconnecting banner: the room is still open for viewers while the
+        // server's grace runs; the host sees that, not an ending.
+        if (live?.phase == LivePhase.Reconnecting) {
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = rdp(64))
+                    .clip(RoundedCornerShape(rdp(16)))
+                    .background(Color(0xE6F59E0B))
+                    .padding(horizontal = rdp(14), vertical = rdp(6)),
+            ) {
+                XaniText(copy.t(Copy.CallReconnecting), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+            }
+        }
+
+        // The end card: server clock and counters, whichever side ended it.
+        live?.let { ui ->
+            if (ui.over) {
+                LiveEndCard(
+                    copy = copy,
+                    isVideo = config.isVideo,
+                    ui = ui,
+                    onOk = { LiveSession.dismiss(); onEnd() },
+                )
+            }
+        }
     }
 }
+
+@Composable
+private fun LiveEndCard(copy: Copy, isVideo: Boolean, ui: LiveUi, onOk: () -> Unit) {
+    val summary = ui.summary
+    val settled = ui.phase == LivePhase.Ended
+    val failed = ui.roomId == 0L
+    val seconds = summary?.durationSeconds?.toLong() ?: ui.elapsedSeconds()
+    BackHandler(enabled = settled, onBack = onOk)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.66f))
+            .pressable(onClick = { }),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .padding(horizontal = rdp(28))
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(rdp(24)))
+                .background(Color(0xFF17112B))
+                .border(1.dp, Color(0x408B5CF6), RoundedCornerShape(rdp(24)))
+                .padding(horizontal = rdp(22), vertical = rdp(24)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                Modifier
+                    .size(rdp(64))
+                    .clip(CircleShape)
+                    .background(CreateTokens.LiveCta),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isVideo) CreateIco.Cam(Color.White, rdp(28)) else CreateIco.SoftMic(Color.White, rdp(28))
+            }
+            XaniText(
+                copy.t(Copy.LiveSummaryTitle),
+                Type.LabelBold,
+                color = Color.White,
+                fontSizeOverride = 18f,
+                modifier = Modifier.padding(top = rdp(14)),
+            )
+            val note = when {
+                failed -> copy.t(Copy.LiveSummaryFailed)
+                (summary?.reason ?: ui.endReason) == "lost" || (summary?.reason ?: ui.endReason) == "host_lost" -> copy.t(Copy.LiveSummaryLost)
+                else -> ""
+            }
+            if (note.isNotEmpty()) {
+                XaniText(
+                    note,
+                    Type.Caption,
+                    color = Color.White.copy(alpha = 0.6f),
+                    fontSizeOverride = 12f,
+                    align = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.padding(top = rdp(6)),
+                )
+            }
+            if (!failed) {
+                XaniText(
+                    formatLiveClock(seconds.toInt()),
+                    Type.Wordmark,
+                    color = Color.White,
+                    fontSizeOverride = 40f,
+                    modifier = Modifier.padding(top = rdp(16)),
+                )
+                XaniText(
+                    copy.t(Copy.LiveSummaryDuration),
+                    Type.Caption,
+                    color = Color.White.copy(alpha = 0.55f),
+                    fontSizeOverride = 12f,
+                )
+                Row(
+                    Modifier
+                        .padding(top = rdp(18))
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+                ) {
+                    SummaryStat(
+                        label = copy.t(Copy.LiveSummaryPeak),
+                        value = "${summary?.peakViewers ?: ui.peakViewers}",
+                        modifier = Modifier.weight(1f),
+                    )
+                    SummaryStat(
+                        label = copy.t(Copy.LiveSummaryJoins),
+                        value = "${summary?.totalJoins ?: 0}",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            Box(
+                Modifier
+                    .padding(top = rdp(22))
+                    .fillMaxWidth()
+                    .height(rdp(46))
+                    .clip(RoundedCornerShape(rdp(23)))
+                    .background(
+                        if (settled) androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899)))
+                        else SolidColor(Color.White.copy(alpha = 0.12f)),
+                    )
+                    .pressable(enabled = settled, onClick = onOk),
+                contentAlignment = Alignment.Center,
+            ) {
+                XaniText(
+                    if (settled) copy.t(Copy.LiveOk) else "…",
+                    Type.LabelBold,
+                    color = Color.White,
+                    fontSizeOverride = 15f,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryStat(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(rdp(14)))
+            .background(Color.White.copy(alpha = 0.06f))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(rdp(14)))
+            .padding(vertical = rdp(12)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        XaniText(value, Type.LabelBold, color = Color.White, fontSizeOverride = 20f)
+        XaniText(label, Type.Caption, color = Color.White.copy(alpha = 0.5f), fontSizeOverride = 11f, modifier = Modifier.padding(top = rdp(2)))
+    }
+}
+
+/** `0xFFRRGGBB` banner pick → `#RRGGBB` for the server; the listing paints the same tint. */
+private fun hexOf(argb: Long): String = "#%06X".format(argb and 0xFFFFFFL)
 
 @Composable
 private fun LiveTool(active: Boolean, onClick: () -> Unit, icon: @Composable () -> Unit) {

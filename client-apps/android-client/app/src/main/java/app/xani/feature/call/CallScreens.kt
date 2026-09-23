@@ -194,7 +194,9 @@ fun VideoCallScreen(ui: CallUi, copy: Copy) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         // Remote stream full-bleed once it flows; their face until then.
-        val remote = remember(ui.callId, ui.mode, ui.participants.firstOrNull()) { CallController.remoteView(ctx) }
+        // Re-ask the controller whenever the media session or the remote track changes,
+        // so the renderer handed to Compose is the one the stream is painting into.
+        val remote = remember(ui.callId, ui.mode, ui.mediaRev, ui.remoteVideo, ui.participants) { CallController.remoteView(ctx) }
         if (remote != null && ui.remoteVideo) {
             AndroidView(factory = { remote }, modifier = Modifier.fillMaxSize())
         } else {
@@ -243,7 +245,7 @@ fun VideoCallScreen(ui: CallUi, copy: Copy) {
                             .background(ui.peer.tint),
                         contentAlignment = Alignment.Center,
                     ) {
-                        val local = remember(ui.callId, ui.mode, ui.cameraOff) { if (ui.cameraOff) null else CallController.localView(ctx) }
+                        val local = remember(ui.callId, ui.mode, ui.mediaRev, ui.cameraOff) { if (ui.cameraOff) null else CallController.localView(ctx) }
                         if (local != null) {
                             AndroidView(factory = { local }, modifier = Modifier.fillMaxSize())
                         } else {

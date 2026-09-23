@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import app.xani.feature.main.LocalFeedBottomReserve
+import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -69,6 +70,8 @@ internal fun LiveBrowsePane(
     copy: Copy,
     onOpen: (LiveTile) -> Unit,
     modifier: Modifier = Modifier,
+    /** False until the first server read lands: an empty list then is "loading", not "nobody". */
+    loaded: Boolean = true,
 ) {
     val bottom = LocalFeedBottomReserve.current
     var category by remember { mutableStateOf(LiveCategory.Explore) }
@@ -208,6 +211,41 @@ internal fun LiveBrowsePane(
                 }
                 items(filtered, key = { it.id }) { tile ->
                     LiveCard(tile, copy, showPk = category == LiveCategory.Pk, onClick = { onOpen(tile) })
+                }
+                if (filtered.isEmpty() && loaded) {
+                    item(span = { GridItemSpan(2) }, key = "empty") {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = rdp(48), bottom = rdp(24)),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(rdp(64))
+                                    .clip(CircleShape)
+                                    .background(Color(0x1F8B5CF6))
+                                    .border(1.dp, Color(0x408B5CF6), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(Modifier.size(rdp(10)).clip(CircleShape).background(Color(0xFFEC4899)))
+                            }
+                            XaniText(
+                                copy.t(Copy.LiveNoneLive),
+                                Type.LabelBold,
+                                color = Color.White,
+                                fontSizeOverride = 15f,
+                                modifier = Modifier.padding(top = rdp(14)),
+                            )
+                            XaniText(
+                                copy.t(Copy.LiveNoneLiveSub),
+                                Type.Caption,
+                                color = Color.White.copy(alpha = 0.5f),
+                                fontSizeOverride = 12f,
+                                modifier = Modifier.padding(top = rdp(4)),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -553,14 +591,18 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
-                Box(
-                    Modifier
-                        .size(rdp(26))
-                        .clip(CircleShape)
-                        .background(color),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    XaniText(tile.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 10f)
+                if (tile.avatarUrl.isNotEmpty()) {
+                    PersonAvatar(tile.hostId, tile.name, tile.avatarUrl, rdp(26))
+                } else {
+                    Box(
+                        Modifier
+                            .size(rdp(26))
+                            .clip(CircleShape)
+                            .background(color),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        XaniText(tile.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 10f)
+                    }
                 }
                 Column {
                     XaniText(

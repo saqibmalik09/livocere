@@ -6,7 +6,21 @@
 // past that threshold viewers get the CDN ladder (LL-HLS) the SFU egress
 // writes, so a room of a hundred thousand is a CDN problem, not ours. This
 // package hands out the right door to each person and keeps the audience
-// number moving on the host's screen.
+// number honest.
+//
+// Truth model
+//   - A room is open from Start until End / host_lost / max_length. Open rooms
+//     are persisted at start and reloaded at boot, so a deploy never ends a
+//     broadcast and never loses a host's listing slot.
+//   - Presence is a keepalive: hosts and viewers heartbeat; a viewer whose
+//     app died stops counting after viewerTTL, a host who vanished ends the
+//     room after hostGrace. Nobody's count depends on a Leave that may never
+//     arrive.
+//   - Accounting (peak, joins, unique) is flushed every flushEvery and
+//     finalised at end, in the server's clock.
+//   - The directory (Live tab) is pushed, not polled: clients that listed
+//     rooms are watchers for watcherTTL and receive live_directory frames on
+//     start / end / audience change (throttled per room).
 package broadcast
 
 import (
@@ -14,6 +28,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,9 +43,24 @@ import (
 
 // Event kinds on the user stream.
 const (
-	KindViewers = "live_viewers" // host: audience count moved
-	KindGuest   = "live_guest"   // viewer: you may publish (token)
-	KindEnded   = "live_ended"   // guests + host devices: room closed
+	KindViewers   = "live_viewers"   // host: audience count moved
+	KindGuest     = "live_guest"     // viewer: you may publish (token)
+	KindEnded     = "live_ended"     // host devices, guests, viewers: room closed
+	KindDirectory = "live_directory" // Live-tab watchers: room upsert / remove
+)
+
+const (
+	viewerTTL     = 75 * time.Second  // no heartbeat → not counted
+	hostGrace     = 180 * time.Second // no host heartbeat → host_lost
+	watcherTTL    = 90 * time.Second  // directory subscription per list read
+	sweepEvery    = 10 * time.Second
+	flushEvery    = 20 * time.Second
+	pushMinGap    = 2 * time.Second // per-room audience frames to the host
+	dirMinGap     = 3 * time.Second // per-room audience frames to watchers
+	maxUnique     = 200_000         // bounded distinct-viewer set per room
+	maxWatchers   = 50_000          // directory fanout ceiling per process
+	maxOpenRooms  = 20_000
+	maxLiveLength = 12 * time.Hour
 )
 
 // Config is operator policy.
@@ -61,26 +91,48 @@ type Service struct {
 	rooms call.RoomTokens
 	cfg   Config
 
-	mu    sync.RWMutex
-	open  map[int64]*room
+	mu     sync.RWMutex
+	open   map[int64]*room
 	byHost map[int64]int64
+
+	wmu      sync.RWMutex
+	watchers map[int64]int64 // user → expiry unix ms
+
+	stop    chan struct{}
+	stopped chan struct{}
+	once    sync.Once
+}
+
+type presence struct {
+	seen int64 // unix ms
+	mode string
 }
 
 type room struct {
-	id      int64
-	host    int64
-	kind    string
-	title   string
-	name    string // SFU room
-	started time.Time
+	id       int64
+	host     int64
+	kind     string
+	title    string
+	name     string // SFU room
+	started  time.Time
+	coverURL string
+	tint     string
+	hostInfo HostBrief
 
-	viewers   atomic.Int64
-	peak      atomic.Int64
-	sfuSeats  atomic.Int64
-	lastPush  atomic.Int64 // unix ms of the last viewer-count event
-	guestMu   sync.Mutex
-	guests    map[int64]struct{}
-	ended     atomic.Bool
+	viewers  atomic.Int64 // len(present), mirrored for lock-free reads
+	peak     atomic.Int64
+	joins    atomic.Int64
+	sfuSeats atomic.Int64
+	hostSeen atomic.Int64 // unix ms
+	lastPush atomic.Int64 // unix ms, host frame
+	lastDir  atomic.Int64 // unix ms, directory frame
+	dirty    atomic.Bool
+	ended    atomic.Bool
+
+	pmu     sync.Mutex
+	present map[int64]*presence
+	unique  map[int64]struct{}
+	guests  map[int64]struct{}
 }
 
 // New builds the service.
@@ -98,27 +150,72 @@ func New(d Deps) *Service {
 	return &Service{
 		st: d.Store, hub: d.Hub, ids: d.IDs, rooms: d.Rooms, cfg: d.Config,
 		open: make(map[int64]*room), byHost: make(map[int64]int64),
+		watchers: make(map[int64]int64),
+		stop:     make(chan struct{}), stopped: make(chan struct{}),
 	}
+}
+
+// Run reloads open rooms from the store and starts the sweeper / flusher.
+// Call once after New; Shutdown stops them.
+func (s *Service) Run(ctx context.Context) {
+	s.reload(ctx)
+	go s.loop()
 }
 
 // ─── views ───────────────────────────────────────────────────────────────────
 
+// HostBrief is what a listing card and the viewer header need about the host.
+type HostBrief struct {
+	ID        string `json:"id"`
+	Username  string `json:"username"`
+	FullName  string `json:"full_name"`
+	AvatarURL string `json:"avatar_url,omitempty"`
+	Country   string `json:"country,omitempty"` // ISO-2
+}
+
 // RoomView is a live room as clients list and join it.
 type RoomView struct {
-	ID        string `json:"id"`
-	HostID    string `json:"host_id"`
-	Kind      string `json:"kind"`
-	Title     string `json:"title"`
-	StartedAt string `json:"started_at"`
-	Viewers   int64  `json:"viewers"`
-	Live      bool   `json:"live"`
+	ID              string    `json:"id"`
+	HostID          string    `json:"host_id"`
+	Host            HostBrief `json:"host"`
+	Kind            string    `json:"kind"`
+	Title           string    `json:"title"`
+	CoverURL        string    `json:"cover_url,omitempty"`
+	Tint            string    `json:"tint,omitempty"`
+	StartedAt       string    `json:"started_at"`
+	StartedAtMs     int64     `json:"started_at_ms"`
+	DurationSeconds int64     `json:"duration_seconds"`
+	Viewers         int64     `json:"viewers"`
+	PeakViewers     int64     `json:"peak_viewers"`
+	Guests          int       `json:"guests"`
+	Live            bool      `json:"live"`
+}
+
+// Summary is the host's end card and the row's final numbers.
+type Summary struct {
+	RoomID          string `json:"room_id"`
+	DurationSeconds int    `json:"duration_seconds"`
+	PeakViewers     int    `json:"peak_viewers"`
+	TotalJoins      int    `json:"total_joins"`
+	UniqueViewers   int    `json:"unique_viewers"`
+	Reason          string `json:"reason"`
 }
 
 // StartResult is the host's publish door.
 type StartResult struct {
-	Room RoomView      `json:"room"`
+	Room StartRoom     `json:"room"`
 	SFU  call.RoomJoin `json:"sfu"`
 	HLS  string        `json:"hls_url,omitempty"`
+	// ReconnectGraceSeconds is how long the host may be dark before the room
+	// is ended as host_lost; the client keeps rejoining inside it.
+	ReconnectGraceSeconds int `json:"reconnect_grace_seconds"`
+	HeartbeatSeconds      int `json:"heartbeat_seconds"`
+}
+
+// StartRoom is RoomView plus the previous room this start replaced, if any.
+type StartRoom struct {
+	RoomView
+	Replaced string `json:"replaced_room_id,omitempty"`
 }
 
 // JoinResult is one viewer's door: an SFU seat or the CDN manifest.
@@ -129,36 +226,68 @@ type JoinResult struct {
 	HLS  string         `json:"hls_url,omitempty"`
 	// ReconnectGraceSeconds keeps viewers' "Reconnecting…" in step with the host.
 	ReconnectGraceSeconds int `json:"reconnect_grace_seconds"`
+	HeartbeatSeconds      int `json:"heartbeat_seconds"`
+}
+
+// Heartbeat is the keepalive answer: the room as it is now.
+type Heartbeat struct {
+	Room RoomView `json:"room"`
+	Live bool     `json:"live"`
+}
+
+// StartInput is the host's go-live form.
+type StartInput struct {
+	Kind     string
+	Title    string
+	CoverURL string
+	Tint     string
 }
 
 // ─── host ────────────────────────────────────────────────────────────────────
 
-// Start opens a room for host. One open room per host.
-func (s *Service) Start(ctx context.Context, host int64, kind, title string) (StartResult, error) {
+// Start opens a room for host. A host who is already live (a previous room
+// whose End never arrived) gets a fresh room and the stale one is closed, so
+// "I went live but I am not in the list" cannot happen.
+func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartResult, error) {
 	if s.rooms == nil {
 		return StartResult{}, errUnavailable()
 	}
-	if kind != "audio" && kind != "video" {
+	if in.Kind != "audio" && in.Kind != "video" {
 		return StartResult{}, httpx.E(http.StatusBadRequest, "invalid_kind", "Live kind must be audio or video.")
 	}
-	title = strings.TrimSpace(title)
+	title := strings.TrimSpace(in.Title)
 	if len(title) > 120 {
 		title = title[:120]
 	}
-	s.mu.Lock()
-	if id, ok := s.byHost[host]; ok {
-		s.mu.Unlock()
-		return StartResult{}, httpx.E(http.StatusConflict, "already_live", "You are already live.").
-			WithFields(map[string]any{"room_id": strconv.FormatInt(id, 10)})
+	tint := sanitizeTint(in.Tint)
+	cover := strings.TrimSpace(in.CoverURL)
+	if len(cover) > 512 {
+		cover = ""
 	}
-	r := &room{id: s.ids(), host: host, kind: kind, title: title, started: time.Now(), guests: map[int64]struct{}{}}
-	r.name = "live-" + strconv.FormatInt(r.id, 10)
-	s.open[r.id] = r
-	s.byHost[host] = r.id
-	s.mu.Unlock()
 
-	if err := s.st.InsertLiveRoom(ctx, store.LiveRoom{ID: r.id, HostID: host, Kind: kind, Title: title, StartedAt: r.started}); err != nil {
-		s.forget(r)
+	var replaced string
+	if prev := s.roomByHost(host); prev != nil {
+		replaced = id64(prev.id)
+		s.close(prev, "host_restarted")
+	}
+	s.mu.RLock()
+	n := len(s.open)
+	s.mu.RUnlock()
+	if n >= maxOpenRooms {
+		return StartResult{}, errUnavailable()
+	}
+
+	brief, err := s.hostBrief(ctx, host)
+	if err != nil {
+		return StartResult{}, mapErr(err)
+	}
+	now := time.Now()
+	r := newRoom(s.ids(), host, in.Kind, title, now, cover, tint, brief)
+	r.hostSeen.Store(now.UnixMilli())
+
+	if err := s.st.InsertLiveRoom(ctx, store.LiveRoom{
+		ID: r.id, HostID: host, Kind: in.Kind, Title: title, StartedAt: now, CoverURL: cover, Tint: tint,
+	}); err != nil {
 		return StartResult{}, mapErr(err)
 	}
 	token, url, err := s.rooms.Token(call.RoomGrant{
@@ -166,23 +295,73 @@ func (s *Service) Start(ctx context.Context, host int64, kind, title string) (St
 	}, s.cfg.TokenTTL)
 	if err != nil {
 		slog.Error("live: host token", "err", err)
-		s.forget(r)
+		s.endRow(r, "failed")
 		return StartResult{}, errUnavailable()
 	}
-	return StartResult{Room: s.view(r), SFU: call.RoomJoin{URL: url, Token: token, Room: r.name}, HLS: s.hls(r)}, nil
+
+	s.mu.Lock()
+	s.open[r.id] = r
+	s.byHost[host] = r.id
+	s.mu.Unlock()
+
+	view := s.view(r)
+	s.directory("upsert", view)
+	return StartResult{
+		Room: StartRoom{RoomView: view, Replaced: replaced},
+		SFU:  call.RoomJoin{URL: url, Token: token, Room: r.name},
+		HLS:  s.hls(r),
+		ReconnectGraceSeconds: int(hostGrace / time.Second),
+		HeartbeatSeconds:      15,
+	}, nil
 }
 
-// End closes the host's room. Idempotent.
-func (s *Service) End(ctx context.Context, host, roomID int64, reason string) error {
+// End closes the host's room and returns the summary. Idempotent: a second
+// End answers with the stored numbers.
+func (s *Service) End(ctx context.Context, host, roomID int64, reason string) (Summary, error) {
 	r := s.get(roomID)
 	if r == nil {
-		return nil
+		d, err := s.st.LiveRoomDuration(ctx, roomID)
+		if err != nil {
+			d = 0
+		}
+		return Summary{RoomID: id64(roomID), DurationSeconds: d, Reason: "ended"}, nil
 	}
 	if r.host != host {
-		return httpx.E(http.StatusForbidden, "not_host", "Only the host can end this live.")
+		return Summary{}, httpx.E(http.StatusForbidden, "not_host", "Only the host can end this live.")
 	}
-	s.close(ctx, r, firstNonEmpty(reason, "host_ended"))
-	return nil
+	reason = firstNonEmpty(reason, "host_ended")
+	sum := s.close(r, reason)
+	return sum, nil
+}
+
+// Heartbeat is the host's or a viewer's keepalive. It answers with the live
+// room state, so the viewer count and "still live?" ride on a request the
+// client must make anyway — no separate polling.
+func (s *Service) Heartbeat(user, roomID int64, mode string) Heartbeat {
+	r := s.get(roomID)
+	if r == nil {
+		return Heartbeat{Room: RoomView{ID: id64(roomID), Live: false}, Live: false}
+	}
+	now := time.Now().UnixMilli()
+	if user == r.host {
+		r.hostSeen.Store(now)
+		r.dirty.Store(true)
+	} else {
+		r.pmu.Lock()
+		if p, ok := r.present[user]; ok {
+			p.seen = now
+			if mode != "" {
+				p.mode = mode
+			}
+		} else {
+			// Presence expired (long background) and the player is still up:
+			// count them again without a second join.
+			r.present[user] = &presence{seen: now, mode: mode}
+			r.viewers.Store(int64(len(r.present)))
+		}
+		r.pmu.Unlock()
+	}
+	return Heartbeat{Room: s.view(r), Live: !r.ended.Load()}
 }
 
 // Guest lets host pull a viewer on stage: they receive a publish token on
@@ -202,13 +381,13 @@ func (s *Service) Guest(ctx context.Context, host, roomID, user int64) error {
 	if blocked {
 		return httpx.E(http.StatusForbidden, "blocked", "You cannot invite this account.")
 	}
-	r.guestMu.Lock()
+	r.pmu.Lock()
 	if _, ok := r.guests[user]; !ok && len(r.guests) >= s.cfg.MaxGuests {
-		r.guestMu.Unlock()
+		r.pmu.Unlock()
 		return httpx.E(http.StatusConflict, "guests_full", "The stage is full.")
 	}
 	r.guests[user] = struct{}{}
-	r.guestMu.Unlock()
+	r.pmu.Unlock()
 
 	token, url, err := s.rooms.Token(call.RoomGrant{
 		Room: r.name, Identity: id64(user), Name: "guest", Publish: true, Subscribe: true,
@@ -225,7 +404,9 @@ func (s *Service) Guest(ctx context.Context, host, roomID, user int64) error {
 
 // ─── viewer ──────────────────────────────────────────────────────────────────
 
-// Join hands viewer a door. SFU while seats last, HLS after.
+// Join hands viewer a door. SFU while seats last, HLS after. Rejoining is
+// idempotent for presence (one person is one viewer however many times their
+// player restarts) but counts as a join for the total.
 func (s *Service) Join(ctx context.Context, viewer, roomID int64, reconnectGrace time.Duration) (JoinResult, error) {
 	r := s.get(roomID)
 	if r == nil {
@@ -240,50 +421,82 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, reconnectGrace
 			return JoinResult{}, httpx.E(http.StatusForbidden, "blocked", "You cannot watch this live.")
 		}
 	}
-	n := r.viewers.Add(1)
-	for {
-		p := r.peak.Load()
-		if n <= p || r.peak.CompareAndSwap(p, n) {
-			break
-		}
-	}
-	s.pushViewers(r, false)
 
-	res := JoinResult{Room: s.view(r), ReconnectGraceSeconds: int(reconnectGrace / time.Second)}
+	res := JoinResult{ReconnectGraceSeconds: int(reconnectGrace / time.Second), HeartbeatSeconds: 20}
+	now := time.Now().UnixMilli()
+
+	// Door first, so a failed token never leaves a phantom in the count.
 	if s.rooms != nil && r.sfuSeats.Load() < int64(s.cfg.SFUViewers) {
 		token, url, err := s.rooms.Token(call.RoomGrant{
 			Room: r.name, Identity: id64(viewer), Name: "viewer", Publish: false, Subscribe: true,
 		}, s.cfg.TokenTTL)
 		if err == nil {
-			r.sfuSeats.Add(1)
 			res.Mode = "sfu"
 			res.SFU = &call.RoomJoin{URL: url, Token: token, Room: r.name}
-			return res, nil
+		} else {
+			slog.Error("live: viewer token", "err", err)
 		}
-		slog.Error("live: viewer token", "err", err)
 	}
-	if hls := s.hls(r); hls != "" {
-		res.Mode = "hls"
-		res.HLS = hls
-		return res, nil
+	if res.Mode == "" {
+		if hls := s.hls(r); hls != "" {
+			res.Mode = "hls"
+			res.HLS = hls
+		} else {
+			return JoinResult{}, errUnavailable()
+		}
 	}
-	r.viewers.Add(-1)
-	return JoinResult{}, errUnavailable()
+
+	if viewer != r.host {
+		r.pmu.Lock()
+		prev, was := r.present[viewer]
+		if was && prev.mode == "sfu" {
+			r.sfuSeats.Add(-1) // seat re-issued below
+		}
+		r.present[viewer] = &presence{seen: now, mode: res.Mode}
+		if res.Mode == "sfu" {
+			r.sfuSeats.Add(1)
+		}
+		if len(r.unique) < maxUnique {
+			r.unique[viewer] = struct{}{}
+		}
+		n := int64(len(r.present))
+		r.pmu.Unlock()
+		r.viewers.Store(n)
+		r.joins.Add(1)
+		r.dirty.Store(true)
+		for {
+			p := r.peak.Load()
+			if n <= p || r.peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		s.pushViewers(r, false)
+	}
+	res.Room = s.view(r)
+	return res, nil
 }
 
-// Leave decrements the audience. mode is what Join returned.
-func (s *Service) Leave(roomID int64, mode string) {
+// Leave removes the viewer's presence. Not required for correctness (TTL
+// covers a dead app) but makes the count drop instantly for a clean exit.
+func (s *Service) Leave(user, roomID int64) {
 	r := s.get(roomID)
-	if r == nil {
+	if r == nil || user == r.host {
 		return
 	}
-	if r.viewers.Add(-1) < 0 {
-		r.viewers.Store(0)
+	r.pmu.Lock()
+	p, ok := r.present[user]
+	if ok {
+		delete(r.present, user)
+		if p.mode == "sfu" && r.sfuSeats.Add(-1) < 0 {
+			r.sfuSeats.Store(0)
+		}
 	}
-	if mode == "sfu" && r.sfuSeats.Add(-1) < 0 {
-		r.sfuSeats.Store(0)
+	n := int64(len(r.present))
+	r.pmu.Unlock()
+	if ok {
+		r.viewers.Store(n)
+		s.pushViewers(r, false)
 	}
-	s.pushViewers(r, false)
 }
 
 // Get is the resume read for a viewer whose player stalled.
@@ -295,23 +508,27 @@ func (s *Service) Get(roomID int64) (RoomView, error) {
 	return s.view(r), nil
 }
 
-// Open lists rooms live now, newest first, bounded.
-func (s *Service) Open(limit int) []RoomView {
+// Open lists rooms live now, busiest first then newest, bounded. The caller
+// becomes a directory watcher for watcherTTL and receives live_directory
+// frames as rooms start, end, or their audience moves.
+func (s *Service) Open(user int64, limit int) []RoomView {
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
+	s.watch(user)
 	s.mu.RLock()
 	rooms := make([]*room, 0, len(s.open))
 	for _, r := range s.open {
 		rooms = append(rooms, r)
 	}
 	s.mu.RUnlock()
-	// Newest first; a partial insertion sort is fine for the open-room count.
-	for i := 1; i < len(rooms); i++ {
-		for j := i; j > 0 && rooms[j].started.After(rooms[j-1].started); j-- {
-			rooms[j], rooms[j-1] = rooms[j-1], rooms[j]
+	sort.Slice(rooms, func(i, j int) bool {
+		vi, vj := rooms[i].viewers.Load(), rooms[j].viewers.Load()
+		if vi != vj {
+			return vi > vj
 		}
-	}
+		return rooms[i].started.After(rooms[j].started)
+	})
 	if len(rooms) > limit {
 		rooms = rooms[:limit]
 	}
@@ -322,9 +539,95 @@ func (s *Service) Open(limit int) []RoomView {
 	return out
 }
 
-// Shutdown closes every room: the process is going away and viewers must be
-// told rather than left staring at a frozen frame.
+// Shutdown flushes accounting and stops the loops. Rooms stay open in the
+// store: the SFU keeps carrying media and the next process reloads them, so a
+// deploy is invisible to a host mid-broadcast.
 func (s *Service) Shutdown(ctx context.Context) {
+	s.once.Do(func() { close(s.stop) })
+	select {
+	case <-s.stopped:
+	case <-ctx.Done():
+	}
+	s.flush(ctx, true)
+}
+
+// ─── loops ───────────────────────────────────────────────────────────────────
+
+func (s *Service) loop() {
+	defer close(s.stopped)
+	sweep := time.NewTicker(sweepEvery)
+	flush := time.NewTicker(flushEvery)
+	defer sweep.Stop()
+	defer flush.Stop()
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-sweep.C:
+			s.sweep()
+		case <-flush.C:
+			ctx, cancel := context.WithTimeout(context.Background(), flushEvery)
+			s.flush(ctx, false)
+			cancel()
+		}
+	}
+}
+
+// sweep expires silent viewers, ends rooms whose host vanished, and enforces
+// the maximum length. Runs every sweepEvery; cost is O(open rooms + presence).
+func (s *Service) sweep() {
+	now := time.Now()
+	nowMs := now.UnixMilli()
+	s.mu.RLock()
+	rooms := make([]*room, 0, len(s.open))
+	for _, r := range s.open {
+		rooms = append(rooms, r)
+	}
+	s.mu.RUnlock()
+
+	for _, r := range rooms {
+		if r.ended.Load() {
+			continue
+		}
+		if now.Sub(r.started) > maxLiveLength {
+			s.close(r, "max_length")
+			continue
+		}
+		if nowMs-r.hostSeen.Load() > hostGrace.Milliseconds() {
+			s.close(r, "host_lost")
+			continue
+		}
+		changed := false
+		r.pmu.Lock()
+		for id, p := range r.present {
+			if nowMs-p.seen > viewerTTL.Milliseconds() {
+				delete(r.present, id)
+				if p.mode == "sfu" && r.sfuSeats.Add(-1) < 0 {
+					r.sfuSeats.Store(0)
+				}
+				changed = true
+			}
+		}
+		n := int64(len(r.present))
+		r.pmu.Unlock()
+		if changed {
+			r.viewers.Store(n)
+			s.pushViewers(r, false)
+		}
+	}
+
+	// Expired directory watchers.
+	s.wmu.Lock()
+	for u, exp := range s.watchers {
+		if exp < nowMs {
+			delete(s.watchers, u)
+		}
+	}
+	s.wmu.Unlock()
+}
+
+// flush writes dirty rooms' counters. Never on a request path.
+func (s *Service) flush(ctx context.Context, all bool) {
 	s.mu.RLock()
 	rooms := make([]*room, 0, len(s.open))
 	for _, r := range s.open {
@@ -332,17 +635,86 @@ func (s *Service) Shutdown(ctx context.Context) {
 	}
 	s.mu.RUnlock()
 	for _, r := range rooms {
-		s.close(ctx, r, "shutdown")
+		if !all && !r.dirty.Swap(false) {
+			continue
+		}
+		if err := s.st.TouchLiveRoom(ctx, r.id, r.stats()); err != nil {
+			slog.Warn("live: flush", "room", r.id, "err", err)
+			r.dirty.Store(true)
+		}
 	}
 }
 
+// reload rebuilds the open set from the store after a restart. Hosts get a
+// full grace window to heartbeat again; viewers re-count as they heartbeat.
+func (s *Service) reload(ctx context.Context) {
+	rows, err := s.st.OpenLiveRooms(ctx)
+	if err != nil {
+		slog.Error("live: reload open rooms", "err", err)
+		return
+	}
+	if len(rows) == 0 {
+		return
+	}
+	ids := make([]int64, 0, len(rows))
+	for _, lr := range rows {
+		ids = append(ids, lr.HostID)
+	}
+	briefs := s.hostBriefs(ctx, ids)
+	now := time.Now()
+	s.mu.Lock()
+	for _, lr := range rows {
+		if _, dup := s.byHost[lr.HostID]; dup {
+			// Two open rows for one host can only be a crash between close
+			// steps; keep the newest (rows are newest first) and finalise the rest.
+			go s.endRow(newRoom(lr.ID, lr.HostID, lr.Kind, lr.Title, lr.StartedAt, lr.CoverURL, lr.Tint, briefs[lr.HostID]), "host_restarted")
+			continue
+		}
+		r := newRoom(lr.ID, lr.HostID, lr.Kind, lr.Title, lr.StartedAt, lr.CoverURL, lr.Tint, briefs[lr.HostID])
+		r.peak.Store(int64(lr.PeakViewers))
+		r.joins.Store(int64(lr.TotalJoins))
+		r.hostSeen.Store(now.UnixMilli())
+		s.open[r.id] = r
+		s.byHost[r.host] = r.id
+	}
+	s.mu.Unlock()
+	slog.Info("live: reloaded open rooms", "n", len(rows))
+}
+
 // ─── internals ───────────────────────────────────────────────────────────────
+
+func newRoom(id, host int64, kind, title string, started time.Time, cover, tint string, brief HostBrief) *room {
+	return &room{
+		id: id, host: host, kind: kind, title: title, started: started,
+		name: "live-" + strconv.FormatInt(id, 10), coverURL: cover, tint: tint, hostInfo: brief,
+		present: make(map[int64]*presence, 64), unique: make(map[int64]struct{}, 64), guests: map[int64]struct{}{},
+	}
+}
+
+func (r *room) stats() store.LiveRoomStats {
+	r.pmu.Lock()
+	u := len(r.unique)
+	r.pmu.Unlock()
+	return store.LiveRoomStats{
+		PeakViewers: int(r.peak.Load()), TotalJoins: int(r.joins.Load()), UniqueViewers: u,
+		HeartbeatAt: time.UnixMilli(r.hostSeen.Load()),
+	}
+}
 
 func (s *Service) get(id int64) *room {
 	s.mu.RLock()
 	r := s.open[id]
 	s.mu.RUnlock()
 	return r
+}
+
+func (s *Service) roomByHost(host int64) *room {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if id, ok := s.byHost[host]; ok {
+		return s.open[id]
+	}
+	return nil
 }
 
 func (s *Service) forget(r *room) {
@@ -354,41 +726,130 @@ func (s *Service) forget(r *room) {
 	s.mu.Unlock()
 }
 
-func (s *Service) close(ctx context.Context, r *room, reason string) {
-	if r.ended.Swap(true) {
-		return
+// endRow finalises a room's row without any fan-out (never went live to anyone).
+func (s *Service) endRow(r *room, reason string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.st.EndLiveRoom(ctx, r.id, time.Now(), r.stats(), reason); err != nil {
+		slog.Error("live: end write", "room", r.id, "err", err)
 	}
-	s.forget(r)
-	wctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	if err := s.st.EndLiveRoom(wctx, r.id, time.Now(), int(r.peak.Load()), reason); err != nil {
-		slog.Error("live: end write", "err", err)
-	}
-	cancel()
-	frame := live.Event{Kind: KindEnded, Rev: time.Now().UnixMilli(), Data: map[string]string{
-		"room_id": id64(r.id), "reason": reason,
-	}}
-	s.hub.Publish(r.host, frame)
-	r.guestMu.Lock()
-	for g := range r.guests {
-		s.hub.Publish(g, frame)
-	}
-	r.guestMu.Unlock()
 }
 
-// pushViewers tells the host the count, at most every two seconds: a room
-// gaining a thousand viewers a second must not send a thousand frames.
+// close ends a room for everyone: finalises the row, tells the host's
+// devices, guests and every present viewer, and removes it from the
+// directory. Idempotent; returns the summary.
+func (s *Service) close(r *room, reason string) Summary {
+	if r.ended.Swap(true) {
+		return s.summaryOf(r, reason)
+	}
+	s.forget(r)
+	ended := time.Now()
+	st := r.stats()
+	wctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := s.st.EndLiveRoom(wctx, r.id, ended, st, reason); err != nil {
+		slog.Error("live: end write", "room", r.id, "err", err)
+	}
+	cancel()
+
+	sum := Summary{
+		RoomID: id64(r.id), Reason: reason,
+		DurationSeconds: int(ended.Sub(r.started) / time.Second),
+		PeakViewers:     st.PeakViewers, TotalJoins: st.TotalJoins, UniqueViewers: st.UniqueViewers,
+	}
+	frame := live.Event{Kind: KindEnded, Rev: ended.UnixMilli(), Data: map[string]any{
+		"room_id": id64(r.id), "reason": reason, "summary": sum,
+	}}
+	s.hub.Publish(r.host, frame)
+
+	r.pmu.Lock()
+	targets := make([]int64, 0, len(r.guests)+len(r.present))
+	for g := range r.guests {
+		targets = append(targets, g)
+	}
+	for v := range r.present {
+		if _, isGuest := r.guests[v]; !isGuest {
+			targets = append(targets, v)
+		}
+	}
+	r.pmu.Unlock()
+	// Off the caller's path: a room of thousands is thousands of channel sends.
+	go func() {
+		for _, u := range targets {
+			s.hub.Publish(u, frame)
+		}
+	}()
+
+	view := s.view(r)
+	view.Live = false
+	s.directory("remove", view)
+	return sum
+}
+
+func (s *Service) summaryOf(r *room, reason string) Summary {
+	st := r.stats()
+	return Summary{
+		RoomID: id64(r.id), Reason: reason,
+		DurationSeconds: int(time.Since(r.started) / time.Second),
+		PeakViewers:     st.PeakViewers, TotalJoins: st.TotalJoins, UniqueViewers: st.UniqueViewers,
+	}
+}
+
+// pushViewers tells the host the count, at most every pushMinGap, and the
+// directory at most every dirMinGap: a room gaining a thousand viewers a
+// second must not send a thousand frames.
 func (s *Service) pushViewers(r *room, force bool) {
 	now := time.Now().UnixMilli()
 	last := r.lastPush.Load()
-	if !force && now-last < 2000 {
+	if force || now-last >= pushMinGap.Milliseconds() {
+		if r.lastPush.CompareAndSwap(last, now) {
+			s.hub.Publish(r.host, live.Event{Kind: KindViewers, Rev: now, Data: map[string]any{
+				"room_id": id64(r.id), "viewers": r.viewers.Load(),
+			}})
+		}
+	}
+	lastDir := r.lastDir.Load()
+	if force || now-lastDir >= dirMinGap.Milliseconds() {
+		if r.lastDir.CompareAndSwap(lastDir, now) {
+			s.directory("upsert", s.view(r))
+		}
+	}
+}
+
+// watch registers a directory watcher (bounded).
+func (s *Service) watch(user int64) {
+	if user == 0 {
 		return
 	}
-	if !r.lastPush.CompareAndSwap(last, now) {
+	exp := time.Now().Add(watcherTTL).UnixMilli()
+	s.wmu.Lock()
+	if _, ok := s.watchers[user]; ok || len(s.watchers) < maxWatchers {
+		s.watchers[user] = exp
+	}
+	s.wmu.Unlock()
+}
+
+// directory fans one room change out to every watcher. Runs off the caller's
+// goroutine; the hub never blocks, so this is bounded by watcher count.
+func (s *Service) directory(op string, view RoomView) {
+	s.wmu.RLock()
+	if len(s.watchers) == 0 {
+		s.wmu.RUnlock()
 		return
 	}
-	s.hub.Publish(r.host, live.Event{Kind: KindViewers, Rev: now, Data: map[string]any{
-		"room_id": id64(r.id), "viewers": r.viewers.Load(),
-	}})
+	now := time.Now().UnixMilli()
+	targets := make([]int64, 0, len(s.watchers))
+	for u, exp := range s.watchers {
+		if exp >= now {
+			targets = append(targets, u)
+		}
+	}
+	s.wmu.RUnlock()
+	ev := live.Event{Kind: KindDirectory, Rev: now, Data: map[string]any{"op": op, "room": view}}
+	go func() {
+		for _, u := range targets {
+			s.hub.Publish(u, ev)
+		}
+	}()
 }
 
 func (s *Service) hls(r *room) string {
@@ -399,10 +860,64 @@ func (s *Service) hls(r *room) string {
 }
 
 func (s *Service) view(r *room) RoomView {
+	r.pmu.Lock()
+	guests := len(r.guests)
+	r.pmu.Unlock()
 	return RoomView{
-		ID: id64(r.id), HostID: id64(r.host), Kind: r.kind, Title: r.title,
-		StartedAt: r.started.UTC().Format(time.RFC3339Nano), Viewers: r.viewers.Load(), Live: !r.ended.Load(),
+		ID: id64(r.id), HostID: id64(r.host), Host: r.hostInfo, Kind: r.kind, Title: r.title,
+		CoverURL: r.coverURL, Tint: r.tint,
+		StartedAt: r.started.UTC().Format(time.RFC3339Nano), StartedAtMs: r.started.UnixMilli(),
+		DurationSeconds: int64(time.Since(r.started) / time.Second),
+		Viewers: r.viewers.Load(), PeakViewers: r.peak.Load(), Guests: guests, Live: !r.ended.Load(),
 	}
+}
+
+func (s *Service) hostBrief(ctx context.Context, host int64) (HostBrief, error) {
+	m := s.hostBriefs(ctx, []int64{host})
+	b, ok := m[host]
+	if !ok {
+		return HostBrief{ID: id64(host)}, nil
+	}
+	return b, nil
+}
+
+func (s *Service) hostBriefs(ctx context.Context, ids []int64) map[int64]HostBrief {
+	out := make(map[int64]HostBrief, len(ids))
+	authors, err := s.st.AuthorsByIDs(ctx, ids)
+	if err != nil {
+		slog.Warn("live: host briefs", "err", err)
+		return out
+	}
+	countries, err := s.st.UserCountries(ctx, ids)
+	if err != nil {
+		slog.Warn("live: host countries", "err", err)
+		countries = map[int64]string{}
+	}
+	for _, id := range ids {
+		a := authors[id]
+		out[id] = HostBrief{
+			ID: id64(id), Username: a.Username, FullName: a.FullName, AvatarURL: a.AvatarURL,
+			Country: strings.ToUpper(strings.TrimSpace(countries[id])),
+		}
+	}
+	return out
+}
+
+// sanitizeTint accepts #RRGGBB / #AARRGGBB only.
+func sanitizeTint(t string) string {
+	t = strings.TrimSpace(t)
+	if len(t) != 7 && len(t) != 9 {
+		return ""
+	}
+	if t[0] != '#' {
+		return ""
+	}
+	for _, c := range t[1:] {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return ""
+		}
+	}
+	return strings.ToUpper(t)
 }
 
 func id64(v int64) string { return strconv.FormatInt(v, 10) }

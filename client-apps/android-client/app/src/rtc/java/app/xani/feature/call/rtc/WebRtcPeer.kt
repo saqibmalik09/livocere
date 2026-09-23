@@ -2,10 +2,12 @@ package app.xani.feature.call.rtc
 
 import android.content.Context
 import android.view.View
+import app.xani.core.device.DeviceClass
 import app.xani.core.isolate.runFeature
 import app.xani.core.net.IceServerData
 import app.xani.feature.call.RtcLink
 import app.xani.feature.call.RtcPeer
+import io.livekit.android.renderer.TextureViewRenderer
 import org.json.JSONObject
 import livekit.org.webrtc.Camera2Enumerator
 import livekit.org.webrtc.CameraVideoCapturer
@@ -18,10 +20,10 @@ import livekit.org.webrtc.RendererCommon
 import livekit.org.webrtc.RtpParameters
 import livekit.org.webrtc.RtpReceiver
 import livekit.org.webrtc.RtpSender
+import livekit.org.webrtc.RtpTransceiver
 import livekit.org.webrtc.SdpObserver
 import livekit.org.webrtc.SessionDescription
 import livekit.org.webrtc.SurfaceTextureHelper
-import livekit.org.webrtc.SurfaceViewRenderer
 import livekit.org.webrtc.VideoSource
 import livekit.org.webrtc.VideoTrack
 
@@ -46,11 +48,18 @@ internal class WebRtcPeer(
     private var helper: SurfaceTextureHelper? = null
     private var localTrack: VideoTrack? = null
     private var remoteTrack: VideoTrack? = null
-    private var localView: SurfaceViewRenderer? = null
-    private var remoteView: SurfaceViewRenderer? = null
+    // TextureViews, not SurfaceViews: a SurfaceView hole-punches the window and
+    // any Compose parent with alpha/translation covers the hole with black.
+    private var localView: TextureViewRenderer? = null
+    private var remoteView: TextureViewRenderer? = null
     private var front = true
     private var makingOffer = false
     private var closed = false
+    private val capture = when (DeviceClass.read(app)) {
+        DeviceClass.Low -> Capture(480, 360, 20, 350)
+        DeviceClass.Mid -> Capture(640, 480, 24, 600)
+        DeviceClass.High -> Capture(960, 540, 24, 900)
+    }
 
     init {
         val servers = ice.map { s ->
@@ -143,7 +152,7 @@ internal class WebRtcPeer(
             return
         }
         localTrack?.setEnabled(enabled)
-        if (enabled) capturer?.startCapture(WIDTH, HEIGHT, FPS) else runFeature(Unit) { capturer?.stopCapture() }
+        if (enabled) capturer?.startCapture(capture.width, capture.height, capture.fps) else runFeature(Unit) { capturer?.stopCapture() }
     }
 
     override fun switchCamera() {
@@ -162,19 +171,18 @@ internal class WebRtcPeer(
 
     override fun localView(context: Context): View? {
         val track = localTrack ?: return null
-        return localView ?: SurfaceViewRenderer(context).also {
+        return localView ?: TextureViewRenderer(context).also {
             it.init(engine.egl.eglBaseContext, null)
             it.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
             it.setMirror(front)
             it.setEnableHardwareScaler(true)
-            it.setZOrderMediaOverlay(true)
             track.addSink(it)
             localView = it
         }
     }
 
     override fun remoteView(context: Context): View? {
-        return remoteView ?: SurfaceViewRenderer(context).also {
+        return remoteView ?: TextureViewRenderer(context).also {
             it.init(engine.egl.eglBaseContext, null)
             it.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
             it.setEnableHardwareScaler(true)
@@ -206,12 +214,12 @@ internal class WebRtcPeer(
         val src = engine.factory.createVideoSource(false)
         val h = SurfaceTextureHelper.create("xani-cap", engine.egl.eglBaseContext)
         cap.initialize(h, app, src.capturerObserver)
-        cap.startCapture(WIDTH, HEIGHT, FPS)
+        cap.startCapture(capture.width, capture.height, capture.fps)
         val track = engine.factory.createVideoTrack("v0", src)
         capturer = cap; helper = h; videoSource = src; localTrack = track
         videoSender = pc.addTrack(track, listOf(STREAM)).also { s ->
             val p = s.parameters
-            p.encodings.forEach { it.maxBitrateBps = START_KBPS * 1000 }
+            p.encodings.forEach { it.maxBitrateBps = capture.startKbps * 1000 }
             p.degradationPreference = RtpParameters.DegradationPreference.BALANCED
             s.parameters = p
         }
@@ -261,11 +269,14 @@ internal class WebRtcPeer(
             )
         }
 
+        // Unified Plan fires onTrack; older observers only onAddTrack. Either is
+        // the moment the remote camera exists, so both funnel into one attach.
         override fun onAddTrack(receiver: RtpReceiver, streams: Array<out MediaStream>) {
-            val t = receiver.track() as? VideoTrack ?: return
-            remoteTrack = t
-            remoteView?.let { t.addSink(it) }
-            listener.onRemoteVideo(true)
+            attachRemote(receiver.track() as? VideoTrack ?: return)
+        }
+
+        override fun onTrack(transceiver: RtpTransceiver) {
+            attachRemote(transceiver.receiver?.track() as? VideoTrack ?: return)
         }
 
         override fun onRemoveTrack(receiver: RtpReceiver) {
@@ -287,6 +298,13 @@ internal class WebRtcPeer(
         override fun onDataChannel(d: DataChannel) = Unit
     }
 
+    private fun attachRemote(t: VideoTrack) {
+        if (closed || remoteTrack?.id() == t.id()) return
+        remoteTrack = t
+        remoteView?.let { runFeature(Unit) { t.addSink(it) } }
+        listener.onRemoteVideo(true)
+    }
+
     private fun sdp(ok: (SessionDescription) -> Unit) = object : SdpObserver {
         override fun onCreateSuccess(d: SessionDescription) = ok(d)
         override fun onCreateFailure(e: String) { makingOffer = false }
@@ -301,11 +319,10 @@ internal class WebRtcPeer(
         override fun onCreateFailure(e: String) = Unit
     }
 
+    /** Capture size, frame rate and the opening send ceiling for one device class. */
+    private class Capture(val width: Int, val height: Int, val fps: Int, val startKbps: Int)
+
     private companion object {
         const val STREAM = "xani"
-        const val WIDTH = 640
-        const val HEIGHT = 480
-        const val FPS = 24
-        const val START_KBPS = 600
     }
 }

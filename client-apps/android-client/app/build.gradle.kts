@@ -3,6 +3,14 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// FCM: apply only when the Firebase config file is present so a clean checkout
+// still builds. Drop `app/google-services.json` from the Firebase console to
+// turn background call rings on.
+val googleServicesFile = file("google-services.json")
+if (googleServicesFile.exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 /**
  * Environment first, then Gradle property, then default. Read through `providers` so
  * Gradle tracks them as configuration-cache inputs: a plain `System.getenv` would
@@ -14,6 +22,8 @@ fun brand(key: String, fallback: String): String =
         ?: fallback
 
 val rtcEnabled = brand("XANI_RTC", "0") == "1"
+val googleWebClientIdDebug = brand("GOOGLE_WEB_CLIENT_ID", "")
+val googleWebClientIdRelease = brand("GOOGLE_WEB_CLIENT_ID_RELEASE", googleWebClientIdDebug)
 
 android {
     namespace = "app.xani"
@@ -33,10 +43,8 @@ android {
         buildConfigField("String", "APP_TAGLINE", "\"${brand("APP_TAGLINE", "")}\"")
         buildConfigField("String", "API_BASE_URL", "\"${brand("API_BASE_URL", "")}\"")
         buildConfigField("long", "SPLASH_MIN_MS", "${brand("SPLASH_MIN_MS", "900").toLong()}L")
-        // Web OAuth client id (NOT the Android client). Empty → Google button soft-fails.
-        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${brand("GOOGLE_WEB_CLIENT_ID", "")}\"")
-
-        vectorDrawables.useSupportLibrary = false
+        // Overridden per buildType: debug package vs release app.xani.
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientIdDebug\"")
     }
 
     // Media stack for calls/live. `XANI_RTC=1` (env or gradle.properties) compiles
@@ -50,6 +58,7 @@ android {
             // is the usual cause of "the APK won't install".
             applicationIdSuffix = ".debug"
             isPseudoLocalesEnabled = false
+            buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientIdDebug\"")
         }
 
         release {
@@ -63,6 +72,7 @@ android {
             // Installable release APK for sideload/share. Swap to a Play upload
             // keystore before store submission (keystore.properties + signingConfigs.release).
             signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientIdRelease\"")
         }
 
         /**
@@ -135,6 +145,11 @@ dependencies {
     // will not do it itself. Without this, the first run of every install interprets
     // and JITs the entire startup path.
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+
+    // FCM for killed/background call invites. Needs app/google-services.json to
+    // initialise at runtime; without it PushRegistrar is a quiet no-op.
+    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
+    implementation("com.google.firebase:firebase-messaging")
 
     if (rtcEnabled) {
         // Self-hosted SFU (infra/rtc) + libwebrtc via LiveKit's client AAR.

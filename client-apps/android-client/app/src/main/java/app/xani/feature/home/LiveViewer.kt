@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import app.xani.feature.games.LiveGamesOverlay
 import app.xani.feature.games.rememberLiveGamesState
 import app.xani.feature.main.GamesMark
+import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -113,6 +114,20 @@ internal fun LiveViewerScreen(
         )
     }
     val hearts = remember { mutableStateListOf<FloatingHeart>() }
+
+    // The broadcast behind this screen. Joining registers presence; the server's
+    // audience count and end notice arrive on the stream, so nothing here polls.
+    val live by LiveSession.state.collectAsState()
+    val ctx = LocalContext.current
+    if (stream.roomId != 0L) {
+        DisposableEffect(stream.roomId) {
+            LiveSession.watch(stream.roomId)
+            onDispose { LiveSession.leave() }
+        }
+    }
+    val session = live?.takeIf { it.roomId == stream.roomId }
+    val viewerCount = session?.viewers ?: stream.viewerCount
+    val viewersLabel = if (session != null || stream.viewerCount > 0) compactCount(viewerCount) else stream.viewers
 
     LaunchedEffect(Unit) { enter.animateTo(0f, tween(360, easing = FastOutSlowInEasing)) }
 
@@ -179,17 +194,13 @@ internal fun LiveViewerScreen(
         ) {
             XaniText(stream.initials, Type.Wordmark, color = Color.White.copy(alpha = 0.14f), fontSizeOverride = 88f)
             if (stream.roomId != 0L) {
-                val live by LiveSession.state.collectAsState()
-                val ctx = LocalContext.current
-                DisposableEffect(stream.roomId) {
-                    LiveSession.watch(stream.roomId)
-                    onDispose { LiveSession.leave() }
-                }
-                val session = live?.takeIf { it.roomId == stream.roomId }
+                val audioRoom = (session?.room?.kind ?: (if (stream.kind == LiveKind.Audio) "audio" else "video")) == "audio"
                 when {
-                    session == null -> Unit
+                    session == null || session.over -> Unit
+                    audioRoom -> Unit // audio rooms keep the tinted wash; sound flows through the same seat
                     session.transport == "sfu" -> {
-                        val host = remember(session.roomId, session.phase) { LiveSession.hostView(ctx) }
+                        // Re-ask for the renderer when the media session or the host's track changes.
+                        val host = remember(session.roomId, session.mediaRev, session.room.hostId) { LiveSession.hostView(ctx) }
                         if (host != null) AndroidView(factory = { host }, modifier = Modifier.fillMaxSize())
                     }
                     session.hlsUrl.isNotBlank() -> HlsPlayerView(session.hlsUrl, Modifier.fillMaxSize())
@@ -281,15 +292,21 @@ internal fun LiveViewerScreen(
                     horizontalArrangement = Arrangement.spacedBy(rdp(8)),
                 ) {
                     Box {
-                        Box(
-                            Modifier
-                                .size(rdp(36))
-                                .clip(CircleShape)
-                                .background(color)
-                                .border(rdp(2), Color.White.copy(alpha = 0.25f), CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            XaniText(stream.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+                        if (stream.avatarUrl.isNotEmpty()) {
+                            Box(Modifier.border(rdp(2), Color.White.copy(alpha = 0.25f), CircleShape)) {
+                                PersonAvatar(stream.hostId, stream.name, stream.avatarUrl, rdp(36))
+                            }
+                        } else {
+                            Box(
+                                Modifier
+                                    .size(rdp(36))
+                                    .clip(CircleShape)
+                                    .background(color)
+                                    .border(rdp(2), Color.White.copy(alpha = 0.25f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                XaniText(stream.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+                            }
                         }
                         Box(
                             Modifier
@@ -350,10 +367,10 @@ internal fun LiveViewerScreen(
                     .padding(horizontal = rdp(14), vertical = rdp(4)),
                 horizontalArrangement = Arrangement.spacedBy(rdp(8)),
             ) {
-                StatPill { 
+                StatPill {
                     EyeGlyph()
                     Spacer(Modifier.width(rdp(5)))
-                    XaniText(stream.viewers, Type.LabelBold, color = Color.White, fontSizeOverride = 11f)
+                    XaniText(viewersLabel, Type.LabelBold, color = Color.White, fontSizeOverride = 11f)
                 }
                 StatPill {
                     XaniText("💎", Type.Caption, fontSizeOverride = 12f)
@@ -540,6 +557,70 @@ internal fun LiveViewerScreen(
 
         // Half-mode games layer over the broadcast — catalog sheet + game sheet.
         LiveGamesOverlay(state = gamesState, copy = copy)
+
+        // The room is over: say so once, and leave on OK. Nothing else on this
+        // screen is tappable behind it, so a viewer never sits in a dead room.
+        if (session?.phase == LivePhase.Ended) {
+            LiveEndedDialog(
+                message = copy.t(if (session.endReason == "lost") Copy.LiveConnectionLost else Copy.LiveHostEnded),
+                ok = copy.t(Copy.LiveOk),
+                onOk = { LiveSession.dismiss(); dismiss() },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun LiveEndedDialog(message: String, ok: String, onOk: () -> Unit) {
+    BackHandler(onBack = onOk)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.62f))
+            .pressable(onClick = { }),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .padding(horizontal = rdp(36))
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(rdp(22)))
+                .background(Color(0xFF17112B))
+                .border(1.dp, Color(0x408B5CF6), RoundedCornerShape(rdp(22)))
+                .padding(horizontal = rdp(22), vertical = rdp(24)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                Modifier
+                    .size(rdp(52))
+                    .clip(CircleShape)
+                    .background(Color(0x33EC4899))
+                    .border(1.dp, Color(0x66EC4899), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(rdp(10)).clip(CircleShape).background(Color(0xFFEC4899)))
+            }
+            XaniText(
+                message,
+                Type.LabelBold,
+                color = Color.White,
+                fontSizeOverride = 15f,
+                align = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.padding(top = rdp(16)),
+            )
+            Box(
+                Modifier
+                    .padding(top = rdp(20))
+                    .fillMaxWidth()
+                    .height(rdp(44))
+                    .clip(RoundedCornerShape(rdp(22)))
+                    .background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))))
+                    .pressable(onClick = onOk),
+                contentAlignment = Alignment.Center,
+            ) {
+                XaniText(ok, Type.LabelBold, color = Color.White, fontSizeOverride = 14f)
+            }
+        }
     }
 }
 

@@ -75,7 +75,8 @@ enum class LiveMedia { All, Video, Audio }
 
 @Immutable
 data class LiveTile(
-    val id: Int,
+    /** The server room id: stable across list updates so cards never remount. */
+    val id: Long,
     val host: String,
     val name: String,
     val viewers: String,
@@ -89,6 +90,9 @@ data class LiveTile(
     val pk: Boolean = false,
     /** Server live room; 0 for a tile that has no broadcast behind it yet. */
     val roomId: Long = 0L,
+    val hostId: Long = 0L,
+    val avatarUrl: String = "",
+    val viewerCount: Long = 0L,
 )
 
 @Immutable

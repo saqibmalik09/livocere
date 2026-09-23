@@ -50,6 +50,8 @@ data class CallUi(
     val speaker: Boolean = false,
     val frontCamera: Boolean = true,
     val remoteVideo: Boolean = false,
+    /** Bumped whenever the media session behind the renderers is replaced; a remember key. */
+    val mediaRev: Int = 0,
     val remoteMuted: Boolean = false,
     /** Callee device reported ringing, so the caller hears ringback. */
     val ringing: Boolean = false,

@@ -32,10 +32,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.xani.core.device.DeviceClass
 import app.xani.core.device.rememberReduceMotion
-import app.xani.core.isolate.LocalFeatureHost
 import app.xani.core.net.AuthState
 import app.xani.core.net.Xani
-import app.xani.core.result.Envelope
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.PersonRouter
 import app.xani.i18n.Copy
@@ -63,7 +61,6 @@ fun HomeScreen(
     copy: Copy,
     onImmersive: (Boolean) -> Unit = {},
 ) {
-    val host = LocalFeatureHost.current
     val reduceMotion = rememberReduceMotion()
 
     var lane by rememberSaveable { mutableStateOf(HomeLane.ForYou) }
@@ -119,12 +116,20 @@ fun HomeScreen(
     }
     val likedSet = remember(posts) { posts.asSequence().filter { it.liked }.map { it.id }.toSet() }
     val savedSet = remember(posts) { posts.asSequence().filter { it.saved }.map { it.id }.toSet() }
-    val live: Envelope<List<LiveTile>> = if (lane == HomeLane.Live) {
-        host.run(Envelope.fail("unavailable", "live")) { FeedStore.live() }
-    } else {
-        Envelope.empty()
+
+    // Live lane: the server pushes every go-live / end / audience change while
+    // the tab is on screen; the list is patched in place, never re-polled.
+    val directory by LiveDirectory.state.collectAsState()
+    val signedIn = authState is AuthState.SignedIn
+    LaunchedEffect(active, lane, signedIn) {
+        if (active && lane == HomeLane.Live && signedIn) LiveDirectory.watch()
     }
-    val liveTiles = live.data.orEmpty()
+    val liveTiles: List<LiveTile> = remember(directory.rooms) { directory.rooms.map { it.toTile() } }
+    // A viewer keeps following the room it opened even as the card moves or leaves the list.
+    LaunchedEffect(liveTiles) {
+        viewing?.let { v -> liveTiles.firstOrNull { it.id == v.id }?.let { if (it != v) viewing = it } }
+        minimized?.let { m -> liveTiles.firstOrNull { it.id == m.id }?.let { if (it != m) minimized = it } }
+    }
 
     // Leaving the surface releases gesture states — no stale pause/2× on return.
     LaunchedEffect(active) {
@@ -141,19 +146,16 @@ fun HomeScreen(
     ) {
         when (lane) {
             HomeLane.Live -> {
-                if (!live.ok) {
-                    EmptyFollowing(copy)
-                } else {
-                    LiveBrowsePane(
-                        tiles = liveTiles,
-                        copy = copy,
-                        onOpen = { viewing = it; minimized = null },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .statusBarsPadding()
-                            .padding(top = rdp(56)),
-                    )
-                }
+                LiveBrowsePane(
+                    tiles = liveTiles,
+                    copy = copy,
+                    loaded = directory.loaded,
+                    onOpen = { viewing = it; minimized = null },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .padding(top = rdp(56)),
+                )
             }
             HomeLane.Following, HomeLane.ForYou -> {
                 if (posts.isEmpty()) {
@@ -247,10 +249,13 @@ fun HomeScreen(
                 stream = stream,
                 copy = copy,
                 onSwitch = { dir ->
-                    if (liveTiles.isNotEmpty()) {
+                    val others = liveTiles.filter { it.id != stream.id }
+                    if (others.isNotEmpty()) {
                         val idx = liveTiles.indexOfFirst { it.id == stream.id }
-                        val next = (idx + dir + liveTiles.size) % liveTiles.size
-                        viewing = liveTiles[next]
+                        // The current room may already be gone from the list; step from where it was.
+                        val base = if (idx >= 0) idx else 0
+                        val next = ((base + dir) % liveTiles.size + liveTiles.size) % liveTiles.size
+                        viewing = liveTiles.getOrNull(next)?.takeIf { it.id != stream.id } ?: others.first()
                     }
                 },
                 onMinimize = {
