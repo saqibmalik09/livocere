@@ -368,6 +368,45 @@ func (t Tools) ProcessAvatar(ctx context.Context, src, work string, p Probe) (Ou
 	return Output{Name: "a", Path: path, Mime: "image/jpeg", Width: edge, Height: edge}, nil
 }
 
+// LiveCoverW/H is the one size a live cover is stored at: the listing card is
+// a 3:4 portrait, and 540×720 is sharp on a two-column grid at 3× density
+// while staying ~60 KB — a card that shows up with the list, not after it.
+const (
+	LiveCoverW = 540
+	LiveCoverH = 720
+)
+
+// ProcessLiveCover makes the stored live cover: centre-cropped to 3:4, scaled
+// to [LiveCoverW]×[LiveCoverH] (never upscaled past the source), metadata
+// stripped, re-encoded so the CDN serves an image and nothing else.
+func (t Tools) ProcessLiveCover(ctx context.Context, src, work string, p Probe) (Output, error) {
+	if p.Width <= 0 || p.Height <= 0 {
+		return Output{}, fmt.Errorf("cover has no dimensions")
+	}
+	// Largest centred 3:4 window that fits the source.
+	cw, ch := p.Width, p.Height
+	if cw*4 > ch*3 {
+		cw = ch * 3 / 4
+	} else {
+		ch = cw * 4 / 3
+	}
+	w, h := int32(LiveCoverW), int32(LiveCoverH)
+	if cw < w {
+		w, h = cw&^1, (cw*4/3)&^1
+	}
+	path := filepath.Join(work, "c.jpg")
+	if err := t.run(ctx, []string{
+		"-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+		"-i", src, "-frames:v", "1",
+		"-vf", fmt.Sprintf("crop=%d:%d,scale=%d:%d:flags=lanczos", cw, ch, w, h),
+		"-q:v", "4", "-pix_fmt", "yuvj420p", "-map_metadata", "-1",
+		path,
+	}, time.Minute); err != nil {
+		return Output{}, err
+	}
+	return Output{Name: "c", Path: path, Mime: "image/jpeg", Width: w, Height: h}, nil
+}
+
 // ChatImageEdge bounds a picture sent in a chat. A phone screen is under 1600
 // px on its long side; anything larger is bytes the receiver pays for and
 // never sees.

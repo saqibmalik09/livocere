@@ -84,6 +84,7 @@ internal fun CreateLiveRoom(
             config.isVideo,
             config.title,
             tint = hexOf(config.bannerTint),
+            coverUrl = config.coverKey,
             audience = when (config.audience) {
                 LiveAudience.Public -> "public"
                 LiveAudience.Friends -> "friends"
@@ -100,7 +101,13 @@ internal fun CreateLiveRoom(
     val camOn = live?.cameraOff != true
     val publishing = live?.phase == LivePhase.Live || live?.phase == LivePhase.Reconnecting
     val over = live?.over == true
-    val hostView = remember(live?.roomId, live?.mediaRev, over) { if (over) null else LiveSession.localView(ctx) }
+    // The bridge preview runs only until the server has opened the room. From
+    // then on the encoder owns the sensor: two clients on one camera evict each
+    // other in a loop, and that loop is what froze the host's screen.
+    val previewOwnsCamera = live?.let { it.roomId == 0L && !it.over } ?: true
+    // The camera track exists only once the room reports Live; re-ask then, or
+    // the host stares at a black frame while their viewers see them fine.
+    val hostView = remember(live?.roomId, live?.mediaRev, live?.phase, over) { if (over) null else LiveSession.localView(ctx) }
     var draft by remember { mutableStateOf("") }
     val messages = remember {
         mutableStateListOf(
@@ -142,7 +149,7 @@ internal fun CreateLiveRoom(
                 CameraPreview(
                     modifier = Modifier.fillMaxSize(),
                     front = config.frontCamera,
-                    enabled = active && !publishing,
+                    enabled = active && previewOwnsCamera,
                     fallback = Color(0xFF0D0D12),
                 )
             }

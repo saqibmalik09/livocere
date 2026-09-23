@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class LiveRole { Host, Guest, Viewer }
 
@@ -118,14 +119,22 @@ object LiveSession {
      * closed by the server on this call, so "already live" cannot block a
      * host from going live again.
      */
-    fun goLive(video: Boolean, title: String, tint: String = "", audience: String = "public", password: String = "") {
+    fun goLive(
+        video: Boolean,
+        title: String,
+        tint: String = "",
+        coverUrl: String = "",
+        audience: String = "public",
+        password: String = "",
+    ) {
         if (_state.value != null && _state.value?.over != true) return
         val mine = ++session
         val kind = if (video) "video" else "audio"
         _state.value = LiveUi(0L, LiveRole.Host, LivePhase.Connecting, LiveRoomData(0, 0, kind, title, 0, true), "sfu")
         hold = scope.launch { LiveFeed.hold() }
+        warmEngine()
         scope.launch {
-            val r = Xani.calls.liveStart(kind, title, tint, audience = audience, password = password)
+            val r = Xani.calls.liveStart(kind, title, tint, coverUrl = coverUrl, audience = audience, password = password)
             val data = r.value
             if (mine != session) {
                 // The host left before the server answered: the room it just
@@ -151,6 +160,7 @@ object LiveSession {
         val mine = ++session
         _state.value = LiveUi(roomId, LiveRole.Viewer, LivePhase.Connecting, LiveRoomData(roomId, 0, "video", "", 0, true), "hls")
         hold = scope.launch { LiveFeed.hold() }
+        warmEngine()
         scope.launch {
             val r = Xani.calls.liveJoin(roomId, password)
             if (mine != session) return@launch
@@ -299,6 +309,19 @@ object LiveSession {
                 join(e.sfu, publish = true, video = ui.room.kind == "video")
             }
             else -> Unit
+        }
+    }
+
+    /**
+     * Build the media engine (factory + GPU context, ~150 ms) off Main while
+     * the start/join request is in flight, so join() finds it ready and the
+     * frame that shows the room never waits on it.
+     */
+    private fun warmEngine() {
+        if (engine != null || !RtcEngineFactory.AVAILABLE) return
+        scope.launch {
+            val e = withContext(Dispatchers.Default) { RtcEngineFactory.create(app) } ?: return@launch
+            if (engine == null) engine = e else runFeature(Unit) { e.release() }
         }
     }
 

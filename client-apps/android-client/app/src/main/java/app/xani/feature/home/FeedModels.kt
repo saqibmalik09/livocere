@@ -97,6 +97,8 @@ data class LiveTile(
     val locked: Boolean = false,
     /** Friends room: listed to the host's circle only; the card says so. */
     val friendsOnly: Boolean = false,
+    /** Host-picked card picture (storage key); empty → tinted gradient. */
+    val coverUrl: String = "",
 )
 
 @Immutable

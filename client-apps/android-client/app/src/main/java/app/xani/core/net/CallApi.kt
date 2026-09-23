@@ -297,6 +297,13 @@ class CallApi internal constructor(private val api: ApiClient) {
 
     // ─── live ────────────────────────────────────────────────────────────────
 
+    /**
+     * Uploads the card picture for the next live (raw JPEG, already cut to 3:4
+     * by the picker). Returns the storage key to pass as `coverUrl` in [liveStart].
+     */
+    suspend fun liveCover(jpeg: ByteArray): ApiResponse<String> =
+        api.putBytes("/v1/live/cover", bytes = jpeg, contentType = "image/jpeg") { it.str("cover_url") }
+
     suspend fun liveStart(
         kind: String,
         title: String,

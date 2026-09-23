@@ -154,6 +154,7 @@ class Copy(private val lang: String) {
         const val CreateAudioRoomLabel = "create.audio_room_label"
         const val CreateAudioRoomSub = "create.audio_room_sub"
         const val CreateBanner = "create.banner"
+        const val CreateBannerPhoto = "create.banner_photo"
         const val CreateTitleField = "create.title_field"
         const val CreateLiveTitleHint = "create.live_title_hint"
         const val CreateSpeakerSeats = "create.speaker_seats"
@@ -682,6 +683,7 @@ private val En = mapOf(
     Copy.CreateAudioRoomLabel to "Audio Room",
     Copy.CreateAudioRoomSub to "Live voice with speakers & audience",
     Copy.CreateBanner to "Listing Banner",
+    Copy.CreateBannerPhoto to "Photo",
     Copy.CreateTitleField to "Title",
     Copy.CreateLiveTitleHint to "What's your live about?",
     Copy.CreateSpeakerSeats to "Speaker Seats",

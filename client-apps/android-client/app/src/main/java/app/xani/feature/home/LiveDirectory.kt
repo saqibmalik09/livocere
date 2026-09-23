@@ -137,6 +137,7 @@ internal fun LiveRoomData.toTile(): LiveTile {
         viewerCount = viewers,
         locked = locked,
         friendsOnly = audience == "friends",
+        coverUrl = coverUrl,
     )
 }
 

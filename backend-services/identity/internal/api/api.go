@@ -35,6 +35,7 @@ type handlers struct {
 	games     *games.Service
 	calls     *call.Service
 	live      *broadcast.Service
+	covers    *media.LiveCovers // nil: cover upload answers 503
 	store     *store.Store
 	// mediaBase is the public prefix clients put in front of relative media
 	// keys; reported in /v1/config, never stored in a row.
@@ -54,6 +55,7 @@ type Deps struct {
 	Games          *games.Service
 	Calls          *call.Service
 	Live           *broadcast.Service
+	LiveCovers     *media.LiveCovers
 	Store          *store.Store
 	MediaBase      string
 	ReconnectGrace time.Duration
@@ -64,7 +66,7 @@ func New(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	h := &handlers{
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
-		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, store: d.Store,
+		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, covers: d.LiveCovers, store: d.Store,
 		mediaBase: d.MediaBase, reconnectGrace: d.ReconnectGrace,
 	}
 
@@ -228,6 +230,7 @@ func New(d Deps) http.Handler {
 	// Host publishes to the SFU; viewers get an SFU seat while they last and
 	// the CDN manifest after. Joins are the thundering-herd route when a big
 	// host goes live, so they run at the typing budget.
+	put("/v1/live/cover", loginLimit, h.authed(h.liveCover))
 	post("/v1/live/rooms", loginLimit, h.authed(h.liveStart))
 	get("/v1/live/rooms", readLimit, h.authed(h.liveOpen))
 	get("/v1/live/rooms/{id}", readLimit, h.authed(h.liveGet))

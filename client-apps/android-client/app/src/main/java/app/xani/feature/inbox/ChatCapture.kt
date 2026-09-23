@@ -17,6 +17,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.provider.MediaStore
@@ -552,15 +553,33 @@ private class Camera2Session {
         view.setTransform(fillCenter(vw, vh, previewW, previewH, rot, facingFront))
     }
 
+    /**
+     * Never blocks the caller: CameraDevice.close() waits for the HAL, which
+     * can take seconds when another client (the live encoder) is opening the
+     * same sensor. That wait belongs on the camera thread, not on Main.
+     */
     fun close() {
         openedKey = null
-        runFeature(Unit) { capture?.close() }
-        runFeature(Unit) { device?.close() }
+        val cap = capture
+        val dev = device
+        val ht = thread
+        val h = handler
         capture = null
         device = null
-        thread?.quitSafely()
         thread = null
         handler = null
+        val release = Runnable {
+            runFeature(Unit) { cap?.close() }
+            runFeature(Unit) { dev?.close() }
+            ht?.quitSafely()
+        }
+        if (h != null && ht?.isAlive == true && Looper.myLooper() != ht.looper) {
+            if (!h.post(release)) release.run()
+        } else if (Looper.myLooper() == Looper.getMainLooper() && (cap != null || dev != null)) {
+            Thread(release, "chat-cam-close").start()
+        } else {
+            release.run()
+        }
     }
 
     private fun pick(mgr: CameraManager, front: Boolean): String? = runFeature(null) {

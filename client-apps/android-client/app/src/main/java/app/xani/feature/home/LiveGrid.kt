@@ -46,6 +46,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import app.xani.core.media.RemoteImage
+import app.xani.core.net.MediaConfig
 import app.xani.feature.main.LocalFeedBottomReserve
 import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
@@ -522,6 +524,12 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                     onDrawBehind { drawRect(brush) }
                 },
         ) {
+            // The host's picture, stored at exactly this card's 3:4 frame; the
+            // tint gradient underneath shows until it arrives (or when there is none).
+            val coverUrl = if (tile.coverUrl.startsWith("http")) tile.coverUrl else MediaConfig.url(tile.coverUrl.ifEmpty { null })
+            if (coverUrl.isNotEmpty()) {
+                RemoteImage(url = coverUrl, modifier = Modifier.fillMaxSize(), maxEdge = 720, fallback = Color.Transparent)
+            }
             Box(
                 Modifier
                     .fillMaxSize()

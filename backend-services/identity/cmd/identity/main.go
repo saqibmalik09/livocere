@@ -214,6 +214,12 @@ func serve() error {
 		avatars = nil
 	}
 	profiles := profile.New(profile.Deps{Store: st, Hub: hub, IDs: ids.Next, Avatars: avatarsOrNil(avatars)})
+	// Live covers ride the same tiny inline pipeline under their own prefix.
+	covers, err := media.NewLiveCovers(media.AvatarConfig{Blob: objects, Tools: tools, WorkDir: cfg.Media.WorkDir})
+	if err != nil {
+		slog.Error("media: live covers disabled", "err", err)
+		covers = nil
+	}
 
 	// Chat: messages fan out on the same hub as everything else (one stream per
 	// device); attachments land under their own prefix in the object store; the
@@ -267,7 +273,7 @@ func serve() error {
 		Addr: cfg.Addr,
 		Handler: api.New(api.Deps{
 			Auth: svc, Settings: cache, Profiles: profiles, Media: mediaSvc, Chat: chatSvc,
-			Games: gamesSvc, Calls: callSvc, Live: liveSvc, Store: st, MediaBase: cfg.Media.PublicBase,
+			Games: gamesSvc, Calls: callSvc, Live: liveSvc, LiveCovers: covers, Store: st, MediaBase: cfg.Media.PublicBase,
 			ReconnectGrace: time.Duration(rtc.ReconnectGraceSec) * time.Second,
 		}),
 		// Header read stays tight so slowloris cannot hold sockets open.

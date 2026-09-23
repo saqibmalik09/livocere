@@ -39,6 +39,7 @@ import (
 
 	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/live"
+	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
 )
@@ -54,6 +55,10 @@ const (
 const (
 	viewerTTL     = 75 * time.Second  // no heartbeat → not counted
 	hostGrace     = 180 * time.Second // no host heartbeat → host_lost
+	// hostAway: three missed host beats. The room stays open for the host to
+	// come back, but a card nobody can watch leaves the listing now — a
+	// killed app must not sit "live" on the front page for three minutes.
+	hostAway = 45 * time.Second
 	watcherTTL    = 90 * time.Second  // directory subscription per list read
 	sweepEvery    = 10 * time.Second
 	flushEvery    = 20 * time.Second
@@ -143,6 +148,7 @@ type room struct {
 	joins    atomic.Int64
 	sfuSeats atomic.Int64
 	hostSeen atomic.Int64 // unix ms
+	hidden   atomic.Bool  // host away: out of the listing until the next beat
 	lastPush atomic.Int64 // unix ms, host frame
 	lastDir  atomic.Int64 // unix ms, directory frame
 	dirty    atomic.Bool
@@ -293,9 +299,10 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 		title = title[:120]
 	}
 	tint := sanitizeTint(in.Tint)
+	// Only a cover this host uploaded (PUT /v1/live/cover) may sit on the card.
 	cover := strings.TrimSpace(in.CoverURL)
-	if len(cover) > 512 {
-		cover = ""
+	if cover != "" && !media.OwnsLiveCover(host, cover) {
+		return StartResult{}, httpx.E(http.StatusBadRequest, "invalid_cover", "Pick the cover again.")
 	}
 	audience := strings.ToLower(strings.TrimSpace(in.Audience))
 	if audience == "" {
@@ -408,6 +415,10 @@ func (s *Service) Heartbeat(user, roomID int64, mode string) Heartbeat {
 	if user == r.host {
 		r.hostSeen.Store(now)
 		r.dirty.Store(true)
+		// Back from a gap long enough to have been delisted: relist.
+		if r.hidden.CompareAndSwap(true, false) && !r.ended.Load() {
+			s.directory("upsert", s.view(r))
+		}
 	} else {
 		r.pmu.Lock()
 		if p, ok := r.present[user]; ok {
@@ -605,6 +616,9 @@ func (s *Service) Open(ctx context.Context, user int64, limit int) []RoomView {
 	rooms := make([]*room, 0, len(s.open))
 	var friendHosts []int64
 	for _, r := range s.open {
+		if r.hidden.Load() && r.host != user {
+			continue // host away; nothing to watch yet
+		}
 		rooms = append(rooms, r)
 		if r.audience == AudienceFriends && r.host != user {
 			friendHosts = append(friendHosts, r.host)
@@ -702,6 +716,11 @@ func (s *Service) sweep() {
 		if nowMs-r.hostSeen.Load() > hostGrace.Milliseconds() {
 			s.close(r, "host_lost")
 			continue
+		}
+		if nowMs-r.hostSeen.Load() > hostAway.Milliseconds() {
+			if r.hidden.CompareAndSwap(false, true) {
+				s.directory("remove", s.view(r))
+			}
 		}
 		changed := false
 		r.pmu.Lock()

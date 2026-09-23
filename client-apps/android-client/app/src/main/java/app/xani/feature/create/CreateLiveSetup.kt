@@ -1,7 +1,22 @@
 package app.xani.feature.create
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -63,8 +78,13 @@ internal data class LiveRoomConfig(
     val seats: Int,
     val hostSeat: Int,
     val bannerTint: Long,
+    /** Storage key of the gallery cover (PUT /v1/live/cover); empty → tinted card. */
+    val coverKey: String = "",
     val frontCamera: Boolean = true,
 )
+
+/** [CreateLiveFlow]'s banner index for "my picture" rather than a tint. */
+private const val BannerCover = -2
 
 private val TitleSuggestions = listOf(
     "Vibing with good music",
@@ -95,6 +115,7 @@ internal fun CreateLiveFlow(
     active: Boolean,
     onPost: () -> Unit,
 ) {
+    val context = LocalContext.current
     var step by rememberSaveable { mutableStateOf(0) } // 0 setup, 1 seats, 2 room
     var broadcast by rememberSaveable { mutableStateOf(LiveBroadcast.Video) }
     var title by rememberSaveable { mutableStateOf("") }
@@ -106,6 +127,7 @@ internal fun CreateLiveFlow(
     var hostSeat by rememberSaveable { mutableIntStateOf(0) }
     var frontCam by rememberSaveable { mutableStateOf(true) }
     val suggestions = remember { TitleSuggestions.shuffled().take(5) }
+    val cover by LiveCoverStore.state.collectAsState()
 
     val resolvedSeats = when {
         seats == -1 -> customSeats.toIntOrNull()?.coerceIn(1, 35) ?: 0
@@ -126,6 +148,9 @@ internal fun CreateLiveFlow(
         seats = if (isVideo) 0 else resolvedSeats,
         hostSeat = hostSeat,
         bannerTint = BannerTints.getOrElse(banner) { BannerTints[0] },
+        // An upload still in flight or failed falls back to the tint: going
+        // live never waits on a picture.
+        coverKey = if (banner == BannerCover) cover.key else "",
         frontCamera = frontCam,
     )
 
@@ -178,6 +203,11 @@ internal fun CreateLiveFlow(
                 onCustomSeats = { customSeats = it.filter(Char::isDigit).take(2) },
                 banner = banner,
                 onBanner = { banner = it },
+                cover = cover,
+                onPickCover = { uri ->
+                    LiveCoverStore.pick(context, uri)
+                    banner = BannerCover
+                },
                 canGoVideo = canGoVideo,
                 canNextAudio = canNextAudio,
                 onClose = onPost,
@@ -207,6 +237,8 @@ private fun LiveSetupForm(
     onCustomSeats: (String) -> Unit,
     banner: Int,
     onBanner: (Int) -> Unit,
+    cover: LiveCoverStore.State,
+    onPickCover: (Uri) -> Unit,
     canGoVideo: Boolean,
     canNextAudio: Boolean,
     onClose: () -> Unit,
@@ -304,10 +336,24 @@ private fun LiveSetupForm(
                 verticalArrangement = Arrangement.spacedBy(rdp(18)),
             ) {
                 SectionLabel(copy.t(Copy.CreateBanner))
+                // The photo picker hands over one image, no storage permission needed.
+                val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+                    if (uri != null) onPickCover(uri)
+                }
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(rdp(8)),
                 ) {
+                    CoverChip(
+                        cover = cover,
+                        selected = banner == BannerCover,
+                        label = copy.t(Copy.CreateBannerPhoto),
+                        onClick = {
+                            if (cover.preview != null && !cover.uploading) onBanner(BannerCover)
+                            else gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        onReplace = { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    )
                     BannerTints.forEachIndexed { i, tint ->
                         val on = banner == i
                         Box(
@@ -558,6 +604,63 @@ private fun LiveSetupForm(
                         fontSizeOverride = 16f,
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * First chip of the banner row: "add a photo" until one is picked, then the
+ * cut thumbnail (tap selects it, long-press picks another). A failed upload
+ * shows the picture with a warning ring so the host knows the card will fall
+ * back to a tint.
+ */
+@Composable
+private fun CoverChip(
+    cover: LiveCoverStore.State,
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit,
+    onReplace: () -> Unit,
+) {
+    val preview = cover.preview
+    val ring = when {
+        cover.error.isNotEmpty() -> Color(0xFFEF4444)
+        selected -> CreateTokens.LiveAccent
+        else -> CreateTokens.LiveAccent.copy(alpha = 0.12f)
+    }
+    Box(
+        Modifier
+            .size(rdp(88), rdp(54))
+            .clip(RoundedCornerShape(rdp(12)))
+            .border(if (selected) rdp(2) else rdp(1), ring, RoundedCornerShape(rdp(12)))
+            .background(Color.White)
+            .combinedClickable(onClick = onClick, onLongClick = onReplace),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (preview != null) {
+            Image(
+                painter = BitmapPainter(preview.asImageBitmap()),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+            if (cover.uploading) {
+                // Uploading: a dimmed picture with a small pulsing dot; no spinner library.
+                val pulse = rememberInfiniteTransition(label = "cover-up")
+                val a by pulse.animateFloat(
+                    0.35f, 1f,
+                    infiniteRepeatable(tween(600), RepeatMode.Reverse),
+                    label = "cover-dot",
+                )
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(rdp(10)).clip(CircleShape).background(Color.White.copy(alpha = a)))
+                }
+            }
+        } else {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                XaniText("+", Type.LabelBold, color = CreateTokens.LiveAccent, fontSizeOverride = 18f)
+                XaniText(label, Type.Micro, color = CreateTokens.LiveSub, fontSizeOverride = 10f)
             }
         }
     }
