@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# Deploy / refresh the Xani media plane on the Smilee droplet:
+#   TURN  → turn.smilee.online  (coturn, host network)
+#   SFU   → sfu.smilee.online   (LiveKit behind nginx TLS on 443)
+#
+# First time OR after every pull:
+#   sudo bash /root/Xani/infra/rtc/deploy.sh
+#
+# Does NOT touch identity / Postgres / MySQL / Laravel. Identity gets the same
+# secrets via update-server.sh (xani-deploy), which reads /opt/xani/rtc/.env.
+
+set -euo pipefail
+
+need_root() {
+  if [ "$(id -u)" -ne 0 ]; then
+    echo "ERROR: run as root:  sudo bash $0" >&2
+    exit 1
+  fi
+}
+need_root
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# Git root is usually /root/Xani (…/infra/rtc → …/infra → …/Xani).
+GIT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+RTC_LIVE="${RTC_LIVE:-/opt/xani/rtc}"
+ENV_FILE="$RTC_LIVE/.env"
+PUBLIC_IP="${RTC_PUBLIC_IP:-168.144.65.62}"
+TURN_HOST="${RTC_TURN_HOST:-turn.smilee.online}"
+SFU_HOST="${RTC_SFU_HOST:-sfu.smilee.online}"
+HLS_DIR="${RTC_HLS_DIR:-/var/lib/xani/live}"
+TLS_DIR="/etc/letsencrypt/live/${TURN_HOST}"
+
+echo "==> Xani RTC  turn=${TURN_HOST}  sfu=${SFU_HOST}  ip=${PUBLIC_IP}"
+
+# ─── 1) pull ─────────────────────────────────────────────────────────────────
+if [ -d "$GIT_ROOT/.git" ]; then
+  echo "==> git pull  (${GIT_ROOT})"
+  (
+    cd "$GIT_ROOT"
+    git fetch --prune origin
+    BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)"
+    if git show-ref --verify --quiet "refs/remotes/origin/${BRANCH}"; then
+      git pull --ff-only origin "$BRANCH" || true
+    elif git show-ref --verify --quiet refs/remotes/origin/main; then
+      git pull --ff-only origin main || true
+    else
+      git pull --ff-only || true
+    fi
+    echo "    HEAD $(git rev-parse --short HEAD)  $(git log -1 --pretty=%s)"
+  )
+else
+  echo "==> no .git at ${GIT_ROOT} — using local files"
+fi
+
+# ─── 2) sync compose tree into the live dir ──────────────────────────────────
+echo "==> syncing  ${SCRIPT_DIR}  →  ${RTC_LIVE}"
+mkdir -p "$RTC_LIVE" "$HLS_DIR"
+rsync -a --delete \
+  --exclude '.env' \
+  --exclude '.env.*' \
+  --exclude '*.pem' \
+  "$SCRIPT_DIR/" "$RTC_LIVE/"
+
+# ─── 3) secrets (generate once, never overwrite) ─────────────────────────────
+umask 077
+if [ ! -s "$ENV_FILE" ]; then
+  echo "==> writing ${ENV_FILE} (first run)"
+  cat > "$ENV_FILE" <<EOF
+RTC_PUBLIC_IP=${PUBLIC_IP}
+RTC_TURN_HOST=${TURN_HOST}
+RTC_SFU_HOST=${SFU_HOST}
+RTC_TURN_SECRET=$(openssl rand -hex 32)
+RTC_SFU_KEY=$(openssl rand -hex 16)
+RTC_SFU_SECRET=$(openssl rand -hex 32)
+RTC_TLS_DIR=${TLS_DIR}
+RTC_HLS_DIR=${HLS_DIR}
+EOF
+  chmod 600 "$ENV_FILE"
+else
+  echo "==> keeping existing ${ENV_FILE}"
+fi
+
+# shellcheck disable=SC1090
+set -a; . "$ENV_FILE"; set +a
+
+# ─── 4) Docker ───────────────────────────────────────────────────────────────
+if ! command -v docker >/dev/null 2>&1; then
+  echo "ERROR: docker not installed. Run: curl -fsSL https://get.docker.com | sh" >&2
+  exit 1
+fi
+if ! docker compose version >/dev/null 2>&1; then
+  echo "ERROR: docker compose plugin missing." >&2
+  exit 1
+fi
+
+# ─── 5) TLS for TURN (and shared by SFU nginx if same box) ───────────────────
+if [ ! -f "${TLS_DIR}/fullchain.pem" ] || [ ! -f "${TLS_DIR}/privkey.pem" ]; then
+  echo "==> certbot for ${TURN_HOST} and ${SFU_HOST}"
+  if ! command -v certbot >/dev/null 2>&1; then
+    DEBIAN_FRONTEND=noninteractive apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq certbot
+  fi
+  # Prefer webroot if nginx already owns 80; else standalone (stops nginx briefly).
+  if [ -d /var/www/html ] && systemctl is-active --quiet nginx 2>/dev/null; then
+    mkdir -p /var/www/html
+    certbot certonly --webroot -w /var/www/html \
+      -d "$TURN_HOST" -d "$SFU_HOST" \
+      --non-interactive --agree-tos --register-unsafely-without-email \
+      || certbot certonly --nginx -d "$TURN_HOST" -d "$SFU_HOST" \
+           --non-interactive --agree-tos --register-unsafely-without-email
+  else
+    systemctl stop nginx 2>/dev/null || true
+    certbot certonly --standalone \
+      -d "$TURN_HOST" -d "$SFU_HOST" \
+      --non-interactive --agree-tos --register-unsafely-without-email
+    systemctl start nginx 2>/dev/null || true
+  fi
+fi
+if [ ! -f "${TLS_DIR}/fullchain.pem" ]; then
+  echo "ERROR: no cert at ${TLS_DIR}. Issue one, then re-run." >&2
+  echo "  certbot certonly --nginx -d ${TURN_HOST} -d ${SFU_HOST}" >&2
+  exit 1
+fi
+
+# If SFU has its own cert dir (certbot nginx mode often does), prefer it for nginx.
+SFU_TLS="/etc/letsencrypt/live/${SFU_HOST}"
+if [ ! -f "${SFU_TLS}/fullchain.pem" ]; then
+  SFU_TLS="$TLS_DIR"
+fi
+
+# ─── 6) firewall ─────────────────────────────────────────────────────────────
+if command -v ufw >/dev/null 2>&1; then
+  ufw allow 3478/tcp comment 'xani-turn' || true
+  ufw allow 3478/udp comment 'xani-turn' || true
+  ufw allow 5349/tcp comment 'xani-turns' || true
+  ufw allow 7880/tcp comment 'xani-sfu-local' || true
+  ufw allow 7881/tcp comment 'xani-sfu-tcp' || true
+  ufw allow 49152:65535/udp comment 'xani-turn-relay' || true
+  ufw allow 50000:60000/udp comment 'xani-sfu-media' || true
+fi
+
+# ─── 7) nginx for wss://sfu.smilee.online → 127.0.0.1:7880 ───────────────────
+NGINX_SITE="/etc/nginx/sites-available/xani-sfu"
+if command -v nginx >/dev/null 2>&1; then
+  echo "==> nginx ${SFU_HOST} → 127.0.0.1:7880"
+  cat > "$NGINX_SITE" <<EOF
+# Managed by infra/rtc/deploy.sh — wss:// for LiveKit.
+map \$http_upgrade \$connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${SFU_HOST};
+    location /.well-known/acme-challenge/ { root /var/www/html; }
+    location / { return 301 https://\$host\$request_uri; }
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name ${SFU_HOST};
+
+    ssl_certificate     ${SFU_TLS}/fullchain.pem;
+    ssl_certificate_key ${SFU_TLS}/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    # LiveKit websocket + HTTP (health is GET /).
+    location / {
+        proxy_http_version 1.1;
+        proxy_set_header Host              \$host;
+        proxy_set_header X-Real-IP         \$remote_addr;
+        proxy_set_header X-Forwarded-For   \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header Upgrade           \$http_upgrade;
+        proxy_set_header Connection        \$connection_upgrade;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_pass http://127.0.0.1:7880;
+    }
+}
+EOF
+  ln -sfn "$NGINX_SITE" /etc/nginx/sites-enabled/xani-sfu
+  if nginx -t; then
+    systemctl reload nginx
+  else
+    echo "WARN: nginx -t failed; SFU site not reloaded." >&2
+  fi
+else
+  echo "WARN: nginx not installed — phones need wss:// on 443. Install nginx and re-run." >&2
+fi
+
+# ─── 8) bring containers up ──────────────────────────────────────────────────
+echo "==> docker compose up"
+(
+  cd "$RTC_LIVE"
+  docker compose --env-file "$ENV_FILE" pull
+  docker compose --env-file "$ENV_FILE" up -d
+)
+
+# ─── 9) install one-word command ─────────────────────────────────────────────
+cat > /usr/local/bin/xani-rtc-deploy <<EOF
+#!/usr/bin/env bash
+exec bash "${GIT_ROOT}/infra/rtc/deploy.sh" "\$@"
+EOF
+chmod 755 /usr/local/bin/xani-rtc-deploy
+
+# ─── 10) verify ──────────────────────────────────────────────────────────────
+echo
+docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' | grep -E 'NAMES|xani-' || docker ps
+echo
+sleep 2
+if curl -fsS --max-time 3 "http://127.0.0.1:7880/" >/dev/null 2>&1; then
+  echo "OK  SFU local  http://127.0.0.1:7880/"
+else
+  echo "WARN: SFU not answering on 7880 yet — check: docker logs xani-sfu" >&2
+fi
+if curl -fsSk --max-time 5 "https://${SFU_HOST}/" >/dev/null 2>&1; then
+  echo "OK  SFU public https://${SFU_HOST}/"
+else
+  echo "WARN: https://${SFU_HOST}/ not reachable yet (nginx / DNS / cert)." >&2
+fi
+
+echo
+echo "Secrets live in ${ENV_FILE} (chmod 600)."
+echo "Next: wire identity with the same secrets:"
+echo "  sudo bash ${GIT_ROOT}/backend-services/dev/update-server.sh"
+echo "  # or: sudo xani-deploy"
+echo
+echo "Next time RTC-only:  sudo xani-rtc-deploy"

@@ -33,6 +33,7 @@ import (
 	"xani.dev/identity/internal/migrations"
 	"xani.dev/identity/internal/notify"
 	"xani.dev/identity/internal/profile"
+	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/refdata"
 	"xani.dev/identity/internal/settings"
 	"xani.dev/identity/internal/store"
@@ -225,8 +226,10 @@ func serve() error {
 	// Calls: signalling rides the same per-user stream; media is peer-to-peer
 	// or on the SFU we run. Live rooms share the SFU token minter.
 	rtc := cfg.RTC
+	fcmSender := push.NewFromFile(os.Getenv("FCM_CREDENTIALS_FILE"), os.Getenv("FCM_PROJECT_ID"))
+	callPush := &push.Bridge{Store: st, Sender: fcmSender}
 	callSvc := call.New(call.Deps{
-		Store: st, Hub: hub, IDs: ids.Next, Presence: chatSvc,
+		Store: st, Hub: hub, IDs: ids.Next, Presence: chatSvc, Push: callPush,
 		Config: call.Config{
 			StunURLs: rtc.StunURLs, TurnHost: rtc.TurnHost, TurnSecret: rtc.TurnSecret,
 			TurnTLSPort: rtc.TurnTLSPort, TurnTTL: time.Duration(rtc.TurnTTLMin) * time.Minute,
@@ -256,7 +259,7 @@ func serve() error {
 		Addr: cfg.Addr,
 		Handler: api.New(api.Deps{
 			Auth: svc, Settings: cache, Profiles: profiles, Media: mediaSvc, Chat: chatSvc,
-			Games: gamesSvc, Calls: callSvc, Live: liveSvc, MediaBase: cfg.Media.PublicBase,
+			Games: gamesSvc, Calls: callSvc, Live: liveSvc, Store: st, MediaBase: cfg.Media.PublicBase,
 			ReconnectGrace: time.Duration(rtc.ReconnectGraceSec) * time.Second,
 		}),
 		// Header read stays tight so slowloris cannot hold sockets open.

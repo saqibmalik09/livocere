@@ -27,12 +27,14 @@ services:
       --cert=/certs/fullchain.pem
       --pkey=/certs/privkey.pem
 
+  # Host network so LiveKit (also host) can reach it at 127.0.0.1:6379.
+  # Binding only to loopback keeps Redis off the public interface.
   redis:
     image: redis:7-alpine
     container_name: xani-rtc-redis
     restart: unless-stopped
-    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
-    networks: [rtc]
+    network_mode: host
+    command: ["redis-server", "--bind", "127.0.0.1", "--protected-mode", "yes", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
 
   livekit:
     image: livekit/livekit-server:v1.8
@@ -49,10 +51,13 @@ services:
 
   # Writes the live HLS ladder the CDN serves. Only needed once a host wants
   # more viewers than RTC_LIVE_SFU_SEATS; safe to leave off until then.
+  # profiles: ["egress"] keeps it off by default — enable with:
+  #   docker compose --profile egress up -d
   livekit-egress:
     image: livekit/egress:v1.8
     container_name: xani-sfu-egress
     restart: unless-stopped
+    profiles: ["egress"]
     depends_on: [livekit, redis]
     network_mode: host
     environment:
@@ -61,6 +66,3 @@ services:
       - ./livekit/egress.yaml:/etc/egress.yaml:ro
       - ${RTC_HLS_DIR}:/out
     cap_add: [SYS_ADMIN]
-
-networks:
-  rtc: {}

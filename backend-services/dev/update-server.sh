@@ -151,6 +151,50 @@ set_env "MEDIA_MAX_VIDEO_SECONDS" "600"
 set_env "MEDIA_MAX_VIDEO_MB" "500"
 set_env "MEDIA_MAX_IMAGE_MB" "500"
 
+# ─── RTC: TURN + SFU (secrets come from /opt/xani/rtc/.env) ──────────────────
+# Run infra/rtc/deploy.sh first so that file exists. We copy the shared secrets
+# into identity's env; never invent new ones here or TURN verification breaks.
+RTC_ENV="/opt/xani/rtc/.env"
+if [ -s "$RTC_ENV" ]; then
+  echo "==> wiring RTC from ${RTC_ENV}"
+  # shellcheck disable=SC1090
+  set -a; . "$RTC_ENV"; set +a
+  set_env "RTC_TURN_HOST" "${RTC_TURN_HOST:-turn.smilee.online}"
+  set_env "RTC_TURN_SECRET" "${RTC_TURN_SECRET}"
+  set_env "RTC_TURN_TLS_PORT" "5349"
+  set_env "RTC_SFU_URL" "wss://${RTC_SFU_HOST:-sfu.smilee.online}"
+  # Prefer the host from the RTC env file; fall back to the smilee hostname.
+  set_env "RTC_SFU_KEY" "${RTC_SFU_KEY}"
+  set_env "RTC_SFU_SECRET" "${RTC_SFU_SECRET}"
+  set_env "RTC_STUN_URLS" "stun:stun.l.google.com:19302,stun:${RTC_TURN_HOST:-turn.smilee.online}:3478"
+  # HLS origin path once egress is enabled; empty is fine until then.
+  ensure_env "RTC_LIVE_HLS_BASE" "https://sfu.smilee.online/live"
+  ensure_env "RTC_LIVE_SFU_SEATS" "500"
+  ensure_env "RTC_RING_TIMEOUT_SEC" "60"
+  ensure_env "RTC_RECONNECT_GRACE_SEC" "150"
+else
+  echo "WARN: ${RTC_ENV} missing — run: sudo bash ${GIT_ROOT}/infra/rtc/deploy.sh" >&2
+  echo "      identity will start but group/live and NAT'd 1:1 calls need TURN/SFU." >&2
+fi
+
+# ─── FCM: incoming-call push when the app is backgrounded / closed ───────────
+# Drop the Firebase service-account JSON on the box once:
+#   /opt/xani/secrets/firebase-fcm.json
+# Project id is read from the JSON; nothing else is hardcoded.
+FCM_CREDS="${FCM_CREDENTIALS_FILE:-/opt/xani/secrets/firebase-fcm.json}"
+if [ -s "$FCM_CREDS" ]; then
+  chmod 600 "$FCM_CREDS"
+  chown xani:xani "$FCM_CREDS" 2>/dev/null || true
+  set_env "FCM_CREDENTIALS_FILE" "$FCM_CREDS"
+  # Optional override if the JSON's project_id is wrong for this app.
+  ensure_env "FCM_PROJECT_ID" ""
+  echo "==> FCM credentials present (${FCM_CREDS})"
+else
+  ensure_env "FCM_CREDENTIALS_FILE" ""
+  echo "WARN: no FCM service account at ${FCM_CREDS}" >&2
+  echo "      upload Firebase Admin JSON there, then re-run xani-deploy." >&2
+fi
+
 mkdir -p "$MEDIA_ROOT" "$MEDIA_WORK"
 chown -R xani:xani "$MEDIA_ROOT" "$MEDIA_WORK"
 chmod 755 "$MEDIA_ROOT"

@@ -35,6 +35,7 @@ type handlers struct {
 	games     *games.Service
 	calls     *call.Service
 	live      *broadcast.Service
+	store     *store.Store
 	// mediaBase is the public prefix clients put in front of relative media
 	// keys; reported in /v1/config, never stored in a row.
 	mediaBase string
@@ -53,6 +54,7 @@ type Deps struct {
 	Games          *games.Service
 	Calls          *call.Service
 	Live           *broadcast.Service
+	Store          *store.Store
 	MediaBase      string
 	ReconnectGrace time.Duration
 }
@@ -62,8 +64,8 @@ func New(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	h := &handlers{
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
-		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, mediaBase: d.MediaBase,
-		reconnectGrace: d.ReconnectGrace,
+		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, store: d.Store,
+		mediaBase: d.MediaBase, reconnectGrace: d.ReconnectGrace,
 	}
 
 	// Limits are per IP+route. Codes and password attempts are the cheapest
@@ -116,6 +118,7 @@ func New(d Deps) http.Handler {
 
 	// ─── authenticated: self service ───────────────────────────────────────
 	get("/v1/auth/me", readLimit, h.authed(h.me))
+	post("/v1/devices/push-token", loginLimit, h.authed(h.pushToken))
 	post("/v1/auth/password/activate", loginLimit, h.authed(h.activatePassword))
 	post("/v1/auth/password/change", loginLimit, h.authed(h.changePassword))
 	post("/v1/auth/profile/complete", loginLimit, h.authed(h.completeSocialProfile))

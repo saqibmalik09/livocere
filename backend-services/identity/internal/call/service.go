@@ -45,6 +45,12 @@ type Presence interface {
 	Online(userID int64) bool
 }
 
+// Pusher wakes a closed/backgrounded phone for an incoming call. Optional:
+// nil means SSE-only (online devices still ring).
+type Pusher interface {
+	PushCallInvite(ctx context.Context, userID int64, view CallView)
+}
+
 // Config is the operator policy, env-sourced.
 type Config struct {
 	StunURLs []string
@@ -71,6 +77,7 @@ type Deps struct {
 	Hub      *live.Hub
 	IDs      func() int64
 	Presence Presence
+	Push     Pusher // optional
 	Config   Config
 }
 
@@ -80,6 +87,7 @@ type Service struct {
 	hub      *live.Hub
 	ids      func() int64
 	presence Presence
+	push     Pusher
 	reg      *registry
 	rooms    RoomTokens // nil when no SFU is configured
 
@@ -116,7 +124,7 @@ func New(d Deps) *Service {
 		c.TurnTTL = 6 * time.Hour
 	}
 	s := &Service{
-		st: d.Store, hub: d.Hub, ids: d.IDs, presence: d.Presence,
+		st: d.Store, hub: d.Hub, ids: d.IDs, presence: d.Presence, push: d.Push,
 		reg:  newRegistry(),
 		stun: c.StunURLs,
 		turn: turnConfig{Host: c.TurnHost, Secret: c.TurnSecret, TTL: c.TurnTTL, TLSPort: c.TurnTLSPort},
@@ -352,6 +360,10 @@ func (s *Service) Start(ctx context.Context, caller, device, convID int64, kind 
 	for _, id := range callees {
 		if c.Parts[id].State == PartInvited {
 			s.publish(id, KindInvite, view)
+			// Closed-app ring: SSE only reaches online sockets; FCM covers the rest.
+			if s.push != nil {
+				s.push.PushCallInvite(ctx, id, view)
+			}
 		}
 	}
 	c.mu.Lock()
@@ -640,6 +652,9 @@ func (s *Service) Add(ctx context.Context, user, device, callID, newUser int64) 
 	}
 	view := s.viewWith(c, brief)
 	s.publish(newUser, KindInvite, view)
+	if s.push != nil {
+		s.push.PushCallInvite(ctx, newUser, view)
+	}
 	s.roster(c, newUser, PartInvited)
 
 	// A fresh ring window for the newcomer only: the call itself stays active.

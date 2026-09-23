@@ -80,7 +80,9 @@ runs the call state machine and bitrate ladder tests. Pass
 
 ## What is not here yet
 
-- OS push for an incoming call when the app is closed (FCM / APNs VoIP). The
-  server publishes `call_invite`; wiring the push transport is the next item.
+- Client Firebase Messaging wiring (post token to `/v1/devices/push-token`). Server
+  FCM send is ready once `/opt/xani/secrets/firebase-fcm.json` is uploaded —
+  see [SMILEE.md](SMILEE.md).
 - Group-call grid UI (today the call surface shows one remote participant big and
   the rest as a count; the room engine already exposes every participant's view).
+- OS push for iOS VoIP (APNs PushKit) — FCM alert path works; PushKit is a later polish.
