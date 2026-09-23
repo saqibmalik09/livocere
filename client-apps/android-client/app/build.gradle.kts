@@ -137,9 +137,9 @@ dependencies {
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
 
     if (rtcEnabled) {
-        // Our own media stack: libwebrtc (Google's open-source engine, built from
-        // source in native-core/xani-rtc/third_party) and the SFU client for rooms.
-        // Both are AARs dropped into app/libs by the native build; no hosted service.
+        // Self-hosted SFU (infra/rtc) + libwebrtc via LiveKit's client AAR.
+        // Optional local AARs in app/libs still win for a custom webrtc build.
+        implementation("io.livekit:livekit-android:2.28.1")
         implementation(fileTree("libs") { include("*.aar") })
     }
 

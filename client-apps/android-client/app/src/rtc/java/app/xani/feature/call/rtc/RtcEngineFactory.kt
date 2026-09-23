@@ -6,11 +6,11 @@ import app.xani.core.net.IceServerData
 import app.xani.feature.call.RtcEngine
 import app.xani.feature.call.RtcPeer
 import app.xani.feature.call.RtcRoom
-import org.webrtc.DefaultVideoDecoderFactory
-import org.webrtc.DefaultVideoEncoderFactory
-import org.webrtc.EglBase
-import org.webrtc.PeerConnectionFactory
-import org.webrtc.audio.JavaAudioDeviceModule
+import livekit.org.webrtc.DefaultVideoDecoderFactory
+import livekit.org.webrtc.DefaultVideoEncoderFactory
+import livekit.org.webrtc.EglBase
+import livekit.org.webrtc.PeerConnectionFactory
+import livekit.org.webrtc.audio.JavaAudioDeviceModule
 
 /**
  * Real media stack (compiled only with `XANI_RTC=1`). libwebrtc for 1:1 with

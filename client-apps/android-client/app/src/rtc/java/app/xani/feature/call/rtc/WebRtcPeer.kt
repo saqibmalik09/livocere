@@ -7,23 +7,23 @@ import app.xani.core.net.IceServerData
 import app.xani.feature.call.RtcLink
 import app.xani.feature.call.RtcPeer
 import org.json.JSONObject
-import org.webrtc.Camera2Enumerator
-import org.webrtc.CameraVideoCapturer
-import org.webrtc.DataChannel
-import org.webrtc.IceCandidate
-import org.webrtc.MediaConstraints
-import org.webrtc.MediaStream
-import org.webrtc.PeerConnection
-import org.webrtc.RendererCommon
-import org.webrtc.RtpParameters
-import org.webrtc.RtpReceiver
-import org.webrtc.RtpSender
-import org.webrtc.SdpObserver
-import org.webrtc.SessionDescription
-import org.webrtc.SurfaceTextureHelper
-import org.webrtc.SurfaceViewRenderer
-import org.webrtc.VideoSource
-import org.webrtc.VideoTrack
+import livekit.org.webrtc.Camera2Enumerator
+import livekit.org.webrtc.CameraVideoCapturer
+import livekit.org.webrtc.DataChannel
+import livekit.org.webrtc.IceCandidate
+import livekit.org.webrtc.MediaConstraints
+import livekit.org.webrtc.MediaStream
+import livekit.org.webrtc.PeerConnection
+import livekit.org.webrtc.RendererCommon
+import livekit.org.webrtc.RtpParameters
+import livekit.org.webrtc.RtpReceiver
+import livekit.org.webrtc.RtpSender
+import livekit.org.webrtc.SdpObserver
+import livekit.org.webrtc.SessionDescription
+import livekit.org.webrtc.SurfaceTextureHelper
+import livekit.org.webrtc.SurfaceViewRenderer
+import livekit.org.webrtc.VideoSource
+import livekit.org.webrtc.VideoTrack
 
 /**
  * One libwebrtc PeerConnection: Unified Plan, bundled, RTCP-muxed, continual ICE

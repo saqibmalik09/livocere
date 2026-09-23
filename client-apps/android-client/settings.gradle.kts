@@ -11,6 +11,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // LiveKit pulls AudioSwitch from JitPack.
+        maven(url = "https://jitpack.io")
     }
 }
 
