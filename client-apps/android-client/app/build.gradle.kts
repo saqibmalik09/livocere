@@ -13,6 +13,8 @@ fun brand(key: String, fallback: String): String =
         ?: providers.gradleProperty(key).orNull?.takeIf { it.isNotBlank() }
         ?: fallback
 
+val rtcEnabled = brand("XANI_RTC", "0") == "1"
+
 android {
     namespace = "app.xani"
     compileSdk = 37
@@ -37,6 +39,11 @@ android {
         vectorDrawables.useSupportLibrary = false
     }
 
+    // Media stack for calls/live. `XANI_RTC=1` (env or gradle.properties) compiles
+    // the libwebrtc + SFU client adapter from src/rtc; otherwise src/rtc-stub reports
+    // calling as unavailable and the build needs no native artifacts.
+    sourceSets["main"].kotlin.srcDir(if (rtcEnabled) "src/rtc/java" else "src/rtc-stub/java")
+
     buildTypes {
         debug {
             // Lets a debug build sit alongside a store build on the same device, which
@@ -48,10 +55,14 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            isDebuggable = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            // Installable release APK for sideload/share. Swap to a Play upload
+            // keystore before store submission (keystore.properties + signingConfigs.release).
+            signingConfig = signingConfigs.getByName("debug")
         }
 
         /**
@@ -124,6 +135,13 @@ dependencies {
     // will not do it itself. Without this, the first run of every install interprets
     // and JITs the entire startup path.
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+
+    if (rtcEnabled) {
+        // Our own media stack: libwebrtc (Google's open-source engine, built from
+        // source in native-core/xani-rtc/third_party) and the SFU client for rooms.
+        // Both are AARs dropped into app/libs by the native build; no hosted service.
+        implementation(fileTree("libs") { include("*.aar") })
+    }
 
     debugImplementation(bom)
     debugImplementation("androidx.compose.ui:ui-tooling")

@@ -1,0 +1,12 @@
+# LiveKit egress: turns a live room into the HLS ladder the CDN serves.
+# Output lands in /out/<room>/, which nginx or the CDN origin exposes at
+# RTC_LIVE_HLS_BASE. The identity service builds <base>/<room>/index.m3u8.
+api_key: ${RTC_SFU_KEY}
+api_secret: ${RTC_SFU_SECRET}
+ws_url: ws://127.0.0.1:7880
+redis:
+  address: 127.0.0.1:6379
+log_level: warn
+# Low-latency segments: 2 s parts, 6 s window. Village viewers get audio-first
+# because the ladder starts at an audio-only rendition.
+segment_duration: 2

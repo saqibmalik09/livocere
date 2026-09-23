@@ -51,6 +51,17 @@ object LiveFeed {
     /** Everything chat: messages, receipts, reactions, typing, presence, settings. */
     val chat: SharedFlow<ChatEvent> = _chat
 
+    private val _call = MutableSharedFlow<CallEvent>(
+        replay = 0,
+        // ICE trickles dozens of candidates in the first second of a call; none
+        // may be shed or the connection takes the slow path.
+        extraBufferCapacity = 256,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /** Call signalling and live-room frames: invite, accept, SDP/ICE relay, end. */
+    val call: SharedFlow<CallEvent> = _call
+
     /** Connection state, so the thread header can say "Connecting…" honestly. */
     private val _connected = kotlinx.coroutines.flow.MutableStateFlow(false)
     val connected: kotlinx.coroutines.flow.StateFlow<Boolean> = _connected
@@ -124,6 +135,7 @@ object LiveFeed {
                         onProfileViews = { _profileViews.tryEmit(it) },
                         onResync = { _resync.tryEmit(Unit); _chat.tryEmit(ChatEvent.Resync) },
                         onChat = { name, data -> ChatEvent.from(name, data)?.let { _chat.tryEmit(it) } },
+                        onCall = { name, data -> CallEvent.from(name, data)?.let { _call.tryEmit(it) } },
                     )
                 } finally {
                     _connected.value = false

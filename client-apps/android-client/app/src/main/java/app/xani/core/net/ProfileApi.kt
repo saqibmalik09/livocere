@@ -197,6 +197,7 @@ class ProfileApi internal constructor(private val api: ApiClient) {
         onProfileViews: (Long) -> Unit,
         onResync: () -> Unit,
         onChat: (name: String, data: JSONObject) -> Unit = { _, _ -> },
+        onCall: (name: String, data: JSONObject) -> Unit = { _, _ -> },
     ) = api.stream("/v1/profile/stream") { name, json ->
         val data = json.obj("data") ?: JSONObject()
         when (name) {
@@ -212,7 +213,11 @@ class ProfileApi internal constructor(private val api: ApiClient) {
             "profile_views" -> onProfileViews(data.long("profile_views"))
             "resync" -> onResync()
             // Chat rides the same connection: one socket per device.
-            else -> if (name.startsWith("chat_")) onChat(name, data)
+            else -> when {
+                name.startsWith("chat_") -> onChat(name, data)
+                // Call signalling and live-room frames share the socket too.
+                name.startsWith("call_") || name.startsWith("live_") -> onCall(name, data)
+            }
         }
     }
 }

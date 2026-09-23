@@ -13,6 +13,8 @@ import (
 
 	"xani.dev/identity/internal/auth"
 	"xani.dev/identity/internal/authz"
+	"xani.dev/identity/internal/broadcast"
+	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/chat"
 	"xani.dev/identity/internal/games"
 	"xani.dev/identity/internal/media"
@@ -31,20 +33,28 @@ type handlers struct {
 	media     *media.Service
 	chat      *chat.Service
 	games     *games.Service
+	calls     *call.Service
+	live      *broadcast.Service
 	// mediaBase is the public prefix clients put in front of relative media
 	// keys; reported in /v1/config, never stored in a row.
 	mediaBase string
+	// reconnectGrace is the one "Reconnecting…" budget every call and live
+	// viewer shares, so no side gives up before the other.
+	reconnectGrace time.Duration
 }
 
 // Deps is everything the router needs.
 type Deps struct {
-	Auth      *auth.Service
-	Settings  *settings.Cache
-	Profiles  *profile.Service
-	Media     *media.Service
-	Chat      *chat.Service
-	Games     *games.Service
-	MediaBase string
+	Auth           *auth.Service
+	Settings       *settings.Cache
+	Profiles       *profile.Service
+	Media          *media.Service
+	Chat           *chat.Service
+	Games          *games.Service
+	Calls          *call.Service
+	Live           *broadcast.Service
+	MediaBase      string
+	ReconnectGrace time.Duration
 }
 
 // New builds the router with rate limits on the abuse-prone routes.
@@ -52,7 +62,8 @@ func New(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	h := &handlers{
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
-		chat: d.Chat, games: d.Games, mediaBase: d.MediaBase,
+		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, mediaBase: d.MediaBase,
+		reconnectGrace: d.ReconnectGrace,
 	}
 
 	// Limits are per IP+route. Codes and password attempts are the cheapest
@@ -193,6 +204,33 @@ func New(d Deps) http.Handler {
 	post("/v1/messages/{id}/react", typeLimit, h.authed(h.messageReact))
 	post("/v1/messages/{id}/edit", loginLimit, h.authed(h.messageEdit))
 	del("/v1/messages/{id}", loginLimit, h.authed(h.messageUnsend))
+
+	// ─── authenticated: calls ──────────────────────────────────────────────
+	// Signalling only; media is peer-to-peer or on the SFU. Ring/accept/end
+	// arrive on the other side as call_* frames on /v1/profile/stream. SDP and
+	// ICE relay at the typing budget: a connecting call trickles dozens of
+	// candidates in its first second, and that is a person, not abuse.
+	post("/v1/calls", loginLimit, h.authed(h.callStart))
+	get("/v1/calls/ice", readLimit, h.authed(h.callIce))
+	get("/v1/calls/{id}", readLimit, h.authed(h.callGet))
+	post("/v1/calls/{id}/ring", typeLimit, h.authed(h.callRing))
+	post("/v1/calls/{id}/accept", loginLimit, h.authed(h.callAccept))
+	post("/v1/calls/{id}/reject", loginLimit, h.authed(h.callReject))
+	post("/v1/calls/{id}/end", typeLimit, h.authed(h.callEnd))
+	post("/v1/calls/{id}/signal", typeLimit, h.authed(h.callSignal))
+	post("/v1/calls/{id}/add", loginLimit, h.authed(h.callAdd))
+
+	// ─── authenticated: live rooms ─────────────────────────────────────────
+	// Host publishes to the SFU; viewers get an SFU seat while they last and
+	// the CDN manifest after. Joins are the thundering-herd route when a big
+	// host goes live, so they run at the typing budget.
+	post("/v1/live/rooms", loginLimit, h.authed(h.liveStart))
+	get("/v1/live/rooms", readLimit, h.authed(h.liveOpen))
+	get("/v1/live/rooms/{id}", readLimit, h.authed(h.liveGet))
+	post("/v1/live/rooms/{id}/join", typeLimit, h.authed(h.liveJoin))
+	post("/v1/live/rooms/{id}/leave", typeLimit, h.authed(h.liveLeave))
+	post("/v1/live/rooms/{id}/end", loginLimit, h.authed(h.liveEnd))
+	post("/v1/live/rooms/{id}/guest", loginLimit, h.authed(h.liveGuest))
 
 	// ─── games (Wave tenant + catalog) ─────────────────────────────────────
 	// Catalog is an authenticated read so only signed-in users see playable

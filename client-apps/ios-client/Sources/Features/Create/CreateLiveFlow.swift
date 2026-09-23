@@ -491,9 +491,13 @@ private struct LiveRoomView: View {
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
     @State private var elapsed = 0
-    @State private var viewers = 143
-    @State private var micOn = true
-    @State private var camOn = true
+    // The broadcast itself: the session owns the room, the SFU seat and the
+    // camera once it publishes; this screen renders it.
+    @ObservedObject private var live = LiveSession.shared
+    private var viewers: Int { Int(live.state?.viewers ?? 0) }
+    private var micOn: Bool { live.state?.muted != true }
+    private var camOn: Bool { live.state?.cameraOff != true }
+    private var publishing: Bool { live.state?.phase == .live || live.state?.phase == .reconnecting }
     @State private var draft = ""
     @State private var messages: [(id: Int, user: String, text: String, tint: Color)] = [
         (1, "alex_v", "Hey! Just joined", Color(rgb: 0xA78BFA)),
@@ -506,8 +510,13 @@ private struct LiveRoomView: View {
     var body: some View {
         ZStack {
             if config.isVideo && camOn {
-                CameraPreview(front: config.frontCamera, enabled: active)
-                    .ignoresSafeArea()
+                if let host = LiveSession.shared.localView() {
+                    // The engine owns the camera while publishing; paint its preview.
+                    PlatformView(view: host).ignoresSafeArea()
+                } else {
+                    CameraPreview(front: config.frontCamera, enabled: active && !publishing)
+                        .ignoresSafeArea()
+                }
             } else if !config.isVideo {
                 CreateTokens.liveSetupWash.ignoresSafeArea()
                 VStack(spacing: 12 * scale) {
@@ -645,11 +654,11 @@ private struct LiveRoomView: View {
                     toolBtn(active: true) { games.showSheet = true } icon: {
                         GamesGlyph(on: true, side: 20 * scale)
                     }
-                    toolBtn(active: micOn) { micOn.toggle() } icon: {
+                    toolBtn(active: micOn) { LiveSession.shared.toggleMute() } icon: {
                         CreateIco.mic(micOn ? .white : Color.white.opacity(0.35), side: 18 * scale, off: !micOn)
                     }
                     if config.isVideo {
-                        toolBtn(active: camOn) { camOn.toggle() } icon: {
+                        toolBtn(active: camOn) { LiveSession.shared.toggleCamera() } icon: {
                             CreateIco.cam(camOn ? .white : Color.white.opacity(0.35), side: 18 * scale, off: !camOn)
                         }
                     }
@@ -678,12 +687,10 @@ private struct LiveRoomView: View {
                 elapsed = Int(Date().timeIntervalSince(start))
             }
         }
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 8_000_000_000)
-                viewers = max(10, viewers + Int.random(in: -2...4))
-            }
-        }
+        .onAppear { LiveSession.shared.goLive(video: config.isVideo, title: config.title) }
+        .onDisappear { LiveSession.shared.leave() }
+        // The server ended the room (or the media stack is missing): leave the surface.
+        .onChange(of: live.state?.phase) { phase in if phase == .ended { onEnd() } }
     }
 
     private func toolBtn(active: Bool, action: @escaping () -> Void, @ViewBuilder icon: () -> some View) -> some View {

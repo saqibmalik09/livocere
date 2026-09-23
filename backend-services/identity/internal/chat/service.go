@@ -697,6 +697,10 @@ func (s *Service) Report(ctx context.Context, userID, other, convID, msgID int64
 // Connected notes one more device of userID holds a stream.
 func (s *Service) Connected(userID int64) { s.presence.connected(userID) }
 
+// Online reports whether any of userID's devices holds a stream right now.
+// Calls use it to say "Ringing" only when a phone can actually ring.
+func (s *Service) Online(userID int64) bool { return s.presence.online(userID) }
+
 // Disconnected notes a device left; the last one flips the person offline.
 func (s *Service) Disconnected(userID int64) { s.presence.disconnected(userID) }
 

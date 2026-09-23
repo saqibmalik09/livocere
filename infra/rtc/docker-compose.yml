@@ -1,0 +1,66 @@
+# Xani media plane: TURN relay + SFU + the Redis the SFU uses to run as a
+# cluster. Signalling stays in the identity service; nothing here stores user
+# data. Copy .env.example to .env, fill the secrets, open the ports, run:
+#
+#   docker compose up -d
+#
+# One box is enough to ship. Scaling is more copies of the same file on more
+# boxes behind DNS (TURN) and a shared Redis (LiveKit); no config changes.
+services:
+  coturn:
+    image: coturn/coturn:4.6
+    container_name: xani-turn
+    restart: unless-stopped
+    network_mode: host            # TURN needs the real interface for relay ports
+    volumes:
+      - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - ${RTC_TLS_DIR}:/certs:ro
+    environment:
+      - TURN_HOST=${RTC_TURN_HOST}
+      - TURN_SECRET=${RTC_TURN_SECRET}
+      - TURN_PUBLIC_IP=${RTC_PUBLIC_IP}
+    command: >
+      -c /etc/coturn/turnserver.conf
+      --realm=${RTC_TURN_HOST}
+      --static-auth-secret=${RTC_TURN_SECRET}
+      --external-ip=${RTC_PUBLIC_IP}
+      --cert=/certs/fullchain.pem
+      --pkey=/certs/privkey.pem
+
+  redis:
+    image: redis:7-alpine
+    container_name: xani-rtc-redis
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    networks: [rtc]
+
+  livekit:
+    image: livekit/livekit-server:v1.8
+    container_name: xani-sfu
+    restart: unless-stopped
+    depends_on: [redis]
+    network_mode: host            # WebRTC UDP range must not be NATed by Docker
+    volumes:
+      - ./livekit/livekit.yaml:/etc/livekit.yaml:ro
+    environment:
+      - LIVEKIT_KEYS=${RTC_SFU_KEY}: ${RTC_SFU_SECRET}
+      - REDIS_ADDR=127.0.0.1:6379
+    command: ["--config", "/etc/livekit.yaml", "--node-ip", "${RTC_PUBLIC_IP}"]
+
+  # Writes the live HLS ladder the CDN serves. Only needed once a host wants
+  # more viewers than RTC_LIVE_SFU_SEATS; safe to leave off until then.
+  livekit-egress:
+    image: livekit/egress:v1.8
+    container_name: xani-sfu-egress
+    restart: unless-stopped
+    depends_on: [livekit, redis]
+    network_mode: host
+    environment:
+      - EGRESS_CONFIG_FILE=/etc/egress.yaml
+    volumes:
+      - ./livekit/egress.yaml:/etc/egress.yaml:ro
+      - ${RTC_HLS_DIR}:/out
+    cap_add: [SYS_ADMIN]
+
+networks:
+  rtc: {}

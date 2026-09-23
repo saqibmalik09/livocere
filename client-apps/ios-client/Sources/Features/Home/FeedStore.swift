@@ -67,6 +67,8 @@ struct LiveTile: Identifiable, Equatable {
     var diamonds: String = "0"
     var kind: LiveKind = .video
     var pk: Bool = false
+    /// Server live room; 0 for a tile that has no broadcast behind it yet.
+    var roomId: Int64 = 0
 }
 
 struct LiveCountry: Identifiable, Equatable {

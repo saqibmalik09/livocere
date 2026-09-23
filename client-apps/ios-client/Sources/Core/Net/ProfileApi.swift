@@ -140,6 +140,7 @@ struct ProfileApi {
         onPostGone: @escaping @Sendable (Int64) -> Void = { _ in },
         onCounts: @escaping @Sendable (Int64, LiveCounts) -> Void = { _, _ in },
         onChat: @escaping @Sendable (ChatEvent) -> Void = { _ in },
+        onCall: @escaping @Sendable (CallEvent) -> Void = { _ in },
         onProfileViews: @escaping @Sendable (Int64) -> Void = { _ in },
         onOpen: @escaping @Sendable () -> Void = {},
         onResync: @escaping @Sendable () -> Void
@@ -148,6 +149,11 @@ struct ProfileApi {
             // Chat rides the same socket under its own prefix.
             if name.hasPrefix("chat_") {
                 if let ev = ChatEvent.decode(name: name, data: data) { onChat(ev) }
+                return
+            }
+            // Call signalling and live-room frames share the socket too.
+            if name.hasPrefix("call_") || name.hasPrefix("live_") {
+                if let ev = CallEvent.decode(name: name, data: data) { onCall(ev) }
                 return
             }
             // The decoder is built per frame rather than captured: a stream handler

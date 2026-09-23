@@ -24,6 +24,7 @@ import app.xani.core.isolate.FeatureGate
 import app.xani.core.net.AppForeground
 import app.xani.core.net.LiveFeed
 import kotlinx.coroutines.flow.collectLatest
+import app.xani.feature.call.CallHost
 import app.xani.feature.create.CreateScreen
 import app.xani.feature.games.GamesScreen
 import app.xani.feature.home.HomeScreen
@@ -198,6 +199,10 @@ fun MainShell() {
             if (tab != MainTab.Create && person == null) {
                 PostingStrip(copy = copy, modifier = Modifier.align(Alignment.TopCenter).zIndex(3f))
             }
+
+            // Calls cover everything, including the person sheet and the bar,
+            // and survive tab switches because the controller owns them.
+            CallHost(copy = copy, device = device)
 
             if (!hideBar) {
                 MainBottomBar(

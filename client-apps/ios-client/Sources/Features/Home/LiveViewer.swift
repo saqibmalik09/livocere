@@ -16,6 +16,7 @@ struct LiveViewerScreen: View {
     @State private var msgSeq = 100
     @State private var heartSeq = 0
     @StateObject private var games = LiveGamesModel()
+    @ObservedObject private var live = LiveSession.shared
     @State private var chat: [(id: Int, user: String, text: String, tint: Color)] = [
         (1, "alex99", "fire stream 🔥", Color(rgb: 0xF472B6)),
         (2, "zara_k", "omg I love this!", Color(rgb: 0x34D399)),
@@ -37,6 +38,23 @@ struct LiveViewerScreen: View {
             LinearGradient(colors: [color.opacity(0.75), Color(rgb: 0x07070F), color.opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing)
                 .ignoresSafeArea()
             AppText(stream.initials, style: Type.wordmark, color: Color.white.opacity(0.14), sizeOverride: 88)
+
+            // The broadcast when the tile has a room (SFU seat or the CDN
+            // playlist, whichever the server handed us); the wash until then.
+            if stream.roomId != 0, let session = live.state, session.roomId == stream.roomId {
+                if session.transport == "sfu" {
+                    if let host = LiveSession.shared.hostView() { PlatformView(view: host).ignoresSafeArea() }
+                } else if !session.hlsUrl.isEmpty {
+                    HlsPlayerView(url: session.hlsUrl).ignoresSafeArea()
+                }
+                if session.phase == .connecting || session.phase == .reconnecting {
+                    VStack {
+                        Spacer()
+                        AppText(Copy.t(session.phase == .reconnecting ? .callReconnecting : .inboxConnecting), style: Type.labelBold, color: Color.white.opacity(0.7))
+                            .padding(.bottom, 160 * scale)
+                    }
+                }
+            }
 
             LinearGradient(
                 stops: [
@@ -98,7 +116,9 @@ struct LiveViewerScreen: View {
         .opacity(abs(swipeY) > 1 ? max(0.3, 1 - abs(swipeY) / 200) : 1)
         .onAppear {
             withAnimation(.easeInOut(duration: 0.36)) { slide = 0 }
+            if stream.roomId != 0 { LiveSession.shared.watch(roomId: stream.roomId) }
         }
+        .onDisappear { if stream.roomId != 0 { LiveSession.shared.leave() } }
         .task(id: stream.id) {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_200_000_000)

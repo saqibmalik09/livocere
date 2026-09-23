@@ -1,0 +1,321 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"xani.dev/identity/internal/call"
+	"xani.dev/pkg/httpx"
+)
+
+// Signalling frames carry SDP; 64 KiB covers the largest offer with room.
+const callBody = 72 << 10
+
+// callStart places a call. Body: {"conversation_id","kind","client_id","relay_only"}.
+// Every callee in the chat rings; the reply is the call, ICE servers and, for
+// a group, the caller's room token.
+func (h *handlers) callStart(w http.ResponseWriter, r *http.Request, p principal) {
+	if h.calls == nil {
+		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "calls_unavailable", "Calling is not available right now."))
+		return
+	}
+	var req struct {
+		ConversationID string `json:"conversation_id"`
+		Kind           string `json:"kind"`
+		ClientID       string `json:"client_id"`
+		RelayOnly      bool   `json:"relay_only"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	conv, _ := strconv.ParseInt(strings.TrimSpace(req.ConversationID), 10, 64)
+	res, err := h.calls.Start(r.Context(), p.UserID, p.DeviceID, conv, call.Kind(req.Kind), req.ClientID, req.RelayOnly)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Calling.", res)
+}
+
+// callGet is the resume read after a network hole.
+func (h *handlers) callGet(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	view, err := h.calls.Get(r.Context(), p.UserID, id)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"call": view})
+}
+
+// callRing: this device is showing the incoming screen.
+func (h *handlers) callRing(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if err := h.calls.Ring(r.Context(), p.UserID, p.DeviceID, id); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", nil)
+}
+
+// callAccept joins. Body: {"relay_only"}. Reply: call, ICE, room token (group).
+func (h *handlers) callAccept(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		RelayOnly bool `json:"relay_only"`
+	}
+	if r.ContentLength > 0 {
+		if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+	}
+	res, err := h.calls.Accept(r.Context(), p.UserID, p.DeviceID, id, req.RelayOnly)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Joined.", res)
+}
+
+// callReject declines. Body: {"reason": "declined"|"busy"}.
+func (h *handlers) callReject(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	if r.ContentLength > 0 {
+		if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+	}
+	if err := h.calls.Reject(r.Context(), p.UserID, p.DeviceID, id, req.Reason); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", nil)
+}
+
+// callEnd hangs up. Body: {"reason": "hangup"|"lost"|"failed"}. Idempotent.
+func (h *handlers) callEnd(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	if r.ContentLength > 0 {
+		if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+	}
+	if err := h.calls.End(r.Context(), p.UserID, p.DeviceID, id, req.Reason); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", nil)
+}
+
+// callSignal relays SDP / ICE. Body: {"to_user","to_device","type","payload"}.
+// The payload is forwarded as-is and never logged.
+func (h *handlers) callSignal(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		ToUser   string          `json:"to_user"`
+		ToDevice string          `json:"to_device"`
+		Type     string          `json:"type"`
+		Payload  json.RawMessage `json:"payload"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, callBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	toUser, _ := strconv.ParseInt(strings.TrimSpace(req.ToUser), 10, 64)
+	toDevice, _ := strconv.ParseInt(strings.TrimSpace(req.ToDevice), 10, 64)
+	if err := h.calls.Signal(r.Context(), p.UserID, p.DeviceID, id, call.SignalInput{
+		ToUser: toUser, ToDevice: toDevice, Type: req.Type, Payload: req.Payload,
+	}); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", nil)
+}
+
+// callAdd brings someone into an active call. Body: {"user_id"}. Reply
+// carries the caller's own room token when the call just became a group.
+func (h *handlers) callAdd(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		UserID string `json:"user_id"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	user, _ := strconv.ParseInt(strings.TrimSpace(req.UserID), 10, 64)
+	room, err := h.calls.Add(r.Context(), p.UserID, p.DeviceID, id, user)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	data := map[string]any{}
+	if room != nil {
+		data["room"] = room
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Invited.", data)
+}
+
+// callIce refreshes TURN credentials for a long call.
+func (h *handlers) callIce(w http.ResponseWriter, r *http.Request, p principal) {
+	if h.calls == nil {
+		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "calls_unavailable", "Calling is not available right now."))
+		return
+	}
+	relay := r.URL.Query().Get("relay_only") == "1"
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"ice": h.calls.Ice(p.UserID, relay)})
+}
+
+// ─── live ────────────────────────────────────────────────────────────────────
+
+func (h *handlers) liveStart(w http.ResponseWriter, r *http.Request, p principal) {
+	if h.live == nil {
+		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "live_unavailable", "Live is not available right now."))
+		return
+	}
+	var req struct {
+		Kind  string `json:"kind"`
+		Title string `json:"title"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	res, err := h.live.Start(r.Context(), p.UserID, req.Kind, req.Title)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "You are live.", res)
+}
+
+func (h *handlers) liveOpen(w http.ResponseWriter, r *http.Request, p principal) {
+	if h.live == nil {
+		httpx.WriteList(w, "OK", []any{}, "")
+		return
+	}
+	httpx.WriteList(w, "OK", h.live.Open(queryLimit(r, 50, 100)), "")
+}
+
+func (h *handlers) liveGet(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	view, err := h.live.Get(id)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"room": view})
+}
+
+func (h *handlers) liveJoin(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	res, err := h.live.Join(r.Context(), p.UserID, id, h.reconnectGrace)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", res)
+}
+
+// liveLeave: body {"mode": "sfu"|"hls"} — what join handed out.
+func (h *handlers) liveLeave(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		Mode string `json:"mode"`
+	}
+	if r.ContentLength > 0 {
+		if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+	}
+	h.live.Leave(id, req.Mode)
+	httpx.WriteJSON(w, http.StatusOK, "OK", nil)
+}
+
+func (h *handlers) liveEnd(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if err := h.live.End(r.Context(), p.UserID, id, ""); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Live ended.", nil)
+}
+
+// liveGuest: host invites a viewer to publish. Body: {"user_id"}.
+func (h *handlers) liveGuest(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		UserID string `json:"user_id"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	user, _ := strconv.ParseInt(strings.TrimSpace(req.UserID), 10, 64)
+	if err := h.live.Guest(r.Context(), p.UserID, id, user); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Invited.", nil)
+}

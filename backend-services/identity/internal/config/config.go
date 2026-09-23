@@ -27,6 +27,34 @@ type Config struct {
 	EchoCodes bool
 
 	Media MediaConfig
+	RTC   RTCConfig
+}
+
+// RTCConfig is the calling and live media plane: STUN/TURN we run, the SFU
+// we run, and the policy numbers both ends of a call share.
+//
+// Every value is optional. Without TURN, calls connect only on open networks;
+// without an SFU, one-to-one still works and group/live answer 503. Both are
+// logged once at start so the gap is visible, never silent.
+type RTCConfig struct {
+	StunURLs    []string
+	TurnHost    string
+	TurnSecret  string // coturn static-auth-secret
+	TurnTLSPort int
+	TurnTTLMin  int
+
+	SFUURL    string // wss://sfu.example.com
+	SFUKey    string
+	SFUSecret string
+
+	RingTimeoutSec    int
+	ReconnectGraceSec int
+	MaxCallHours      int
+	MaxParticipants   int
+
+	LiveHLSBase   string // https://cdn.example.com/live
+	LiveSFUSeats  int
+	LiveMaxGuests int
 }
 
 // MediaConfig selects the object store and the processing pool.
@@ -89,6 +117,23 @@ func Load() (Config, error) {
 			MaxVideoSeconds: getint("MEDIA_MAX_VIDEO_SECONDS", 600),
 			MaxImageMB:      int64(getint("MEDIA_MAX_IMAGE_MB", 500)),
 		},
+		RTC: RTCConfig{
+			StunURLs:          getlist("RTC_STUN_URLS", "stun:stun.l.google.com:19302"),
+			TurnHost:          os.Getenv("RTC_TURN_HOST"),
+			TurnSecret:        os.Getenv("RTC_TURN_SECRET"),
+			TurnTLSPort:       getint("RTC_TURN_TLS_PORT", 5349),
+			TurnTTLMin:        getint("RTC_TURN_TTL_MIN", 360),
+			SFUURL:            os.Getenv("RTC_SFU_URL"),
+			SFUKey:            os.Getenv("RTC_SFU_KEY"),
+			SFUSecret:         os.Getenv("RTC_SFU_SECRET"),
+			RingTimeoutSec:    getint("RTC_RING_TIMEOUT_SEC", 60),
+			ReconnectGraceSec: getint("RTC_RECONNECT_GRACE_SEC", 150),
+			MaxCallHours:      getint("RTC_MAX_CALL_HOURS", 12),
+			MaxParticipants:   getint("RTC_MAX_PARTICIPANTS", 8),
+			LiveHLSBase:       strings.TrimRight(os.Getenv("RTC_LIVE_HLS_BASE"), "/"),
+			LiveSFUSeats:      getint("RTC_LIVE_SFU_SEATS", 500),
+			LiveMaxGuests:     getint("RTC_LIVE_MAX_GUESTS", 4),
+		},
 	}
 	if cfg.DBURL == "" {
 		return cfg, errors.New("IDENTITY_DB_URL is required")
@@ -119,6 +164,18 @@ func getenv(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// getlist reads a comma-separated list; blanks are dropped.
+func getlist(key, def string) []string {
+	raw := getenv(key, def)
+	var out []string
+	for _, v := range strings.Split(raw, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func getint(key string, def int) int {

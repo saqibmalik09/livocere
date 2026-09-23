@@ -255,6 +255,13 @@ class InboxController private constructor(seed: InboxSnapshot) {
 
     fun chat(id: Int): InboxChat? = chats.firstOrNull { it.id == id }
 
+    /** The server conversation behind a row; null while the row is still being bound. */
+    fun conversationOf(chatId: Int): Long? = convOf[chatId]
+
+    /** The row for a server conversation, if the inbox has it. */
+    fun chatForConversation(conversationId: Long): InboxChat? =
+        convOf.entries.firstOrNull { it.value == conversationId }?.let { chat(it.key) }
+
     /**
      * Whether anything said in this chat contains [q].
      *

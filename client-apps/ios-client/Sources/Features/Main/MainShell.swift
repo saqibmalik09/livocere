@@ -109,6 +109,10 @@ struct MainShell: View {
             if tab != .create {
                 PostingStrip().zIndex(3)
             }
+
+            // Calls cover everything, including the person sheet and the bar,
+            // and survive tab switches because the controller owns them.
+            CallHost().zIndex(20)
         }
         .environment(\.feedBottomReserve, reserve)
         .statusBar(lightBackground: statusBarLight(overProfile: person != nil))
@@ -125,6 +129,8 @@ struct MainShell: View {
         .task(id: scenePhase == .active) {
             guard scenePhase == .active else { return }
             inbox.attach()
+            CallController.shared.attach()
+            LiveSession.shared.attach()
             await LiveFeed.shared.hold()
         }
         .onChange(of: inbox.openRequest) { request in

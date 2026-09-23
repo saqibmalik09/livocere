@@ -1,0 +1,139 @@
+package app.xani.feature.call.rtc
+
+import android.content.Context
+import android.view.View
+import app.xani.core.isolate.runFeature
+import app.xani.feature.call.RtcLink
+import app.xani.feature.call.RtcRoom
+import io.livekit.android.LiveKit
+import io.livekit.android.RoomOptions
+import io.livekit.android.events.RoomEvent
+import io.livekit.android.events.collect
+import io.livekit.android.renderer.SurfaceViewRenderer
+import io.livekit.android.room.Room
+import io.livekit.android.room.participant.RemoteParticipant
+import io.livekit.android.room.track.LocalVideoTrack
+import io.livekit.android.room.track.Track
+import io.livekit.android.room.track.VideoTrack
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+/**
+ * SFU room over our own LiveKit deployment (see infra/rtc). Identity in the
+ * token is the user id, so participant identities map straight to users.
+ * Group calls, live host/guests and low-latency viewer seats all use this;
+ * viewers pass `publish=false` and never touch mic or camera.
+ */
+internal class LiveKitRoom(
+    app: Context,
+    url: String,
+    token: String,
+    private val video: Boolean,
+    private val publish: Boolean,
+    private val listener: RtcRoom.Listener,
+) : RtcRoom {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val room: Room = LiveKit.create(app, RoomOptions(adaptiveStream = true, dynacast = true))
+    private val remoteTracks = HashMap<Long, VideoTrack>()
+    private val views = HashMap<Long, SurfaceViewRenderer>()
+    private var localView: SurfaceViewRenderer? = null
+    private var closed = false
+
+    init {
+        scope.launch {
+            room.events.collect { e ->
+                runFeature(Unit) { onEvent(e) }
+            }
+        }
+        scope.launch {
+            listener.onLink(RtcLink.Connecting)
+            val ok = runFeature(false) { room.connect(url, token); true }
+            if (!ok) { listener.onLink(RtcLink.Failed); return@launch }
+            if (publish) {
+                runFeature(Unit) { room.localParticipant.setMicrophoneEnabled(true) }
+                if (video) runFeature(Unit) { room.localParticipant.setCameraEnabled(true) }
+            }
+            listener.onLink(RtcLink.Connected)
+            publishParticipants()
+        }
+    }
+
+    private fun onEvent(e: RoomEvent) {
+        when (e) {
+            is RoomEvent.Reconnecting -> listener.onLink(RtcLink.Disconnected)
+            is RoomEvent.Reconnected -> listener.onLink(RtcLink.Connected)
+            is RoomEvent.Disconnected -> if (!closed) listener.onLink(RtcLink.Closed)
+            is RoomEvent.ParticipantConnected, is RoomEvent.ParticipantDisconnected -> publishParticipants()
+            is RoomEvent.TrackSubscribed -> {
+                val id = e.participant.userId() ?: return
+                val t = e.track as? VideoTrack ?: return
+                remoteTracks[id] = t
+                views[id]?.let { t.addRenderer(it) }
+                listener.onRemoteVideo(id, true)
+            }
+            is RoomEvent.TrackUnsubscribed -> {
+                val id = e.participant.userId() ?: return
+                if (e.track is VideoTrack) {
+                    remoteTracks.remove(id)?.let { t -> views[id]?.let { t.removeRenderer(it) } }
+                    listener.onRemoteVideo(id, false)
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    private fun publishParticipants() {
+        listener.onParticipants(room.remoteParticipants.values.mapNotNull { it.userId() })
+    }
+
+    override fun setMuted(muted: Boolean) {
+        if (!publish) return
+        scope.launch { runFeature(Unit) { room.localParticipant.setMicrophoneEnabled(!muted) } }
+    }
+
+    override fun setVideoEnabled(enabled: Boolean) {
+        if (!publish) return
+        scope.launch { runFeature(Unit) { room.localParticipant.setCameraEnabled(enabled) } }
+    }
+
+    override fun switchCamera() {
+        val track = room.localParticipant.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack ?: return
+        runFeature(Unit) { track.switchCamera() }
+    }
+
+    override fun localView(context: Context): View? {
+        if (!publish) return null
+        val track = room.localParticipant.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack ?: return null
+        return localView ?: SurfaceViewRenderer(context).also {
+            room.initVideoRenderer(it)
+            it.setMirror(true)
+            track.addRenderer(it)
+            localView = it
+        }
+    }
+
+    override fun remoteView(context: Context, userId: Long): View? {
+        return views[userId] ?: SurfaceViewRenderer(context).also {
+            room.initVideoRenderer(it)
+            remoteTracks[userId]?.addRenderer(it)
+            views[userId] = it
+        }
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        scope.cancel()
+        runFeature(Unit) { localView?.release() }
+        views.values.forEach { v -> runFeature(Unit) { v.release() } }
+        views.clear()
+        remoteTracks.clear()
+        runFeature(Unit) { room.disconnect() }
+        runFeature(Unit) { room.release() }
+    }
+
+    private fun RemoteParticipant.userId(): Long? = identity?.value?.toLongOrNull()
+}

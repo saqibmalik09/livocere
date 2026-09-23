@@ -11,7 +11,7 @@ enum class Delivery { Sending, Sent, Delivered, Seen }
 
 enum class VanishTimer { Off, Seen, Hours, Days }
 
-enum class ThreadPane { Chat, Profile, Search, Theme, Nicknames, Disappear, Media, AudioCall, VideoCall }
+enum class ThreadPane { Chat, Profile, Search, Theme, Nicknames, Disappear, Media }
 
 enum class InboxOverlay { None, NewChat, NewGroup, StoryCreate, StoryView, Context }
 

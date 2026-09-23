@@ -23,6 +23,7 @@ final class LiveFeed {
     private var onPostGone: [Token: (Int64) -> Void] = [:]
     private var onCounts: [Token: (Int64, LiveCounts) -> Void] = [:]
     private var onChat: [Token: (ChatEvent) -> Void] = [:]
+    private var onCall: [Token: (CallEvent) -> Void] = [:]
     private var onProfileViews: [Token: (Int64) -> Void] = [:]
     private var onConnected: [Token: () -> Void] = [:]
     private var onResync: [Token: () -> Void] = [:]
@@ -60,6 +61,10 @@ final class LiveFeed {
     @discardableResult
     func listenChat(_ f: @escaping (ChatEvent) -> Void) -> Token { let t = token(); onChat[t] = f; return t }
 
+    /// Call signalling and live-room frames: invite, accept, SDP/ICE relay, end.
+    @discardableResult
+    func listenCall(_ f: @escaping (CallEvent) -> Void) -> Token { let t = token(); onCall[t] = f; return t }
+
     /// Somebody opened the signed-in account's profile. The counter in the
     /// header and the "who viewed me" list both hang off this.
     @discardableResult
@@ -91,6 +96,7 @@ final class LiveFeed {
         onPostGone[t] = nil
         onCounts[t] = nil
         onChat[t] = nil
+        onCall[t] = nil
         onProfileViews[t] = nil
         onConnected[t] = nil
         onResync[t] = nil
@@ -127,6 +133,7 @@ final class LiveFeed {
                 onPostGone: { id in Task { @MainActor in self?.onPostGone.values.forEach { $0(id) } } },
                 onCounts: { id, c in Task { @MainActor in self?.onCounts.values.forEach { $0(id, c) } } },
                 onChat: { ev in Task { @MainActor in self?.onChat.values.forEach { $0(ev) } } },
+                onCall: { ev in Task { @MainActor in self?.onCall.values.forEach { $0(ev) } } },
                 onProfileViews: { v in Task { @MainActor in self?.onProfileViews.values.forEach { $0(v) } } },
                 onOpen: { Task { @MainActor in self?.onConnected.values.forEach { $0() } } },
                 onResync: { Task { @MainActor in self?.onResync.values.forEach { $0() } } }

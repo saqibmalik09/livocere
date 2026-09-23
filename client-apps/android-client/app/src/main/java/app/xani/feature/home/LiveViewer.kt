@@ -28,7 +28,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import app.xani.feature.call.HlsPlayerView
+import app.xani.feature.call.LivePhase
+import app.xani.feature.call.LiveSession
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -155,7 +162,8 @@ internal fun LiveViewerScreen(
             }
             .background(Color(0xFF07070F)),
     ) {
-        // Stream canvas — gradient placeholder (video texture later)
+        // Stream canvas: the broadcast when the tile has a room (SFU seat or the
+        // CDN playlist, whichever the server handed us), the tinted wash until then.
         Box(
             Modifier
                 .fillMaxSize()
@@ -170,6 +178,31 @@ internal fun LiveViewerScreen(
             contentAlignment = Alignment.Center,
         ) {
             XaniText(stream.initials, Type.Wordmark, color = Color.White.copy(alpha = 0.14f), fontSizeOverride = 88f)
+            if (stream.roomId != 0L) {
+                val live by LiveSession.state.collectAsState()
+                val ctx = LocalContext.current
+                DisposableEffect(stream.roomId) {
+                    LiveSession.watch(stream.roomId)
+                    onDispose { LiveSession.leave() }
+                }
+                val session = live?.takeIf { it.roomId == stream.roomId }
+                when {
+                    session == null -> Unit
+                    session.transport == "sfu" -> {
+                        val host = remember(session.roomId, session.phase) { LiveSession.hostView(ctx) }
+                        if (host != null) AndroidView(factory = { host }, modifier = Modifier.fillMaxSize())
+                    }
+                    session.hlsUrl.isNotBlank() -> HlsPlayerView(session.hlsUrl, Modifier.fillMaxSize())
+                }
+                if (session?.phase == LivePhase.Connecting || session?.phase == LivePhase.Reconnecting) {
+                    XaniText(
+                        copy.t(if (session.phase == LivePhase.Reconnecting) Copy.CallReconnecting else Copy.InboxConnecting),
+                        Type.LabelBold,
+                        color = Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = rdp(160)),
+                    )
+                }
+            }
         }
         Box(
             Modifier

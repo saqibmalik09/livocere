@@ -23,6 +23,8 @@ import (
 	"xani.dev/identity/internal/auth"
 	"xani.dev/identity/internal/authz"
 	"xani.dev/identity/internal/blob"
+	"xani.dev/identity/internal/broadcast"
+	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/chat"
 	"xani.dev/identity/internal/config"
 	"xani.dev/identity/internal/games"
@@ -220,6 +222,30 @@ func serve() error {
 	})
 	chatSvc.Start(ctx)
 
+	// Calls: signalling rides the same per-user stream; media is peer-to-peer
+	// or on the SFU we run. Live rooms share the SFU token minter.
+	rtc := cfg.RTC
+	callSvc := call.New(call.Deps{
+		Store: st, Hub: hub, IDs: ids.Next, Presence: chatSvc,
+		Config: call.Config{
+			StunURLs: rtc.StunURLs, TurnHost: rtc.TurnHost, TurnSecret: rtc.TurnSecret,
+			TurnTLSPort: rtc.TurnTLSPort, TurnTTL: time.Duration(rtc.TurnTTLMin) * time.Minute,
+			SFUURL: rtc.SFUURL, SFUKey: rtc.SFUKey, SFUSecret: rtc.SFUSecret,
+			RingTimeout:    time.Duration(rtc.RingTimeoutSec) * time.Second,
+			ReconnectGrace: time.Duration(rtc.ReconnectGraceSec) * time.Second,
+			MaxDuration:    time.Duration(rtc.MaxCallHours) * time.Hour,
+			MaxParticipant: rtc.MaxParticipants,
+		},
+	})
+	callSvc.Run(ctx)
+	liveSvc := broadcast.New(broadcast.Deps{
+		Store: st, Hub: hub, IDs: ids.Next, Rooms: callSvc.Rooms(),
+		Config: broadcast.Config{
+			HLSBase: rtc.LiveHLSBase, SFUViewers: rtc.LiveSFUSeats, MaxGuests: rtc.LiveMaxGuests,
+		},
+	})
+	defer liveSvc.Shutdown(context.Background())
+
 	gamesSvc := &games.Service{
 		Profiles:  profiles,
 		Catalog:   games.NewCatalogSource(),
@@ -230,7 +256,8 @@ func serve() error {
 		Addr: cfg.Addr,
 		Handler: api.New(api.Deps{
 			Auth: svc, Settings: cache, Profiles: profiles, Media: mediaSvc, Chat: chatSvc,
-			Games: gamesSvc, MediaBase: cfg.Media.PublicBase,
+			Games: gamesSvc, Calls: callSvc, Live: liveSvc, MediaBase: cfg.Media.PublicBase,
+			ReconnectGrace: time.Duration(rtc.ReconnectGraceSec) * time.Second,
 		}),
 		// Header read stays tight so slowloris cannot hold sockets open.
 		// Body and response deadlines are per-handler: JSON endpoints use the

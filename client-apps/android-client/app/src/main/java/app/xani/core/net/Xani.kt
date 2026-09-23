@@ -3,6 +3,8 @@ package app.xani.core.net
 import android.content.Context
 import app.xani.BuildConfig
 import app.xani.core.isolate.CrashLog
+import app.xani.feature.call.CallController
+import app.xani.feature.call.LiveSession
 import app.xani.feature.home.FeedRepo
 import app.xani.feature.profile.AvatarStore
 import app.xani.feature.profile.ProfileStore
@@ -84,6 +86,9 @@ object Xani {
     /** Typed Wave Games catalog. */
     val games: GamesApi get() = GamesApi(api)
 
+    /** Typed call and live signalling endpoints bound to the live session. */
+    val calls: CallApi get() = CallApi(api)
+
     fun init(context: Context, googleProvider: GoogleIdTokenProvider = NoGoogleSignIn) {
         if (initialized) return
         synchronized(this) {
@@ -102,6 +107,8 @@ object Xani {
             MediaConfig.attach(app)
             UploadManager.attach(app)
             FeedRepo.attach(app)
+            CallController.attach(app)
+            LiveSession.attach(app)
             initialized = true
         }
         session.restore()

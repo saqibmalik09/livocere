@@ -11,7 +11,7 @@ enum VanishTimer { case off, seen, hours, days }
 
 /// Where one of my messages is: on its way, on the server, on their phone, read.
 enum Delivery { case sending, sent, delivered, seen }
-enum ThreadPane { case chat, profile, search, theme, nicknames, disappear, media, audioCall, videoCall }
+enum ThreadPane { case chat, profile, search, theme, nicknames, disappear, media }
 
 struct InboxMember: Identifiable, Equatable {
     var id: String { handle }
@@ -318,6 +318,9 @@ final class InboxController: ObservableObject {
     // MARK: - reads the screens use
 
     func chat(_ id: Int) -> InboxChat? { chats.first { $0.id == id } }
+
+    /// The server conversation behind a row; nil while the row is still being bound.
+    func conversationOf(_ chatId: Int) -> Int64? { convOf[chatId] }
 
     /// Whether anything said in this chat contains `q`.
     ///

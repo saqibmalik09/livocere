@@ -1,0 +1,266 @@
+package app.xani.core.net
+
+import androidx.compose.runtime.Immutable
+import org.json.JSONObject
+
+/**
+ * Call and live wire types. Signalling only: media never crosses this layer.
+ * Ids are strings on the wire and Longs here.
+ */
+
+@Immutable
+data class CallerBrief(val id: Long, val username: String, val fullName: String, val avatarUrl: String) {
+    companion object {
+        fun from(json: JSONObject) = CallerBrief(
+            id = json.id("id"),
+            username = json.str("username"),
+            fullName = json.str("full_name"),
+            avatarUrl = json.str("avatar_url"),
+        )
+    }
+}
+
+@Immutable
+data class CallParticipant(val userId: Long, val state: String)
+
+@Immutable
+data class CallData(
+    val id: Long,
+    val conversationId: Long,
+    /** audio | video */
+    val kind: String,
+    /** p2p | sfu */
+    val mode: String,
+    /** ringing | active | ended */
+    val state: String,
+    val callerId: Long,
+    val caller: CallerBrief,
+    val participants: List<CallParticipant>,
+    val endReason: String,
+    val seq: Long,
+) {
+    companion object {
+        fun from(json: JSONObject) = CallData(
+            id = json.id("id"),
+            conversationId = json.id("conversation_id"),
+            kind = json.str("kind", "audio"),
+            mode = json.str("mode", "p2p"),
+            state = json.str("state", "ringing"),
+            callerId = json.id("caller_id"),
+            caller = CallerBrief.from(json.obj("caller") ?: JSONObject()),
+            participants = json.objects("participants").map { CallParticipant(it.id("user_id"), it.str("state")) },
+            endReason = json.str("end_reason"),
+            seq = json.long("seq"),
+        )
+    }
+}
+
+@Immutable
+data class IceServerData(val urls: List<String>, val username: String, val credential: String)
+
+@Immutable
+data class IceConfigData(
+    val servers: List<IceServerData>,
+    val ttlSeconds: Int,
+    val reconnectGraceSeconds: Int,
+    val relayOnly: Boolean,
+) {
+    companion object {
+        val Empty = IceConfigData(emptyList(), 0, 150, false)
+
+        fun from(json: JSONObject) = IceConfigData(
+            servers = json.objects("servers").map {
+                IceServerData(it.strings("urls"), it.str("username"), it.str("credential"))
+            },
+            ttlSeconds = json.int("ttl_seconds"),
+            reconnectGraceSeconds = json.int("reconnect_grace_seconds", 150),
+            relayOnly = json.bool("relay_only"),
+        )
+    }
+}
+
+@Immutable
+data class RoomJoinData(val url: String, val token: String, val room: String) {
+    companion object {
+        fun from(json: JSONObject) = RoomJoinData(json.str("url"), json.str("token"), json.str("room"))
+    }
+}
+
+@Immutable
+data class CallStartData(val call: CallData, val ice: IceConfigData, val calleeOnline: Boolean, val room: RoomJoinData?)
+
+@Immutable
+data class CallAcceptData(val call: CallData, val ice: IceConfigData, val room: RoomJoinData?)
+
+@Immutable
+data class LiveRoomData(
+    val id: Long,
+    val hostId: Long,
+    val kind: String,
+    val title: String,
+    val viewers: Long,
+    val live: Boolean,
+) {
+    companion object {
+        fun from(json: JSONObject) = LiveRoomData(
+            id = json.id("id"), hostId = json.id("host_id"), kind = json.str("kind", "video"),
+            title = json.str("title"), viewers = json.long("viewers"), live = json.bool("live", true),
+        )
+    }
+}
+
+@Immutable
+data class LiveStartData(val room: LiveRoomData, val sfu: RoomJoinData, val hlsUrl: String)
+
+@Immutable
+data class LiveJoinData(
+    val room: LiveRoomData,
+    /** sfu | hls */
+    val mode: String,
+    val sfu: RoomJoinData?,
+    val hlsUrl: String,
+    val reconnectGraceSeconds: Int,
+)
+
+/** One call or live frame off the stream, already typed. */
+sealed class CallEvent {
+    data class Invite(val call: CallData) : CallEvent()
+    data class Ringing(val callId: Long, val userId: Long) : CallEvent()
+    data class Accept(val callId: Long, val userId: Long, val deviceId: Long) : CallEvent()
+    data class Reject(val callId: Long, val userId: Long, val reason: String) : CallEvent()
+    data class Taken(val callId: Long, val deviceId: Long) : CallEvent()
+    data class End(val callId: Long, val reason: String) : CallEvent()
+    data class Signal(
+        val callId: Long,
+        val fromUser: Long,
+        val fromDevice: Long,
+        val toDevice: Long,
+        val type: String,
+        val payload: JSONObject,
+    ) : CallEvent()
+    data class Participant(val callId: Long, val userId: Long, val state: String) : CallEvent()
+    data class Room(val room: RoomJoinData) : CallEvent()
+    data class LiveViewers(val roomId: Long, val viewers: Long) : CallEvent()
+    data class LiveGuest(val roomId: Long, val sfu: RoomJoinData) : CallEvent()
+    data class LiveEnded(val roomId: Long, val reason: String) : CallEvent()
+
+    companion object {
+        fun from(name: String, data: JSONObject): CallEvent? = when (name) {
+            "call_invite" -> Invite(CallData.from(data))
+            "call_ringing" -> Ringing(data.id("call_id"), data.id("user_id"))
+            "call_accept" -> Accept(data.id("call_id"), data.id("user_id"), data.id("device_id"))
+            "call_reject" -> Reject(data.id("call_id"), data.id("user_id"), data.str("reason"))
+            "call_taken" -> Taken(data.id("call_id"), data.id("device_id"))
+            "call_end" -> End(data.id("call_id"), data.str("reason"))
+            "call_signal" -> Signal(
+                callId = data.id("call_id"),
+                fromUser = data.id("from_user"),
+                fromDevice = data.id("from_device"),
+                toDevice = data.id("to_device"),
+                type = data.str("type"),
+                payload = data.obj("payload") ?: JSONObject(),
+            )
+            "call_participant" -> Participant(data.id("call_id"), data.id("user_id"), data.str("state"))
+            "call_room" -> Room(RoomJoinData.from(data))
+            "live_viewers" -> LiveViewers(data.id("room_id"), data.long("viewers"))
+            "live_guest" -> LiveGuest(data.id("room_id"), RoomJoinData.from(data.obj("sfu") ?: JSONObject()))
+            "live_ended" -> LiveEnded(data.id("room_id"), data.str("reason"))
+            else -> null
+        }
+    }
+}
+
+/** Typed call + live signalling endpoints. */
+class CallApi internal constructor(private val api: ApiClient) {
+
+    suspend fun start(conversationId: Long, kind: String, clientId: String, relayOnly: Boolean): ApiResponse<CallStartData> =
+        api.post(
+            "/v1/calls",
+            jsonOf("conversation_id" to conversationId.toString(), "kind" to kind, "client_id" to clientId, "relay_only" to relayOnly),
+            authenticated = true,
+        ) { d ->
+            CallStartData(
+                call = CallData.from(d.obj("call") ?: JSONObject()),
+                ice = IceConfigData.from(d.obj("ice") ?: JSONObject()),
+                calleeOnline = d.bool("callee_online"),
+                room = d.obj("room")?.let(RoomJoinData::from),
+            )
+        }
+
+    suspend fun get(callId: Long): ApiResponse<CallData> =
+        api.get("/v1/calls/$callId", authenticated = true) { CallData.from(it.obj("call") ?: JSONObject()) }
+
+    suspend fun ring(callId: Long): ApiResponse<Unit> =
+        api.post("/v1/calls/$callId/ring", JSONObject(), authenticated = true)
+
+    suspend fun accept(callId: Long, relayOnly: Boolean): ApiResponse<CallAcceptData> =
+        api.post("/v1/calls/$callId/accept", jsonOf("relay_only" to relayOnly), authenticated = true) { d ->
+            CallAcceptData(
+                call = CallData.from(d.obj("call") ?: JSONObject()),
+                ice = IceConfigData.from(d.obj("ice") ?: JSONObject()),
+                room = d.obj("room")?.let(RoomJoinData::from),
+            )
+        }
+
+    suspend fun reject(callId: Long, reason: String): ApiResponse<Unit> =
+        api.post("/v1/calls/$callId/reject", jsonOf("reason" to reason), authenticated = true)
+
+    suspend fun end(callId: Long, reason: String): ApiResponse<Unit> =
+        api.post("/v1/calls/$callId/end", jsonOf("reason" to reason), authenticated = true)
+
+    suspend fun signal(callId: Long, toUser: Long, toDevice: Long, type: String, payload: JSONObject): ApiResponse<Unit> =
+        api.post(
+            "/v1/calls/$callId/signal",
+            jsonOf("to_user" to toUser.toString(), "to_device" to toDevice.toString(), "type" to type, "payload" to payload),
+            authenticated = true,
+        )
+
+    suspend fun add(callId: Long, userId: Long): ApiResponse<RoomJoinData?> =
+        api.post("/v1/calls/$callId/add", jsonOf("user_id" to userId.toString()), authenticated = true) { d ->
+            d.obj("room")?.let(RoomJoinData::from)
+        }
+
+    suspend fun ice(relayOnly: Boolean): ApiResponse<IceConfigData> =
+        api.get("/v1/calls/ice", mapOf("relay_only" to if (relayOnly) "1" else "0"), authenticated = true) {
+            IceConfigData.from(it.obj("ice") ?: JSONObject())
+        }
+
+    // ─── live ────────────────────────────────────────────────────────────────
+
+    suspend fun liveStart(kind: String, title: String): ApiResponse<LiveStartData> =
+        api.post("/v1/live/rooms", jsonOf("kind" to kind, "title" to title), authenticated = true) { d ->
+            LiveStartData(
+                room = LiveRoomData.from(d.obj("room") ?: JSONObject()),
+                sfu = RoomJoinData.from(d.obj("sfu") ?: JSONObject()),
+                hlsUrl = d.str("hls_url"),
+            )
+        }
+
+    suspend fun liveOpen(limit: Int = 50): ApiResponse<List<LiveRoomData>> =
+        api.get("/v1/live/rooms", mapOf("limit" to limit.toString()), authenticated = true) { d ->
+            d.objects("items").map(LiveRoomData::from)
+        }
+
+    suspend fun liveGet(roomId: Long): ApiResponse<LiveRoomData> =
+        api.get("/v1/live/rooms/$roomId", authenticated = true) { LiveRoomData.from(it.obj("room") ?: JSONObject()) }
+
+    suspend fun liveJoin(roomId: Long): ApiResponse<LiveJoinData> =
+        api.post("/v1/live/rooms/$roomId/join", JSONObject(), authenticated = true) { d ->
+            LiveJoinData(
+                room = LiveRoomData.from(d.obj("room") ?: JSONObject()),
+                mode = d.str("mode", "hls"),
+                sfu = d.obj("sfu")?.let(RoomJoinData::from),
+                hlsUrl = d.str("hls_url"),
+                reconnectGraceSeconds = d.int("reconnect_grace_seconds", 150),
+            )
+        }
+
+    suspend fun liveLeave(roomId: Long, mode: String): ApiResponse<Unit> =
+        api.post("/v1/live/rooms/$roomId/leave", jsonOf("mode" to mode), authenticated = true)
+
+    suspend fun liveEnd(roomId: Long): ApiResponse<Unit> =
+        api.post("/v1/live/rooms/$roomId/end", JSONObject(), authenticated = true)
+
+    suspend fun liveGuest(roomId: Long, userId: Long): ApiResponse<Unit> =
+        api.post("/v1/live/rooms/$roomId/guest", jsonOf("user_id" to userId.toString()), authenticated = true)
+}

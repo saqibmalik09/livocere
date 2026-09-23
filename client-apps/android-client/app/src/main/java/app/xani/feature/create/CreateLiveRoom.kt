@@ -24,8 +24,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import app.xani.feature.call.LivePhase
+import app.xani.feature.call.LiveSession
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,9 +73,20 @@ internal fun CreateLiveRoom(
     onEnd: () -> Unit,
 ) {
     var elapsed by remember { mutableIntStateOf(0) }
-    var viewers by remember { mutableIntStateOf(143) }
-    var micOn by remember { mutableStateOf(true) }
-    var camOn by remember { mutableStateOf(true) }
+    // The broadcast itself: the session owns the room, the SFU seat and the
+    // camera once it publishes; this screen renders it. Ending here ends it
+    // for every viewer, and leaving the screen never leaves a ghost room.
+    val live by LiveSession.state.collectAsState()
+    val ctx = LocalContext.current
+    DisposableEffect(config.isVideo, config.title) {
+        LiveSession.goLive(config.isVideo, config.title)
+        onDispose { LiveSession.leave() }
+    }
+    val viewers = live?.viewers?.toInt() ?: 0
+    val micOn = live?.muted != true
+    val camOn = live?.cameraOff != true
+    val publishing = live?.phase == LivePhase.Live || live?.phase == LivePhase.Reconnecting
+    val hostView = remember(live?.roomId, live?.phase) { LiveSession.localView(ctx) }
     var draft by remember { mutableStateOf("") }
     val messages = remember {
         mutableStateListOf(
@@ -89,12 +106,8 @@ internal fun CreateLiveRoom(
             elapsed = ((SystemClock.elapsedRealtime() - start) / 1000L).toInt()
         }
     }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(8000)
-            viewers = (viewers + (-2..4).random()).coerceAtLeast(10)
-        }
-    }
+    // The server ended the room (or the media stack is missing): leave the surface.
+    LaunchedEffect(live?.phase) { if (live?.phase == LivePhase.Ended) onEnd() }
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
     }
@@ -108,12 +121,17 @@ internal fun CreateLiveRoom(
             ),
     ) {
         if (config.isVideo && camOn) {
-            CameraPreview(
-                modifier = Modifier.fillMaxSize(),
-                front = config.frontCamera,
-                enabled = active,
-                fallback = Color(0xFF0D0D12),
-            )
+            if (hostView != null) {
+                // The engine owns the camera while publishing; paint its preview.
+                AndroidView(factory = { hostView }, modifier = Modifier.fillMaxSize())
+            } else {
+                CameraPreview(
+                    modifier = Modifier.fillMaxSize(),
+                    front = config.frontCamera,
+                    enabled = active && !publishing,
+                    fallback = Color(0xFF0D0D12),
+                )
+            }
         } else if (!config.isVideo) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -309,11 +327,11 @@ internal fun CreateLiveRoom(
                 LiveTool(active = true, onClick = { gamesState.showSheet = true }) {
                     GamesMark(size = rdp(20), tint = Color.White)
                 }
-                LiveTool(active = micOn, onClick = { micOn = !micOn }) {
+                LiveTool(active = micOn, onClick = { LiveSession.toggleMute() }) {
                     CreateIco.Mic(if (micOn) Color.White else Color.White.copy(alpha = 0.35f), rdp(18), off = !micOn)
                 }
                 if (config.isVideo) {
-                    LiveTool(active = camOn, onClick = { camOn = !camOn }) {
+                    LiveTool(active = camOn, onClick = { LiveSession.toggleCamera() }) {
                         CreateIco.Cam(if (camOn) Color.White else Color.White.copy(alpha = 0.35f), rdp(18), off = !camOn)
                     }
                 }

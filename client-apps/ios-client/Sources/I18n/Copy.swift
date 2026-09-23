@@ -63,6 +63,9 @@ enum CopyKey: String {
     case inboxLocation, inboxDocument, inboxPoll, inboxEvent, inboxAi, inboxMute, inboxUnmute
     case inboxPin, inboxUnpin, inboxArchive, inboxUnarchive, inboxDelete, inboxTheme
     case inboxNicknames, inboxDisappear, inboxChatInfo, inboxCalling, inboxEnd, inboxSpeaker
+    case callRinging, callReconnecting, callIncomingAudio, callIncomingVideo, callAccept, callDecline
+    case callBusy, callNoAnswer, callDeclined, callMissed, callLost, callFailed, callUnavailable, callEnded
+    case callOngoing, callAddPerson, callNobodyToAdd, callInCall, callYou
     case inboxVideo, inboxEncrypted, inboxFollow, inboxNewFollowers, inboxSystem
     case inboxTypeSearch, inboxNoResults, inboxSeen, inboxDelivered, inboxRecents, inboxSeeAll
     case inboxPause, inboxResume, inboxShare, inboxReadReceipts, inboxMedia, inboxMarkRead
@@ -256,6 +259,12 @@ private let En: [CopyKey: String] = [
     .inboxDelete: "Delete Chat", .inboxTheme: "Theme", .inboxNicknames: "Nicknames",
     .inboxDisappear: "Disappearing Messages", .inboxChatInfo: "Chat Info", .inboxCalling: "Calling…",
     .inboxEnd: "End", .inboxSpeaker: "Speaker", .inboxVideo: "Video", .inboxEncrypted: "End-to-end encrypted",
+    .callRinging: "Ringing…", .callReconnecting: "Reconnecting…", .callIncomingAudio: "Incoming voice call",
+    .callIncomingVideo: "Incoming video call", .callAccept: "Accept", .callDecline: "Decline", .callBusy: "Busy",
+    .callNoAnswer: "No answer", .callDeclined: "Call declined", .callMissed: "Missed call", .callLost: "Connection lost",
+    .callFailed: "Couldn't connect", .callUnavailable: "Calling isn't available on this build", .callEnded: "Call ended",
+    .callOngoing: "Ongoing call", .callAddPerson: "Add person", .callNobodyToAdd: "Nobody else to add right now",
+    .callInCall: "{n} in call", .callYou: "You",
     .inboxFollow: "Follow", .inboxNewFollowers: "NEW FOLLOWERS", .inboxSystem: "SYSTEM",
     .inboxTypeSearch: "Type to search messages", .inboxNoResults: "No results for \"{q}\"",
     .inboxSeen: "Seen", .inboxDelivered: "Delivered", .inboxRecents: "Recents", .inboxSeeAll: "See all",

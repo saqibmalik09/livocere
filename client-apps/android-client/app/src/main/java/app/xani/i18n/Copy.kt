@@ -351,6 +351,26 @@ class Copy(private val lang: String) {
         const val InboxDisappear = "inbox.disappear"
         const val InboxChatInfo = "inbox.chat_info"
         const val InboxCalling = "inbox.calling"
+        const val CallRinging = "call.ringing"
+        const val CallReconnecting = "call.reconnecting"
+        const val CallIncomingAudio = "call.incoming_audio"
+        const val CallIncomingVideo = "call.incoming_video"
+        const val CallAccept = "call.accept"
+        const val CallDecline = "call.decline"
+        const val CallBusy = "call.busy"
+        const val CallNoAnswer = "call.no_answer"
+        const val CallDeclined = "call.declined"
+        const val CallMissed = "call.missed"
+        const val CallLost = "call.lost"
+        const val CallFailed = "call.failed"
+        const val CallUnavailable = "call.unavailable"
+        const val CallEnded = "call.ended"
+        const val CallOngoing = "call.ongoing"
+        const val CallChannel = "call.channel"
+        const val CallAddPerson = "call.add_person"
+        const val CallNobodyToAdd = "call.nobody_to_add"
+        const val CallInCall = "call.in_call"
+        const val CallYou = "call.you"
         const val InboxEnd = "inbox.end"
         const val InboxSpeaker = "inbox.speaker"
         const val InboxVideo = "inbox.video"
@@ -807,6 +827,26 @@ private val En = mapOf(
     Copy.InboxDisappear to "Disappearing Messages",
     Copy.InboxChatInfo to "Chat Info",
     Copy.InboxCalling to "Calling…",
+    Copy.CallRinging to "Ringing…",
+    Copy.CallReconnecting to "Reconnecting…",
+    Copy.CallIncomingAudio to "Incoming voice call",
+    Copy.CallIncomingVideo to "Incoming video call",
+    Copy.CallAccept to "Accept",
+    Copy.CallDecline to "Decline",
+    Copy.CallBusy to "Busy",
+    Copy.CallNoAnswer to "No answer",
+    Copy.CallDeclined to "Call declined",
+    Copy.CallMissed to "Missed call",
+    Copy.CallLost to "Connection lost",
+    Copy.CallFailed to "Couldn't connect",
+    Copy.CallUnavailable to "Calling isn't available on this build",
+    Copy.CallEnded to "Call ended",
+    Copy.CallOngoing to "Ongoing call",
+    Copy.CallChannel to "Calls",
+    Copy.CallAddPerson to "Add person",
+    Copy.CallNobodyToAdd to "Nobody else to add right now",
+    Copy.CallInCall to "{n} in call",
+    Copy.CallYou to "You",
     Copy.InboxEnd to "End",
     Copy.InboxSpeaker to "Speaker",
     Copy.InboxVideo to "Video",

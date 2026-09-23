@@ -87,6 +87,8 @@ data class LiveTile(
     val diamonds: String = "0",
     val kind: LiveKind = LiveKind.Video,
     val pk: Boolean = false,
+    /** Server live room; 0 for a tile that has no broadcast behind it yet. */
+    val roomId: Long = 0L,
 )
 
 @Immutable

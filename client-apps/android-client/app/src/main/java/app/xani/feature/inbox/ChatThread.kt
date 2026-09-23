@@ -87,6 +87,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.xani.core.device.DeviceClass
+import app.xani.feature.call.CallController
+import app.xani.feature.call.CallPeer
+import app.xani.feature.call.rememberCallPermissions
 import app.xani.feature.social.PersonRouter
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
@@ -152,6 +155,21 @@ fun ChatThread(
     var reactorsOf by remember { mutableStateOf<ChatMessage?>(null) }
     val ctx = LocalContext.current
     val vanishRule = inbox.vanish.value
+    // Calls live above the shell (see CallHost); the thread only dials. The
+    // conversation id is what the server rings, so an unbound row cannot dial.
+    val callPermissions = rememberCallPermissions()
+    fun dial(video: Boolean) {
+        if (chat.blocked) return
+        val conversationId = inbox.conversationOf(chat.id) ?: return
+        callPermissions(video) {
+            CallController.start(
+                conversationId = conversationId,
+                chatId = chat.id,
+                peer = CallPeer(chat.peerId, inbox.displayName(chat), chat.initials, chat.tint, chat.avatarUrl),
+                video = video,
+            )
+        }
+    }
     LaunchedEffect(vanishRule) { vanishOn = vanishRule != VanishTimer.Off }
     LaunchedEffect(pane) {
         if (pane != ThreadPane.Chat) pulseId = NoMsg
@@ -184,14 +202,6 @@ fun ChatThread(
     when (pane) {
         ThreadPane.Profile, ThreadPane.Search, ThreadPane.Theme, ThreadPane.Nicknames, ThreadPane.Disappear, ThreadPane.Media -> {
             ChatProfileScreen(chat, inbox, copy, pane, onPane = { pane = it }, onBack = { pane = ThreadPane.Chat })
-            return
-        }
-        ThreadPane.AudioCall -> {
-            AudioCallScreen(chat, copy, device, onEnd = { pane = ThreadPane.Chat }, onVideo = { pane = ThreadPane.VideoCall })
-            return
-        }
-        ThreadPane.VideoCall -> {
-            VideoCallScreen(chat, copy, onEnd = { pane = ThreadPane.Chat })
             return
         }
         ThreadPane.Chat -> Unit
@@ -404,11 +414,11 @@ fun ChatThread(
                     }
                 }
             }
-            RoundIcon(callBg, onClick = { pane = ThreadPane.AudioCall }) {
+            RoundIcon(callBg, onClick = { dial(false) }) {
                 ChatIco.Phone(callIcon, rdp(18))
             }
             Spacer(Modifier.width(rdp(6)))
-            RoundIcon(callBg, onClick = { pane = ThreadPane.VideoCall }) {
+            RoundIcon(callBg, onClick = { dial(true) }) {
                 ChatIco.Video(callIcon, rdp(18))
             }
             Spacer(Modifier.width(rdp(6)))

@@ -188,6 +188,14 @@ enum ChatIco {
         ], viewport: 22, side: side)
     }
 
+    static func addPerson(_ tint: Color, side: CGFloat) -> some View {
+        VectorCanvas([
+            .data("M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z", .stroke(tint, 1.6)),
+            .data("M2 20c0-3.9 3.1-7 7-7s7 3.1 7 7", .stroke(tint, 1.6)),
+            .data("M18 8v6M15 11h6", .stroke(tint, 1.7)),
+        ], viewport: 22, side: side)
+    }
+
     static func close(_ tint: Color, side: CGFloat) -> some View {
         VectorCanvas([.data("M4 4l8 8M12 4l-8 8", .stroke(tint, 1.5))], viewport: 16, side: side)
     }

@@ -1,0 +1,28 @@
+# LiveKit SFU for Xani group calls and live rooms. Keys and node IP arrive via
+# environment / flags (see docker-compose.yml); nothing secret lives here.
+port: 7880
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 60000
+  use_external_ip: true
+  # Phones behind carrier NAT that cannot do UDP still connect over TCP 7881;
+  # the ICE servers below are what the SFU tells the client to try.
+  congestion_control:
+    enabled: true
+    allow_pause: true
+redis:
+  address: 127.0.0.1:6379
+room:
+  auto_create: true
+  empty_timeout: 120
+  max_participants: 0     # bounded by our token policy, not the SFU
+  enabled_codecs:
+    - mime: audio/opus
+    - mime: video/H264
+    - mime: video/VP8
+turn:
+  enabled: false           # we run coturn; the client already has its credentials
+logging:
+  level: warn
+  json: true

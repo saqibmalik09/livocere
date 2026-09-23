@@ -49,12 +49,19 @@ struct ChatThreadView: View {
         switch pane {
         case .profile, .search, .theme, .nicknames, .disappear, .media:
             ChatProfileView(chat: chat, inbox: inbox, pane: $pane, onBack: { pane = .chat })
-        case .audioCall:
-            AudioCallView(chat: chat, onEnd: { pane = .chat }, onVideo: { pane = .videoCall })
-        case .videoCall:
-            VideoCallView(chat: chat, onEnd: { pane = .chat })
         case .chat:
             chatBody
+        }
+    }
+
+    /// Calls live above the shell (see CallHost); the thread only dials. The
+    /// conversation id is what the server rings, so an unbound row cannot dial.
+    private func dial(video: Bool) {
+        guard !live.blocked, let conversationId = inbox.conversationOf(chat.id) else { return }
+        let peer = CallPeer(id: live.peerId, name: inbox.displayName(live), initials: live.initials, color: live.color, avatarUrl: live.avatarUrl)
+        let chatId = chat.id
+        CallPermissions.request(video: video) {
+            CallController.shared.start(conversationId: conversationId, chatId: chatId, peer: peer, video: video)
         }
     }
 
@@ -334,8 +341,8 @@ struct ChatThreadView: View {
                     Spacer(minLength: 0)
                 }
             }
-            roundBtn { pane = .audioCall } icon: { ChatIco.phone(callIcon, side: 18 * scale) }
-            roundBtn { pane = .videoCall } icon: { ChatIco.video(callIcon, side: 18 * scale) }
+            roundBtn { dial(video: false) } icon: { ChatIco.phone(callIcon, side: 18 * scale) }
+            roundBtn { dial(video: true) } icon: { ChatIco.video(callIcon, side: 18 * scale) }
             roundBtn { menu.toggle() } icon: { ChatIco.moreV(callIcon, side: 16 * scale) }
         }
         .padding(.horizontal, 8 * scale)
