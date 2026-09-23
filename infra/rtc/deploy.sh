@@ -140,10 +140,24 @@ if command -v ufw >/dev/null 2>&1; then
 fi
 
 # ─── 7) nginx for wss://sfu.smilee.online → 127.0.0.1:7880 ───────────────────
+# If another site already owns this hostname (e.g. smilee-webrtc), keep it and
+# do not install a duplicate — nginx would ignore ours with "conflicting server name".
 NGINX_SITE="/etc/nginx/sites-available/xani-sfu"
 if command -v nginx >/dev/null 2>&1; then
-  echo "==> nginx ${SFU_HOST} → 127.0.0.1:7880"
-  cat > "$NGINX_SITE" <<EOF
+  existing="$(
+    grep -rlE "server_name[[:space:]]+${SFU_HOST}([[:space:;]]|$)" \
+      /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null \
+      | grep -vE '/xani-sfu$' || true
+  )"
+  if [ -n "$existing" ]; then
+    echo "==> nginx: ${SFU_HOST} already served by:"
+    echo "$existing" | sed 's/^/    /'
+    echo "    leaving it alone (remove /etc/nginx/sites-enabled/xani-sfu if present)"
+    rm -f /etc/nginx/sites-enabled/xani-sfu
+    # Keep sites-available copy for reference, but do not enable it.
+  else
+    echo "==> nginx ${SFU_HOST} → 127.0.0.1:7880"
+    cat > "$NGINX_SITE" <<EOF
 # Managed by infra/rtc/deploy.sh — wss:// for LiveKit.
 map \$http_upgrade \$connection_upgrade {
     default upgrade;
@@ -182,11 +196,12 @@ server {
     }
 }
 EOF
-  ln -sfn "$NGINX_SITE" /etc/nginx/sites-enabled/xani-sfu
+    ln -sfn "$NGINX_SITE" /etc/nginx/sites-enabled/xani-sfu
+  fi
   if nginx -t; then
     systemctl reload nginx
   else
-    echo "WARN: nginx -t failed; SFU site not reloaded." >&2
+    echo "WARN: nginx -t failed; not reloading." >&2
   fi
 else
   echo "WARN: nginx not installed — phones need wss:// on 443. Install nginx and re-run." >&2

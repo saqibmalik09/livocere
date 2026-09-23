@@ -45,9 +45,13 @@ services:
     volumes:
       - ./livekit/livekit.yaml:/etc/livekit.yaml:ro
     environment:
-      - LIVEKIT_KEYS=${RTC_SFU_KEY}: ${RTC_SFU_SECRET}
+      # Quote required: an unquoted "key: secret" is parsed as a YAML map and
+      # compose dies with "unexpected type map[string]interface {}".
+      - "LIVEKIT_KEYS=${RTC_SFU_KEY}: ${RTC_SFU_SECRET}"
       - REDIS_ADDR=127.0.0.1:6379
     command: ["--config", "/etc/livekit.yaml", "--node-ip", "${RTC_PUBLIC_IP}"]
+    # Wait for redis on the host loopback before LiveKit binds its ports.
+    # depends_on alone is not enough with network_mode: host.
 
   # Writes the live HLS ladder the CDN serves. Only needed once a host wants
   # more viewers than RTC_LIVE_SFU_SEATS; safe to leave off until then.
