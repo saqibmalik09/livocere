@@ -656,7 +656,9 @@ private struct LiveRoomView: View {
                     toolBtn(active: true) { games.showSheet = true } icon: {
                         GamesGlyph(on: true, side: 20 * scale)
                     }
-                    toolBtn(active: true) { if (live.state?.roomId ?? 0) != 0 { giftSheet = true } } icon: {
+                    toolBtn(active: true) {
+                        if (live.state?.roomId ?? 0) != 0 { withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { giftSheet = true } }
+                    } icon: {
                         AppText("💎", style: Type.label, sizeOverride: 16)
                     }
                     toolBtn(active: micOn) { LiveSession.shared.toggleMute() } icon: {
@@ -690,8 +692,10 @@ private struct LiveRoomView: View {
 
             if giftSheet, let id = live.state?.roomId, id != 0 {
                 // The host gifts guests: the receiver row excludes themself.
-                LiveGiftSheet(roomId: id, hostId: live.state?.room.hostId ?? 0, onClose: { giftSheet = false })
-                    .transition(.move(edge: .bottom))
+                LiveGiftSheet(roomId: id, hostId: live.state?.room.hostId ?? 0,
+                              onClose: { withAnimation(.easeIn(duration: 0.22)) { giftSheet = false } })
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(2)
             }
         }
         .task {

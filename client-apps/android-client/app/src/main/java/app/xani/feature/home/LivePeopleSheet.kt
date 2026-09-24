@@ -1,22 +1,17 @@
 package app.xani.feature.home
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,14 +23,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.SolidColor
 import app.xani.core.isolate.runFeature
 import app.xani.core.net.LivePersonData
 import app.xani.core.net.Xani
 import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
+import app.xani.ui.components.LiveSheet
 import app.xani.ui.components.XaniText
-import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 import kotlinx.coroutines.Dispatchers
@@ -57,7 +52,6 @@ internal fun LivePeopleSheet(
     var loading by remember(roomId) { mutableStateOf(true) }
     var failed by remember(roomId) { mutableStateOf(false) }
 
-    BackHandler(onBack = onClose)
     LaunchedEffect(roomId) {
         loading = true
         failed = false
@@ -73,35 +67,17 @@ internal fun LivePeopleSheet(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.55f))
-                .pressable(pressedScale = 1f, onClick = onClose),
-        )
+    LiveSheet(onClose = onClose, background = SolidColor(Color(0xFF17112B))) { _ ->
         Column(
             Modifier
-                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = rdp(24), topEnd = rdp(24)))
-                .background(Color(0xFF17112B))
-                .border(1.dp, Color(0x408B5CF6), RoundedCornerShape(topStart = rdp(24), topEnd = rdp(24)))
                 .padding(horizontal = rdp(18))
-                .padding(top = rdp(14), bottom = rdp(28))
-                .navigationBarsPadding(),
+                .padding(bottom = rdp(28)),
         ) {
-            Box(
-                Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .size(width = rdp(36), height = rdp(4))
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.2f)),
-            )
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(top = rdp(14), bottom = rdp(10)),
+                    .padding(top = rdp(4), bottom = rdp(10)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 XaniText(copy.t(Copy.LivePeopleTitle), Type.LabelBold, color = Color.White, fontSizeOverride = 16f)

@@ -1,6 +1,5 @@
 package app.xani.feature.gift
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -62,6 +61,7 @@ import app.xani.feature.call.LiveSession
 import app.xani.feature.profile.ProfileStore
 import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
+import app.xani.ui.components.LiveSheet
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
@@ -110,8 +110,6 @@ internal fun LiveGiftSheet(
     var combo by remember { mutableIntStateOf(0) }
     val comboRing = remember { Animatable(0f) }
     var comboGift by remember { mutableLongStateOf(0L) }
-
-    BackHandler(onBack = onClose)
 
     LaunchedEffect(roomId) {
         launch {
@@ -194,32 +192,7 @@ internal fun LiveGiftSheet(
         }
     }
 
-    val sheetShape = RoundedCornerShape(topStart = rdp(24), topEnd = rdp(24))
-    Box(Modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.35f))
-                .pressable(pressedScale = 1f, onClick = onClose),
-        )
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .clip(sheetShape)
-                .background(Brush.verticalGradient(listOf(Color(0xFF1B1430), Color(0xFF110C21))))
-                .border(1.dp, Color(0x408B5CF6), sheetShape)
-                .padding(top = rdp(10))
-                .navigationBarsPadding(),
-        ) {
-            Box(
-                Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .size(width = rdp(36), height = rdp(4))
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.2f)),
-            )
-
+    LiveSheet(onClose = onClose) { _ ->
             // Receivers: everyone in the room, host selected by default.
             ReceiverRow(people, receiverId, copy) { receiverId = it }
 
@@ -345,7 +318,6 @@ internal fun LiveGiftSheet(
                     }
                 }
             }
-        }
     }
 }
 

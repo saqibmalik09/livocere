@@ -119,9 +119,10 @@ struct LiveViewerScreen: View {
                 LiveGiftSheet(
                     roomId: stream.roomId,
                     hostId: live.state?.room.hostId ?? 0,
-                    onClose: { giftSheet = false }
+                    onClose: { withAnimation(.easeIn(duration: 0.22)) { giftSheet = false } }
                 )
-                .transition(.move(edge: .bottom))
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .zIndex(2)
             }
 
             // Half-mode games layer over the broadcast — catalog sheet + game sheet.
@@ -203,6 +204,8 @@ struct LiveViewerScreen: View {
         .padding(.horizontal, 14 * scale)
         .padding(.vertical, 8 * scale)
     }
+
+    private var sheetSpring: Animation { .spring(response: 0.38, dampingFraction: 0.86) }
 
     private var statsRow: some View {
         HStack(spacing: 8 * scale) {
@@ -303,7 +306,7 @@ struct LiveViewerScreen: View {
             }
             .buttonStyle(PressScaleStyle(pressedScale: 0.88))
 
-            Button(action: { if stream.roomId != 0 { giftSheet = true } }) {
+            Button(action: { if stream.roomId != 0 { withAnimation(sheetSpring) { giftSheet = true } } }) {
                 AppText("💎", style: Type.label, sizeOverride: 17)
                     .frame(width: 44 * scale, height: 44 * scale)
                     .background(LinearGradient(colors: [Color(rgb: 0x8B5CF6), Color(rgb: 0xEC4899)], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -338,7 +341,7 @@ struct LiveViewerScreen: View {
             }
             .buttonStyle(PressScaleStyle(pressedScale: 0.97))
 
-            Button(action: { if stream.roomId != 0 { giftSheet = true } }) {
+            Button(action: { if stream.roomId != 0 { withAnimation(sheetSpring) { giftSheet = true } } }) {
                 AppText("💎 " + Copy.t(.liveSendGift), style: Type.labelBold, color: .white, sizeOverride: 13)
                     .frame(maxWidth: .infinity)
                     .frame(height: 42 * scale)

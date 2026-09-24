@@ -34,7 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.viewinterop.AndroidView
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.GiftData
 import app.xani.core.net.LiveGiftEvent
@@ -46,7 +45,6 @@ import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -96,8 +94,8 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
     var playing by mutableStateOf<Playing?>(null)
         private set
 
-    /** The one SvgaView on screen; set when the AndroidView is created. */
-    internal var view: SvgaView? = null
+    /** The one animation surface; drawn by [GiftOverlay]. */
+    internal val player = SvgaPlayerState()
 
     private val queue = ArrayDeque<LiveGiftEvent>(QUEUE_CAP)
     private val queueRepeats = HashMap<Long, Int>()
@@ -177,7 +175,7 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
 
     private suspend fun play(ev: LiveGiftEvent, repeats: Int) {
         val gift = ev.gift
-        val movie = if (gift.isSvga && view != null) {
+        val movie = if (gift.isSvga) {
             withTimeoutOrNull(READY_MS) { SvgaLoader.load(gift.animationUrl) }
         } else null
         val p = Playing(ev, movie).also { it.repeats = repeats }
@@ -188,13 +186,10 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
             else -> STILL_MS
         }.coerceIn(MIN_MS, MAX_MS)
         if (gift.soundUrl.isNotEmpty()) GiftSound.play(gift.soundUrl, hold)
-        val v = view
-        if (movie != null && v != null) {
-            val done = CompletableDeferred<Unit>()
+        if (movie != null) {
             val loops = if (movie.durationMs <= 0L) 1 else ((hold + movie.durationMs / 2) / movie.durationMs).toInt().coerceAtLeast(1)
-            v.play(movie, loops) { done.complete(Unit) }
-            withTimeoutOrNull(hold + 800) { done.await() }
-            v.stop()
+            withTimeoutOrNull(hold + 800) { player.play(movie, loops) }
+            player.stop()
         } else {
             delay(hold)
         }
@@ -207,7 +202,7 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
         banners.clear()
         queue.clear()
         queueRepeats.clear()
-        view?.stop()
+        player.stop()
         playing = null
         GiftSound.stop()
     }
@@ -251,14 +246,13 @@ internal fun GiftOverlay(state: GiftOverlayState, copy: Copy, modifier: Modifier
     val ctx = LocalContext.current
     LaunchedEffect(Unit) {
         SvgaLoader.screenWidthPx = ctx.resources.displayMetrics.widthPixels
+        // Sprites decode on a background thread while the first gift is still
+        // in flight; the surface itself costs nothing until a movie is set.
     }
+    // Nothing in this Box takes pointer input: every tap falls through to the
+    // broadcast chrome beneath, even while a gift is playing.
     Box(modifier.fillMaxSize()) {
-        // One animation surface, always mounted, idle when nothing plays.
-        AndroidView(
-            factory = { c -> SvgaView(c).also { state.view = it } },
-            modifier = Modifier.fillMaxSize(),
-            onRelease = { state.view = null; it.stop() },
-        )
+        SvgaPlayer(state.player, Modifier.fillMaxSize())
         val p = state.playing
         if (p != null && p.movie == null) StillGift(p)
         if (p != null && p.repeats > 1) ComboBadge(p.repeats, Modifier.align(Alignment.CenterEnd).padding(end = rdp(18)))
