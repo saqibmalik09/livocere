@@ -90,10 +90,9 @@ if grep -R --include='*.conf' -n "server_name.*${DOMAIN}" /etc/nginx/sites-enabl
   exit 1
 fi
 
-# Escape DIST_ROOT for sed replacement (/ → \/)
-DIST_ESC="$(printf '%s' "$DIST_ROOT" | sed 's/[\/&]/g')"
-sed -e "s/DOMAIN_ADMIN/${DOMAIN}/g" \
-    -e "s/DIST_ROOT/${DIST_ESC}/g" \
+# | delimiters so / in DIST_ROOT never breaks sed (no escape dance).
+sed -e "s|DOMAIN_ADMIN|${DOMAIN}|g" \
+    -e "s|DIST_ROOT|${DIST_ROOT}|g" \
     "$TEMPLATE" > "$CONF"
 
 ln -sfn "$CONF" "$LINK"
