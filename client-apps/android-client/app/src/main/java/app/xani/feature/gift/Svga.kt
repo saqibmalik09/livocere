@@ -1,0 +1,395 @@
+package app.xani.feature.gift
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import app.xani.core.isolate.runFeature
+import app.xani.core.media.AssetCache
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.Inflater
+
+/**
+ * SVGA 2.0 — the gift animation format TikTok-class apps ship (zlib-compressed
+ * protobuf: sprite PNGs + per-frame affine transforms). Decoded here with a
+ * 120-line wire reader instead of a protobuf runtime, so the app carries no
+ * extra dependency for it.
+ *
+ * Memory is the whole design:
+ *   - Sprites are decoded once per movie, sub-sampled so the largest sprite is
+ *     never wider than the screen it will be drawn on, and the movie's total
+ *     pixel bytes are held under a per-movie budget by raising the sample size
+ *     until they fit. A 1080p gift decoded for a 720p phone is a 720p gift.
+ *   - Frames are arrays of floats (six per sprite per frame): a 3-second,
+ *     30 fps gift with twenty sprites is ~45 KB of transforms, not objects.
+ *   - Decoded movies sit in one LRU sized to the device heap. Playing a gift
+ *     twice costs nothing the second time; a hundred distinct gifts in one
+ *     live evict the ones nobody sent recently. Nothing is recycled by hand —
+ *     a player holding a movie keeps it alive, eviction only forgets it.
+ *   - Decoding never touches the main thread and never runs more than two at a
+ *     time, so a burst of new gifts cannot starve the encoder or the frame.
+ */
+internal class SvgaMovie(
+    val width: Float,
+    val height: Float,
+    val fps: Int,
+    val frames: Int,
+    val sprites: List<SvgaSprite>,
+    /** Sprite bitmaps by image key; shared by every sprite that uses the key. */
+    val bitmaps: Map<String, Bitmap>,
+    /** Embedded audio (MP3 bytes) if the file carries one; null otherwise. */
+    val audio: ByteArray?,
+    val byteCount: Int,
+) {
+    val durationMs: Long get() = if (fps <= 0) 0L else frames * 1000L / fps
+}
+
+/**
+ * One sprite: which bitmap and, per frame, its alpha + affine transform +
+ * layout size. Packed as flat floats: [alpha, a, b, c, d, tx, ty, w, h] × frames.
+ */
+internal class SvgaSprite(val imageKey: String, val frames: Int, val data: FloatArray) {
+    fun alpha(frame: Int): Float = data[frame * STRIDE]
+    fun a(frame: Int): Float = data[frame * STRIDE + 1]
+    fun b(frame: Int): Float = data[frame * STRIDE + 2]
+    fun c(frame: Int): Float = data[frame * STRIDE + 3]
+    fun d(frame: Int): Float = data[frame * STRIDE + 4]
+    fun tx(frame: Int): Float = data[frame * STRIDE + 5]
+    fun ty(frame: Int): Float = data[frame * STRIDE + 6]
+    fun w(frame: Int): Float = data[frame * STRIDE + 7]
+    fun h(frame: Int): Float = data[frame * STRIDE + 8]
+
+    companion object {
+        const val STRIDE = 9
+    }
+}
+
+internal object SvgaLoader {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val gate = Semaphore(2)
+    private val inflight = ConcurrentHashMap<String, CompletableDeferred<SvgaMovie?>>()
+    private val failed = ConcurrentHashMap<String, Long>()
+
+    /** Movies in memory, by URL, accounted in bytes. */
+    private val cache = object : LruCache<String, SvgaMovie>(budgetBytes()) {
+        override fun sizeOf(key: String, value: SvgaMovie): Int = value.byteCount.coerceAtLeast(1)
+    }
+
+    /** A sixth of the heap, between 24 and 128 MB: room for ~6 big gifts. */
+    private fun budgetBytes(): Int {
+        val max = Runtime.getRuntime().maxMemory()
+        return (max / 6).coerceIn(24L shl 20, 128L shl 20).toInt()
+    }
+
+    /** One movie may take half the cache, so two large gifts can alternate. */
+    private val perMovieBudget: Int get() = cache.maxSize() / 2
+
+    @Volatile
+    var screenWidthPx: Int = 1080
+
+    fun cached(url: String): SvgaMovie? = synchronized(cache) { cache.get(url) }
+
+    /** Warms disk + memory for a gift the room is likely to see. */
+    fun prefetch(url: String) {
+        if (url.isEmpty() || cached(url) != null) return
+        scope.launch { load(url) }
+    }
+
+    /** Decoded movie for [url]; null when the file is missing or not SVGA 2.0. */
+    suspend fun load(url: String): SvgaMovie? {
+        if (url.isEmpty()) return null
+        cached(url)?.let { return it }
+        // A file that failed to decode is not retried for a minute: one bad
+        // upload must not cost every viewer a re-download per gift.
+        failed[url]?.let { if (System.currentTimeMillis() - it < 60_000L) return null }
+        val mine = CompletableDeferred<SvgaMovie?>()
+        val prior = inflight.putIfAbsent(url, mine)
+        if (prior != null) return prior.await()
+        scope.launch {
+            val movie = runFeature<SvgaMovie?>(null) {
+                val file = AssetCache.load(url) ?: return@runFeature null
+                gate.withPermit { decode(file) }
+            }
+            if (movie != null) synchronized(cache) { cache.put(url, movie) } else failed[url] = System.currentTimeMillis()
+            inflight.remove(url)
+            mine.complete(movie)
+        }
+        return mine.await()
+    }
+
+    /** Drop everything (sign-out, memory pressure). Players keep what they hold. */
+    fun clear() = synchronized(cache) { cache.evictAll() }
+
+    // ─── decode ──────────────────────────────────────────────────────────────
+
+    private fun decode(file: File): SvgaMovie? {
+        val raw = file.readBytes()
+        if (raw.size < 4) return null
+        // SVGA 1.x is a zip ("PK"); not supported — the still fallback plays.
+        if (raw[0] == 'P'.code.toByte() && raw[1] == 'K'.code.toByte()) return null
+        val body = inflate(raw) ?: return null
+        return parseMovie(body)
+    }
+
+    private fun inflate(z: ByteArray): ByteArray? {
+        val inf = Inflater()
+        return try {
+            inf.setInput(z)
+            var out = ByteArray((z.size * 4).coerceAtLeast(64 * 1024))
+            var n = 0
+            while (!inf.finished()) {
+                if (n == out.size) {
+                    if (out.size >= 160 shl 20) return null // refuse a zip bomb
+                    out = out.copyOf(out.size * 2)
+                }
+                val k = inf.inflate(out, n, out.size - n)
+                if (k == 0 && (inf.needsInput() || inf.needsDictionary())) break
+                n += k
+            }
+            out.copyOf(n)
+        } catch (_: Exception) {
+            null
+        } finally {
+            inf.end()
+        }
+    }
+
+    private class Reader(val buf: ByteArray, var pos: Int, val end: Int) {
+        fun hasMore() = pos < end
+        fun varint(): Long {
+            var shift = 0
+            var result = 0L
+            while (shift < 64) {
+                val b = buf[pos++].toInt()
+                result = result or ((b and 0x7F).toLong() shl shift)
+                if (b and 0x80 == 0) return result
+                shift += 7
+            }
+            throw IllegalStateException("varint")
+        }
+        fun float(): Float {
+            val bits = (buf[pos].toInt() and 0xFF) or
+                ((buf[pos + 1].toInt() and 0xFF) shl 8) or
+                ((buf[pos + 2].toInt() and 0xFF) shl 16) or
+                ((buf[pos + 3].toInt() and 0xFF) shl 24)
+            pos += 4
+            return Float.fromBits(bits)
+        }
+        /** Length-delimited sub-reader; advances past it. */
+        fun sub(): Reader {
+            val len = varint().toInt()
+            val r = Reader(buf, pos, pos + len)
+            pos += len
+            return r
+        }
+        fun bytes(): ByteArray {
+            val len = varint().toInt()
+            val out = buf.copyOfRange(pos, pos + len)
+            pos += len
+            return out
+        }
+        fun string(): String {
+            val len = varint().toInt()
+            val s = String(buf, pos, len, Charsets.UTF_8)
+            pos += len
+            return s
+        }
+        fun skip(wire: Int) {
+            when (wire) {
+                0 -> varint()
+                1 -> pos += 8
+                2 -> pos += varint().toInt()
+                5 -> pos += 4
+                else -> throw IllegalStateException("wire $wire")
+            }
+        }
+    }
+
+    private class RawSprite(val imageKey: String, val frames: MutableList<FloatArray>)
+
+    private fun parseMovie(body: ByteArray): SvgaMovie? {
+        val r = Reader(body, 0, body.size)
+        var vw = 0f
+        var vh = 0f
+        var fps = 20
+        var frames = 0
+        val images = HashMap<String, ByteArray>()
+        val sprites = ArrayList<RawSprite>()
+        var audioKey: String? = null
+        while (r.hasMore()) {
+            val key = r.varint().toInt()
+            val field = key ushr 3
+            val wire = key and 7
+            when (field) {
+                2 -> { // params
+                    val p = r.sub()
+                    while (p.hasMore()) {
+                        val k = p.varint().toInt()
+                        when (k ushr 3) {
+                            1 -> vw = p.float()
+                            2 -> vh = p.float()
+                            3 -> fps = p.varint().toInt()
+                            4 -> frames = p.varint().toInt()
+                            else -> p.skip(k and 7)
+                        }
+                    }
+                }
+                3 -> { // images map entry
+                    val e = r.sub()
+                    var k = ""
+                    var v: ByteArray? = null
+                    while (e.hasMore()) {
+                        val ek = e.varint().toInt()
+                        when (ek ushr 3) {
+                            1 -> k = e.string()
+                            2 -> v = e.bytes()
+                            else -> e.skip(ek and 7)
+                        }
+                    }
+                    if (v != null) images[k] = v
+                }
+                4 -> sprites.add(parseSprite(r.sub()))
+                5 -> { // audios: first one wins
+                    val a = r.sub()
+                    while (a.hasMore()) {
+                        val ak = a.varint().toInt()
+                        when (ak ushr 3) {
+                            1 -> { val s = a.string(); if (audioKey == null) audioKey = s }
+                            else -> a.skip(ak and 7)
+                        }
+                    }
+                }
+                else -> r.skip(wire)
+            }
+        }
+        if (frames <= 0 || vw <= 0f || vh <= 0f) return null
+        if (fps <= 0) fps = 20
+
+        // Sub-sample so the widest sprite is at most the screen width and the
+        // movie fits its budget; both are one sample-size decision per movie.
+        val sample = chooseSample(images, sprites, vw)
+        val bitmaps = HashMap<String, Bitmap>(images.size)
+        var bytes = 0
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val audio = audioKey?.let { images[it] ?: images["$it.mp3"] }
+        for ((k, png) in images) {
+            if (k == audioKey || k == "$audioKey.mp3") continue
+            if (!png.isPng()) continue
+            val bmp = BitmapFactory.decodeByteArray(png, 0, png.size, opts) ?: continue
+            bitmaps[k] = bmp
+            bytes += bmp.byteCount
+        }
+        val packed = sprites.mapNotNull { rs ->
+            val imgKey = resolveKey(rs.imageKey, bitmaps) ?: return@mapNotNull null
+            val n = minOf(frames, rs.frames.size)
+            val data = FloatArray(frames * SvgaSprite.STRIDE)
+            for (i in 0 until n) System.arraycopy(rs.frames[i], 0, data, i * SvgaSprite.STRIDE, SvgaSprite.STRIDE)
+            bytes += data.size * 4
+            SvgaSprite(imgKey, frames, data)
+        }
+        if (packed.isEmpty()) return null
+        return SvgaMovie(vw, vh, fps, frames, packed, bitmaps, audio, bytes + (audio?.size ?: 0))
+    }
+
+    private fun parseSprite(s: Reader): RawSprite {
+        var imageKey = ""
+        val frames = ArrayList<FloatArray>(64)
+        while (s.hasMore()) {
+            val k = s.varint().toInt()
+            when (k ushr 3) {
+                1 -> imageKey = s.string()
+                2 -> frames.add(parseFrame(s.sub()))
+                else -> s.skip(k and 7)
+            }
+        }
+        return RawSprite(imageKey, frames)
+    }
+
+    /** [alpha, a, b, c, d, tx, ty, w, h]; a missing transform is identity. */
+    private fun parseFrame(f: Reader): FloatArray {
+        val out = FloatArray(SvgaSprite.STRIDE)
+        out[1] = 1f; out[4] = 1f
+        var hasTransform = false
+        while (f.hasMore()) {
+            val k = f.varint().toInt()
+            when (k ushr 3) {
+                1 -> out[0] = f.float()
+                2 -> { // layout
+                    val l = f.sub()
+                    while (l.hasMore()) {
+                        val lk = l.varint().toInt()
+                        when (lk ushr 3) {
+                            3 -> out[7] = l.float()
+                            4 -> out[8] = l.float()
+                            else -> l.skip(lk and 7)
+                        }
+                    }
+                }
+                3 -> { // transform
+                    hasTransform = true
+                    // proto3 omits zero fields: start from zeros, not identity.
+                    out[1] = 0f; out[4] = 0f
+                    val t = f.sub()
+                    while (t.hasMore()) {
+                        val tk = t.varint().toInt()
+                        when (tk ushr 3) {
+                            1 -> out[1] = t.float()
+                            2 -> out[2] = t.float()
+                            3 -> out[3] = t.float()
+                            4 -> out[4] = t.float()
+                            5 -> out[5] = t.float()
+                            6 -> out[6] = t.float()
+                            else -> t.skip(tk and 7)
+                        }
+                    }
+                }
+                else -> f.skip(k and 7)
+            }
+        }
+        if (!hasTransform) { out[1] = 1f; out[4] = 1f }
+        return out
+    }
+
+    private fun chooseSample(images: Map<String, ByteArray>, sprites: List<RawSprite>, viewBoxW: Float): Int {
+        // Screen-fit: a sprite laid out at layout.width viewBox units is drawn
+        // at layout.width * (screen / viewBox) pixels; decoding finer is waste.
+        val fit = (screenWidthPx / viewBoxW).coerceIn(0.1f, 1f)
+        var sample = 1
+        while (sample * 2 <= (1f / fit).toInt()) sample *= 2
+
+        // Budget-fit: bounds-decode every PNG (no pixels allocated) and raise
+        // the sample until the movie's pixel bytes fit its share of the cache.
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        var pixels = 0L
+        for ((_, png) in images) {
+            if (!png.isPng()) continue
+            BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) pixels += bounds.outWidth.toLong() * bounds.outHeight
+        }
+        val transforms = sprites.sumOf { it.frames.size.toLong() } * SvgaSprite.STRIDE * 4
+        while (sample < 16 && (pixels * 4 / (sample * sample) + transforms) > perMovieBudget) sample *= 2
+        return sample
+    }
+
+    private fun resolveKey(key: String, bitmaps: Map<String, Bitmap>): String? {
+        if (key.isEmpty()) return null
+        if (bitmaps.containsKey(key)) return key
+        val bare = key.removeSuffix(".png")
+        if (bitmaps.containsKey(bare)) return bare
+        if (bitmaps.containsKey("$bare.png")) return "$bare.png"
+        return null
+    }
+
+    private fun ByteArray.isPng(): Boolean =
+        size > 8 && this[0] == 0x89.toByte() && this[1] == 'P'.code.toByte() && this[2] == 'N'.code.toByte() && this[3] == 'G'.code.toByte()
+}

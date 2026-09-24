@@ -13,6 +13,8 @@ enum CopyKey: String {
     case liveSearchCountry, liveNoCountries, liveEvent, liveFeatured, liveFeaturedSub
     case liveTrendingNow, livePkBattles, liveNow, liveCount, liveFollow, liveSendGift, liveSaySomething
     case liveLeaveTitle, liveMinimize, liveMinimizeSub, liveClose, liveCloseSub, liveCancelStay
+    case liveGiftsTitle, liveGiftSend, liveGiftSendTo, liveGiftBalance, liveGiftRecharge, liveGiftNotEnough, liveGiftFailed
+    case liveGiftEmpty, liveGiftLoading, liveGiftSentLine, liveGiftHost, liveGiftCombo, liveGiftLuckyHint
     case gamesTitle, gamesBody, gamesRefresh, gamesLoading, gamesUnavailable, gamesRetry, gamesEmpty, comingSoon
     case createTitle, createBody
     case createAddSound, createPost, createGoLive, createGoLiveTitle, createGoLiveBtn
@@ -145,6 +147,10 @@ private let En: [CopyKey: String] = [
     .liveFollow: "Follow", .liveSendGift: "Send Gift", .liveSaySomething: "Say something…",
     .liveLeaveTitle: "Leave this broadcast?", .liveMinimize: "Minimize", .liveMinimizeSub: "Keep watching in mini player",
     .liveClose: "Close", .liveCloseSub: "Leave this stream", .liveCancelStay: "Cancel, stay in stream",
+    .liveGiftsTitle: "Gifts", .liveGiftSend: "Send", .liveGiftSendTo: "Send to", .liveGiftBalance: "Coins", .liveGiftRecharge: "Recharge",
+    .liveGiftNotEnough: "Not enough coins for this gift.", .liveGiftFailed: "Could not send the gift. Try again.",
+    .liveGiftEmpty: "No gifts yet.", .liveGiftLoading: "Loading gifts…", .liveGiftSentLine: "sent {gift} to {to}",
+    .liveGiftHost: "Host", .liveGiftCombo: "Combo", .liveGiftLuckyHint: "Tap again to keep sending",
     .gamesTitle: "Games",
     .gamesBody: "Play full-mode games with your coin balance.",
     .gamesRefresh: "Refresh",

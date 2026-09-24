@@ -561,7 +561,7 @@ object ProfileStore {
                 // The picture is never locally authored beyond the upload's own
                 // preview, so the server's key always wins here.
                 avatarUrl = data.avatarUrl,
-                coins = compact(data.balance.coins),
+                coins = compact(data.balance.coins).also { coinsNumeric = data.balance.coins },
                 diamonds = compact(data.balance.diamonds),
                 beans = compact(data.balance.beans),
                 balanceCoins = compact(data.balance.coins),
@@ -582,8 +582,31 @@ object ProfileStore {
         _state.update { it.copy(following = compact(count.toLong())) }
     }
 
+    /**
+     * A balance the app learned from a direct reply (a gift send) rather than
+     * the stream: apply it now so the sheet shows the ledger's number before
+     * the wallet frame lands. Older revs are ignored — the stream may have
+     * already delivered something newer.
+     */
+    fun setBalance(balance: Balance) {
+        if (balance.rev != 0L && balance.rev < balanceRev) return
+        balanceRev = balance.rev
+        applyBalance(balance)
+    }
+
+    /** Numeric coins for screens that compute with them (the gift sheet). */
+    val coins: Long get() = coinsNumeric
+
+    @Volatile
+    private var balanceRev = 0L
+
+    @Volatile
+    private var coinsNumeric = 0L
+
     /** Wallet events carry only money, so they can always be applied. */
     private fun applyBalance(balance: Balance) {
+        if (balance.rev > balanceRev) balanceRev = balance.rev
+        coinsNumeric = balance.coins
         _state.update {
             it.copy(
                 coins = compact(balance.coins),

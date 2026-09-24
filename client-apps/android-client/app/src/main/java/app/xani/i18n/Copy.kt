@@ -69,6 +69,19 @@ class Copy(private val lang: String) {
         const val LiveCount = "live.count"
         const val LiveFollow = "live.follow"
         const val LiveSendGift = "live.send_gift"
+        const val LiveGiftsTitle = "live.gifts_title"
+        const val LiveGiftSend = "live.gift_send"
+        const val LiveGiftSendTo = "live.gift_send_to"
+        const val LiveGiftBalance = "live.gift_balance"
+        const val LiveGiftRecharge = "live.gift_recharge"
+        const val LiveGiftNotEnough = "live.gift_not_enough"
+        const val LiveGiftFailed = "live.gift_failed"
+        const val LiveGiftEmpty = "live.gift_empty"
+        const val LiveGiftLoading = "live.gift_loading"
+        const val LiveGiftSentLine = "live.gift_sent_line"
+        const val LiveGiftHost = "live.gift_host"
+        const val LiveGiftCombo = "live.gift_combo"
+        const val LiveGiftLuckyHint = "live.gift_lucky_hint"
         const val LiveSaySomething = "live.say_something"
         const val LiveLeaveTitle = "live.leave_title"
         const val LiveMinimize = "live.minimize"
@@ -606,6 +619,19 @@ private val En = mapOf(
     Copy.LiveCount to "{n} live",
     Copy.LiveFollow to "Follow",
     Copy.LiveSendGift to "Send Gift",
+    Copy.LiveGiftsTitle to "Gifts",
+    Copy.LiveGiftSend to "Send",
+    Copy.LiveGiftSendTo to "Send to",
+    Copy.LiveGiftBalance to "Coins",
+    Copy.LiveGiftRecharge to "Recharge",
+    Copy.LiveGiftNotEnough to "Not enough coins for this gift.",
+    Copy.LiveGiftFailed to "Could not send the gift. Try again.",
+    Copy.LiveGiftEmpty to "No gifts yet.",
+    Copy.LiveGiftLoading to "Loading gifts…",
+    Copy.LiveGiftSentLine to "sent {gift} to {to}",
+    Copy.LiveGiftHost to "Host",
+    Copy.LiveGiftCombo to "Combo",
+    Copy.LiveGiftLuckyHint to "Tap again to keep sending",
     Copy.LiveSaySomething to "Say something…",
     Copy.LiveLeaveTitle to "Leave this broadcast?",
     Copy.LiveMinimize to "Minimize",

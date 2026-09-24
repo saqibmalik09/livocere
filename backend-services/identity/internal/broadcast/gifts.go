@@ -1,0 +1,531 @@
+package broadcast
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/sync/singleflight"
+
+	"xani.dev/identity/internal/live"
+	"xani.dev/identity/internal/store"
+	"xani.dev/pkg/httpx"
+)
+
+// KindGift is one gift landing in a room, on the room stream: every device
+// inside renders the same animation from this one frame, no read needed.
+const KindGift = "live_gift"
+
+const (
+	// giftCatalogTTL bounds how stale the app's gift sheet can be after an
+	// admin edit; the admin write also drops the cache, so this is the floor
+	// for a second process.
+	giftCatalogTTL = 30 * time.Second
+	maxGiftCount   = 99
+	maxCombo       = 9_999
+	maxClientID    = 64
+)
+
+// Wallets is the profile service's balance surface: after a gift moves
+// coins, the sender's and receiver's open streams learn the new numbers.
+type Wallets interface {
+	BalanceMoved(userID int64, b store.Balance)
+}
+
+// GiftView is a catalog item as the sheet renders it — absolute URLs, price,
+// and how long the room holds it on screen.
+type GiftView struct {
+	ID            string `json:"id"`
+	CategoryID    string `json:"category_id"`
+	Title         string `json:"title"`
+	CoinPrice     int64  `json:"coin_price"`
+	ListingURL    string `json:"listing_url,omitempty"`
+	AnimationURL  string `json:"animation_url,omitempty"`
+	AnimationMime string `json:"animation_mime,omitempty"`
+	SoundURL      string `json:"sound_url,omitempty"`
+	SoundMime     string `json:"sound_mime,omitempty"`
+	DurationMs    int    `json:"duration_ms"`
+	// Lucky: the sheet keeps this gift selected and every tap sends again.
+	Lucky bool `json:"lucky"`
+}
+
+// GiftCategoryView is one tab of the sheet.
+type GiftCategoryView struct {
+	ID    string     `json:"id"`
+	Title string     `json:"title"`
+	Lucky bool       `json:"lucky"`
+	Gifts []GiftView `json:"gifts"`
+}
+
+// GiftCatalogView is the whole sheet in one read.
+type GiftCatalogView struct {
+	Categories []GiftCategoryView `json:"categories"`
+	// Rev changes when the catalog does; clients cache by it.
+	Rev int64 `json:"rev"`
+}
+
+// GiftEvent is one gift landing: the frame on the room stream and the
+// sender's reply. It carries everything the overlay needs.
+type GiftEvent struct {
+	ID     string `json:"id"`
+	RoomID string `json:"room_id"`
+	// ClientID echoes the sender's idempotency key so their optimistic
+	// preview settles instead of playing twice.
+	ClientID   string   `json:"client_id,omitempty"`
+	Gift       GiftView `json:"gift"`
+	Sender     Person   `json:"sender"`
+	Receiver   Person   `json:"receiver"`
+	Count      int      `json:"count"`
+	Combo      int      `json:"combo"`
+	TotalCoins int64    `json:"total_coins"`
+	// RoomCoins is the room's running total after this gift.
+	RoomCoins int64 `json:"room_coins"`
+	AtMs      int64 `json:"at_ms"`
+}
+
+// WalletView is the sender's balance after the debit.
+type WalletView struct {
+	Coins    int64 `json:"coins"`
+	Diamonds int64 `json:"diamonds"`
+	Beans    int64 `json:"beans"`
+	Rev      int64 `json:"rev"`
+}
+
+// SendGiftResult is the sender's reply.
+type SendGiftResult struct {
+	Gift    GiftEvent  `json:"gift"`
+	Balance WalletView `json:"balance"`
+	// Replayed: this client_id was already sent; nothing moved.
+	Replayed bool `json:"replayed,omitempty"`
+}
+
+// SendGiftInput is the sender's form.
+type SendGiftInput struct {
+	GiftID     int64
+	ReceiverID int64 // 0 = the host
+	Count      int   // ≥1; a multi-send bundle
+	Combo      int   // position in the sender's streak (lucky gifts)
+	ClientID   string
+}
+
+// GiftRecord is one ledger row as the app / admin lists it.
+type GiftRecord struct {
+	ID         string `json:"id"`
+	RoomID     string `json:"room_id"`
+	Sender     Person `json:"sender"`
+	Receiver   Person `json:"receiver"`
+	GiftID     string `json:"gift_id"`
+	GiftTitle  string `json:"gift_title"`
+	ListingURL string `json:"listing_url,omitempty"`
+	UnitCoins  int64  `json:"unit_coins"`
+	Count      int    `json:"count"`
+	TotalCoins int64  `json:"total_coins"`
+	Combo      int    `json:"combo"`
+	AtMs       int64  `json:"at_ms"`
+	At         string `json:"at"`
+}
+
+// GiftTotals heads a statement.
+type GiftTotals struct {
+	ReceivedCoins int64 `json:"received_coins"`
+	ReceivedCount int64 `json:"received_count"`
+	SentCoins     int64 `json:"sent_coins"`
+	SentCount     int64 `json:"sent_count"`
+}
+
+// giftCatalog is the in-memory copy of the active catalog.
+type giftCatalog struct {
+	view    GiftCatalogView
+	byID    map[int64]GiftView
+	fetched time.Time
+}
+
+type giftState struct {
+	mu     sync.RWMutex
+	cat    *giftCatalog
+	flight singleflight.Group
+	tries  *httpx.RateLimiter
+}
+
+func newGiftState() *giftState {
+	return &giftState{
+		// Ten a second sustained, thirty in a burst, per sender: a lucky combo
+		// is fast; a script is not faster.
+		tries: httpx.NewRateLimiter(600, 30, 200_000),
+	}
+}
+
+// ─── catalog ─────────────────────────────────────────────────────────────────
+
+// GiftCatalog is the sheet's read: cached, singleflighted, absolute URLs.
+func (s *Service) GiftCatalog(ctx context.Context) (GiftCatalogView, error) {
+	c, err := s.catalog(ctx)
+	if err != nil {
+		return GiftCatalogView{}, mapErr(err)
+	}
+	return c.view, nil
+}
+
+// InvalidateGiftCatalog drops the cache after an admin write.
+func (s *Service) InvalidateGiftCatalog() {
+	s.gifts.mu.Lock()
+	s.gifts.cat = nil
+	s.gifts.mu.Unlock()
+}
+
+func (s *Service) catalog(ctx context.Context) (*giftCatalog, error) {
+	s.gifts.mu.RLock()
+	c := s.gifts.cat
+	s.gifts.mu.RUnlock()
+	if c != nil && time.Since(c.fetched) < giftCatalogTTL {
+		return c, nil
+	}
+	v, err, _ := s.gifts.flight.Do("catalog", func() (any, error) {
+		cats, gifts, err := s.st.ActiveGiftCatalog(ctx)
+		if err != nil {
+			// Serve the stale copy over an error wall: the sheet must open.
+			if c != nil {
+				return c, nil
+			}
+			return nil, err
+		}
+		fresh := s.buildCatalog(cats, gifts)
+		s.gifts.mu.Lock()
+		s.gifts.cat = fresh
+		s.gifts.mu.Unlock()
+		return fresh, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return v.(*giftCatalog), nil
+}
+
+func (s *Service) buildCatalog(cats []store.GiftCategory, gifts []store.Gift) *giftCatalog {
+	lucky := make(map[int64]bool, len(cats))
+	byCat := make(map[int64][]GiftView, len(cats))
+	byID := make(map[int64]GiftView, len(gifts))
+	var rev int64
+	for _, c := range cats {
+		lucky[c.ID] = c.Lucky
+		if t := c.UpdatedAt.UnixMilli(); t > rev {
+			rev = t
+		}
+	}
+	for _, g := range gifts {
+		v := s.giftView(g, lucky[g.CategoryID])
+		byCat[g.CategoryID] = append(byCat[g.CategoryID], v)
+		byID[g.ID] = v
+		if t := g.UpdatedAt.UnixMilli(); t > rev {
+			rev = t
+		}
+	}
+	out := make([]GiftCategoryView, 0, len(cats))
+	for _, c := range cats {
+		items := byCat[c.ID]
+		if len(items) == 0 {
+			continue // an empty tab is noise on a phone
+		}
+		out = append(out, GiftCategoryView{ID: id64(c.ID), Title: c.Title, Lucky: c.Lucky, Gifts: items})
+	}
+	return &giftCatalog{view: GiftCatalogView{Categories: out, Rev: rev}, byID: byID, fetched: time.Now()}
+}
+
+func (s *Service) giftView(g store.Gift, lucky bool) GiftView {
+	return GiftView{
+		ID: id64(g.ID), CategoryID: id64(g.CategoryID), Title: g.Title, CoinPrice: g.CoinPrice,
+		ListingURL: s.mediaURL(g.ListingKey), AnimationURL: s.mediaURL(g.AnimationKey), AnimationMime: g.AnimationMime,
+		SoundURL: s.mediaURL(g.SoundKey), SoundMime: g.SoundMime, DurationMs: g.DurationMs, Lucky: lucky,
+	}
+}
+
+func (s *Service) mediaURL(key string) string {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return ""
+	}
+	if strings.HasPrefix(key, "http://") || strings.HasPrefix(key, "https://") {
+		return key
+	}
+	if s.mediaBase == "" {
+		return key
+	}
+	return s.mediaBase + "/" + strings.TrimLeft(key, "/")
+}
+
+// giftByID answers from the cache, falling back to one read for a gift that
+// was just activated (the cache is at most giftCatalogTTL behind).
+func (s *Service) giftByID(ctx context.Context, id int64) (GiftView, bool) {
+	c, err := s.catalog(ctx)
+	if err == nil {
+		if g, ok := c.byID[id]; ok {
+			return g, true
+		}
+	}
+	g, err := s.st.GetGift(ctx, id)
+	if err != nil || g.Status != store.GiftStatusActive {
+		return GiftView{}, false
+	}
+	cat, err := s.st.GetGiftCategory(ctx, g.CategoryID)
+	if err != nil || cat.Status != store.GiftStatusActive {
+		return GiftView{}, false
+	}
+	return s.giftView(g, cat.Lucky), true
+}
+
+// ─── send ────────────────────────────────────────────────────────────────────
+
+// SendGift moves the coins and lands the gift in the room. The reply is the
+// sender's settled frame and balance; everyone inside receives the same frame
+// on the room stream. Idempotent on ClientID.
+func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGiftInput) (SendGiftResult, error) {
+	r := s.get(roomID)
+	if r == nil {
+		return SendGiftResult{}, errGone()
+	}
+	if sender != r.host && !r.isInside(sender) {
+		return SendGiftResult{}, httpx.E(http.StatusForbidden, "not_in_room", "Join the live to send gifts.")
+	}
+	if in.GiftID <= 0 {
+		return SendGiftResult{}, httpx.E(http.StatusBadRequest, "invalid_gift", "Pick a gift.")
+	}
+	receiver := in.ReceiverID
+	if receiver <= 0 {
+		receiver = r.host
+	}
+	if receiver == sender {
+		return SendGiftResult{}, httpx.E(http.StatusBadRequest, "self_gift", "You cannot send a gift to yourself.")
+	}
+	if receiver != r.host && !r.isInside(receiver) {
+		return SendGiftResult{}, httpx.E(http.StatusBadRequest, "receiver_left", "That person is no longer in the live.")
+	}
+	count := in.Count
+	if count <= 0 {
+		count = 1
+	}
+	if count > maxGiftCount {
+		return SendGiftResult{}, httpx.E(http.StatusBadRequest, "invalid_count", "Send up to 99 at once.")
+	}
+	combo := in.Combo
+	if combo <= 0 {
+		combo = 1
+	}
+	if combo > maxCombo {
+		combo = maxCombo
+	}
+	clientID := strings.TrimSpace(in.ClientID)
+	if len(clientID) > maxClientID {
+		clientID = clientID[:maxClientID]
+	}
+	if clientID == "" {
+		clientID = id64(s.ids()) // no replay protection, still unique
+	}
+	if !s.gifts.tries.Allow(id64(sender)) {
+		return SendGiftResult{}, httpx.E(http.StatusTooManyRequests, "too_fast", "Slow down a moment.")
+	}
+
+	gift, ok := s.giftByID(ctx, in.GiftID)
+	if !ok {
+		return SendGiftResult{}, httpx.E(http.StatusNotFound, "gift_unavailable", "That gift is not available right now.")
+	}
+	if receiver != r.host {
+		// The door already checked the host; a viewer-to-viewer gift checks
+		// the pair once here.
+		blocked, err := s.st.Blocked(ctx, receiver, sender)
+		if err != nil {
+			return SendGiftResult{}, mapErr(err)
+		}
+		if blocked {
+			return SendGiftResult{}, httpx.E(http.StatusForbidden, "blocked", "You cannot send gifts to this account.")
+		}
+	}
+
+	// Sender and receiver briefs before the money moves: the frame must be
+	// complete the instant the transaction commits.
+	people, err := s.peopleBriefs(ctx, r, []int64{sender, receiver})
+	if err != nil {
+		return SendGiftResult{}, mapErr(err)
+	}
+	from, to := people[sender], people[receiver]
+	from.Role, to.Role = r.roleOf(sender), r.roleOf(receiver)
+
+	giftID, _ := strconv.ParseInt(gift.ID, 10, 64)
+	idem := id64(roomID) + ":" + id64(sender) + ":" + clientID
+	res, err := s.st.SendGift(ctx, store.SendGiftInput{
+		ID: s.ids(), EntryIDs: [2]int64{s.ids(), s.ids()},
+		RoomID: roomID, SenderID: sender, ReceiverID: receiver,
+		GiftID: giftID, GiftTitle: gift.Title, UnitCoins: gift.CoinPrice,
+		Count: count, Combo: combo, IdemKey: idem,
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrInsufficientFunds) {
+			return SendGiftResult{}, httpx.E(http.StatusConflict, "insufficient_funds",
+				"You do not have enough coins for this gift.")
+		}
+		slog.Error("live: send gift", "room", roomID, "sender", sender, "err", err)
+		return SendGiftResult{}, mapErr(err)
+	}
+
+	bal := WalletView{Coins: res.Sender.Coins, Diamonds: res.Sender.Diamonds, Beans: res.Sender.Beans, Rev: res.Sender.Rev}
+	ev := GiftEvent{
+		ID: id64(res.Gift.ID), RoomID: id64(roomID), ClientID: clientID, Gift: gift,
+		Sender: from, Receiver: to, Count: res.Gift.Count, Combo: res.Gift.Combo,
+		TotalCoins: res.Gift.TotalCoins, AtMs: res.Gift.CreatedAt.UnixMilli(),
+	}
+	if !res.Applied {
+		ev.RoomCoins = r.giftCoins.Load()
+		return SendGiftResult{Gift: ev, Balance: bal, Replayed: true}, nil
+	}
+
+	ev.RoomCoins = r.giftCoins.Add(res.Gift.TotalCoins)
+	r.giftCount.Add(1)
+	r.dirty.Store(true)
+
+	// One publish for the whole room. Non-blocking; a wedged socket sheds,
+	// it never holds the sender's reply.
+	s.hub.PublishRoom(roomID, live.Event{Kind: KindGift, Rev: ev.AtMs, Data: ev})
+
+	// Balances: the sender's is in hand; the receiver's is one read, off the
+	// sender's path. Both streams learn the new numbers without a refresh.
+	if s.wallets != nil {
+		s.wallets.BalanceMoved(sender, res.Sender)
+		go func() {
+			rctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if b, err := s.st.GetBalance(rctx, receiver); err == nil {
+				s.wallets.BalanceMoved(receiver, b)
+			}
+		}()
+	}
+	return SendGiftResult{Gift: ev, Balance: bal}, nil
+}
+
+// SubscribeRoom opens the room stream for someone inside. nil at the cap.
+func (s *Service) SubscribeRoom(user, roomID int64) (*live.Sub, error) {
+	r := s.get(roomID)
+	if r == nil {
+		return nil, errGone()
+	}
+	if user != r.host && !r.isInside(user) {
+		return nil, httpx.E(http.StatusForbidden, "not_in_room", "Join the live first.")
+	}
+	sub := s.hub.SubscribeRoom(roomID)
+	if sub == nil {
+		return nil, httpx.E(http.StatusServiceUnavailable, "stream_unavailable",
+			"Live updates are busy. The app will keep working.")
+	}
+	return sub, nil
+}
+
+// ─── records ─────────────────────────────────────────────────────────────────
+
+// RoomGifts is the recent ledger of one room, newest first, for people inside
+// (the host's earnings strip; a viewer's "top gifts").
+func (s *Service) RoomGifts(ctx context.Context, user, roomID, beforeID int64, limit int) ([]GiftRecord, error) {
+	r := s.get(roomID)
+	if r != nil && user != r.host && !r.isInside(user) {
+		return nil, httpx.E(http.StatusForbidden, "not_in_room", "Join the live first.")
+	}
+	if r == nil {
+		// Ended room: only its host may read the ledger back.
+		host, err := s.st.LiveRoomHost(ctx, roomID)
+		if err != nil || host != user {
+			return nil, httpx.E(http.StatusForbidden, "not_host", "Only the host can see this live's gifts.")
+		}
+	}
+	rows, err := s.st.ListLiveGifts(ctx, store.LiveGiftFilter{RoomID: roomID, BeforeID: beforeID, Limit: limit})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return s.records(ctx, rows)
+}
+
+// UserGifts is one account's statement: received or sent, newest first.
+func (s *Service) UserGifts(ctx context.Context, user int64, received bool, beforeID int64, limit int) ([]GiftRecord, GiftTotals, error) {
+	f := store.LiveGiftFilter{BeforeID: beforeID, Limit: limit}
+	if received {
+		f.ReceiverID = user
+	} else {
+		f.SenderID = user
+	}
+	rows, err := s.st.ListLiveGifts(ctx, f)
+	if err != nil {
+		return nil, GiftTotals{}, mapErr(err)
+	}
+	t, err := s.st.UserGiftTotals(ctx, user)
+	if err != nil {
+		return nil, GiftTotals{}, mapErr(err)
+	}
+	recs, err := s.records(ctx, rows)
+	if err != nil {
+		return nil, GiftTotals{}, err
+	}
+	return recs, GiftTotals{ReceivedCoins: t.ReceivedCoins, ReceivedCount: t.ReceivedCount, SentCoins: t.SentCoins, SentCount: t.SentCount}, nil
+}
+
+// AdminGifts is the operator's view of the ledger with any filter.
+func (s *Service) AdminGifts(ctx context.Context, f store.LiveGiftFilter) ([]GiftRecord, error) {
+	rows, err := s.st.ListLiveGifts(ctx, f)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return s.records(ctx, rows)
+}
+
+func (s *Service) records(ctx context.Context, rows []store.LiveGift) ([]GiftRecord, error) {
+	if len(rows) == 0 {
+		return []GiftRecord{}, nil
+	}
+	ids := make([]int64, 0, len(rows)*2)
+	seen := make(map[int64]struct{}, len(rows)*2)
+	for _, g := range rows {
+		for _, id := range [2]int64{g.SenderID, g.ReceiverID} {
+			if _, ok := seen[id]; !ok {
+				seen[id] = struct{}{}
+				ids = append(ids, id)
+			}
+		}
+	}
+	authors, err := s.st.AuthorsByIDs(ctx, ids)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	person := func(id int64) Person {
+		a := authors[id]
+		return Person{ID: id64(id), Username: a.Username, FullName: a.FullName, AvatarURL: a.AvatarURL}
+	}
+	cat, _ := s.catalog(ctx)
+	out := make([]GiftRecord, 0, len(rows))
+	for _, g := range rows {
+		rec := GiftRecord{
+			ID: id64(g.ID), RoomID: id64(g.RoomID), Sender: person(g.SenderID), Receiver: person(g.ReceiverID),
+			GiftID: id64(g.GiftID), GiftTitle: g.GiftTitle, UnitCoins: g.UnitCoins, Count: g.Count,
+			TotalCoins: g.TotalCoins, Combo: g.Combo, AtMs: g.CreatedAt.UnixMilli(),
+			At: g.CreatedAt.UTC().Format(time.RFC3339),
+		}
+		if cat != nil {
+			if v, ok := cat.byID[g.GiftID]; ok {
+				rec.ListingURL = v.ListingURL
+			}
+		}
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+func (r *room) roleOf(user int64) string {
+	if user == r.host {
+		return "host"
+	}
+	r.pmu.Lock()
+	defer r.pmu.Unlock()
+	if _, ok := r.guests[user]; ok {
+		return "guest"
+	}
+	return "viewer"
+}

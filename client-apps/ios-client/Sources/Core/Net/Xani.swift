@@ -65,6 +65,9 @@ enum Xani {
     /// Typed call and live signalling endpoints.
     static var calls: CallApi { CallApi(api: api) }
 
+    /// Typed live gift endpoints (catalog, send, room stream).
+    static var gifts: GiftApi { GiftApi(api: api) }
+
     /// The signed-in account's id; 0 when signed out.
     static var currentUserId: Int64 {
         if case .signedIn(let user, _) = session.state { return Int64(user.id) ?? 0 }

@@ -127,6 +127,8 @@ data class LiveRoomData(
     val locked: Boolean = false,
     /** Host missed a heartbeat: the picture is frozen on their side. */
     val hostAway: Boolean = false,
+    /** Coins gifted into the room so far. */
+    val giftCoins: Long = 0L,
 ) {
     companion object {
         fun from(json: JSONObject) = LiveRoomData(
@@ -136,7 +138,7 @@ data class LiveRoomData(
             startedAtMs = json.long("started_at_ms"), durationSeconds = json.long("duration_seconds"),
             peakViewers = json.long("peak_viewers"), guests = json.int("guests"),
             audience = json.str("audience", "public"), locked = json.bool("locked"),
-            hostAway = json.bool("host_away"),
+            hostAway = json.bool("host_away"), giftCoins = json.long("gift_coins"),
         )
     }
 }
@@ -206,6 +208,8 @@ data class LiveSummaryData(
     val totalJoins: Int,
     val uniqueViewers: Int,
     val reason: String,
+    val giftCoins: Long = 0L,
+    val giftCount: Int = 0,
 ) {
     companion object {
         fun from(json: JSONObject?) = LiveSummaryData(
@@ -215,6 +219,8 @@ data class LiveSummaryData(
             totalJoins = json?.int("total_joins") ?: 0,
             uniqueViewers = json?.int("unique_viewers") ?: 0,
             reason = json?.str("reason") ?: "",
+            giftCoins = json?.long("gift_coins") ?: 0L,
+            giftCount = json?.int("gift_count") ?: 0,
         )
     }
 }

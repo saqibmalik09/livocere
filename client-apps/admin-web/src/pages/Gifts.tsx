@@ -11,6 +11,7 @@ type Category = {
   description: string
   status: number
   sort_order: number
+  lucky: boolean
   gift_count?: number
 }
 
@@ -24,9 +25,29 @@ type Gift = {
   listing_key: string
   animation_key: string
   animation_mime: string
+  sound_key: string
+  sound_mime: string
+  duration_ms: number
   status: number
   sort_order: number
   created_at: string
+}
+
+type Person = { id: string; username: string; full_name: string; avatar_url?: string }
+
+type GiftRecord = {
+  id: string
+  room_id: string
+  sender: Person
+  receiver: Person
+  gift_id: string
+  gift_title: string
+  listing_url?: string
+  unit_coins: number
+  count: number
+  total_coins: number
+  combo: number
+  at: string
 }
 
 type ListResp<T> = { items: T[]; next_cursor?: string }
@@ -34,9 +55,21 @@ type ListResp<T> = { items: T[]; next_cursor?: string }
 function fileLabel(key: string, mime?: string): string {
   if (!key) return ''
   const base = key.split('/').pop() || key
+  if (mime?.includes('svga') || base.endsWith('.svga')) return `${base} (SVGA)`
+  if (mime?.includes('json')) return `${base} (Lottie)`
   if (mime?.includes('svg')) return `${base} (SVG)`
   if (mime?.startsWith('video/')) return `${base} (video)`
+  if (mime?.startsWith('audio/')) return `${base} (audio)`
   return base
+}
+
+const ANIM_ACCEPT =
+  '.svga,.json,image/jpeg,image/png,image/apng,image/webp,image/gif,image/svg+xml,video/mp4,video/webm,application/x-svga,application/json'
+const SOUND_ACCEPT = 'audio/*,.mp3,.aac,.m4a,.ogg,.oga,.wav,.flac,.weba'
+
+function personLabel(p?: Person): string {
+  if (!p) return '—'
+  return p.full_name || (p.username ? `@${p.username}` : p.id)
 }
 
 const selectStyle: CSSProperties = {
@@ -49,12 +82,12 @@ const selectStyle: CSSProperties = {
 }
 
 export function GiftsPage() {
-  const [tab, setTab] = useState<'gifts' | 'categories'>('gifts')
+  const [tab, setTab] = useState<'gifts' | 'categories' | 'records'>('gifts')
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="page-head">
         <h1>Gifts</h1>
-        <p>Create categories, then add gifts with a list image, coin price, and optional animation file.</p>
+        <p>Create categories, then add gifts with a list image, coin price, an animation (SVGA, Lottie, GIF, MP4…) and a sound.</p>
       </div>
       <div className="tabs">
         <button type="button" className={`tab${tab === 'gifts' ? ' is-active' : ''}`} onClick={() => setTab('gifts')}>
@@ -67,9 +100,151 @@ export function GiftsPage() {
         >
           Categories
         </button>
+        <button type="button" className={`tab${tab === 'records' ? ' is-active' : ''}`} onClick={() => setTab('records')}>
+          Sent gifts
+        </button>
       </div>
-      {tab === 'gifts' ? <GiftsPanel /> : <CategoriesPanel />}
+      {tab === 'gifts' ? <GiftsPanel /> : tab === 'categories' ? <CategoriesPanel /> : <RecordsPanel />}
     </div>
+  )
+}
+
+/** Every gift sent in a live: who, to whom, what, how much, when. */
+function RecordsPanel() {
+  const [items, setItems] = useState<GiftRecord[]>([])
+  const [loading, setLoading] = useState(true)
+  const [more, setMore] = useState(false)
+  const [cursor, setCursor] = useState<string | undefined>()
+  const [error, setError] = useState('')
+  const [userId, setUserId] = useState('')
+  const [roomId, setRoomId] = useState('')
+  const [dir, setDir] = useState<'received' | 'sent'>('received')
+  const [applied, setApplied] = useState({ userId: '', roomId: '', dir: 'received' as 'received' | 'sent' })
+
+  const load = useCallback(
+    async (reset: boolean, before?: string) => {
+      if (reset) setLoading(true)
+      else setMore(true)
+      setError('')
+      const params = new URLSearchParams({ limit: '50' })
+      if (applied.userId.trim()) {
+        params.set('user_id', applied.userId.trim())
+        params.set('dir', applied.dir)
+      }
+      if (applied.roomId.trim()) params.set('room_id', applied.roomId.trim())
+      if (before) params.set('before_id', before)
+      const r = await get<ListResp<GiftRecord>>(`/v1/admin/live-gifts?${params}`)
+      setLoading(false)
+      setMore(false)
+      if (!r.ok) {
+        setError(r.message)
+        return
+      }
+      const list = r.data.items || []
+      setItems((prev) => (reset ? list : [...prev, ...list]))
+      setCursor(r.data.next_cursor || undefined)
+    },
+    [applied],
+  )
+
+  useEffect(() => {
+    void load(true)
+  }, [load])
+
+  const total = items.reduce((n, g) => n + g.total_coins, 0)
+
+  return (
+    <Card title="Sent gifts">
+      <form
+        className="filters filters-compact"
+        onSubmit={(e) => {
+          e.preventDefault()
+          setApplied({ userId, roomId, dir })
+        }}
+      >
+        <Field label="User id" value={userId} onChange={(e) => setUserId(e.target.value)} placeholder="Sender or receiver id" />
+        <label className="field-label">
+          Side
+          <select value={dir} onChange={(e) => setDir(e.target.value as 'received' | 'sent')} style={selectStyle}>
+            <option value="received">Received by user</option>
+            <option value="sent">Sent by user</option>
+          </select>
+        </label>
+        <Field label="Room id" value={roomId} onChange={(e) => setRoomId(e.target.value)} placeholder="Live room id" />
+        <Button type="submit" size="sm" style={{ alignSelf: 'flex-end', minWidth: 72 }}>
+          Filter
+        </Button>
+      </form>
+      {error ? <div className="err-banner">{error}</div> : null}
+      <p className="muted" style={{ margin: '4px 0 10px', fontSize: 12 }}>
+        {items.length} record{items.length === 1 ? '' : 's'} shown · {total.toLocaleString()} coins
+      </p>
+      {loading && items.length === 0 ? (
+        <div style={{ display: 'flex', justifyContent: 'center', padding: 20 }}>
+          <Loader />
+        </div>
+      ) : (
+        <div style={{ overflowX: 'auto' }}>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>When</th>
+                <th>From</th>
+                <th>To</th>
+                <th>Gift</th>
+                <th>Qty</th>
+                <th>Coins</th>
+                <th>Room</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((g) => (
+                <tr key={g.id}>
+                  <td className="muted" style={{ whiteSpace: 'nowrap', fontSize: 12 }}>
+                    {new Date(g.at).toLocaleString()}
+                  </td>
+                  <td>
+                    <strong>{personLabel(g.sender)}</strong>
+                    <div className="muted" style={{ fontSize: 11 }}>{g.sender?.id}</div>
+                  </td>
+                  <td>
+                    <strong>{personLabel(g.receiver)}</strong>
+                    <div className="muted" style={{ fontSize: 11 }}>{g.receiver?.id}</div>
+                  </td>
+                  <td>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      {g.listing_url ? <img className="thumb" src={g.listing_url} alt="" loading="lazy" style={{ width: 28, height: 28 }} /> : null}
+                      <span>{g.gift_title}</span>
+                      {g.combo > 1 ? <span className="muted" style={{ fontSize: 11 }}>×{g.combo} combo</span> : null}
+                    </div>
+                  </td>
+                  <td>{g.count}</td>
+                  <td>
+                    <strong>{g.total_coins.toLocaleString()}</strong>
+                    {g.count > 1 ? <div className="muted" style={{ fontSize: 11 }}>{g.unit_coins.toLocaleString()} each</div> : null}
+                  </td>
+                  <td className="muted" style={{ fontSize: 11 }}>{g.room_id}</td>
+                </tr>
+              ))}
+              {items.length === 0 && !loading ? (
+                <tr>
+                  <td colSpan={7} className="muted" style={{ padding: 16 }}>
+                    No gifts match.
+                  </td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {cursor ? (
+        <div style={{ marginTop: 12, display: 'flex', justifyContent: 'center' }}>
+          <Button size="sm" variant="secondary" loading={more} onClick={() => void load(false, cursor)}>
+            More
+          </Button>
+        </div>
+      ) : null}
+    </Card>
   )
 }
 
@@ -83,6 +258,7 @@ function CategoriesPanel() {
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [status, setStatus] = useState(1)
+  const [lucky, setLucky] = useState(false)
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
@@ -106,6 +282,7 @@ function CategoriesPanel() {
     setTitle('')
     setDescription('')
     setStatus(1)
+    setLucky(false)
     setError('')
     setOk('')
   }
@@ -116,6 +293,7 @@ function CategoriesPanel() {
     setTitle(c.title)
     setDescription(c.description)
     setStatus(c.status)
+    setLucky(!!c.lucky)
     setError('')
     setOk('')
   }
@@ -125,7 +303,7 @@ function CategoriesPanel() {
     setBusy(true)
     setError('')
     setOk('')
-    const body = { title: title.trim(), description, status, sort_order: editing?.sort_order ?? 0 }
+    const body = { title: title.trim(), description, status, lucky, sort_order: editing?.sort_order ?? 0 }
     const r = creating
       ? await post<Category>('/v1/admin/gift-categories', body)
       : await patch<Category>(`/v1/admin/gift-categories/${editing?.id}`, body)
@@ -165,6 +343,7 @@ function CategoriesPanel() {
               <tr key={c.id} className={`row-link${editing?.id === c.id && !creating ? ' is-selected' : ''}`} onClick={() => startEdit(c)}>
                 <td>
                   <strong>{c.title}</strong>
+                  {c.lucky ? <div className="muted" style={{ fontSize: 11 }}>Lucky · combo sends</div> : null}
                 </td>
                 <td>
                   <span className={`status-pill ${c.status === 1 ? 'on' : 'off'}`}>{c.status === 1 ? 'Active' : 'Off'}</span>
@@ -191,6 +370,10 @@ function CategoriesPanel() {
                 <option value={1}>Active</option>
                 <option value={0}>Inactive</option>
               </select>
+            </label>
+            <label className="field-label" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <input type="checkbox" checked={lucky} onChange={(e) => setLucky(e.target.checked)} />
+              Lucky category — the gift stays selected and every tap sends again with a combo counter
             </label>
             <div className="form-actions">
               <Button type="submit" size="sm" loading={busy}>
@@ -243,9 +426,14 @@ function GiftsPanel() {
   const [animKey, setAnimKey] = useState('')
   const [animMime, setAnimMime] = useState('')
   const [animName, setAnimName] = useState('')
+  const [soundKey, setSoundKey] = useState('')
+  const [soundMime, setSoundMime] = useState('')
+  const [soundName, setSoundName] = useState('')
+  const [durationMs, setDurationMs] = useState(0)
 
   const listingRef = useRef<HTMLInputElement>(null)
   const animRef = useRef<HTMLInputElement>(null)
+  const soundRef = useRef<HTMLInputElement>(null)
 
   const loadCats = useCallback(async () => {
     const r = await get<ListResp<Category>>('/v1/admin/gift-categories')
@@ -306,6 +494,10 @@ function GiftsPanel() {
       setAnimKey('')
       setAnimMime('')
       setAnimName('')
+      setSoundKey('')
+      setSoundMime('')
+      setSoundName('')
+      setDurationMs(0)
       return
     }
     setTitle(g.title)
@@ -317,6 +509,10 @@ function GiftsPanel() {
     setAnimKey(g.animation_key)
     setAnimMime(g.animation_mime)
     setAnimName(fileLabel(g.animation_key, g.animation_mime))
+    setSoundKey(g.sound_key || '')
+    setSoundMime(g.sound_mime || '')
+    setSoundName(fileLabel(g.sound_key || '', g.sound_mime))
+    setDurationMs(g.duration_ms || 0)
   }
 
   const startCreate = () => {
@@ -335,15 +531,33 @@ function GiftsPanel() {
     setOk('')
   }
 
-  const uploadFile = async (kind: 'listing' | 'anim', file: File) => {
+  const uploadFile = async (kind: 'listing' | 'anim' | 'sound', file: File) => {
     const ext = file.name.includes('.') ? file.name.split('.').pop() : ''
+    // Browsers report no type for .svga and some audio; the server resolves
+    // the extension, so always send it.
     const r = await putBytes<{ key: string; mime: string }>(
-      `/v1/admin/gifts/upload?kind=${kind}&ext=${encodeURIComponent(ext || '')}`,
+      `/v1/admin/gifts/upload?kind=${kind}&ext=${encodeURIComponent((ext || '').toLowerCase())}`,
       file,
       file.type || 'application/octet-stream',
     )
     if (!r.ok) throw new Error(r.message)
     return r.data
+  }
+
+  const onSoundPick = async (file: File | null) => {
+    if (!file) return
+    setBusy(true)
+    setError('')
+    try {
+      const up = await uploadFile('sound', file)
+      setSoundKey(up.key)
+      setSoundMime(up.mime)
+      setSoundName(file.name || fileLabel(up.key, up.mime))
+      setOk('Sound saved.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Upload failed')
+    }
+    setBusy(false)
   }
 
   const onListingPick = async (file: File | null) => {
@@ -394,6 +608,9 @@ function GiftsPanel() {
       listing_key: listingKey,
       animation_key: animKey,
       animation_mime: animMime,
+      sound_key: soundKey,
+      sound_mime: soundMime,
+      duration_ms: durationMs,
       sort_order: editing?.sort_order ?? 0,
     }
     const r = creating ? await post<Gift>('/v1/admin/gifts', body) : await patch<Gift>(`/v1/admin/gifts/${editing?.id}`, body)
@@ -513,8 +730,9 @@ function GiftsPanel() {
                         <strong>{g.title}</strong>
                         <div className="muted">{g.category_title}</div>
                       </td>
-                      <td className="muted" style={{ fontSize: 12, maxWidth: 140 }}>
+                      <td className="muted" style={{ fontSize: 12, maxWidth: 160 }}>
                         {g.animation_key ? fileLabel(g.animation_key, g.animation_mime) : '—'}
+                        {g.sound_key ? <div>♪ {fileLabel(g.sound_key, g.sound_mime)}</div> : null}
                       </td>
                       <td>{g.coin_price.toLocaleString()}</td>
                       <td>
@@ -604,29 +822,108 @@ function GiftsPanel() {
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="field-label-text">Animation file</div>
                 <p className="muted" style={{ margin: '0 0 6px', fontSize: 12 }}>
-                  SVG, PNG, JPEG, WebP, GIF, or MP4 — shown by file name only (no preview).
+                  SVGA (recommended), Lottie JSON, GIF, APNG/PNG, WebP, SVG, MP4 or WebM — up to 40 MB.
                 </p>
                 <input
                   ref={animRef}
                   type="file"
-                  accept="image/jpeg,image/png,image/webp,image/gif,image/svg+xml,video/mp4,video/webm"
+                  accept={ANIM_ACCEPT}
                   hidden
-                  onChange={(e) => void onAnimPick(e.target.files?.[0] || null)}
+                  onChange={(e) => {
+                    void onAnimPick(e.target.files?.[0] || null)
+                    e.target.value = ''
+                  }}
                 />
-                <Button type="button" size="sm" variant="secondary" loading={busy} onClick={() => animRef.current?.click()}>
-                  Upload animation
-                </Button>
-                {animKey ? (
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Button type="button" size="sm" variant="secondary" loading={busy} onClick={() => animRef.current?.click()}>
+                    Upload animation
+                  </Button>
+                  {animKey ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setAnimKey('-')
+                        setAnimMime('')
+                        setAnimName('')
+                      }}
+                    >
+                      Remove
+                    </Button>
+                  ) : null}
+                </div>
+                {animKey && animKey !== '-' ? (
                   <div className="file-chip" title={animKey}>
                     {animName || fileLabel(animKey, animMime)}
                   </div>
                 ) : (
                   <div className="muted" style={{ marginTop: 6, fontSize: 12 }}>
-                    No animation yet
+                    {animKey === '-' ? 'Animation will be removed on save' : 'No animation yet — the list image is shown instead'}
                   </div>
                 )}
               </div>
             </div>
+
+            <div className="upload-row">
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div className="field-label-text">Sound</div>
+                <p className="muted" style={{ margin: '0 0 6px', fontSize: 12 }}>
+                  MP3, AAC, M4A, OGG or WAV — plays together with the animation on every viewer&apos;s device.
+                </p>
+                <input
+                  ref={soundRef}
+                  type="file"
+                  accept={SOUND_ACCEPT}
+                  hidden
+                  onChange={(e) => {
+                    void onSoundPick(e.target.files?.[0] || null)
+                    e.target.value = ''
+                  }}
+                />
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Button type="button" size="sm" variant="secondary" loading={busy} onClick={() => soundRef.current?.click()}>
+                    Upload sound
+                  </Button>
+                  {soundKey ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setSoundKey('-')
+                        setSoundMime('')
+                        setSoundName('')
+                      }}
+                    >
+                      Remove
+                    </Button>
+                  ) : null}
+                </div>
+                {soundKey && soundKey !== '-' ? (
+                  <div className="file-chip" title={soundKey}>
+                    ♪ {soundName || fileLabel(soundKey, soundMime)}
+                  </div>
+                ) : (
+                  <div className="muted" style={{ marginTop: 6, fontSize: 12 }}>
+                    {soundKey === '-' ? 'Sound will be removed on save' : 'No sound'}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <Field
+              label="Show for (seconds)"
+              type="number"
+              min={0}
+              max={60}
+              step={0.5}
+              value={durationMs / 1000}
+              onChange={(e) => setDurationMs(Math.round(Math.max(0, Math.min(60, Number(e.target.value) || 0)) * 1000))}
+            />
+            <p className="muted" style={{ margin: '-6px 0 0', fontSize: 12 }}>
+              0 = the animation&apos;s own length (3 s for still images). Every viewer holds the gift on screen this long.
+            </p>
 
             <div className="form-actions">
               <Button type="submit" size="sm" loading={busy}>

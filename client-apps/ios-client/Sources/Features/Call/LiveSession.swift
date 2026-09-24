@@ -19,6 +19,15 @@ struct LiveUi: Equatable {
     var muted = false
     var cameraOff = false
     var endReason = ""
+    /// Coins gifted into the room so far, as every device's pill shows it.
+    var roomCoins: Int64 = 0
+}
+
+/// A refused gift send, for the sheet to say why (`insufficient_funds`, …).
+struct GiftFailure: Equatable {
+    let clientId: String
+    let code: String
+    let message: String
 }
 
 /// One live room at a time on this device: hosting, sitting as a guest, or
@@ -31,9 +40,20 @@ final class LiveSession: ObservableObject {
 
     @Published private(set) var state: LiveUi?
 
+    /// Gifts landing in the room — the sender's optimistic frame first, then
+    /// everyone's settled frames off the room stream. Listeners are the overlay
+    /// and the sheet; nothing is buffered, a gift nobody is listening to is gone.
+    private var onGift: [Int: (LiveGiftEvent) -> Void] = [:]
+    private var onGiftError: [Int: (GiftFailure) -> Void] = [:]
+    private var nextToken = 0
+
     private var engine: RtcEngine?
     private var room: RtcRoom?
     private var hold: Task<Void, Never>?
+    private var roomStream: Task<Void, Never>?
+    private var seenGifts: [Int64] = []
+    private var seenSet = Set<Int64>()
+    private var giftSeq = 0
     private var attached = false
     private var session = 0
 
@@ -57,9 +77,10 @@ final class LiveSession: ObservableObject {
             let r = await Xani.calls.liveStart(kind: video ? "video" : "audio", title: title)
             guard mine == session else { return }
             guard r.ok, let data = r.value else { fail(r.code == "already_live" ? "already_live" : (r.code.isEmpty ? "failed" : r.code)); return }
-            update { $0.roomId = data.room.id; $0.room = data.room; $0.hlsUrl = data.hlsUrl }
+            update { $0.roomId = data.room.id; $0.room = data.room; $0.hlsUrl = data.hlsUrl; $0.roomCoins = data.room.giftCoins }
             guard let sfu = data.sfu else { fail("live_unavailable"); return }
             join(sfu, publish: true, video: video)
+            openRoomStream(mine, roomId: data.room.id)
         }
     }
 
@@ -76,7 +97,8 @@ final class LiveSession: ObservableObject {
             let r = await Xani.calls.liveJoin(roomId)
             guard mine == session else { return }
             guard r.ok, let data = r.value else { fail(r.statusCode == 410 ? "live_ended" : (r.code.isEmpty ? "failed" : r.code)); return }
-            update { $0.room = data.room; $0.viewers = data.room.viewers; $0.transport = data.mode; $0.hlsUrl = data.hlsUrl }
+            update { $0.room = data.room; $0.viewers = data.room.viewers; $0.transport = data.mode; $0.hlsUrl = data.hlsUrl; $0.roomCoins = data.room.giftCoins }
+            openRoomStream(mine, roomId: roomId)
             if data.mode == "sfu", let sfu = data.sfu {
                 join(sfu, publish: false, video: true)
             } else if data.hlsUrl.isEmpty {
@@ -117,6 +139,105 @@ final class LiveSession: ObservableObject {
     func inviteGuest(_ userId: Int64) {
         guard let ui = state, ui.role == .host, ui.roomId != 0 else { return }
         Task { await Xani.calls.liveGuest(ui.roomId, userId: userId) }
+    }
+
+    // MARK: - gifts
+
+    @discardableResult
+    func listenGifts(_ f: @escaping (LiveGiftEvent) -> Void) -> Int { nextToken += 1; onGift[nextToken] = f; return nextToken }
+
+    @discardableResult
+    func listenGiftErrors(_ f: @escaping (GiftFailure) -> Void) -> Int { nextToken += 1; onGiftError[nextToken] = f; return nextToken }
+
+    func stopListening(_ token: Int) { onGift[token] = nil; onGiftError[token] = nil }
+
+    /// Send `gift` to `receiverId` (0 = host). Returns the idempotency key.
+    ///
+    /// Optimistic: the frame is delivered to listeners at once, so the sender's
+    /// screen animates on the tap. The server's reply carries the settled frame
+    /// and the new balance; a refusal arrives on `listenGiftErrors` with the key.
+    @discardableResult
+    func sendGift(_ gift: GiftData, receiverId: Int64, combo: Int = 1, count: Int = 1) -> String? {
+        guard let ui = state, ui.phase != .ended, ui.roomId != 0 else { return nil }
+        let to = receiverId > 0 ? receiverId : ui.room.hostId
+        giftSeq += 1
+        let clientId = "g\(Xani.currentUserId)-\(Int64(Date().timeIntervalSince1970 * 1000))-\(giftSeq)"
+        let me = ProfileStore.shared.snapshot
+        var ev = LiveGiftEvent()
+        ev.roomId = ui.roomId; ev.clientId = clientId; ev.gift = gift
+        ev.sender = LivePersonData(id: Xani.currentUserId, username: me.username, fullName: me.displayName, avatarUrl: me.avatarUrl,
+                                   role: ui.role == .host ? "host" : (ui.role == .guest ? "guest" : "viewer"))
+        ev.receiver = LivePersonData(id: to, role: to == ui.room.hostId ? "host" : "viewer")
+        ev.count = count; ev.combo = combo; ev.totalCoins = gift.coinPrice * Int64(count)
+        ev.roomCoins = ui.roomCoins + ev.totalCoins
+        ev.atMs = Int64(Date().timeIntervalSince1970 * 1000)
+        onGift.values.forEach { $0(ev) }
+        let mine = session
+        let roomId = ui.roomId
+        Task {
+            var r = await Xani.gifts.send(roomId: roomId, giftId: gift.id, receiverId: to, clientId: clientId, count: count, combo: combo)
+            if !r.ok, r.isTransport {
+                // Same clientId: the server lands it once whichever attempt got through.
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                r = await Xani.gifts.send(roomId: roomId, giftId: gift.id, receiverId: to, clientId: clientId, count: count, combo: combo)
+            }
+            guard mine == session else { return }
+            if r.ok, let data = r.value {
+                ProfileStore.shared.setBalance(data.balance)
+                deliverGift(data.gift)
+            } else if !r.ok {
+                let f = GiftFailure(clientId: clientId, code: r.code, message: r.message)
+                onGiftError.values.forEach { $0(f) }
+            }
+        }
+        return clientId
+    }
+
+    /// The room's own stream: one publish per gift however large the room.
+    private func openRoomStream(_ mine: Int, roomId: Int64) {
+        roomStream?.cancel()
+        seenGifts.removeAll(); seenSet.removeAll()
+        roomStream = Task { [weak self] in
+            await Xani.gifts.stream(roomId: roomId) { name, data in
+                Task { @MainActor in
+                    guard let self, mine == self.session else { return }
+                    self.onRoomFrame(name, data)
+                }
+            }
+        }
+    }
+
+    private func onRoomFrame(_ name: String, _ data: Data) {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        struct Frame<T: Decodable>: Decodable { let data: T }
+        switch name {
+        case "live_gift":
+            if let f = try? decoder.decode(Frame<LiveGiftEvent>.self, from: data) { deliverGift(f.data) }
+        case "live_room":
+            if let f = try? decoder.decode(Frame<LiveRoomData>.self, from: data), f.data.giftCoins > 0 {
+                update { $0.roomCoins = max($0.roomCoins, f.data.giftCoins) }
+            }
+        case "live_ended":
+            if let ev = CallEvent.decode(name: name, data: data) { onEvent(ev) }
+        default:
+            break
+        }
+    }
+
+    /// One settled frame from any path: dedupe by id, fan out, count.
+    private func deliverGift(_ ev: LiveGiftEvent) {
+        guard let ui = state, ev.roomId == ui.roomId else { return }
+        if ev.id != 0 {
+            if seenSet.contains(ev.id) { return }
+            seenSet.insert(ev.id); seenGifts.append(ev.id)
+            if seenGifts.count > 2048 {
+                for id in seenGifts.prefix(512) { seenSet.remove(id) }
+                seenGifts.removeFirst(512)
+            }
+        }
+        onGift.values.forEach { $0(ev) }
+        if ev.roomCoins > 0 { update { $0.roomCoins = max($0.roomCoins, ev.roomCoins) } }
     }
 
     func localView() -> UIView? { room?.localView() }
@@ -165,6 +286,7 @@ final class LiveSession: ObservableObject {
     private func teardown() {
         session += 1
         hold?.cancel(); hold = nil
+        roomStream?.cancel(); roomStream = nil
         room?.close(); room = nil
     }
 

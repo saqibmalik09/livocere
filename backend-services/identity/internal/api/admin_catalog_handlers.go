@@ -100,17 +100,26 @@ func (h *handlers) giftCategoryCreate(w http.ResponseWriter, r *http.Request, _ 
 		Description string `json:"description"`
 		Status      int16  `json:"status"`
 		SortOrder   int    `json:"sort_order"`
+		Lucky       bool   `json:"lucky"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	c, err := h.store.CreateGiftCategory(r.Context(), h.ids(), strings.TrimSpace(req.Title), req.Description, req.Status, req.SortOrder)
+	c, err := h.store.CreateGiftCategory(r.Context(), h.ids(), strings.TrimSpace(req.Title), req.Description, req.Status, req.SortOrder, req.Lucky)
 	if err != nil {
 		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_category", err.Error()))
 		return
 	}
+	h.giftCatalogChanged()
 	httpx.WriteJSON(w, http.StatusCreated, "Category created.", c)
+}
+
+// giftCatalogChanged drops the app-facing catalog cache after an admin write.
+func (h *handlers) giftCatalogChanged() {
+	if h.live != nil {
+		h.live.InvalidateGiftCatalog()
+	}
 }
 
 func (h *handlers) giftCategoryUpdate(w http.ResponseWriter, r *http.Request, _ principal) {
@@ -124,12 +133,13 @@ func (h *handlers) giftCategoryUpdate(w http.ResponseWriter, r *http.Request, _ 
 		Description string `json:"description"`
 		Status      int16  `json:"status"`
 		SortOrder   int    `json:"sort_order"`
+		Lucky       bool   `json:"lucky"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	c, err := h.store.UpdateGiftCategory(r.Context(), id, req.Title, req.Description, req.Status, req.SortOrder)
+	c, err := h.store.UpdateGiftCategory(r.Context(), id, req.Title, req.Description, req.Status, req.SortOrder, req.Lucky)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			httpx.WriteError(w, httpx.E(http.StatusNotFound, "not_found", "Category not found."))
@@ -138,6 +148,7 @@ func (h *handlers) giftCategoryUpdate(w http.ResponseWriter, r *http.Request, _ 
 		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_category", err.Error()))
 		return
 	}
+	h.giftCatalogChanged()
 	httpx.WriteJSON(w, http.StatusOK, "Category updated.", c)
 }
 
@@ -234,17 +245,7 @@ func (h *handlers) giftCreate(w http.ResponseWriter, r *http.Request, _ principa
 		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "unavailable", "Service not ready."))
 		return
 	}
-	var req struct {
-		CategoryID  string `json:"category_id"`
-		Title       string `json:"title"`
-		Description string `json:"description"`
-		CoinPrice   int64  `json:"coin_price"`
-		Status      int16  `json:"status"`
-		SortOrder   int    `json:"sort_order"`
-		ListingKey  string `json:"listing_key"`
-		AnimationKey string `json:"animation_key"`
-		AnimationMime string `json:"animation_mime"`
-	}
+	var req giftForm
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
 		return
@@ -258,21 +259,52 @@ func (h *handlers) giftCreate(w http.ResponseWriter, r *http.Request, _ principa
 		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_category", "That category does not exist."))
 		return
 	}
-	if req.CoinPrice < 0 {
-		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_price", "Coin amount cannot be negative."))
+	if err := req.validate(); err != nil {
+		httpx.WriteError(w, err)
 		return
 	}
-	g, err := h.store.CreateGift(r.Context(), store.Gift{
-		ID: h.ids(), CategoryID: catID, Title: req.Title, Description: req.Description,
-		CoinPrice: req.CoinPrice, ListingKey: req.ListingKey, AnimationKey: req.AnimationKey,
-		AnimationMime: req.AnimationMime, Status: req.Status, SortOrder: req.SortOrder,
-	})
+	g, err := h.store.CreateGift(r.Context(), req.gift(h.ids(), catID))
 	if err != nil {
 		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_gift", err.Error()))
 		return
 	}
-	full, _ := h.store.GetGift(r.Context(), g.ID)
-	httpx.WriteJSON(w, http.StatusCreated, "Gift created.", full)
+	h.giftCatalogChanged()
+	httpx.WriteJSON(w, http.StatusCreated, "Gift created.", g)
+}
+
+// giftForm is the admin's create / update body.
+type giftForm struct {
+	CategoryID    string `json:"category_id"`
+	Title         string `json:"title"`
+	Description   string `json:"description"`
+	CoinPrice     int64  `json:"coin_price"`
+	Status        int16  `json:"status"`
+	SortOrder     int    `json:"sort_order"`
+	ListingKey    string `json:"listing_key"`
+	AnimationKey  string `json:"animation_key"`
+	AnimationMime string `json:"animation_mime"`
+	SoundKey      string `json:"sound_key"`
+	SoundMime     string `json:"sound_mime"`
+	DurationMs    int    `json:"duration_ms"`
+}
+
+func (f giftForm) validate() error {
+	if f.CoinPrice < 0 {
+		return httpx.E(http.StatusBadRequest, "invalid_price", "Coin amount cannot be negative.")
+	}
+	if f.DurationMs < 0 || f.DurationMs > 60_000 {
+		return httpx.E(http.StatusBadRequest, "invalid_duration", "Show time must be between 0 and 60 seconds.")
+	}
+	return nil
+}
+
+func (f giftForm) gift(id, catID int64) store.Gift {
+	return store.Gift{
+		ID: id, CategoryID: catID, Title: f.Title, Description: f.Description,
+		CoinPrice: f.CoinPrice, ListingKey: f.ListingKey, AnimationKey: f.AnimationKey,
+		AnimationMime: f.AnimationMime, SoundKey: f.SoundKey, SoundMime: f.SoundMime,
+		DurationMs: f.DurationMs, Status: f.Status, SortOrder: f.SortOrder,
+	}
 }
 
 func (h *handlers) giftUpdate(w http.ResponseWriter, r *http.Request, _ principal) {
@@ -281,17 +313,7 @@ func (h *handlers) giftUpdate(w http.ResponseWriter, r *http.Request, _ principa
 		httpx.WriteError(w, err)
 		return
 	}
-	var req struct {
-		CategoryID    string `json:"category_id"`
-		Title         string `json:"title"`
-		Description   string `json:"description"`
-		CoinPrice     int64  `json:"coin_price"`
-		Status        int16  `json:"status"`
-		SortOrder     int    `json:"sort_order"`
-		ListingKey    string `json:"listing_key"`
-		AnimationKey  string `json:"animation_key"`
-		AnimationMime string `json:"animation_mime"`
-	}
+	var req giftForm
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
 		return
@@ -301,11 +323,11 @@ func (h *handlers) giftUpdate(w http.ResponseWriter, r *http.Request, _ principa
 		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_category", "Pick a gift category."))
 		return
 	}
-	g, err := h.store.UpdateGift(r.Context(), store.Gift{
-		ID: id, CategoryID: catID, Title: req.Title, Description: req.Description,
-		CoinPrice: req.CoinPrice, ListingKey: req.ListingKey, AnimationKey: req.AnimationKey,
-		AnimationMime: req.AnimationMime, Status: req.Status, SortOrder: req.SortOrder,
-	})
+	if err := req.validate(); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	g, err := h.store.UpdateGift(r.Context(), req.gift(id, catID))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			httpx.WriteError(w, httpx.E(http.StatusNotFound, "not_found", "Gift not found."))
@@ -314,8 +336,37 @@ func (h *handlers) giftUpdate(w http.ResponseWriter, r *http.Request, _ principa
 		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_gift", err.Error()))
 		return
 	}
-	full, _ := h.store.GetGift(r.Context(), g.ID)
-	httpx.WriteJSON(w, http.StatusOK, "Gift updated.", full)
+	h.giftCatalogChanged()
+	httpx.WriteJSON(w, http.StatusOK, "Gift updated.", g)
+}
+
+// adminLiveGifts is the operator's ledger: every gift sent, filterable by
+// room, sender or receiver. Query: room_id, sender_id, receiver_id, before_id, limit.
+func (h *handlers) adminLiveGifts(w http.ResponseWriter, r *http.Request, _ principal) {
+	q := r.URL.Query()
+	f := store.LiveGiftFilter{Limit: atoi(q.Get("limit"))}
+	f.RoomID, _ = strconv.ParseInt(q.Get("room_id"), 10, 64)
+	f.SenderID, _ = strconv.ParseInt(q.Get("sender_id"), 10, 64)
+	f.ReceiverID, _ = strconv.ParseInt(q.Get("receiver_id"), 10, 64)
+	f.BeforeID, _ = strconv.ParseInt(q.Get("before_id"), 10, 64)
+	// user_id: either side.
+	if uid, _ := strconv.ParseInt(q.Get("user_id"), 10, 64); uid > 0 && f.SenderID == 0 && f.ReceiverID == 0 {
+		if q.Get("dir") == "sent" {
+			f.SenderID = uid
+		} else {
+			f.ReceiverID = uid
+		}
+	}
+	list, err := h.live.AdminGifts(r.Context(), f)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	next := ""
+	if page := f.Limit; (page <= 0 && len(list) >= 50) || (page > 0 && len(list) >= page) {
+		next = list[len(list)-1].ID
+	}
+	httpx.WriteList(w, "OK", list, next)
 }
 
 func (h *handlers) giftDelete(w http.ResponseWriter, r *http.Request, _ principal) {
@@ -340,7 +391,9 @@ func (h *handlers) giftDelete(w http.ResponseWriter, r *http.Request, _ principa
 	if h.gifts != nil {
 		_ = h.gifts.Drop(r.Context(), existing.ListingKey)
 		_ = h.gifts.Drop(r.Context(), existing.AnimationKey)
+		_ = h.gifts.Drop(r.Context(), existing.SoundKey)
 	}
+	h.giftCatalogChanged()
 	httpx.WriteJSON(w, http.StatusOK, "Gift deleted.", map[string]bool{"deleted": true})
 }
 
@@ -356,6 +409,12 @@ func (h *handlers) giftUpload(w http.ResponseWriter, r *http.Request, _ principa
 	}
 	mime := r.Header.Get("Content-Type")
 	ext := r.URL.Query().Get("ext")
+	// A 40 MB SVGA over a slow office link takes longer than the server's
+	// default write window; give this request its own.
+	rc := http.NewResponseController(w)
+	deadline := time.Now().Add(3 * time.Minute)
+	_ = rc.SetReadDeadline(deadline)
+	_ = rc.SetWriteDeadline(deadline)
 	body := http.MaxBytesReader(w, r.Body, h.gifts.MaxBytes()+1024)
 	defer body.Close()
 	key, outMime, err := h.gifts.Put(r.Context(), h.ids(), kind, mime, ext, body)

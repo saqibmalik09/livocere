@@ -614,6 +614,7 @@ final class ProfileStore: ObservableObject {
         next.diamonds = compact(data.balance.diamonds)
         next.beans = compact(data.balance.beans)
         next.balanceCoins = compact(data.balance.coins)
+        coins = data.balance.coins
         next.usernameCooldownDays = data.usernameCooldownDays
         next.followers = compact(Int64(data.followers))
         next.following = compact(Int64(data.following))
@@ -636,8 +637,20 @@ final class ProfileStore: ObservableObject {
         snapshot = next
     }
 
+    /// The sender's spendable coins as a number, for the gift sheet's pill.
+    @Published private(set) var coins: Int64 = 0
+    private var balanceRev: Int64 = 0
+
+    /// A balance learned from a direct reply (a gift send) rather than the stream.
+    func setBalance(_ balance: Balance) {
+        if balance.rev != 0, balance.rev < balanceRev { return }
+        balanceRev = balance.rev
+        applyBalance(balance)
+    }
+
     /// Wallet events carry only money, so they can always be applied.
     private func applyBalance(_ balance: Balance) {
+        coins = balance.coins
         var next = snapshot
         next.coins = compact(balance.coins)
         next.diamonds = compact(balance.diamonds)

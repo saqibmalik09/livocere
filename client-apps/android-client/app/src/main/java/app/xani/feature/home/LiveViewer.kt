@@ -62,6 +62,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.xani.feature.games.LiveGamesOverlay
 import app.xani.feature.games.rememberLiveGamesState
+import app.xani.feature.gift.GiftOverlay
+import app.xani.feature.gift.LiveGiftSheet
+import app.xani.feature.gift.formatCoins
+import app.xani.feature.gift.rememberGiftOverlayState
 import app.xani.feature.main.GamesMark
 import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
@@ -103,6 +107,8 @@ internal fun LiveViewerScreen(
     var closing by remember { mutableStateOf(false) }
     var exitSheet by remember { mutableStateOf(false) }
     var peopleSheet by remember { mutableStateOf(false) }
+    var giftSheet by remember { mutableStateOf(false) }
+    val giftOverlay = rememberGiftOverlayState(stream.roomId)
     var swipeY by remember { mutableStateOf(0f) }
     var chatDraft by remember { mutableStateOf("") }
     var followedHost by remember { mutableStateOf(false) }
@@ -144,6 +150,7 @@ internal fun LiveViewerScreen(
     }
     BackHandler {
         when {
+            giftSheet -> giftSheet = false
             peopleSheet -> peopleSheet = false
             exitSheet -> exitSheet = false
             else -> exitSheet = true
@@ -368,7 +375,12 @@ internal fun LiveViewerScreen(
                 StatPill {
                     XaniText("💎", Type.Caption, fontSizeOverride = 12f)
                     Spacer(Modifier.width(rdp(5)))
-                    XaniText(stream.diamonds, Type.LabelBold, color = Color(0xFFC4B5FD), fontSizeOverride = 11f)
+                    XaniText(
+                        if (session != null) formatCoins(session.roomCoins) else stream.diamonds,
+                        Type.LabelBold,
+                        color = Color(0xFFC4B5FD),
+                        fontSizeOverride = 11f,
+                    )
                 }
                 StatPill {
                     XaniText(stream.flag, Type.Caption, fontSizeOverride = 11f)
@@ -494,7 +506,7 @@ internal fun LiveViewerScreen(
                         .size(rdp(44))
                         .clip(CircleShape)
                         .background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))))
-                        .pressable(pressedScale = 0.88f, onClick = { }),
+                        .pressable(pressedScale = 0.88f, onClick = { if (stream.roomId != 0L) giftSheet = true }),
                     contentAlignment = Alignment.Center,
                 ) {
                     XaniText("💎", Type.Label, fontSizeOverride = 17f)
@@ -539,13 +551,16 @@ internal fun LiveViewerScreen(
                         .clip(RoundedCornerShape(rdp(21)))
                         .background(Color.White.copy(alpha = 0.08f))
                         .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(rdp(21)))
-                        .pressable(onClick = { }),
+                        .pressable(onClick = { if (stream.roomId != 0L) giftSheet = true }),
                     contentAlignment = Alignment.Center,
                 ) {
                     XaniText("💎 " + copy.t(Copy.LiveSendGift), Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
                 }
             }
         }
+
+        // Gifts landing in the room — over the video and chrome, under the sheets.
+        GiftOverlay(state = giftOverlay, copy = copy)
 
         // Exit sheet
         if (exitSheet) {
@@ -564,6 +579,15 @@ internal fun LiveViewerScreen(
                 viewers = viewerCount,
                 copy = copy,
                 onClose = { peopleSheet = false },
+            )
+        }
+
+        if (giftSheet && stream.roomId != 0L) {
+            LiveGiftSheet(
+                roomId = stream.roomId,
+                hostId = session?.room?.hostId?.takeIf { it != 0L } ?: stream.hostId,
+                copy = copy,
+                onClose = { giftSheet = false },
             )
         }
 

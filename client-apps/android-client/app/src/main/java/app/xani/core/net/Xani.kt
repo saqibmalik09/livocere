@@ -90,6 +90,9 @@ object Xani {
     /** Typed call and live signalling endpoints bound to the live session. */
     val calls: CallApi get() = CallApi(api)
 
+    /** Typed live gift catalog, send and ledger endpoints. */
+    val gifts: GiftApi get() = GiftApi(api)
+
     fun init(context: Context, googleProvider: GoogleIdTokenProvider = NoGoogleSignIn) {
         if (initialized) return
         synchronized(this) {
@@ -106,6 +109,7 @@ object Xani {
             ProfileStore.attach(app)
             AvatarStore.attach(app)
             MediaConfig.attach(app)
+            app.xani.core.media.AssetCache.attach(app)
             UploadManager.attach(app)
             FeedRepo.attach(app)
             CallController.attach(app)

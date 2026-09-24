@@ -115,6 +115,10 @@ type Deps struct {
 	IDs    func() int64
 	Rooms  call.RoomTokens // nil: live answers 503
 	Config Config
+	// Wallets pushes balances after a gift (nil: streams learn on next read).
+	Wallets Wallets
+	// MediaBase prefixes relative catalog keys into URLs the app can load.
+	MediaBase string
 }
 
 // Service is the live use-case layer.
@@ -138,6 +142,11 @@ type Service struct {
 	// chatTries is per person across rooms: fast enough to hold a
 	// conversation, slow enough that one account cannot flood a broadcast.
 	chatTries *httpx.RateLimiter
+
+	// gifts: cached catalog + per-sender limiter (see gifts.go).
+	gifts     *giftState
+	wallets   Wallets
+	mediaBase string
 
 	stop    chan struct{}
 	stopped chan struct{}
@@ -168,6 +177,9 @@ type room struct {
 	joins    atomic.Int64
 	sfuSeats atomic.Int64
 	hostSeen atomic.Int64 // unix ms
+	// Gifts into the room so far: shown on every card, flushed with the counters.
+	giftCoins atomic.Int64
+	giftCount atomic.Int64
 	quiet    atomic.Bool  // host missed a beat: the room is told the picture froze
 	hidden   atomic.Bool  // host away: out of the listing until the next beat
 	lastPush atomic.Int64 // unix ms, host frame
@@ -204,6 +216,9 @@ func New(d Deps) *Service {
 		watchers:  make(map[int64]int64),
 		passTries: httpx.NewRateLimiter(10, 5, 200_000),
 		chatTries: httpx.NewRateLimiter(30, 6, 200_000),
+		gifts:     newGiftState(),
+		wallets:   d.Wallets,
+		mediaBase: strings.TrimRight(d.MediaBase, "/"),
 		stop:      make(chan struct{}), stopped: make(chan struct{}),
 	}
 }
@@ -252,6 +267,8 @@ type RoomView struct {
 	// watching is frozen on their side. Carried on the view as well as the
 	// live_host event, so someone who joins mid-gap is told the same thing.
 	HostAway bool `json:"host_away"`
+	// GiftCoins: coins gifted into this room so far (the 💎 pill).
+	GiftCoins int64 `json:"gift_coins"`
 }
 
 // Person is somebody in the room: the host, a guest on stage, or a viewer.
@@ -291,6 +308,8 @@ type Summary struct {
 	PeakViewers     int    `json:"peak_viewers"`
 	TotalJoins      int    `json:"total_joins"`
 	UniqueViewers   int    `json:"unique_viewers"`
+	GiftCoins       int64  `json:"gift_coins"`
+	GiftCount       int    `json:"gift_count"`
 	Reason          string `json:"reason"`
 }
 
@@ -877,6 +896,8 @@ func (s *Service) reload(ctx context.Context) {
 		r.passHash = lr.PasswordHash
 		r.peak.Store(int64(lr.PeakViewers))
 		r.joins.Store(int64(lr.TotalJoins))
+		r.giftCoins.Store(lr.GiftCoins)
+		r.giftCount.Store(int64(lr.GiftCount))
 		r.hostSeen.Store(now.UnixMilli())
 		s.open[r.id] = r
 		s.byHost[r.host] = r.id
@@ -914,6 +935,7 @@ func (r *room) stats() store.LiveRoomStats {
 	return store.LiveRoomStats{
 		PeakViewers: int(r.peak.Load()), TotalJoins: int(r.joins.Load()), UniqueViewers: u,
 		HeartbeatAt: time.UnixMilli(r.hostSeen.Load()),
+		GiftCoins:   r.giftCoins.Load(), GiftCount: int(r.giftCount.Load()),
 	}
 }
 
@@ -971,11 +993,19 @@ func (s *Service) close(r *room, reason string) Summary {
 		RoomID: id64(r.id), Reason: reason,
 		DurationSeconds: int(ended.Sub(r.started) / time.Second),
 		PeakViewers:     st.PeakViewers, TotalJoins: st.TotalJoins, UniqueViewers: st.UniqueViewers,
+		GiftCoins:       st.GiftCoins, GiftCount: st.GiftCount,
 	}
 	frame := live.Event{Kind: KindEnded, Rev: ended.UnixMilli(), Data: map[string]any{
 		"room_id": id64(r.id), "reason": reason, "summary": sum,
 	}}
 	s.hub.Publish(r.host, frame)
+	// The room stream carries the end too, then closes: a viewer past the
+	// per-user fan-out cap still learns the room is over.
+	s.hub.PublishRoom(r.id, frame)
+	go func() {
+		time.Sleep(2 * time.Second) // let the frame drain before the socket closes
+		s.hub.CloseRoom(r.id)
+	}()
 
 	r.pmu.Lock()
 	targets := make([]int64, 0, len(r.guests)+len(r.present))
@@ -1007,6 +1037,7 @@ func (s *Service) summaryOf(r *room, reason string) Summary {
 		RoomID: id64(r.id), Reason: reason,
 		DurationSeconds: int(time.Since(r.started) / time.Second),
 		PeakViewers:     st.PeakViewers, TotalJoins: st.TotalJoins, UniqueViewers: st.UniqueViewers,
+		GiftCoins:       st.GiftCoins, GiftCount: st.GiftCount,
 	}
 }
 
@@ -1105,6 +1136,7 @@ func (s *Service) view(r *room) RoomView {
 		DurationSeconds: int64(time.Since(r.started) / time.Second),
 		Viewers: r.viewers.Load(), PeakViewers: r.peak.Load(), Guests: guests, Live: !r.ended.Load(),
 		Audience: r.audience, Locked: r.passHash != "", HostAway: r.quiet.Load(),
+		GiftCoins: r.giftCoins.Load(),
 	}
 }
 

@@ -56,11 +56,21 @@ const (
 	// queue is per subscriber. A phone that cannot drain 16 profile events is
 	// not going to be rescued by a 17th slot.
 	queue = 16
+	// roomQueue is per room subscriber. A gift burst (a lucky combo is many
+	// frames a second) must reach every viewer; the client drains fast, this
+	// is the slack for a slow socket write.
+	roomQueue = 64
 	// perTopic caps devices streaming one account, so a hostile client cannot
 	// hold thousands of connections against one user id.
 	perTopic = 8
+	// perRoom caps devices streaming one live room. A stadium room is a CDN
+	// problem for video; for gifts it is this many channel sends per publish.
+	perRoom = 200_000
 	// total caps the whole process, the backstop against connection floods.
 	total = 50_000
+	// roomTotal caps room streams process-wide, separately from user streams,
+	// so a packed room cannot starve every profile stream of its slot.
+	roomTotal = 400_000
 )
 
 // Sub is one stream: read [Sub.Events] until [Sub.Done] fires, then [Sub.Close].
@@ -71,6 +81,7 @@ const (
 type Sub struct {
 	hub     *Hub
 	topic   int64
+	room    bool // lives in the room map, not the user/post map
 	ch      chan Event
 	done    chan struct{}
 	dropped atomic.Int64
@@ -95,15 +106,88 @@ func (s *Sub) Close() {
 	s.hub.remove(s)
 }
 
-// Hub routes events to subscribers by topic (the user id).
+// Hub routes events to subscribers by topic (the user id), and to live rooms
+// by room id in a separate space so the two can never collide.
 type Hub struct {
 	mu     sync.RWMutex
 	topics map[int64][]*Sub
 	count  atomic.Int64
+
+	rmu       sync.RWMutex
+	rooms     map[int64][]*Sub
+	roomCount atomic.Int64
 }
 
 // NewHub builds an empty hub.
-func NewHub() *Hub { return &Hub{topics: make(map[int64][]*Sub)} }
+func NewHub() *Hub { return &Hub{topics: make(map[int64][]*Sub), rooms: make(map[int64][]*Sub)} }
+
+// SubscribeRoom returns a stream for one live room, or nil at the cap. Room
+// frames (gifts) are one publish per event however many people are inside.
+func (h *Hub) SubscribeRoom(roomID int64) *Sub {
+	if h.roomCount.Load() >= roomTotal {
+		return nil
+	}
+	sub := &Sub{
+		hub:   h,
+		topic: roomID,
+		room:  true,
+		ch:    make(chan Event, roomQueue),
+		done:  make(chan struct{}),
+	}
+	h.rmu.Lock()
+	subs := h.rooms[roomID]
+	if len(subs) >= perRoom {
+		h.rmu.Unlock()
+		return nil
+	}
+	h.rooms[roomID] = append(subs, sub)
+	h.rmu.Unlock()
+	h.roomCount.Add(1)
+	return sub
+}
+
+// PublishRoom delivers to every stream of one room. Never blocks; a full
+// queue sheds its oldest frame. Delivery runs under the read lock — every
+// send is a non-blocking select, so holding it costs nothing and saves a
+// copy of a hundred-thousand-pointer slice per gift.
+func (h *Hub) PublishRoom(roomID int64, ev Event) {
+	h.rmu.RLock()
+	subs := h.rooms[roomID]
+	for _, s := range subs {
+		select {
+		case s.ch <- ev:
+		default:
+			select {
+			case <-s.ch:
+			default:
+			}
+			select {
+			case s.ch <- ev:
+			default:
+			}
+			s.dropped.Add(1)
+		}
+	}
+	h.rmu.RUnlock()
+}
+
+// RoomSubscribers reports open streams for a room (metrics, tests).
+func (h *Hub) RoomSubscribers(roomID int64) int {
+	h.rmu.RLock()
+	defer h.rmu.RUnlock()
+	return len(h.rooms[roomID])
+}
+
+// CloseRoom evicts every stream of a room (the room ended).
+func (h *Hub) CloseRoom(roomID int64) {
+	h.rmu.Lock()
+	subs := h.rooms[roomID]
+	delete(h.rooms, roomID)
+	h.rmu.Unlock()
+	for _, s := range subs {
+		h.finishRoom(s)
+	}
+}
 
 // Subscribe returns a stream for one user, or nil when the process is already at
 // its connection cap — the caller answers "try again later" rather than growing
@@ -182,6 +266,10 @@ func (h *Hub) Subscribers(topic int64) int {
 }
 
 func (h *Hub) remove(s *Sub) {
+	if s.room {
+		h.removeRoom(s)
+		return
+	}
 	h.mu.Lock()
 	subs := h.topics[s.topic]
 	for i, cur := range subs {
@@ -206,4 +294,34 @@ func (h *Hub) finish(s *Sub) {
 	}
 	close(s.done)
 	h.count.Add(-1)
+}
+
+func (h *Hub) removeRoom(s *Sub) {
+	h.rmu.Lock()
+	subs := h.rooms[s.topic]
+	for i, cur := range subs {
+		if cur != s {
+			continue
+		}
+		// Order inside a room does not matter: swap-remove keeps leave O(1)
+		// on the slice once the pointer is found.
+		subs[i] = subs[len(subs)-1]
+		subs = subs[:len(subs)-1]
+		if len(subs) == 0 {
+			delete(h.rooms, s.topic)
+		} else {
+			h.rooms[s.topic] = subs
+		}
+		break
+	}
+	h.rmu.Unlock()
+	h.finishRoom(s)
+}
+
+func (h *Hub) finishRoom(s *Sub) {
+	if s == nil || s.closed.Swap(true) {
+		return
+	}
+	close(s.done)
+	h.roomCount.Add(-1)
 }

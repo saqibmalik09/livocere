@@ -456,6 +456,18 @@ func (s *Service) Move(ctx context.Context, in EntryInput) (BalanceView, error) 
 	return out, nil
 }
 
+// BalanceMoved is the hook for money that moved outside this service (a live
+// gift's transaction): patch the cached view and push the wallet frame, so the
+// number on every open screen is the ledger's number, now.
+func (s *Service) BalanceMoved(userID int64, b store.Balance) {
+	out := BalanceView{Coins: b.Coins, Diamonds: b.Diamonds, Beans: b.Beans, Rev: b.Rev}
+	if v, ok := s.cache.get(userID); ok {
+		v.Balance = out
+		s.cache.put(userID, v)
+	}
+	s.hub.Publish(userID, live.Event{Kind: live.KindWallet, Rev: out.Rev, Data: out})
+}
+
 // Subscribe opens a realtime stream for one account, or nil at the connection
 // cap.
 func (s *Service) Subscribe(userID int64) *live.Sub { return s.hub.Subscribe(userID) }

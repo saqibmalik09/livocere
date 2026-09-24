@@ -140,13 +140,16 @@ struct LiveRoomData: Decodable, Equatable {
     var title = ""
     var viewers: Int64 = 0
     var live = true
-    private enum CodingKeys: String, CodingKey { case id, hostId, kind, title, viewers, live }
+    /// Coins gifted into the room so far.
+    var giftCoins: Int64 = 0
+    private enum CodingKeys: String, CodingKey { case id, hostId, kind, title, viewers, live, giftCoins }
     init() {}
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.wireId(.id); hostId = c.wireId(.hostId); kind = c.str(.kind, "video")
         title = c.str(.title); viewers = c.int64(.viewers)
         live = (try? c.decodeIfPresent(Bool.self, forKey: .live)) ?? true
+        giftCoins = c.int64(.giftCoins)
     }
 }
 

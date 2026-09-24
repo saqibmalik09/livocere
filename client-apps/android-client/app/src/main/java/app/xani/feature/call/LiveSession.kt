@@ -6,8 +6,17 @@ import android.view.View
 import androidx.compose.runtime.Immutable
 import app.xani.core.isolate.runFeature
 import app.xani.core.net.CallEvent
+import app.xani.core.net.GiftData
 import app.xani.core.net.LiveChatData
 import app.xani.core.net.LiveFeed
+import app.xani.core.net.LiveGiftEvent
+import app.xani.core.net.id
+import app.xani.core.net.long
+import app.xani.core.net.obj
+import app.xani.core.net.str
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import app.xani.core.net.LivePersonData
 import app.xani.core.net.LiveRoomData
 import app.xani.core.net.LiveSummaryData
@@ -66,6 +75,8 @@ data class LiveUi(
     val hostAway: Boolean = false,
     /** Bounded room chat; newest last. Never grows past [ChatCap]. */
     val chat: List<LiveChatData> = emptyList(),
+    /** Coins gifted into this room so far — the room's 💎 pill, the host's earnings. */
+    val roomCoins: Long = 0L,
 ) {
     val over: Boolean get() = phase == LivePhase.Ended || phase == LivePhase.Ending
 
@@ -105,14 +116,42 @@ object LiveSession {
     private val _state = MutableStateFlow<LiveUi?>(null)
     val state: StateFlow<LiveUi?> = _state
 
+    /**
+     * Gifts landing in the room this device is in — the sender's own optimistic
+     * preview, the server's settled frame, and everyone else's. The overlay
+     * collects this; nothing is stored, so a stadium room costs no memory here.
+     * Bounded: a burst past 256 undrained frames sheds the oldest, and the
+     * overlay's own queue coalesces combos before anything is drawn.
+     */
+    private val _gifts = MutableSharedFlow<LiveGiftEvent>(
+        replay = 0,
+        extraBufferCapacity = 256,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val gifts: SharedFlow<LiveGiftEvent> = _gifts
+
+    /** A refused send, for the sheet to say why (insufficient_funds, …). */
+    private val _giftErrors = MutableSharedFlow<GiftFailure>(
+        replay = 0,
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val giftErrors: SharedFlow<GiftFailure> = _giftErrors
+
+    data class GiftFailure(val clientId: String, val code: String, val message: String)
+
     private lateinit var app: Context
     private var attached = false
     private var engine: RtcEngine? = null
     private var room: RtcRoom? = null
     private var hold: Job? = null
+    private var roomStream: Job? = null
     private var heartbeat: Job? = null
     private var rejoin: Job? = null
     private var session = 0
+    /** Room-stream gift ids already delivered; bounded so a long live never grows it. */
+    private val seenGifts = LinkedHashSet<Long>()
+    private var giftSeq = 0L
 
     // The seat we hold, so a rejoin never needs another round-trip to the API.
     private var seat: RoomJoinData? = null
@@ -165,6 +204,7 @@ object LiveSession {
             update { it.copy(roomId = data.room.id, room = data.room, hlsUrl = data.hlsUrl).synced(data.room) }
             join(data.sfu, publish = true, video = video)
             startHeartbeat(mine, "sfu")
+            openRoomStream(mine, data.room.id)
         }
     }
 
@@ -195,8 +235,128 @@ object LiveSession {
                 if (data.hlsUrl.isBlank()) fail("live_unavailable") else update { it.copy(phase = LivePhase.Live) }
             }
             startHeartbeat(mine, data.mode)
+            openRoomStream(mine, roomId)
         }
     }
+
+    // ─── gifts ───────────────────────────────────────────────────────────────
+
+    /**
+     * Send [gift] to [receiverId] (0 = host). Optimistic: the sender's overlay
+     * plays now under [clientId]; the server's frame settles it (same clientId)
+     * and the balance in the reply is applied at once. A refused send emits on
+     * [giftErrors] and the overlay is told to drop the preview.
+     *
+     * [combo] is the position in a lucky streak; the server records it and
+     * everyone's banner counts up with it.
+     */
+    fun sendGift(gift: GiftData, receiverId: Long, combo: Int = 1, count: Int = 1): String? {
+        val ui = _state.value ?: return null
+        if (ui.over || ui.roomId == 0L) return null
+        val to = if (receiverId > 0L) receiverId else ui.room.hostId
+        val clientId = "g" + ProfileStore.currentUserId + "-" + System.currentTimeMillis() + "-" + (++giftSeq)
+        val me = ProfileStore.state.value
+        val price = gift.coinPrice * count
+        // Local truth first: the coins pill drops now; the server's number
+        // replaces it on reply (or the wallet frame, whichever is first).
+        val optimistic = LiveGiftEvent(
+            id = 0L,
+            roomId = ui.roomId,
+            clientId = clientId,
+            gift = gift,
+            sender = LivePersonData(
+                id = ProfileStore.currentUserId,
+                username = me.username,
+                fullName = me.displayName,
+                avatarUrl = me.avatarUrl,
+                role = when (ui.role) {
+                    LiveRole.Host -> "host"
+                    LiveRole.Guest -> "guest"
+                    LiveRole.Viewer -> "viewer"
+                },
+            ),
+            receiver = LivePersonData(id = to, username = "", fullName = "", avatarUrl = "", role = if (to == ui.room.hostId) "host" else "viewer"),
+            count = count,
+            combo = combo,
+            totalCoins = price,
+            roomCoins = ui.roomCoins + price,
+            atMs = System.currentTimeMillis(),
+        )
+        _gifts.tryEmit(optimistic)
+        val mine = session
+        val roomId = ui.roomId
+        scope.launch {
+            var r = Xani.gifts.send(roomId, gift.id, to, clientId, count = count, combo = combo)
+            if (!r.ok && r.isTransport) {
+                // Same clientId: the server lands it once whichever attempt got through.
+                delay(400)
+                r = Xani.gifts.send(roomId, gift.id, to, clientId, count = count, combo = combo)
+            }
+            if (mine != session) return@launch
+            val data = r.value
+            if (r.ok && data != null) {
+                ProfileStore.setBalance(data.balance)
+                deliverGift(data.gift)
+            } else if (!r.ok) {
+                _giftErrors.tryEmit(GiftFailure(clientId, r.code, r.message))
+            }
+        }
+        return clientId
+    }
+
+    /**
+     * The room's own stream: gift frames for everyone inside, one publish per
+     * gift however large the room. Held for as long as this device is in the
+     * room; reconnects on its own and resyncs the room total on each connect.
+     */
+    private fun openRoomStream(mine: Int, roomId: Long) {
+        roomStream?.cancel()
+        seenGifts.clear()
+        roomStream = scope.launch {
+            Xani.gifts.stream(roomId) { name, data ->
+                if (mine != session) return@stream
+                when (name) {
+                    "live_gift" -> deliverGift(LiveGiftEvent.from(data))
+                    "live_room" -> {
+                        val coins = data.long("gift_coins", -1L)
+                        if (coins >= 0L) scope.launch { update { it.copy(roomCoins = maxOf(it.roomCoins, coins)) } }
+                    }
+                    "live_ended" -> scope.launch {
+                        runFeature(Unit) {
+                            onEvent(
+                                CallEvent.LiveEnded(
+                                    data.id("room_id"),
+                                    data.str("reason"),
+                                    data.obj("summary")?.let(LiveSummaryData::from),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** One settled gift frame from any path: dedupe by id, then fan out and count. */
+    private fun deliverGift(ev: LiveGiftEvent) {
+        val ui = _state.value ?: return
+        if (ev.roomId != ui.roomId) return
+        if (ev.id != 0L) {
+            synchronized(seenGifts) {
+                if (!seenGifts.add(ev.id)) return
+                if (seenGifts.size > SEEN_CAP) {
+                    val it = seenGifts.iterator()
+                    repeat(SEEN_CAP / 4) { if (it.hasNext()) { it.next(); it.remove() } }
+                }
+            }
+        }
+        _gifts.tryEmit(ev)
+        if (ev.roomCoins > 0L) {
+            scope.launch { update { it.copy(roomCoins = maxOf(it.roomCoins, ev.roomCoins)) } }
+        }
+    }
+
+    private const val SEEN_CAP = 2048
 
     /**
      * Host ends for everyone. Media stops now; the state stays until the
@@ -534,6 +694,7 @@ object LiveSession {
     private fun LiveUi.synced(room: LiveRoomData): LiveUi = copy(
         room = if (room.id != 0L) room else this.room,
         viewers = room.viewers,
+        roomCoins = maxOf(roomCoins, room.giftCoins),
         peakViewers = maxOf(peakViewers, room.viewers, room.peakViewers),
         syncDurationSeconds = room.durationSeconds,
         syncAtMs = SystemClock.elapsedRealtime(),
@@ -550,6 +711,7 @@ object LiveSession {
     private fun stopMedia() {
         heartbeat?.cancel(); heartbeat = null
         rejoin?.cancel(); rejoin = null
+        roomStream?.cancel(); roomStream = null
         room?.let { runFeature(Unit) { it.close() } }
         room = null
         seat = null

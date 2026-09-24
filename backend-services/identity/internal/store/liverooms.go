@@ -23,6 +23,8 @@ type LiveRoom struct {
 	TotalJoins    int
 	UniqueViewers int
 	HeartbeatAt   time.Time
+	GiftCoins     int64
+	GiftCount     int
 }
 
 // LiveRoomStats is the periodic flush and the final write.
@@ -31,6 +33,9 @@ type LiveRoomStats struct {
 	TotalJoins    int
 	UniqueViewers int
 	HeartbeatAt   time.Time
+	// Gifts into the room so far; monotonic, so GREATEST keeps a replay honest.
+	GiftCoins int64
+	GiftCount int
 }
 
 // InsertLiveRoom writes the row at start so the room is discoverable and
@@ -52,9 +57,11 @@ func (s *Store) TouchLiveRoom(ctx context.Context, id int64, st LiveRoomStats) e
 		 SET peak_viewers   = GREATEST(peak_viewers, $2),
 		     total_joins    = GREATEST(total_joins, $3),
 		     unique_viewers = GREATEST(unique_viewers, $4),
-		     heartbeat_at   = GREATEST(coalesce(heartbeat_at, 'epoch'::timestamptz), $5)
+		     heartbeat_at   = GREATEST(coalesce(heartbeat_at, 'epoch'::timestamptz), $5),
+		     gift_coins     = GREATEST(gift_coins, $6),
+		     gift_count     = GREATEST(gift_count, $7)
 		 WHERE id = $1 AND ended_at IS NULL`,
-		id, st.PeakViewers, st.TotalJoins, st.UniqueViewers, st.HeartbeatAt)
+		id, st.PeakViewers, st.TotalJoins, st.UniqueViewers, st.HeartbeatAt, st.GiftCoins, st.GiftCount)
 	return err
 }
 
@@ -69,10 +76,22 @@ func (s *Store) EndLiveRoom(ctx context.Context, id int64, endedAt time.Time, st
 		     total_joins      = GREATEST(total_joins, $4),
 		     unique_viewers   = GREATEST(unique_viewers, $5),
 		     end_reason       = $6,
+		     gift_coins       = GREATEST(gift_coins, $7),
+		     gift_count       = GREATEST(gift_count, $8),
 		     duration_seconds = GREATEST(0, EXTRACT(EPOCH FROM ($2::timestamptz - started_at))::INTEGER)
 		 WHERE id = $1 AND ended_at IS NULL`,
-		id, endedAt, st.PeakViewers, st.TotalJoins, st.UniqueViewers, reason)
+		id, endedAt, st.PeakViewers, st.TotalJoins, st.UniqueViewers, reason, st.GiftCoins, st.GiftCount)
 	return err
+}
+
+// LiveRoomHost answers who hosted a room (open or ended): the ledger read-back guard.
+func (s *Store) LiveRoomHost(ctx context.Context, id int64) (int64, error) {
+	var host int64
+	err := s.pool.QueryRow(ctx, `SELECT host_id FROM live_rooms WHERE id = $1`, id).Scan(&host)
+	if noRows(err) {
+		return 0, ErrNotFound
+	}
+	return host, err
 }
 
 // LiveRoomDuration reads the finalised duration for the host's summary card.
@@ -88,7 +107,7 @@ func (s *Store) LiveRoomDuration(ctx context.Context, id int64) (int, error) {
 func (s *Store) OpenLiveRooms(ctx context.Context) ([]LiveRoom, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, host_id, kind, title, started_at, cover_url, tint, audience, password_hash,
-		        peak_viewers, total_joins, unique_viewers, coalesce(heartbeat_at, started_at)
+		        peak_viewers, total_joins, unique_viewers, coalesce(heartbeat_at, started_at), gift_coins, gift_count
 		 FROM live_rooms WHERE ended_at IS NULL
 		 ORDER BY started_at DESC LIMIT 5000`)
 	if err != nil {
@@ -99,7 +118,7 @@ func (s *Store) OpenLiveRooms(ctx context.Context) ([]LiveRoom, error) {
 	for rows.Next() {
 		var r LiveRoom
 		if err := rows.Scan(&r.ID, &r.HostID, &r.Kind, &r.Title, &r.StartedAt, &r.CoverURL, &r.Tint, &r.Audience, &r.PasswordHash,
-			&r.PeakViewers, &r.TotalJoins, &r.UniqueViewers, &r.HeartbeatAt); err != nil {
+			&r.PeakViewers, &r.TotalJoins, &r.UniqueViewers, &r.HeartbeatAt, &r.GiftCoins, &r.GiftCount); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

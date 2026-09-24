@@ -251,6 +251,14 @@ func New(d Deps) http.Handler {
 	post("/v1/live/rooms/{id}/guest", loginLimit, h.authed(h.liveGuest))
 	post("/v1/live/rooms/{id}/chat", typeLimit, h.authed(h.liveChat))
 	get("/v1/live/rooms/{id}/people", readLimit, h.authed(h.livePeople))
+	// Gifts: the sheet's catalog, the send (idempotent on client_id, one
+	// transaction for record + debit + credit), the room stream every device
+	// inside holds for gift frames, and the ledger read-backs.
+	get("/v1/gifts/catalog", readLimit, h.authed(h.giftCatalog))
+	post("/v1/live/rooms/{id}/gifts", typeLimit, h.authed(h.liveSendGift))
+	get("/v1/live/rooms/{id}/gifts", readLimit, h.authed(h.liveGifts))
+	get("/v1/live/rooms/{id}/stream", streamLimit, h.authed(h.liveStream))
+	get("/v1/me/gifts", readLimit, h.authed(h.myGifts))
 
 	// ─── games (Wave tenant + catalog) ─────────────────────────────────────
 	// Catalog is an authenticated read so only signed-in users see playable
@@ -315,6 +323,7 @@ func New(d Deps) http.Handler {
 	patch("/v1/admin/gifts/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_gifts", h.giftUpdate)))
 	del("/v1/admin/gifts/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_gifts", h.giftDelete)))
 	put("/v1/admin/gifts/upload", partLimit, h.authed(h.requirePerm("finance.manage_gifts", h.giftUpload)))
+	get("/v1/admin/live-gifts", readLimit, h.authed(h.requirePerm("finance.manage_gifts", h.adminLiveGifts)))
 
 	// Admin: store nested categories
 	get("/v1/admin/store-categories", readLimit, h.authed(h.requirePerm("finance.manage_store", h.storeCategoriesList)))

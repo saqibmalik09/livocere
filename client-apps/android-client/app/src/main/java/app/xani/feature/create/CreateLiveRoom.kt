@@ -49,6 +49,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
 import app.xani.feature.games.LiveGamesOverlay
 import app.xani.feature.games.rememberLiveGamesState
+import app.xani.feature.gift.GiftOverlay
+import app.xani.feature.gift.LiveGiftSheet
+import app.xani.feature.gift.formatCoins
+import app.xani.feature.gift.rememberGiftOverlayState
 import app.xani.feature.inbox.CameraPreview
 import app.xani.feature.main.GamesMark
 import app.xani.i18n.Copy
@@ -106,8 +110,10 @@ internal fun CreateLiveRoom(
     val hostView = remember(live?.roomId, live?.mediaRev, live?.phase, over) { if (over) null else LiveSession.localView(ctx) }
     var draft by remember { mutableStateOf("") }
     var peopleSheet by remember { mutableStateOf(false) }
+    var giftSheet by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val gamesState = rememberLiveGamesState()
+    val giftOverlay = rememberGiftOverlayState(live?.roomId ?: 0L)
     val chat = live?.chat ?: emptyList()
 
     // The clock is the server's: what the summary will say, not how long this
@@ -123,7 +129,7 @@ internal fun CreateLiveRoom(
         if (chat.isNotEmpty()) listState.animateScrollToItem(chat.lastIndex)
     }
 
-    BackHandler(enabled = peopleSheet) { peopleSheet = false }
+    BackHandler(enabled = peopleSheet || giftSheet) { peopleSheet = false; giftSheet = false }
 
     Box(
         Modifier
@@ -229,7 +235,7 @@ internal fun CreateLiveRoom(
                             .border(rdp(2), Color(0xFFD97706), CircleShape),
                     )
                     Spacer(Modifier.width(rdp(4)))
-                    XaniText("2,140", Type.LabelBold, color = Color(0xFFD97706), fontSizeOverride = 12f)
+                    XaniText(formatCoins(live?.roomCoins ?: 0L), Type.LabelBold, color = Color(0xFFD97706), fontSizeOverride = 12f)
                 }
                 Box(
                     Modifier
@@ -354,6 +360,9 @@ internal fun CreateLiveRoom(
                 LiveTool(active = true, onClick = { gamesState.showSheet = true }) {
                     GamesMark(size = rdp(20), tint = Color.White)
                 }
+                LiveTool(active = true, onClick = { if ((live?.roomId ?: 0L) != 0L) giftSheet = true }) {
+                    XaniText("💎", Type.Label, fontSizeOverride = 16f)
+                }
                 LiveTool(active = micOn, onClick = { LiveSession.toggleMute() }) {
                     CreateIco.Mic(if (micOn) Color.White else Color.White.copy(alpha = 0.35f), rdp(18), off = !micOn)
                 }
@@ -373,6 +382,9 @@ internal fun CreateLiveRoom(
             }
         }
 
+        // Gifts landing in the room, over the picture and chrome.
+        GiftOverlay(state = giftOverlay, copy = copy)
+
         // Half-mode games layer over the broadcast — catalog sheet + game sheet.
         LiveGamesOverlay(state = gamesState, copy = copy)
 
@@ -384,6 +396,19 @@ internal fun CreateLiveRoom(
                     viewers = live?.viewers ?: 0L,
                     copy = copy,
                     onClose = { peopleSheet = false },
+                )
+            }
+        }
+
+        if (giftSheet) {
+            val id = live?.roomId ?: 0L
+            if (id != 0L) {
+                // The host gifts guests: the receiver row excludes themself.
+                LiveGiftSheet(
+                    roomId = id,
+                    hostId = live?.room?.hostId ?: 0L,
+                    copy = copy,
+                    onClose = { giftSheet = false },
                 )
             }
         }
