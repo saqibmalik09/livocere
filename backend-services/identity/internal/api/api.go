@@ -298,6 +298,12 @@ func New(d Deps) http.Handler {
 	del("/v1/admin/gifts/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_gifts", h.giftDelete)))
 	put("/v1/admin/gifts/upload", partLimit, h.authed(h.requirePerm("finance.manage_gifts", h.giftUpload)))
 
+	// Admin: store nested categories
+	get("/v1/admin/store-categories", readLimit, h.authed(h.requirePerm("finance.manage_store", h.storeCategoriesList)))
+	post("/v1/admin/store-categories", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.storeCategoryCreate)))
+	patch("/v1/admin/store-categories/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.storeCategoryUpdate)))
+	del("/v1/admin/store-categories/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.storeCategoryDelete)))
+
 	// App settings: FCM service-account JSON in DB (dashboard-editable).
 	get("/v1/admin/settings/push/fcm", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFCMGet)))
 	put("/v1/admin/settings/push/fcm", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFCMPut)))

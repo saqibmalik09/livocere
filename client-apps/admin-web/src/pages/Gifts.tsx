@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { del, get, patch, post, putBytes } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
@@ -31,16 +31,30 @@ type Gift = {
 
 type ListResp<T> = { items: T[]; next_cursor?: string }
 
+function fileLabel(key: string, mime?: string): string {
+  if (!key) return ''
+  const base = key.split('/').pop() || key
+  if (mime?.includes('svg')) return `${base} (SVG)`
+  if (mime?.startsWith('video/')) return `${base} (video)`
+  return base
+}
+
+const selectStyle: CSSProperties = {
+  height: 36,
+  borderRadius: 8,
+  border: '1px solid var(--line)',
+  padding: '0 10px',
+  background: 'var(--surface)',
+  fontSize: 13,
+}
+
 export function GiftsPage() {
   const [tab, setTab] = useState<'gifts' | 'categories'>('gifts')
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="page-head">
         <h1>Gifts</h1>
-        <p>
-          Manage gift categories and the catalog. Each gift has a list image, optional animation (image or MP4), and a
-          coin price. Categories can be active or inactive.
-        </p>
+        <p>Create categories, then add gifts with a list image, coin price, and optional animation file.</p>
       </div>
       <div className="tabs">
         <button type="button" className={`tab${tab === 'gifts' ? ' is-active' : ''}`} onClick={() => setTab('gifts')}>
@@ -120,79 +134,83 @@ function CategoriesPanel() {
       setError(r.message)
       return
     }
-    setOk(creating ? 'Category created.' : 'Category saved.')
+    setOk(creating ? 'Category created.' : 'Saved.')
     setCreating(false)
     setEditing(r.data)
     await load()
   }
 
-  if (loading) return <PageLoader label="Loading categories…" />
+  if (loading) return <PageLoader label="Loading…" />
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr minmax(280px, 360px)', gap: 16 }} className="roles-layout">
-      <Card title="All categories">
-        {error && !creating && !editing ? <div className="err-banner">{error}</div> : null}
-        <div style={{ marginBottom: 12 }}>
+    <div className="catalog-split">
+      <Card
+        title="Categories"
+        actions={
           <Button size="sm" onClick={startCreate}>
-            New category
+            + New
           </Button>
-        </div>
-        <div style={{ overflowX: 'auto' }}>
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Title</th>
-                <th>Status</th>
-                <th>Gifts</th>
+        }
+      >
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Status</th>
+              <th>Gifts</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((c) => (
+              <tr key={c.id} className={`row-link${editing?.id === c.id && !creating ? ' is-selected' : ''}`} onClick={() => startEdit(c)}>
+                <td>
+                  <strong>{c.title}</strong>
+                </td>
+                <td>
+                  <span className={`status-pill ${c.status === 1 ? 'on' : 'off'}`}>{c.status === 1 ? 'Active' : 'Off'}</span>
+                </td>
+                <td>{c.gift_count ?? 0}</td>
               </tr>
-            </thead>
-            <tbody>
-              {items.map((c) => (
-                <tr key={c.id} className="row-link" onClick={() => startEdit(c)}>
-                  <td>
-                    <strong>{c.title}</strong>
-                    {c.description ? <div className="muted">{c.description}</div> : null}
-                  </td>
-                  <td>
-                    <span className={`status-pill ${c.status === 1 ? 'on' : 'off'}`}>
-                      {c.status === 1 ? 'Active' : 'Inactive'}
-                    </span>
-                  </td>
-                  <td>{c.gift_count ?? 0}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+            ))}
+          </tbody>
+        </table>
       </Card>
 
-      <Card title={creating ? 'Create category' : editing ? 'Edit category' : 'Details'}>
+      <Card title={creating ? 'New category' : editing ? 'Edit category' : 'Select a category'}>
         {!creating && !editing ? (
-          <p className="muted">Select a category or create one. Title is required; description is optional.</p>
+          <p className="muted">Click a row to edit, or New to add one.</p>
         ) : (
           <form className="form-grid" onSubmit={(e) => void onSubmit(e)}>
             {error ? <div className="err-banner">{error}</div> : null}
             {ok ? <div className="ok-banner">{ok}</div> : null}
-            <Field label="Title" value={title} onChange={(e) => setTitle(e.target.value)} required />
+            <Field label="Title *" value={title} onChange={(e) => setTitle(e.target.value)} required />
             <TextArea label="Description" value={description} onChange={(e) => setDescription(e.target.value)} />
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <span style={{ fontSize: 13, fontWeight: 600 }}>Status</span>
-              <select
-                value={status}
-                onChange={(e) => setStatus(Number(e.target.value))}
-                style={{ height: 'var(--field-h)', borderRadius: 8, border: '1px solid var(--line)', padding: '0 12px' }}
-              >
+            <label className="field-label">
+              Status
+              <select value={status} onChange={(e) => setStatus(Number(e.target.value))} style={selectStyle}>
                 <option value={1}>Active</option>
                 <option value={0}>Inactive</option>
               </select>
             </label>
-            <Button type="submit" loading={busy}>
-              {creating ? 'Create' : 'Save'}
-            </Button>
+            <div className="form-actions">
+              <Button type="submit" size="sm" loading={busy}>
+                {creating ? 'Create' : 'Save'}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setCreating(false)
+                  setEditing(null)
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
           </form>
         )}
       </Card>
-      <style>{`@media (max-width:800px){ .roles-layout{grid-template-columns:1fr!important} }`}</style>
     </div>
   )
 }
@@ -224,7 +242,7 @@ function GiftsPanel() {
   const [listingKey, setListingKey] = useState('')
   const [animKey, setAnimKey] = useState('')
   const [animMime, setAnimMime] = useState('')
-  const [previewOpen, setPreviewOpen] = useState(false)
+  const [animName, setAnimName] = useState('')
 
   const listingRef = useRef<HTMLInputElement>(null)
   const animRef = useRef<HTMLInputElement>(null)
@@ -273,7 +291,6 @@ function GiftsPanel() {
   useEffect(() => {
     void loadCats()
   }, [loadCats])
-
   useEffect(() => {
     void loadGifts(true)
   }, [loadGifts])
@@ -288,6 +305,7 @@ function GiftsPanel() {
       setListingKey('')
       setAnimKey('')
       setAnimMime('')
+      setAnimName('')
       return
     }
     setTitle(g.title)
@@ -298,6 +316,7 @@ function GiftsPanel() {
     setListingKey(g.listing_key)
     setAnimKey(g.animation_key)
     setAnimMime(g.animation_mime)
+    setAnimName(fileLabel(g.animation_key, g.animation_mime))
   }
 
   const startCreate = () => {
@@ -334,7 +353,7 @@ function GiftsPanel() {
     try {
       const up = await uploadFile('listing', file)
       setListingKey(up.key)
-      setOk('Listing image uploaded.')
+      setOk('List image uploaded.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Upload failed')
     }
@@ -349,7 +368,8 @@ function GiftsPanel() {
       const up = await uploadFile('anim', file)
       setAnimKey(up.key)
       setAnimMime(up.mime)
-      setOk('Animation uploaded.')
+      setAnimName(file.name || fileLabel(up.key, up.mime))
+      setOk('Animation file saved.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Upload failed')
     }
@@ -359,7 +379,7 @@ function GiftsPanel() {
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault()
     if (!cat) {
-      setError('Pick a category first.')
+      setError('Choose a category.')
       return
     }
     setBusy(true)
@@ -376,15 +396,13 @@ function GiftsPanel() {
       animation_mime: animMime,
       sort_order: editing?.sort_order ?? 0,
     }
-    const r = creating
-      ? await post<Gift>('/v1/admin/gifts', body)
-      : await patch<Gift>(`/v1/admin/gifts/${editing?.id}`, body)
+    const r = creating ? await post<Gift>('/v1/admin/gifts', body) : await patch<Gift>(`/v1/admin/gifts/${editing?.id}`, body)
     setBusy(false)
     if (!r.ok) {
       setError(r.message)
       return
     }
-    setOk(creating ? 'Gift created.' : 'Gift saved.')
+    setOk(creating ? 'Gift created.' : 'Saved.')
     setCreating(false)
     setEditing(r.data)
     fillForm(r.data)
@@ -393,7 +411,7 @@ function GiftsPanel() {
 
   const onDelete = async () => {
     if (!editing) return
-    if (!window.confirm(`Delete gift “${editing.title}”?`)) return
+    if (!window.confirm(`Delete “${editing.title}”?`)) return
     setBusy(true)
     const r = await del(`/v1/admin/gifts/${editing.id}`)
     setBusy(false)
@@ -401,33 +419,35 @@ function GiftsPanel() {
       setError(r.message)
       return
     }
-    setOk('Gift deleted.')
+    setOk('Deleted.')
     setEditing(null)
     setCreating(false)
     await loadGifts(true)
   }
 
   const listingUrl = mediaUrl(mediaBase, listingKey)
-  const animUrl = mediaUrl(mediaBase, animKey)
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr minmax(300px, 400px)', gap: 16 }} className="roles-layout">
-      <Card title="Gift catalog">
+    <div className="catalog-split">
+      <Card
+        title="All gifts"
+        actions={
+          <Button size="sm" onClick={startCreate} disabled={categories.length === 0}>
+            + New gift
+          </Button>
+        }
+      >
         <form
-          className="filters"
+          className="filters filters-compact"
           onSubmit={(e) => {
             e.preventDefault()
             setQuery(q.trim())
           }}
         >
-          <Field label="Search title" value={q} onChange={(e) => setQ(e.target.value)} placeholder="prefix…" />
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span style={{ fontSize: 13, fontWeight: 600 }}>Category</span>
-            <select
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
-              style={{ height: 'var(--field-h)', borderRadius: 8, border: '1px solid var(--line)', padding: '0 10px' }}
-            >
+          <Field label="Search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Title prefix" />
+          <label className="field-label">
+            Category
+            <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} style={selectStyle}>
               <option value="">All</option>
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -436,47 +456,33 @@ function GiftsPanel() {
               ))}
             </select>
           </label>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span style={{ fontSize: 13, fontWeight: 600 }}>Status</span>
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              style={{ height: 'var(--field-h)', borderRadius: 8, border: '1px solid var(--line)', padding: '0 10px' }}
-            >
+          <label className="field-label">
+            Status
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={selectStyle}>
               <option value="">All</option>
               <option value="1">Active</option>
               <option value="0">Inactive</option>
             </select>
           </label>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span style={{ fontSize: 13, fontWeight: 600 }}>Sort</span>
-            <select
-              value={sort}
-              onChange={(e) => setSort(e.target.value)}
-              style={{ height: 'var(--field-h)', borderRadius: 8, border: '1px solid var(--line)', padding: '0 10px' }}
-            >
+          <label className="field-label">
+            Sort
+            <select value={sort} onChange={(e) => setSort(e.target.value)} style={selectStyle}>
               <option value="newest">Newest</option>
               <option value="price_asc">Price ↑</option>
               <option value="price_desc">Price ↓</option>
-              <option value="title">Title A–Z</option>
+              <option value="title">A–Z</option>
             </select>
           </label>
-          <Button type="submit" style={{ alignSelf: 'flex-end' }}>
-            Apply
+          <Button type="submit" size="sm" style={{ alignSelf: 'flex-end', minWidth: 72 }}>
+            Filter
           </Button>
         </form>
 
-        <div style={{ marginBottom: 12 }}>
-          <Button size="sm" onClick={startCreate} disabled={categories.length === 0}>
-            New gift
-          </Button>
-          {categories.length === 0 ? <span className="muted" style={{ marginLeft: 10 }}>Create a category first.</span> : null}
-        </div>
-
+        {categories.length === 0 ? <p className="muted">Add a category first (Categories tab).</p> : null}
         {error && !creating && !editing ? <div className="err-banner">{error}</div> : null}
 
         {loading && items.length === 0 ? (
-          <div style={{ display: 'flex', justifyContent: 'center', padding: 24 }}>
+          <div style={{ display: 'flex', justifyContent: 'center', padding: 20 }}>
             <Loader />
           </div>
         ) : (
@@ -484,9 +490,9 @@ function GiftsPanel() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Preview</th>
+                  <th>Image</th>
                   <th>Title</th>
-                  <th>Category</th>
+                  <th>Animation</th>
                   <th>Coins</th>
                   <th>Status</th>
                 </tr>
@@ -495,22 +501,25 @@ function GiftsPanel() {
                 {items.map((g) => {
                   const thumb = mediaUrl(mediaBase, g.listing_key)
                   return (
-                    <tr key={g.id} className="row-link" onClick={() => startEdit(g)}>
+                    <tr
+                      key={g.id}
+                      className={`row-link${editing?.id === g.id && !creating ? ' is-selected' : ''}`}
+                      onClick={() => startEdit(g)}
+                    >
                       <td>
-                        {thumb ? (
-                          <img className="thumb" src={thumb} alt="" loading="lazy" />
-                        ) : (
-                          <div className="thumb" />
-                        )}
+                        {thumb ? <img className="thumb" src={thumb} alt="" loading="lazy" /> : <div className="thumb" />}
                       </td>
                       <td>
                         <strong>{g.title}</strong>
+                        <div className="muted">{g.category_title}</div>
                       </td>
-                      <td>{g.category_title || '—'}</td>
+                      <td className="muted" style={{ fontSize: 12, maxWidth: 140 }}>
+                        {g.animation_key ? fileLabel(g.animation_key, g.animation_mime) : '—'}
+                      </td>
                       <td>{g.coin_price.toLocaleString()}</td>
                       <td>
                         <span className={`status-pill ${g.status === 1 ? 'on' : 'off'}`}>
-                          {g.status === 1 ? 'Active' : 'Inactive'}
+                          {g.status === 1 ? 'Active' : 'Off'}
                         </span>
                       </td>
                     </tr>
@@ -518,7 +527,7 @@ function GiftsPanel() {
                 })}
                 {items.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="muted" style={{ padding: 20 }}>
+                    <td colSpan={5} className="muted" style={{ padding: 16 }}>
                       No gifts yet.
                     </td>
                   </tr>
@@ -529,134 +538,120 @@ function GiftsPanel() {
         )}
 
         {cursor ? (
-          <div style={{ marginTop: 14, display: 'flex', justifyContent: 'center' }}>
-            <Button variant="secondary" loading={more} onClick={() => void loadGifts(false, cursor)}>
-              Load more
+          <div style={{ marginTop: 12, display: 'flex', justifyContent: 'center' }}>
+            <Button size="sm" variant="secondary" loading={more} onClick={() => void loadGifts(false, cursor)}>
+              More
             </Button>
           </div>
         ) : null}
       </Card>
 
-      <Card title={creating ? 'Create gift' : editing ? 'Edit gift' : 'Gift editor'}>
+      <Card title={creating ? 'New gift' : editing ? `Edit · ${editing.title}` : 'Select a gift'}>
         {!creating && !editing ? (
-          <p className="muted">Select a gift from the table or create a new one.</p>
+          <p className="muted">Click a gift in the table, or New gift.</p>
         ) : (
           <form className="form-grid" onSubmit={(e) => void onSubmit(e)}>
             {error ? <div className="err-banner">{error}</div> : null}
             {ok ? <div className="ok-banner">{ok}</div> : null}
-            <Field label="Title" value={title} onChange={(e) => setTitle(e.target.value)} required />
-            <TextArea label="Description" value={description} onChange={(e) => setDescription(e.target.value)} />
+
+            <Field label="Title *" value={title} onChange={(e) => setTitle(e.target.value)} required />
             <Field
-              label="Amount (coins)"
+              label="Coins *"
               type="number"
               min={0}
               value={coinPrice}
               onChange={(e) => setCoinPrice(Number(e.target.value) || 0)}
               required
             />
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <span style={{ fontSize: 13, fontWeight: 600 }}>Category</span>
-              <select
-                value={cat}
-                onChange={(e) => setCat(e.target.value)}
-                required
-                style={{ height: 'var(--field-h)', borderRadius: 8, border: '1px solid var(--line)', padding: '0 12px' }}
-              >
-                <option value="">Select…</option>
+            <label className="field-label">
+              Category *
+              <select value={cat} onChange={(e) => setCat(e.target.value)} required style={selectStyle}>
+                <option value="">Choose…</option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.title} {c.status !== 1 ? '(inactive)' : ''}
+                    {c.title}
                   </option>
                 ))}
               </select>
             </label>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <span style={{ fontSize: 13, fontWeight: 600 }}>Status</span>
-              <select
-                value={status}
-                onChange={(e) => setStatus(Number(e.target.value))}
-                style={{ height: 'var(--field-h)', borderRadius: 8, border: '1px solid var(--line)', padding: '0 12px' }}
-              >
+            <label className="field-label">
+              Status
+              <select value={status} onChange={(e) => setStatus(Number(e.target.value))} style={selectStyle}>
                 <option value={1}>Active</option>
                 <option value={0}>Inactive</option>
               </select>
             </label>
+            <TextArea label="Description" value={description} onChange={(e) => setDescription(e.target.value)} />
 
-            <div>
-              <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Listing image</div>
-              <input
-                ref={listingRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp,image/gif,image/svg+xml"
-                hidden
-                onChange={(e) => void onListingPick(e.target.files?.[0] || null)}
-              />
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                <Button type="button" variant="secondary" size="sm" loading={busy} onClick={() => listingRef.current?.click()}>
-                  Upload listing
+            <div className="upload-row">
+              <div>
+                <div className="field-label-text">List image</div>
+                <input
+                  ref={listingRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  hidden
+                  onChange={(e) => void onListingPick(e.target.files?.[0] || null)}
+                />
+                <Button type="button" size="sm" variant="secondary" loading={busy} onClick={() => listingRef.current?.click()}>
+                  Upload image
                 </Button>
-                {listingUrl ? <img className="thumb" src={listingUrl} alt="" /> : null}
               </div>
+              {listingUrl ? <img className="thumb" src={listingUrl} alt="" /> : null}
             </div>
 
-            <div>
-              <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Animation</div>
-              <p className="muted" style={{ margin: '0 0 8px' }}>
-                PNG, SVG, JPEG, WebP, GIF, or MP4
-              </p>
-              <input
-                ref={animRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp,image/gif,image/svg+xml,video/mp4,video/webm"
-                hidden
-                onChange={(e) => void onAnimPick(e.target.files?.[0] || null)}
-              />
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <Button type="button" variant="secondary" size="sm" loading={busy} onClick={() => animRef.current?.click()}>
+            <div className="upload-row">
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div className="field-label-text">Animation file</div>
+                <p className="muted" style={{ margin: '0 0 6px', fontSize: 12 }}>
+                  SVG, PNG, JPEG, WebP, GIF, or MP4 — shown by file name only (no preview).
+                </p>
+                <input
+                  ref={animRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif,image/svg+xml,video/mp4,video/webm"
+                  hidden
+                  onChange={(e) => void onAnimPick(e.target.files?.[0] || null)}
+                />
+                <Button type="button" size="sm" variant="secondary" loading={busy} onClick={() => animRef.current?.click()}>
                   Upload animation
                 </Button>
-                {animUrl ? (
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setPreviewOpen(true)}>
-                    Preview
-                  </Button>
-                ) : null}
+                {animKey ? (
+                  <div className="file-chip" title={animKey}>
+                    {animName || fileLabel(animKey, animMime)}
+                  </div>
+                ) : (
+                  <div className="muted" style={{ marginTop: 6, fontSize: 12 }}>
+                    No animation yet
+                  </div>
+                )}
               </div>
             </div>
 
             <div className="form-actions">
-              <Button type="submit" loading={busy}>
-                {creating ? 'Create gift' : 'Save'}
+              <Button type="submit" size="sm" loading={busy}>
+                {creating ? 'Create' : 'Save'}
               </Button>
               {!creating && editing ? (
-                <Button type="button" variant="danger" loading={busy} onClick={() => void onDelete()}>
+                <Button type="button" size="sm" variant="danger" loading={busy} onClick={() => void onDelete()}>
                   Delete
                 </Button>
               ) : null}
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setCreating(false)
+                  setEditing(null)
+                }}
+              >
+                Cancel
+              </Button>
             </div>
           </form>
         )}
       </Card>
-
-      {previewOpen && animUrl ? (
-        <div
-          className="admin-backdrop"
-          style={{ zIndex: 50, display: 'grid', placeItems: 'center' }}
-          onClick={() => setPreviewOpen(false)}
-        >
-          <div className="preview-box" style={{ maxWidth: 480, width: '90%', background: '#fff' }} onClick={(e) => e.stopPropagation()}>
-            {animMime.startsWith('video/') ? (
-              <video src={animUrl} controls autoPlay muted playsInline style={{ maxHeight: 360 }} />
-            ) : (
-              <img src={animUrl} alt="Animation preview" style={{ maxHeight: 360 }} />
-            )}
-            <Button variant="secondary" size="sm" style={{ marginTop: 12 }} onClick={() => setPreviewOpen(false)}>
-              Close
-            </Button>
-          </div>
-        </div>
-      ) : null}
-
-      <style>{`@media (max-width:800px){ .roles-layout{grid-template-columns:1fr!important} }`}</style>
     </div>
   )
 }

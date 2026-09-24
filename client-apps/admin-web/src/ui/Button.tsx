@@ -33,7 +33,7 @@ type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
   children: ReactNode
 }
 
-/** Medium default (44px) — comfortable tap target without looking oversized. */
+/** Medium default (44px). Use size="sm" for dense admin forms (36px). */
 export function Button({
   variant = 'primary',
   loading,
@@ -52,10 +52,10 @@ export function Button({
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: 8,
+        gap: 6,
         height: h,
-        minWidth: size === 'sm' ? 88 : 120,
-        padding: size === 'sm' ? '0 14px' : '0 18px',
+        minWidth: size === 'sm' ? 64 : 120,
+        padding: size === 'sm' ? '0 12px' : '0 18px',
         borderRadius: 'var(--radius-sm)',
         fontWeight: 600,
         fontSize: size === 'sm' ? 13 : 14,

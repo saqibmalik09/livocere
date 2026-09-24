@@ -15,6 +15,7 @@ const NetworkPage = lazy(() => import('./pages/Network').then((m) => ({ default:
 const UsersPage = lazy(() => import('./pages/Users').then((m) => ({ default: m.UsersPage })))
 const UserDetailPage = lazy(() => import('./pages/UserDetail').then((m) => ({ default: m.UserDetailPage })))
 const GiftsPage = lazy(() => import('./pages/Gifts').then((m) => ({ default: m.GiftsPage })))
+const StorePage = lazy(() => import('./pages/Store').then((m) => ({ default: m.StorePage })))
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { ready, session, can } = useAuth()
@@ -67,6 +68,14 @@ function AppRoutes() {
             element={
               <RequirePerm perm="finance.manage_gifts">
                 <GiftsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="store"
+            element={
+              <RequirePerm perm="finance.manage_store">
+                <StorePage />
               </RequirePerm>
             }
           />
