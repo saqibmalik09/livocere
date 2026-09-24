@@ -17,6 +17,9 @@ const (
 // DefaultRoleID is the role every new account receives (slug "user").
 const DefaultRoleID int16 = 1
 
+// RoleSuperAdmin is the platform superadmin (slug "superadmin").
+const RoleSuperAdmin int16 = 10
+
 // Permission is one ability in the catalog.
 type Permission struct {
 	ID       int16  `json:"id"`

@@ -113,6 +113,9 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	if err := st.SeedSuperAdmin(ctx, ids.Next); err != nil {
+		return fmt.Errorf("seed superadmin: %w", err)
+	}
 	issuer, err := tokens.NewIssuer(cfg.PasetoSeed)
 	if err != nil {
 		return err
