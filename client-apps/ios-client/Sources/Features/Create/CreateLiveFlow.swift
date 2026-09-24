@@ -506,6 +506,8 @@ private struct LiveRoomView: View {
     ]
     @State private var msgSeq = 100
     @StateObject private var games = LiveGamesModel()
+    @StateObject private var giftOverlay = GiftOverlayModel(roomId: 0)
+    @State private var giftSheet = false
 
     var body: some View {
         ZStack {
@@ -566,7 +568,7 @@ private struct LiveRoomView: View {
                             .fill(Color(rgb: 0xF59E0B))
                             .overlay(Circle().stroke(Color(rgb: 0xD97706), lineWidth: 2 * scale))
                             .frame(width: 12 * scale, height: 12 * scale)
-                        AppText("2,140", style: Type.labelBold, color: Color(rgb: 0xD97706), sizeOverride: 12)
+                        AppText(formatCoins(live.state?.roomCoins ?? 0), style: Type.labelBold, color: Color(rgb: 0xD97706), sizeOverride: 12)
                     }
                     .padding(.horizontal, 10 * scale)
                     .padding(.vertical, 6 * scale)
@@ -654,6 +656,9 @@ private struct LiveRoomView: View {
                     toolBtn(active: true) { games.showSheet = true } icon: {
                         GamesGlyph(on: true, side: 20 * scale)
                     }
+                    toolBtn(active: true) { if (live.state?.roomId ?? 0) != 0 { giftSheet = true } } icon: {
+                        AppText("💎", style: Type.label, sizeOverride: 16)
+                    }
                     toolBtn(active: micOn) { LiveSession.shared.toggleMute() } icon: {
                         CreateIco.mic(micOn ? .white : Color.white.opacity(0.35), side: 18 * scale, off: !micOn)
                     }
@@ -677,8 +682,17 @@ private struct LiveRoomView: View {
                 .padding(.bottom, insets.bottom + 10 * scale)
             }
 
+            // Gifts landing in the room, over the picture and chrome.
+            GiftOverlay(model: giftOverlay)
+
             // Half-mode games layer over the broadcast — catalog sheet + game sheet.
             LiveGamesOverlay(model: games)
+
+            if giftSheet, let id = live.state?.roomId, id != 0 {
+                // The host gifts guests: the receiver row excludes themself.
+                LiveGiftSheet(roomId: id, hostId: live.state?.room.hostId ?? 0, onClose: { giftSheet = false })
+                    .transition(.move(edge: .bottom))
+            }
         }
         .task {
             let start = Date()

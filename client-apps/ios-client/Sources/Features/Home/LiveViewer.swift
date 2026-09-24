@@ -11,6 +11,9 @@ struct LiveViewerScreen: View {
     @State private var slide: CGFloat = 1
     @State private var swipeY: CGFloat = 0
     @State private var exitSheet = false
+    @State private var giftSheet = false
+    // roomId 0: the session only delivers the current room's frames anyway.
+    @StateObject private var giftOverlay = GiftOverlayModel(roomId: 0)
     @State private var chatDraft = ""
     @State private var followedHost = false
     @State private var msgSeq = 100
@@ -100,6 +103,9 @@ struct LiveViewerScreen: View {
             .padding(.top, insets.top)
             .padding(.bottom, max(insets.bottom, 8 * scale))
 
+            // Gifts landing in the room — over the video and chrome, under the sheets.
+            if stream.roomId != 0 { GiftOverlay(model: giftOverlay) }
+
             if exitSheet {
                 LiveExitSheet(
                     stream: stream,
@@ -107,6 +113,15 @@ struct LiveViewerScreen: View {
                     onCloseStream: { exitSheet = false; dismiss(minimize: false) },
                     onCancel: { exitSheet = false }
                 )
+            }
+
+            if giftSheet, stream.roomId != 0 {
+                LiveGiftSheet(
+                    roomId: stream.roomId,
+                    hostId: live.state?.room.hostId ?? 0,
+                    onClose: { giftSheet = false }
+                )
+                .transition(.move(edge: .bottom))
             }
 
             // Half-mode games layer over the broadcast — catalog sheet + game sheet.
@@ -197,7 +212,8 @@ struct LiveViewerScreen: View {
             }}
             pill { HStack(spacing: 5 * scale) {
                 AppText("💎", style: Type.caption, sizeOverride: 12)
-                AppText(stream.diamonds, style: Type.labelBold, color: Color(rgb: 0xC4B5FD), sizeOverride: 11)
+                let session = live.state.flatMap { $0.roomId == stream.roomId && stream.roomId != 0 ? $0 : nil }
+                AppText(session.map { formatCoins($0.roomCoins) } ?? stream.diamonds, style: Type.labelBold, color: Color(rgb: 0xC4B5FD), sizeOverride: 11)
             }}
             pill { HStack(spacing: 5 * scale) {
                 AppText(stream.flag, style: Type.caption, sizeOverride: 11)
@@ -287,7 +303,7 @@ struct LiveViewerScreen: View {
             }
             .buttonStyle(PressScaleStyle(pressedScale: 0.88))
 
-            Button(action: {}) {
+            Button(action: { if stream.roomId != 0 { giftSheet = true } }) {
                 AppText("💎", style: Type.label, sizeOverride: 17)
                     .frame(width: 44 * scale, height: 44 * scale)
                     .background(LinearGradient(colors: [Color(rgb: 0x8B5CF6), Color(rgb: 0xEC4899)], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -322,7 +338,7 @@ struct LiveViewerScreen: View {
             }
             .buttonStyle(PressScaleStyle(pressedScale: 0.97))
 
-            Button(action: {}) {
+            Button(action: { if stream.roomId != 0 { giftSheet = true } }) {
                 AppText("💎 " + Copy.t(.liveSendGift), style: Type.labelBold, color: .white, sizeOverride: 13)
                     .frame(maxWidth: .infinity)
                     .frame(height: 42 * scale)

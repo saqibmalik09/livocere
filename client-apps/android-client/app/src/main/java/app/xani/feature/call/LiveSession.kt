@@ -345,8 +345,9 @@ object LiveSession {
             synchronized(seenGifts) {
                 if (!seenGifts.add(ev.id)) return
                 if (seenGifts.size > SEEN_CAP) {
-                    val it = seenGifts.iterator()
-                    repeat(SEEN_CAP / 4) { if (it.hasNext()) { it.next(); it.remove() } }
+                    val iter = seenGifts.iterator()
+                    var n = SEEN_CAP / 4
+                    while (n > 0 && iter.hasNext()) { iter.next(); iter.remove(); n-- }
                 }
             }
         }

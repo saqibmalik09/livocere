@@ -1,0 +1,388 @@
+import SwiftUI
+
+/// The gift catalog every sheet reads: loaded once, refreshed when older than a
+/// minute, served stale while a refresh is in flight. Listing images are warmed
+/// on load; animations and sounds only on selection or when one lands.
+@MainActor
+final class GiftCatalogStore: ObservableObject {
+    static let shared = GiftCatalogStore()
+    @Published private(set) var catalog = GiftCatalogData.empty
+    private var loadedAt: TimeInterval = 0
+    private var failedAt: TimeInterval = 0
+    private var loading: Task<GiftCatalogData, Never>?
+
+    private init() {}
+
+    func load() async -> GiftCatalogData {
+        let now = Date().timeIntervalSince1970
+        if !catalog.categories.isEmpty, now - loadedAt < 60 { return catalog }
+        if catalog.categories.isEmpty, now - failedAt < 5 { return catalog }
+        if let running = loading { return await running.value }
+        let task = Task<GiftCatalogData, Never> { [weak self] in
+            let r = await Xani.gifts.catalog()
+            guard let self else { return .empty }
+            if r.ok, let data = r.value {
+                self.loadedAt = Date().timeIntervalSince1970
+                self.catalog = data
+                var n = 0
+                for c in data.categories { for g in c.gifts where n < 48 { n += 1; if let u = giftImageURL(g.listingUrl) { ImageLoader.shared.prefetch(u) } } }
+                return data
+            }
+            self.failedAt = Date().timeIntervalSince1970
+            return self.catalog
+        }
+        loading = task
+        let out = await task.value
+        loading = nil
+        return out
+    }
+
+    func warm(_ gift: GiftData) {
+        if gift.isSvga { SvgaLoader.shared.prefetch(gift.animationUrl) }
+        if !gift.soundUrl.isEmpty { GiftSound.shared.prefetch(gift.soundUrl) }
+    }
+}
+
+/// The gift sheet: receivers (host first, selected), categories, the grid, and
+/// a bar with the sender's coins bottom-left and Send / combo bottom-right.
+struct LiveGiftSheet: View {
+    let roomId: Int64
+    let hostId: Int64
+    var onClose: () -> Void
+    var onRecharge: (() -> Void)? = nil
+
+    @Environment(\.uiScale) private var scale
+    @Environment(\.systemSafeInsets) private var insets
+    @ObservedObject private var store = GiftCatalogStore.shared
+    @ObservedObject private var profile = ProfileStore.shared
+    @State private var people: [LivePersonData] = []
+    @State private var receiverId: Int64 = 0
+    @State private var categoryId: Int64 = 0
+    @State private var selectedId: Int64 = 0
+    @State private var loading = true
+    @State private var notice = ""
+    @State private var noticeTask: Task<Void, Never>?
+    @State private var pending: [String: Int64] = [:]
+    @State private var combo = 0
+    @State private var comboGift: Int64 = 0
+    @State private var ring: CGFloat = 0
+    @State private var comboTask: Task<Void, Never>?
+    @State private var tokens: [Int] = []
+
+    private var catalog: GiftCatalogData { store.catalog }
+    private var selected: GiftData? { catalog.all.first { $0.id == selectedId } }
+    private var coins: Int64 { max(0, profile.coins - pending.values.reduce(0, +)) }
+    private var me: Int64 { Xani.currentUserId }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Color.black.opacity(0.35).ignoresSafeArea().onTapGesture(perform: onClose)
+            VStack(spacing: 0) {
+                Capsule().fill(Color.white.opacity(0.2)).frame(width: 36 * scale, height: 4 * scale).padding(.top, 10 * scale)
+                receiverRow
+                if !catalog.categories.isEmpty { categoryRow }
+                grid.frame(height: 268 * scale)
+                ZStack {
+                    if !notice.isEmpty { AppText(notice, style: Type.caption, color: Color(rgb: 0xFCA5A5), lineLimit: 1, sizeOverride: 12) }
+                }
+                .frame(height: 20 * scale)
+                bottomBar
+            }
+            .padding(.bottom, max(insets.bottom, 8 * scale))
+            .frame(maxWidth: .infinity)
+            .background(
+                LinearGradient(colors: [Color(rgb: 0x1B1430), Color(rgb: 0x110C21)], startPoint: .top, endPoint: .bottom)
+            )
+            .clipShape(RoundedCorners(radius: 24 * scale))
+            .overlay(RoundedCorners(radius: 24 * scale).stroke(Color(rgb: 0x8B5CF6).opacity(0.25), lineWidth: 1))
+        }
+        .ignoresSafeArea(edges: .bottom)
+        .task(id: roomId) { await loadAll() }
+        .onChange(of: catalog.rev) { _ in autoSelect() }
+        .onChange(of: selectedId) { _ in if let g = selected { store.warm(g) } }
+        .onChange(of: profile.coins) { _ in pending.removeAll() }
+        .onAppear {
+            tokens.append(LiveSession.shared.listenGifts { ev in
+                if ev.id != 0, !ev.clientId.isEmpty { pending[ev.clientId] = nil }
+            })
+            tokens.append(LiveSession.shared.listenGiftErrors { f in
+                pending[f.clientId] = nil
+                combo = 0
+                showNotice(f.code == "insufficient_funds" ? Copy.t(.liveGiftNotEnough) : Copy.t(.liveGiftFailed))
+            })
+        }
+        .onDisappear { tokens.forEach { LiveSession.shared.stopListening($0) }; tokens.removeAll() }
+    }
+
+    private func loadAll() async {
+        receiverId = hostId != me ? hostId : 0
+        // People and catalog in parallel; both land on the main actor.
+        let peopleTask = Task { @MainActor in
+            let r = await Xani.gifts.people(roomId)
+            let items = r.value?.items ?? []
+            let host = items.first { $0.role == "host" } ?? (hostId > 0 ? LivePersonData(id: hostId, role: "host") : nil)
+            let rest = items.filter { $0.role != "host" }.sorted { ($0.role == "guest" ? 0 : 1) < ($1.role == "guest" ? 0 : 1) }
+            let list = ([host].compactMap { $0 } + rest).filter { $0.id != me }
+            people = list
+            if receiverId == 0 || receiverId == me || !list.contains(where: { $0.id == receiverId }) { receiverId = list.first?.id ?? 0 }
+        }
+        _ = await store.load()
+        loading = false
+        autoSelect()
+        _ = await peopleTask.value
+    }
+
+    private func autoSelect() {
+        guard !catalog.categories.isEmpty else { return }
+        if !catalog.categories.contains(where: { $0.id == categoryId }) { categoryId = catalog.categories[0].id }
+        let cat = catalog.categories.first { $0.id == categoryId }!
+        if !cat.gifts.contains(where: { $0.id == selectedId }) { selectedId = cat.gifts.first?.id ?? 0 }
+    }
+
+    private func showNotice(_ s: String) {
+        notice = s
+        noticeTask?.cancel()
+        noticeTask = Task { try? await Task.sleep(nanoseconds: 2_600_000_000); if !Task.isCancelled { notice = "" } }
+    }
+
+    private func send() {
+        guard let g = selected, receiverId != 0, receiverId != me else { return }
+        if coins < g.coinPrice { showNotice(Copy.t(.liveGiftNotEnough)); combo = 0; return }
+        let next = (combo > 0 && comboGift == g.id) ? combo + 1 : 1
+        guard let clientId = LiveSession.shared.sendGift(g, receiverId: receiverId, combo: next) else { return }
+        pending[clientId] = g.coinPrice
+        combo = next
+        comboGift = g.id
+        comboTask?.cancel()
+        ring = 1
+        withAnimation(.linear(duration: 3)) { ring = 0 }
+        comboTask = Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !Task.isCancelled, comboGift == g.id { combo = 0 }
+        }
+    }
+
+    // MARK: - pieces
+
+    private var receiverRow: some View {
+        HStack(spacing: 10 * scale) {
+            AppText(Copy.t(.liveGiftSendTo), style: Type.caption, color: Color.white.opacity(0.5), sizeOverride: 12)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10 * scale) {
+                    ForEach(people) { p in
+                        let on = p.id == receiverId
+                        let name = p.displayName.isEmpty ? (p.role == "host" ? Copy.t(.liveGiftHost) : "…") : p.displayName
+                        Button(action: { receiverId = p.id }) {
+                            ZStack(alignment: .bottom) {
+                                PersonAvatar(id: p.id, name: name, avatarUrl: p.avatarUrl, size: 40 * scale)
+                                if p.role == "host" {
+                                    AppText(Copy.t(.liveGiftHost), style: Type.labelBold, color: .white, sizeOverride: 8)
+                                        .padding(.horizontal, 4 * scale).padding(.vertical, 1)
+                                        .background(Color(rgb: 0x7C3AED)).clipShape(RoundedRectangle(cornerRadius: 6 * scale))
+                                }
+                            }
+                            .padding(3)
+                            .overlay(
+                                Circle().stroke(
+                                    on ? AnyShapeStyle(LinearGradient(colors: [Color(rgb: 0xA78BFA), Color(rgb: 0xF472B6)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                       : AnyShapeStyle(Color.white.opacity(0.12)),
+                                    lineWidth: on ? 2 : 1
+                                )
+                            )
+                            .scaleEffect(on ? 1.08 : 1)
+                            .animation(.spring(response: 0.3, dampingFraction: 0.6), value: on)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .padding(.top, 12 * scale)
+        .padding(.horizontal, 14 * scale)
+    }
+
+    private var categoryRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 18 * scale) {
+                ForEach(catalog.categories) { c in
+                    let on = c.id == categoryId
+                    Button(action: { categoryId = c.id; selectedId = c.gifts.first?.id ?? 0 }) {
+                        VStack(spacing: 0) {
+                            AppText(c.lucky ? "🍀 " + c.title : c.title, style: Type.labelBold,
+                                    color: on ? .white : Color.white.opacity(0.5), sizeOverride: 13)
+                                .padding(.vertical, 8 * scale)
+                            Capsule().fill(on ? Color(rgb: 0xA78BFA) : .clear).frame(width: 22 * scale, height: 2 * scale)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 14 * scale)
+        }
+        .padding(.top, 6 * scale)
+    }
+
+    @ViewBuilder private var grid: some View {
+        let cat = catalog.categories.first { $0.id == categoryId }
+        if loading, catalog.categories.isEmpty {
+            centered(Copy.t(.liveGiftLoading))
+        } else if cat == nil || cat!.gifts.isEmpty {
+            centered(Copy.t(.liveGiftEmpty))
+        } else {
+            ScrollView(showsIndicators: false) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6 * scale), count: 4), spacing: 6 * scale) {
+                    ForEach(cat!.gifts) { g in
+                        GiftCell(gift: g, selected: g.id == selectedId, lucky: cat!.lucky || g.lucky) {
+                            if selectedId == g.id, combo > 0 { send() } else { selectedId = g.id; combo = 0 }
+                        }
+                    }
+                }
+                .padding(.horizontal, 10 * scale)
+                .padding(.vertical, 8 * scale)
+            }
+        }
+    }
+
+    private func centered(_ s: String) -> some View {
+        AppText(s, style: Type.caption, color: Color.white.opacity(0.55), sizeOverride: 13)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var bottomBar: some View {
+        HStack(spacing: 10 * scale) {
+            Button(action: { onRecharge?() }) {
+                HStack(spacing: 6 * scale) {
+                    CoinGlyph(size: 16 * scale)
+                    AppText(formatCoins(coins), style: Type.labelBold, color: Color(rgb: 0xFDE68A), sizeOverride: 14)
+                    if onRecharge != nil {
+                        AppText(Copy.t(.liveGiftRecharge) + " ›", style: Type.caption, color: Color.white.opacity(0.55), sizeOverride: 12)
+                    }
+                }
+                .padding(.horizontal, 12 * scale).padding(.vertical, 7 * scale)
+                .background(Color.white.opacity(0.06)).clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            Spacer()
+            if let g = selected {
+                HStack(spacing: 4 * scale) {
+                    CoinGlyph(size: 12 * scale)
+                    AppText(formatCoins(g.coinPrice), style: Type.labelBold, color: Color.white.opacity(0.8), sizeOverride: 13)
+                }
+            }
+            if combo > 0, let g = selected, comboGift == g.id {
+                ComboButton(count: combo, ring: ring, onTap: send)
+            } else {
+                Button(action: send) {
+                    AppText(Copy.t(.liveGiftSend), style: Type.labelBold, color: .white, sizeOverride: 14)
+                        .padding(.horizontal, 26 * scale)
+                        .frame(height: 40 * scale)
+                        .background(LinearGradient(colors: [Color(rgb: 0x8B5CF6), Color(rgb: 0xEC4899)], startPoint: .leading, endPoint: .trailing))
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(selected == nil || receiverId == 0)
+                .opacity(selected == nil || receiverId == 0 ? 0.5 : 1)
+            }
+        }
+        .padding(.horizontal, 14 * scale)
+        .padding(.vertical, 10 * scale)
+        .background(Color.black.opacity(0.25))
+    }
+}
+
+private struct GiftCell: View {
+    let gift: GiftData
+    let selected: Bool
+    let lucky: Bool
+    var onTap: () -> Void
+    @Environment(\.uiScale) private var scale
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(spacing: 0) {
+                ZStack(alignment: .topTrailing) {
+                    RemoteImage(url: giftImageURL(gift.listingUrl), contentMode: .fit, fallback: .clear)
+                        .padding(6 * scale)
+                        .aspectRatio(1, contentMode: .fit)
+                    if lucky { AppText("🍀", style: Type.caption, sizeOverride: 10) }
+                }
+                AppText(gift.title, style: Type.caption, color: Color.white.opacity(0.9), lineLimit: 1, sizeOverride: 11)
+                    .padding(.top, 4 * scale)
+                HStack(spacing: 3 * scale) {
+                    CoinGlyph(size: 9 * scale)
+                    AppText(formatCoins(gift.coinPrice), style: Type.labelBold, color: Color(rgb: 0xFDE68A), sizeOverride: 11)
+                }
+            }
+            .padding(.vertical, 8 * scale)
+            .padding(.horizontal, 4 * scale)
+            .frame(maxWidth: .infinity)
+            .background(selected ? Color(rgb: 0x8B5CF6).opacity(0.2) : Color.white.opacity(0.035))
+            .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14 * scale, style: .continuous)
+                    .stroke(LinearGradient(colors: [Color(rgb: 0xA78BFA), Color(rgb: 0xF472B6)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                            lineWidth: selected ? 1.5 : 0)
+            )
+            .scaleEffect(selected ? 1.06 : 1)
+            .animation(.spring(response: 0.3, dampingFraction: 0.6), value: selected)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Send-again button: count in the middle, a ring that empties over 3 s.
+private struct ComboButton: View {
+    let count: Int
+    let ring: CGFloat
+    var onTap: () -> Void
+    @Environment(\.uiScale) private var scale
+    @State private var pop: CGFloat = 1
+
+    var body: some View {
+        Button(action: onTap) {
+            ZStack {
+                Circle().fill(RadialGradient(colors: [Color(rgb: 0xF59E0B), Color(rgb: 0xEC4899)], center: .center, startRadius: 0, endRadius: 30 * scale))
+                Circle().stroke(Color.white.opacity(0.25), lineWidth: 3).padding(3)
+                Circle().trim(from: 0, to: ring).stroke(Color.white, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90)).padding(3)
+                VStack(spacing: 0) {
+                    AppText("×\(count)", style: Type.labelBold, color: .white, sizeOverride: 16)
+                    AppText(Copy.t(.liveGiftCombo), style: Type.caption, color: Color.white.opacity(0.85), sizeOverride: 8)
+                }
+            }
+            .frame(width: 58 * scale, height: 58 * scale)
+            .scaleEffect(pop)
+        }
+        .buttonStyle(.plain)
+        .onChange(of: count) { _ in
+            pop = 1.18
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.55)) { pop = 1 }
+        }
+    }
+}
+
+struct CoinGlyph: View {
+    let size: CGFloat
+    var body: some View {
+        Circle()
+            .fill(LinearGradient(colors: [Color(rgb: 0xFDE68A), Color(rgb: 0xF59E0B)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay(Circle().stroke(Color.white.opacity(0.4), lineWidth: 1))
+            .frame(width: size, height: size)
+    }
+}
+
+/// Top-rounded sheet shape.
+struct RoundedCorners: Shape {
+    let radius: CGFloat
+    func path(in rect: CGRect) -> Path {
+        Path(UIBezierPath(roundedRect: rect, byRoundingCorners: [.topLeft, .topRight], cornerRadii: CGSize(width: radius, height: radius)).cgPath)
+    }
+}
+
+func formatCoins(_ n: Int64) -> String {
+    if n >= 1_000_000 { return String(format: "%.1fM", Double(n) / 1_000_000) }
+    if n >= 100_000 { return "\(n / 1000)K" }
+    let f = NumberFormatter(); f.numberStyle = .decimal; f.locale = Locale(identifier: "en_US")
+    return f.string(from: NSNumber(value: n)) ?? String(n)
+}

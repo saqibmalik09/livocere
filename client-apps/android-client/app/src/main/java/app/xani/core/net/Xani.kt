@@ -3,6 +3,7 @@ package app.xani.core.net
 import android.content.Context
 import app.xani.BuildConfig
 import app.xani.core.isolate.CrashLog
+import app.xani.core.media.AssetCache
 import app.xani.feature.call.CallController
 import app.xani.feature.call.LiveSession
 import app.xani.feature.call.PushRegistrar
@@ -109,7 +110,7 @@ object Xani {
             ProfileStore.attach(app)
             AvatarStore.attach(app)
             MediaConfig.attach(app)
-            app.xani.core.media.AssetCache.attach(app)
+            AssetCache.attach(app)
             UploadManager.attach(app)
             FeedRepo.attach(app)
             CallController.attach(app)
