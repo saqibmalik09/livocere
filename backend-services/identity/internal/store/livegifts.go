@@ -22,12 +22,16 @@ type LiveGift struct {
 	Combo      int
 	IdemKey    string
 	CreatedAt  time.Time
+	// ReceiverDiamonds is what the receiver was credited; PlatformDiamonds
+	// the platform's cut. They sum to TotalCoins.
+	ReceiverDiamonds int64
+	PlatformDiamonds int64
 }
 
 // SendGiftInput is the money movement the service already validated.
 type SendGiftInput struct {
 	ID         int64 // live_gifts row id
-	EntryIDs   [2]int64
+	EntryIDs   [3]int64
 	RoomID     int64
 	SenderID   int64
 	ReceiverID int64
@@ -37,6 +41,11 @@ type SendGiftInput struct {
 	Count      int
 	Combo      int
 	IdemKey    string
+	// ReceiverBps is the receiver's share in basis points (9000 = 90 %).
+	ReceiverBps int
+	// PlatformID receives the remainder as a ledger row; 0 = record the cut
+	// on the gift row only (no account to book it to yet).
+	PlatformID int64
 }
 
 // SendGiftResult is what the caller renders and broadcasts.
@@ -56,13 +65,22 @@ var ErrInsufficientFunds = errors.New("insufficient funds")
 //  1. the gift row (unique on idem_key — a retried send is one gift),
 //  2. the sender's debit (wallets CHECK coins >= 0 is the overdraft rule; no
 //     read-then-write, so two taps racing cannot both spend the same coins),
-//  3. the receiver's credit in diamonds (100 % to the receiver for now; a
-//     platform cut is a second entry here when policy lands).
+//  3. the receiver's credit in diamonds (ReceiverBps of the total),
+//  4. the platform's cut as an append-only ledger row for PlatformID. That
+//     account's wallets row is deliberately not touched: every gift in the
+//     world would otherwise contend on one row. Its balance is a SUM over
+//     its ledger (PlatformLedgerTotals), which scales with no hot spot.
 //
 // Any failure rolls the whole thing back: there is no state where the record
 // exists without the money moving, or the money moved without a record.
 func (s *Store) SendGift(ctx context.Context, in SendGiftInput) (SendGiftResult, error) {
 	total := in.UnitCoins * int64(in.Count)
+	bps := in.ReceiverBps
+	if bps <= 0 || bps > 10_000 {
+		bps = 10_000
+	}
+	toReceiver := total * int64(bps) / 10_000
+	toPlatform := total - toReceiver
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return SendGiftResult{}, err
@@ -72,12 +90,12 @@ func (s *Store) SendGift(ctx context.Context, in SendGiftInput) (SendGiftResult,
 	// 1. Record. ON CONFLICT DO NOTHING makes a replayed idem_key a no-op.
 	var g LiveGift
 	err = tx.QueryRow(ctx,
-		`INSERT INTO live_gifts (id, room_id, sender_id, receiver_id, gift_id, gift_title, unit_coins, count, total_coins, combo, idem_key)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		`INSERT INTO live_gifts (id, room_id, sender_id, receiver_id, gift_id, gift_title, unit_coins, count, total_coins, combo, idem_key, receiver_diamonds, platform_diamonds)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 		 ON CONFLICT (idem_key) DO NOTHING
-		 RETURNING id, room_id, sender_id, receiver_id, gift_id, gift_title, unit_coins, count, total_coins, combo, idem_key, created_at`,
-		in.ID, in.RoomID, in.SenderID, in.ReceiverID, in.GiftID, in.GiftTitle, in.UnitCoins, in.Count, total, in.Combo, in.IdemKey,
-	).Scan(&g.ID, &g.RoomID, &g.SenderID, &g.ReceiverID, &g.GiftID, &g.GiftTitle, &g.UnitCoins, &g.Count, &g.TotalCoins, &g.Combo, &g.IdemKey, &g.CreatedAt)
+		 RETURNING `+liveGiftCols,
+		in.ID, in.RoomID, in.SenderID, in.ReceiverID, in.GiftID, in.GiftTitle, in.UnitCoins, in.Count, total, in.Combo, in.IdemKey, toReceiver, toPlatform,
+	).Scan(&g.ID, &g.RoomID, &g.SenderID, &g.ReceiverID, &g.GiftID, &g.GiftTitle, &g.UnitCoins, &g.Count, &g.TotalCoins, &g.Combo, &g.IdemKey, &g.CreatedAt, &g.ReceiverDiamonds, &g.PlatformDiamonds)
 	if noRows(err) {
 		// Replay: hand back the stored gift and the balance as it stands.
 		_ = tx.Rollback(ctx)
@@ -121,22 +139,34 @@ func (s *Store) SendGift(ctx context.Context, in SendGiftInput) (SendGiftResult,
 			return SendGiftResult{}, err
 		}
 
-		// 3. Receiver credit (diamonds).
-		if _, err = tx.Exec(ctx,
-			`WITH ins AS (
-			     INSERT INTO wallet_entries (id, user_id, kind, diamonds, ref)
-			     VALUES ($1, $2, $3, $4, $5)
-			     RETURNING user_id
-			 )
-			 INSERT INTO wallets (user_id, diamonds)
-			 SELECT $2, $4 FROM ins
-			 ON CONFLICT (user_id) DO UPDATE SET
-			     diamonds = wallets.diamonds + EXCLUDED.diamonds,
-			     rev = wallets.rev + 1,
-			     updated_at = now()`,
-			in.EntryIDs[1], in.ReceiverID, WalletGiftReceived, total, "giftr:"+in.IdemKey,
-		); err != nil {
-			return SendGiftResult{}, err
+		// 3. Receiver credit (diamonds, their share).
+		if toReceiver > 0 {
+			if _, err = tx.Exec(ctx,
+				`WITH ins AS (
+				     INSERT INTO wallet_entries (id, user_id, kind, diamonds, ref)
+				     VALUES ($1, $2, $3, $4, $5)
+				     RETURNING user_id
+				 )
+				 INSERT INTO wallets (user_id, diamonds)
+				 SELECT $2, $4 FROM ins
+				 ON CONFLICT (user_id) DO UPDATE SET
+				     diamonds = wallets.diamonds + EXCLUDED.diamonds,
+				     rev = wallets.rev + 1,
+				     updated_at = now()`,
+				in.EntryIDs[1], in.ReceiverID, WalletGiftReceived, toReceiver, "giftr:"+in.IdemKey,
+			); err != nil {
+				return SendGiftResult{}, err
+			}
+		}
+		// 4. Platform cut: ledger only (append), no wallets row.
+		if toPlatform > 0 && in.PlatformID > 0 {
+			if _, err = tx.Exec(ctx,
+				`INSERT INTO wallet_entries (id, user_id, kind, diamonds, ref)
+				 VALUES ($1, $2, $3, $4, $5)`,
+				in.EntryIDs[2], in.PlatformID, WalletPlatformCut, toPlatform, "giftp:"+in.IdemKey,
+			); err != nil {
+				return SendGiftResult{}, err
+			}
 		}
 	} else {
 		if sender, err = s.balanceTx(ctx, tx, in.SenderID); err != nil {
@@ -164,11 +194,11 @@ func (s *Store) liveGiftByIdem(ctx context.Context, idem string) (LiveGift, erro
 		`SELECT `+liveGiftCols+` FROM live_gifts WHERE idem_key = $1`, idem))
 }
 
-const liveGiftCols = `id, room_id, sender_id, receiver_id, gift_id, gift_title, unit_coins, count, total_coins, combo, idem_key, created_at`
+const liveGiftCols = `id, room_id, sender_id, receiver_id, gift_id, gift_title, unit_coins, count, total_coins, combo, idem_key, created_at, receiver_diamonds, platform_diamonds`
 
 func scanLiveGift(row rowScanner) (LiveGift, error) {
 	var g LiveGift
-	err := row.Scan(&g.ID, &g.RoomID, &g.SenderID, &g.ReceiverID, &g.GiftID, &g.GiftTitle, &g.UnitCoins, &g.Count, &g.TotalCoins, &g.Combo, &g.IdemKey, &g.CreatedAt)
+	err := row.Scan(&g.ID, &g.RoomID, &g.SenderID, &g.ReceiverID, &g.GiftID, &g.GiftTitle, &g.UnitCoins, &g.Count, &g.TotalCoins, &g.Combo, &g.IdemKey, &g.CreatedAt, &g.ReceiverDiamonds, &g.PlatformDiamonds)
 	if noRows(err) {
 		return LiveGift{}, ErrNotFound
 	}
@@ -231,10 +261,11 @@ func (s *Store) ListLiveGifts(ctx context.Context, f LiveGiftFilter) ([]LiveGift
 
 // LiveGiftTotals sums what a user received / sent, for the statement header.
 type LiveGiftTotals struct {
-	ReceivedCoins int64
-	ReceivedCount int64
-	SentCoins     int64
-	SentCount     int64
+	ReceivedCoins    int64
+	ReceivedDiamonds int64
+	ReceivedCount    int64
+	SentCoins        int64
+	SentCount        int64
 }
 
 // UserGiftTotals is two indexed aggregates.
@@ -243,11 +274,45 @@ func (s *Store) UserGiftTotals(ctx context.Context, userID int64) (LiveGiftTotal
 	err := s.pool.QueryRow(ctx,
 		`SELECT
 		   (SELECT coalesce(sum(total_coins),0) FROM live_gifts WHERE receiver_id = $1),
+		   (SELECT coalesce(sum(receiver_diamonds),0) FROM live_gifts WHERE receiver_id = $1),
 		   (SELECT count(*) FROM live_gifts WHERE receiver_id = $1),
 		   (SELECT coalesce(sum(total_coins),0) FROM live_gifts WHERE sender_id = $1),
 		   (SELECT count(*) FROM live_gifts WHERE sender_id = $1)`, userID,
-	).Scan(&t.ReceivedCoins, &t.ReceivedCount, &t.SentCoins, &t.SentCount)
+	).Scan(&t.ReceivedCoins, &t.ReceivedDiamonds, &t.ReceivedCount, &t.SentCoins, &t.SentCount)
 	return t, err
+}
+
+// PlatformGiftTotals is the platform's take: sum of every cut ever booked
+// plus the count of gifts it came from. One aggregate over an indexed table;
+// the dashboard reads it, no request path does.
+type PlatformGiftTotals struct {
+	Diamonds int64
+	Coins    int64
+	Gifts    int64
+}
+
+// PlatformGiftTotals sums the platform cut over the whole ledger.
+func (s *Store) PlatformGiftTotals(ctx context.Context) (PlatformGiftTotals, error) {
+	var t PlatformGiftTotals
+	err := s.pool.QueryRow(ctx,
+		`SELECT coalesce(sum(platform_diamonds),0), coalesce(sum(total_coins),0), count(*) FROM live_gifts`,
+	).Scan(&t.Diamonds, &t.Coins, &t.Gifts)
+	return t, err
+}
+
+// FirstUserWithRole finds the lowest user id holding a role slug (the
+// default owner of the platform cut when none is configured). 0 when nobody.
+func (s *Store) FirstUserWithRole(ctx context.Context, slug string) (int64, error) {
+	var id int64
+	err := s.pool.QueryRow(ctx,
+		`SELECT ur.user_id FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+		 WHERE r.slug = $1 AND (ur.expires_at IS NULL OR ur.expires_at > now())
+		 ORDER BY ur.user_id LIMIT 1`, slug,
+	).Scan(&id)
+	if noRows(err) {
+		return 0, nil
+	}
+	return id, err
 }
 
 func joinAnd(parts []string) string {

@@ -153,6 +153,32 @@ object LiveSession {
     private val seenGifts = LinkedHashSet<Long>()
     private var giftSeq = 0L
 
+    /**
+     * The room total is written to [state] at most every [COINS_TICK_MS]: a
+     * lucky combo lands dozens of frames a second, and each write here
+     * recomposes the whole broadcast screen. The overlay reads the frames
+     * themselves; the pill reads this.
+     */
+    private val coinsSeen = java.util.concurrent.atomic.AtomicLong(0L)
+    private var coinsFlush: Job? = null
+
+    private fun noteRoomCoins(total: Long) {
+        if (total <= 0L) return
+        var cur = coinsSeen.get()
+        while (total > cur) {
+            if (coinsSeen.compareAndSet(cur, total)) break
+            cur = coinsSeen.get()
+        }
+        if (coinsFlush?.isActive == true) return
+        coinsFlush = scope.launch {
+            delay(COINS_TICK_MS)
+            val v = coinsSeen.get()
+            update { if (v > it.roomCoins) it.copy(roomCoins = v) else it }
+        }
+    }
+
+    private const val COINS_TICK_MS = 250L
+
     // The seat we hold, so a rejoin never needs another round-trip to the API.
     private var seat: RoomJoinData? = null
     private var publish = false
@@ -312,15 +338,14 @@ object LiveSession {
     private fun openRoomStream(mine: Int, roomId: Long) {
         roomStream?.cancel()
         seenGifts.clear()
+        coinsFlush?.cancel(); coinsFlush = null
+        coinsSeen.set(_state.value?.roomCoins ?: 0L)
         roomStream = scope.launch {
             Xani.gifts.stream(roomId) { name, data ->
                 if (mine != session) return@stream
                 when (name) {
                     "live_gift" -> deliverGift(LiveGiftEvent.from(data))
-                    "live_room" -> {
-                        val coins = data.long("gift_coins", -1L)
-                        if (coins >= 0L) scope.launch { update { it.copy(roomCoins = maxOf(it.roomCoins, coins)) } }
-                    }
+                    "live_room" -> noteRoomCoins(data.long("gift_coins", -1L))
                     "live_ended" -> scope.launch {
                         runFeature(Unit) {
                             onEvent(
@@ -352,9 +377,7 @@ object LiveSession {
             }
         }
         _gifts.tryEmit(ev)
-        if (ev.roomCoins > 0L) {
-            scope.launch { update { it.copy(roomCoins = maxOf(it.roomCoins, ev.roomCoins)) } }
-        }
+        noteRoomCoins(ev.roomCoins)
     }
 
     private const val SEEN_CAP = 2048
@@ -713,6 +736,8 @@ object LiveSession {
         heartbeat?.cancel(); heartbeat = null
         rejoin?.cancel(); rejoin = null
         roomStream?.cancel(); roomStream = null
+        coinsFlush?.cancel(); coinsFlush = null
+        coinsSeen.set(0L)
         room?.let { runFeature(Unit) { it.close() } }
         room = null
         seat = null

@@ -499,12 +499,19 @@ private struct LiveRoomView: View {
     private var camOn: Bool { live.state?.cameraOff != true }
     private var publishing: Bool { live.state?.phase == .live || live.state?.phase == .reconnecting }
     @State private var draft = ""
-    @State private var messages: [(id: Int, user: String, text: String, tint: Color)] = [
-        (1, "alex_v", "Hey! Just joined", Color(rgb: 0xA78BFA)),
-        (2, "moon_r", "This is fire", Color(rgb: 0xF472B6)),
-        (3, "jey", "Love the vibe!", Color(rgb: 0x34D399)),
+    /// The room's real lines — what every viewer sees too.
+    private var messages: [LiveChatData] { live.state?.chat ?? [] }
+    private static let chatTints: [Color] = [
+        Color(rgb: 0xA78BFA), Color(rgb: 0xF472B6), Color(rgb: 0x34D399),
+        Color(rgb: 0x60A5FA), Color(rgb: 0xFBBF24), Color(rgb: 0xF87171),
     ]
-    @State private var msgSeq = 100
+    private func chatTint(_ userId: Int64) -> Color { Self.chatTints[Int(userId % Int64(Self.chatTints.count))] }
+    private func sendChat() {
+        let t = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        LiveSession.shared.sendChat(t)
+        draft = ""
+    }
     @StateObject private var games = LiveGamesModel()
     @StateObject private var giftOverlay = GiftOverlayModel(roomId: 0)
     @State private var giftSheet = false
@@ -622,20 +629,27 @@ private struct LiveRoomView: View {
 
                 Spacer(minLength: 0)
 
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 6 * scale) {
-                        ForEach(messages, id: \.id) { m in
-                            HStack(spacing: 6 * scale) {
-                                AppText(m.user, style: Type.labelBold, color: m.tint, sizeOverride: 12)
-                                AppText(m.text, style: Type.caption, color: Color.white.opacity(0.92), sizeOverride: 12)
+                ScrollViewReader { proxy in
+                    ScrollView(showsIndicators: false) {
+                        LazyVStack(alignment: .leading, spacing: 6 * scale) {
+                            ForEach(messages, id: \.stableKey) { m in
+                                let name = m.user.displayName.isEmpty ? "…" : m.user.displayName
+                                HStack(spacing: 6 * scale) {
+                                    AppText(name, style: Type.labelBold, color: chatTint(m.user.id), lineLimit: 1, sizeOverride: 12)
+                                    AppText(m.text, style: Type.caption, color: Color.white.opacity(m.id == 0 ? 0.6 : 0.92), sizeOverride: 12)
+                                }
+                                .padding(.horizontal, 10 * scale)
+                                .padding(.vertical, 6 * scale)
+                                .background(CreateTokens.livePill)
+                                .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
+                                .id(m.stableKey)
                             }
-                            .padding(.horizontal, 10 * scale)
-                            .padding(.vertical, 6 * scale)
-                            .background(CreateTokens.livePill)
-                            .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
                         }
+                        .padding(.horizontal, 12 * scale)
                     }
-                    .padding(.horizontal, 12 * scale)
+                    .onChange(of: messages.last?.stableKey) { key in
+                        if let key { withAnimation(.easeOut(duration: 0.18)) { proxy.scrollTo(key, anchor: .bottom) } }
+                    }
                 }
                 .frame(height: 160 * scale)
 
@@ -647,6 +661,8 @@ private struct LiveRoomView: View {
                         TextField("", text: $draft)
                             .font(.system(size: 13 * scale))
                             .foregroundColor(.white)
+                            .submitLabel(.send)
+                            .onSubmit(sendChat)
                     }
                     .padding(.horizontal, 14 * scale)
                     .padding(.vertical, 10 * scale)
@@ -669,14 +685,7 @@ private struct LiveRoomView: View {
                             CreateIco.cam(camOn ? .white : Color.white.opacity(0.35), side: 18 * scale, off: !camOn)
                         }
                     }
-                    toolBtn(active: true) {
-                        let t = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !t.isEmpty else { return }
-                        msgSeq += 1
-                        messages.append((msgSeq, "You", t, Color(rgb: 0xA78BFA)))
-                        if messages.count > 40 { messages.removeFirst() }
-                        draft = ""
-                    } icon: {
+                    toolBtn(active: true) { sendChat() } icon: {
                         CreateIco.music(.white, side: 16 * scale)
                     }
                 }

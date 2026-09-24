@@ -106,23 +106,34 @@ internal object SvgaLoader {
     suspend fun load(url: String): SvgaMovie? {
         if (url.isEmpty()) return null
         cached(url)?.let { return it }
-        // A file that failed to decode is not retried for a minute: one bad
-        // upload must not cost every viewer a re-download per gift.
-        failed[url]?.let { if (System.currentTimeMillis() - it < 60_000L) return null }
+        // A file that does not decode is not retried for a minute: one bad
+        // upload must not cost every viewer a re-download per gift. A download
+        // that merely failed (weak network) is retried after a few seconds —
+        // the next gift of the same kind should animate, not stay a still.
+        failed[url]?.let { if (System.currentTimeMillis() < it) return null }
         val mine = CompletableDeferred<SvgaMovie?>()
         val prior = inflight.putIfAbsent(url, mine)
         if (prior != null) return prior.await()
         scope.launch {
+            var downloaded = false
             val movie = runFeature<SvgaMovie?>(null) {
                 val file = AssetCache.load(url) ?: return@runFeature null
+                downloaded = true
                 gate.withPermit { decode(file) }
             }
-            if (movie != null) synchronized(cache) { cache.put(url, movie) } else failed[url] = System.currentTimeMillis()
+            when {
+                movie != null -> synchronized(cache) { cache.put(url, movie) }
+                downloaded -> failed[url] = System.currentTimeMillis() + BAD_FILE_MS
+                else -> failed[url] = System.currentTimeMillis() + RETRY_NET_MS
+            }
             inflight.remove(url)
             mine.complete(movie)
         }
         return mine.await()
     }
+
+    private const val BAD_FILE_MS = 60_000L
+    private const val RETRY_NET_MS = 4_000L
 
     /** Drop everything (sign-out, memory pressure). Players keep what they hold. */
     fun clear() = synchronized(cache) { cache.evictAll() }

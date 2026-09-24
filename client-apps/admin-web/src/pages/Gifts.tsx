@@ -46,8 +46,18 @@ type GiftRecord = {
   unit_coins: number
   count: number
   total_coins: number
+  receiver_diamonds: number
+  platform_diamonds: number
   combo: number
   at: string
+}
+
+type PlatformTotals = {
+  diamonds: number
+  coins: number
+  gifts: number
+  receiver_bps: number
+  platform_user_id?: string
 }
 
 type ListResp<T> = { items: T[]; next_cursor?: string }
@@ -120,6 +130,17 @@ function RecordsPanel() {
   const [roomId, setRoomId] = useState('')
   const [dir, setDir] = useState<'received' | 'sent'>('received')
   const [applied, setApplied] = useState({ userId: '', roomId: '', dir: 'received' as 'received' | 'sent' })
+  const [totals, setTotals] = useState<PlatformTotals | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    void get<PlatformTotals>('/v1/admin/live-gifts/totals').then((r) => {
+      if (alive && r.ok) setTotals(r.data)
+    })
+    return () => {
+      alive = false
+    }
+  }, [])
 
   const load = useCallback(
     async (reset: boolean, before?: string) => {
@@ -152,9 +173,37 @@ function RecordsPanel() {
   }, [load])
 
   const total = items.reduce((n, g) => n + g.total_coins, 0)
+  const platformShown = items.reduce((n, g) => n + (g.platform_diamonds || 0), 0)
 
   return (
     <Card title="Sent gifts">
+      {totals ? (
+        <div className="stats-row" style={{ display: 'flex', gap: 18, flexWrap: 'wrap', marginBottom: 12, fontSize: 13 }}>
+          <div>
+            <div className="muted" style={{ fontSize: 11 }}>Platform revenue</div>
+            <strong>{totals.diamonds.toLocaleString()} 💎</strong>
+          </div>
+          <div>
+            <div className="muted" style={{ fontSize: 11 }}>Gross coins gifted</div>
+            <strong>{totals.coins.toLocaleString()}</strong>
+          </div>
+          <div>
+            <div className="muted" style={{ fontSize: 11 }}>Gifts</div>
+            <strong>{totals.gifts.toLocaleString()}</strong>
+          </div>
+          <div>
+            <div className="muted" style={{ fontSize: 11 }}>Split</div>
+            <strong>
+              {(totals.receiver_bps / 100).toFixed(0)}% receiver · {(100 - totals.receiver_bps / 100).toFixed(0)}% platform
+            </strong>
+            {totals.platform_user_id ? (
+              <div className="muted" style={{ fontSize: 11 }}>booked to user {totals.platform_user_id}</div>
+            ) : (
+              <div className="muted" style={{ fontSize: 11 }}>no platform account — set gifts.platform_user_id</div>
+            )}
+          </div>
+        </div>
+      ) : null}
       <form
         className="filters filters-compact"
         onSubmit={(e) => {
@@ -177,7 +226,7 @@ function RecordsPanel() {
       </form>
       {error ? <div className="err-banner">{error}</div> : null}
       <p className="muted" style={{ margin: '4px 0 10px', fontSize: 12 }}>
-        {items.length} record{items.length === 1 ? '' : 's'} shown · {total.toLocaleString()} coins
+        {items.length} record{items.length === 1 ? '' : 's'} shown · {total.toLocaleString()} coins · {platformShown.toLocaleString()} platform 💎
       </p>
       {loading && items.length === 0 ? (
         <div style={{ display: 'flex', justifyContent: 'center', padding: 20 }}>
@@ -194,6 +243,8 @@ function RecordsPanel() {
                 <th>Gift</th>
                 <th>Qty</th>
                 <th>Coins</th>
+                <th>To receiver</th>
+                <th>Platform</th>
                 <th>Room</th>
               </tr>
             </thead>
@@ -223,12 +274,14 @@ function RecordsPanel() {
                     <strong>{g.total_coins.toLocaleString()}</strong>
                     {g.count > 1 ? <div className="muted" style={{ fontSize: 11 }}>{g.unit_coins.toLocaleString()} each</div> : null}
                   </td>
+                  <td>{(g.receiver_diamonds ?? 0).toLocaleString()} 💎</td>
+                  <td>{(g.platform_diamonds ?? 0).toLocaleString()} 💎</td>
                   <td className="muted" style={{ fontSize: 11 }}>{g.room_id}</td>
                 </tr>
               ))}
               {items.length === 0 && !loading ? (
                 <tr>
-                  <td colSpan={7} className="muted" style={{ padding: 16 }}>
+                  <td colSpan={9} className="muted" style={{ padding: 16 }}>
                     No gifts match.
                   </td>
                 </tr>

@@ -60,8 +60,10 @@ struct LiveGiftSheet: View {
     @State private var categoryId: Int64 = 0
     @State private var selectedId: Int64 = 0
     @State private var loading = true
-    @State private var notice = ""
-    @State private var noticeTask: Task<Void, Never>?
+    /// A refusal is a modal over the sheet, never a line inside it.
+    @State private var dialog: GiftDialog?
+    /// Finger-following drag on the sheet body; > 0 pulls it down.
+    @State private var dragY: CGFloat = 0
     @State private var pending: [String: Int64] = [:]
     @State private var combo = 0
     @State private var comboGift: Int64 = 0
@@ -76,16 +78,15 @@ struct LiveGiftSheet: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Color.black.opacity(0.35).ignoresSafeArea().onTapGesture(perform: onClose)
+            Color.black.opacity(0.35 * (1 - min(1, Double(max(0, dragY)) / 320)))
+                .ignoresSafeArea()
+                .onTapGesture(perform: onClose)
             VStack(spacing: 0) {
                 Capsule().fill(Color.white.opacity(0.2)).frame(width: 36 * scale, height: 4 * scale).padding(.top, 10 * scale)
                 receiverRow
                 if !catalog.categories.isEmpty { categoryRow }
                 grid.frame(height: 268 * scale)
-                ZStack {
-                    if !notice.isEmpty { AppText(notice, style: Type.caption, color: Color(rgb: 0xFCA5A5), lineLimit: 1, sizeOverride: 12) }
-                }
-                .frame(height: 20 * scale)
+                Spacer().frame(height: 8 * scale)
                 bottomBar
             }
             .padding(.bottom, max(insets.bottom, 8 * scale))
@@ -95,20 +96,60 @@ struct LiveGiftSheet: View {
             )
             .clipShape(RoundedCorners(radius: 24 * scale))
             .overlay(RoundedCorners(radius: 24 * scale).stroke(Color(rgb: 0x8B5CF6).opacity(0.25), lineWidth: 1))
+            .offset(y: max(0, dragY) + min(0, dragY) * 0.25)
+            // Whole-surface drag: the handle, header, bar — the grid keeps its
+            // own vertical scroll and wins when it moves first.
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 12, coordinateSpace: .local)
+                    .onChanged { v in dragY = v.translation.height }
+                    .onEnded { v in
+                        let fling = v.predictedEndTranslation.height - v.translation.height
+                        if dragY > 120 || (fling > 260 && dragY > 20) {
+                            withAnimation(.easeIn(duration: 0.2)) { dragY = 600 }
+                            onClose()
+                        } else {
+                            withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) { dragY = 0 }
+                        }
+                    }
+            )
+
+            if let d = dialog {
+                GiftModal(
+                    dialog: d, coins: coins,
+                    onDismiss: { dialog = nil },
+                    onRecharge: onRecharge.map { r in { dialog = nil; r() } },
+                    onRetry: { dialog = nil; send() }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                .zIndex(3)
+            }
         }
+        .animation(.spring(response: 0.32, dampingFraction: 0.8), value: dialog != nil)
         .ignoresSafeArea(edges: .bottom)
         .task(id: roomId) { await loadAll() }
         .onChange(of: catalog.rev) { _ in autoSelect() }
         .onChange(of: selectedId) { _ in if let g = selected { store.warm(g) } }
         .onChange(of: profile.coins) { _ in pending.removeAll() }
         .onAppear {
+            // Open on the ledger's number, not on what this process last heard:
+            // a recharge from the dashboard is visible at once.
+            ProfileStore.shared.refresh()
             tokens.append(LiveSession.shared.listenGifts { ev in
                 if ev.id != 0, !ev.clientId.isEmpty { pending[ev.clientId] = nil }
             })
             tokens.append(LiveSession.shared.listenGiftErrors { f in
                 pending[f.clientId] = nil
                 combo = 0
-                showNotice(f.code == "insufficient_funds" ? Copy.t(.liveGiftNotEnough) : Copy.t(.liveGiftFailed))
+                let g = selected
+                switch f.code {
+                case "insufficient_funds":
+                    ProfileStore.shared.refresh()
+                    dialog = .notEnough(gift: g?.title ?? "", price: g?.coinPrice ?? 0)
+                case "too_fast":
+                    dialog = .failed(message: Copy.t(.liveGiftTooFast), retry: true)
+                default:
+                    dialog = .failed(message: f.message.isEmpty ? Copy.t(.liveGiftFailed) : f.message, retry: true)
+                }
             })
         }
         .onDisappear { tokens.forEach { LiveSession.shared.stopListening($0) }; tokens.removeAll() }
@@ -139,15 +180,15 @@ struct LiveGiftSheet: View {
         if !cat.gifts.contains(where: { $0.id == selectedId }) { selectedId = cat.gifts.first?.id ?? 0 }
     }
 
-    private func showNotice(_ s: String) {
-        notice = s
-        noticeTask?.cancel()
-        noticeTask = Task { try? await Task.sleep(nanoseconds: 2_600_000_000); if !Task.isCancelled { notice = "" } }
-    }
-
     private func send() {
-        guard let g = selected, receiverId != 0, receiverId != me else { return }
-        if coins < g.coinPrice { showNotice(Copy.t(.liveGiftNotEnough)); combo = 0; return }
+        guard let g = selected, receiverId != 0, receiverId != me, dialog == nil else { return }
+        // Refuse locally only on a balance the server has actually told us;
+        // an unknown balance goes to the ledger, which is the only judge.
+        if profile.balanceKnown, coins < g.coinPrice {
+            combo = 0
+            dialog = .notEnough(gift: g.title, price: g.coinPrice)
+            return
+        }
         let next = (combo > 0 && comboGift == g.id) ? combo + 1 : 1
         guard let clientId = LiveSession.shared.sendGift(g, receiverId: receiverId, combo: next) else { return }
         pending[clientId] = g.coinPrice
@@ -264,12 +305,6 @@ struct LiveGiftSheet: View {
             }
             .buttonStyle(.plain)
             Spacer()
-            if let g = selected {
-                HStack(spacing: 4 * scale) {
-                    CoinGlyph(size: 12 * scale)
-                    AppText(formatCoins(g.coinPrice), style: Type.labelBold, color: Color.white.opacity(0.8), sizeOverride: 13)
-                }
-            }
             if combo > 0, let g = selected, comboGift == g.id {
                 ComboButton(count: combo, ring: ring, onTap: send)
             } else {
@@ -288,6 +323,97 @@ struct LiveGiftSheet: View {
         .padding(.horizontal, 14 * scale)
         .padding(.vertical, 10 * scale)
         .background(Color.black.opacity(0.25))
+    }
+}
+
+/// What the sheet has to say when a send does not go through.
+enum GiftDialog: Equatable {
+    case notEnough(gift: String, price: Int64)
+    case failed(message: String, retry: Bool)
+}
+
+/// Centered card over the dimmed room, the way a refusal looks on any large
+/// social app: a title, one sentence, and the actions that matter.
+struct GiftModal: View {
+    let dialog: GiftDialog
+    let coins: Int64
+    var onDismiss: () -> Void
+    var onRecharge: (() -> Void)?
+    var onRetry: () -> Void
+    @Environment(\.uiScale) private var scale
+
+    private var isNotEnough: Bool { if case .notEnough = dialog { return true } else { return false } }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.5).ignoresSafeArea().onTapGesture(perform: onDismiss)
+            VStack(spacing: 0) {
+                ZStack {
+                    Circle().fill(
+                        isNotEnough
+                            ? LinearGradient(colors: [Color(rgb: 0xFDE68A), Color(rgb: 0xF59E0B)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                            : LinearGradient(colors: [Color(rgb: 0xFCA5A5), Color(rgb: 0xEF4444)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    )
+                    AppText(isNotEnough ? "🪙" : "!", style: Type.labelBold, color: .white, sizeOverride: 24)
+                }
+                .frame(width: 56 * scale, height: 56 * scale)
+                Spacer().frame(height: 14 * scale)
+                AppText(title, style: Type.labelBold, color: .white, sizeOverride: 17)
+                Spacer().frame(height: 8 * scale)
+                AppText(message, style: Type.caption, color: Color.white.opacity(0.72), sizeOverride: 13)
+                    .multilineTextAlignment(.center)
+                Spacer().frame(height: 20 * scale)
+                if let primary = primaryAction {
+                    Button(action: primary) {
+                        AppText(isNotEnough ? Copy.t(.liveGiftRecharge) : Copy.t(.liveGiftRetry), style: Type.labelBold, color: .white, sizeOverride: 14)
+                            .frame(maxWidth: .infinity).frame(height: 44 * scale)
+                            .background(LinearGradient(colors: [Color(rgb: 0x8B5CF6), Color(rgb: 0xEC4899)], startPoint: .leading, endPoint: .trailing))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    Spacer().frame(height: 8 * scale)
+                }
+                Button(action: onDismiss) {
+                    AppText(Copy.t(.liveGiftDismiss), style: Type.labelBold, color: Color.white.opacity(0.85), sizeOverride: 14)
+                        .frame(maxWidth: .infinity).frame(height: 44 * scale)
+                        .background(Color.white.opacity(0.06))
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 20 * scale)
+            .padding(.vertical, 22 * scale)
+            .frame(maxWidth: 300 * scale)
+            .background(LinearGradient(colors: [Color(rgb: 0x241A3D), Color(rgb: 0x150F27)], startPoint: .top, endPoint: .bottom))
+            .clipShape(RoundedRectangle(cornerRadius: 22 * scale, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22 * scale, style: .continuous).stroke(Color(rgb: 0x8B5CF6).opacity(0.25), lineWidth: 1))
+        }
+    }
+
+    private var title: String {
+        switch dialog {
+        case .notEnough: return Copy.t(.liveGiftNotEnoughTitle)
+        case .failed: return Copy.t(.liveGiftFailedTitle)
+        }
+    }
+
+    private var message: String {
+        switch dialog {
+        case let .notEnough(gift, price):
+            return Copy.t(.liveGiftNotEnoughBody, [
+                "need": formatCoins(max(1, price - coins)),
+                "gift": gift.isEmpty ? Copy.t(.liveGiftsTitle).lowercased() : gift,
+            ])
+        case let .failed(message, _):
+            return message
+        }
+    }
+
+    private var primaryAction: (() -> Void)? {
+        switch dialog {
+        case .notEnough: return onRecharge
+        case let .failed(_, retry): return retry ? onRetry : nil
+        }
     }
 }
 

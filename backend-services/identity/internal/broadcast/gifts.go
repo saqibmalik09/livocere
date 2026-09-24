@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -36,6 +37,25 @@ const (
 type Wallets interface {
 	BalanceMoved(userID int64, b store.Balance)
 }
+
+// Policy is the dashboard-editable gift split (settings.Cache satisfies it).
+type Policy interface {
+	Int(key string, def int) int
+	String(key, def string) string
+}
+
+const (
+	// KeyReceiverBps is the receiver's share of a gift in basis points.
+	KeyReceiverBps = "gifts.receiver_bps"
+	// KeyPlatformUserID is the account the platform cut is booked to. Empty
+	// or 0 falls back to the first superadmin (roles are data, not code).
+	KeyPlatformUserID = "gifts.platform_user_id"
+	// RolePlatformOwner is the role slug that owns the cut by default.
+	RolePlatformOwner = "superadmin"
+
+	defaultReceiverBps = 9_000
+	platformIDTTL      = 5 * time.Minute
+)
 
 // GiftView is a catalog item as the sheet renders it — absolute URLs, price,
 // and how long the room holds it on screen.
@@ -83,6 +103,8 @@ type GiftEvent struct {
 	Count      int      `json:"count"`
 	Combo      int      `json:"combo"`
 	TotalCoins int64    `json:"total_coins"`
+	// ReceiverDiamonds is what landed in the receiver's wallet.
+	ReceiverDiamonds int64 `json:"receiver_diamonds"`
 	// RoomCoins is the room's running total after this gift.
 	RoomCoins int64 `json:"room_coins"`
 	AtMs      int64 `json:"at_ms"`
@@ -125,17 +147,44 @@ type GiftRecord struct {
 	UnitCoins  int64  `json:"unit_coins"`
 	Count      int    `json:"count"`
 	TotalCoins int64  `json:"total_coins"`
-	Combo      int    `json:"combo"`
-	AtMs       int64  `json:"at_ms"`
-	At         string `json:"at"`
+	// ReceiverDiamonds / PlatformDiamonds is the split of TotalCoins.
+	ReceiverDiamonds int64  `json:"receiver_diamonds"`
+	PlatformDiamonds int64  `json:"platform_diamonds"`
+	Combo            int    `json:"combo"`
+	AtMs             int64  `json:"at_ms"`
+	At               string `json:"at"`
 }
 
 // GiftTotals heads a statement.
 type GiftTotals struct {
-	ReceivedCoins int64 `json:"received_coins"`
-	ReceivedCount int64 `json:"received_count"`
-	SentCoins     int64 `json:"sent_coins"`
-	SentCount     int64 `json:"sent_count"`
+	ReceivedCoins    int64 `json:"received_coins"`
+	ReceivedDiamonds int64 `json:"received_diamonds"`
+	ReceivedCount    int64 `json:"received_count"`
+	SentCoins        int64 `json:"sent_coins"`
+	SentCount        int64 `json:"sent_count"`
+}
+
+// PlatformTotals is the operator's take across every gift.
+type PlatformTotals struct {
+	Diamonds    int64  `json:"diamonds"`
+	Coins       int64  `json:"coins"`
+	Gifts       int64  `json:"gifts"`
+	ReceiverBps int    `json:"receiver_bps"`
+	PlatformID  string `json:"platform_user_id,omitempty"`
+}
+
+// PlatformGiftTotals is the admin dashboard's revenue header.
+func (s *Service) PlatformGiftTotals(ctx context.Context) (PlatformTotals, error) {
+	t, err := s.st.PlatformGiftTotals(ctx)
+	if err != nil {
+		return PlatformTotals{}, mapErr(err)
+	}
+	bps, id := s.split(ctx)
+	out := PlatformTotals{Diamonds: t.Diamonds, Coins: t.Coins, Gifts: t.Gifts, ReceiverBps: bps}
+	if id > 0 {
+		out.PlatformID = id64(id)
+	}
+	return out, nil
 }
 
 // giftCatalog is the in-memory copy of the active catalog.
@@ -150,6 +199,51 @@ type giftState struct {
 	cat    *giftCatalog
 	flight singleflight.Group
 	tries  *httpx.RateLimiter
+
+	// platform is the resolved cut owner: id + when it was resolved. Read
+	// lock-free on every send; refreshed off the path once per platformIDTTL.
+	platform   atomic.Int64
+	platformAt atomic.Int64 // unix ms
+}
+
+// split is the receiver's share and the platform account for this send.
+// Policy reads are in-memory (settings cache); the role lookup is at most one
+// query per platformIDTTL per process, singleflighted, never on a hot path
+// while a cached answer exists.
+func (s *Service) split(ctx context.Context) (bps int, platformID int64) {
+	bps = defaultReceiverBps
+	if s.policy != nil {
+		if v := s.policy.Int(KeyReceiverBps, defaultReceiverBps); v > 0 && v <= 10_000 {
+			bps = v
+		}
+		if v := strings.TrimSpace(s.policy.String(KeyPlatformUserID, "")); v != "" {
+			if id, err := strconv.ParseInt(v, 10, 64); err == nil && id > 0 {
+				return bps, id
+			}
+		}
+		if id := s.policy.Int(KeyPlatformUserID, 0); id > 0 {
+			return bps, int64(id)
+		}
+	}
+	now := time.Now().UnixMilli()
+	if id := s.gifts.platform.Load(); id > 0 && now-s.gifts.platformAt.Load() < platformIDTTL.Milliseconds() {
+		return bps, id
+	}
+	v, err, _ := s.gifts.flight.Do("platform", func() (any, error) {
+		id, err := s.st.FirstUserWithRole(ctx, RolePlatformOwner)
+		if err != nil {
+			return int64(0), err
+		}
+		s.gifts.platform.Store(id)
+		s.gifts.platformAt.Store(time.Now().UnixMilli())
+		return id, nil
+	})
+	if err != nil {
+		// Keep the last known owner rather than dropping the cut on the
+		// floor; the gift row still records platform_diamonds either way.
+		return bps, s.gifts.platform.Load()
+	}
+	return bps, v.(int64)
 }
 
 func newGiftState() *giftState {
@@ -356,11 +450,13 @@ func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGif
 
 	giftID, _ := strconv.ParseInt(gift.ID, 10, 64)
 	idem := id64(roomID) + ":" + id64(sender) + ":" + clientID
+	bps, platformID := s.split(ctx)
 	res, err := s.st.SendGift(ctx, store.SendGiftInput{
-		ID: s.ids(), EntryIDs: [2]int64{s.ids(), s.ids()},
+		ID: s.ids(), EntryIDs: [3]int64{s.ids(), s.ids(), s.ids()},
 		RoomID: roomID, SenderID: sender, ReceiverID: receiver,
 		GiftID: giftID, GiftTitle: gift.Title, UnitCoins: gift.CoinPrice,
 		Count: count, Combo: combo, IdemKey: idem,
+		ReceiverBps: bps, PlatformID: platformID,
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrInsufficientFunds) {
@@ -375,7 +471,8 @@ func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGif
 	ev := GiftEvent{
 		ID: id64(res.Gift.ID), RoomID: id64(roomID), ClientID: clientID, Gift: gift,
 		Sender: from, Receiver: to, Count: res.Gift.Count, Combo: res.Gift.Combo,
-		TotalCoins: res.Gift.TotalCoins, AtMs: res.Gift.CreatedAt.UnixMilli(),
+		TotalCoins: res.Gift.TotalCoins, ReceiverDiamonds: res.Gift.ReceiverDiamonds,
+		AtMs: res.Gift.CreatedAt.UnixMilli(),
 	}
 	if !res.Applied {
 		ev.RoomCoins = r.giftCoins.Load()
@@ -465,7 +562,10 @@ func (s *Service) UserGifts(ctx context.Context, user int64, received bool, befo
 	if err != nil {
 		return nil, GiftTotals{}, err
 	}
-	return recs, GiftTotals{ReceivedCoins: t.ReceivedCoins, ReceivedCount: t.ReceivedCount, SentCoins: t.SentCoins, SentCount: t.SentCount}, nil
+	return recs, GiftTotals{
+		ReceivedCoins: t.ReceivedCoins, ReceivedDiamonds: t.ReceivedDiamonds, ReceivedCount: t.ReceivedCount,
+		SentCoins: t.SentCoins, SentCount: t.SentCount,
+	}, nil
 }
 
 // AdminGifts is the operator's view of the ledger with any filter.
@@ -505,7 +605,8 @@ func (s *Service) records(ctx context.Context, rows []store.LiveGift) ([]GiftRec
 		rec := GiftRecord{
 			ID: id64(g.ID), RoomID: id64(g.RoomID), Sender: person(g.SenderID), Receiver: person(g.ReceiverID),
 			GiftID: id64(g.GiftID), GiftTitle: g.GiftTitle, UnitCoins: g.UnitCoins, Count: g.Count,
-			TotalCoins: g.TotalCoins, Combo: g.Combo, AtMs: g.CreatedAt.UnixMilli(),
+			TotalCoins: g.TotalCoins, ReceiverDiamonds: g.ReceiverDiamonds, PlatformDiamonds: g.PlatformDiamonds,
+			Combo: g.Combo, AtMs: g.CreatedAt.UnixMilli(),
 			At: g.CreatedAt.UTC().Format(time.RFC3339),
 		}
 		if cat != nil {

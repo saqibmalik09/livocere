@@ -369,6 +369,17 @@ func (h *handlers) adminLiveGifts(w http.ResponseWriter, r *http.Request, _ prin
 	httpx.WriteList(w, "OK", list, next)
 }
 
+// adminLiveGiftTotals is the revenue header: platform cut, gross coins,
+// gift count, and the split policy in force.
+func (h *handlers) adminLiveGiftTotals(w http.ResponseWriter, r *http.Request, _ principal) {
+	t, err := h.live.PlatformGiftTotals(r.Context())
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", t)
+}
+
 func (h *handlers) giftDelete(w http.ResponseWriter, r *http.Request, _ principal) {
 	id, err := pathBigID(r)
 	if err != nil {

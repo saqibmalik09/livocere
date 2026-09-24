@@ -75,7 +75,14 @@ class Copy(private val lang: String) {
         const val LiveGiftBalance = "live.gift_balance"
         const val LiveGiftRecharge = "live.gift_recharge"
         const val LiveGiftNotEnough = "live.gift_not_enough"
+        const val LiveGiftNotEnoughTitle = "live.gift_not_enough_title"
+        const val LiveGiftNotEnoughBody = "live.gift_not_enough_body"
         const val LiveGiftFailed = "live.gift_failed"
+        const val LiveGiftFailedTitle = "live.gift_failed_title"
+        const val LiveGiftDismiss = "live.gift_dismiss"
+        const val LiveGiftRetry = "live.gift_retry"
+        const val LiveGiftTooFast = "live.gift_too_fast"
+        const val LiveChatSend = "live.chat_send"
         const val LiveGiftEmpty = "live.gift_empty"
         const val LiveGiftLoading = "live.gift_loading"
         const val LiveGiftSentLine = "live.gift_sent_line"
@@ -625,7 +632,14 @@ private val En = mapOf(
     Copy.LiveGiftBalance to "Coins",
     Copy.LiveGiftRecharge to "Recharge",
     Copy.LiveGiftNotEnough to "Not enough coins for this gift.",
+    Copy.LiveGiftNotEnoughTitle to "Insufficient balance",
+    Copy.LiveGiftNotEnoughBody to "You need {need} more coins to send {gift}. Recharge to keep the party going.",
     Copy.LiveGiftFailed to "Could not send the gift. Try again.",
+    Copy.LiveGiftFailedTitle to "Gift not sent",
+    Copy.LiveGiftDismiss to "Not now",
+    Copy.LiveGiftRetry to "Try again",
+    Copy.LiveGiftTooFast to "You are sending very fast. Take a breath and try again.",
+    Copy.LiveChatSend to "Send",
     Copy.LiveGiftEmpty to "No gifts yet.",
     Copy.LiveGiftLoading to "Loading gifts…",
     Copy.LiveGiftSentLine to "sent {gift} to {to}",

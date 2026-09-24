@@ -372,6 +372,9 @@ final class ProfileStore: ObservableObject {
         checkOrder.removeAll()
         serverRev = 0
         cooldownDays = 0
+        balanceRev = 0
+        coins = 0
+        balanceKnown = false
         snapshot = ProfileStore.seed
         defaults.removeObject(forKey: keyPayload)
     }
@@ -615,6 +618,7 @@ final class ProfileStore: ObservableObject {
         next.beans = compact(data.balance.beans)
         next.balanceCoins = compact(data.balance.coins)
         coins = data.balance.coins
+        balanceKnown = true
         next.usernameCooldownDays = data.usernameCooldownDays
         next.followers = compact(Int64(data.followers))
         next.following = compact(Int64(data.following))
@@ -640,6 +644,9 @@ final class ProfileStore: ObservableObject {
     /// The sender's spendable coins as a number, for the gift sheet's pill.
     @Published private(set) var coins: Int64 = 0
     private var balanceRev: Int64 = 0
+    /// False until the server has told us a balance at least once this process.
+    /// A screen that gates on coins must not refuse on a 0 it only assumed.
+    private(set) var balanceKnown = false
 
     /// A balance learned from a direct reply (a gift send) rather than the stream.
     func setBalance(_ balance: Balance) {
@@ -651,6 +658,7 @@ final class ProfileStore: ObservableObject {
     /// Wallet events carry only money, so they can always be applied.
     private func applyBalance(_ balance: Balance) {
         coins = balance.coins
+        balanceKnown = true
         var next = snapshot
         next.coins = compact(balance.coins)
         next.diamonds = compact(balance.diamonds)

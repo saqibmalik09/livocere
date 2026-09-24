@@ -16,24 +16,30 @@ struct LiveViewerScreen: View {
     @StateObject private var giftOverlay = GiftOverlayModel(roomId: 0)
     @State private var chatDraft = ""
     @State private var followedHost = false
-    @State private var msgSeq = 100
     @State private var heartSeq = 0
     @StateObject private var games = LiveGamesModel()
     @ObservedObject private var live = LiveSession.shared
-    @State private var chat: [(id: Int, user: String, text: String, tint: Color)] = [
-        (1, "alex99", "fire stream 🔥", Color(rgb: 0xF472B6)),
-        (2, "zara_k", "omg I love this!", Color(rgb: 0x34D399)),
-        (3, "dev_mm", "sending gifts 💎", Color(rgb: 0xA78BFA)),
-        (4, "mia_j", "first time here!", Color(rgb: 0x60A5FA)),
-    ]
+    @FocusState private var composing: Bool
     @State private var hearts: [(id: Int, x: CGFloat)] = []
 
-    private let botNames = ["sky", "leo", "nova", "maya", "rex", "zoe"]
-    private let botTexts = ["love this 💜", "so good!", "🔥🔥", "slay!", "amazing!!", "💎💎", "let's go!!"]
-    private let botTints: [Color] = [
+    /// The room's real lines — the same list every device in the room holds.
+    private var chat: [LiveChatData] {
+        guard let s = live.state, s.roomId == stream.roomId else { return [] }
+        return s.chat
+    }
+
+    private static let chatTints: [Color] = [
         Color(rgb: 0xF472B6), Color(rgb: 0x34D399), Color(rgb: 0xA78BFA),
         Color(rgb: 0x60A5FA), Color(rgb: 0xFBBF24), Color(rgb: 0xF87171),
     ]
+    private func chatTint(_ userId: Int64) -> Color { Self.chatTints[Int(userId % Int64(Self.chatTints.count))] }
+
+    private func sendChat() {
+        let t = chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        LiveSession.shared.sendChat(t)
+        chatDraft = ""
+    }
 
     var body: some View {
         let color = Color(rgb: stream.color)
@@ -135,14 +141,6 @@ struct LiveViewerScreen: View {
             if stream.roomId != 0 { LiveSession.shared.watch(roomId: stream.roomId) }
         }
         .onDisappear { if stream.roomId != 0 { LiveSession.shared.leave() } }
-        .task(id: stream.id) {
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 2_200_000_000)
-                msgSeq += 1
-                chat.append((msgSeq, botNames[msgSeq % botNames.count], botTexts[msgSeq % botTexts.count], botTints[msgSeq % botTints.count]))
-                if chat.count > 20 { chat.removeFirst(chat.count - 20) }
-            }
-        }
     }
 
     private var topBar: some View {
@@ -251,16 +249,31 @@ struct LiveViewerScreen: View {
         .allowsHitTesting(false)
     }
 
+    /// A keyed lazy list pinned to the newest line: a new message lays out one
+    /// row, not the screen, and 40 lines stay 40 rows however busy the room is.
     private var chatLayer: some View {
-        VStack(alignment: .leading, spacing: 6 * scale) {
-            ForEach(chat.suffix(6), id: \.id) { m in
-                HStack(alignment: .top, spacing: 5 * scale) {
-                    AppText(m.user, style: Type.labelBold, color: m.tint, sizeOverride: 11)
-                    AppText(m.text, style: Type.caption, color: Color.white.opacity(0.88), sizeOverride: 12)
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 6 * scale) {
+                    ForEach(chat, id: \.stableKey) { m in
+                        let name = m.user.displayName.isEmpty ? "…" : m.user.displayName
+                        HStack(alignment: .top, spacing: 5 * scale) {
+                            AppText(name, style: Type.labelBold, color: chatTint(m.user.id), lineLimit: 1, sizeOverride: 11)
+                            AppText(m.text, style: Type.caption, color: Color.white.opacity(m.id == 0 ? 0.6 : 0.92), sizeOverride: 12)
+                        }
+                        .padding(.horizontal, 9 * scale).padding(.vertical, 5 * scale)
+                        .background(Color.black.opacity(0.28))
+                        .clipShape(RoundedRectangle(cornerRadius: 12 * scale, style: .continuous))
+                        .id(m.stableKey)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: 132 * scale)
+            .onChange(of: chat.last?.stableKey) { key in
+                if let key { withAnimation(.easeOut(duration: 0.18)) { proxy.scrollTo(key, anchor: .bottom) } }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14 * scale)
         .padding(.bottom, 10 * scale)
     }
@@ -270,20 +283,26 @@ struct LiveViewerScreen: View {
             TextField(Copy.t(.liveSaySomething), text: $chatDraft)
                 .font(.system(size: 13 * scale))
                 .foregroundColor(.white)
+                .focused($composing)
+                .submitLabel(.send)
                 .padding(.horizontal, 14 * scale)
                 .padding(.vertical, 9 * scale)
                 .background(Color.white.opacity(0.08))
                 .overlay(Capsule().stroke(Color.white.opacity(0.1), lineWidth: 1))
                 .clipShape(Capsule())
-                .onSubmit {
-                    let t = chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !t.isEmpty else { return }
-                    msgSeq += 1
-                    chat.append((msgSeq, "You", t, Color(rgb: 0xA78BFA)))
-                    if chat.count > 20 { chat.removeFirst() }
-                    chatDraft = ""
-                }
+                .onSubmit(sendChat)
 
+            if !chatDraft.trimmingCharacters(in: .whitespaces).isEmpty {
+                // Typing: the row becomes composer + Send, the tools step aside.
+                Button(action: sendChat) {
+                    AppText(Copy.t(.liveGiftSend), style: Type.labelBold, color: .white, sizeOverride: 13)
+                        .padding(.horizontal, 16 * scale)
+                        .frame(height: 40 * scale)
+                        .background(LinearGradient(colors: [Color(rgb: 0x8B5CF6), Color(rgb: 0xEC4899)], startPoint: .leading, endPoint: .trailing))
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(PressScaleStyle(pressedScale: 0.92))
+            } else {
             Button(action: { games.showSheet = true }) {
                 GamesGlyph(on: true, side: 20 * scale)
                     .frame(width: 44 * scale, height: 44 * scale)
@@ -313,6 +332,7 @@ struct LiveViewerScreen: View {
                     .clipShape(Circle())
             }
             .buttonStyle(PressScaleStyle(pressedScale: 0.88))
+            }
         }
         .padding(.horizontal, 14 * scale)
         .padding(.vertical, 10 * scale)

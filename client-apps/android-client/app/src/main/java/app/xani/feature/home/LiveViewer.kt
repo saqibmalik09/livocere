@@ -17,12 +17,16 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -255,7 +259,10 @@ internal fun LiveViewerScreen(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                // The keyboard lifts the composer (and the chat above it); the
+                // picture behind stays put.
+                .imePadding(),
         ) {
             // Top bar
             Row(
@@ -404,23 +411,38 @@ internal fun LiveViewerScreen(
                 }
             }
 
-            // Chat — real room lines from the session
-            Column(
-                Modifier
+            // Chat — real room lines from the session. A keyed lazy list that
+            // sticks to the newest line: a new message recomposes one row, not
+            // the screen, and 40 lines stay 40 rows however busy the room is.
+            val chat = session?.chat ?: emptyList()
+            val chatState = rememberLazyListState()
+            LaunchedEffect(chat.size, chat.lastOrNull()?.id) {
+                if (chat.isNotEmpty()) chatState.scrollToItem(chat.lastIndex)
+            }
+            LazyColumn(
+                state = chatState,
+                modifier = Modifier
                     .fillMaxWidth()
+                    .height(rdp(132))
                     .padding(horizontal = rdp(14))
                     .padding(bottom = rdp(10)),
                 verticalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
-                (session?.chat ?: emptyList()).takeLast(6).forEach { m ->
+                items(chat, key = { if (it.id != 0L) it.id else it.clientId.hashCode().toLong() }) { m ->
                     val name = m.user.fullName.ifBlank { m.user.username }.ifBlank { "…" }
                     val tint = chatTint(m.user.id)
-                    Row(horizontalArrangement = Arrangement.spacedBy(rdp(5))) {
-                        XaniText(name, Type.LabelBold, color = tint, fontSizeOverride = 11f)
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(rdp(12)))
+                            .background(Color.Black.copy(alpha = 0.28f))
+                            .padding(horizontal = rdp(9), vertical = rdp(5)),
+                        horizontalArrangement = Arrangement.spacedBy(rdp(5)),
+                    ) {
+                        XaniText(name, Type.LabelBold, color = tint, fontSizeOverride = 11f, maxLines = 1)
                         XaniText(
                             m.text,
                             Type.Caption,
-                            color = Color.White.copy(alpha = 0.88f),
+                            color = Color.White.copy(alpha = if (m.id == 0L) 0.6f else 0.92f),
                             fontSizeOverride = 12f,
                             modifier = Modifier.weight(1f, fill = false),
                         )
@@ -475,6 +497,23 @@ internal fun LiveViewerScreen(
                         },
                     )
                 }
+                if (chatDraft.isNotBlank()) {
+                    // Typing: the row becomes composer + Send, the tools step aside.
+                    Box(
+                        Modifier
+                            .height(rdp(40))
+                            .clip(RoundedCornerShape(rdp(20)))
+                            .background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))))
+                            .pressable(pressedScale = 0.92f, onClick = {
+                                val t = chatDraft.trim()
+                                if (t.isNotEmpty()) { LiveSession.sendChat(t); chatDraft = "" }
+                            })
+                            .padding(horizontal = rdp(16)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        XaniText(copy.t(Copy.LiveChatSend), Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+                    }
+                } else {
                 Box(
                     Modifier
                         .size(rdp(44))
@@ -510,6 +549,7 @@ internal fun LiveViewerScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     XaniText("💎", Type.Label, fontSizeOverride = 17f)
+                }
                 }
             }
 

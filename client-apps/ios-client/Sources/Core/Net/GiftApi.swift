@@ -81,6 +81,28 @@ struct LivePersonData: Decodable, Equatable, Identifiable {
     var displayName: String { fullName.isEmpty ? username : fullName }
 }
 
+/// One chat line in a room: who said what. `clientId` is the sender's own
+/// optimistic id, echoed so their bubble settles; empty on everyone else's.
+struct LiveChatData: Decodable, Equatable, Identifiable {
+    var id: Int64 = 0
+    var roomId: Int64 = 0
+    var clientId = ""
+    var user = LivePersonData()
+    var text = ""
+    var atMs: Int64 = 0
+    private enum CodingKeys: String, CodingKey { case id, roomId, clientId, user, text, atMs }
+    init() {}
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.wireId(.id); roomId = c.wireId(.roomId); clientId = c.str(.clientId)
+        user = (try? c.decodeIfPresent(LivePersonData.self, forKey: .user)) ?? LivePersonData()
+        text = c.str(.text); atMs = c.int64(.atMs)
+    }
+    /// List identity that survives the optimistic → settled swap: the server
+    /// id once known, else the sender's own clientId.
+    var stableKey: String { id != 0 ? "i\(id)" : "c\(clientId)" }
+}
+
 struct LivePeopleData: Decodable {
     var items: [LivePersonData] = []
     var viewers: Int64 = 0
@@ -104,12 +126,14 @@ struct LiveGiftEvent: Decodable, Equatable, Identifiable {
     var count = 1
     var combo = 1
     var totalCoins: Int64 = 0
+    /// What landed in the receiver's wallet (their share of totalCoins).
+    var receiverDiamonds: Int64 = 0
     /// The room's running gift total after this one.
     var roomCoins: Int64 = 0
     var atMs: Int64 = 0
 
     private enum CodingKeys: String, CodingKey {
-        case id, roomId, clientId, gift, sender, receiver, count, combo, totalCoins, roomCoins, atMs
+        case id, roomId, clientId, gift, sender, receiver, count, combo, totalCoins, receiverDiamonds, roomCoins, atMs
     }
     init() {}
     init(from decoder: Decoder) throws {
@@ -119,7 +143,8 @@ struct LiveGiftEvent: Decodable, Equatable, Identifiable {
         sender = (try? c.decodeIfPresent(LivePersonData.self, forKey: .sender)) ?? LivePersonData()
         receiver = (try? c.decodeIfPresent(LivePersonData.self, forKey: .receiver)) ?? LivePersonData()
         count = max(1, Int(c.int64(.count))); combo = max(1, Int(c.int64(.combo)))
-        totalCoins = c.int64(.totalCoins); roomCoins = c.int64(.roomCoins); atMs = c.int64(.atMs)
+        totalCoins = c.int64(.totalCoins); receiverDiamonds = c.int64(.receiverDiamonds)
+        roomCoins = c.int64(.roomCoins); atMs = c.int64(.atMs)
     }
 }
 

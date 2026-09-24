@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
+	"xani.dev/identity/internal/broadcast"
 	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/settings"
 	"xani.dev/pkg/httpx"
@@ -20,16 +22,24 @@ func (h *handlers) adminBrandingGet(w http.ResponseWriter, _ *http.Request, _ pr
 		"app_name":            h.settings.AppName(),
 		"favicon_key":         h.settings.FaviconKey(),
 		"default_avatar_key":  h.settings.DefaultAvatarKey(),
-		"referral_code_length": h.settings.ReferralCodeLength(),
-		"fcm":                 push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
+		"referral_code_length":  h.settings.ReferralCodeLength(),
+		"gift_receiver_bps":     h.settings.Int(broadcast.KeyReceiverBps, 9_000),
+		"gift_platform_user_id": h.settings.String(broadcast.KeyPlatformUserID, ""),
+		"fcm":                   push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
 	})
 }
 
 type brandingPutReq struct {
-	AppName           *string `json:"app_name"`
-	FaviconKey        *string `json:"favicon_key"`
-	DefaultAvatarKey  *string `json:"default_avatar_key"`
-	ReferralCodeLength *int   `json:"referral_code_length"`
+	AppName            *string `json:"app_name"`
+	FaviconKey         *string `json:"favicon_key"`
+	DefaultAvatarKey   *string `json:"default_avatar_key"`
+	ReferralCodeLength *int    `json:"referral_code_length"`
+	// GiftReceiverBps is the receiver's share of a gift in basis points
+	// (9000 = 90 %); the platform keeps the rest.
+	GiftReceiverBps *int `json:"gift_receiver_bps"`
+	// GiftPlatformUserID is the account the platform cut is booked to ("" =
+	// first superadmin).
+	GiftPlatformUserID *string `json:"gift_platform_user_id"`
 }
 
 // adminBrandingPut updates branding fields (partial). Cleared image keys use "".
@@ -85,12 +95,44 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 		}
 		h.settings.Put(settings.KeyReferralCodeLength, raw)
 	}
+	if req.GiftReceiverBps != nil {
+		n := *req.GiftReceiverBps
+		if n < 0 || n > 10_000 {
+			httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_split",
+				"Receiver share must be between 0 and 10000 basis points."))
+			return
+		}
+		raw, _ := json.Marshal(n)
+		if err := h.store.UpsertSetting(r.Context(), broadcast.KeyReceiverBps, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(broadcast.KeyReceiverBps, raw)
+	}
+	if req.GiftPlatformUserID != nil {
+		id := strings.TrimSpace(*req.GiftPlatformUserID)
+		if id != "" {
+			if _, err := strconv.ParseInt(id, 10, 64); err != nil {
+				httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_user",
+					"Platform account must be a user id."))
+				return
+			}
+		}
+		raw, _ := json.Marshal(id)
+		if err := h.store.UpsertSetting(r.Context(), broadcast.KeyPlatformUserID, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(broadcast.KeyPlatformUserID, raw)
+	}
 	httpx.WriteJSON(w, http.StatusOK, "Settings saved.", map[string]any{
-		"app_name":             h.settings.AppName(),
-		"favicon_key":          h.settings.FaviconKey(),
-		"default_avatar_key":   h.settings.DefaultAvatarKey(),
-		"referral_code_length": h.settings.ReferralCodeLength(),
-		"fcm":                  push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
+		"app_name":              h.settings.AppName(),
+		"favicon_key":           h.settings.FaviconKey(),
+		"default_avatar_key":    h.settings.DefaultAvatarKey(),
+		"referral_code_length":  h.settings.ReferralCodeLength(),
+		"gift_receiver_bps":     h.settings.Int(broadcast.KeyReceiverBps, 9_000),
+		"gift_platform_user_id": h.settings.String(broadcast.KeyPlatformUserID, ""),
+		"fcm":                   push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
 	})
 }
 

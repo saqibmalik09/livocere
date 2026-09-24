@@ -1,5 +1,6 @@
 package app.xani.feature.gift
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -43,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -67,8 +69,6 @@ import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -99,8 +99,8 @@ internal fun LiveGiftSheet(
     var categoryId by remember { mutableLongStateOf(0L) }
     var selectedId by remember { mutableLongStateOf(0L) }
     var loading by remember { mutableStateOf(catalog.categories.isEmpty()) }
-    var notice by remember { mutableStateOf("") }
-    var noticeJob by remember { mutableStateOf<Job?>(null) }
+    // A refusal is a modal over the sheet, never a line inside it.
+    var dialog by remember { mutableStateOf<GiftDialog?>(null) }
 
     // Coins in flight: what this sheet has spent that the server has not
     // confirmed yet. Cleared per clientId on the echo or the refusal.
@@ -112,6 +112,9 @@ internal fun LiveGiftSheet(
     var comboGift by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(roomId) {
+        // The sheet opens on the ledger's number, not on whatever this process
+        // last heard: a recharge from the dashboard is visible at once.
+        ProfileStore.refresh()
         launch {
             withContext(Dispatchers.IO) { GiftCatalogStore.load() }
             loading = false
@@ -154,9 +157,16 @@ internal fun LiveGiftSheet(
             LiveSession.giftErrors.collect { f ->
                 if (pending.remove(f.clientId) != null) pendingTotal = pending.values.sum()
                 combo = 0
-                notice = if (f.code == "insufficient_funds") copy.t(Copy.LiveGiftNotEnough) else copy.t(Copy.LiveGiftFailed)
-                noticeJob?.cancel()
-                noticeJob = scope.launch { delay(2_600); notice = "" }
+                val g = catalog.all.firstOrNull { it.id == selectedId }
+                dialog = when (f.code) {
+                    "insufficient_funds" -> {
+                        // The server's word on the balance beats ours: re-read it.
+                        ProfileStore.refresh()
+                        GiftDialog.NotEnough(g?.title ?: "", g?.coinPrice ?: 0L)
+                    }
+                    "too_fast" -> GiftDialog.Failed(copy.t(Copy.LiveGiftTooFast), retry = true)
+                    else -> GiftDialog.Failed(f.message.ifBlank { copy.t(Copy.LiveGiftFailed) }, retry = true)
+                }
             }
         }
     }
@@ -171,12 +181,13 @@ internal fun LiveGiftSheet(
     fun send() {
         val g = selected ?: return
         if (receiverId == 0L || receiverId == ProfileStore.currentUserId) return
+        if (dialog != null) return
         val price = g.coinPrice
-        if (coins < price) {
-            notice = copy.t(Copy.LiveGiftNotEnough)
-            noticeJob?.cancel()
-            noticeJob = scope.launch { delay(2_600); notice = "" }
+        // Refuse locally only on a balance the server has actually told us.
+        // An unknown balance goes to the ledger, which is the only judge.
+        if (ProfileStore.balanceKnown && coins < price) {
             combo = 0
+            dialog = GiftDialog.NotEnough(g.title, price)
             return
         }
         val next = if (combo > 0 && comboGift == g.id) combo + 1 else 1
@@ -192,6 +203,7 @@ internal fun LiveGiftSheet(
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
     LiveSheet(onClose = onClose) { _ ->
             // Receivers: everyone in the room, host selected by default.
             ReceiverRow(people, receiverId, copy) { receiverId = it }
@@ -258,13 +270,7 @@ internal fun LiveGiftSheet(
                 }
             }
 
-            // Notice line (insufficient coins, failure) — sits above the bar so
-            // the bar never jumps.
-            Box(Modifier.fillMaxWidth().height(rdp(20)), contentAlignment = Alignment.Center) {
-                if (notice.isNotEmpty()) {
-                    XaniText(notice, Type.Caption, color = Color(0xFFFCA5A5), fontSizeOverride = 12f, maxLines = 1)
-                }
-            }
+            Spacer(Modifier.height(rdp(8)))
 
             // Bottom bar: coins (left) · Send / combo (right)
             Row(
@@ -295,13 +301,6 @@ internal fun LiveGiftSheet(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                if (selected != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(4))) {
-                        CoinGlyph(rdp(12))
-                        XaniText(formatCoins(selected.coinPrice), Type.LabelBold, color = Color.White.copy(alpha = 0.8f), fontSizeOverride = 13f)
-                    }
-                    Spacer(Modifier.width(rdp(10)))
-                }
                 if (combo > 0 && selected != null && comboGift == selected.id) {
                     ComboButton(combo, comboRing.value, copy, onTap = ::send)
                 } else {
@@ -318,6 +317,135 @@ internal fun LiveGiftSheet(
                     }
                 }
             }
+    }
+    dialog?.let { d ->
+        GiftModal(
+            d, coins, copy,
+            onDismiss = { dialog = null },
+            onRecharge = onRecharge?.let { r -> { dialog = null; r() } },
+            onRetry = { dialog = null; send() },
+        )
+    }
+    }
+}
+
+/** What the sheet has to say when a send does not go through. */
+private sealed interface GiftDialog {
+    data class NotEnough(val gift: String, val price: Long) : GiftDialog
+    data class Failed(val message: String, val retry: Boolean) : GiftDialog
+}
+
+/**
+ * Centered card over the dimmed room, the way a refusal looks on any large
+ * social app: a title, one sentence, and the actions that matter. Scales in
+ * with a spring; the scrim fades with it. Taps outside dismiss.
+ */
+@Composable
+private fun GiftModal(
+    d: GiftDialog,
+    coins: Long,
+    copy: Copy,
+    onDismiss: () -> Unit,
+    onRecharge: (() -> Unit)?,
+    onRetry: () -> Unit,
+) {
+    val enter = remember { Animatable(0f) }
+    LaunchedEffect(d) {
+        enter.snapTo(0f)
+        enter.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 420f))
+    }
+    BackHandler(onBack = onDismiss)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .drawBehind { drawRect(Color.Black.copy(alpha = 0.5f * enter.value.coerceIn(0f, 1f))) }
+            .pressable(pressedScale = 1f, onClick = onDismiss),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .graphicsLayer {
+                    val s = 0.88f + 0.12f * enter.value.coerceIn(0f, 1f)
+                    scaleX = s; scaleY = s
+                    alpha = enter.value.coerceIn(0f, 1f)
+                }
+                .fillMaxWidth(0.78f)
+                .clip(RoundedCornerShape(rdp(22)))
+                .background(Brush.verticalGradient(listOf(Color(0xFF241A3D), Color(0xFF150F27))))
+                .border(1.dp, Color(0x408B5CF6), RoundedCornerShape(rdp(22)))
+                .pressable(pressedScale = 1f, onClick = {}) // swallow: taps on the card stay
+                .padding(horizontal = rdp(20), vertical = rdp(22)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                Modifier
+                    .size(rdp(56))
+                    .clip(CircleShape)
+                    .background(
+                        when (d) {
+                            is GiftDialog.NotEnough -> Brush.linearGradient(listOf(Color(0xFFFDE68A), Color(0xFFF59E0B)))
+                            is GiftDialog.Failed -> Brush.linearGradient(listOf(Color(0xFFFCA5A5), Color(0xFFEF4444)))
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                XaniText(if (d is GiftDialog.NotEnough) "🪙" else "!", Type.LabelBold, color = Color.White, fontSizeOverride = 24f)
+            }
+            Spacer(Modifier.height(rdp(14)))
+            XaniText(
+                when (d) {
+                    is GiftDialog.NotEnough -> copy.t(Copy.LiveGiftNotEnoughTitle)
+                    is GiftDialog.Failed -> copy.t(Copy.LiveGiftFailedTitle)
+                },
+                Type.LabelBold, color = Color.White, fontSizeOverride = 17f,
+            )
+            Spacer(Modifier.height(rdp(8)))
+            XaniText(
+                when (d) {
+                    is GiftDialog.NotEnough -> copy.t(
+                        Copy.LiveGiftNotEnoughBody,
+                        "need" to formatCoins((d.price - coins).coerceAtLeast(1L)),
+                        "gift" to d.gift.ifBlank { copy.t(Copy.LiveGiftsTitle).lowercase(Locale.getDefault()) },
+                    )
+                    is GiftDialog.Failed -> d.message
+                },
+                Type.Caption, color = Color.White.copy(alpha = 0.72f), fontSizeOverride = 13f,
+                align = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            Spacer(Modifier.height(rdp(20)))
+            val primary: (() -> Unit)? = when (d) {
+                is GiftDialog.NotEnough -> onRecharge
+                is GiftDialog.Failed -> if (d.retry) onRetry else null
+            }
+            if (primary != null) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(rdp(44))
+                        .clip(RoundedCornerShape(rdp(22)))
+                        .background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))))
+                        .pressable(pressedScale = 0.96f, onClick = primary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    XaniText(
+                        if (d is GiftDialog.NotEnough) copy.t(Copy.LiveGiftRecharge) else copy.t(Copy.LiveGiftRetry),
+                        Type.LabelBold, color = Color.White, fontSizeOverride = 14f,
+                    )
+                }
+                Spacer(Modifier.height(rdp(8)))
+            }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(rdp(44))
+                    .clip(RoundedCornerShape(rdp(22)))
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .pressable(pressedScale = 0.96f, onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                XaniText(copy.t(Copy.LiveGiftDismiss), Type.LabelBold, color = Color.White.copy(alpha = 0.85f), fontSizeOverride = 14f)
+            }
+        }
     }
 }
 

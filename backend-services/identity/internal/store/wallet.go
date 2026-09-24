@@ -16,6 +16,10 @@ const (
 	WalletAdjust       int16 = 5
 	WalletGameBet      int16 = 6 // Wave submitFlow type=1 (debit coins)
 	WalletGameWin      int16 = 7 // Wave submitFlow type=2 (credit coins)
+	// WalletPlatformCut is the platform's share of a gift, appended to the
+	// platform account's ledger only (its wallets row is never updated: see
+	// PlatformLedgerTotals).
+	WalletPlatformCut int16 = 8
 )
 
 // Balance is the wallet row clients render.

@@ -65,7 +65,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  *     oldest waiting gift is dropped — its banner has already been seen, and a
  *     4 000-viewer room would rather stay at 60 fps than replay history.
  *
- * Playback never waits on the network: an SVGA not decoded within 600 ms is
+ * Playback never waits on the network: an SVGA not decoded within 1.4 s is
  * shown as its listing image with a pop, so every viewer sees the gift at the
  * same moment; the decode continues and the next send of it animates. The
  * sender's own gift renders from the optimistic frame the instant they tap,
@@ -176,7 +176,11 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
     private suspend fun play(ev: LiveGiftEvent, repeats: Int) {
         val gift = ev.gift
         val movie = if (gift.isSvga) {
-            withTimeoutOrNull(READY_MS) { SvgaLoader.load(gift.animationUrl) }
+            // Already decoded (prefetched on selection / on the banner) costs
+            // nothing; a first-ever play waits a short beat for the decode so
+            // the room sees the animation, not its poster.
+            SvgaLoader.cached(gift.animationUrl)
+                ?: withTimeoutOrNull(READY_MS) { SvgaLoader.load(gift.animationUrl) }
         } else null
         val p = Playing(ev, movie).also { it.repeats = repeats }
         playing = p
@@ -211,7 +215,7 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
         const val QUEUE_CAP = 30
         const val BANNER_SLOTS = 2
         const val BANNER_MS = 3_000L
-        const val READY_MS = 600L
+        const val READY_MS = 1_400L
         const val STILL_MS = 1_800L
         const val MIN_MS = 900L
         const val MAX_MS = 12_000L

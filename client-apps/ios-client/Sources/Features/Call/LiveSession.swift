@@ -21,6 +21,9 @@ struct LiveUi: Equatable {
     var endReason = ""
     /// Coins gifted into the room so far, as every device's pill shows it.
     var roomCoins: Int64 = 0
+    /// The room's last lines, newest last. Bounded to `LiveSession.chatCap`:
+    /// a stadium room costs the same memory as a quiet one.
+    var chat: [LiveChatData] = []
 }
 
 /// A refused gift send, for the sheet to say why (`insufficient_funds`, …).
@@ -193,10 +196,61 @@ final class LiveSession: ObservableObject {
         return clientId
     }
 
+    // MARK: - chat
+
+    static let chatCap = 40
+    private var chatSeq = 0
+
+    /// Posts one line. Optimistic: the bubble is on screen at once (id 0, own
+    /// clientId); the server's echo — on the reply or the stream, whichever is
+    /// first — replaces it. A refusal removes it.
+    func sendChat(_ text: String) {
+        guard let ui = state, ui.phase != .ended, ui.roomId != 0 else { return }
+        let body = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+        guard !body.isEmpty else { return }
+        chatSeq += 1
+        let clientId = "c\(Xani.currentUserId)-\(Int64(Date().timeIntervalSince1970 * 1000))-\(chatSeq)"
+        let me = ProfileStore.shared.snapshot
+        var line = LiveChatData()
+        line.roomId = ui.roomId; line.clientId = clientId; line.text = body
+        line.user = LivePersonData(id: Xani.currentUserId, username: me.username, fullName: me.displayName, avatarUrl: me.avatarUrl,
+                                   role: ui.role == .host ? "host" : (ui.role == .guest ? "guest" : "viewer"))
+        line.atMs = Int64(Date().timeIntervalSince1970 * 1000)
+        update { $0.chat = Self.settle($0.chat, line) }
+        let mine = session
+        let roomId = ui.roomId
+        Task {
+            let r = await Xani.calls.liveChat(roomId, text: body, clientId: clientId)
+            guard mine == session else { return }
+            if r.ok, let settled = r.value {
+                update { $0.chat = Self.settle($0.chat, settled) }
+            } else if !r.ok {
+                update { $0.chat.removeAll { $0.clientId == clientId && $0.id == 0 } }
+            }
+        }
+    }
+
+    /// Replaces the optimistic line with the same clientId, else appends;
+    /// drops a duplicate settled id; trims to `chatCap`.
+    private static func settle(_ chat: [LiveChatData], _ line: LiveChatData) -> [LiveChatData] {
+        var next = chat
+        if !line.clientId.isEmpty, let i = next.firstIndex(where: { !$0.clientId.isEmpty && $0.clientId == line.clientId }) {
+            next[i] = line
+        } else if line.id != 0, next.contains(where: { $0.id == line.id }) {
+            return chat
+        } else {
+            next.append(line)
+        }
+        if next.count > chatCap { next.removeFirst(next.count - chatCap) }
+        return next
+    }
+
     /// The room's own stream: one publish per gift however large the room.
     private func openRoomStream(_ mine: Int, roomId: Int64) {
         roomStream?.cancel()
         seenGifts.removeAll(); seenSet.removeAll()
+        coinsFlush?.cancel(); coinsFlush = nil
+        coinsSeen = state?.roomCoins ?? 0
         roomStream = Task { [weak self] in
             await Xani.gifts.stream(roomId: roomId) { name, data in
                 Task { @MainActor in
@@ -215,9 +269,7 @@ final class LiveSession: ObservableObject {
         case "live_gift":
             if let f = try? decoder.decode(Frame<LiveGiftEvent>.self, from: data) { deliverGift(f.data) }
         case "live_room":
-            if let f = try? decoder.decode(Frame<LiveRoomData>.self, from: data), f.data.giftCoins > 0 {
-                update { $0.roomCoins = max($0.roomCoins, f.data.giftCoins) }
-            }
+            if let f = try? decoder.decode(Frame<LiveRoomData>.self, from: data) { noteRoomCoins(f.data.giftCoins) }
         case "live_ended":
             if let ev = CallEvent.decode(name: name, data: data) { onEvent(ev) }
         default:
@@ -237,7 +289,26 @@ final class LiveSession: ObservableObject {
             }
         }
         onGift.values.forEach { $0(ev) }
-        if ev.roomCoins > 0 { update { $0.roomCoins = max($0.roomCoins, ev.roomCoins) } }
+        noteRoomCoins(ev.roomCoins)
+    }
+
+    /// The room total reaches `state` at most every 250 ms: a lucky combo lands
+    /// dozens of frames a second and every write here re-renders the whole
+    /// room view. The overlay reads the frames; the pill reads this.
+    private var coinsSeen: Int64 = 0
+    private var coinsFlush: Task<Void, Never>?
+
+    private func noteRoomCoins(_ total: Int64) {
+        guard total > 0 else { return }
+        coinsSeen = max(coinsSeen, total)
+        if coinsFlush != nil { return }
+        coinsFlush = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.coinsFlush = nil
+            let v = self.coinsSeen
+            self.update { if v > $0.roomCoins { $0.roomCoins = v } }
+        }
     }
 
     func localView() -> UIView? { room?.localView() }
@@ -255,6 +326,8 @@ final class LiveSession: ObservableObject {
         switch e {
         case .liveViewers(let roomId, let viewers):
             if roomId == ui.roomId { update { $0.viewers = viewers } }
+        case .liveChat(let line):
+            if line.roomId == ui.roomId { update { $0.chat = Self.settle($0.chat, line) } }
         case .liveEnded(let roomId, let reason):
             if roomId == ui.roomId {
                 teardown()
@@ -287,6 +360,8 @@ final class LiveSession: ObservableObject {
         session += 1
         hold?.cancel(); hold = nil
         roomStream?.cancel(); roomStream = nil
+        coinsFlush?.cancel(); coinsFlush = nil
+        coinsSeen = 0
         room?.close(); room = nil
     }
 

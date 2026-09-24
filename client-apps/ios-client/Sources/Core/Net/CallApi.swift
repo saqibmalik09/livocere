@@ -198,6 +198,7 @@ enum CallEvent {
     case liveViewers(roomId: Int64, viewers: Int64)
     case liveGuest(roomId: Int64, sfu: RoomJoinData)
     case liveEnded(roomId: Int64, reason: String)
+    case liveChat(LiveChatData)
 
     static func decode(name: String, data: Data) -> CallEvent? {
         let decoder = JSONDecoder()
@@ -250,6 +251,8 @@ enum CallEvent {
             return .liveGuest(roomId: f.roomId, sfu: sfu)
         case "live_ended":
             return fields().map { .liveEnded(roomId: $0.roomId, reason: $0.reason) }
+        case "live_chat":
+            return (try? decoder.decode(Frame<LiveChatData>.self, from: data)).map { .liveChat($0.data) }
         default:
             return nil
         }
@@ -346,5 +349,18 @@ struct CallApi {
     @discardableResult
     func liveGuest(_ roomId: Int64, userId: Int64) async -> ApiResponse<EmptyPayload> {
         await api.post("/v1/live/rooms/\(roomId)/guest", body: ["user_id": String(userId)], authenticated: true)
+    }
+
+    /// Posts one chat line into the room. `clientId` is echoed on the reply
+    /// so the sender's optimistic bubble settles; everyone else gets the line
+    /// on their stream.
+    func liveChat(_ roomId: Int64, text: String, clientId: String) async -> ApiResponse<LiveChatData> {
+        struct Envelope: Decodable { let message: LiveChatData }
+        let r: ApiResponse<Envelope> = await api.post(
+            "/v1/live/rooms/\(roomId)/chat",
+            body: ["text": text, "client_id": clientId],
+            authenticated: true, as: Envelope.self
+        )
+        return r.map { $0.message }
     }
 }

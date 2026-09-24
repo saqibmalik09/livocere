@@ -53,7 +53,7 @@ final class SvgaLoader {
     static let shared = SvgaLoader()
 
     private let cache = NSCache<NSString, SvgaMovie>()
-    private var inflight: [String: Task<SvgaMovie?, Never>] = [:]
+    private var inflight: [String: Task<(SvgaMovie?, Bool), Never>] = [:]
     private var failed: [String: TimeInterval] = [:]
     private let lock = NSLock()
     private let gate = AsyncSemaphore(2)
@@ -79,20 +79,24 @@ final class SvgaLoader {
         guard !url.isEmpty else { return nil }
         if let m = cached(url) { return m }
         lock.lock()
-        if let t = failed[url], Date().timeIntervalSince1970 - t < 60 { lock.unlock(); return nil }
-        if let running = inflight[url] { lock.unlock(); return await running.value }
-        let task = Task<SvgaMovie?, Never>(priority: .userInitiated) { [self] in
-            guard let file = await AssetCache.shared.load(url) else { return nil }
+        // `failed` holds the time until which a URL is not retried: a minute
+        // for a file that does not decode (one bad upload must not cost every
+        // viewer a re-download per gift), a few seconds for a download that
+        // merely failed on a weak network — the next gift should animate.
+        if let until = failed[url], Date().timeIntervalSince1970 < until { lock.unlock(); return nil }
+        if let running = inflight[url] { lock.unlock(); return await running.value.0 }
+        let task = Task<(SvgaMovie?, Bool), Never>(priority: .userInitiated) { [self] in
+            guard let file = await AssetCache.shared.load(url) else { return (nil, false) }
             await gate.wait()
             defer { gate.signal() }
-            return decode(file)
+            return (decode(file), true)
         }
         inflight[url] = task
         lock.unlock()
-        let movie = await task.value
+        let (movie, downloaded) = await task.value
         lock.lock()
         inflight[url] = nil
-        if movie == nil { failed[url] = Date().timeIntervalSince1970 }
+        if movie == nil { failed[url] = Date().timeIntervalSince1970 + (downloaded ? 60 : 4) }
         lock.unlock()
         if let movie { cache.setObject(movie, forKey: url as NSString, cost: max(1, movie.byteCount)) }
         return movie

@@ -262,7 +262,7 @@ func serve() error {
 	callSvc.Run(ctx)
 	liveSvc := broadcast.New(broadcast.Deps{
 		Store: st, Hub: hub, IDs: ids.Next, Rooms: callSvc.Rooms(),
-		Wallets: profiles, MediaBase: cfg.Media.PublicBase,
+		Wallets: profiles, Policy: cache, MediaBase: cfg.Media.PublicBase,
 		Config: broadcast.Config{
 			HLSBase: rtc.LiveHLSBase, SFUViewers: rtc.LiveSFUSeats, MaxGuests: rtc.LiveMaxGuests,
 		},

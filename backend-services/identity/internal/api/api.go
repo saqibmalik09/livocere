@@ -324,6 +324,7 @@ func New(d Deps) http.Handler {
 	del("/v1/admin/gifts/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_gifts", h.giftDelete)))
 	put("/v1/admin/gifts/upload", partLimit, h.authed(h.requirePerm("finance.manage_gifts", h.giftUpload)))
 	get("/v1/admin/live-gifts", readLimit, h.authed(h.requirePerm("finance.manage_gifts", h.adminLiveGifts)))
+	get("/v1/admin/live-gifts/totals", readLimit, h.authed(h.requirePerm("finance.manage_gifts", h.adminLiveGiftTotals)))
 
 	// Admin: store nested categories
 	get("/v1/admin/store-categories", readLimit, h.authed(h.requirePerm("finance.manage_store", h.storeCategoriesList)))

@@ -561,7 +561,7 @@ object ProfileStore {
                 // The picture is never locally authored beyond the upload's own
                 // preview, so the server's key always wins here.
                 avatarUrl = data.avatarUrl,
-                coins = compact(data.balance.coins).also { coinsNumeric = data.balance.coins },
+                coins = compact(data.balance.coins).also { coinsNumeric = data.balance.coins; balanceSeen = true },
                 diamonds = compact(data.balance.diamonds),
                 beans = compact(data.balance.beans),
                 balanceCoins = compact(data.balance.coins),
@@ -597,16 +597,27 @@ object ProfileStore {
     /** Numeric coins for screens that compute with them (the gift sheet). */
     val coins: Long get() = coinsNumeric
 
+    /**
+     * False until the server has told us a balance at least once this
+     * process. A screen that gates on coins must not refuse on a 0 it has
+     * only assumed — it asks the server instead.
+     */
+    val balanceKnown: Boolean get() = balanceSeen
+
     @Volatile
     private var balanceRev = 0L
 
     @Volatile
     private var coinsNumeric = 0L
 
+    @Volatile
+    private var balanceSeen = false
+
     /** Wallet events carry only money, so they can always be applied. */
     private fun applyBalance(balance: Balance) {
         if (balance.rev > balanceRev) balanceRev = balance.rev
         coinsNumeric = balance.coins
+        balanceSeen = true
         _state.update {
             it.copy(
                 coins = compact(balance.coins),
@@ -639,6 +650,9 @@ object ProfileStore {
         synchronized(checks) { checks.clear() }
         serverRev = 0L
         cooldownDays = 0
+        balanceRev = 0L
+        coinsNumeric = 0L
+        balanceSeen = false
         _state.value = Seed
     }
 }

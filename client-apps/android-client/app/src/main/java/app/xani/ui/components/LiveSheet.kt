@@ -2,12 +2,16 @@ package app.xani.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -20,8 +24,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,7 +40,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -42,10 +52,14 @@ import kotlinx.coroutines.launch
 
 /**
  * The bottom sheet used over a broadcast: springs up from the bottom edge,
- * dims the room behind it, follows the finger on the handle (or a pull-down
- * on its list once at the top) and slides away before it unmounts, so closing
- * never pops. Motion is a single `translationY` on a graphics layer — no
- * layout pass per frame — and the scrim is drawn, not composed.
+ * dims the room behind it, follows the finger anywhere on its surface (the
+ * handle, the header, the bar — and its list once that is at the top) and
+ * slides away before it unmounts, so closing never pops.
+ *
+ * Motion is a single `translationY` on a graphics layer, read from two
+ * states: the resting/animated [Animatable] and the finger's live drag. The
+ * drag writes a plain float per move event — no coroutine per frame, no
+ * layout pass — and the scrim is drawn, not composed.
  *
  * [content] receives `close`, which animates out and then calls [onClose].
  */
@@ -57,33 +71,54 @@ fun LiveSheet(
     content: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    // 1 = fully below the screen, 0 = resting. Dragging writes it directly.
+    // 1 = fully below the screen, 0 = resting. Fraction of the sheet's height.
     val offset = remember { Animatable(1f) }
     val state = remember { SheetMotion() }
+    // The finger's live displacement, in px, on top of [offset].
+    var dragPx by remember { mutableFloatStateOf(0f) }
 
+    fun fraction(): Float {
+        val h = state.heightPx
+        return if (h <= 0f) offset.value else (offset.value + dragPx / h).coerceIn(0f, 1f)
+    }
     fun close() {
         if (state.closing) return
         state.closing = true
         scope.launch {
-            offset.animateTo(1f, tween(220))
+            offset.snapTo(fraction()); dragPx = 0f
+            offset.animateTo(1f, tween(200, easing = FastOutLinearInEasing))
             onClose()
         }
     }
     fun settle(velocityPxPerSec: Float) {
         state.dragging = false
-        val flingDown = velocityPxPerSec > 1400f
-        if (offset.value > 0.32f || (flingDown && offset.value > 0.08f)) close()
-        else scope.launch { offset.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) }
+        val at = fraction()
+        val flingDown = velocityPxPerSec > 1200f
+        val flingUp = velocityPxPerSec < -900f
+        if (!flingUp && (at > 0.35f || (flingDown && at > 0.06f))) {
+            close()
+        } else {
+            scope.launch {
+                offset.snapTo(at); dragPx = 0f
+                offset.animateTo(
+                    0f,
+                    spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+                    initialVelocity = if (velocityPxPerSec < 0f && state.heightPx > 0f) velocityPxPerSec / state.heightPx else 0f,
+                )
+            }
+        }
     }
     fun dragBy(dyPx: Float) {
+        if (state.closing) return
         val h = state.heightPx
         if (h <= 0f) return
-        val next = (offset.value + dyPx / h).coerceIn(0f, 1f)
-        scope.launch { offset.snapTo(next) }
+        // Resist above the resting position so an upward pull feels anchored.
+        val raw = dragPx + dyPx
+        dragPx = if (offset.value * h + raw < 0f) raw * 0.25f else raw
     }
 
     LaunchedEffect(Unit) {
-        offset.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 320f))
+        offset.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 340f))
     }
     BackHandler { close() }
 
@@ -100,11 +135,16 @@ fun LiveSheet(
             }
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 // Sheet is pulled down and the finger goes back up: retract first.
-                if (available.y < 0f && offset.value > 0f && source == NestedScrollSource.UserInput) {
-                    dragBy(available.y)
-                    return Offset(0f, available.y)
+                if (available.y < 0f && dragPx > 0f && source == NestedScrollSource.UserInput) {
+                    val take = maxOf(available.y, -dragPx)
+                    dragBy(take)
+                    return Offset(0f, take)
                 }
                 return Offset.Zero
+            }
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (state.dragging) { settle(available.y); return available }
+                return Velocity.Zero
             }
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
                 if (state.dragging) settle(available.y)
@@ -112,19 +152,29 @@ fun LiveSheet(
             }
         }
     }
-    val handleDrag = Modifier.pointerInput(Unit) {
-        var velocity = 0f
-        detectVerticalDragGestures(
-            onDragStart = { state.dragging = true; velocity = 0f },
-            onDragEnd = { settle(velocity) },
-            onDragCancel = { settle(0f) },
-            onVerticalDrag = { change, amount ->
+    // Whole-surface drag. Children that scroll vertically win their own
+    // gesture (they consume first); everything else — handle, header rows,
+    // horizontal lists, the bottom bar — hands the vertical pull to the sheet.
+    val surfaceDrag = Modifier.pointerInput(Unit) {
+        val tracker = VelocityTracker()
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            tracker.resetTracking()
+            var pointer = down.id
+            val start = awaitVerticalTouchSlopOrCancellation(pointer) { change, over ->
                 change.consume()
-                val dt = (change.uptimeMillis - change.previousUptimeMillis).coerceAtLeast(1L)
-                velocity = amount / dt * 1000f
-                dragBy(amount)
-            },
-        )
+                state.dragging = true
+                tracker.addPosition(change.uptimeMillis, change.position)
+                dragBy(over)
+            } ?: return@awaitEachGesture
+            pointer = start.id
+            val done = verticalDrag(pointer) { change ->
+                change.consume()
+                tracker.addPosition(change.uptimeMillis, change.position)
+                dragBy(change.positionChange().y)
+            }
+            settle(if (done) tracker.calculateVelocity().y else 0f)
+        }
     }
 
     val shape = RoundedCornerShape(topStart = rdp(24), topEnd = rdp(24))
@@ -132,7 +182,7 @@ fun LiveSheet(
         Box(
             Modifier
                 .fillMaxSize()
-                .drawBehind { drawRect(Color.Black.copy(alpha = 0.45f * (1f - offset.value.coerceIn(0f, 1f)))) }
+                .drawBehind { drawRect(Color.Black.copy(alpha = 0.45f * (1f - fraction()))) }
                 .pressable(pressedScale = 1f, onClick = { close() }),
         )
         Column(
@@ -140,18 +190,16 @@ fun LiveSheet(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .onSizeChanged { state.heightPx = it.height.toFloat() }
-                .graphicsLayer { translationY = offset.value * size.height }
+                .graphicsLayer { translationY = fraction() * size.height }
                 .clip(shape)
                 .background(background)
                 .border(1.dp, Color(0x408B5CF6), shape)
                 .navigationBarsPadding()
+                .then(surfaceDrag)
                 .nestedScroll(nested),
         ) {
             Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(rdp(22))
-                    .then(handleDrag),
+                Modifier.fillMaxWidth().height(rdp(22)),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(

@@ -117,6 +117,8 @@ type Deps struct {
 	Config Config
 	// Wallets pushes balances after a gift (nil: streams learn on next read).
 	Wallets Wallets
+	// Policy is the gift split (nil: 90 % to the receiver, first superadmin).
+	Policy Policy
 	// MediaBase prefixes relative catalog keys into URLs the app can load.
 	MediaBase string
 }
@@ -146,6 +148,7 @@ type Service struct {
 	// gifts: cached catalog + per-sender limiter (see gifts.go).
 	gifts     *giftState
 	wallets   Wallets
+	policy    Policy
 	mediaBase string
 
 	stop    chan struct{}
@@ -218,6 +221,7 @@ func New(d Deps) *Service {
 		chatTries: httpx.NewRateLimiter(30, 6, 200_000),
 		gifts:     newGiftState(),
 		wallets:   d.Wallets,
+		policy:    d.Policy,
 		mediaBase: strings.TrimRight(d.MediaBase, "/"),
 		stop:      make(chan struct{}), stopped: make(chan struct{}),
 	}

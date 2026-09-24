@@ -51,7 +51,7 @@ final class GiftOverlayModel: ObservableObject {
     private static let queueCap = 30
     private static let bannerSlots = 2
     private static let bannerMs = 3000
-    private static let readyMs = 600
+    private static let readyMs = 1400
     private static let stillMs = 1800
     private static let minMs = 900
     private static let maxMs = 12000
@@ -148,7 +148,11 @@ final class GiftOverlayModel: ObservableObject {
         let gift = ev.gift
         var movie: SvgaMovie?
         if gift.isSvga, player != nil {
-            movie = await withTimeout(ms: Self.readyMs) { await SvgaLoader.shared.load(gift.animationUrl) }
+            // Already decoded (prefetched on selection / banner) costs nothing;
+            // a first-ever play waits a short beat so the room sees the
+            // animation rather than its poster.
+            movie = SvgaLoader.shared.cached(gift.animationUrl)
+                ?? (await withTimeout(ms: Self.readyMs) { await SvgaLoader.shared.load(gift.animationUrl) })
         }
         repeats = n
         let p = Playing(ev: ev, movie: movie)

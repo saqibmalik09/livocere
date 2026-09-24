@@ -14,6 +14,7 @@ enum CopyKey: String {
     case liveTrendingNow, livePkBattles, liveNow, liveCount, liveFollow, liveSendGift, liveSaySomething
     case liveLeaveTitle, liveMinimize, liveMinimizeSub, liveClose, liveCloseSub, liveCancelStay
     case liveGiftsTitle, liveGiftSend, liveGiftSendTo, liveGiftBalance, liveGiftRecharge, liveGiftNotEnough, liveGiftFailed
+    case liveGiftNotEnoughTitle, liveGiftNotEnoughBody, liveGiftFailedTitle, liveGiftDismiss, liveGiftRetry, liveGiftTooFast
     case liveGiftEmpty, liveGiftLoading, liveGiftSentLine, liveGiftHost, liveGiftCombo, liveGiftLuckyHint
     case gamesTitle, gamesBody, gamesRefresh, gamesLoading, gamesUnavailable, gamesRetry, gamesEmpty, comingSoon
     case createTitle, createBody
@@ -149,6 +150,10 @@ private let En: [CopyKey: String] = [
     .liveClose: "Close", .liveCloseSub: "Leave this stream", .liveCancelStay: "Cancel, stay in stream",
     .liveGiftsTitle: "Gifts", .liveGiftSend: "Send", .liveGiftSendTo: "Send to", .liveGiftBalance: "Coins", .liveGiftRecharge: "Recharge",
     .liveGiftNotEnough: "Not enough coins for this gift.", .liveGiftFailed: "Could not send the gift. Try again.",
+    .liveGiftNotEnoughTitle: "Insufficient balance",
+    .liveGiftNotEnoughBody: "You need {need} more coins to send {gift}. Recharge to keep the party going.",
+    .liveGiftFailedTitle: "Gift not sent", .liveGiftDismiss: "Not now", .liveGiftRetry: "Try again",
+    .liveGiftTooFast: "You are sending very fast. Take a breath and try again.",
     .liveGiftEmpty: "No gifts yet.", .liveGiftLoading: "Loading gifts…", .liveGiftSentLine: "sent {gift} to {to}",
     .liveGiftHost: "Host", .liveGiftCombo: "Combo", .liveGiftLuckyHint: "Tap again to keep sending",
     .gamesTitle: "Games",
