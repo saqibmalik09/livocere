@@ -12,6 +12,9 @@ const RolesPage = lazy(() => import('./pages/Roles').then((m) => ({ default: m.R
 const PermissionsPage = lazy(() => import('./pages/Permissions').then((m) => ({ default: m.PermissionsPage })))
 const SettingsPage = lazy(() => import('./pages/Settings').then((m) => ({ default: m.SettingsPage })))
 const NetworkPage = lazy(() => import('./pages/Network').then((m) => ({ default: m.NetworkPage })))
+const UsersPage = lazy(() => import('./pages/Users').then((m) => ({ default: m.UsersPage })))
+const UserDetailPage = lazy(() => import('./pages/UserDetail').then((m) => ({ default: m.UserDetailPage })))
+const GiftsPage = lazy(() => import('./pages/Gifts').then((m) => ({ default: m.GiftsPage })))
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { ready, session, can } = useAuth()
@@ -43,6 +46,30 @@ function AppRoutes() {
         >
           <Route index element={<DashboardPage />} />
           <Route path="profile" element={<ProfilePage />} />
+          <Route
+            path="users"
+            element={
+              <RequirePerm perm="admin.manage_users">
+                <UsersPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="users/:id"
+            element={
+              <RequirePerm perm="admin.manage_users">
+                <UserDetailPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="gifts"
+            element={
+              <RequirePerm perm="finance.manage_gifts">
+                <GiftsPage />
+              </RequirePerm>
+            }
+          />
           <Route
             path="roles"
             element={

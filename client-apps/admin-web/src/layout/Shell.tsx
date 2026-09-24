@@ -12,6 +12,8 @@ type NavItem = {
 
 const NAV: NavItem[] = [
   { to: '/', label: 'Overview', end: true },
+  { to: '/users', label: 'Users', perm: 'admin.manage_users' },
+  { to: '/gifts', label: 'Gifts', perm: 'finance.manage_gifts' },
   { to: '/roles', label: 'Roles', perm: 'admin.manage_roles' },
   { to: '/permissions', label: 'Permissions', perm: 'admin.manage_permissions' },
   { to: '/network', label: 'My network', perm: 'admin.view_network' },
@@ -19,11 +21,18 @@ const NAV: NavItem[] = [
   { to: '/profile', label: 'Profile' },
 ]
 
+const COLLAPSE_KEY = 'xani.admin.sidebarCollapsed'
+
 export function Shell() {
   const { session, appName, logout, mediaBase, can } = useAuth()
   const [open, setOpen] = useState(false)
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSE_KEY) === '1')
   const user = session?.user
   const face = mediaUrl(mediaBase, user?.avatar_url || '')
+
+  useEffect(() => {
+    localStorage.setItem(COLLAPSE_KEY, collapsed ? '1' : '0')
+  }, [collapsed])
 
   useEffect(() => {
     if (!open) return
@@ -40,17 +49,28 @@ export function Shell() {
   }, [open])
 
   const items = NAV.filter((item) => !item.perm || can(item.perm))
+  const toggleDesktop = () => setCollapsed((v) => !v)
+  const toggleMobile = () => setOpen((v) => !v)
 
   return (
-    <div className="admin-shell">
+    <div className="admin-shell" data-collapsed={collapsed ? '1' : '0'}>
       {open ? <div className="admin-backdrop" onClick={() => setOpen(false)} aria-hidden /> : null}
 
       <aside className="admin-sidebar" data-open={open ? '1' : '0'} aria-label="Main navigation">
         <div className="admin-sidebar-top">
-          <div>
+          <div className="admin-brand-block">
             <div className="admin-brand">{appName}</div>
             <div className="admin-brand-sub">Console</div>
           </div>
+          <button
+            type="button"
+            className="admin-icon-btn admin-sidebar-toggle"
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={collapsed ? 'Expand' : 'Collapse'}
+            onClick={toggleDesktop}
+          >
+            <span className="admin-burger" data-open={collapsed ? '0' : '1'} />
+          </button>
           <button type="button" className="admin-icon-btn admin-close" aria-label="Close menu" onClick={() => setOpen(false)}>
             ✕
           </button>
@@ -61,10 +81,11 @@ export function Shell() {
               key={item.to}
               to={item.to}
               end={item.end}
+              title={item.label}
               onClick={() => setOpen(false)}
               className={({ isActive }) => (isActive ? 'admin-nav-link is-active' : 'admin-nav-link')}
             >
-              {item.label}
+              <span className="admin-nav-label">{item.label}</span>
             </NavLink>
           ))}
         </nav>
@@ -82,9 +103,17 @@ export function Shell() {
             className="admin-icon-btn admin-menu"
             aria-label={open ? 'Close menu' : 'Open menu'}
             aria-expanded={open}
-            onClick={() => setOpen((v) => !v)}
+            onClick={toggleMobile}
           >
             <span className="admin-burger" data-open={open ? '1' : '0'} />
+          </button>
+          <button
+            type="button"
+            className="admin-icon-btn admin-desktop-menu"
+            aria-label={collapsed ? 'Show sidebar' : 'Hide sidebar'}
+            onClick={toggleDesktop}
+          >
+            <span className="admin-burger" data-open={collapsed ? '0' : '1'} />
           </button>
           <div style={{ flex: 1 }} />
           <div className="admin-userchip">

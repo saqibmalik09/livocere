@@ -1,0 +1,172 @@
+import { useEffect, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { get } from '../lib/api'
+import { mediaUrl, useAuth } from '../lib/auth'
+import { Button } from '../ui/Button'
+import { Card } from '../ui/Field'
+import { PageLoader } from '../ui/Loader'
+
+type Detail = {
+  id: string
+  username: string
+  full_name: string
+  avatar_url: string
+  email: string
+  email_verified: boolean
+  bio: string
+  status: string
+  location: string
+  birthday?: string
+  gender: number
+  coins: number
+  diamonds: number
+  beans: number
+  follower_count: number
+  following_count: number
+  profile_views: number
+  created_at: string
+  roles: { role_slug: string; role_name: string; scope_type: number }[]
+  referral_codes: { code: string; role_id: number }[]
+  referred_by?: string
+}
+
+export function UserDetailPage() {
+  const { id } = useParams()
+  const { mediaBase } = useAuth()
+  const [data, setData] = useState<Detail | null>(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!id) return
+    let cancelled = false
+    ;(async () => {
+      const r = await get<Detail>(`/v1/admin/users/${id}`)
+      if (cancelled) return
+      if (!r.ok) {
+        setError(r.message)
+        return
+      }
+      setData(r.data)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [id])
+
+  if (!data && !error) return <PageLoader label="Loading profile…" />
+  if (error) {
+    return (
+      <div>
+        <div className="err-banner">{error}</div>
+        <Button variant="secondary" style={{ marginTop: 12 }} onClick={() => history.back()}>
+          Back
+        </Button>
+      </div>
+    )
+  }
+  if (!data) return null
+
+  const face = mediaUrl(mediaBase, data.avatar_url)
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <Link to="/users" className="muted" style={{ fontWeight: 600 }}>
+          ← Users
+        </Link>
+      </div>
+
+      <Card>
+        <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'center' }}>
+          {face ? (
+            <img className="thumb-lg" src={face} alt="" />
+          ) : (
+            <div className="thumb-lg" style={{ display: 'grid', placeItems: 'center', fontSize: 32, fontWeight: 800 }}>
+              {(data.full_name || data.username).slice(0, 1).toUpperCase()}
+            </div>
+          )}
+          <div style={{ minWidth: 0 }}>
+            <h1 style={{ margin: 0, fontSize: 22 }}>{data.full_name || data.username}</h1>
+            <div className="muted">@{data.username}</div>
+            <div className="chip-row">
+              {(data.roles || []).map((r) => (
+                <span key={r.role_slug} className="chip">
+                  {r.role_name}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12 }}>
+        <Stat label="Coins" value={data.coins.toLocaleString()} />
+        <Stat label="Diamonds" value={data.diamonds.toLocaleString()} />
+        <Stat label="Beans" value={data.beans.toLocaleString()} />
+        <Stat label="Followers" value={String(data.follower_count)} />
+        <Stat label="Following" value={String(data.following_count)} />
+        <Stat label="Profile views" value={String(data.profile_views)} />
+      </div>
+
+      <Card title="Account">
+        <dl style={{ display: 'grid', gridTemplateColumns: '140px 1fr', gap: '10px 16px', margin: 0, fontSize: 14 }}>
+          <dt className="muted">Email</dt>
+          <dd style={{ margin: 0 }}>
+            {data.email || '—'} {data.email_verified ? <span className="status-pill on">verified</span> : null}
+          </dd>
+          <dt className="muted">Status</dt>
+          <dd style={{ margin: 0 }}>{data.status || '—'}</dd>
+          <dt className="muted">Location</dt>
+          <dd style={{ margin: 0 }}>{data.location || '—'}</dd>
+          <dt className="muted">Birthday</dt>
+          <dd style={{ margin: 0 }}>{data.birthday || '—'}</dd>
+          <dt className="muted">Bio</dt>
+          <dd style={{ margin: 0 }}>{data.bio || '—'}</dd>
+          <dt className="muted">Joined</dt>
+          <dd style={{ margin: 0 }}>{new Date(data.created_at).toLocaleString()}</dd>
+          <dt className="muted">Referred by</dt>
+          <dd style={{ margin: 0 }}>
+            {data.referred_by ? (
+              <Link to={`/users/${data.referred_by}`}>#{data.referred_by}</Link>
+            ) : (
+              '—'
+            )}
+          </dd>
+        </dl>
+      </Card>
+
+      <Card title="Referral codes">
+        {(data.referral_codes || []).length === 0 ? (
+          <p className="muted" style={{ margin: 0 }}>
+            No referral codes for this account yet.
+          </p>
+        ) : (
+          <div className="chip-row">
+            {data.referral_codes.map((c) => (
+              <span key={c.code} className="chip" style={{ fontFamily: 'ui-monospace, monospace', letterSpacing: 1 }}>
+                {c.code}
+              </span>
+            ))}
+          </div>
+        )}
+      </Card>
+    </div>
+  )
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div
+      style={{
+        background: 'var(--surface)',
+        border: '1px solid var(--line)',
+        borderRadius: 'var(--radius)',
+        padding: '14px 16px',
+        boxShadow: 'var(--shadow)',
+      }}
+    >
+      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>{label}</div>
+      <div style={{ marginTop: 6, fontSize: 18, fontWeight: 800 }}>{value}</div>
+    </div>
+  )
+}

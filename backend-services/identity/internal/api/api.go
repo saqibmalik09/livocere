@@ -36,7 +36,9 @@ type handlers struct {
 	calls     *call.Service
 	live      *broadcast.Service
 	covers    *media.LiveCovers // nil: cover upload answers 503
+	gifts     *media.GiftAssets // nil: gift uploads answer 503
 	store     *store.Store
+	ids       func() int64
 	// mediaBase is the public prefix clients put in front of relative media
 	// keys; reported in /v1/config, never stored in a row.
 	mediaBase string
@@ -56,7 +58,9 @@ type Deps struct {
 	Calls          *call.Service
 	Live           *broadcast.Service
 	LiveCovers     *media.LiveCovers
+	GiftAssets     *media.GiftAssets
 	Store          *store.Store
+	IDs            func() int64
 	MediaBase      string
 	ReconnectGrace time.Duration
 }
@@ -66,7 +70,8 @@ func New(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	h := &handlers{
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
-		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, covers: d.LiveCovers, store: d.Store,
+		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, covers: d.LiveCovers,
+		gifts: d.GiftAssets, store: d.Store, ids: d.IDs,
 		mediaBase: d.MediaBase, reconnectGrace: d.ReconnectGrace,
 	}
 
@@ -277,6 +282,21 @@ func New(d Deps) http.Handler {
 	put("/v1/rbac/referral/settings", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.referralSettingsPut)))
 	get("/v1/rbac/me/codes", readLimit, h.authed(h.requirePerm("admin.view_dashboard", h.myReferralCodes)))
 	get("/v1/rbac/me/downline", readLimit, h.authed(h.requirePerm("admin.view_network", h.myDownline)))
+
+	// Admin: users directory
+	get("/v1/admin/users", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUsersList)))
+	get("/v1/admin/users/{id}", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserGet)))
+
+	// Admin: gift catalog
+	get("/v1/admin/gift-categories", readLimit, h.authed(h.requirePerm("finance.manage_gifts", h.giftCategoriesList)))
+	post("/v1/admin/gift-categories", loginLimit, h.authed(h.requirePerm("finance.manage_gifts", h.giftCategoryCreate)))
+	patch("/v1/admin/gift-categories/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_gifts", h.giftCategoryUpdate)))
+	get("/v1/admin/gifts", readLimit, h.authed(h.requirePerm("finance.manage_gifts", h.giftsList)))
+	get("/v1/admin/gifts/{id}", readLimit, h.authed(h.requirePerm("finance.manage_gifts", h.giftGet)))
+	post("/v1/admin/gifts", loginLimit, h.authed(h.requirePerm("finance.manage_gifts", h.giftCreate)))
+	patch("/v1/admin/gifts/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_gifts", h.giftUpdate)))
+	del("/v1/admin/gifts/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_gifts", h.giftDelete)))
+	put("/v1/admin/gifts/upload", partLimit, h.authed(h.requirePerm("finance.manage_gifts", h.giftUpload)))
 
 	// App settings: FCM service-account JSON in DB (dashboard-editable).
 	get("/v1/admin/settings/push/fcm", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFCMGet)))

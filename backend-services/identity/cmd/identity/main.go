@@ -223,6 +223,11 @@ func serve() error {
 		slog.Error("media: live covers disabled", "err", err)
 		covers = nil
 	}
+	giftAssets, err := media.NewGiftAssets(objects, cfg.Media.WorkDir, 0)
+	if err != nil {
+		slog.Error("media: gift assets disabled", "err", err)
+		giftAssets = nil
+	}
 
 	// Chat: messages fan out on the same hub as everything else (one stream per
 	// device); attachments land under their own prefix in the object store; the
@@ -276,7 +281,8 @@ func serve() error {
 		Addr: cfg.Addr,
 		Handler: api.New(api.Deps{
 			Auth: svc, Settings: cache, Profiles: profiles, Media: mediaSvc, Chat: chatSvc,
-			Games: gamesSvc, Calls: callSvc, Live: liveSvc, LiveCovers: covers, Store: st, MediaBase: cfg.Media.PublicBase,
+			Games: gamesSvc, Calls: callSvc, Live: liveSvc, LiveCovers: covers, GiftAssets: giftAssets,
+			Store: st, IDs: ids.Next, MediaBase: cfg.Media.PublicBase,
 			ReconnectGrace: time.Duration(rtc.ReconnectGraceSec) * time.Second,
 		}),
 		// Header read stays tight so slowloris cannot hold sockets open.
