@@ -444,6 +444,199 @@ func (s *Service) ApplyRoleApplication(ctx context.Context, in RoleApplicationIn
 	return nil
 }
 
+// ShiftDownlinePreview is shown before confirming a bulk downline move.
+type ShiftDownlinePreview struct {
+	From          store.UserBrief      `json:"from"`
+	To            store.UserBrief      `json:"to"`
+	FromRoleSlug  string               `json:"from_role_slug"`
+	FromRoleName  string               `json:"from_role_name"`
+	ToRoleSlug    string               `json:"to_role_slug"`
+	ToRoleName    string               `json:"to_role_name"`
+	Mode          string               `json:"mode"` // same_role | other_role
+	DownlineCount int                  `json:"downline_count"`
+	Downlines     []store.DownlineMember `json:"downlines"`
+}
+
+// ShiftDownlineInput moves every direct downline from one upline to another.
+type ShiftDownlineInput struct {
+	FromUserID int64
+	ToUserID   int64
+	ToRoleSlug string // role the destination holds / issues codes for
+	Mode       string // same_role | other_role
+	ActorID    int64
+}
+
+// PreviewShiftDownlines loads from/to + downline list for the confirmation UI.
+func (s *Service) PreviewShiftDownlines(ctx context.Context, in ShiftDownlineInput) (ShiftDownlinePreview, error) {
+	prev, err := s.buildShiftPreview(ctx, in)
+	return prev, err
+}
+
+// ShiftDownlines re-homes all direct downlines under to_user with a fresh referral code.
+func (s *Service) ShiftDownlines(ctx context.Context, in ShiftDownlineInput) (ShiftDownlinePreview, error) {
+	prev, err := s.buildShiftPreview(ctx, in)
+	if err != nil {
+		return ShiftDownlinePreview{}, err
+	}
+	toRole, ok := s.ref.RoleBySlug(in.ToRoleSlug)
+	if !ok {
+		return ShiftDownlinePreview{}, httpx.E(http.StatusBadRequest, "unknown_role", "Destination role does not exist.")
+	}
+	code, err := s.EnsureReferralCode(ctx, in.ToUserID, toRole.ID)
+	if err != nil {
+		return ShiftDownlinePreview{}, fmt.Errorf("destination referral code: %w", err)
+	}
+	n, err := s.store.TransferAllDownlines(ctx, in.FromUserID, in.ToUserID, code.Code)
+	if err != nil {
+		return ShiftDownlinePreview{}, fmt.Errorf("transfer downlines: %w", err)
+	}
+	s.attempts.Log(store.Attempt{
+		Kind: store.KindRoleChange, UserID: in.FromUserID, Outcome: store.OutcomeOK,
+		Message: fmt.Sprintf("shifted %d downlines to %d (role %s) by %d", n, in.ToUserID, toRole.Slug, in.ActorID),
+	})
+	prev.DownlineCount = int(n)
+	// Refresh list under the new upline is empty for "from"; keep preview of what moved.
+	return prev, nil
+}
+
+func (s *Service) buildShiftPreview(ctx context.Context, in ShiftDownlineInput) (ShiftDownlinePreview, error) {
+	if in.FromUserID < 1 || in.ToUserID < 1 {
+		return ShiftDownlinePreview{}, httpx.E(http.StatusBadRequest, "invalid_user", "Pick both the current and destination accounts.")
+	}
+	if in.FromUserID == in.ToUserID {
+		return ShiftDownlinePreview{}, httpx.E(http.StatusBadRequest, "invalid_destination", "Destination must be a different account.")
+	}
+	mode := strings.TrimSpace(in.Mode)
+	if mode != "same_role" && mode != "other_role" {
+		mode = "same_role"
+	}
+	toRole, ok := s.ref.RoleBySlug(strings.TrimSpace(in.ToRoleSlug))
+	if !ok {
+		return ShiftDownlinePreview{}, httpx.E(http.StatusBadRequest, "unknown_role", "Destination role does not exist.")
+	}
+	holds, err := s.store.UserHoldsRole(ctx, in.ToUserID, toRole.ID)
+	if err != nil {
+		return ShiftDownlinePreview{}, err
+	}
+	if !holds {
+		return ShiftDownlinePreview{}, httpx.E(http.StatusUnprocessableEntity, "destination_wrong_role",
+			fmt.Sprintf("Destination must hold the %s role.", toRole.Name))
+	}
+
+	from, err := s.store.GetUserBrief(ctx, in.FromUserID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return ShiftDownlinePreview{}, httpx.E(http.StatusNotFound, "user_not_found", "Current account not found.")
+		}
+		return ShiftDownlinePreview{}, err
+	}
+	to, err := s.store.GetUserBrief(ctx, in.ToUserID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return ShiftDownlinePreview{}, httpx.E(http.StatusNotFound, "user_not_found", "Destination account not found.")
+		}
+		return ShiftDownlinePreview{}, err
+	}
+
+	codes, err := s.store.ListReferralCodesForUser(ctx, in.FromUserID)
+	if err != nil {
+		return ShiftDownlinePreview{}, err
+	}
+	fromRoleSlug, fromRoleName := "", ""
+	if len(codes) > 0 {
+		if r, ok := s.ref.RoleByID(codes[0].RoleID); ok {
+			fromRoleSlug, fromRoleName = r.Slug, r.Name
+		}
+	}
+	if fromRoleSlug == "" {
+		// Fall back: any role they hold that can refer.
+		grants, gerr := s.store.UserGrants(ctx, in.FromUserID)
+		if gerr == nil {
+			for _, g := range grants {
+				if r, ok := s.ref.RoleByID(g.RoleID); ok && len(r.ReferralTargets) > 0 {
+					fromRoleSlug, fromRoleName = r.Slug, r.Name
+					break
+				}
+			}
+		}
+	}
+	if mode == "same_role" && fromRoleSlug != "" && fromRoleSlug != toRole.Slug {
+		return ShiftDownlinePreview{}, httpx.E(http.StatusUnprocessableEntity, "role_mismatch",
+			"Continue with current role requires a destination with the same role.")
+	}
+
+	downlines, err := s.store.ListDownline(ctx, in.FromUserID, nil, 0, 200)
+	if err != nil {
+		return ShiftDownlinePreview{}, err
+	}
+	count, err := s.store.CountDownline(ctx, in.FromUserID)
+	if err != nil {
+		return ShiftDownlinePreview{}, err
+	}
+	if count == 0 {
+		return ShiftDownlinePreview{}, httpx.E(http.StatusUnprocessableEntity, "no_downline",
+			"This account has no downline to shift.")
+	}
+
+	return ShiftDownlinePreview{
+		From: from, To: to,
+		FromRoleSlug: fromRoleSlug, FromRoleName: fromRoleName,
+		ToRoleSlug: toRole.Slug, ToRoleName: toRole.Name,
+		Mode: mode, DownlineCount: count, Downlines: downlines,
+	}, nil
+}
+
+// ShiftSourceView is loaded when opening the Shift flow for one account.
+type ShiftSourceView struct {
+	User          store.UserBrief        `json:"user"`
+	RoleSlug      string                 `json:"role_slug"`
+	RoleName      string                 `json:"role_name"`
+	RoleID        int16                  `json:"role_id"`
+	DownlineCount int                    `json:"downline_count"`
+	Downlines     []store.DownlineMember `json:"downlines"`
+}
+
+// ShiftSource loads the account + downlines for the Shift UI.
+func (s *Service) ShiftSource(ctx context.Context, userID int64) (ShiftSourceView, error) {
+	u, err := s.store.GetUserBrief(ctx, userID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return ShiftSourceView{}, httpx.E(http.StatusNotFound, "user_not_found", "No such account.")
+		}
+		return ShiftSourceView{}, err
+	}
+	codes, err := s.store.ListReferralCodesForUser(ctx, userID)
+	if err != nil {
+		return ShiftSourceView{}, err
+	}
+	view := ShiftSourceView{User: u}
+	if len(codes) > 0 {
+		if r, ok := s.ref.RoleByID(codes[0].RoleID); ok {
+			view.RoleSlug, view.RoleName, view.RoleID = r.Slug, r.Name, r.ID
+		}
+	}
+	if view.RoleSlug == "" {
+		grants, gerr := s.store.UserGrants(ctx, userID)
+		if gerr == nil {
+			for _, g := range grants {
+				if r, ok := s.ref.RoleByID(g.RoleID); ok && len(r.ReferralTargets) > 0 {
+					view.RoleSlug, view.RoleName, view.RoleID = r.Slug, r.Name, r.ID
+					break
+				}
+			}
+		}
+	}
+	view.Downlines, err = s.store.ListDownline(ctx, userID, nil, 0, 200)
+	if err != nil {
+		return ShiftSourceView{}, err
+	}
+	view.DownlineCount, err = s.store.CountDownline(ctx, userID)
+	if err != nil {
+		return ShiftSourceView{}, err
+	}
+	return view, nil
+}
+
 func (s *Service) resolvePermIDs(slugs []string) ([]int16, error) {
 	ids := make([]int16, 0, len(slugs))
 	seen := make(map[int16]struct{}, len(slugs))

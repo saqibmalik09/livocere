@@ -263,6 +263,71 @@ func (h *handlers) roleApplicationCreate(w http.ResponseWriter, r *http.Request,
 	httpx.WriteJSON(w, http.StatusOK, "Role assigned.", map[string]bool{"assigned": true})
 }
 
+func (h *handlers) roleApplicationShiftSource(w http.ResponseWriter, r *http.Request, _ principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	view, err := h.svc.ShiftSource(r.Context(), id)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", view)
+}
+
+func (h *handlers) roleApplicationShiftPreview(w http.ResponseWriter, r *http.Request, p principal) {
+	in, err := parseShiftInput(w, r, p)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	prev, err := h.svc.PreviewShiftDownlines(r.Context(), in)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", prev)
+}
+
+func (h *handlers) roleApplicationShiftConfirm(w http.ResponseWriter, r *http.Request, p principal) {
+	in, err := parseShiftInput(w, r, p)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	prev, err := h.svc.ShiftDownlines(r.Context(), in)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Downline shifted.", prev)
+}
+
+func parseShiftInput(w http.ResponseWriter, r *http.Request, p principal) (auth.ShiftDownlineInput, error) {
+	var req struct {
+		FromUserID string `json:"from_user_id"`
+		ToUserID   string `json:"to_user_id"`
+		ToRole     string `json:"to_role"`
+		Mode       string `json:"mode"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		return auth.ShiftDownlineInput{}, err
+	}
+	fromID, err := strconv.ParseInt(strings.TrimSpace(req.FromUserID), 10, 64)
+	if err != nil || fromID < 1 {
+		return auth.ShiftDownlineInput{}, httpx.E(http.StatusBadRequest, "invalid_user", "Pick the current account.")
+	}
+	toID, err := strconv.ParseInt(strings.TrimSpace(req.ToUserID), 10, 64)
+	if err != nil || toID < 1 {
+		return auth.ShiftDownlineInput{}, httpx.E(http.StatusBadRequest, "invalid_user", "Pick the destination account.")
+	}
+	return auth.ShiftDownlineInput{
+		FromUserID: fromID, ToUserID: toID, ToRoleSlug: req.ToRole, Mode: req.Mode, ActorID: p.UserID,
+	}, nil
+}
+
 func pathSmallID(r *http.Request) (int16, error) {
 	raw := r.PathValue("id")
 	n, err := strconv.ParseInt(raw, 10, 16)

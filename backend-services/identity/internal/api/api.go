@@ -288,6 +288,9 @@ func New(d Deps) http.Handler {
 	post("/v1/admin/role-applications", loginLimit, h.authed(h.requirePerm("admin.assign_roles", h.roleApplicationCreate)))
 	get("/v1/admin/roles/{id}/members", readLimit, h.authed(h.requirePerm("admin.assign_roles", h.roleMembers)))
 	get("/v1/admin/role-applications/users", readLimit, h.authed(h.requirePerm("admin.assign_roles", h.adminAccountsSearch)))
+	get("/v1/admin/role-applications/users/{id}/shift", readLimit, h.authed(h.requirePerm("admin.assign_roles", h.roleApplicationShiftSource)))
+	post("/v1/admin/role-applications/shift/preview", loginLimit, h.authed(h.requirePerm("admin.assign_roles", h.roleApplicationShiftPreview)))
+	post("/v1/admin/role-applications/shift", loginLimit, h.authed(h.requirePerm("admin.assign_roles", h.roleApplicationShiftConfirm)))
 
 	// Admin: users directory
 	get("/v1/admin/users", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUsersList)))

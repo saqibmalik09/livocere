@@ -24,6 +24,7 @@ type DownlineMember struct {
 	UserID    int64     `json:"user_id,string"`
 	Username  string    `json:"username"`
 	FullName  string    `json:"full_name"`
+	Email     string    `json:"email,omitempty"`
 	RoleID    int16     `json:"role_id"`
 	RoleSlug  string    `json:"role_slug"`
 	RoleName  string    `json:"role_name"`
@@ -228,7 +229,8 @@ func (s *Store) ListDownline(ctx context.Context, uplineID int64, afterAt *time.
 	var err error
 	if afterAt == nil {
 		rows, err = s.pool.Query(ctx,
-			`SELECT u.id, u.username, COALESCE(p.full_name, ''), rf.role_id, r.slug, r.name, rf.created_at
+			`SELECT u.id, u.username, COALESCE(p.full_name, ''), COALESCE(u.email::text, ''),
+			        rf.role_id, r.slug, r.name, rf.created_at
 			 FROM user_referrals rf
 			 JOIN users u ON u.id = rf.user_id
 			 LEFT JOIN profiles p ON p.user_id = u.id
@@ -240,7 +242,8 @@ func (s *Store) ListDownline(ctx context.Context, uplineID int64, afterAt *time.
 		)
 	} else {
 		rows, err = s.pool.Query(ctx,
-			`SELECT u.id, u.username, COALESCE(p.full_name, ''), rf.role_id, r.slug, r.name, rf.created_at
+			`SELECT u.id, u.username, COALESCE(p.full_name, ''), COALESCE(u.email::text, ''),
+			        rf.role_id, r.slug, r.name, rf.created_at
 			 FROM user_referrals rf
 			 JOIN users u ON u.id = rf.user_id
 			 LEFT JOIN profiles p ON p.user_id = u.id
@@ -259,10 +262,59 @@ func (s *Store) ListDownline(ctx context.Context, uplineID int64, afterAt *time.
 	out := make([]DownlineMember, 0, limit)
 	for rows.Next() {
 		var m DownlineMember
-		if err := rows.Scan(&m.UserID, &m.Username, &m.FullName, &m.RoleID, &m.RoleSlug, &m.RoleName, &m.JoinedAt); err != nil {
+		if err := rows.Scan(&m.UserID, &m.Username, &m.FullName, &m.Email, &m.RoleID, &m.RoleSlug, &m.RoleName, &m.JoinedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// CountDownline returns how many people report directly under this upline.
+func (s *Store) CountDownline(ctx context.Context, uplineID int64) (int, error) {
+	var n int
+	err := s.pool.QueryRow(ctx,
+		`SELECT count(*)::int FROM user_referrals WHERE referred_by = $1`, uplineID,
+	).Scan(&n)
+	return n, err
+}
+
+// TransferAllDownlines moves every direct downline from fromID to toID with a new referral code.
+// Each downline keeps their own role_id; only the upline link changes.
+func (s *Store) TransferAllDownlines(ctx context.Context, fromID, toID int64, newCode string) (int64, error) {
+	if fromID == toID {
+		return 0, errors.New("from and to must differ")
+	}
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE user_referrals
+		 SET referred_by = $2, code_used = $3, created_at = now()
+		 WHERE referred_by = $1`,
+		fromID, toID, newCode,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+// UserBrief is a small public profile for admin previews.
+type UserBrief struct {
+	ID       int64  `json:"id,string"`
+	Username string `json:"username"`
+	FullName string `json:"full_name"`
+	Email    string `json:"email,omitempty"`
+}
+
+// GetUserBrief loads username / name / email for one account.
+func (s *Store) GetUserBrief(ctx context.Context, userID int64) (UserBrief, error) {
+	var b UserBrief
+	err := s.pool.QueryRow(ctx,
+		`SELECT u.id, u.username, COALESCE(p.full_name, ''), COALESCE(u.email::text, '')
+		 FROM users u LEFT JOIN profiles p ON p.user_id = u.id
+		 WHERE u.id = $1`, userID,
+	).Scan(&b.ID, &b.Username, &b.FullName, &b.Email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return UserBrief{}, ErrNotFound
+	}
+	return b, err
 }

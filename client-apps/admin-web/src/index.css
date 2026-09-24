@@ -1414,3 +1414,121 @@ img {
     align-self: flex-start;
   }
 }
+
+.ra-suggest-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ra-suggest-list li:last-child .ra-suggest-row {
+  border-bottom: none;
+}
+
+.ra-suggest-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font-size: 13px;
+}
+
+.ra-suggest-main:hover {
+  background: var(--accent-soft);
+}
+
+.ra-suggest-list > li > button {
+  border-bottom: none;
+}
+
+.ra-suggest-row .btn,
+.ra-suggest-row button[class*='Button'],
+.ra-picked-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding-right: 6px;
+}
+
+.ra-mode-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ra-mode {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  cursor: pointer;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.ra-mode span {
+  font-weight: 400;
+  font-size: 12px;
+}
+
+.ra-mode.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.ra-mode:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ra-preview {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--wash);
+  min-width: 0;
+}
+
+.ra-preview-head {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 10px;
+  align-items: start;
+  font-size: 13px;
+}
+
+.ra-preview-arrow {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--accent);
+  padding-top: 14px;
+}
+
+@media (max-width: 640px) {
+  .ra-preview-head {
+    grid-template-columns: 1fr;
+  }
+  .ra-preview-arrow {
+    padding: 0;
+    text-align: center;
+  }
+  .ra-suggest-row {
+    flex-wrap: wrap;
+  }
+}
