@@ -410,3 +410,45 @@ func (h *handlers) liveGuest(w http.ResponseWriter, r *http.Request, p principal
 	}
 	httpx.WriteJSON(w, http.StatusOK, "Invited.", nil)
 }
+
+// liveChat: one line into the room. Body: {"text","client_id"}. Ephemeral —
+// fanned out on live_chat, never stored. client_id settles the sender's bubble.
+func (h *handlers) liveChat(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		Text     string `json:"text"`
+		ClientID string `json:"client_id"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	line, err := h.live.Chat(r.Context(), p.UserID, id, req.Text, req.ClientID)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Sent.", map[string]any{"message": line})
+}
+
+// livePeople: who is in the room. Query: limit, cursor (joined_at_ms of the
+// last viewer on the previous page). Reply: {"items":[…],"viewers":n}.
+func (h *handlers) livePeople(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	cursor, _ := strconv.ParseInt(r.URL.Query().Get("cursor"), 10, 64)
+	people, err := h.live.People(r.Context(), p.UserID, id, cursor, limit)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", people)
+}

@@ -50,11 +50,17 @@ const (
 	KindGuest     = "live_guest"     // viewer: you may publish (token)
 	KindEnded     = "live_ended"     // host devices, guests, viewers: room closed
 	KindDirectory = "live_directory" // Live-tab watchers: room upsert / remove
+	KindHost      = "live_host"      // room: the host went quiet / came back
+	KindChat      = "live_chat"      // room: one chat line
 )
 
 const (
 	viewerTTL     = 75 * time.Second  // no heartbeat → not counted
 	hostGrace     = 180 * time.Second // no host heartbeat → host_lost
+	// hostQuiet: one missed host beat (they beat every 15 s). The picture has
+	// already frozen for everyone watching, so this is when the room is told
+	// it is the host's link that went, not theirs.
+	hostQuiet = 25 * time.Second
 	// hostAway: three missed host beats. The room stays open for the host to
 	// come back, but a card nobody can watch leaves the listing now — a
 	// killed app must not sit "live" on the front page for three minutes.
@@ -79,6 +85,16 @@ const (
 	// bcrypt cost 10 ≈ 60 ms per check; with the per-user attempt limiter
 	// below, guessing a room password from a phone is not a strategy.
 	passwordCost = 10
+
+	maxChatRunes = 200
+	// A chat line goes to the host, the stage, and this many viewers. Every
+	// room we can hold on the SFU path is far below the cap; past it the map
+	// order samples the audience, which is what a stadium-sized room needs —
+	// one message must never be a hundred thousand sends on a request path.
+	maxChatFanout = 5_000
+	// Name/avatar of people who chat, per room, so a line is not a read.
+	maxChatBriefs = 5_000
+	maxPeoplePage = 100
 )
 
 // Config is operator policy.
@@ -119,6 +135,9 @@ type Service struct {
 	// passTries bounds password attempts per viewer: a person mistypes a
 	// few times a minute; a script does not get to try more.
 	passTries *httpx.RateLimiter
+	// chatTries is per person across rooms: fast enough to hold a
+	// conversation, slow enough that one account cannot flood a broadcast.
+	chatTries *httpx.RateLimiter
 
 	stop    chan struct{}
 	stopped chan struct{}
@@ -126,8 +145,9 @@ type Service struct {
 }
 
 type presence struct {
-	seen int64 // unix ms
-	mode string
+	seen   int64 // unix ms
+	joined int64 // unix ms, first join — orders the room's people list
+	mode   string
 }
 
 type room struct {
@@ -148,6 +168,7 @@ type room struct {
 	joins    atomic.Int64
 	sfuSeats atomic.Int64
 	hostSeen atomic.Int64 // unix ms
+	quiet    atomic.Bool  // host missed a beat: the room is told the picture froze
 	hidden   atomic.Bool  // host away: out of the listing until the next beat
 	lastPush atomic.Int64 // unix ms, host frame
 	lastDir  atomic.Int64 // unix ms, directory frame
@@ -158,6 +179,11 @@ type room struct {
 	present map[int64]*presence
 	unique  map[int64]struct{}
 	guests  map[int64]struct{}
+
+	// Name and avatar of everyone who has chatted here, so a line costs no
+	// read. Bounded: past maxChatBriefs the next chatter pays one lookup.
+	bmu    sync.Mutex
+	briefs map[int64]Person
 }
 
 // New builds the service.
@@ -177,6 +203,7 @@ func New(d Deps) *Service {
 		open: make(map[int64]*room), byHost: make(map[int64]int64),
 		watchers:  make(map[int64]int64),
 		passTries: httpx.NewRateLimiter(10, 5, 200_000),
+		chatTries: httpx.NewRateLimiter(30, 6, 200_000),
 		stop:      make(chan struct{}), stopped: make(chan struct{}),
 	}
 }
@@ -221,6 +248,40 @@ type RoomView struct {
 	// Locked: joining needs the host's password (the card shows a lock; the
 	// tap opens a prompt). The password itself never leaves the server.
 	Locked bool `json:"locked"`
+	// HostAway: the host has missed a heartbeat, so the picture everyone is
+	// watching is frozen on their side. Carried on the view as well as the
+	// live_host event, so someone who joins mid-gap is told the same thing.
+	HostAway bool `json:"host_away"`
+}
+
+// Person is somebody in the room: the host, a guest on stage, or a viewer.
+type Person struct {
+	ID        string `json:"id"`
+	Username  string `json:"username"`
+	FullName  string `json:"full_name"`
+	AvatarURL string `json:"avatar_url,omitempty"`
+	// Role: host | guest | viewer.
+	Role       string `json:"role"`
+	JoinedAtMs int64  `json:"joined_at_ms,omitempty"`
+}
+
+// People is the room's roster page: who is here, and how many in total.
+type People struct {
+	Items   []Person `json:"items"`
+	Viewers int64    `json:"viewers"`
+}
+
+// ChatLine is one line of room chat. Chat is ephemeral: it is fanned out to
+// the people in the room and never stored, so a broadcast costs no writes.
+type ChatLine struct {
+	ID     string `json:"id"`
+	RoomID string `json:"room_id"`
+	// ClientID echoes the sender's own id so their optimistic bubble settles
+	// instead of showing twice.
+	ClientID string `json:"client_id,omitempty"`
+	User     Person `json:"user"`
+	Text     string `json:"text"`
+	AtMs     int64  `json:"at_ms"`
 }
 
 // Summary is the host's end card and the row's final numbers.
@@ -415,7 +476,11 @@ func (s *Service) Heartbeat(user, roomID int64, mode string) Heartbeat {
 	if user == r.host {
 		r.hostSeen.Store(now)
 		r.dirty.Store(true)
-		// Back from a gap long enough to have been delisted: relist.
+		// Back from a gap: tell the room the picture is coming back before
+		// anything else, then relist if the gap was long enough to delist.
+		if r.quiet.CompareAndSwap(true, false) && !r.ended.Load() {
+			s.hostState(r, false)
+		}
 		if r.hidden.CompareAndSwap(true, false) && !r.ended.Load() {
 			s.directory("upsert", s.view(r))
 		}
@@ -429,7 +494,7 @@ func (s *Service) Heartbeat(user, roomID int64, mode string) Heartbeat {
 		} else {
 			// Presence expired (long background) and the player is still up:
 			// count them again without a second join.
-			r.present[user] = &presence{seen: now, mode: mode}
+			r.present[user] = &presence{seen: now, joined: now, mode: mode}
 			r.viewers.Store(int64(len(r.present)))
 		}
 		r.pmu.Unlock()
@@ -548,7 +613,11 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, password strin
 		if was && prev.mode == "sfu" {
 			r.sfuSeats.Add(-1) // seat re-issued below
 		}
-		r.present[viewer] = &presence{seen: now, mode: res.Mode}
+		joined := now
+		if was && prev.joined > 0 {
+			joined = prev.joined // a player restart is not a new arrival
+		}
+		r.present[viewer] = &presence{seen: now, joined: joined, mode: res.Mode}
 		if res.Mode == "sfu" {
 			r.sfuSeats.Add(1)
 		}
@@ -717,6 +786,11 @@ func (s *Service) sweep() {
 			s.close(r, "host_lost")
 			continue
 		}
+		if nowMs-r.hostSeen.Load() > hostQuiet.Milliseconds() {
+			if r.quiet.CompareAndSwap(false, true) {
+				s.hostState(r, true)
+			}
+		}
 		if nowMs-r.hostSeen.Load() > hostAway.Milliseconds() {
 			if r.hidden.CompareAndSwap(false, true) {
 				s.directory("remove", s.view(r))
@@ -818,6 +892,7 @@ func newRoom(id, host int64, kind, title string, started time.Time, cover, tint 
 		id: id, host: host, kind: kind, title: title, started: started,
 		name: "live-" + strconv.FormatInt(id, 10), coverURL: cover, tint: tint, hostInfo: brief,
 		present: make(map[int64]*presence, 64), unique: make(map[int64]struct{}, 64), guests: map[int64]struct{}{},
+		briefs: make(map[int64]Person, 32),
 	}
 }
 
@@ -1029,8 +1104,260 @@ func (s *Service) view(r *room) RoomView {
 		StartedAt: r.started.UTC().Format(time.RFC3339Nano), StartedAtMs: r.started.UnixMilli(),
 		DurationSeconds: int64(time.Since(r.started) / time.Second),
 		Viewers: r.viewers.Load(), PeakViewers: r.peak.Load(), Guests: guests, Live: !r.ended.Load(),
-		Audience: r.audience, Locked: r.passHash != "",
+		Audience: r.audience, Locked: r.passHash != "", HostAway: r.quiet.Load(),
 	}
+}
+
+// hostState tells everyone in the room the host went quiet or came back.
+// Runs off the caller's path: a busy room is thousands of channel sends.
+func (s *Service) hostState(r *room, away bool) {
+	now := time.Now().UnixMilli()
+	ev := live.Event{Kind: KindHost, Rev: now, Data: map[string]any{
+		"room_id": id64(r.id), "away": away,
+	}}
+	go s.fanoutRoom(r, ev, 0)
+}
+
+// fanoutRoom publishes ev to the host, guests and present viewers. skip is
+// the sender (chat) who already has the optimistic line. Cap maxChatFanout
+// so one line never becomes a stadium of sends on a request path.
+func (s *Service) fanoutRoom(r *room, ev live.Event, skip int64) {
+	r.pmu.Lock()
+	n := 1 + len(r.guests) + len(r.present)
+	if n > maxChatFanout+1 {
+		n = maxChatFanout + 1
+	}
+	targets := make([]int64, 0, n)
+	if r.host != skip {
+		targets = append(targets, r.host)
+	}
+	for g := range r.guests {
+		if g == skip || g == r.host {
+			continue
+		}
+		targets = append(targets, g)
+		if len(targets) >= maxChatFanout {
+			break
+		}
+	}
+	if len(targets) < maxChatFanout {
+		for v := range r.present {
+			if v == skip {
+				continue
+			}
+			if _, isGuest := r.guests[v]; isGuest {
+				continue
+			}
+			targets = append(targets, v)
+			if len(targets) >= maxChatFanout {
+				break
+			}
+		}
+	}
+	r.pmu.Unlock()
+	for _, u := range targets {
+		s.hub.Publish(u, ev)
+	}
+}
+
+// Chat posts one line into the room. Ephemeral: fanned out, never stored.
+// clientID is echoed so the sender's optimistic bubble settles.
+func (s *Service) Chat(ctx context.Context, user, roomID int64, text, clientID string) (ChatLine, error) {
+	r := s.get(roomID)
+	if r == nil {
+		return ChatLine{}, errGone()
+	}
+	if user != r.host && !r.isInside(user) {
+		return ChatLine{}, httpx.E(http.StatusForbidden, "not_in_room", "Join the live to chat.")
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ChatLine{}, httpx.E(http.StatusBadRequest, "empty", "Type something to send.")
+	}
+	if len([]rune(text)) > maxChatRunes {
+		return ChatLine{}, httpx.E(http.StatusBadRequest, "too_long", "That message is too long.")
+	}
+	if !s.chatTries.Allow(id64(user)) {
+		return ChatLine{}, httpx.E(http.StatusTooManyRequests, "too_fast", "Slow down a moment.")
+	}
+	clientID = strings.TrimSpace(clientID)
+	if len(clientID) > 64 {
+		clientID = clientID[:64]
+	}
+	person, err := s.personOf(ctx, r, user)
+	if err != nil {
+		return ChatLine{}, mapErr(err)
+	}
+	now := time.Now().UnixMilli()
+	line := ChatLine{
+		ID: id64(s.ids()), RoomID: id64(r.id), ClientID: clientID,
+		User: person, Text: text, AtMs: now,
+	}
+	ev := live.Event{Kind: KindChat, Rev: now, Data: line}
+	// Sender gets the settled line on the reply; everyone else on the stream.
+	go s.fanoutRoom(r, ev, user)
+	return line, nil
+}
+
+// People lists who is in the room right now: host first, then guests, then
+// viewers newest-first, bounded. Cursor is the last joined_at_ms from the
+// previous page (0 = first page). Only people already inside may read it.
+func (s *Service) People(ctx context.Context, user, roomID int64, cursor int64, limit int) (People, error) {
+	r := s.get(roomID)
+	if r == nil {
+		return People{}, errGone()
+	}
+	if user != r.host && !r.isInside(user) {
+		return People{}, httpx.E(http.StatusForbidden, "not_in_room", "Join the live to see who is here.")
+	}
+	if limit <= 0 || limit > maxPeoplePage {
+		limit = 50
+	}
+
+	type row struct {
+		id, joined int64
+		role       string
+	}
+	r.pmu.Lock()
+	rows := make([]row, 0, 1+len(r.guests)+len(r.present))
+	rows = append(rows, row{id: r.host, joined: r.started.UnixMilli(), role: "host"})
+	for g := range r.guests {
+		if g == r.host {
+			continue
+		}
+		joined := r.started.UnixMilli()
+		if p, ok := r.present[g]; ok && p.joined > 0 {
+			joined = p.joined
+		}
+		rows = append(rows, row{id: g, joined: joined, role: "guest"})
+	}
+	for id, p := range r.present {
+		if id == r.host {
+			continue
+		}
+		if _, isGuest := r.guests[id]; isGuest {
+			continue
+		}
+		joined := p.joined
+		if joined == 0 {
+			joined = p.seen
+		}
+		rows = append(rows, row{id: id, joined: joined, role: "viewer"})
+	}
+	viewers := int64(len(r.present))
+	r.pmu.Unlock()
+
+	// Host, guests, then viewers by newest join. Cursor pages viewers only
+	// (host/guests always lead the first page).
+	sort.SliceStable(rows, func(i, j int) bool {
+		ri, rj := rows[i], rows[j]
+		rank := func(role string) int {
+			switch role {
+			case "host":
+				return 0
+			case "guest":
+				return 1
+			default:
+				return 2
+			}
+		}
+		if a, b := rank(ri.role), rank(rj.role); a != b {
+			return a < b
+		}
+		return ri.joined > rj.joined
+	})
+	if cursor > 0 {
+		kept := rows[:0]
+		for _, row := range rows {
+			if row.role == "viewer" && row.joined < cursor {
+				kept = append(kept, row)
+			}
+		}
+		rows = kept
+	}
+	if len(rows) > limit {
+		rows = rows[:limit]
+	}
+
+	ids := make([]int64, len(rows))
+	for i, row := range rows {
+		ids[i] = row.id
+	}
+	briefs, err := s.peopleBriefs(ctx, r, ids)
+	if err != nil {
+		return People{}, mapErr(err)
+	}
+	out := make([]Person, 0, len(rows))
+	for _, row := range rows {
+		p := briefs[row.id]
+		p.Role = row.role
+		p.JoinedAtMs = row.joined
+		out = append(out, p)
+	}
+	return People{Items: out, Viewers: viewers}, nil
+}
+
+func (s *Service) personOf(ctx context.Context, r *room, user int64) (Person, error) {
+	if user == r.host {
+		h := r.hostInfo
+		return Person{ID: h.ID, Username: h.Username, FullName: h.FullName, AvatarURL: h.AvatarURL, Role: "host"}, nil
+	}
+	r.bmu.Lock()
+	if p, ok := r.briefs[user]; ok {
+		r.bmu.Unlock()
+		return p, nil
+	}
+	r.bmu.Unlock()
+	m, err := s.peopleBriefs(ctx, r, []int64{user})
+	if err != nil {
+		return Person{}, err
+	}
+	p := m[user]
+	r.pmu.Lock()
+	if _, ok := r.guests[user]; ok {
+		p.Role = "guest"
+	} else {
+		p.Role = "viewer"
+	}
+	r.pmu.Unlock()
+	return p, nil
+}
+
+func (s *Service) peopleBriefs(ctx context.Context, r *room, ids []int64) (map[int64]Person, error) {
+	out := make(map[int64]Person, len(ids))
+	missing := make([]int64, 0, len(ids))
+	r.bmu.Lock()
+	for _, id := range ids {
+		if id == r.host {
+			h := r.hostInfo
+			out[id] = Person{ID: h.ID, Username: h.Username, FullName: h.FullName, AvatarURL: h.AvatarURL}
+			continue
+		}
+		if p, ok := r.briefs[id]; ok {
+			out[id] = p
+			continue
+		}
+		missing = append(missing, id)
+	}
+	r.bmu.Unlock()
+	if len(missing) == 0 {
+		return out, nil
+	}
+	authors, err := s.st.AuthorsByIDs(ctx, missing)
+	if err != nil {
+		return nil, err
+	}
+	r.bmu.Lock()
+	for _, id := range missing {
+		a := authors[id]
+		p := Person{ID: id64(id), Username: a.Username, FullName: a.FullName, AvatarURL: a.AvatarURL}
+		out[id] = p
+		if len(r.briefs) < maxChatBriefs {
+			r.briefs[id] = p
+		}
+	}
+	r.bmu.Unlock()
+	return out, nil
 }
 
 func (s *Service) hostBrief(ctx context.Context, host int64) (HostBrief, error) {

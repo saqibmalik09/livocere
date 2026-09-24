@@ -6,12 +6,15 @@ import android.view.View
 import androidx.compose.runtime.Immutable
 import app.xani.core.isolate.runFeature
 import app.xani.core.net.CallEvent
+import app.xani.core.net.LiveChatData
 import app.xani.core.net.LiveFeed
+import app.xani.core.net.LivePersonData
 import app.xani.core.net.LiveRoomData
 import app.xani.core.net.LiveSummaryData
 import app.xani.core.net.RoomJoinData
 import app.xani.core.net.Xani
 import app.xani.feature.call.rtc.RtcEngineFactory
+import app.xani.feature.profile.ProfileStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 enum class LiveRole { Host, Guest, Viewer }
 
@@ -55,6 +59,13 @@ data class LiveUi(
     val summary: LiveSummaryData? = null,
     /** Bumped when the media session behind the renderers is replaced; a remember key. */
     val mediaRev: Int = 0,
+    /**
+     * Host missed a heartbeat: their picture is frozen. Distinct from this
+     * device's own Reconnecting — the viewer is fine, the host is not.
+     */
+    val hostAway: Boolean = false,
+    /** Bounded room chat; newest last. Never grows past [ChatCap]. */
+    val chat: List<LiveChatData> = emptyList(),
 ) {
     val over: Boolean get() = phase == LivePhase.Ended || phase == LivePhase.Ending
 
@@ -70,6 +81,10 @@ data class LiveUi(
     fun elapsedSeconds(nowMs: Long = SystemClock.elapsedRealtime()): Long {
         if (syncAtMs == 0L) return 0L
         return syncDurationSeconds + ((nowMs - syncAtMs) / 1000L).coerceAtLeast(0L)
+    }
+
+    companion object {
+        const val ChatCap = 40
     }
 }
 
@@ -274,6 +289,51 @@ object LiveSession {
         scope.launch { Xani.calls.liveGuest(ui.roomId, userId) }
     }
 
+    /**
+     * Send a chat line. Optimistic: the bubble appears now and settles when
+     * the server echoes the same [clientId]. Empty / over-cap text is ignored.
+     */
+    fun sendChat(text: String) {
+        val ui = _state.value ?: return
+        if (ui.over || ui.roomId == 0L) return
+        val body = text.trim().take(200)
+        if (body.isEmpty()) return
+        val clientId = UUID.randomUUID().toString()
+        val me = ProfileStore.state.value
+        val optimistic = LiveChatData(
+            id = 0L,
+            roomId = ui.roomId,
+            clientId = clientId,
+            user = LivePersonData(
+                id = ProfileStore.currentUserId,
+                username = me.username,
+                fullName = me.displayName,
+                avatarUrl = me.avatarUrl,
+                role = when (ui.role) {
+                    LiveRole.Host -> "host"
+                    LiveRole.Guest -> "guest"
+                    LiveRole.Viewer -> "viewer"
+                },
+            ),
+            text = body,
+            atMs = System.currentTimeMillis(),
+        )
+        update { it.copy(chat = (it.chat + optimistic).takeLast(LiveUi.ChatCap)) }
+        val mine = session
+        val roomId = ui.roomId
+        scope.launch {
+            val r = Xani.calls.liveChat(roomId, body, clientId)
+            if (mine != session) return@launch
+            val line = r.value
+            if (r.ok && line != null) {
+                update { it.copy(chat = it.chat.settle(line)) }
+            } else if (!r.ok) {
+                // Drop the optimistic bubble so a refused send does not linger.
+                update { it.copy(chat = it.chat.filterNot { m -> m.clientId == clientId && m.id == 0L }) }
+            }
+        }
+    }
+
     fun localView(context: Context): View? = runFeature(null) { room?.localView(context) }
 
     /** Host's stream for SFU viewers/guests; null on the HLS path. */
@@ -291,6 +351,12 @@ object LiveSession {
             is CallEvent.LiveViewers -> if (e.roomId == ui.roomId) update {
                 it.copy(viewers = e.viewers, peakViewers = maxOf(it.peakViewers, e.viewers))
             }
+            is CallEvent.LiveHost -> if (e.roomId == ui.roomId && ui.role != LiveRole.Host) {
+                update { it.copy(hostAway = e.away, room = it.room.copy(hostAway = e.away)) }
+            }
+            is CallEvent.LiveChat -> if (e.message.roomId == ui.roomId) {
+                update { it.copy(chat = it.chat.settle(e.message)) }
+            }
             is CallEvent.LiveEnded -> if (e.roomId == ui.roomId && ui.phase != LivePhase.Ended) {
                 stopMedia()
                 update {
@@ -298,6 +364,7 @@ object LiveSession {
                         phase = LivePhase.Ended,
                         endReason = e.reason.ifBlank { "host_ended" },
                         summary = e.summary ?: it.summary,
+                        hostAway = false,
                     )
                 }
             }
@@ -418,10 +485,22 @@ object LiveSession {
                 when {
                     r.ok && data != null && !data.live -> {
                         stopMedia()
+                        // Prefer the server's summary when the stream carries one;
+                        // otherwise keep the clock we already synced so the end card
+                        // still shows how long the live ran.
                         update {
                             it.copy(
                                 phase = LivePhase.Ended,
                                 endReason = if (it.role == LiveRole.Host) "lost" else "host_ended",
+                                summary = it.summary ?: LiveSummaryData(
+                                    roomId = it.roomId,
+                                    durationSeconds = it.elapsedSeconds().toInt(),
+                                    peakViewers = it.peakViewers.toInt(),
+                                    totalJoins = 0,
+                                    uniqueViewers = 0,
+                                    reason = if (it.role == LiveRole.Host) "lost" else "host_ended",
+                                ),
+                                hostAway = false,
                             )
                         }
                         return@launch
@@ -429,7 +508,21 @@ object LiveSession {
                     r.ok && data != null -> update { it.synced(data.room) }
                     r.statusCode == 404 || r.statusCode == 410 -> {
                         stopMedia()
-                        update { it.copy(phase = LivePhase.Ended, endReason = "host_ended") }
+                        update {
+                            it.copy(
+                                phase = LivePhase.Ended,
+                                endReason = "host_ended",
+                                summary = it.summary ?: LiveSummaryData(
+                                    roomId = it.roomId,
+                                    durationSeconds = it.elapsedSeconds().toInt(),
+                                    peakViewers = it.peakViewers.toInt(),
+                                    totalJoins = 0,
+                                    uniqueViewers = 0,
+                                    reason = "host_ended",
+                                ),
+                                hostAway = false,
+                            )
+                        }
                         return@launch
                     }
                     else -> Unit // transport blip: keep the media session, try again next beat
@@ -444,11 +537,13 @@ object LiveSession {
         peakViewers = maxOf(peakViewers, room.viewers, room.peakViewers),
         syncDurationSeconds = room.durationSeconds,
         syncAtMs = SystemClock.elapsedRealtime(),
+        // Heartbeat carries host_away so a mid-gap join learns the same truth.
+        hostAway = if (role == LiveRole.Host) false else room.hostAway,
     )
 
     private fun fail(reason: String, message: String = "") {
         teardown()
-        update { it.copy(phase = LivePhase.Ended, endReason = reason, error = message) }
+        update { it.copy(phase = LivePhase.Ended, endReason = reason, error = message, hostAway = false) }
     }
 
     /** Media and timers stop; the state stays so the surface can show why. */
@@ -474,4 +569,13 @@ object LiveSession {
     private fun post(mine: Int, f: () -> Unit) {
         scope.launch { if (mine == session) runFeature(Unit, f) }
     }
+}
+
+/** Replace an optimistic bubble (same clientId, id=0) or append; never grow past the cap. */
+private fun List<LiveChatData>.settle(line: LiveChatData): List<LiveChatData> {
+    val i = indexOfFirst { it.clientId.isNotEmpty() && it.clientId == line.clientId }
+    val next = if (i >= 0) toMutableList().also { it[i] = line } else {
+        if (any { it.id != 0L && it.id == line.id }) this else this + line
+    }
+    return next.takeLast(LiveUi.ChatCap)
 }

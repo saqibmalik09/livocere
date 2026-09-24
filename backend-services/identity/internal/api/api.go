@@ -240,6 +240,8 @@ func New(d Deps) http.Handler {
 	// Keepalive every 15–20 s per device in a room; budget covers a household.
 	post("/v1/live/rooms/{id}/heartbeat", typeLimit, h.authed(h.liveHeartbeat))
 	post("/v1/live/rooms/{id}/guest", loginLimit, h.authed(h.liveGuest))
+	post("/v1/live/rooms/{id}/chat", typeLimit, h.authed(h.liveChat))
+	get("/v1/live/rooms/{id}/people", readLimit, h.authed(h.livePeople))
 
 	// ─── games (Wave tenant + catalog) ─────────────────────────────────────
 	// Catalog is an authenticated read so only signed-in users see playable

@@ -96,6 +96,14 @@ class Copy(private val lang: String) {
         const val LivePasswordJoin = "live.password_join"
         const val LivePasswordWrong = "live.password_wrong"
         const val LivePasswordCancel = "live.password_cancel"
+        const val LiveHostAway = "live.host_away"
+        const val LiveHostBack = "live.host_back"
+        const val LivePeopleTitle = "live.people_title"
+        const val LivePeopleEmpty = "live.people_empty"
+        const val LivePeopleHost = "live.people_host"
+        const val LivePeopleGuest = "live.people_guest"
+        const val LiveWatchEndedTitle = "live.watch_ended_title"
+        const val LiveWatchEndedDuration = "live.watch_ended_duration"
         const val GamesTitle = "games.title"
         const val GamesBody = "games.body"
         const val GamesRefresh = "games.refresh"
@@ -625,6 +633,14 @@ private val En = mapOf(
     Copy.LivePasswordJoin to "Join",
     Copy.LivePasswordWrong to "That password is not correct. Try again.",
     Copy.LivePasswordCancel to "Cancel",
+    Copy.LiveHostAway to "Host's connection is weak — waiting for them to reconnect…",
+    Copy.LiveHostBack to "Host is back",
+    Copy.LivePeopleTitle to "In this live",
+    Copy.LivePeopleEmpty to "Nobody else is here yet",
+    Copy.LivePeopleHost to "Host",
+    Copy.LivePeopleGuest to "Guest",
+    Copy.LiveWatchEndedTitle to "This live has ended",
+    Copy.LiveWatchEndedDuration to "Was live for",
     Copy.GamesTitle to "Games",
     Copy.GamesBody to "Play full-mode games with your coin balance.",
     Copy.GamesRefresh to "Refresh",

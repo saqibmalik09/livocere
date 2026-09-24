@@ -125,6 +125,8 @@ data class LiveRoomData(
     val audience: String = "public",
     /** Private room: joining needs the host's password. */
     val locked: Boolean = false,
+    /** Host missed a heartbeat: the picture is frozen on their side. */
+    val hostAway: Boolean = false,
 ) {
     companion object {
         fun from(json: JSONObject) = LiveRoomData(
@@ -134,6 +136,63 @@ data class LiveRoomData(
             startedAtMs = json.long("started_at_ms"), durationSeconds = json.long("duration_seconds"),
             peakViewers = json.long("peak_viewers"), guests = json.int("guests"),
             audience = json.str("audience", "public"), locked = json.bool("locked"),
+            hostAway = json.bool("host_away"),
+        )
+    }
+}
+
+/** Someone in the room: host, guest on stage, or viewer. */
+@Immutable
+data class LivePersonData(
+    val id: Long,
+    val username: String,
+    val fullName: String,
+    val avatarUrl: String,
+    /** host | guest | viewer */
+    val role: String,
+    val joinedAtMs: Long = 0L,
+) {
+    companion object {
+        fun from(json: JSONObject) = LivePersonData(
+            id = json.id("id"),
+            username = json.str("username"),
+            fullName = json.str("full_name"),
+            avatarUrl = json.str("avatar_url"),
+            role = json.str("role", "viewer"),
+            joinedAtMs = json.long("joined_at_ms"),
+        )
+    }
+}
+
+@Immutable
+data class LivePeopleData(val items: List<LivePersonData>, val viewers: Long) {
+    companion object {
+        fun from(json: JSONObject) = LivePeopleData(
+            items = json.objects("items").map(LivePersonData::from),
+            viewers = json.long("viewers"),
+        )
+    }
+}
+
+/** One ephemeral chat line in a live room. */
+@Immutable
+data class LiveChatData(
+    val id: Long,
+    val roomId: Long,
+    /** Sender's optimistic id; empty on lines that arrived only on the stream. */
+    val clientId: String,
+    val user: LivePersonData,
+    val text: String,
+    val atMs: Long,
+) {
+    companion object {
+        fun from(json: JSONObject) = LiveChatData(
+            id = json.id("id"),
+            roomId = json.id("room_id"),
+            clientId = json.str("client_id"),
+            user = LivePersonData.from(json.obj("user") ?: JSONObject()),
+            text = json.str("text"),
+            atMs = json.long("at_ms"),
         )
     }
 }
@@ -208,6 +267,10 @@ sealed class CallEvent {
     data class LiveEnded(val roomId: Long, val reason: String, val summary: LiveSummaryData?) : CallEvent()
     /** Live tab: a room appeared, changed audience, or went away. */
     data class LiveDirectory(val op: String, val room: LiveRoomData) : CallEvent()
+    /** The host's link went quiet (`away=true`) or came back. */
+    data class LiveHost(val roomId: Long, val away: Boolean) : CallEvent()
+    /** One chat line in a room this device is in. */
+    data class LiveChat(val message: LiveChatData) : CallEvent()
 
     companion object {
         fun from(name: String, data: JSONObject): CallEvent? = when (name) {
@@ -231,6 +294,8 @@ sealed class CallEvent {
             "live_guest" -> LiveGuest(data.id("room_id"), RoomJoinData.from(data.obj("sfu") ?: JSONObject()))
             "live_ended" -> LiveEnded(data.id("room_id"), data.str("reason"), data.obj("summary")?.let(LiveSummaryData::from))
             "live_directory" -> data.obj("room")?.let { LiveDirectory(data.str("op", "upsert"), LiveRoomData.from(it)) }
+            "live_host" -> LiveHost(data.id("room_id"), data.bool("away"))
+            "live_chat" -> LiveChat(LiveChatData.from(data))
             else -> null
         }
     }
@@ -371,4 +436,22 @@ class CallApi internal constructor(private val api: ApiClient) {
 
     suspend fun liveGuest(roomId: Long, userId: Long): ApiResponse<Unit> =
         api.post("/v1/live/rooms/$roomId/guest", jsonOf("user_id" to userId.toString()), authenticated = true)
+
+    suspend fun liveChat(roomId: Long, text: String, clientId: String): ApiResponse<LiveChatData> =
+        api.post(
+            "/v1/live/rooms/$roomId/chat",
+            jsonOf("text" to text, "client_id" to clientId),
+            authenticated = true,
+        ) { LiveChatData.from(it.obj("message") ?: JSONObject()) }
+
+    /** Who is in the room. [cursor] is the last viewer's joined_at_ms from the previous page. */
+    suspend fun livePeople(roomId: Long, limit: Int = 50, cursor: Long = 0L): ApiResponse<LivePeopleData> =
+        api.get(
+            "/v1/live/rooms/$roomId/people",
+            buildMap {
+                put("limit", limit.toString())
+                if (cursor > 0L) put("cursor", cursor.toString())
+            },
+            authenticated = true,
+        ) { LivePeopleData.from(it) }
 }

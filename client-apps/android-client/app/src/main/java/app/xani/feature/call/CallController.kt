@@ -314,7 +314,8 @@ object CallController {
                 it.copy(participants = list)
             }
             is CallEvent.Room -> if (ui != null && ui.inMedia) migrateToRoom(e.room)
-            is CallEvent.LiveViewers, is CallEvent.LiveGuest, is CallEvent.LiveEnded, is CallEvent.LiveDirectory -> Unit // owned by the live feature
+            is CallEvent.LiveViewers, is CallEvent.LiveGuest, is CallEvent.LiveEnded,
+            is CallEvent.LiveDirectory, is CallEvent.LiveHost, is CallEvent.LiveChat -> Unit // owned by the live feature
         }
     }
 

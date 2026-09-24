@@ -23,18 +23,21 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.viewinterop.AndroidView
 import app.xani.feature.call.LivePhase
 import app.xani.feature.call.LiveSession
 import app.xani.feature.call.LiveUi
+import app.xani.feature.home.LivePeopleSheet
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,13 +57,6 @@ import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 import kotlinx.coroutines.delay
-
-private data class LiveChatLine(
-    val id: Int,
-    val user: String,
-    val text: String,
-    val tint: Color,
-)
 
 /**
  * UpdatedFigma live room. Camera is a stable sibling — timer/viewer ticks never
@@ -109,16 +105,10 @@ internal fun CreateLiveRoom(
     // the host stares at a black frame while their viewers see them fine.
     val hostView = remember(live?.roomId, live?.mediaRev, live?.phase, over) { if (over) null else LiveSession.localView(ctx) }
     var draft by remember { mutableStateOf("") }
-    val messages = remember {
-        mutableStateListOf(
-            LiveChatLine(1, "alex_v", "Hey! Just joined", Color(0xFFA78BFA)),
-            LiveChatLine(2, "moon_r", "This is fire", Color(0xFFF472B6)),
-            LiveChatLine(3, "jey", "Love the vibe!", Color(0xFF34D399)),
-        )
-    }
+    var peopleSheet by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
-    var msgSeq by remember { mutableIntStateOf(100) }
     val gamesState = rememberLiveGamesState()
+    val chat = live?.chat ?: emptyList()
 
     // The clock is the server's: what the summary will say, not how long this
     // screen has been composed. It stops when the room is over.
@@ -129,9 +119,11 @@ internal fun CreateLiveRoom(
             delay(1000)
         }
     }
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    LaunchedEffect(chat.size) {
+        if (chat.isNotEmpty()) listState.animateScrollToItem(chat.lastIndex)
     }
+
+    BackHandler(enabled = peopleSheet) { peopleSheet = false }
 
     Box(
         Modifier
@@ -260,6 +252,10 @@ internal fun CreateLiveRoom(
                         .clip(RoundedCornerShape(rdp(14)))
                         .background(pill)
                         .border(1.dp, pillBorder, RoundedCornerShape(rdp(14)))
+                        .pressable(onClick = {
+                            val id = live?.roomId ?: 0L
+                            if (id != 0L) peopleSheet = true
+                        })
                         .padding(horizontal = rdp(11), vertical = rdp(5)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -295,14 +291,16 @@ internal fun CreateLiveRoom(
                     .padding(horizontal = rdp(12)),
                 verticalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
-                items(messages, key = { it.id }) { m ->
+                items(chat, key = { if (it.id != 0L) it.id else it.clientId.hashCode().toLong() }) { m ->
+                    val name = m.user.fullName.ifBlank { m.user.username }.ifBlank { "…" }
+                    val tint = hostChatTint(m.user.id)
                     Row(
                         Modifier
                             .clip(RoundedCornerShape(rdp(14)))
                             .background(CreateTokens.LivePill)
                             .padding(horizontal = rdp(10), vertical = rdp(6)),
                     ) {
-                        XaniText(m.user, Type.LabelBold, color = m.tint, fontSizeOverride = 12f)
+                        XaniText(name, Type.LabelBold, color = tint, fontSizeOverride = 12f)
                         Spacer(Modifier.width(rdp(6)))
                         XaniText(m.text, Type.Caption, color = Color.White.copy(alpha = 0.92f), fontSizeOverride = 12f)
                     }
@@ -325,10 +323,18 @@ internal fun CreateLiveRoom(
                 ) {
                     BasicTextField(
                         value = draft,
-                        onValueChange = { draft = it.take(120) },
+                        onValueChange = { draft = it.take(200) },
                         textStyle = Type.Caption.copy(color = Color.White),
                         cursorBrush = SolidColor(Color.White),
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = {
+                            val t = draft.trim()
+                            if (t.isNotEmpty()) {
+                                LiveSession.sendChat(t)
+                                draft = ""
+                            }
+                        }),
                         modifier = Modifier.fillMaxWidth(),
                         decorationBox = { inner ->
                             Box {
@@ -359,9 +365,7 @@ internal fun CreateLiveRoom(
                 LiveTool(active = true, onClick = {
                     val t = draft.trim()
                     if (t.isEmpty()) return@LiveTool
-                    msgSeq += 1
-                    messages.add(LiveChatLine(msgSeq, "You", t, Color(0xFFA78BFA)))
-                    if (messages.size > 40) messages.removeAt(0)
+                    LiveSession.sendChat(t)
                     draft = ""
                 }) {
                     CreateIco.Music(Color.White, rdp(16))
@@ -371,6 +375,18 @@ internal fun CreateLiveRoom(
 
         // Half-mode games layer over the broadcast — catalog sheet + game sheet.
         LiveGamesOverlay(state = gamesState, copy = copy)
+
+        if (peopleSheet) {
+            val id = live?.roomId ?: 0L
+            if (id != 0L) {
+                LivePeopleSheet(
+                    roomId = id,
+                    viewers = live?.viewers ?: 0L,
+                    copy = copy,
+                    onClose = { peopleSheet = false },
+                )
+            }
+        }
 
         // Reconnecting banner: the room is still open for viewers while the
         // server's grace runs; the host sees that, not an ending.
@@ -557,4 +573,13 @@ private fun formatLiveClock(sec: Int): String {
     val m = (sec % 3600) / 60
     val s = sec % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+}
+
+private fun hostChatTint(userId: Long): Color {
+    val palette = listOf(
+        Color(0xFFA78BFA), Color(0xFFF472B6), Color(0xFF34D399),
+        Color(0xFF60A5FA), Color(0xFFFBBF24), Color(0xFFF87171),
+    )
+    val i = ((userId % palette.size) + palette.size) % palette.size
+    return palette[i.toInt()]
 }

@@ -72,25 +72,16 @@ import app.xani.ui.theme.rdp
 import app.xani.ui.vector.VShape
 import app.xani.ui.vector.VectorCanvas
 import app.xani.ui.vector.stroke
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private data class ViewerChat(val id: Int, val user: String, val text: String, val tint: Color)
 private data class FloatingHeart(val id: Int, val xFrac: Float)
-
-private val BotNames = listOf("sky", "leo", "nova", "maya", "rex", "zoe")
-private val BotTexts = listOf("love this 💜", "so good!", "🔥🔥", "slay!", "amazing!!", "💎💎", "let's go!!")
-private val BotTints = listOf(
-    Color(0xFFF472B6), Color(0xFF34D399), Color(0xFFA78BFA),
-    Color(0xFF60A5FA), Color(0xFFFBBF24), Color(0xFFF87171),
-)
 
 /**
  * Viewer side of a broadcast. Slides in from the right; swipe the video zone
  * up/down to hop streams; back opens the leave sheet (Minimize → PiP / Close).
- * Chat is bounded to 20 rows — a million-viewer room costs the same as six.
+ * Chat is the room's real stream — bounded to 40 lines on the session.
  */
 @Composable
 internal fun LiveViewerScreen(
@@ -111,20 +102,12 @@ internal fun LiveViewerScreen(
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
     var exitSheet by remember { mutableStateOf(false) }
+    var peopleSheet by remember { mutableStateOf(false) }
     var swipeY by remember { mutableStateOf(0f) }
     var chatDraft by remember { mutableStateOf("") }
     var followedHost by remember { mutableStateOf(false) }
-    var msgSeq by remember { mutableIntStateOf(100) }
     var heartSeq by remember { mutableIntStateOf(0) }
     val gamesState = rememberLiveGamesState()
-    val chat = remember {
-        mutableStateListOf(
-            ViewerChat(1, "alex99", "fire stream 🔥", Color(0xFFF472B6)),
-            ViewerChat(2, "zara_k", "omg I love this!", Color(0xFF34D399)),
-            ViewerChat(3, "dev_mm", "sending gifts 💎", Color(0xFFA78BFA)),
-            ViewerChat(4, "mia_j", "first time here!", Color(0xFF60A5FA)),
-        )
-    }
     val hearts = remember { mutableStateListOf<FloatingHeart>() }
 
     // The broadcast behind this screen. Joining registers presence; the server's
@@ -143,23 +126,6 @@ internal fun LiveViewerScreen(
 
     LaunchedEffect(Unit) { enter.animateTo(0f, tween(360, easing = FastOutSlowInEasing)) }
 
-    // Ambient chat — one bounded list, no allocation storms.
-    LaunchedEffect(stream.id) {
-        while (true) {
-            delay(2200)
-            msgSeq += 1
-            chat.add(
-                ViewerChat(
-                    msgSeq,
-                    BotNames[msgSeq % BotNames.size],
-                    BotTexts[msgSeq % BotTexts.size],
-                    BotTints[msgSeq % BotTints.size],
-                ),
-            )
-            while (chat.size > 20) chat.removeAt(0)
-        }
-    }
-
     fun dismiss() {
         if (closing) return
         closing = true
@@ -176,7 +142,13 @@ internal fun LiveViewerScreen(
             onMinimize()
         }
     }
-    BackHandler { if (exitSheet) exitSheet = false else exitSheet = true }
+    BackHandler {
+        when {
+            peopleSheet -> peopleSheet = false
+            exitSheet -> exitSheet = false
+            else -> exitSheet = true
+        }
+    }
 
     val color = Color(stream.color)
     Box(
@@ -217,9 +189,18 @@ internal fun LiveViewerScreen(
                     }
                     session.hlsUrl.isNotBlank() -> HlsPlayerView(session.hlsUrl, Modifier.fillMaxSize())
                 }
-                if (session?.phase == LivePhase.Connecting || session?.phase == LivePhase.Reconnecting) {
+                if (session?.phase == LivePhase.Connecting) {
                     XaniText(
-                        copy.t(if (session.phase == LivePhase.Reconnecting) Copy.CallReconnecting else Copy.InboxConnecting),
+                        copy.t(Copy.InboxConnecting),
+                        Type.LabelBold,
+                        color = Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = rdp(160)),
+                    )
+                }
+                // This device's own link is down — distinct from the host being away.
+                if (session?.phase == LivePhase.Reconnecting && session.hostAway != true) {
+                    XaniText(
+                        copy.t(Copy.CallReconnecting),
                         Type.LabelBold,
                         color = Color.White.copy(alpha = 0.7f),
                         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = rdp(160)),
@@ -372,14 +353,14 @@ internal fun LiveViewerScreen(
                 }
             }
 
-            // Stats row
+            // Stats row — viewer pill opens who is here
             Row(
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = rdp(14), vertical = rdp(4)),
                 horizontalArrangement = Arrangement.spacedBy(rdp(8)),
             ) {
-                StatPill {
+                StatPill(onClick = { if (stream.roomId != 0L) peopleSheet = true }) {
                     EyeGlyph()
                     Spacer(Modifier.width(rdp(5)))
                     XaniText(viewersLabel, Type.LabelBold, color = Color.White, fontSizeOverride = 11f)
@@ -411,7 +392,7 @@ internal fun LiveViewerScreen(
                 }
             }
 
-            // Chat
+            // Chat — real room lines from the session
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -419,9 +400,11 @@ internal fun LiveViewerScreen(
                     .padding(bottom = rdp(10)),
                 verticalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
-                chat.takeLast(6).forEach { m ->
+                (session?.chat ?: emptyList()).takeLast(6).forEach { m ->
+                    val name = m.user.fullName.ifBlank { m.user.username }.ifBlank { "…" }
+                    val tint = chatTint(m.user.id)
                     Row(horizontalArrangement = Arrangement.spacedBy(rdp(5))) {
-                        XaniText(m.user, Type.LabelBold, color = m.tint, fontSizeOverride = 11f)
+                        XaniText(name, Type.LabelBold, color = tint, fontSizeOverride = 11f)
                         XaniText(
                             m.text,
                             Type.Caption,
@@ -452,10 +435,18 @@ internal fun LiveViewerScreen(
                 ) {
                     BasicTextField(
                         value = chatDraft,
-                        onValueChange = { chatDraft = it.take(120) },
+                        onValueChange = { chatDraft = it.take(200) },
                         textStyle = Type.Caption.copy(color = Color.White),
                         cursorBrush = SolidColor(Color.White),
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = {
+                            val t = chatDraft.trim()
+                            if (t.isNotEmpty()) {
+                                LiveSession.sendChat(t)
+                                chatDraft = ""
+                            }
+                        }),
                         modifier = Modifier.fillMaxWidth(),
                         decorationBox = { inner ->
                             Box {
@@ -567,6 +558,30 @@ internal fun LiveViewerScreen(
             )
         }
 
+        if (peopleSheet && stream.roomId != 0L) {
+            LivePeopleSheet(
+                roomId = stream.roomId,
+                viewers = viewerCount,
+                copy = copy,
+                onClose = { peopleSheet = false },
+            )
+        }
+
+        // Host's link went quiet: tell the room it is them, not this device.
+        if (session?.hostAway == true && session.phase != LivePhase.Ended) {
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = rdp(96))
+                    .clip(RoundedCornerShape(rdp(16)))
+                    .background(Color(0xE6F59E0B))
+                    .padding(horizontal = rdp(14), vertical = rdp(8)),
+            ) {
+                XaniText(copy.t(Copy.LiveHostAway), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+            }
+        }
+
         // Half-mode games layer over the broadcast — catalog sheet + game sheet.
         LiveGamesOverlay(state = gamesState, copy = copy)
 
@@ -578,13 +593,11 @@ internal fun LiveViewerScreen(
             LaunchedEffect(session.roomId) { LiveSession.dismiss(); onPasswordRejected(wrong) }
         } else if (session?.phase == LivePhase.Ended) {
             LiveEndedDialog(
-                message = when {
-                    session.endReason == "lost" -> copy.t(Copy.LiveConnectionLost)
-                    session.endReason == "live_ended" || session.endReason == "host_ended" || session.endReason == "host_lost" ->
-                        copy.t(Copy.LiveHostEnded)
-                    else -> session.error.ifBlank { copy.t(Copy.LiveHostEnded) }
-                },
-                ok = copy.t(Copy.LiveOk),
+                copy = copy,
+                reason = session.endReason,
+                error = session.error,
+                summary = session.summary,
+                elapsedSeconds = session.elapsedSeconds(),
                 onOk = { LiveSession.dismiss(); dismiss() },
             )
         }
@@ -717,7 +730,21 @@ internal fun LivePasswordDialog(
 }
 
 @Composable
-internal fun LiveEndedDialog(message: String, ok: String, onOk: () -> Unit) {
+internal fun LiveEndedDialog(
+    copy: Copy,
+    reason: String,
+    error: String,
+    summary: app.xani.core.net.LiveSummaryData?,
+    elapsedSeconds: Long,
+    onOk: () -> Unit,
+) {
+    val seconds = (summary?.durationSeconds?.toLong() ?: elapsedSeconds).coerceAtLeast(0L)
+    val message = when {
+        reason == "lost" -> copy.t(Copy.LiveConnectionLost)
+        reason == "live_ended" || reason == "host_ended" || reason == "host_lost" || reason == "max_length" ->
+            copy.t(Copy.LiveHostEnded)
+        else -> error.ifBlank { copy.t(Copy.LiveHostEnded) }
+    }
     BackHandler(onBack = onOk)
     Box(
         Modifier
@@ -747,13 +774,35 @@ internal fun LiveEndedDialog(message: String, ok: String, onOk: () -> Unit) {
                 Box(Modifier.size(rdp(10)).clip(CircleShape).background(Color(0xFFEC4899)))
             }
             XaniText(
-                message,
+                copy.t(Copy.LiveWatchEndedTitle),
                 Type.LabelBold,
                 color = Color.White,
-                fontSizeOverride = 15f,
-                align = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.padding(top = rdp(16)),
+                fontSizeOverride = 16f,
+                modifier = Modifier.padding(top = rdp(14)),
             )
+            XaniText(
+                message,
+                Type.Caption,
+                color = Color.White.copy(alpha = 0.7f),
+                fontSizeOverride = 13f,
+                align = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.padding(top = rdp(6)),
+            )
+            if (seconds > 0L) {
+                XaniText(
+                    formatLiveDuration(seconds.toInt()),
+                    Type.Wordmark,
+                    color = Color.White,
+                    fontSizeOverride = 36f,
+                    modifier = Modifier.padding(top = rdp(16)),
+                )
+                XaniText(
+                    copy.t(Copy.LiveWatchEndedDuration),
+                    Type.Caption,
+                    color = Color.White.copy(alpha = 0.5f),
+                    fontSizeOverride = 12f,
+                )
+            }
             Box(
                 Modifier
                     .padding(top = rdp(20))
@@ -764,19 +813,36 @@ internal fun LiveEndedDialog(message: String, ok: String, onOk: () -> Unit) {
                     .pressable(onClick = onOk),
                 contentAlignment = Alignment.Center,
             ) {
-                XaniText(ok, Type.LabelBold, color = Color.White, fontSizeOverride = 14f)
+                XaniText(copy.t(Copy.LiveOk), Type.LabelBold, color = Color.White, fontSizeOverride = 14f)
             }
         }
     }
 }
 
+private fun formatLiveDuration(sec: Int): String {
+    val h = sec / 3600
+    val m = (sec % 3600) / 60
+    val s = sec % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+}
+
+private fun chatTint(userId: Long): Color {
+    val palette = listOf(
+        Color(0xFFF472B6), Color(0xFF34D399), Color(0xFFA78BFA),
+        Color(0xFF60A5FA), Color(0xFFFBBF24), Color(0xFFF87171),
+    )
+    val i = ((userId % palette.size) + palette.size) % palette.size
+    return palette[i.toInt()]
+}
+
 @Composable
-private fun StatPill(content: @Composable () -> Unit) {
+private fun StatPill(onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
     Row(
         Modifier
             .clip(RoundedCornerShape(rdp(20)))
             .background(Color.Black.copy(alpha = 0.42f))
             .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(rdp(20)))
+            .then(if (onClick != null) Modifier.pressable(onClick = onClick) else Modifier)
             .padding(horizontal = rdp(12), vertical = rdp(5)),
         verticalAlignment = Alignment.CenterVertically,
     ) { content() }
