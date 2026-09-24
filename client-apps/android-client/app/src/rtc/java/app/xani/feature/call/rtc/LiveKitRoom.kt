@@ -182,7 +182,15 @@ internal class LiveKitRoom(
          * viewer seat gets the defaults and pays nothing here.
          */
         fun options(device: DeviceClass, publish: Boolean): RoomOptions {
-            if (!publish) return RoomOptions(adaptiveStream = true, dynacast = true)
+            // Viewer seats: adaptiveStream is deliberately OFF. It pauses the
+            // track whenever it thinks the renderer is invisible — and a
+            // TextureView under Compose overlays (gift animations, chrome)
+            // trips that heuristic, which shows up as "video frozen but the
+            // timer keeps counting". A broadcast viewer renders exactly one
+            // full-screen video, so there is nothing for adaptive stream to
+            // save; skipping the visibility handshake also starts the first
+            // frame sooner after join.
+            if (!publish) return RoomOptions(adaptiveStream = false, dynacast = true)
             val (capture, encoding) = when (device) {
                 DeviceClass.Low -> VideoCaptureParameter(640, 360, 20) to VideoEncoding(600_000, 20)
                 DeviceClass.Mid -> VideoCaptureParameter(960, 540, 24) to VideoEncoding(1_200_000, 24)

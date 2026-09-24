@@ -113,23 +113,34 @@ func (s *Store) SendGift(ctx context.Context, in SendGiftInput) (SendGiftResult,
 		return SendGiftResult{}, err
 	}
 
-	// 2. Sender debit. A missing wallet row inserts at -total and fails the
-	// CHECK the same way an overdraft does.
+	// 2. Sender debit — an UPDATE, never an upsert. Postgres evaluates CHECK
+	// constraints on the proposed insert tuple *before* ON CONFLICT
+	// arbitration, so upserting a negative delta trips CHECK (coins >= 0)
+	// even when the row holds plenty. The rows are seeded first (no-op when
+	// they exist) and the debit updates; an overdraft fails the CHECK on the
+	// updated row, which is the one refusal we want.
 	var sender Balance
 	if total > 0 {
+		if _, err = tx.Exec(ctx,
+			`INSERT INTO wallets (user_id) VALUES ($1), ($2)
+			 ON CONFLICT (user_id) DO NOTHING`,
+			in.SenderID, in.ReceiverID,
+		); err != nil {
+			return SendGiftResult{}, err
+		}
 		err = tx.QueryRow(ctx,
 			`WITH ins AS (
 			     INSERT INTO wallet_entries (id, user_id, kind, coins, ref)
 			     VALUES ($1, $2, $3, $4, $5)
 			     RETURNING user_id
 			 )
-			 INSERT INTO wallets (user_id, coins)
-			 SELECT $2, $4 FROM ins
-			 ON CONFLICT (user_id) DO UPDATE SET
-			     coins = wallets.coins + EXCLUDED.coins,
-			     rev = wallets.rev + 1,
+			 UPDATE wallets w SET
+			     coins = w.coins + $4,
+			     rev = w.rev + 1,
 			     updated_at = now()
-			 RETURNING coins, diamonds, beans, rev`,
+			 FROM ins
+			 WHERE w.user_id = ins.user_id
+			 RETURNING w.coins, w.diamonds, w.beans, w.rev`,
 			in.EntryIDs[0], in.SenderID, WalletGiftSent, -total, "gift:"+in.IdemKey,
 		).Scan(&sender.Coins, &sender.Diamonds, &sender.Beans, &sender.Rev)
 		if err != nil {
@@ -147,12 +158,12 @@ func (s *Store) SendGift(ctx context.Context, in SendGiftInput) (SendGiftResult,
 				     VALUES ($1, $2, $3, $4, $5)
 				     RETURNING user_id
 				 )
-				 INSERT INTO wallets (user_id, diamonds)
-				 SELECT $2, $4 FROM ins
-				 ON CONFLICT (user_id) DO UPDATE SET
-				     diamonds = wallets.diamonds + EXCLUDED.diamonds,
-				     rev = wallets.rev + 1,
-				     updated_at = now()`,
+				 UPDATE wallets w SET
+				     diamonds = w.diamonds + $4,
+				     rev = w.rev + 1,
+				     updated_at = now()
+				 FROM ins
+				 WHERE w.user_id = ins.user_id`,
 				in.EntryIDs[1], in.ReceiverID, WalletGiftReceived, toReceiver, "giftr:"+in.IdemKey,
 			); err != nil {
 				return SendGiftResult{}, err

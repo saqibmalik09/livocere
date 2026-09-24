@@ -633,7 +633,7 @@ private val En = mapOf(
     Copy.LiveGiftRecharge to "Recharge",
     Copy.LiveGiftNotEnough to "Not enough coins for this gift.",
     Copy.LiveGiftNotEnoughTitle to "Insufficient balance",
-    Copy.LiveGiftNotEnoughBody to "You need {need} more coins to send {gift}. Recharge to keep the party going.",
+    Copy.LiveGiftNotEnoughBody to "{gift} costs {price} coins and you have {coins}. Recharge to keep the party going.",
     Copy.LiveGiftFailed to "Could not send the gift. Try again.",
     Copy.LiveGiftFailedTitle to "Gift not sent",
     Copy.LiveGiftDismiss to "Not now",

@@ -71,7 +71,19 @@ func (s *Store) GetBalance(ctx context.Context, userID int64) (Balance, error) {
 // caller gets applied=false with the balance as it already stands. Overdrafts
 // fail on the wallets CHECK constraint rather than in application code, so no
 // concurrent path can spend the same coins twice.
+//
+// The move is an UPDATE, never an upsert: Postgres evaluates CHECK constraints
+// on the proposed insert tuple before ON CONFLICT arbitration, so upserting a
+// negative delta (a game bet) would always trip CHECK (coins >= 0) no matter
+// the balance. The row is seeded separately (idempotent, harmless if the move
+// then fails); the CHECK on the updated row remains the overdraft rule.
 func (s *Store) ApplyEntry(ctx context.Context, e WalletEntry) (Balance, bool, error) {
+	if _, err := s.pool.Exec(ctx,
+		`INSERT INTO wallets (user_id) SELECT id FROM users WHERE id = $1
+		 ON CONFLICT (user_id) DO NOTHING`, e.UserID,
+	); err != nil {
+		return Balance{}, false, err
+	}
 	var b Balance
 	var applied bool
 	err := s.pool.QueryRow(ctx,
@@ -81,15 +93,15 @@ func (s *Store) ApplyEntry(ctx context.Context, e WalletEntry) (Balance, bool, e
 		     ON CONFLICT (ref) DO NOTHING
 		     RETURNING user_id
 		 ), moved AS (
-		     INSERT INTO wallets (user_id, coins, diamonds, beans)
-		     SELECT $2, $4, $5, $6 FROM ins
-		     ON CONFLICT (user_id) DO UPDATE SET
-		         coins      = wallets.coins + EXCLUDED.coins,
-		         diamonds   = wallets.diamonds + EXCLUDED.diamonds,
-		         beans      = wallets.beans + EXCLUDED.beans,
-		         rev        = wallets.rev + 1,
+		     UPDATE wallets w SET
+		         coins      = w.coins + $4,
+		         diamonds   = w.diamonds + $5,
+		         beans      = w.beans + $6,
+		         rev        = w.rev + 1,
 		         updated_at = now()
-		     RETURNING coins, diamonds, beans, rev
+		     FROM ins
+		     WHERE w.user_id = ins.user_id
+		     RETURNING w.coins, w.diamonds, w.beans, w.rev
 		 )
 		 SELECT coins, diamonds, beans, rev, true FROM moved
 		 UNION ALL

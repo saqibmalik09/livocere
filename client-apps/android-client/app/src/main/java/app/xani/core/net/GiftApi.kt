@@ -26,6 +26,11 @@ data class GiftData(
     val lucky: Boolean,
 ) {
     val isSvga: Boolean get() = animationMime.contains("svga") || animationUrl.endsWith(".svga", ignoreCase = true)
+
+    /** Lottie JSON: played by the Lottie runtime, not the SVGA player. */
+    val isLottie: Boolean get() = !isSvga &&
+        (animationMime == "application/json" || animationMime.contains("lottie") ||
+            animationUrl.endsWith(".json", ignoreCase = true))
     val isStill: Boolean get() = animationUrl.isEmpty() || animationMime.startsWith("image/")
 
     companion object {

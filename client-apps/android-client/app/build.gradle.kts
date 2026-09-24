@@ -140,6 +140,9 @@ dependencies {
     implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 
+    // Lottie for gift animations uploaded as JSON (SVGA has its own player).
+    implementation("com.airbnb.android:lottie-compose:6.5.2")
+
     // Installs the merged baseline profile (ours from src/main/baseline-prof.txt plus
     // the ones shipped inside the Compose artifacts) on API 26-30, where the platform
     // will not do it itself. Without this, the first run of every install interprets

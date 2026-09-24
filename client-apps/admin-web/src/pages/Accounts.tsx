@@ -411,18 +411,30 @@ export function AccountsPage() {
             {can('finance.adjust_wallet') ? (
               <Card title="Add balance">
                 <p className="muted" style={{ marginTop: 0, fontSize: 12 }}>
-                  Enter amounts to credit (positive numbers).
+                  Enter amounts to credit (positive numbers). Balances refresh here the moment the credit lands.
                 </p>
                 <div className="accounts-wallet-fields">
-                  <Field label="Coins" type="number" min={0} value={addCoins} onChange={(e) => setAddCoins(e.target.value)} />
                   <Field
-                    label="Diamonds"
+                    label={`Coins — now ${user.coins.toLocaleString()}`}
+                    type="number"
+                    min={0}
+                    value={addCoins}
+                    onChange={(e) => setAddCoins(e.target.value)}
+                  />
+                  <Field
+                    label={`Diamonds — now ${user.diamonds.toLocaleString()}`}
                     type="number"
                     min={0}
                     value={addDiamonds}
                     onChange={(e) => setAddDiamonds(e.target.value)}
                   />
-                  <Field label="Beans" type="number" min={0} value={addBeans} onChange={(e) => setAddBeans(e.target.value)} />
+                  <Field
+                    label={`Beans — now ${user.beans.toLocaleString()}`}
+                    type="number"
+                    min={0}
+                    value={addBeans}
+                    onChange={(e) => setAddBeans(e.target.value)}
+                  />
                 </div>
                 <Button
                   size="sm"

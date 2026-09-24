@@ -86,16 +86,18 @@ fun LiveSheet(
         state.closing = true
         scope.launch {
             offset.snapTo(fraction()); dragPx = 0f
-            offset.animateTo(1f, tween(200, easing = FastOutLinearInEasing))
+            offset.animateTo(1f, tween(170, easing = FastOutLinearInEasing))
             onClose()
         }
     }
     fun settle(velocityPxPerSec: Float) {
         state.dragging = false
         val at = fraction()
-        val flingDown = velocityPxPerSec > 1200f
+        // Generous close: a quarter of the sheet's height, or any real
+        // downward fling, dismisses. Closing must never feel like a fight.
+        val flingDown = velocityPxPerSec > 800f
         val flingUp = velocityPxPerSec < -900f
-        if (!flingUp && (at > 0.35f || (flingDown && at > 0.06f))) {
+        if (!flingUp && (at > 0.25f || (flingDown && at > 0.04f))) {
             close()
         } else {
             scope.launch {
@@ -198,15 +200,17 @@ fun LiveSheet(
                 .then(surfaceDrag)
                 .nestedScroll(nested),
         ) {
+            // A tall grab strip: the whole band is drag surface, not just the
+            // painted pill, so a thumb landing anywhere near the top works.
             Box(
-                Modifier.fillMaxWidth().height(rdp(22)),
+                Modifier.fillMaxWidth().height(rdp(30)),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
                     Modifier
-                        .size(width = rdp(36), height = rdp(4))
+                        .size(width = rdp(44), height = rdp(5))
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.22f)),
+                        .background(Color.White.copy(alpha = 0.28f)),
                 )
             }
             content(::close)

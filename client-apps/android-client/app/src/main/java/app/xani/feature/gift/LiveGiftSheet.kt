@@ -95,7 +95,7 @@ internal fun LiveGiftSheet(
     val catalog by GiftCatalogStore.state.collectAsState()
     val profile by ProfileStore.state.collectAsState()
     var people by remember(roomId) { mutableStateOf<List<LivePersonData>>(emptyList()) }
-    var receiverId by remember(roomId) { mutableLongStateOf(hostId.takeIf { it != ProfileStore.currentUserId } ?: 0L) }
+    var receiverId by remember(roomId) { mutableLongStateOf(hostId) }
     var categoryId by remember { mutableLongStateOf(0L) }
     var selectedId by remember { mutableLongStateOf(0L) }
     var loading by remember { mutableStateOf(catalog.categories.isEmpty()) }
@@ -122,14 +122,14 @@ internal fun LiveGiftSheet(
         launch {
             val r = withContext(Dispatchers.IO) { runFeature(null) { Xani.calls.livePeople(roomId, limit = 50) } }
             val items = r?.value?.items ?: emptyList()
-            // Host first; then guests; then viewers in join order. Never myself.
-            val me = ProfileStore.currentUserId
+            // Host first; then guests; then viewers in join order. Yourself
+            // included — a self-gift converts coins into diamonds on stage.
             val host = items.firstOrNull { it.role == "host" }
                 ?: LivePersonData(hostId, "", "", "", "host").takeIf { hostId > 0L }
             val rest = items.filter { it.role != "host" }.sortedBy { if (it.role == "guest") 0 else 1 }
-            val list = (listOfNotNull(host) + rest).filter { it.id != me }
+            val list = listOfNotNull(host) + rest
             people = list
-            if (receiverId == 0L || receiverId == me || list.none { it.id == receiverId }) {
+            if (receiverId == 0L || list.none { it.id == receiverId }) {
                 receiverId = list.firstOrNull()?.id ?: 0L
             }
         }
@@ -171,16 +171,21 @@ internal fun LiveGiftSheet(
         }
     }
     // The server's balance arrived: nothing is pending against it any more.
-    LaunchedEffect(profile.coins) {
+    LaunchedEffect(profile.coinsValue) {
         if (pending.isNotEmpty()) { pending.clear(); pendingTotal = 0L }
     }
+    // Hold the wallet stream while the sheet is open: a recharge from the
+    // dashboard lands here in realtime, mid-broadcast, no reopen needed.
+    LaunchedEffect(Unit) { ProfileStore.observeLive() }
 
     val selected = remember(selectedId, catalog) { catalog.all.firstOrNull { it.id == selectedId } }
-    val coins = (ProfileStore.coins - pendingTotal).coerceAtLeast(0L)
+    // Reads the snapshot's exact number: a recharge landing on the wallet
+    // stream recomposes this sheet, so the pill moves without reopening.
+    val coins = (profile.coinsValue - pendingTotal).coerceAtLeast(0L)
 
     fun send() {
         val g = selected ?: return
-        if (receiverId == 0L || receiverId == ProfileStore.currentUserId) return
+        if (receiverId == 0L) return
         if (dialog != null) return
         val price = g.coinPrice
         // Refuse locally only on a balance the server has actually told us.
@@ -404,7 +409,8 @@ private fun GiftModal(
                 when (d) {
                     is GiftDialog.NotEnough -> copy.t(
                         Copy.LiveGiftNotEnoughBody,
-                        "need" to formatCoins((d.price - coins).coerceAtLeast(1L)),
+                        "price" to formatCoins(d.price),
+                        "coins" to formatCoins(coins),
                         "gift" to d.gift.ifBlank { copy.t(Copy.LiveGiftsTitle).lowercase(Locale.getDefault()) },
                     )
                     is GiftDialog.Failed -> d.message

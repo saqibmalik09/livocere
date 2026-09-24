@@ -392,10 +392,9 @@ func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGif
 	if receiver <= 0 {
 		receiver = r.host
 	}
-	if receiver == sender {
-		return SendGiftResult{}, httpx.E(http.StatusBadRequest, "self_gift", "You cannot send a gift to yourself.")
-	}
-	if receiver != r.host && !r.isInside(receiver) {
+	// Sending to yourself is allowed: the coins convert into diamonds at the
+	// same split as any other gift, and the room sees the animation.
+	if receiver != sender && receiver != r.host && !r.isInside(receiver) {
 		return SendGiftResult{}, httpx.E(http.StatusBadRequest, "receiver_left", "That person is no longer in the live.")
 	}
 	count := in.Count
@@ -427,7 +426,7 @@ func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGif
 	if !ok {
 		return SendGiftResult{}, httpx.E(http.StatusNotFound, "gift_unavailable", "That gift is not available right now.")
 	}
-	if receiver != r.host {
+	if receiver != r.host && receiver != sender {
 		// The door already checked the host; a viewer-to-viewer gift checks
 		// the pair once here.
 		blocked, err := s.st.Blocked(ctx, receiver, sender)

@@ -156,16 +156,17 @@ struct LiveGiftSheet: View {
     }
 
     private func loadAll() async {
-        receiverId = hostId != me ? hostId : 0
+        receiverId = hostId
         // People and catalog in parallel; both land on the main actor.
+        // Yourself included — a self-gift converts coins into diamonds.
         let peopleTask = Task { @MainActor in
             let r = await Xani.gifts.people(roomId)
             let items = r.value?.items ?? []
             let host = items.first { $0.role == "host" } ?? (hostId > 0 ? LivePersonData(id: hostId, role: "host") : nil)
             let rest = items.filter { $0.role != "host" }.sorted { ($0.role == "guest" ? 0 : 1) < ($1.role == "guest" ? 0 : 1) }
-            let list = ([host].compactMap { $0 } + rest).filter { $0.id != me }
+            let list = [host].compactMap { $0 } + rest
             people = list
-            if receiverId == 0 || receiverId == me || !list.contains(where: { $0.id == receiverId }) { receiverId = list.first?.id ?? 0 }
+            if receiverId == 0 || !list.contains(where: { $0.id == receiverId }) { receiverId = list.first?.id ?? 0 }
         }
         _ = await store.load()
         loading = false
@@ -181,7 +182,7 @@ struct LiveGiftSheet: View {
     }
 
     private func send() {
-        guard let g = selected, receiverId != 0, receiverId != me, dialog == nil else { return }
+        guard let g = selected, receiverId != 0, dialog == nil else { return }
         // Refuse locally only on a balance the server has actually told us;
         // an unknown balance goes to the ledger, which is the only judge.
         if profile.balanceKnown, coins < g.coinPrice {
@@ -401,7 +402,8 @@ struct GiftModal: View {
         switch dialog {
         case let .notEnough(gift, price):
             return Copy.t(.liveGiftNotEnoughBody, [
-                "need": formatCoins(max(1, price - coins)),
+                "price": formatCoins(price),
+                "coins": formatCoins(coins),
                 "gift": gift.isEmpty ? Copy.t(.liveGiftsTitle).lowercased() : gift,
             ])
         case let .failed(message, _):

@@ -178,6 +178,13 @@ data class ProfileSnapshot(
     val diamonds: String,
     val beans: String,
     val balanceCoins: String,
+    /**
+     * Exact spendable coins for screens that compute with them (the gift
+     * sheet). The compact strings above dedupe small movements ("60K" stays
+     * "60K" after a 5-coin gift), so state watchers would never wake; this
+     * number always changes when the balance does.
+     */
+    val coinsValue: Long,
     val usernameCooldownDays: Int,
     val posts: List<ProfilePost>,
     val people: List<ProfilePerson>,
@@ -565,6 +572,7 @@ object ProfileStore {
                 diamonds = compact(data.balance.diamonds),
                 beans = compact(data.balance.beans),
                 balanceCoins = compact(data.balance.coins),
+                coinsValue = data.balance.coins,
                 usernameCooldownDays = data.usernameCooldownDays,
                 followers = compact(data.followers.toLong()),
                 following = compact(data.following.toLong()),
@@ -624,6 +632,7 @@ object ProfileStore {
                 diamonds = compact(balance.diamonds),
                 beans = compact(balance.beans),
                 balanceCoins = compact(balance.coins),
+                coinsValue = balance.coins,
             )
         }
     }
@@ -721,6 +730,7 @@ private val Seed = ProfileSnapshot(
     diamonds = "0",
     beans = "0",
     balanceCoins = "0",
+    coinsValue = 0L,
     usernameCooldownDays = 0,
     // The grid is served by [MyPosts] from /v1/posts/mine, not this snapshot.
     posts = emptyList(),
