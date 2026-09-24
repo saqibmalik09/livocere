@@ -182,7 +182,7 @@ func (s *Store) LoadAdminSearchHits(ctx context.Context, ids []int64) ([]AdminSe
 		        coalesce(u.email::text,''), coalesce(u.phone,''), coalesce(p.gender,0), u.state,
 		        u.follower_count, u.following_count,
 		        coalesce(w.coins,0), coalesce(w.diamonds,0), coalesce(w.beans,0),
-		        coalesce(p.allow_screenshots, true), u.created_at
+		        coalesce(p.allow_screenshots, false), u.created_at
 		 FROM users u
 		 LEFT JOIN profiles p ON p.user_id = u.id
 		 LEFT JOIN wallets w ON w.user_id = u.id

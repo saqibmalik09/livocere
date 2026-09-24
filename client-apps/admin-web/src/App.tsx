@@ -9,6 +9,9 @@ const ForbiddenPage = lazy(() => import('./pages/Forbidden').then((m) => ({ defa
 const DashboardPage = lazy(() => import('./pages/Dashboard').then((m) => ({ default: m.DashboardPage })))
 const ProfilePage = lazy(() => import('./pages/Profile').then((m) => ({ default: m.ProfilePage })))
 const RolesPage = lazy(() => import('./pages/Roles').then((m) => ({ default: m.RolesPage })))
+const RoleApplicationsPage = lazy(() =>
+  import('./pages/RoleApplications').then((m) => ({ default: m.RoleApplicationsPage })),
+)
 const PermissionsPage = lazy(() => import('./pages/Permissions').then((m) => ({ default: m.PermissionsPage })))
 const SettingsPage = lazy(() => import('./pages/Settings').then((m) => ({ default: m.SettingsPage })))
 const NetworkPage = lazy(() => import('./pages/Network').then((m) => ({ default: m.NetworkPage })))
@@ -111,6 +114,14 @@ function AppRoutes() {
             element={
               <RequirePerm perm="admin.manage_roles">
                 <RolesPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="role-applications"
+            element={
+              <RequirePerm perm="admin.assign_roles">
+                <RoleApplicationsPage />
               </RequirePerm>
             }
           />

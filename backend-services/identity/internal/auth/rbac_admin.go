@@ -374,6 +374,76 @@ func (s *Service) ListRoleMembers(ctx context.Context, roleID int16, limit int) 
 	return s.store.ListRoleMembers(ctx, roleID, limit)
 }
 
+// SearchRoleMembers lists / filters holders of a role (for upline pickers).
+func (s *Service) SearchRoleMembers(ctx context.Context, roleID int16, q string, limit int) ([]store.RoleMember, error) {
+	if _, ok := s.ref.RoleByID(roleID); !ok {
+		return nil, httpx.E(http.StatusNotFound, "unknown_role", "That role does not exist.")
+	}
+	return s.store.SearchRoleMembers(ctx, roleID, q, limit)
+}
+
+// RoleApplicationInput assigns a role and optionally places the user under an upline.
+type RoleApplicationInput struct {
+	UserID      int64
+	RoleSlug    string
+	UplineID    int64 // required when the role has a parent_role_id
+	ActorID     int64
+}
+
+// ApplyRoleApplication grants the role and links the referral upline when required.
+func (s *Service) ApplyRoleApplication(ctx context.Context, in RoleApplicationInput) error {
+	role, ok := s.ref.RoleBySlug(strings.TrimSpace(in.RoleSlug))
+	if !ok {
+		return httpx.E(http.StatusBadRequest, "unknown_role", "That role does not exist.")
+	}
+	if _, err := s.store.GetUserByID(ctx, in.UserID); errors.Is(err, store.ErrNotFound) {
+		return httpx.E(http.StatusNotFound, "user_not_found", "No such account.")
+	} else if err != nil {
+		return fmt.Errorf("user lookup: %w", err)
+	}
+
+	var uplineCode string
+	if role.ParentRoleID != nil {
+		parent, ok := s.ref.RoleByID(*role.ParentRoleID)
+		if !ok {
+			return httpx.E(http.StatusBadRequest, "invalid_parent", "This role’s upline role is missing.")
+		}
+		if in.UplineID < 1 {
+			return httpx.E(http.StatusUnprocessableEntity, "upline_required",
+				fmt.Sprintf("Select who this %s works under (%s).", role.Name, parent.Name))
+		}
+		if in.UplineID == in.UserID {
+			return httpx.E(http.StatusBadRequest, "invalid_upline", "A person cannot report to themselves.")
+		}
+		holds, err := s.store.UserHoldsRole(ctx, in.UplineID, parent.ID)
+		if err != nil {
+			return fmt.Errorf("upline role check: %w", err)
+		}
+		if !holds {
+			return httpx.E(http.StatusUnprocessableEntity, "upline_wrong_role",
+				fmt.Sprintf("That upline must already hold the %s role.", parent.Name))
+		}
+		code, err := s.EnsureReferralCode(ctx, in.UplineID, parent.ID)
+		if err != nil {
+			return fmt.Errorf("upline referral code: %w", err)
+		}
+		uplineCode = code.Code
+	}
+
+	if err := s.AssignRole(ctx, RoleGrantInput{
+		UserID: in.UserID, RoleSlug: role.Slug, ActorID: in.ActorID,
+	}); err != nil {
+		return err
+	}
+
+	if role.ParentRoleID != nil && in.UplineID > 0 {
+		if err := s.store.UpsertReferral(ctx, in.UserID, in.UplineID, role.ID, uplineCode); err != nil {
+			return fmt.Errorf("link upline: %w", err)
+		}
+	}
+	return nil
+}
+
 func (s *Service) resolvePermIDs(slugs []string) ([]int16, error) {
 	ids := make([]int16, 0, len(slugs))
 	seen := make(map[int16]struct{}, len(slugs))

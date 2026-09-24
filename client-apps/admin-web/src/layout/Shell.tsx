@@ -19,6 +19,7 @@ const NAV: NavItem[] = [
   { to: '/banners', label: 'Banners', perm: 'finance.manage_banners' },
   { to: '/store', label: 'Store', perm: 'finance.manage_store' },
   { to: '/roles', label: 'Roles', perm: 'admin.manage_roles' },
+  { to: '/role-applications', label: 'Role apps', perm: 'admin.assign_roles' },
   { to: '/permissions', label: 'Permissions', perm: 'admin.manage_permissions' },
   { to: '/network', label: 'My network', perm: 'admin.view_network' },
   { to: '/settings', label: 'Settings', perm: 'admin.manage_settings' },

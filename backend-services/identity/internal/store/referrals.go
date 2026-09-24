@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -33,10 +35,105 @@ type RoleMember struct {
 	UserID   int64  `json:"user_id,string"`
 	Username string `json:"username"`
 	FullName string `json:"full_name"`
+	Email    string `json:"email,omitempty"`
 	Code     string `json:"referral_code,omitempty"`
 }
 
-// GetReferralCode returns the code for (user, role) if present.
+// UpsertReferral links (or re-links) a user under an upline for a role.
+func (s *Store) UpsertReferral(ctx context.Context, userID, referredBy int64, roleID int16, codeUsed string) error {
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO user_referrals (user_id, referred_by, role_id, code_used)
+		 VALUES ($1, $2, $3, $4)
+		 ON CONFLICT (user_id) DO UPDATE
+		 SET referred_by = EXCLUDED.referred_by,
+		     role_id = EXCLUDED.role_id,
+		     code_used = EXCLUDED.code_used,
+		     created_at = CASE
+		       WHEN user_referrals.referred_by IS DISTINCT FROM EXCLUDED.referred_by
+		         OR user_referrals.role_id IS DISTINCT FROM EXCLUDED.role_id
+		       THEN now()
+		       ELSE user_referrals.created_at
+		     END`,
+		userID, referredBy, roleID, codeUsed,
+	)
+	return err
+}
+
+// UserHoldsRole reports whether the account currently holds the role (global).
+func (s *Store) UserHoldsRole(ctx context.Context, userID int64, roleID int16) (bool, error) {
+	var n int
+	err := s.pool.QueryRow(ctx,
+		`SELECT 1 FROM user_roles
+		 WHERE user_id = $1 AND role_id = $2 AND scope_type = $3 AND scope_id = 0
+		   AND (expires_at IS NULL OR expires_at > now())
+		 LIMIT 1`,
+		userID, roleID, ScopeGlobal,
+	).Scan(&n)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// ListRoleMembers returns users holding a role (global scope), with optional referral code.
+func (s *Store) ListRoleMembers(ctx context.Context, roleID int16, limit int) ([]RoleMember, error) {
+	return s.SearchRoleMembers(ctx, roleID, "", limit)
+}
+
+// SearchRoleMembers lists / searches holders of a role by username prefix, email, id, or name.
+func (s *Store) SearchRoleMembers(ctx context.Context, roleID int16, q string, limit int) ([]RoleMember, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 80
+	}
+	q = strings.TrimSpace(strings.TrimPrefix(q, "@"))
+	base := `SELECT u.id, u.username, COALESCE(p.full_name, ''), COALESCE(u.email::text, ''), COALESCE(rc.code, '')
+		 FROM user_roles ur
+		 JOIN users u ON u.id = ur.user_id
+		 LEFT JOIN profiles p ON p.user_id = u.id
+		 LEFT JOIN referral_codes rc ON rc.user_id = u.id AND rc.role_id = ur.role_id
+		 WHERE ur.role_id = $1 AND ur.scope_type = $2 AND ur.scope_id = 0
+		   AND (ur.expires_at IS NULL OR ur.expires_at > now())`
+
+	var rows pgx.Rows
+	var err error
+	if q == "" {
+		rows, err = s.pool.Query(ctx, base+`
+			 ORDER BY ur.granted_at DESC
+			 LIMIT $3`, roleID, ScopeGlobal, limit)
+	} else if id, perr := strconv.ParseInt(q, 10, 64); perr == nil && id > 0 {
+		rows, err = s.pool.Query(ctx, base+`
+			 AND u.id = $3
+			 ORDER BY ur.granted_at DESC
+			 LIMIT $4`, roleID, ScopeGlobal, id, limit)
+	} else {
+		lower := strings.ToLower(q)
+		rows, err = s.pool.Query(ctx, base+`
+			 AND (
+			   (lower(u.username) >= $3 AND lower(u.username) < $4)
+			   OR lower(u.email::text) = $3
+			   OR to_tsvector('simple', coalesce(p.full_name,'')) @@ plainto_tsquery('simple', $5)
+			 )
+			 ORDER BY ur.granted_at DESC
+			 LIMIT $6`,
+			roleID, ScopeGlobal, lower, lower+"~", q, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]RoleMember, 0, limit)
+	for rows.Next() {
+		var m RoleMember
+		if err := rows.Scan(&m.UserID, &m.Username, &m.FullName, &m.Email, &m.Code); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
 func (s *Store) GetReferralCode(ctx context.Context, userID int64, roleID int16) (ReferralCode, error) {
 	var c ReferralCode
 	err := s.pool.QueryRow(ctx,
@@ -163,38 +260,6 @@ func (s *Store) ListDownline(ctx context.Context, uplineID int64, afterAt *time.
 	for rows.Next() {
 		var m DownlineMember
 		if err := rows.Scan(&m.UserID, &m.Username, &m.FullName, &m.RoleID, &m.RoleSlug, &m.RoleName, &m.JoinedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
-}
-
-// ListRoleMembers returns users holding a role (global scope), with optional referral code.
-func (s *Store) ListRoleMembers(ctx context.Context, roleID int16, limit int) ([]RoleMember, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 100
-	}
-	rows, err := s.pool.Query(ctx,
-		`SELECT u.id, u.username, COALESCE(p.full_name, ''), COALESCE(rc.code, '')
-		 FROM user_roles ur
-		 JOIN users u ON u.id = ur.user_id
-		 LEFT JOIN profiles p ON p.user_id = u.id
-		 LEFT JOIN referral_codes rc ON rc.user_id = u.id AND rc.role_id = ur.role_id
-		 WHERE ur.role_id = $1 AND ur.scope_type = $2 AND ur.scope_id = 0
-		   AND (ur.expires_at IS NULL OR ur.expires_at > now())
-		 ORDER BY ur.granted_at DESC
-		 LIMIT $3`,
-		roleID, ScopeGlobal, limit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]RoleMember, 0, limit)
-	for rows.Next() {
-		var m RoleMember
-		if err := rows.Scan(&m.UserID, &m.Username, &m.FullName, &m.Code); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

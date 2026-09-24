@@ -284,6 +284,11 @@ func New(d Deps) http.Handler {
 	get("/v1/rbac/me/codes", readLimit, h.authed(h.requirePerm("admin.view_dashboard", h.myReferralCodes)))
 	get("/v1/rbac/me/downline", readLimit, h.authed(h.requirePerm("admin.view_network", h.myDownline)))
 
+	// Role applications: assign a role + optional upline; browse members by role.
+	post("/v1/admin/role-applications", loginLimit, h.authed(h.requirePerm("admin.assign_roles", h.roleApplicationCreate)))
+	get("/v1/admin/roles/{id}/members", readLimit, h.authed(h.requirePerm("admin.assign_roles", h.roleMembers)))
+	get("/v1/admin/role-applications/users", readLimit, h.authed(h.requirePerm("admin.assign_roles", h.adminAccountsSearch)))
+
 	// Admin: users directory
 	get("/v1/admin/users", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUsersList)))
 	get("/v1/admin/users/search", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminAccountsSearch)))

@@ -222,12 +222,45 @@ func (h *handlers) roleMembers(w http.ResponseWriter, r *http.Request, _ princip
 		return
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	list, err := h.svc.ListRoleMembers(r.Context(), id, limit)
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	list, err := h.svc.SearchRoleMembers(r.Context(), id, q, limit)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
 	httpx.WriteList(w, "OK", list, "")
+}
+
+func (h *handlers) roleApplicationCreate(w http.ResponseWriter, r *http.Request, p principal) {
+	var req struct {
+		UserID   string `json:"user_id"`
+		Role     string `json:"role"`
+		UplineID string `json:"upline_user_id"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	userID, err := strconv.ParseInt(strings.TrimSpace(req.UserID), 10, 64)
+	if err != nil || userID < 1 {
+		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_user", "Pick a valid account."))
+		return
+	}
+	var uplineID int64
+	if raw := strings.TrimSpace(req.UplineID); raw != "" {
+		uplineID, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || uplineID < 1 {
+			httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_upline", "Pick a valid upline account."))
+			return
+		}
+	}
+	if err := h.svc.ApplyRoleApplication(r.Context(), auth.RoleApplicationInput{
+		UserID: userID, RoleSlug: req.Role, UplineID: uplineID, ActorID: p.UserID,
+	}); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Role assigned.", map[string]bool{"assigned": true})
 }
 
 func pathSmallID(r *http.Request) (int16, error) {
