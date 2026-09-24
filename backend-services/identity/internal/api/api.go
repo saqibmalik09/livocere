@@ -285,7 +285,16 @@ func New(d Deps) http.Handler {
 
 	// Admin: users directory
 	get("/v1/admin/users", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUsersList)))
+	get("/v1/admin/users/search", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminAccountsSearch)))
 	get("/v1/admin/users/{id}", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserGet)))
+	post("/v1/admin/users/{id}/ban", loginLimit, h.authed(h.requirePerm("mod.ban_user", h.adminUserBan)))
+	post("/v1/admin/users/{id}/unban", loginLimit, h.authed(h.requirePerm("mod.ban_user", h.adminUserUnban)))
+	patch("/v1/admin/users/{id}/screenshots", loginLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserScreenshots)))
+	post("/v1/admin/users/{id}/wallet", loginLimit, h.authed(h.requirePerm("finance.adjust_wallet", h.adminUserWallet)))
+	get("/v1/admin/users/{id}/devices", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserDevices)))
+	get("/v1/admin/devices/{id}/users", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminDeviceUsers)))
+	post("/v1/admin/devices/{id}/ban", loginLimit, h.authed(h.requirePerm("mod.ban_device", h.adminDeviceBan)))
+	post("/v1/admin/devices/{id}/unban", loginLimit, h.authed(h.requirePerm("mod.ban_device", h.adminDeviceUnban)))
 
 	// Admin: gift catalog
 	get("/v1/admin/gift-categories", readLimit, h.authed(h.requirePerm("finance.manage_gifts", h.giftCategoriesList)))

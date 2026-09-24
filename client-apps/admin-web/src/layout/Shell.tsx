@@ -13,6 +13,7 @@ type NavItem = {
 const NAV: NavItem[] = [
   { to: '/', label: 'Overview', end: true },
   { to: '/users', label: 'Users', perm: 'admin.manage_users' },
+  { to: '/accounts', label: 'Accounts', perm: 'admin.manage_users' },
   { to: '/gifts', label: 'Gifts', perm: 'finance.manage_gifts' },
   { to: '/store', label: 'Store', perm: 'finance.manage_store' },
   { to: '/roles', label: 'Roles', perm: 'admin.manage_roles' },

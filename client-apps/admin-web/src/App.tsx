@@ -14,6 +14,7 @@ const SettingsPage = lazy(() => import('./pages/Settings').then((m) => ({ defaul
 const NetworkPage = lazy(() => import('./pages/Network').then((m) => ({ default: m.NetworkPage })))
 const UsersPage = lazy(() => import('./pages/Users').then((m) => ({ default: m.UsersPage })))
 const UserDetailPage = lazy(() => import('./pages/UserDetail').then((m) => ({ default: m.UserDetailPage })))
+const AccountsPage = lazy(() => import('./pages/Accounts').then((m) => ({ default: m.AccountsPage })))
 const GiftsPage = lazy(() => import('./pages/Gifts').then((m) => ({ default: m.GiftsPage })))
 const StorePage = lazy(() => import('./pages/Store').then((m) => ({ default: m.StorePage })))
 
@@ -60,6 +61,14 @@ function AppRoutes() {
             element={
               <RequirePerm perm="admin.manage_users">
                 <UserDetailPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="accounts"
+            element={
+              <RequirePerm perm="admin.manage_users">
+                <AccountsPage />
               </RequirePerm>
             }
           />
