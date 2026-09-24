@@ -10,9 +10,13 @@
 # PM2 is optional. Nginx serves the static build (fast, no Node hang).
 # If you still want a PM2 process for a health check, set USE_PM2=1.
 #
-# Usage (on the server, as root):
-#   cd ~/Xani && git pull --ff-only
-#   sudo bash client-apps/admin-web/install-admin.sh
+# Usage (on the server):
+#   Full stack (identity + admin-web):  preferred
+#     cd ~/Xani && git pull --ff-only && sudo bash backend-services/dev/update-server.sh
+#
+#   Admin site only (nginx + certbot first time):
+#     cd ~/Xani && git pull --ff-only
+#     sudo bash client-apps/admin-web/install-admin.sh
 #
 # Overrides:
 #   DOMAIN=admin.smilee.online

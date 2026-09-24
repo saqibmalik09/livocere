@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
-# One-command update for the identity API on a droplet that deploy-server.sh
-# already provisioned.
+# One-command update: identity API + admin console.
 #
-#   sudo bash /root/Xani/backend-services/dev/update-server.sh
+# On the droplet:
+#   cd ~/Xani && git pull --ff-only && sudo bash backend-services/dev/update-server.sh
 #   # after first run you can also:
 #   sudo xani-deploy
 #
-# What it does (and nothing else):
-#   1. git pull          in the checkout that holds this script (e.g. /root/Xani)
+# What it does:
+#   1. git pull          in the checkout (e.g. ~/Xani)
 #   2. rsync             → /opt/xani/backend-services  (never touches .env)
-#   3. migrate           pending SQL (goose) — safe to re-run
-#   4. build             identity-server into /opt/xani (atomic replace)
-#   5. restart           xani-identity + health check
+#   3. migrate           pending SQL (goose)
+#   4. build + restart   identity (xani-identity)
+#   5. build admin-web   npm run build → dist/  (same-origin /v1)
+#   6. reload nginx      (and pm2 xani-admin if that process exists)
 #
-# Postgres, pgweb, nginx, certbot, MySQL, phpMyAdmin, Laravel are left alone.
+# Postgres, pgweb, certbot, MySQL, phpMyAdmin, Laravel are left alone.
 # Existing /opt/xani/backend-services/dev/.env is NEVER overwritten.
+# First-time admin TLS: sudo bash client-apps/admin-web/install-admin.sh
 
 set -euo pipefail
 
@@ -337,8 +339,10 @@ systemctl restart "$SERVICE"
 
 ADDR="${IDENTITY_ADDR:-0.0.0.0:8081}"
 PORT="${ADDR##*:}"
+IDENTITY_OK=0
 for _ in $(seq 1 30); do
   if curl -fsS --max-time 2 "http://127.0.0.1:${PORT}/healthz" >/dev/null 2>&1; then
+    IDENTITY_OK=1
     echo
     echo "OK  healthz"
     echo "    config  $(curl -fsS "http://127.0.0.1:${PORT}/v1/config")"
@@ -374,13 +378,59 @@ for _ in $(seq 1 30); do
       done
       rm -f "$PROBE_BODY"
     fi
-    echo
-    echo "Next time:  sudo xani-deploy"
-    exit 0
+    break
   fi
   sleep 1
 done
 
-echo "ERROR: ${SERVICE} did not become healthy. Recent log:" >&2
-journalctl -u "$SERVICE" -n 50 --no-pager >&2
-exit 1
+if [ "$IDENTITY_OK" != "1" ]; then
+  echo "ERROR: ${SERVICE} did not become healthy. Recent log:" >&2
+  journalctl -u "$SERVICE" -n 50 --no-pager >&2
+  exit 1
+fi
+
+# ─── 6) admin-web: build + reload ────────────────────────────────────────────
+# Static SPA under client-apps/admin-web/dist. Nginx already serves it when
+# install-admin.sh ran once; we only rebuild and reload (skip certbot).
+ADMIN_WEB="${GIT_ROOT}/client-apps/admin-web"
+SKIP_ADMIN_WEB="${SKIP_ADMIN_WEB:-0}"
+if [ "$SKIP_ADMIN_WEB" = "1" ]; then
+  echo "==> admin-web skipped (SKIP_ADMIN_WEB=1)"
+elif [ ! -d "$ADMIN_WEB" ]; then
+  echo "==> admin-web: no checkout at ${ADMIN_WEB} — skip"
+elif ! command -v npm >/dev/null 2>&1; then
+  echo "WARN: npm not found — skip admin-web build. Install Node or run install-admin.sh later." >&2
+else
+  echo "==> build admin-web"
+  (
+    cd "$ADMIN_WEB"
+    # Empty VITE_API_BASE_URL → browser calls same-origin /v1 (nginx → :8081).
+    VITE_API_BASE_URL= VITE_APP_NAME="${VITE_APP_NAME:-Xani}" npm run build
+  )
+  if [ ! -f "$ADMIN_WEB/dist/index.html" ]; then
+    echo "ERROR: admin-web build missing dist/index.html" >&2
+    exit 1
+  fi
+  if [ -f /etc/nginx/sites-enabled/xani-admin ] || [ -L /etc/nginx/sites-enabled/xani-admin ]; then
+    echo "==> reload nginx (admin-web)"
+    if nginx -t; then
+      systemctl reload nginx
+      echo "    nginx reloaded (admin console)"
+    else
+      echo "WARN: nginx -t failed; admin dist updated but nginx not reloaded." >&2
+    fi
+  else
+    echo "    admin dist ready; nginx site not installed yet."
+    echo "    First time: sudo bash ${ADMIN_WEB}/install-admin.sh"
+  fi
+  if command -v pm2 >/dev/null 2>&1 && pm2 describe xani-admin >/dev/null 2>&1; then
+    echo "==> pm2 restart xani-admin"
+    pm2 restart xani-admin
+  fi
+fi
+
+echo
+echo "OK  identity + admin-web"
+echo "Next time:  cd ~/Xani && git pull --ff-only && sudo bash backend-services/dev/update-server.sh"
+echo "       or:  sudo xani-deploy"
+exit 0
