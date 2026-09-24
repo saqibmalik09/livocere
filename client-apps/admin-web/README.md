@@ -21,13 +21,28 @@ Open http://localhost:5173. Vite proxies `/v1` to `VITE_API_BASE_URL`.
 
 Restart identity after deploy so the seed runs once (idempotent).
 
-## Scripts
+## Deploy (admin.smilee.online)
 
-- `npm run dev` — local SPA + API proxy
-- `npm run build` — production assets in `dist/`
-- `npm run preview` — serve `dist/`
+On the server (DNS A record → this box first):
 
-Serve `dist/` behind the same host as `/v1` in production (nginx reverse proxy), or configure CORS on identity for the console origin.
+```bash
+cd ~/Xani && git pull --ff-only
+sudo bash client-apps/admin-web/install-admin.sh
+```
+
+That script builds with empty `VITE_API_BASE_URL` (SPA calls same-origin `/v1`),
+writes `/etc/nginx/sites-available/xani-admin`, reloads nginx, and runs Certbot.
+
+Optional:
+
+```bash
+sudo CERTBOT_EMAIL=you@example.com bash client-apps/admin-web/install-admin.sh
+sudo USE_PM2=1 bash client-apps/admin-web/install-admin.sh   # optional pm2 serve
+sudo SKIP_CERTBOT=1 bash client-apps/admin-web/install-admin.sh
+```
+
+Nginx serves `dist/` directly (no Node required for traffic). `/v1` is proxied
+to identity on `127.0.0.1:8081`.
 
 ## Scope (phase 1)
 
