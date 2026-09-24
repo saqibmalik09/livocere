@@ -184,5 +184,14 @@ export const get = <T,>(path: string, opts?: { signal?: AbortSignal; auth?: bool
 export const post = <T,>(path: string, body?: unknown, opts?: { signal?: AbortSignal; auth?: boolean }) =>
   api<T>('POST', path, { body: body ?? {}, ...opts })
 
+export const put = <T,>(path: string, body?: unknown, opts?: { signal?: AbortSignal; auth?: boolean }) =>
+  api<T>('PUT', path, { body: body ?? {}, ...opts })
+
+export const patch = <T,>(path: string, body?: unknown, opts?: { signal?: AbortSignal; auth?: boolean }) =>
+  api<T>('PATCH', path, { body: body ?? {}, ...opts })
+
+export const del = <T,>(path: string, opts?: { signal?: AbortSignal; auth?: boolean }) =>
+  api<T>('DELETE', path, opts)
+
 export const putBytes = <T,>(path: string, bytes: Blob, contentType: string) =>
   api<T>('PUT', path, { raw: bytes, contentType, auth: true })

@@ -97,6 +97,9 @@ func New(d Deps) http.Handler {
 	put := func(path string, limiter *httpx.RateLimiter, fn http.HandlerFunc) {
 		mux.Handle("PUT "+path, httpx.LimitMiddleware(limiter, fn))
 	}
+	patch := func(path string, limiter *httpx.RateLimiter, fn http.HandlerFunc) {
+		mux.Handle("PATCH "+path, httpx.LimitMiddleware(limiter, fn))
+	}
 	del := func(path string, limiter *httpx.RateLimiter, fn http.HandlerFunc) {
 		mux.Handle("DELETE "+path, httpx.LimitMiddleware(limiter, fn))
 	}
@@ -260,6 +263,20 @@ func New(d Deps) http.Handler {
 	post("/v1/rbac/users/{id}/roles", loginLimit, h.authed(h.requirePerm("admin.assign_roles", h.assignRole)))
 	post("/v1/rbac/users/{id}/roles/revoke", loginLimit, h.authed(h.requirePerm("admin.assign_roles", h.revokeRole)))
 	post("/v1/rbac/users/{id}/permissions", loginLimit, h.authed(h.requirePerm("admin.manage_permissions", h.setUserPermission)))
+
+	post("/v1/rbac/roles", loginLimit, h.authed(h.requirePerm("admin.manage_roles", h.createRole)))
+	patch("/v1/rbac/roles/{id}", loginLimit, h.authed(h.requirePerm("admin.manage_roles", h.updateRole)))
+	del("/v1/rbac/roles/{id}", loginLimit, h.authed(h.requirePerm("admin.manage_roles", h.deleteRole)))
+	get("/v1/rbac/roles/{id}/members", readLimit, h.authed(h.requirePerm("admin.manage_roles", h.roleMembers)))
+
+	post("/v1/rbac/permissions", loginLimit, h.authed(h.requirePerm("admin.manage_permissions", h.createPermission)))
+	patch("/v1/rbac/permissions/{id}", loginLimit, h.authed(h.requirePerm("admin.manage_permissions", h.updatePermission)))
+	del("/v1/rbac/permissions/{id}", loginLimit, h.authed(h.requirePerm("admin.manage_permissions", h.deletePermission)))
+
+	get("/v1/rbac/referral/settings", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.referralSettingsGet)))
+	put("/v1/rbac/referral/settings", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.referralSettingsPut)))
+	get("/v1/rbac/me/codes", readLimit, h.authed(h.requirePerm("admin.view_dashboard", h.myReferralCodes)))
+	get("/v1/rbac/me/downline", readLimit, h.authed(h.requirePerm("admin.view_network", h.myDownline)))
 
 	// App settings: FCM service-account JSON in DB (dashboard-editable).
 	get("/v1/admin/settings/push/fcm", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFCMGet)))

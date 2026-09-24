@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -49,6 +50,11 @@ func (s *Service) AssignRole(ctx context.Context, in RoleGrantInput) error {
 	// Drop the cached grants so the change is visible on the next request
 	// rather than up to 15 seconds later.
 	s.grants.Invalidate(in.UserID)
+	if len(role.ReferralTargets) > 0 {
+		if _, err := s.EnsureReferralCode(ctx, in.UserID, role.ID); err != nil {
+			slog.Warn("referral code ensure after role assign failed", "user_id", in.UserID, "role_id", role.ID, "err", err)
+		}
+	}
 	s.attempts.Log(store.Attempt{
 		Kind: store.KindRoleChange, UserID: in.UserID, Outcome: store.OutcomeOK,
 		Message: fmt.Sprintf("granted role %s in scope %d/%d by %d", role.Slug, scopeType, scopeID, in.ActorID),

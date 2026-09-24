@@ -1,0 +1,203 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// ReferralCode is one invite code owned by a user for a specific role.
+type ReferralCode struct {
+	ID        int64     `json:"id,string"`
+	UserID    int64     `json:"user_id,string"`
+	RoleID    int16     `json:"role_id"`
+	Code      string    `json:"code"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// DownlineMember is someone who joined under an upline via referral.
+type DownlineMember struct {
+	UserID    int64     `json:"user_id,string"`
+	Username  string    `json:"username"`
+	FullName  string    `json:"full_name"`
+	RoleID    int16     `json:"role_id"`
+	RoleSlug  string    `json:"role_slug"`
+	RoleName  string    `json:"role_name"`
+	JoinedAt  time.Time `json:"joined_at"`
+}
+
+// RoleMember is a user who holds a given role (global scope).
+type RoleMember struct {
+	UserID   int64  `json:"user_id,string"`
+	Username string `json:"username"`
+	FullName string `json:"full_name"`
+	Code     string `json:"referral_code,omitempty"`
+}
+
+// GetReferralCode returns the code for (user, role) if present.
+func (s *Store) GetReferralCode(ctx context.Context, userID int64, roleID int16) (ReferralCode, error) {
+	var c ReferralCode
+	err := s.pool.QueryRow(ctx,
+		`SELECT id, user_id, role_id, code, created_at
+		 FROM referral_codes WHERE user_id = $1 AND role_id = $2`,
+		userID, roleID,
+	).Scan(&c.ID, &c.UserID, &c.RoleID, &c.Code, &c.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ReferralCode{}, ErrNotFound
+	}
+	return c, err
+}
+
+// UpsertReferralCode inserts a code for (user, role); keeps existing on conflict.
+func (s *Store) UpsertReferralCode(ctx context.Context, id, userID int64, roleID int16, code string) (ReferralCode, error) {
+	var c ReferralCode
+	err := s.pool.QueryRow(ctx,
+		`INSERT INTO referral_codes (id, user_id, role_id, code)
+		 VALUES ($1, $2, $3, $4)
+		 ON CONFLICT (user_id, role_id) DO UPDATE SET code = referral_codes.code
+		 RETURNING id, user_id, role_id, code, created_at`,
+		id, userID, roleID, code,
+	).Scan(&c.ID, &c.UserID, &c.RoleID, &c.Code, &c.CreatedAt)
+	return c, err
+}
+
+// ReferralCodeExists checks uniqueness of a generated code.
+func (s *Store) ReferralCodeExists(ctx context.Context, code string) (bool, error) {
+	var n int
+	err := s.pool.QueryRow(ctx, `SELECT 1 FROM referral_codes WHERE code = $1`, code).Scan(&n)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// ListReferralCodesForUser returns every code the account holds.
+func (s *Store) ListReferralCodesForUser(ctx context.Context, userID int64) ([]ReferralCode, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, user_id, role_id, code, created_at
+		 FROM referral_codes WHERE user_id = $1 ORDER BY role_id`,
+		userID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ReferralCode, 0, 4)
+	for rows.Next() {
+		var c ReferralCode
+		if err := rows.Scan(&c.ID, &c.UserID, &c.RoleID, &c.Code, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// FindReferralCode looks up a code by its public string.
+func (s *Store) FindReferralCode(ctx context.Context, code string) (ReferralCode, error) {
+	var c ReferralCode
+	err := s.pool.QueryRow(ctx,
+		`SELECT id, user_id, role_id, code, created_at FROM referral_codes WHERE code = $1`,
+		code,
+	).Scan(&c.ID, &c.UserID, &c.RoleID, &c.Code, &c.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ReferralCode{}, ErrNotFound
+	}
+	return c, err
+}
+
+// RecordReferral links a new user under an upline. Idempotent on user_id.
+func (s *Store) RecordReferral(ctx context.Context, userID, referredBy int64, roleID int16, codeUsed string) error {
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO user_referrals (user_id, referred_by, role_id, code_used)
+		 VALUES ($1, $2, $3, $4)
+		 ON CONFLICT (user_id) DO NOTHING`,
+		userID, referredBy, roleID, codeUsed,
+	)
+	return err
+}
+
+// ListDownline returns direct referrals under an upline (keyset by joined_at, user_id).
+func (s *Store) ListDownline(ctx context.Context, uplineID int64, afterAt *time.Time, afterID int64, limit int) ([]DownlineMember, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	var rows pgx.Rows
+	var err error
+	if afterAt == nil {
+		rows, err = s.pool.Query(ctx,
+			`SELECT u.id, u.username, COALESCE(p.full_name, ''), rf.role_id, r.slug, r.name, rf.created_at
+			 FROM user_referrals rf
+			 JOIN users u ON u.id = rf.user_id
+			 LEFT JOIN profiles p ON p.user_id = u.id
+			 JOIN roles r ON r.id = rf.role_id
+			 WHERE rf.referred_by = $1
+			 ORDER BY rf.created_at DESC, rf.user_id DESC
+			 LIMIT $2`,
+			uplineID, limit,
+		)
+	} else {
+		rows, err = s.pool.Query(ctx,
+			`SELECT u.id, u.username, COALESCE(p.full_name, ''), rf.role_id, r.slug, r.name, rf.created_at
+			 FROM user_referrals rf
+			 JOIN users u ON u.id = rf.user_id
+			 LEFT JOIN profiles p ON p.user_id = u.id
+			 JOIN roles r ON r.id = rf.role_id
+			 WHERE rf.referred_by = $1
+			   AND (rf.created_at, rf.user_id) < ($2, $3)
+			 ORDER BY rf.created_at DESC, rf.user_id DESC
+			 LIMIT $4`,
+			uplineID, *afterAt, afterID, limit,
+		)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]DownlineMember, 0, limit)
+	for rows.Next() {
+		var m DownlineMember
+		if err := rows.Scan(&m.UserID, &m.Username, &m.FullName, &m.RoleID, &m.RoleSlug, &m.RoleName, &m.JoinedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// ListRoleMembers returns users holding a role (global scope), with optional referral code.
+func (s *Store) ListRoleMembers(ctx context.Context, roleID int16, limit int) ([]RoleMember, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT u.id, u.username, COALESCE(p.full_name, ''), COALESCE(rc.code, '')
+		 FROM user_roles ur
+		 JOIN users u ON u.id = ur.user_id
+		 LEFT JOIN profiles p ON p.user_id = u.id
+		 LEFT JOIN referral_codes rc ON rc.user_id = u.id AND rc.role_id = ur.role_id
+		 WHERE ur.role_id = $1 AND ur.scope_type = $2 AND ur.scope_id = 0
+		   AND (ur.expires_at IS NULL OR ur.expires_at > now())
+		 ORDER BY ur.granted_at DESC
+		 LIMIT $3`,
+		roleID, ScopeGlobal, limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]RoleMember, 0, limit)
+	for rows.Next() {
+		var m RoleMember
+		if err := rows.Scan(&m.UserID, &m.Username, &m.FullName, &m.Code); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}

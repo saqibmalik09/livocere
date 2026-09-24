@@ -24,6 +24,8 @@ const (
 	// KeyFCMCredentials holds the Firebase service-account JSON (or a multi-
 	// account wrapper). Rotated from the admin API / dashboard — not a file.
 	KeyFCMCredentials = "push.fcm_credentials"
+	// KeyReferralCodeLength is how many characters each referral code has.
+	KeyReferralCodeLength = "referral.code_length"
 )
 
 const refreshEvery = 30 * time.Second
@@ -166,6 +168,18 @@ func (c *Cache) FCMCredentialsJSON() []byte {
 		return nil
 	}
 	return append([]byte(nil), v...)
+}
+
+// ReferralCodeLength is how many characters each user referral code has (3–12).
+func (c *Cache) ReferralCodeLength() int {
+	n := c.num(KeyReferralCodeLength, 5)
+	if n < 3 {
+		return 3
+	}
+	if n > 12 {
+		return 12
+	}
+	return n
 }
 
 // Put updates one key in the in-process snapshot immediately after a

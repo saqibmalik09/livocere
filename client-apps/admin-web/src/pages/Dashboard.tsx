@@ -24,9 +24,9 @@ export function DashboardPage() {
       </div>
       <Card title="Next">
         <p style={{ margin: 0, color: 'var(--muted)', fontSize: 14, lineHeight: 1.55 }}>
-          User management and multi-role assignment are coming next. This console already talks to
-          the same identity API and database as the mobile apps — profile and password changes here
-          apply everywhere.
+          Use Roles to define titles, uplines, referral targets, and which console pages each role can open. Permissions
+          lets you add new abilities; Settings controls referral code length. Your sidebar only shows what your role is
+          allowed to see.
         </p>
       </Card>
     </div>

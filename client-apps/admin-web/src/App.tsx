@@ -8,12 +8,22 @@ const LoginPage = lazy(() => import('./pages/Login').then((m) => ({ default: m.L
 const ForbiddenPage = lazy(() => import('./pages/Forbidden').then((m) => ({ default: m.ForbiddenPage })))
 const DashboardPage = lazy(() => import('./pages/Dashboard').then((m) => ({ default: m.DashboardPage })))
 const ProfilePage = lazy(() => import('./pages/Profile').then((m) => ({ default: m.ProfilePage })))
+const RolesPage = lazy(() => import('./pages/Roles').then((m) => ({ default: m.RolesPage })))
+const PermissionsPage = lazy(() => import('./pages/Permissions').then((m) => ({ default: m.PermissionsPage })))
+const SettingsPage = lazy(() => import('./pages/Settings').then((m) => ({ default: m.SettingsPage })))
+const NetworkPage = lazy(() => import('./pages/Network').then((m) => ({ default: m.NetworkPage })))
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { ready, session, can } = useAuth()
   if (!ready) return <PageLoader label="Loading session…" />
   if (!session) return <Navigate to="/login" replace />
   if (!can(DASHBOARD_PERM)) return <Navigate to="/forbidden" replace />
+  return children
+}
+
+function RequirePerm({ perm, children }: { perm: string; children: React.ReactNode }) {
+  const { can } = useAuth()
+  if (!can(perm)) return <Navigate to="/" replace />
   return children
 }
 
@@ -33,6 +43,38 @@ function AppRoutes() {
         >
           <Route index element={<DashboardPage />} />
           <Route path="profile" element={<ProfilePage />} />
+          <Route
+            path="roles"
+            element={
+              <RequirePerm perm="admin.manage_roles">
+                <RolesPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="permissions"
+            element={
+              <RequirePerm perm="admin.manage_permissions">
+                <PermissionsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="settings"
+            element={
+              <RequirePerm perm="admin.manage_settings">
+                <SettingsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="network"
+            element={
+              <RequirePerm perm="admin.view_network">
+                <NetworkPage />
+              </RequirePerm>
+            }
+          />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

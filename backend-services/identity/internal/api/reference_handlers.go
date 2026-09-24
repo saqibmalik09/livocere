@@ -90,9 +90,19 @@ func (h *handlers) rbacCatalog(w http.ResponseWriter, r *http.Request, _ princip
 				slugs = append(slugs, slug)
 			}
 		}
+		targetSlugs := make([]string, 0, len(role.ReferralTargets))
+		for _, id := range role.ReferralTargets {
+			if t, ok := ref.RoleByID(id); ok {
+				targetSlugs = append(targetSlugs, t.Slug)
+			}
+		}
 		roles = append(roles, map[string]any{
 			"id": role.ID, "slug": role.Slug, "name": role.Name,
-			"scope": role.Scope, "is_system": role.IsSystem, "permissions": slugs,
+			"scope": role.Scope, "is_system": role.IsSystem,
+			"parent_role_id":            role.ParentRoleID,
+			"permissions":               slugs,
+			"referral_target_role_ids":  role.ReferralTargets,
+			"referral_target_slugs":     targetSlugs,
 		})
 	}
 
@@ -105,6 +115,7 @@ func (h *handlers) rbacCatalog(w http.ResponseWriter, r *http.Request, _ princip
 			{"id": store.ScopeAgency, "slug": "agency", "name": "Agency"},
 			{"id": store.ScopeCountry, "slug": "country", "name": "Country"},
 		},
+		"referral": h.svc.ReferralSettings(),
 	})
 }
 
