@@ -17,6 +17,8 @@ import (
 // Keys (documented registry — add here, seed in migration).
 const (
 	KeyAppName              = "app.name"
+	KeyFaviconKey           = "app.favicon_key"
+	KeyDefaultAvatarKey     = "app.default_avatar_key"
 	KeyMaxAccountsPerDevice = "auth.max_accounts_per_device"
 	KeySignupEnabled        = "auth.signup_enabled"
 	KeyGoogleEnabled        = "auth.google_enabled"
@@ -126,6 +128,12 @@ func (c *Cache) boolean(key string, def bool) bool {
 
 // AppName is the dashboard-editable product name (never hardcoded).
 func (c *Cache) AppName() string { return c.str(KeyAppName, "Xani") }
+
+// FaviconKey is the relative media key for the product favicon (empty = unset).
+func (c *Cache) FaviconKey() string { return c.str(KeyFaviconKey, "") }
+
+// DefaultAvatarKey is the relative media key used when a profile has no photo.
+func (c *Cache) DefaultAvatarKey() string { return c.str(KeyDefaultAvatarKey, "") }
 
 // String reads an arbitrary string setting, for keys without a named accessor.
 func (c *Cache) String(key, def string) string { return c.str(key, def) }

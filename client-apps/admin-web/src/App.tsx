@@ -16,6 +16,8 @@ const UsersPage = lazy(() => import('./pages/Users').then((m) => ({ default: m.U
 const UserDetailPage = lazy(() => import('./pages/UserDetail').then((m) => ({ default: m.UserDetailPage })))
 const AccountsPage = lazy(() => import('./pages/Accounts').then((m) => ({ default: m.AccountsPage })))
 const GiftsPage = lazy(() => import('./pages/Gifts').then((m) => ({ default: m.GiftsPage })))
+const StickersPage = lazy(() => import('./pages/Stickers').then((m) => ({ default: m.StickersPage })))
+const BannersPage = lazy(() => import('./pages/Banners').then((m) => ({ default: m.BannersPage })))
 const StorePage = lazy(() => import('./pages/Store').then((m) => ({ default: m.StorePage })))
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
@@ -77,6 +79,22 @@ function AppRoutes() {
             element={
               <RequirePerm perm="finance.manage_gifts">
                 <GiftsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="stickers"
+            element={
+              <RequirePerm perm="finance.manage_stickers">
+                <StickersPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="banners"
+            element={
+              <RequirePerm perm="finance.manage_banners">
+                <BannersPage />
               </RequirePerm>
             }
           />

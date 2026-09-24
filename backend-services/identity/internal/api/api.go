@@ -111,6 +111,7 @@ func New(d Deps) http.Handler {
 
 	// ─── public: bootstrap and reference data ──────────────────────────────
 	get("/v1/config", readLimit, h.config)
+	get("/v1/banners", readLimit, h.publicBanners)
 	get("/v1/countries", readLimit, h.countries)
 	get("/v1/countries/resolve", readLimit, h.resolveCountry)
 
@@ -313,7 +314,28 @@ func New(d Deps) http.Handler {
 	patch("/v1/admin/store-categories/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.storeCategoryUpdate)))
 	del("/v1/admin/store-categories/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.storeCategoryDelete)))
 
-	// App settings: FCM service-account JSON in DB (dashboard-editable).
+	// Admin: sticker catalog (categories + options)
+	get("/v1/admin/sticker-categories", readLimit, h.authed(h.requirePerm("finance.manage_stickers", h.stickerCategoriesList)))
+	post("/v1/admin/sticker-categories", loginLimit, h.authed(h.requirePerm("finance.manage_stickers", h.stickerCategoryCreate)))
+	patch("/v1/admin/sticker-categories/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_stickers", h.stickerCategoryUpdate)))
+	get("/v1/admin/stickers", readLimit, h.authed(h.requirePerm("finance.manage_stickers", h.stickersList)))
+	get("/v1/admin/stickers/{id}", readLimit, h.authed(h.requirePerm("finance.manage_stickers", h.stickerGet)))
+	post("/v1/admin/stickers", loginLimit, h.authed(h.requirePerm("finance.manage_stickers", h.stickerCreate)))
+	patch("/v1/admin/stickers/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_stickers", h.stickerUpdate)))
+	del("/v1/admin/stickers/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_stickers", h.stickerDelete)))
+	put("/v1/admin/stickers/upload", partLimit, h.authed(h.requirePerm("finance.manage_stickers", h.stickerUpload)))
+
+	// Admin: banners (nested categories + images for splash / promo)
+	get("/v1/admin/banner-categories", readLimit, h.authed(h.requirePerm("finance.manage_banners", h.bannerCategoriesList)))
+	post("/v1/admin/banner-categories", loginLimit, h.authed(h.requirePerm("finance.manage_banners", h.bannerCategoryCreate)))
+	patch("/v1/admin/banner-categories/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_banners", h.bannerCategoryUpdate)))
+	del("/v1/admin/banner-categories/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_banners", h.bannerCategoryDelete)))
+	put("/v1/admin/banners/upload", partLimit, h.authed(h.requirePerm("finance.manage_banners", h.bannerUpload)))
+
+	// App settings: branding + FCM service-account JSON (dashboard-editable).
+	get("/v1/admin/settings", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminBrandingGet)))
+	put("/v1/admin/settings", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminBrandingPut)))
+	put("/v1/admin/settings/branding/upload", partLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminBrandUpload)))
 	get("/v1/admin/settings/push/fcm", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFCMGet)))
 	put("/v1/admin/settings/push/fcm", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFCMPut)))
 	del("/v1/admin/settings/push/fcm", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFCMDelete)))

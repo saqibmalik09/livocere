@@ -14,6 +14,8 @@ import (
 func (h *handlers) config(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
 		"app_name":                h.settings.AppName(),
+		"favicon_key":             h.settings.FaviconKey(),
+		"default_avatar_key":      h.settings.DefaultAvatarKey(),
 		"signup_enabled":          h.settings.SignupEnabled(),
 		"google_enabled":          h.settings.GoogleEnabled() && len(h.settings.GoogleClientIDs()) > 0,
 		// Ceil so a 10m test TTL does not report 0 hours.

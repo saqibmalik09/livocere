@@ -43,6 +43,7 @@ type AuthState = {
   login: (identifier: string, password: string) => Promise<{ ok: true } | { ok: false; message: string }>
   logout: () => Promise<void>
   refreshMe: () => Promise<void>
+  refreshConfig: () => Promise<void>
   setUser: (user: User) => void
   can: (slug: string) => boolean
 }
@@ -89,16 +90,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })
   }, [])
 
+  const refreshConfig = useCallback(async () => {
+    const cfg = await api<{
+      app_name?: string
+      media_base_url?: string
+      favicon_key?: string
+    }>('GET', '/v1/config', { auth: false })
+    if (!cfg.ok) return
+    if (cfg.data.app_name) setName(cfg.data.app_name)
+    if (cfg.data.media_base_url) setMediaBase(cfg.data.media_base_url.replace(/\/$/, ''))
+    const fav = cfg.data.favicon_key
+    if (fav && cfg.data.media_base_url) {
+      const href = mediaUrl(cfg.data.media_base_url.replace(/\/$/, ''), fav)
+      let link = document.querySelector<HTMLLinkElement>("link[rel='icon']")
+      if (!link) {
+        link = document.createElement('link')
+        link.rel = 'icon'
+        document.head.appendChild(link)
+      }
+      link.href = href
+    }
+  }, [])
+
   useEffect(() => {
     let cancelled = false
     ;(async () => {
-      const cfg = await api<{ app_name?: string; media_base_url?: string }>('GET', '/v1/config', {
-        auth: false,
-      })
-      if (!cancelled && cfg.ok) {
-        if (cfg.data.app_name) setName(cfg.data.app_name)
-        if (cfg.data.media_base_url) setMediaBase(cfg.data.media_base_url.replace(/\/$/, ''))
-      }
+      await refreshConfig()
       if (getAccess() || getRefresh()) {
         await refreshMe()
       }
@@ -107,7 +124,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [refreshMe])
+  }, [refreshMe, refreshConfig])
 
   const login = useCallback(
     async (identifier: string, password: string) => {
@@ -152,10 +169,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       logout,
       refreshMe,
+      refreshConfig,
       setUser: (user) => setSession((s) => (s ? { ...s, user } : s)),
       can,
     }),
-    [ready, session, name, mediaBase, login, logout, refreshMe, can],
+    [ready, session, name, mediaBase, login, logout, refreshMe, refreshConfig, can],
   )
 
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>

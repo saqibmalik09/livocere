@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 
 	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/settings"
@@ -11,6 +12,130 @@ import (
 )
 
 const maxFCMBody = 64 << 10 // service-account JSON is a few KiB
+
+// adminBrandingGet returns dashboard-editable product branding + FCM status.
+// Private keys are never returned — only whether FCM is configured.
+func (h *handlers) adminBrandingGet(w http.ResponseWriter, _ *http.Request, _ principal) {
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
+		"app_name":            h.settings.AppName(),
+		"favicon_key":         h.settings.FaviconKey(),
+		"default_avatar_key":  h.settings.DefaultAvatarKey(),
+		"referral_code_length": h.settings.ReferralCodeLength(),
+		"fcm":                 push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
+	})
+}
+
+type brandingPutReq struct {
+	AppName           *string `json:"app_name"`
+	FaviconKey        *string `json:"favicon_key"`
+	DefaultAvatarKey  *string `json:"default_avatar_key"`
+	ReferralCodeLength *int   `json:"referral_code_length"`
+}
+
+// adminBrandingPut updates branding fields (partial). Cleared image keys use "".
+func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ principal) {
+	var req brandingPutReq
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if req.AppName != nil {
+		name := strings.TrimSpace(*req.AppName)
+		if name == "" || len(name) > 64 {
+			httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_app_name",
+				"App name must be 1–64 characters."))
+			return
+		}
+		raw, _ := json.Marshal(name)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyAppName, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyAppName, raw)
+	}
+	if req.FaviconKey != nil {
+		key := strings.TrimSpace(*req.FaviconKey)
+		raw, _ := json.Marshal(key)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyFaviconKey, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyFaviconKey, raw)
+	}
+	if req.DefaultAvatarKey != nil {
+		key := strings.TrimSpace(*req.DefaultAvatarKey)
+		raw, _ := json.Marshal(key)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyDefaultAvatarKey, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyDefaultAvatarKey, raw)
+	}
+	if req.ReferralCodeLength != nil {
+		n := *req.ReferralCodeLength
+		if n < 3 || n > 12 {
+			httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_length",
+				"Referral code length must be between 3 and 12."))
+			return
+		}
+		raw, _ := json.Marshal(n)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyReferralCodeLength, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyReferralCodeLength, raw)
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Settings saved.", map[string]any{
+		"app_name":             h.settings.AppName(),
+		"favicon_key":          h.settings.FaviconKey(),
+		"default_avatar_key":   h.settings.DefaultAvatarKey(),
+		"referral_code_length": h.settings.ReferralCodeLength(),
+		"fcm":                  push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
+	})
+}
+
+// adminBrandUpload stores a favicon or default avatar image and returns its key.
+// Query: kind=favicon|avatar
+func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ principal) {
+	if h.gifts == nil || h.ids == nil {
+		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "storage_unavailable",
+			"File storage is not available on this server."))
+		return
+	}
+	kind := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("kind")))
+	switch kind {
+	case "favicon", "avatar":
+	default:
+		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_kind",
+			"kind must be favicon or avatar."))
+		return
+	}
+	mime := r.Header.Get("Content-Type")
+	ext := r.URL.Query().Get("ext")
+	body := http.MaxBytesReader(w, r.Body, h.gifts.MaxBytes()+1024)
+	defer body.Close()
+	key, outMime, err := h.gifts.PutPrefixed(r.Context(), "br", h.ids(), kind, mime, ext, body)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	settingKey := settings.KeyFaviconKey
+	if kind == "avatar" {
+		settingKey = settings.KeyDefaultAvatarKey
+	}
+	raw, _ := json.Marshal(key)
+	if err := h.store.UpsertSetting(r.Context(), settingKey, raw); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	h.settings.Put(settingKey, raw)
+	httpx.WriteJSON(w, http.StatusOK, "Uploaded.", map[string]any{
+		"key": key, "mime": outMime, "kind": kind,
+		"app_name":            h.settings.AppName(),
+		"favicon_key":         h.settings.FaviconKey(),
+		"default_avatar_key":  h.settings.DefaultAvatarKey(),
+	})
+}
 
 // adminFCMGet returns whether FCM is configured — never the private key.
 func (h *handlers) adminFCMGet(w http.ResponseWriter, _ *http.Request, _ principal) {
@@ -26,6 +151,12 @@ func (h *handlers) adminFCMPut(w http.ResponseWriter, r *http.Request, _ princip
 	if err != nil {
 		httpx.WriteError(w, httpx.E(http.StatusRequestEntityTooLarge, "body_too_large",
 			"Credentials JSON is too large."))
+		return
+	}
+	trimmed := strings.TrimSpace(string(body))
+	if trimmed == "" || trimmed == "{}" || trimmed == "null" {
+		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_credentials",
+			"Paste a Firebase service-account JSON object (not empty {})."))
 		return
 	}
 	normalized, err := push.NormalizeFCMCredentials(body)
