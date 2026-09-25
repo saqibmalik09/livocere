@@ -8,8 +8,9 @@
 -- transaction as the gift: a level is a primary-key read, never a SUM over
 -- the ledger. A per-day row feeds the app's daily / weekly / monthly record.
 
+-- id 74 is finance.manage_banners (00022). Next free id is 75.
 INSERT INTO permissions (id, slug, name, category, is_system) VALUES
-    (74, 'finance.manage_levels', 'Manage gifting levels', 'finance', TRUE)
+    (75, 'finance.manage_levels', 'Manage gifting levels', 'finance', TRUE)
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO role_permissions (role_id, permission_id)
@@ -93,5 +94,5 @@ ON CONFLICT (user_id, day) DO UPDATE SET
 DROP TABLE IF EXISTS user_gift_daily;
 DROP TABLE IF EXISTS user_gift_totals;
 DROP TABLE IF EXISTS level_tiers;
-DELETE FROM role_permissions WHERE permission_id = 74;
-DELETE FROM permissions WHERE id = 74;
+DELETE FROM role_permissions WHERE permission_id = (SELECT id FROM permissions WHERE slug = 'finance.manage_levels');
+DELETE FROM permissions WHERE slug = 'finance.manage_levels';
