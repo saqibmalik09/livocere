@@ -13,6 +13,13 @@ import (
 
 const stickerPrefix = "st"
 
+// stickerCatalogChanged drops the app-facing tray cache after an admin write.
+func (h *handlers) stickerCatalogChanged() {
+	if h.live != nil {
+		h.live.InvalidateStickerCatalog()
+	}
+}
+
 func (h *handlers) stickerCategoriesList(w http.ResponseWriter, r *http.Request, _ principal) {
 	var status *int16
 	if raw := strings.TrimSpace(r.URL.Query().Get("status")); raw != "" {
@@ -52,6 +59,7 @@ func (h *handlers) stickerCategoryCreate(w http.ResponseWriter, r *http.Request,
 		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_category", err.Error()))
 		return
 	}
+	h.stickerCatalogChanged()
 	httpx.WriteJSON(w, http.StatusCreated, "Category created.", c)
 }
 
@@ -80,6 +88,7 @@ func (h *handlers) stickerCategoryUpdate(w http.ResponseWriter, r *http.Request,
 		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_category", err.Error()))
 		return
 	}
+	h.stickerCatalogChanged()
 	httpx.WriteJSON(w, http.StatusOK, "Saved.", c)
 }
 
@@ -191,6 +200,7 @@ func (h *handlers) stickerCreate(w http.ResponseWriter, r *http.Request, _ princ
 		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_sticker", err.Error()))
 		return
 	}
+	h.stickerCatalogChanged()
 	full, _ := h.store.GetSticker(r.Context(), g.ID)
 	httpx.WriteJSON(w, http.StatusCreated, "Sticker created.", full)
 }
@@ -230,6 +240,7 @@ func (h *handlers) stickerUpdate(w http.ResponseWriter, r *http.Request, _ princ
 		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_sticker", err.Error()))
 		return
 	}
+	h.stickerCatalogChanged()
 	full, _ := h.store.GetSticker(r.Context(), g.ID)
 	httpx.WriteJSON(w, http.StatusOK, "Saved.", full)
 }
@@ -249,6 +260,7 @@ func (h *handlers) stickerDelete(w http.ResponseWriter, r *http.Request, _ princ
 		httpx.WriteError(w, err)
 		return
 	}
+	h.stickerCatalogChanged()
 	if h.gifts != nil {
 		_ = h.gifts.DropPrefixed(r.Context(), stickerPrefix, existing.ImageKey)
 	}

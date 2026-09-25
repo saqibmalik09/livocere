@@ -22,6 +22,17 @@ func (h *handlers) giftCatalog(w http.ResponseWriter, r *http.Request, _ princip
 	httpx.WriteJSON(w, http.StatusOK, "OK", cat)
 }
 
+// stickerCatalog: the chat sticker tray (active categories + stickers,
+// absolute image URLs). A cache read on the service.
+func (h *handlers) stickerCatalog(w http.ResponseWriter, r *http.Request, _ principal) {
+	cat, err := h.live.StickerCatalog(r.Context())
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", cat)
+}
+
 // liveSendGift: body {"gift_id","receiver_id","count","combo","client_id"}.
 // Reply: {"gift": <frame>, "balance": <sender wallet>}. 409 insufficient_funds.
 func (h *handlers) liveSendGift(w http.ResponseWriter, r *http.Request, p principal) {

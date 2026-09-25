@@ -75,6 +75,9 @@ import app.xani.feature.games.rememberLiveGamesState
 import app.xani.feature.gift.EntranceOverlay
 import app.xani.feature.gift.GiftOverlay
 import app.xani.feature.gift.LiveGiftSheet
+import app.xani.feature.gift.LiveStickerSheet
+import app.xani.feature.gift.StickerMark
+import app.xani.feature.call.LiveChatLine
 import app.xani.feature.gift.formatCoins
 import app.xani.feature.gift.rememberGiftOverlayState
 import app.xani.feature.main.GamesMark
@@ -126,6 +129,7 @@ internal fun LiveViewerScreen(
     var exitSheet by remember { mutableStateOf(false) }
     var peopleSheet by remember { mutableStateOf(false) }
     var giftSheet by remember { mutableStateOf(false) }
+    var stickerSheet by remember { mutableStateOf(false) }
     val giftOverlay = rememberGiftOverlayState(stream.roomId)
     var swipeY by remember { mutableStateOf(0f) }
     var chatDraft by remember { mutableStateOf("") }
@@ -504,27 +508,13 @@ internal fun LiveViewerScreen(
                 verticalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
                 items(chat, key = { if (it.id != 0L) it.id else it.clientId.hashCode().toLong() }) { m ->
-                    val name = m.user.fullName.ifBlank { m.user.username }.ifBlank { "…" }
-                    val tint = chatTint(m.user.id)
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(rdp(12)))
-                            .background(Color.Black.copy(alpha = 0.28f))
-                            .padding(horizontal = rdp(9), vertical = rdp(5)),
-                        horizontalArrangement = Arrangement.spacedBy(rdp(5)),
-                    ) {
-                        if (m.user.badgeUrl.isNotEmpty()) {
-                            NameBadge(m.user.badgeUrl, m.user.badgeMime, rdp(14))
-                        }
-                        XaniText(name, Type.LabelBold, color = tint, fontSizeOverride = 11f, maxLines = 1)
-                        XaniText(
-                            m.text,
-                            Type.Caption,
-                            color = Color.White.copy(alpha = if (m.id == 0L) 0.6f else 0.92f),
-                            fontSizeOverride = 12f,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                    }
+                    LiveChatLine(
+                        m,
+                        nameTint = chatTint(m.user.id),
+                        background = Color.Black.copy(alpha = 0.28f),
+                        corner = rdp(12),
+                        badgeSize = rdp(14),
+                    )
                 }
             }
 
@@ -579,6 +569,11 @@ internal fun LiveViewerScreen(
                             },
                         )
                     }
+                    // Stickers sit right of the field: a tap opens the tray, a
+                    // pick lands in chat at once.
+                    ActionCircle(onClick = { if (stream.roomId != 0L) { keyboard?.hide(); stickerSheet = true } }) {
+                        StickerMark(size = rdp(20), tint = Color.White)
+                    }
                     Box(
                         Modifier
                             .height(rdp(40))
@@ -609,6 +604,9 @@ internal fun LiveViewerScreen(
                         )
                     }
                     Spacer(Modifier.weight(1f))
+                    ActionCircle(onClick = { if (stream.roomId != 0L) stickerSheet = true }) {
+                        StickerMark(size = rdp(20), tint = Color.White)
+                    }
                     // Gift box, not a diamond: the diamond is the host's counter.
                     Box(
                         Modifier
@@ -674,6 +672,15 @@ internal fun LiveViewerScreen(
                 copy = copy,
                 onClose = { giftSheet = false },
                 overlay = giftOverlay,
+            )
+        }
+
+        if (stickerSheet && stream.roomId != 0L) {
+            LiveStickerSheet(
+                roomId = stream.roomId,
+                hostId = session?.room?.hostId?.takeIf { it != 0L } ?: stream.hostId,
+                copy = copy,
+                onClose = { stickerSheet = false },
             )
         }
 

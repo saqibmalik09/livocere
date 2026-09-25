@@ -22,6 +22,7 @@ import app.xani.core.net.LivePersonData
 import app.xani.core.net.LiveRoomData
 import app.xani.core.net.LiveSummaryData
 import app.xani.core.net.RoomJoinData
+import app.xani.core.net.StickerData
 import app.xani.core.net.Xani
 import app.xani.feature.call.rtc.RtcEngineFactory
 import app.xani.feature.profile.ProfileStore
@@ -499,11 +500,21 @@ object LiveSession {
      * Send a chat line. Optimistic: the bubble appears now and settles when
      * the server echoes the same [clientId]. Empty / over-cap text is ignored.
      */
-    fun sendChat(text: String) {
+    fun sendChat(text: String) = sendLine(text, sticker = null, to = null)
+
+    /**
+     * Send a [sticker] from the tray as a chat line, optionally aimed at [to]
+     * (a person in the room; the line reads "@name" with the sticker under
+     * it). Optimistic like text: the picture shows now, settles on the echo.
+     */
+    fun sendSticker(sticker: StickerData, to: LivePersonData? = null) = sendLine("", sticker, to)
+
+    private fun sendLine(text: String, sticker: StickerData?, to: LivePersonData?) {
         val ui = _state.value ?: return
         if (ui.over || ui.roomId == 0L) return
         val body = text.trim().take(200)
-        if (body.isEmpty()) return
+        if (body.isEmpty() && sticker == null) return
+        val target = to?.takeIf { it.id != 0L && it.id != ProfileStore.currentUserId }
         val clientId = UUID.randomUUID().toString()
         val me = ProfileStore.state.value
         val optimistic = LiveChatData(
@@ -523,12 +534,14 @@ object LiveSession {
             ),
             text = body,
             atMs = System.currentTimeMillis(),
+            sticker = sticker,
+            to = target,
         )
         update { it.copy(chat = (it.chat + optimistic).takeLast(LiveUi.ChatCap)) }
         val mine = session
         val roomId = ui.roomId
         scope.launch {
-            val r = Xani.calls.liveChat(roomId, body, clientId)
+            val r = Xani.calls.liveChat(roomId, body, clientId, stickerId = sticker?.id ?: 0L, toUserId = target?.id ?: 0L)
             if (mine != session) return@launch
             val line = r.value
             if (r.ok && line != null) {

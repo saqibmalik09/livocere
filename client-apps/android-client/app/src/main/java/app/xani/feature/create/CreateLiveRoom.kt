@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.viewinterop.AndroidView
+import app.xani.feature.call.LiveChatLine
 import app.xani.feature.call.LivePhase
 import app.xani.feature.call.LiveSession
 import app.xani.feature.call.LiveUi
@@ -54,6 +55,8 @@ import app.xani.feature.games.rememberLiveGamesState
 import app.xani.feature.gift.EntranceOverlay
 import app.xani.feature.gift.GiftOverlay
 import app.xani.feature.gift.LiveGiftSheet
+import app.xani.feature.gift.LiveStickerSheet
+import app.xani.feature.gift.StickerMark
 import app.xani.feature.gift.formatCoins
 import app.xani.feature.gift.rememberGiftOverlayState
 import app.xani.feature.inbox.CameraPreview
@@ -119,6 +122,7 @@ internal fun CreateLiveRoom(
     var draft by remember { mutableStateOf("") }
     var peopleSheet by remember { mutableStateOf(false) }
     var giftSheet by remember { mutableStateOf(false) }
+    var stickerSheet by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val gamesState = rememberLiveGamesState()
     val giftOverlay = rememberGiftOverlayState(live?.roomId ?: 0L)
@@ -137,7 +141,7 @@ internal fun CreateLiveRoom(
         if (chat.isNotEmpty()) listState.animateScrollToItem(chat.lastIndex)
     }
 
-    BackHandler(enabled = peopleSheet || giftSheet) { peopleSheet = false; giftSheet = false }
+    BackHandler(enabled = peopleSheet || giftSheet || stickerSheet) { peopleSheet = false; giftSheet = false; stickerSheet = false }
 
     Box(
         Modifier
@@ -309,22 +313,14 @@ internal fun CreateLiveRoom(
                 verticalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
                 items(chat, key = { if (it.id != 0L) it.id else it.clientId.hashCode().toLong() }) { m ->
-                    val name = m.user.fullName.ifBlank { m.user.username }.ifBlank { "…" }
-                    val tint = hostChatTint(m.user.id)
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(rdp(14)))
-                            .background(CreateTokens.LivePill)
-                            .padding(horizontal = rdp(10), vertical = rdp(6)),
-                    ) {
-                        if (m.user.badgeUrl.isNotEmpty()) {
-                            NameBadge(m.user.badgeUrl, m.user.badgeMime, rdp(15))
-                            Spacer(Modifier.width(rdp(5)))
-                        }
-                        XaniText(name, Type.LabelBold, color = tint, fontSizeOverride = 12f)
-                        Spacer(Modifier.width(rdp(6)))
-                        XaniText(m.text, Type.Caption, color = Color.White.copy(alpha = 0.92f), fontSizeOverride = 12f)
-                    }
+                    LiveChatLine(
+                        m,
+                        nameTint = hostChatTint(m.user.id),
+                        background = CreateTokens.LivePill,
+                        corner = rdp(14),
+                        badgeSize = rdp(15),
+                        nameSize = 12f,
+                    )
                 }
             }
 
@@ -371,6 +367,10 @@ internal fun CreateLiveRoom(
                             }
                         },
                     )
+                }
+                // Stickers right of the field: a pick lands in chat at once.
+                LiveTool(active = true, onClick = { if ((live?.roomId ?: 0L) != 0L) stickerSheet = true }) {
+                    StickerMark(size = rdp(20), tint = Color.White)
                 }
                 LiveTool(active = true, onClick = { gamesState.showSheet = true }) {
                     GamesMark(size = rdp(20), tint = Color.White)
@@ -428,6 +428,18 @@ internal fun CreateLiveRoom(
                     copy = copy,
                     onClose = { giftSheet = false },
                     overlay = giftOverlay,
+                )
+            }
+        }
+
+        if (stickerSheet) {
+            val id = live?.roomId ?: 0L
+            if (id != 0L) {
+                LiveStickerSheet(
+                    roomId = id,
+                    hostId = live?.room?.hostId ?: 0L,
+                    copy = copy,
+                    onClose = { stickerSheet = false },
                 )
             }
         }

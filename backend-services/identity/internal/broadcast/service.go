@@ -46,7 +46,7 @@ import (
 
 // Event kinds on the user stream.
 const (
-	KindViewers   = "live_viewers"   // host: audience count moved
+	KindViewers   = "live_viewers"   // room: audience count moved
 	KindGuest     = "live_guest"     // viewer: you may publish (token)
 	KindEnded     = "live_ended"     // host devices, guests, viewers: room closed
 	KindDirectory = "live_directory" // Live-tab watchers: room upsert / remove
@@ -68,7 +68,7 @@ const (
 	watcherTTL    = 90 * time.Second  // directory subscription per list read
 	sweepEvery    = 10 * time.Second
 	flushEvery    = 20 * time.Second
-	pushMinGap    = 2 * time.Second // per-room audience frames to the host
+	pushMinGap    = 2 * time.Second // per-room audience frames to the room
 	dirMinGap     = 3 * time.Second // per-room audience frames to watchers
 	maxUnique     = 200_000         // bounded distinct-viewer set per room
 	maxWatchers   = 50_000          // directory fanout ceiling per process
@@ -146,7 +146,9 @@ type Service struct {
 	chatTries *httpx.RateLimiter
 
 	// gifts: cached catalog + per-sender limiter (see gifts.go).
-	gifts     *giftState
+	gifts *giftState
+	// stickers: cached tray for chat stickers (see stickers.go).
+	stickers  *stickerState
 	wallets   Wallets
 	policy    Policy
 	mediaBase string
@@ -220,6 +222,7 @@ func New(d Deps) *Service {
 		passTries: httpx.NewRateLimiter(10, 5, 200_000),
 		chatTries: httpx.NewRateLimiter(30, 6, 200_000),
 		gifts:     newGiftState(),
+		stickers:  &stickerState{},
 		wallets:   d.Wallets,
 		policy:    d.Policy,
 		mediaBase: strings.TrimRight(d.MediaBase, "/"),
@@ -316,7 +319,20 @@ type ChatLine struct {
 	ClientID string `json:"client_id,omitempty"`
 	User     Person `json:"user"`
 	Text     string `json:"text"`
-	AtMs     int64  `json:"at_ms"`
+	// Sticker: the line is a picture from the tray (Text may be empty).
+	Sticker *StickerView `json:"sticker,omitempty"`
+	// To: who the line is aimed at ("@name" above the sticker); nil = the room.
+	To   *Person `json:"to,omitempty"`
+	AtMs int64   `json:"at_ms"`
+}
+
+// ChatInput is one line as the app posts it: text, a sticker, or both,
+// optionally aimed at one person in the room.
+type ChatInput struct {
+	Text      string
+	ClientID  string
+	StickerID int64 // 0 = plain text
+	ToUserID  int64 // 0 = the room
 }
 
 // Summary is the host's end card and the row's final numbers.
@@ -1104,9 +1120,14 @@ func (s *Service) pushViewers(r *room, force bool) {
 	last := r.lastPush.Load()
 	if force || now-last >= pushMinGap.Milliseconds() {
 		if r.lastPush.CompareAndSwap(last, now) {
-			s.hub.Publish(r.host, live.Event{Kind: KindViewers, Rev: now, Data: map[string]any{
+			// The whole room, not just the host: the count in every viewer's
+			// header and the open "who is here" sheet move off this one frame
+			// when someone leaves, instead of waiting for the next heartbeat.
+			// Throttled per room by pushMinGap and capped by maxChatFanout,
+			// so a stadium never turns one leave into a stadium of sends.
+			go s.fanoutRoom(r, live.Event{Kind: KindViewers, Rev: now, Data: map[string]any{
 				"room_id": id64(r.id), "viewers": r.viewers.Load(),
-			}})
+			}}, 0)
 		}
 	}
 	lastDir := r.lastDir.Load()
@@ -1248,8 +1269,9 @@ func (s *Service) fanoutRoom(r *room, ev live.Event, skip int64) {
 }
 
 // Chat posts one line into the room. Ephemeral: fanned out, never stored.
-// clientID is echoed so the sender's optimistic bubble settles.
-func (s *Service) Chat(ctx context.Context, user, roomID int64, text, clientID string) (ChatLine, error) {
+// ClientID is echoed so the sender's optimistic bubble settles. A sticker
+// line needs no text; an aimed line (ToUserID) names someone in the room.
+func (s *Service) Chat(ctx context.Context, user, roomID int64, in ChatInput) (ChatLine, error) {
 	r := s.get(roomID)
 	if r == nil {
 		return ChatLine{}, errGone()
@@ -1257,8 +1279,8 @@ func (s *Service) Chat(ctx context.Context, user, roomID int64, text, clientID s
 	if user != r.host && !r.isInside(user) {
 		return ChatLine{}, httpx.E(http.StatusForbidden, "not_in_room", "Join the live to chat.")
 	}
-	text = strings.TrimSpace(text)
-	if text == "" {
+	text := strings.TrimSpace(in.Text)
+	if text == "" && in.StickerID == 0 {
 		return ChatLine{}, httpx.E(http.StatusBadRequest, "empty", "Type something to send.")
 	}
 	if len([]rune(text)) > maxChatRunes {
@@ -1267,18 +1289,37 @@ func (s *Service) Chat(ctx context.Context, user, roomID int64, text, clientID s
 	if !s.chatTries.Allow(id64(user)) {
 		return ChatLine{}, httpx.E(http.StatusTooManyRequests, "too_fast", "Slow down a moment.")
 	}
-	clientID = strings.TrimSpace(clientID)
+	clientID := strings.TrimSpace(in.ClientID)
 	if len(clientID) > 64 {
 		clientID = clientID[:64]
+	}
+	var sticker *StickerView
+	if in.StickerID != 0 {
+		v, ok := s.stickerByID(ctx, in.StickerID)
+		if !ok {
+			return ChatLine{}, httpx.E(http.StatusUnprocessableEntity, "unknown_sticker", "That sticker is not available.")
+		}
+		sticker = &v
 	}
 	person, err := s.personOf(ctx, r, user)
 	if err != nil {
 		return ChatLine{}, mapErr(err)
 	}
+	var to *Person
+	if in.ToUserID != 0 && in.ToUserID != user {
+		// Only someone actually in the room can be named: a line aimed at a
+		// stranger is dropped to the room rather than refused, since the
+		// target may have just left.
+		if in.ToUserID == r.host || r.isInside(in.ToUserID) {
+			if p, err := s.personOf(ctx, r, in.ToUserID); err == nil {
+				to = &p
+			}
+		}
+	}
 	now := time.Now().UnixMilli()
 	line := ChatLine{
 		ID: id64(s.ids()), RoomID: id64(r.id), ClientID: clientID,
-		User: person, Text: text, AtMs: now,
+		User: person, Text: text, Sticker: sticker, To: to, AtMs: now,
 	}
 	ev := live.Event{Kind: KindChat, Rev: now, Data: line}
 	// Sender gets the settled line on the reply; everyone else on the stream.

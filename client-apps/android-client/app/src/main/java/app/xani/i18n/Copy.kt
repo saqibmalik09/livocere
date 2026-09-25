@@ -120,6 +120,11 @@ class Copy(private val lang: String) {
         const val LiveGiftHost = "live.gift_host"
         const val LiveGiftCombo = "live.gift_combo"
         const val LiveGiftLuckyHint = "live.gift_lucky_hint"
+        const val LiveStickers = "live.stickers"
+        const val LiveStickerTo = "live.sticker_to"
+        const val LiveStickerEveryone = "live.sticker_everyone"
+        const val LiveStickerEmpty = "live.sticker_empty"
+        const val LiveStickerLoading = "live.sticker_loading"
         const val LiveSaySomething = "live.say_something"
         const val LiveLeaveTitle = "live.leave_title"
         const val LiveMinimize = "live.minimize"
@@ -708,6 +713,11 @@ private val En = mapOf(
     Copy.LiveGiftHost to "Host",
     Copy.LiveGiftCombo to "Combo",
     Copy.LiveGiftLuckyHint to "Tap again to keep sending",
+    Copy.LiveStickers to "Stickers",
+    Copy.LiveStickerTo to "To",
+    Copy.LiveStickerEveryone to "Everyone",
+    Copy.LiveStickerEmpty to "No stickers yet.",
+    Copy.LiveStickerLoading to "Loading stickers…",
     Copy.LiveSaySomething to "Say something…",
     Copy.LiveLeaveTitle to "Leave this broadcast?",
     Copy.LiveMinimize to "Minimize",

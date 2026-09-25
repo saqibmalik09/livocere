@@ -233,6 +233,38 @@ func (s *Store) ListStickers(ctx context.Context, f StickerListFilter) ([]Sticke
 	return out, rows.Err()
 }
 
+// ActiveStickerCatalog is what the app's sticker tray shows: active
+// categories in dashboard order, each with its active stickers in order.
+// One bounded read; the broadcast service caches it.
+func (s *Store) ActiveStickerCatalog(ctx context.Context) ([]StickerCategory, []Sticker, error) {
+	active := GiftStatusActive
+	cats, err := s.ListStickerCategories(ctx, &active)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT g.id, g.category_id, c.title, g.title, g.description, g.image_key,
+		        g.status, g.sort_order, g.created_at, g.updated_at
+		 FROM stickers g JOIN sticker_categories c ON c.id = g.category_id
+		 WHERE g.status = $1 AND c.status = $1 AND g.image_key <> ''
+		 ORDER BY c.sort_order, c.id, g.sort_order, g.id
+		 LIMIT 2000`, active)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	out := make([]Sticker, 0, 256)
+	for rows.Next() {
+		var g Sticker
+		if err := rows.Scan(&g.ID, &g.CategoryID, &g.CategoryTitle, &g.Title, &g.Description, &g.ImageKey,
+			&g.Status, &g.SortOrder, &g.CreatedAt, &g.UpdatedAt); err != nil {
+			return nil, nil, err
+		}
+		out = append(out, g)
+	}
+	return cats, out, rows.Err()
+}
+
 // DeleteSticker removes an option.
 func (s *Store) DeleteSticker(ctx context.Context, id int64) (Sticker, error) {
 	existing, err := s.GetSticker(ctx, id)

@@ -255,6 +255,8 @@ func New(d Deps) http.Handler {
 	// transaction for record + debit + credit), the room stream every device
 	// inside holds for gift frames, and the ledger read-backs.
 	get("/v1/gifts/catalog", readLimit, h.authed(h.giftCatalog))
+	// Chat stickers: the tray the composer opens; a pick posts to /chat.
+	get("/v1/stickers/catalog", readLimit, h.authed(h.stickerCatalog))
 	post("/v1/live/rooms/{id}/gifts", typeLimit, h.authed(h.liveSendGift))
 	get("/v1/live/rooms/{id}/gifts", readLimit, h.authed(h.liveGifts))
 	get("/v1/live/rooms/{id}/stream", streamLimit, h.authed(h.liveStream))

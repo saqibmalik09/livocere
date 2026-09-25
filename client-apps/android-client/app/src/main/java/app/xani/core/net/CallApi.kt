@@ -210,6 +210,10 @@ data class LiveChatData(
     val user: LivePersonData,
     val text: String,
     val atMs: Long,
+    /** A picture from the sticker tray; text may be empty on such a line. */
+    val sticker: StickerData? = null,
+    /** Who the line is aimed at ("@name" above the sticker); null = the room. */
+    val to: LivePersonData? = null,
 ) {
     companion object {
         fun from(json: JSONObject) = LiveChatData(
@@ -219,6 +223,8 @@ data class LiveChatData(
             user = LivePersonData.from(json.obj("user") ?: JSONObject()),
             text = json.str("text"),
             atMs = json.long("at_ms"),
+            sticker = json.obj("sticker")?.let(StickerData::from)?.takeIf { it.id != 0L },
+            to = json.obj("to")?.let(LivePersonData::from)?.takeIf { it.id != 0L },
         )
     }
 }
@@ -467,10 +473,25 @@ class CallApi internal constructor(private val api: ApiClient) {
     suspend fun liveGuest(roomId: Long, userId: Long): ApiResponse<Unit> =
         api.post("/v1/live/rooms/$roomId/guest", jsonOf("user_id" to userId.toString()), authenticated = true)
 
-    suspend fun liveChat(roomId: Long, text: String, clientId: String): ApiResponse<LiveChatData> =
+    /**
+     * One line into the room: text, a sticker ([stickerId] != 0), or both,
+     * optionally aimed at [toUserId] (0 = the room).
+     */
+    suspend fun liveChat(
+        roomId: Long,
+        text: String,
+        clientId: String,
+        stickerId: Long = 0L,
+        toUserId: Long = 0L,
+    ): ApiResponse<LiveChatData> =
         api.post(
             "/v1/live/rooms/$roomId/chat",
-            jsonOf("text" to text, "client_id" to clientId),
+            jsonOf(
+                "text" to text,
+                "client_id" to clientId,
+                "sticker_id" to (if (stickerId != 0L) stickerId.toString() else ""),
+                "to_user_id" to (if (toUserId != 0L) toUserId.toString() else ""),
+            ),
             authenticated = true,
         ) { LiveChatData.from(it.obj("message") ?: JSONObject()) }
 

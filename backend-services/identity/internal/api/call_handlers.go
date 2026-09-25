@@ -411,8 +411,10 @@ func (h *handlers) liveGuest(w http.ResponseWriter, r *http.Request, p principal
 	httpx.WriteJSON(w, http.StatusOK, "Invited.", nil)
 }
 
-// liveChat: one line into the room. Body: {"text","client_id"}. Ephemeral —
-// fanned out on live_chat, never stored. client_id settles the sender's bubble.
+// liveChat: one line into the room. Body: {"text","client_id","sticker_id",
+// "to_user_id"} — text, a sticker from the tray, or both, optionally aimed at
+// one person in the room. Ephemeral — fanned out on live_chat, never stored.
+// client_id settles the sender's bubble.
 func (h *handlers) liveChat(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)
 	if err != nil {
@@ -420,14 +422,20 @@ func (h *handlers) liveChat(w http.ResponseWriter, r *http.Request, p principal)
 		return
 	}
 	var req struct {
-		Text     string `json:"text"`
-		ClientID string `json:"client_id"`
+		Text      string `json:"text"`
+		ClientID  string `json:"client_id"`
+		StickerID string `json:"sticker_id"`
+		ToUserID  string `json:"to_user_id"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	line, err := h.live.Chat(r.Context(), p.UserID, id, req.Text, req.ClientID)
+	stickerID, _ := strconv.ParseInt(strings.TrimSpace(req.StickerID), 10, 64)
+	toUser, _ := strconv.ParseInt(strings.TrimSpace(req.ToUserID), 10, 64)
+	line, err := h.live.Chat(r.Context(), p.UserID, id, broadcast.ChatInput{
+		Text: req.Text, ClientID: req.ClientID, StickerID: stickerID, ToUserID: toUser,
+	})
 	if err != nil {
 		httpx.WriteError(w, err)
 		return

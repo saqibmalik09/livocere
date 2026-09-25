@@ -42,9 +42,9 @@ import kotlinx.coroutines.launch
  * Publish quality is a device-class ladder, not one number: a 2 GB phone
  * encodes 360p@20 so it does not cook itself over an hour-long broadcast, a
  * flagship sends 720p with simulcast so the SFU can hand weak viewers the
- * small layer. H.264 rides the hardware encoder on every Android phone we
- * ship to; VP8 falls back to software and is where the "phone heats up while
- * live" reports come from.
+ * small layer. H.264 rides the hardware encoder where libwebrtc has one
+ * (Qualcomm/Exynos); other chips get VP8 on a lower rung, because libwebrtc
+ * ships no software H.264 and a codec it cannot encode is a black stream.
  *
  * Renderers are TextureViews: a SurfaceView punches a hole in the window,
  * which any Compose parent with alpha/translation (every slide-in screen we
@@ -57,11 +57,12 @@ internal class LiveKitRoom(
     private val video: Boolean,
     private val publish: Boolean,
     private val listener: RtcRoom.Listener,
+    hardwareH264: Boolean,
 ) : RtcRoom {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val room: Room = LiveKit.create(
         app,
-        options(DeviceClass.read(app), publish),
+        options(DeviceClass.read(app), publish, hardwareH264),
         overrides = LiveKitOverrides(audioOptions = audioOptions(app, publish)),
     )
     private val remoteTracks = HashMap<Long, VideoTrack>()
@@ -212,7 +213,7 @@ internal class LiveKitRoom(
          * control and dynacast trim below them. Viewers never publish, so a
          * viewer seat gets the defaults and pays nothing here.
          */
-        fun options(device: DeviceClass, publish: Boolean): RoomOptions {
+        fun options(device: DeviceClass, publish: Boolean, hardwareH264: Boolean): RoomOptions {
             // Viewer seats: adaptiveStream is deliberately OFF. It pauses the
             // track whenever it thinks the renderer is invisible — and a
             // TextureView under Compose overlays (gift animations, chrome)
@@ -222,7 +223,17 @@ internal class LiveKitRoom(
             // save; skipping the visibility handshake also starts the first
             // frame sooner after join.
             if (!publish) return RoomOptions(adaptiveStream = false, dynacast = true)
-            val (capture, encoding) = when (device) {
+            // Codec follows the encoder that exists, not a wish: H.264 rides
+            // the hardware on Qualcomm/Exynos; everywhere else libwebrtc has
+            // no H.264 encoder at all, and asking for one publishes silence
+            // over a black frame. VP8 always has libvpx behind it. The
+            // software path steps one rung down the ladder and sends a single
+            // layer — two libvpx encoders at 720p is the "phone burns" report.
+            val tier = if (hardwareH264) device else when (device) {
+                DeviceClass.High -> DeviceClass.Mid
+                DeviceClass.Mid, DeviceClass.Low -> DeviceClass.Low
+            }
+            val (capture, encoding) = when (tier) {
                 DeviceClass.Low -> VideoCaptureParameter(640, 360, 20) to VideoEncoding(600_000, 20)
                 DeviceClass.Mid -> VideoCaptureParameter(960, 540, 24) to VideoEncoding(1_200_000, 24)
                 DeviceClass.High -> VideoCaptureParameter(1280, 720, 24) to VideoEncoding(1_800_000, 24)
@@ -234,8 +245,8 @@ internal class LiveKitRoom(
                 videoTrackPublishDefaults = VideoTrackPublishDefaults(
                     videoEncoding = encoding,
                     // Low devices send one layer: a second encoder is the heat we are avoiding.
-                    simulcast = device != DeviceClass.Low,
-                    videoCodec = VideoCodec.H264.codecName,
+                    simulcast = hardwareH264 && device != DeviceClass.Low,
+                    videoCodec = (if (hardwareH264) VideoCodec.H264 else VideoCodec.VP8).codecName,
                 ),
                 audioTrackPublishDefaults = AudioTrackPublishDefaults(audioBitrate = 32_000, dtx = true),
             )

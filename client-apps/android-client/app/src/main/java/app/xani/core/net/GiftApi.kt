@@ -179,11 +179,57 @@ data class GiftRecordData(
     }
 }
 
+/** One chat sticker as the tray and a chat line render it. */
+@Immutable
+data class StickerData(
+    val id: Long,
+    val categoryId: Long,
+    val title: String,
+    val imageUrl: String,
+    val imageMime: String,
+) {
+    companion object {
+        fun from(json: JSONObject) = StickerData(
+            id = json.id("id"),
+            categoryId = json.id("category_id"),
+            title = json.str("title"),
+            imageUrl = json.str("image_url"),
+            imageMime = json.str("image_mime"),
+        )
+    }
+}
+
+@Immutable
+data class StickerCategoryData(val id: Long, val title: String, val stickers: List<StickerData>) {
+    companion object {
+        fun from(json: JSONObject) = StickerCategoryData(
+            id = json.id("id"),
+            title = json.str("title"),
+            stickers = json.objects("stickers").map(StickerData::from),
+        )
+    }
+}
+
+@Immutable
+data class StickerCatalogData(val categories: List<StickerCategoryData>, val rev: Long) {
+    companion object {
+        val Empty = StickerCatalogData(emptyList(), 0L)
+        fun from(json: JSONObject) = StickerCatalogData(
+            categories = json.objects("categories").map(StickerCategoryData::from),
+            rev = json.long("rev"),
+        )
+    }
+}
+
 /** Typed gift endpoints. */
 class GiftApi internal constructor(private val api: ApiClient) {
 
     suspend fun catalog(): ApiResponse<GiftCatalogData> =
         api.get("/v1/gifts/catalog", authenticated = true) { GiftCatalogData.from(it) }
+
+    /** The chat sticker tray: dashboard categories with their active stickers. */
+    suspend fun stickerCatalog(): ApiResponse<StickerCatalogData> =
+        api.get("/v1/stickers/catalog", authenticated = true) { StickerCatalogData.from(it) }
 
     /**
      * Sends [count] of gift [giftId] to [receiverId] (0 = host). [clientId] is the

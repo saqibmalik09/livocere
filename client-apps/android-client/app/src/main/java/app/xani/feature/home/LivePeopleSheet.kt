@@ -35,11 +35,14 @@ import app.xani.ui.components.XaniText
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
  * Who is in the room right now: profile picture, full name, @username.
- * Loaded on open (bounded page); not polled — reopen for a fresh list.
+ * Loaded on open (bounded page) and re-read when the room's audience frame
+ * moves — someone leaving drops off the list on that event, not on reopen.
+ * Never polled.
  */
 @Composable
 internal fun LivePeopleSheet(
@@ -53,9 +56,10 @@ internal fun LivePeopleSheet(
     var loading by remember(roomId) { mutableStateOf(true) }
     var failed by remember(roomId) { mutableStateOf(false) }
 
-    LaunchedEffect(roomId) {
-        loading = true
-        failed = false
+    LaunchedEffect(roomId, viewers) {
+        // A count change while open is a join or a leave: coalesce a burst
+        // into one re-read, and keep the current rows on screen meanwhile.
+        if (items.isNotEmpty() || failed) delay(350)
         val r = withContext(Dispatchers.IO) {
             runFeature(null) { Xani.calls.livePeople(roomId, limit = 50) }
         }
@@ -63,7 +67,8 @@ internal fun LivePeopleSheet(
         if (r?.ok == true && r.value != null) {
             items = r.value!!.items
             total = r.value!!.viewers
-        } else {
+            failed = false
+        } else if (items.isEmpty()) {
             failed = true
         }
     }
