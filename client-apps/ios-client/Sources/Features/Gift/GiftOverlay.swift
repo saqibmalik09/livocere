@@ -293,7 +293,7 @@ private struct GiftBannerView: View {
             return Copy.t(.liveGiftHost)
         }()
         HStack(spacing: 8 * scale) {
-            PersonAvatar(id: banner.sender.id, name: senderName, avatarUrl: banner.sender.avatarUrl, size: 34 * scale)
+            PersonAvatar(id: banner.sender.id, name: senderName, avatarUrl: banner.sender.avatarUrl, size: 34 * scale, frameUrl: banner.sender.frameUrl, frameMime: banner.sender.frameMime)
             VStack(alignment: .leading, spacing: 1) {
                 AppText(senderName, style: Type.labelBold, color: .white, lineLimit: 1, sizeOverride: 12)
                 AppText(Copy.t(.liveGiftSentLine, ["gift": banner.gift.title, "to": toName]), style: Type.caption,

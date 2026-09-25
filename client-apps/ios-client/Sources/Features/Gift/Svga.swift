@@ -68,15 +68,19 @@ final class SvgaLoader {
 
     private var perMovieBudget: Int { cache.totalCostLimit / 2 }
 
-    func cached(_ url: String) -> SvgaMovie? { cache.object(forKey: url as NSString) }
+    // Every entry normalizes through `MediaBase.resolve`: the catalog hands
+    // bare storage keys, and cache key + download + decode must agree on one
+    // absolute URL or the animation silently 404s into the still fallback.
+    func cached(_ rawUrl: String) -> SvgaMovie? { cache.object(forKey: MediaBase.resolve(rawUrl) as NSString) }
 
-    func prefetch(_ url: String) {
-        guard !url.isEmpty, cached(url) == nil else { return }
-        Task.detached(priority: .utility) { _ = await self.load(url) }
+    func prefetch(_ rawUrl: String) {
+        guard !rawUrl.isEmpty, cached(rawUrl) == nil else { return }
+        Task.detached(priority: .utility) { _ = await self.load(rawUrl) }
     }
 
-    func load(_ url: String) async -> SvgaMovie? {
-        guard !url.isEmpty else { return nil }
+    func load(_ rawUrl: String) async -> SvgaMovie? {
+        guard !rawUrl.isEmpty else { return nil }
+        let url = MediaBase.resolve(rawUrl)
         if let m = cached(url) { return m }
         lock.lock()
         // `failed` holds the time until which a URL is not retried: a minute
@@ -108,10 +112,145 @@ final class SvgaLoader {
 
     private func decode(_ file: URL) -> SvgaMovie? {
         guard let raw = try? Data(contentsOf: file, options: .mappedIfSafe), raw.count > 4 else { return nil }
-        // SVGA 1.x is a zip ("PK"): not supported, the still fallback plays.
-        if raw[raw.startIndex] == 0x50, raw[raw.startIndex + 1] == 0x4B { return nil }
+        // SVGA 1.x is a zip ("PK"): movie.spec JSON + PNG entries. Most gift
+        // packs in circulation are 1.x, so both dialects must animate.
+        if raw[raw.startIndex] == 0x50, raw[raw.startIndex + 1] == 0x4B { return decodeV1(raw) }
         guard let body = inflate(raw) else { return nil }
         return parseMovie(body)
+    }
+
+    // MARK: - SVGA 1.x (zip + movie.spec JSON)
+
+    private func decodeV1(_ raw: Data) -> SvgaMovie? {
+        guard let files = unzip(raw), let spec = files["movie.spec"] else { return nil }
+        guard let root = (try? JSONSerialization.jsonObject(with: spec)) as? [String: Any] else { return nil }
+        return parseMovieV1(root, files: files)
+    }
+
+    /// Minimal zip reader: walks the central directory (local headers can lie
+    /// about sizes when the writer streamed), inflates deflate entries with the
+    /// same raw-deflate call the 2.0 path uses. Bounded against zip bombs.
+    private func unzip(_ raw: Data) -> [String: Data]? {
+        let b = raw.startIndex
+        // End-of-central-directory: scan the tail for PK\x05\x06.
+        var eocd = -1
+        let lo = max(0, raw.count - 66_000)
+        var i = raw.count - 22
+        while i >= lo {
+            if raw[b + i] == 0x50, raw[b + i + 1] == 0x4B, raw[b + i + 2] == 0x05, raw[b + i + 3] == 0x06 { eocd = i; break }
+            i -= 1
+        }
+        guard eocd >= 0 else { return nil }
+        let u16 = { (o: Int) -> Int in Int(raw[b + o]) | Int(raw[b + o + 1]) << 8 }
+        let u32 = { (o: Int) -> Int in
+            Int(raw[b + o]) | Int(raw[b + o + 1]) << 8 | Int(raw[b + o + 2]) << 16 | Int(raw[b + o + 3]) << 24
+        }
+        let count = u16(eocd + 10)
+        var pos = u32(eocd + 16)
+        var out: [String: Data] = [:]
+        var total = 0
+        for _ in 0..<count {
+            guard pos + 46 <= raw.count, u32(pos) == 0x0201_4B50 else { return nil }
+            let method = u16(pos + 10)
+            let compSize = u32(pos + 20)
+            let uncompSize = u32(pos + 24)
+            let nameLen = u16(pos + 28)
+            let extraLen = u16(pos + 30)
+            let commentLen = u16(pos + 32)
+            let local = u32(pos + 42)
+            guard pos + 46 + nameLen <= raw.count else { return nil }
+            let name = String(decoding: raw[(b + pos + 46)..<(b + pos + 46 + nameLen)], as: UTF8.self)
+            pos += 46 + nameLen + extraLen + commentLen
+            let short = name.split(separator: "/").last.map(String.init) ?? name
+            if short.isEmpty || short.hasPrefix(".") || name.hasSuffix("/") { continue }
+            total += uncompSize
+            if total > 160 << 20 { return nil } // refuse a zip bomb
+            // Local header: its own name/extra lengths, then the data.
+            guard local + 30 <= raw.count, u32(local) == 0x0403_4B50 else { return nil }
+            let dataAt = local + 30 + u16(local + 26) + u16(local + 28)
+            guard dataAt + compSize <= raw.count else { return nil }
+            let body = raw.subdata(in: (b + dataAt)..<(b + dataAt + compSize))
+            switch method {
+            case 0: out[short] = body
+            case 8:
+                guard uncompSize > 0 else { continue }
+                var dst = Data(count: uncompSize)
+                let n = dst.withUnsafeMutableBytes { d -> Int in
+                    body.withUnsafeBytes { s -> Int in
+                        compression_decode_buffer(
+                            d.bindMemory(to: UInt8.self).baseAddress!, uncompSize,
+                            s.bindMemory(to: UInt8.self).baseAddress!, body.count,
+                            nil, COMPRESSION_ZLIB
+                        )
+                    }
+                }
+                guard n == uncompSize else { continue }
+                out[short] = dst
+            default:
+                continue
+            }
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    private func parseMovieV1(_ root: [String: Any], files: [String: Data]) -> SvgaMovie? {
+        guard let movie = root["movie"] as? [String: Any] else { return nil }
+        let vb = movie["viewBox"] as? [String: Any]
+        let vw = Float((vb?["width"] as? NSNumber)?.doubleValue ?? 0)
+        let vh = Float((vb?["height"] as? NSNumber)?.doubleValue ?? 0)
+        let fps = (movie["fps"] as? NSNumber)?.intValue ?? 20
+        let frames = (movie["frames"] as? NSNumber)?.intValue ?? 0
+
+        // 1.x maps key → zip entry name; some packs inline the PNG itself as
+        // base64 in the spec instead. Both must draw.
+        var images: [String: Data] = [:]
+        if let imgJson = root["images"] as? [String: Any] {
+            for (k, any) in imgJson {
+                let v = any as? String ?? ""
+                if let bytes = files[v] ?? files["\(v).png"] ?? files[k] ?? files["\(k).png"] ?? inlineImage(v) {
+                    images[k] = bytes
+                }
+            }
+        } else {
+            for (n, d) in files where n != "movie.spec" {
+                images[n.hasSuffix(".png") ? String(n.dropLast(4)) : n] = d
+            }
+        }
+
+        var sprites: [RawSprite] = []
+        guard let sArr = root["sprites"] as? [[String: Any]] else { return nil }
+        for sp in sArr {
+            var rs = RawSprite()
+            rs.imageKey = sp["imageKey"] as? String ?? ""
+            for frAny in (sp["frames"] as? [Any]) ?? [] {
+                var out = [Float](repeating: 0, count: SvgaSprite.stride)
+                out[1] = 1; out[4] = 1
+                if let fr = frAny as? [String: Any] {
+                    out[0] = Float((fr["alpha"] as? NSNumber)?.doubleValue ?? 0)
+                    if let l = fr["layout"] as? [String: Any] {
+                        out[7] = Float((l["width"] as? NSNumber)?.doubleValue ?? 0)
+                        out[8] = Float((l["height"] as? NSNumber)?.doubleValue ?? 0)
+                    }
+                    if let t = fr["transform"] as? [String: Any] {
+                        out[1] = Float((t["a"] as? NSNumber)?.doubleValue ?? 1)
+                        out[2] = Float((t["b"] as? NSNumber)?.doubleValue ?? 0)
+                        out[3] = Float((t["c"] as? NSNumber)?.doubleValue ?? 0)
+                        out[4] = Float((t["d"] as? NSNumber)?.doubleValue ?? 1)
+                        out[5] = Float((t["tx"] as? NSNumber)?.doubleValue ?? 0)
+                        out[6] = Float((t["ty"] as? NSNumber)?.doubleValue ?? 0)
+                    }
+                }
+                rs.frames.append(out)
+            }
+            sprites.append(rs)
+        }
+        return assemble(vw: vw, vh: vh, fps: fps, frames: frames, images: images, sprites: sprites, audioKey: nil)
+    }
+
+    /// Base64-inlined PNG in a 1.x movie.spec; nil when the value is a file name.
+    private func inlineImage(_ v: String) -> Data? {
+        guard v.count >= 64, let d = Data(base64Encoded: v, options: .ignoreUnknownCharacters) else { return nil }
+        return isPng(d) ? d : nil
     }
 
     /// zlib stream → bytes. Compression wants raw deflate: skip the 2-byte header.
@@ -247,33 +386,38 @@ final class SvgaLoader {
                     }
                 }
             } catch { return nil }
-            guard frames > 0, vw > 0, vh > 0 else { return nil }
-            if fps <= 0 { fps = 20 }
-
-            let sample = chooseSample(images, sprites, viewBoxW: CGFloat(vw))
-            var cg: [String: CGImage] = [:]
-            var bytes = 0
-            for (k, png) in images {
-                if k == audioKey || k == (audioKey ?? "") + ".mp3" { continue }
-                guard isPng(png), let img = decodePng(png, sample: sample) else { continue }
-                cg[k] = img
-                bytes += img.bytesPerRow * img.height
-            }
-            var packed: [SvgaSprite] = []
-            for rs in sprites {
-                guard let key = resolveKey(rs.imageKey, cg) else { continue }
-                var data = [Float](repeating: 0, count: frames * SvgaSprite.stride)
-                let n = min(frames, rs.frames.count)
-                for i in 0..<n {
-                    let f = rs.frames[i]
-                    for j in 0..<SvgaSprite.stride { data[i * SvgaSprite.stride + j] = f[j] }
-                }
-                bytes += data.count * 4
-                packed.append(SvgaSprite(imageKey: key, frames: frames, data: data))
-            }
-            guard !packed.isEmpty else { return nil }
-            return SvgaMovie(width: CGFloat(vw), height: CGFloat(vh), fps: fps, frames: frames, sprites: packed, images: cg, byteCount: bytes)
+            return assemble(vw: vw, vh: vh, fps: fps, frames: frames, images: images, sprites: sprites, audioKey: audioKey)
         }
+    }
+
+    /// Parsed fields (either dialect) → decoded, subsampled, packed movie.
+    private func assemble(vw: Float, vh: Float, fps rawFps: Int, frames: Int, images: [String: Data], sprites: [RawSprite], audioKey: String?) -> SvgaMovie? {
+        guard frames > 0, vw > 0, vh > 0 else { return nil }
+        let fps = rawFps <= 0 ? 20 : rawFps
+
+        let sample = chooseSample(images, sprites, viewBoxW: CGFloat(vw))
+        var cg: [String: CGImage] = [:]
+        var bytes = 0
+        for (k, png) in images {
+            if k == audioKey || k == (audioKey ?? "") + ".mp3" { continue }
+            guard isPng(png), let img = decodePng(png, sample: sample) else { continue }
+            cg[k] = img
+            bytes += img.bytesPerRow * img.height
+        }
+        var packed: [SvgaSprite] = []
+        for rs in sprites {
+            guard let key = resolveKey(rs.imageKey, cg) else { continue }
+            var data = [Float](repeating: 0, count: frames * SvgaSprite.stride)
+            let n = min(frames, rs.frames.count)
+            for i in 0..<n {
+                let f = rs.frames[i]
+                for j in 0..<SvgaSprite.stride { data[i * SvgaSprite.stride + j] = f[j] }
+            }
+            bytes += data.count * 4
+            packed.append(SvgaSprite(imageKey: key, frames: frames, data: data))
+        }
+        guard !packed.isEmpty else { return nil }
+        return SvgaMovie(width: CGFloat(vw), height: CGFloat(vh), fps: fps, frames: frames, sprites: packed, images: cg, byteCount: bytes)
     }
 
     private func parseSprite(_ s: inout Reader) throws -> RawSprite {

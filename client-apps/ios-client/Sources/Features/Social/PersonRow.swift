@@ -10,15 +10,26 @@ func tintsFor(_ id: Int64) -> (UInt32, UInt32) {
     tints[Int((UInt64(bitPattern: id) >> 5) % UInt64(tints.count))]
 }
 
-/// Avatar: the person's picture when they have one, initials on their gradient otherwise.
+/// Avatar: the person's picture when they have one, initials on their gradient
+/// otherwise, and the frame they wear ringed around it. The frame comes from
+/// the explicit parameters when the surface has fresh data (a live payload) or
+/// from `FrameStore` when it only knows the id. The ring overflows the circle
+/// by design and never grows the layout slot.
 struct PersonAvatar: View {
     let id: Int64
     let name: String
     let avatarUrl: String
     let size: CGFloat
+    /// nil = not known by this surface, read the store; "" = wearing none.
+    var frameUrl: String? = nil
+    var frameMime: String = ""
+    @ObservedObject private var frameStore = FrameStore.shared
 
     var body: some View {
         let (a, b) = tintsFor(id)
+        let known = frameStore.frames[id]
+        let fUrl = frameUrl ?? known?.url ?? ""
+        let fMime = frameUrl != nil ? frameMime : (known?.mime ?? "")
         ZStack {
             Circle().fill(LinearGradient(colors: [Color(rgb: a), Color(rgb: b)], startPoint: .topLeading, endPoint: .bottomTrailing))
             if let u = avatarUrl.hasPrefix("http") ? URL(string: avatarUrl) : MediaConfig.shared.url(avatarUrl.isEmpty ? nil : avatarUrl) {
@@ -29,6 +40,14 @@ struct PersonAvatar: View {
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
+        .overlay(
+            Group { if !fUrl.isEmpty { AvatarFrame(url: fUrl, mime: fMime, size: size) } },
+            alignment: .center
+        )
+        .onAppear {
+            // A surface with fresh knowledge teaches every other surface.
+            if let f = frameUrl { FrameStore.shared.learn(id, url: f, mime: frameMime) }
+        }
     }
 }
 

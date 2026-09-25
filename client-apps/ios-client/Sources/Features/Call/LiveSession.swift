@@ -24,6 +24,9 @@ struct LiveUi: Equatable {
     /// The room's last lines, newest last. Bounded to `LiveSession.chatCap`:
     /// a stadium room costs the same memory as a quiet one.
     var chat: [LiveChatData] = []
+    /// Bumped when a media track behind the renderers appears or goes away, so
+    /// the view re-asks for the host renderer instead of staying on the wash.
+    var mediaRev = 0
 }
 
 /// A refused gift send, for the sheet to say why (`insufficient_funds`, …).
@@ -349,6 +352,7 @@ final class LiveSession: ObservableObject {
         guard let eng = engine ?? RtcEngineFactory.create() else { fail("live_unavailable"); return }
         engine = eng
         room = eng.joinRoom(url: sfu.url, token: sfu.token, video: video, publish: publish, listener: self)
+        update { $0.mediaRev += 1 }
     }
 
     private func fail(_ reason: String) {
@@ -386,7 +390,17 @@ extension LiveSession: RtcRoomListener {
     }
 
     nonisolated func room(_ room: RtcRoom, participants: [Int64]) {}
-    nonisolated func room(_ room: RtcRoom, userId: Int64, remoteVideo present: Bool) {}
+
+    nonisolated func room(_ room: RtcRoom, userId: Int64, remoteVideo present: Bool) {
+        // Any remote track change republishes state, so the viewer re-asks for
+        // the host renderer. Without this the host's track could land a beat
+        // after the join and the screen stayed on the tinted wash until some
+        // unrelated event (a viewer tick) happened to repaint it.
+        Task { @MainActor in
+            guard self.room === room else { return }
+            self.update { $0.mediaRev += 1 }
+        }
+    }
 }
 
 /// Plays the CDN live playlist with AVPlayer: hardware-decoded, no third-party

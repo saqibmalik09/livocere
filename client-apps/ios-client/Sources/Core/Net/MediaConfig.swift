@@ -1,5 +1,31 @@
 import Foundation
 
+/// Nonisolated mirror of the media base for loaders that run off the main
+/// actor (the SVGA and sound caches). The server hands catalog media as bare
+/// storage keys; a loader that downloads the raw key 404s silently and the
+/// gift freezes on its still. Written only from `MediaConfig`.
+enum MediaBase {
+    private static let lock = NSLock()
+    private static var value = ""
+
+    static func set(_ v: String) {
+        lock.lock()
+        value = v
+        lock.unlock()
+    }
+
+    /// Absolute form of a possibly-bare storage key; untouched when already
+    /// absolute or when no base is known yet.
+    static func resolve(_ url: String) -> String {
+        if url.isEmpty || url.hasPrefix("http") { return url }
+        lock.lock()
+        let base = value
+        lock.unlock()
+        guard !base.isEmpty else { return url }
+        return "\(base)/\(url)"
+    }
+}
+
 /// The media half of `/v1/config`: where relative keys resolve and what the
 /// server will accept. Cached in `UserDefaults` so the first frame after a cold
 /// start can resolve a thumbnail without a request; refreshed in the background.
@@ -27,6 +53,7 @@ final class MediaConfig {
 
     private init() {
         baseURL = defaults.string(forKey: keyBase) ?? ""
+        MediaBase.set(baseURL)
         let sec = defaults.integer(forKey: keyVideoSec)
         if sec > 0 { maxVideoSeconds = sec }
         let vmb = defaults.integer(forKey: keyVideoMb)
@@ -67,6 +94,7 @@ final class MediaConfig {
 
     func remember(_ cfg: AppConfig) {
         if !cfg.mediaBaseUrl.isEmpty { baseURL = cfg.mediaBaseUrl }
+        MediaBase.set(baseURL)
         maxVideoSeconds = cfg.maxVideoSeconds
         maxVideoBytes = Int64(cfg.maxVideoMb) << 20
         maxImageBytes = Int64(cfg.maxImageMb) << 20

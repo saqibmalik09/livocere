@@ -14,10 +14,13 @@ final class GiftSound {
 
     private init() {}
 
-    func prefetch(_ url: String) { AssetCache.shared.prefetch(url) }
+    // Sound URLs arrive as bare storage keys like the animations: resolve to
+    // an absolute URL before the cache sees them, or the download 404s.
+    func prefetch(_ url: String) { AssetCache.shared.prefetch(MediaBase.resolve(url)) }
 
-    func play(_ url: String, maxMs: Int) {
-        guard !url.isEmpty, !muted else { return }
+    func play(_ rawUrl: String, maxMs: Int) {
+        guard !rawUrl.isEmpty, !muted else { return }
+        let url = MediaBase.resolve(rawUrl)
         guard let file = AssetCache.shared.cached(url) else { AssetCache.shared.prefetch(url); return }
         generation += 1
         let gen = generation

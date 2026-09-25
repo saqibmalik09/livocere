@@ -216,7 +216,7 @@ struct LiveGiftSheet: View {
                         let name = p.displayName.isEmpty ? (p.role == "host" ? Copy.t(.liveGiftHost) : "…") : p.displayName
                         Button(action: { receiverId = p.id }) {
                             ZStack(alignment: .bottom) {
-                                PersonAvatar(id: p.id, name: name, avatarUrl: p.avatarUrl, size: 40 * scale)
+                                PersonAvatar(id: p.id, name: name, avatarUrl: p.avatarUrl, size: 40 * scale, frameUrl: p.frameUrl, frameMime: p.frameMime)
                                 if p.role == "host" {
                                     AppText(Copy.t(.liveGiftHost), style: Type.labelBold, color: .white, sizeOverride: 8)
                                         .padding(.horizontal, 4 * scale).padding(.vertical, 1)

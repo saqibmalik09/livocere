@@ -715,6 +715,9 @@ private struct LiveRoomView: View {
                 elapsed = Int(Date().timeIntervalSince(start))
             }
         }
+        // Hosting holds the screen awake: a sleeping phone stops the camera
+        // and freezes the broadcast for everyone watching.
+        .keepScreenAwake()
         .onAppear { LiveSession.shared.goLive(video: config.isVideo, title: config.title) }
         .onDisappear { LiveSession.shared.leave() }
         // The server ended the room (or the media stack is missing): leave the surface.

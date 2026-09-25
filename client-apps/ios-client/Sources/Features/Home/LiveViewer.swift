@@ -52,7 +52,13 @@ struct LiveViewerScreen: View {
             // playlist, whichever the server handed us); the wash until then.
             if stream.roomId != 0, let session = live.state, session.roomId == stream.roomId {
                 if session.transport == "sfu" {
-                    if let host = LiveSession.shared.hostView() { PlatformView(view: host).ignoresSafeArea() }
+                    // Keyed on the renderer instance: a rejoin hands SwiftUI a
+                    // new UIView, and without the id it would keep painting the
+                    // released one — a black host, at random. mediaRev bumps
+                    // republish state, so a track landing late re-asks here.
+                    if let host = LiveSession.shared.hostView() {
+                        PlatformView(view: host).id(ObjectIdentifier(host)).ignoresSafeArea()
+                    }
                 } else if !session.hlsUrl.isEmpty {
                     HlsPlayerView(url: session.hlsUrl).ignoresSafeArea()
                 }
@@ -136,6 +142,9 @@ struct LiveViewerScreen: View {
         }
         .offset(x: UIScreen.main.bounds.width * slide, y: swipeY)
         .opacity(abs(swipeY) > 1 ? max(0.3, 1 - abs(swipeY) / 200) : 1)
+        // Watching a broadcast holds the screen awake: no dim, no auto-lock,
+        // no "the stream froze because the phone slept".
+        .keepScreenAwake()
         .onAppear {
             withAnimation(.easeInOut(duration: 0.36)) { slide = 0 }
             if stream.roomId != 0 { LiveSession.shared.watch(roomId: stream.roomId) }

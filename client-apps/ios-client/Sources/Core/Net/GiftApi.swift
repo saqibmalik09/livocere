@@ -69,7 +69,10 @@ struct LivePersonData: Decodable, Equatable, Identifiable {
     var avatarUrl = ""
     /// host | guest | viewer
     var role = "viewer"
-    private enum CodingKeys: String, CodingKey { case id, username, fullName, avatarUrl, role }
+    /// The avatar frame this person wears right now; empty = none.
+    var frameUrl = ""
+    var frameMime = ""
+    private enum CodingKeys: String, CodingKey { case id, username, fullName, avatarUrl, role, frameUrl, frameMime }
     init(id: Int64 = 0, username: String = "", fullName: String = "", avatarUrl: String = "", role: String = "viewer") {
         self.id = id; self.username = username; self.fullName = fullName; self.avatarUrl = avatarUrl; self.role = role
     }
@@ -77,6 +80,7 @@ struct LivePersonData: Decodable, Equatable, Identifiable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.wireId(.id); username = c.str(.username); fullName = c.str(.fullName)
         avatarUrl = c.str(.avatarUrl); role = c.str(.role, "viewer")
+        frameUrl = c.str(.frameUrl); frameMime = c.str(.frameMime)
     }
     var displayName: String { fullName.isEmpty ? username : fullName }
 }
