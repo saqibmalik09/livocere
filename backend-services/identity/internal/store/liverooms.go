@@ -18,6 +18,10 @@ type LiveRoom struct {
 	Audience string
 	// PasswordHash is bcrypt of the host's room password; empty unless private.
 	PasswordHash string
+	// Seats: audio-room seat count (host included); 0 for a video room.
+	Seats int
+	// StageRequests: whether viewers may ask to join the stage (video co-host).
+	StageRequests bool
 	// Accounting so far (reload after a restart picks up where it left off).
 	PeakViewers   int
 	TotalJoins    int
@@ -42,10 +46,10 @@ type LiveRoomStats struct {
 // survives in history even if the process dies mid-broadcast.
 func (s *Store) InsertLiveRoom(ctx context.Context, r LiveRoom) error {
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO live_rooms (id, host_id, kind, title, started_at, cover_url, tint, audience, password_hash, heartbeat_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $5)
+		`INSERT INTO live_rooms (id, host_id, kind, title, started_at, cover_url, tint, audience, password_hash, heartbeat_at, seats, stage_requests)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $5, $10, $11)
 		 ON CONFLICT (id) DO NOTHING`,
-		r.ID, r.HostID, r.Kind, r.Title, r.StartedAt, r.CoverURL, r.Tint, r.Audience, r.PasswordHash)
+		r.ID, r.HostID, r.Kind, r.Title, r.StartedAt, r.CoverURL, r.Tint, r.Audience, r.PasswordHash, r.Seats, r.StageRequests)
 	return err
 }
 
@@ -107,7 +111,8 @@ func (s *Store) LiveRoomDuration(ctx context.Context, id int64) (int, error) {
 func (s *Store) OpenLiveRooms(ctx context.Context) ([]LiveRoom, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, host_id, kind, title, started_at, cover_url, tint, audience, password_hash,
-		        peak_viewers, total_joins, unique_viewers, coalesce(heartbeat_at, started_at), gift_coins, gift_count
+		        peak_viewers, total_joins, unique_viewers, coalesce(heartbeat_at, started_at), gift_coins, gift_count,
+		        seats, stage_requests
 		 FROM live_rooms WHERE ended_at IS NULL
 		 ORDER BY started_at DESC LIMIT 5000`)
 	if err != nil {
@@ -118,7 +123,8 @@ func (s *Store) OpenLiveRooms(ctx context.Context) ([]LiveRoom, error) {
 	for rows.Next() {
 		var r LiveRoom
 		if err := rows.Scan(&r.ID, &r.HostID, &r.Kind, &r.Title, &r.StartedAt, &r.CoverURL, &r.Tint, &r.Audience, &r.PasswordHash,
-			&r.PeakViewers, &r.TotalJoins, &r.UniqueViewers, &r.HeartbeatAt, &r.GiftCoins, &r.GiftCount); err != nil {
+			&r.PeakViewers, &r.TotalJoins, &r.UniqueViewers, &r.HeartbeatAt, &r.GiftCoins, &r.GiftCount,
+			&r.Seats, &r.StageRequests); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

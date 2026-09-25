@@ -177,14 +177,8 @@ internal fun CreateLiveFlow(
         label = "live-flow",
     ) { page ->
         when (page) {
-            1 -> CreateSeatArrange(
-                copy = copy,
-                seatCount = resolvedSeats.coerceIn(1, 35),
-                hostSeat = hostSeat,
-                onHost = { hostSeat = it },
-                onBack = { step = 0 },
-                onStart = { permissions(false) { step = 2 } },
-            )
+            // Audio rooms open straight from the form: seats are laid out live
+            // (host in the middle, guests around) and can grow while on air.
             2 -> CreateLiveRoom(
                 copy = copy,
                 active = active,
@@ -218,7 +212,7 @@ internal fun CreateLiveFlow(
                 onClose = onPost,
                 onFlipCam = { frontCam = !frontCam },
                 onGoLive = { permissions(true) { step = 2 } },
-                onNextSeats = { step = 1 },
+                onNextSeats = { permissions(false) { step = 2 } },
             )
         }
     }
@@ -601,7 +595,7 @@ private fun LiveSetupForm(
                     XaniText(
                         when {
                             isVideo -> copy.t(Copy.CreateGoLiveBtn)
-                            canNextAudio -> copy.t(Copy.CreateNextSeats)
+                            canNextAudio -> copy.t(Copy.CreateStartAudioRoom)
                             else -> copy.t(Copy.CreateSelectSeats)
                         },
                         Type.LabelBold,

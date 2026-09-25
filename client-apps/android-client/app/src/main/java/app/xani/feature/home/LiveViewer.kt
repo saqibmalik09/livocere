@@ -42,9 +42,20 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import app.xani.core.net.StageData
+import app.xani.core.net.StageMemberData
+import app.xani.feature.call.AudioStage
+import app.xani.feature.call.CoHostRail
+import app.xani.feature.call.CoHostSheet
+import app.xani.feature.call.HangUpMark
 import app.xani.feature.call.HlsPlayerView
 import app.xani.feature.call.LivePhase
+import app.xani.feature.call.LiveRole
 import app.xani.feature.call.LiveSession
+import app.xani.feature.call.RaiseHandMark
+import app.xani.feature.call.StageNotices
+import app.xani.feature.call.StagePersonSheet
+import app.xani.feature.create.CreateIco
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -142,6 +153,10 @@ internal fun LiveViewerScreen(
     // with every other surface through FollowStore.
     var hostSheet by remember { mutableStateOf(false) }
     var hostPerson by remember { mutableStateOf<PersonData?>(null) }
+    // The stage: the co-host list, one person's card, and who a gift opens on.
+    var coHostSheet by remember { mutableStateOf(false) }
+    var stagePerson by remember { mutableStateOf<StageMemberData?>(null) }
+    var giftTo by remember { mutableStateOf(0L) }
     var heartSeq by remember { mutableIntStateOf(0) }
     val gamesState = rememberLiveGamesState()
     val hearts = remember { mutableStateListOf<FloatingHeart>() }
@@ -157,6 +172,9 @@ internal fun LiveViewerScreen(
         }
     }
     val session = live?.takeIf { it.roomId == stream.roomId }
+    val stage = session?.stage ?: StageData.Empty
+    val myRole = session?.role ?: LiveRole.Viewer
+    val audioRoom = (session?.room?.kind ?: (if (stream.kind == LiveKind.Audio) "audio" else "video")) == "audio"
     val viewerCount = session?.viewers ?: stream.viewerCount
     val viewersLabel = if (session != null || stream.viewerCount > 0) compactCount(viewerCount) else stream.viewers
 
@@ -206,6 +224,8 @@ internal fun LiveViewerScreen(
     BackHandler {
         when {
             giftSheet -> giftSheet = false
+            stagePerson != null -> stagePerson = null
+            coHostSheet -> coHostSheet = false
             hostSheet -> hostSheet = false
             composing -> composing = false
             peopleSheet -> peopleSheet = false
@@ -246,10 +266,9 @@ internal fun LiveViewerScreen(
         ) {
             XaniText(stream.initials, Type.Wordmark, color = Color.White.copy(alpha = 0.14f), fontSizeOverride = 88f)
             if (stream.roomId != 0L) {
-                val audioRoom = (session?.room?.kind ?: (if (stream.kind == LiveKind.Audio) "audio" else "video")) == "audio"
                 when {
                     session == null || session.over -> Unit
-                    audioRoom -> Unit // audio rooms keep the tinted wash; sound flows through the same seat
+                    audioRoom -> Unit // audio rooms keep the tinted wash; the seats draw in the column
                     session.transport == "sfu" -> {
                         // Re-ask for the renderer when the media session or the host's track changes.
                         var hostRetry by remember(session.roomId) { mutableIntStateOf(0) }
@@ -481,6 +500,36 @@ internal fun LiveViewerScreen(
                 }
             }
 
+            if (session != null && !session.over) {
+                if (audioRoom) {
+                    // The seats: host in the middle, guests around. An empty seat
+                    // is a door — tap it to sit; a taken one opens that person.
+                    AudioStage(
+                        stage = stage,
+                        copy = copy,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = rdp(10), vertical = rdp(8)),
+                        onSeat = { seat, member ->
+                            when {
+                                member != null -> stagePerson = member
+                                myRole == LiveRole.Viewer -> LiveSession.takeSeat(seat)
+                            }
+                        },
+                    )
+                } else if (stage.guests.isNotEmpty()) {
+                    // Co-hosts, top-right: 1 2 3 4 and "…" for the rest.
+                    Row(Modifier.fillMaxWidth().padding(horizontal = rdp(14), vertical = rdp(6))) {
+                        Spacer(Modifier.weight(1f))
+                        CoHostRail(
+                            stage = stage,
+                            mediaRev = session.mediaRev,
+                            onTile = { stagePerson = it },
+                            onMore = { coHostSheet = true },
+                        )
+                    }
+                }
+            }
+            StageNotices(copy, Modifier.align(Alignment.CenterHorizontally).padding(top = rdp(4)))
+
             Spacer(Modifier.weight(1f))
 
             // Floating hearts
@@ -606,6 +655,35 @@ internal fun LiveViewerScreen(
                         )
                     }
                     Spacer(Modifier.weight(1f))
+                    // On stage: my mic and the way down. Off stage in a video
+                    // room with the door open: a raised hand asks the host.
+                    if (myRole == LiveRole.Guest) {
+                        val micOn = session?.muted != true
+                        ActionCircle(
+                            background = if (micOn) Color(0x3334D399) else Color(0x33EF4444),
+                            border = if (micOn) Color(0x6634D399) else Color(0x66EF4444),
+                            onClick = { LiveSession.toggleMute() },
+                        ) {
+                            CreateIco.Mic(Color.White, rdp(18), off = !micOn)
+                        }
+                        Box(
+                            Modifier
+                                .size(rdp(44))
+                                .clip(CircleShape)
+                                .background(Color(0xFFEF4444))
+                                .pressable(pressedScale = 0.88f, onClick = { LiveSession.leaveStage() }),
+                            contentAlignment = Alignment.Center,
+                        ) { HangUpMark(Color.White, rdp(22)) }
+                    } else if (!audioRoom && stage.requests && session != null && !session.over) {
+                        val asked = session.requested
+                        ActionCircle(
+                            background = if (asked) Color(0x338B5CF6) else Color.Black.copy(alpha = 0.5f),
+                            border = if (asked) Color(0xAA8B5CF6) else Color.White.copy(alpha = 0.12f),
+                            onClick = { LiveSession.requestStage() },
+                        ) {
+                            RaiseHandMark(if (asked) Color(0xFFC4B5FD) else Color.White, rdp(20))
+                        }
+                    }
                     ActionCircle(onClick = { if (stream.roomId != 0L) stickerSheet = true }) {
                         StickerMark(size = rdp(20), tint = Color.White)
                     }
@@ -615,7 +693,7 @@ internal fun LiveViewerScreen(
                             .size(rdp(44))
                             .clip(CircleShape)
                             .background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))))
-                            .pressable(pressedScale = 0.88f, onClick = { if (stream.roomId != 0L) giftSheet = true }),
+                            .pressable(pressedScale = 0.88f, onClick = { if (stream.roomId != 0L) { giftTo = 0L; giftSheet = true } }),
                         contentAlignment = Alignment.Center,
                     ) {
                         GiftBoxMark()
@@ -674,6 +752,31 @@ internal fun LiveViewerScreen(
                 copy = copy,
                 onClose = { giftSheet = false },
                 overlay = giftOverlay,
+                receiverId = giftTo,
+                stage = stage,
+            )
+        }
+
+        if (coHostSheet) {
+            CoHostSheet(
+                stage = stage,
+                isHost = false,
+                copy = copy,
+                onPerson = { coHostSheet = false; stagePerson = it },
+                onDrop = {},
+                onClose = { coHostSheet = false },
+            )
+        }
+
+        // A co-host or a seat: their card, same shape as the host's.
+        stagePerson?.let { m ->
+            StagePersonSheet(
+                member = m,
+                isHost = false,
+                copy = copy,
+                onGift = { giftTo = it; giftSheet = true },
+                onDrop = {},
+                onClose = { stagePerson = null },
             )
         }
 

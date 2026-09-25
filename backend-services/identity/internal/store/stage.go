@@ -1,0 +1,42 @@
+package store
+
+import (
+	"context"
+	"time"
+)
+
+// OpenSeatSession records that user sat down on seat of room at sitAt. One
+// row per sitting: leaving and coming back is two rows, so the record says
+// how long each stay was.
+func (s *Store) OpenSeatSession(ctx context.Context, id, roomID, userID int64, seat int, satAt time.Time) error {
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO live_seat_sessions (id, room_id, user_id, seat, sat_at)
+		 VALUES ($1, $2, $3, $4, $5)
+		 ON CONFLICT (id) DO NOTHING`,
+		id, roomID, userID, seat, satAt)
+	return err
+}
+
+// CloseSeatSession stamps the end of one sitting. Idempotent.
+func (s *Store) CloseSeatSession(ctx context.Context, id int64, leftAt time.Time) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE live_seat_sessions SET left_at = $2 WHERE id = $1 AND left_at IS NULL`,
+		id, leftAt)
+	return err
+}
+
+// CloseRoomSeatSessions ends every open sitting in a room — the room ended.
+func (s *Store) CloseRoomSeatSessions(ctx context.Context, roomID int64, leftAt time.Time) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE live_seat_sessions SET left_at = $2 WHERE room_id = $1 AND left_at IS NULL`,
+		roomID, leftAt)
+	return err
+}
+
+// SetLiveRoomStage persists the host's stage policy so a restart restores it.
+func (s *Store) SetLiveRoomStage(ctx context.Context, id int64, seats int, requests bool) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE live_rooms SET seats = $2, stage_requests = $3 WHERE id = $1 AND ended_at IS NULL`,
+		id, seats, requests)
+	return err
+}

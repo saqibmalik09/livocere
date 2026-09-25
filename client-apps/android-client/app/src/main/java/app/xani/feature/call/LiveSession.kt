@@ -22,6 +22,8 @@ import app.xani.core.net.LivePersonData
 import app.xani.core.net.LiveRoomData
 import app.xani.core.net.LiveSummaryData
 import app.xani.core.net.RoomJoinData
+import app.xani.core.net.StageData
+import app.xani.core.net.StageRequestData
 import app.xani.core.net.StickerData
 import app.xani.core.net.Xani
 import app.xani.feature.call.rtc.RtcEngineFactory
@@ -79,7 +81,19 @@ data class LiveUi(
     val chat: List<LiveChatData> = emptyList(),
     /** Coins gifted into this room so far — the room's 💎 pill, the host's earnings. */
     val roomCoins: Long = 0L,
+    /** The stage: seats, policy, who is up. Replaced wholesale on every `live_stage`. */
+    val stage: StageData = StageData.Empty,
+    /** My seat when on stage (guest); 0 otherwise. */
+    val seat: Int = 0,
+    /** Viewer: my co-host request is with the host. */
+    val requested: Boolean = false,
+    /** Host: who is asking to co-host, oldest first. Bounded to [RequestCap]. */
+    val requests: List<StageRequestData> = emptyList(),
+    /** A sit / stand is in flight: the seat taps ignore a second finger. */
+    val stageBusy: Boolean = false,
 ) {
+    /** Am I publishing (host or on stage)? */
+    val onStage: Boolean get() = role != LiveRole.Viewer
     val over: Boolean get() = phase == LivePhase.Ended || phase == LivePhase.Ending
 
     /** The door needs (a different) password; the viewer should be asked again, not told "ended". */
@@ -98,8 +112,13 @@ data class LiveUi(
 
     companion object {
         const val ChatCap = 40
+        const val RequestCap = 50
     }
 }
+
+/** A one-line notice for the room surface (declined, dropped, seat taken…). */
+@Immutable
+data class LiveNotice(val code: String, val message: String = "")
 
 /**
  * One live room at a time on this device: hosting, sitting as a guest, or
@@ -152,6 +171,14 @@ object LiveSession {
     )
     val entrances: SharedFlow<LiveEnterEvent> = _entrances
 
+    /** Stage notices for the surface to toast: declined, dropped, seat taken. */
+    private val _notices = MutableSharedFlow<LiveNotice>(
+        replay = 0,
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val notices: SharedFlow<LiveNotice> = _notices
+
     data class GiftFailure(val clientId: String, val code: String, val message: String)
 
     private lateinit var app: Context
@@ -200,6 +227,8 @@ object LiveSession {
     private var heartbeatSeconds = 20
     private var graceSeconds = 150
     private var lostAtMs = 0L
+    /** When I last sat down (monotonic), so a stale snapshot cannot unseat me. */
+    private var satAtMs = 0L
 
     fun attach(context: Context) {
         if (attached) return
@@ -220,6 +249,10 @@ object LiveSession {
         coverUrl: String = "",
         audience: String = "public",
         password: String = "",
+        /** Audio: seats including the host (2..35). */
+        seats: Int = 0,
+        /** Video: viewers may ask to co-host. */
+        requests: Boolean = true,
     ) {
         if (_state.value != null && _state.value?.over != true) return
         val mine = ++session
@@ -228,7 +261,10 @@ object LiveSession {
         hold = scope.launch { LiveFeed.hold() }
         warmEngine()
         scope.launch {
-            val r = Xani.calls.liveStart(kind, title, tint, coverUrl = coverUrl, audience = audience, password = password)
+            val r = Xani.calls.liveStart(
+                kind, title, tint, coverUrl = coverUrl, audience = audience, password = password,
+                seats = if (video) 0 else seats, requests = requests,
+            )
             val data = r.value
             if (mine != session) {
                 // The host left before the server answered: the room it just
@@ -241,7 +277,7 @@ object LiveSession {
             }
             heartbeatSeconds = data.heartbeatSeconds.coerceIn(5, 60)
             graceSeconds = data.reconnectGraceSeconds.coerceIn(30, 600)
-            update { it.copy(roomId = data.room.id, room = data.room, hlsUrl = data.hlsUrl).synced(data.room) }
+            update { it.copy(roomId = data.room.id, room = data.room, hlsUrl = data.hlsUrl, stage = data.stage).synced(data.room) }
             join(data.sfu, publish = true, video = video)
             startHeartbeat(mine, "sfu")
             openRoomStream(mine, data.room.id)
@@ -266,7 +302,7 @@ object LiveSession {
             }
             heartbeatSeconds = data.heartbeatSeconds.coerceIn(5, 60)
             graceSeconds = data.reconnectGraceSeconds.coerceIn(30, 600)
-            update { it.copy(room = data.room, transport = data.mode, hlsUrl = data.hlsUrl).synced(data.room) }
+            update { it.copy(room = data.room, transport = data.mode, hlsUrl = data.hlsUrl, stage = data.stage).synced(data.room) }
             val sfu = data.sfu
             if (data.mode == "sfu" && sfu != null) {
                 join(sfu, publish = false, video = true)
@@ -369,6 +405,10 @@ object LiveSession {
                         }
                     }
                     "live_room" -> noteRoomCoins(data.long("gift_coins", -1L))
+                    "live_stage" -> {
+                        val st = StageData.from(data)
+                        if (st.roomId == roomId) scope.launch { runFeature(Unit) { onStage(st) } }
+                    }
                     "live_ended" -> scope.launch {
                         runFeature(Unit) {
                             onEvent(
@@ -476,8 +516,201 @@ object LiveSession {
     fun toggleMute() {
         val ui = _state.value ?: return
         if (ui.role == LiveRole.Viewer) return
-        update { it.copy(muted = !ui.muted) }
-        room?.setMuted(!ui.muted)
+        val muted = !ui.muted
+        update { it.copy(muted = muted) }
+        room?.setMuted(muted)
+        // My seat box everywhere shows the same mic; a blip here costs only
+        // the icon, the track itself is already muted.
+        if (ui.roomId != 0L) {
+            val mine = session
+            scope.launch {
+                Xani.calls.stageMute(ui.roomId, muted)
+                if (mine != session) return@launch
+            }
+        }
+    }
+
+    // ─── stage: co-hosts (video) and seats (audio) ───────────────────────────
+
+    /** One `live_stage` frame: the whole stage, replaced. */
+    private fun onStage(st: StageData) {
+        val ui = _state.value ?: return
+        if (st.roomId != ui.roomId || st.rev < ui.stage.rev) return
+        val me = ProfileStore.currentUserId
+        val mine = st.member(me)
+        update {
+            it.copy(
+                stage = st,
+                seat = if (it.role == LiveRole.Host) 0 else mine?.seat ?: it.seat,
+                // My request is answered the moment I am up, or moot when the door closes.
+                requested = it.requested && mine == null && st.requests,
+                room = it.room.copy(seats = if (st.kind == "audio") st.seats else it.room.seats, requests = st.requests),
+            )
+        }
+        // The snapshot says I am not up, and I sat long enough ago for that to
+        // be the truth rather than a frame from before I sat: step down. This
+        // is the safety net under live_stage_off.
+        if (ui.role == LiveRole.Guest && mine == null && SystemClock.elapsedRealtime() - satAtMs > STAGE_SETTLE_MS) {
+            stepDown(null, "host_dropped")
+        }
+    }
+
+    private const val STAGE_SETTLE_MS = 5_000L
+
+    /** Viewer (video): ask the host to co-host. A second tap withdraws. */
+    fun requestStage() {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Viewer || ui.roomId == 0L || ui.over) return
+        val cancel = ui.requested
+        update { it.copy(requested = !cancel) }
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.stageRequest(ui.roomId, cancel = cancel)
+            if (mine != session) return@launch
+            if (!r.ok && !cancel) {
+                update { it.copy(requested = false) }
+                _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            }
+        }
+    }
+
+    /** Host: accept | reject | drop one person. Optimistic on the queue. */
+    fun decideStage(userId: Long, op: String) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over) return
+        if (op == "accept" || op == "reject") {
+            update { it.copy(requests = it.requests.filterNot { q -> q.user.id == userId }) }
+        }
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.stageDecide(ui.roomId, userId, op)
+            if (mine != session) return@launch
+            if (!r.ok) _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+        }
+    }
+
+    /** Host: open or close co-host requests (video). */
+    fun setStageRequests(open: Boolean) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over) return
+        update { it.copy(room = it.room.copy(requests = open), stage = it.stage.copy(requests = open)) }
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.stageSettings(ui.roomId, requests = open)
+            if (mine != session) return@launch
+            r.value?.let { onStage(it) }
+        }
+    }
+
+    /** Host (audio): grow (or shrink to the last occupied) the seat count. Nobody moves. */
+    fun setSeats(n: Int) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over) return
+        val want = n.coerceIn(2, 35)
+        if (want == ui.stage.seats) return
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.stageSettings(ui.roomId, seats = want)
+            if (mine != session) return@launch
+            val st = r.value
+            if (r.ok && st != null) onStage(st) else if (!r.ok) _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+        }
+    }
+
+    /** Viewer (audio): sit on [seat] (0 = first free). The reply's door makes me a publisher. */
+    fun takeSeat(seat: Int) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Viewer || ui.roomId == 0L || ui.over || ui.stageBusy) return
+        update { it.copy(stageBusy = true) }
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.stageTake(ui.roomId, seat)
+            if (mine != session) return@launch
+            val data = r.value
+            if (r.ok && data != null) {
+                goUp(data.sfu, data.seat)
+            } else {
+                update { it.copy(stageBusy = false) }
+                _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            }
+        }
+    }
+
+    /** Guest: step down and keep watching. The seat frees; I stay in the room. */
+    fun leaveStage() {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Guest || ui.roomId == 0L || ui.over || ui.stageBusy) return
+        update { it.copy(stageBusy = true) }
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.stageLeave(ui.roomId)
+            if (mine != session) return@launch
+            stepDown(r.value, "left")
+        }
+    }
+
+    /** Swap my viewer seat for a publishing one at [seat]. */
+    private fun goUp(sfu: RoomJoinData, seat: Int) {
+        val ui = _state.value ?: return
+        if (ui.over) return
+        room?.let { runFeature(Unit) { it.close() } }
+        room = null
+        satAtMs = SystemClock.elapsedRealtime()
+        update {
+            it.copy(
+                role = LiveRole.Guest, transport = "sfu", phase = LivePhase.Connecting,
+                seat = seat, requested = false, stageBusy = false, muted = false,
+            )
+        }
+        join(sfu, publish = true, video = ui.room.kind == "video")
+    }
+
+    /**
+     * Back to the audience: close the publishing session and reopen a
+     * subscribe-only one — the door in hand if the server gave one, else a
+     * fresh Join. Never an ending: the room is still there to watch.
+     */
+    private fun stepDown(sfu: RoomJoinData?, reason: String) {
+        val ui = _state.value ?: return
+        if (ui.over || ui.role != LiveRole.Guest) {
+            update { it.copy(stageBusy = false) }
+            return
+        }
+        room?.let { runFeature(Unit) { it.close() } }
+        room = null
+        update {
+            it.copy(
+                role = LiveRole.Viewer, phase = LivePhase.Connecting, seat = 0, muted = false, cameraOff = false,
+                stageBusy = false, requested = false,
+                stage = it.stage.copy(members = it.stage.members.filterNot { m -> m.user.id == ProfileStore.currentUserId }),
+            )
+        }
+        if (reason == "host_dropped") _notices.tryEmit(LiveNotice("host_dropped"))
+        if (sfu != null) {
+            join(sfu, publish = false, video = true)
+            return
+        }
+        val mine = session
+        val roomId = ui.roomId
+        scope.launch {
+            val r = Xani.calls.liveJoin(roomId)
+            if (mine != session) return@launch
+            val data = r.value
+            if (!r.ok || data == null) {
+                fail(if (r.statusCode == 410 || r.code == "not_found") "live_ended" else r.code.ifBlank { "failed" }, r.message)
+                return@launch
+            }
+            update { it.copy(transport = data.mode, hlsUrl = data.hlsUrl, stage = data.stage).synced(data.room) }
+            val door = data.sfu
+            if (data.mode == "sfu" && door != null) join(door, publish = false, video = true)
+            else if (data.hlsUrl.isBlank()) fail("live_unavailable") else update { it.copy(phase = LivePhase.Live) }
+        }
+    }
+
+    /** A co-host's picture for their tile; null until their track lands. */
+    fun remoteView(context: Context, userId: Long): View? = runFeature(null) {
+        if (userId == 0L) return@runFeature null
+        room?.remoteView(context, userId)
     }
 
     fun toggleCamera() {
@@ -588,11 +821,21 @@ object LiveSession {
                 }
             }
             is CallEvent.LiveGuest -> if (e.roomId == ui.roomId && ui.role == LiveRole.Viewer) {
-                // Promoted: swap the viewer seat for a publishing one.
-                room?.let { runFeature(Unit) { it.close() } }
-                room = null
-                update { it.copy(role = LiveRole.Guest, transport = "sfu", phase = LivePhase.Connecting) }
-                join(e.sfu, publish = true, video = ui.room.kind == "video")
+                // Promoted (accepted or invited): swap the viewer seat for a publishing one.
+                goUp(e.sfu, e.seat)
+            }
+            is CallEvent.LiveStageRequest -> if (e.roomId == ui.roomId && ui.role == LiveRole.Host) update {
+                val rest = it.requests.filterNot { q -> q.user.id == e.user.id }
+                it.copy(
+                    requests = if (e.op == "remove") rest else (rest + StageRequestData(e.user, e.atMs)).takeLast(LiveUi.RequestCap),
+                )
+            }
+            is CallEvent.LiveStageDenied -> if (e.roomId == ui.roomId) {
+                update { it.copy(requested = false) }
+                _notices.tryEmit(LiveNotice("stage_denied"))
+            }
+            is CallEvent.LiveStageOff -> if (e.roomId == ui.roomId && ui.role == LiveRole.Guest) {
+                stepDown(e.sfu, e.reason)
             }
             else -> Unit
         }

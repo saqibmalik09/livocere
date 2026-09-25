@@ -203,7 +203,19 @@ type room struct {
 	pmu     sync.Mutex
 	present map[int64]*presence
 	unique  map[int64]struct{}
-	guests  map[int64]struct{}
+	// guests: everyone on stage besides the host, by seat (see stage.go).
+	guests map[int64]*seat
+	// seats: audio-room seat count, host included. stageReq: viewers may ask
+	// to co-host (video). pending: who asked, by the moment they did.
+	seats     int
+	stageReq  bool
+	hostMuted bool
+	pending   map[int64]int64
+	// hostCoins: coins gifted to the host in this room (their seat box).
+	hostCoins atomic.Int64
+	// stageDue/lastStage: the coalescing stage frame (stage.go).
+	stageDue  atomic.Bool
+	lastStage atomic.Int64
 
 	// Name and avatar of everyone who has chatted here, so a line costs no
 	// read. Bounded: past maxChatBriefs the next chatter pays one lookup.
@@ -310,6 +322,10 @@ type RoomView struct {
 	HostAway bool `json:"host_away"`
 	// GiftCoins: coins gifted into this room so far (the 💎 pill).
 	GiftCoins int64 `json:"gift_coins"`
+	// Seats: audio seat count, host included (0 on video). Requests: viewers
+	// may ask to co-host. The stage itself rides live_stage and Stage().
+	Seats    int  `json:"seats"`
+	Requests bool `json:"requests"`
 }
 
 // Person is somebody in the room: the host, a guest on stage, or a viewer.
@@ -387,6 +403,8 @@ type StartResult struct {
 	// is ended as host_lost; the client keeps rejoining inside it.
 	ReconnectGraceSeconds int `json:"reconnect_grace_seconds"`
 	HeartbeatSeconds      int `json:"heartbeat_seconds"`
+	// Stage: the seats as they open (the host alone on seat 0).
+	Stage StageView `json:"stage"`
 }
 
 // StartRoom is RoomView plus the previous room this start replaced, if any.
@@ -404,6 +422,8 @@ type JoinResult struct {
 	// ReconnectGraceSeconds keeps viewers' "Reconnecting…" in step with the host.
 	ReconnectGraceSeconds int `json:"reconnect_grace_seconds"`
 	HeartbeatSeconds      int `json:"heartbeat_seconds"`
+	// Stage: who is up right now, so the seats draw with the first frame.
+	Stage StageView `json:"stage"`
 }
 
 // Heartbeat is the keepalive answer: the room as it is now.
@@ -422,6 +442,10 @@ type StartInput struct {
 	Audience string
 	// Password is required for a private room; viewers must present it to join.
 	Password string
+	// Seats: audio room seat count, host included (2..35; 0 = default).
+	Seats int
+	// Requests: video room — may viewers ask to co-host? nil = yes.
+	Requests *bool
 }
 
 // ─── host ────────────────────────────────────────────────────────────────────
@@ -496,10 +520,20 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 	r.audience = audience
 	r.passHash = passHash
 	r.hostSeen.Store(now.UnixMilli())
+	if in.Kind == "audio" {
+		if in.Seats >= 2 && in.Seats <= maxAudioSeats {
+			r.seats = in.Seats
+		}
+	} else {
+		r.seats = 0
+	}
+	if in.Requests != nil {
+		r.stageReq = *in.Requests
+	}
 
 	if err := s.st.InsertLiveRoom(ctx, store.LiveRoom{
 		ID: r.id, HostID: host, Kind: in.Kind, Title: title, StartedAt: now, CoverURL: cover, Tint: tint,
-		Audience: audience, PasswordHash: passHash,
+		Audience: audience, PasswordHash: passHash, Seats: r.seats, StageRequests: r.stageReq,
 	}); err != nil {
 		slog.Error("live: insert room", "err", err)
 		return StartResult{}, mapErr(err)
@@ -526,6 +560,7 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 		HLS:  s.hls(r),
 		ReconnectGraceSeconds: int(hostGrace / time.Second),
 		HeartbeatSeconds:      15,
+		Stage:                 s.stageView(ctx, r),
 	}, nil
 }
 
@@ -587,41 +622,10 @@ func (s *Service) Heartbeat(user, roomID int64, mode string) Heartbeat {
 }
 
 // Guest lets host pull a viewer on stage: they receive a publish token on
-// their stream and join the SFU as a publisher.
+// their stream and join the SFU as a publisher. An invite is an accept
+// without a request (stage.go).
 func (s *Service) Guest(ctx context.Context, host, roomID, user int64) error {
-	r := s.get(roomID)
-	if r == nil {
-		return errGone()
-	}
-	if r.host != host {
-		return httpx.E(http.StatusForbidden, "not_host", "Only the host can invite guests.")
-	}
-	blocked, err := s.st.Blocked(ctx, host, user)
-	if err != nil {
-		return mapErr(err)
-	}
-	if blocked {
-		return httpx.E(http.StatusForbidden, "blocked", "You cannot invite this account.")
-	}
-	r.pmu.Lock()
-	if _, ok := r.guests[user]; !ok && len(r.guests) >= s.cfg.MaxGuests {
-		r.pmu.Unlock()
-		return httpx.E(http.StatusConflict, "guests_full", "The stage is full.")
-	}
-	r.guests[user] = struct{}{}
-	r.pmu.Unlock()
-
-	token, url, err := s.rooms.Token(call.RoomGrant{
-		Room: r.name, Identity: id64(user), Name: "guest", Publish: true, Subscribe: true,
-	}, s.cfg.TokenTTL)
-	if err != nil {
-		slog.Error("live: guest token", "err", err)
-		return errUnavailable()
-	}
-	s.hub.Publish(user, live.Event{Kind: KindGuest, Rev: time.Now().UnixMilli(), Data: map[string]any{
-		"room_id": id64(r.id), "sfu": call.RoomJoin{URL: url, Token: token, Room: r.name},
-	}})
-	return nil
+	return s.AcceptStage(ctx, host, roomID, user)
 }
 
 // ─── viewer ──────────────────────────────────────────────────────────────────
@@ -729,6 +733,7 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, password strin
 		}
 	}
 	res.Room = s.view(r)
+	res.Stage = s.stageView(ctx, r)
 	return res, nil
 }
 
@@ -777,8 +782,15 @@ func (s *Service) Leave(user, roomID int64) {
 			r.sfuSeats.Store(0)
 		}
 	}
+	_, asked := r.pending[user]
+	delete(r.pending, user)
 	n := int64(len(r.present))
 	r.pmu.Unlock()
+	// Walking out of the room is leaving the stage too; the seat frees.
+	s.stand(r, user)
+	if asked {
+		s.requestGone(r, user)
+	}
 	if ok {
 		r.viewers.Store(n)
 		s.pushViewers(r, false)
@@ -918,6 +930,7 @@ func (s *Service) sweep() {
 			}
 		}
 		changed := false
+		var gone []int64
 		r.pmu.Lock()
 		for id, p := range r.present {
 			if nowMs-p.seen > viewerTTL.Milliseconds() {
@@ -925,11 +938,19 @@ func (s *Service) sweep() {
 				if p.mode == "sfu" && r.sfuSeats.Add(-1) < 0 {
 					r.sfuSeats.Store(0)
 				}
+				delete(r.pending, id)
+				if _, up := r.guests[id]; up {
+					gone = append(gone, id)
+				}
 				changed = true
 			}
 		}
 		n := int64(len(r.present))
 		r.pmu.Unlock()
+		// A seat whose owner's app died frees with their presence.
+		for _, id := range gone {
+			s.stand(r, id)
+		}
 		if changed {
 			r.viewers.Store(n)
 			s.pushViewers(r, false)
@@ -996,6 +1017,10 @@ func (s *Service) reload(ctx context.Context) {
 			r.audience = AudiencePublic
 		}
 		r.passHash = lr.PasswordHash
+		if lr.Kind == "audio" && lr.Seats >= 2 && lr.Seats <= maxAudioSeats {
+			r.seats = lr.Seats
+		}
+		r.stageReq = lr.StageRequests
 		r.peak.Store(int64(lr.PeakViewers))
 		r.joins.Store(int64(lr.TotalJoins))
 		r.giftCoins.Store(lr.GiftCoins)
@@ -1014,10 +1039,14 @@ func newRoom(id, host int64, kind, title string, started time.Time, cover, tint 
 	return &room{
 		id: id, host: host, kind: kind, title: title, started: started,
 		name: "live-" + strconv.FormatInt(id, 10), coverURL: cover, tint: tint, hostInfo: brief,
-		present: make(map[int64]*presence, 64), unique: make(map[int64]struct{}, 64), guests: map[int64]struct{}{},
+		present: make(map[int64]*presence, 64), unique: make(map[int64]struct{}, 64), guests: map[int64]*seat{},
+		pending: map[int64]int64{}, seats: defaultAudioSeats, stageReq: true,
 		briefs: make(map[int64]Person, 32),
 	}
 }
+
+// defaultAudioSeats when the host picked none: the host and seven guests.
+const defaultAudioSeats = 8
 
 // isInside: already counted as present or invited on stage.
 func (r *room) isInside(user int64) bool {
@@ -1090,6 +1119,7 @@ func (s *Service) close(r *room, reason string) Summary {
 		slog.Error("live: end write", "room", r.id, "err", err)
 	}
 	cancel()
+	go s.closeStage(r, ended)
 
 	sum := Summary{
 		RoomID: id64(r.id), Reason: reason,
@@ -1235,6 +1265,7 @@ func (s *Service) hls(r *room) string {
 func (s *Service) view(r *room) RoomView {
 	r.pmu.Lock()
 	guests := len(r.guests)
+	seats, req := r.seats, r.stageReq
 	r.pmu.Unlock()
 	return RoomView{
 		ID: id64(r.id), HostID: id64(r.host), Host: r.hostBrief(), Kind: r.kind, Title: r.title,
@@ -1243,7 +1274,7 @@ func (s *Service) view(r *room) RoomView {
 		DurationSeconds: int64(time.Since(r.started) / time.Second),
 		Viewers: r.viewers.Load(), PeakViewers: r.peak.Load(), Guests: guests, Live: !r.ended.Load(),
 		Audience: r.audience, Locked: r.passHash != "", HostAway: r.quiet.Load(),
-		GiftCoins: r.giftCoins.Load(),
+		GiftCoins: r.giftCoins.Load(), Seats: seats, Requests: req,
 	}
 }
 

@@ -252,6 +252,16 @@ func New(d Deps) http.Handler {
 	// Keepalive every 15–20 s per device in a room; budget covers a household.
 	post("/v1/live/rooms/{id}/heartbeat", typeLimit, h.authed(h.liveHeartbeat))
 	post("/v1/live/rooms/{id}/guest", loginLimit, h.authed(h.liveGuest))
+	// The stage: co-hosts in a video room, seats in an audio room. Taps are
+	// rare per device (a sit, a mute, a yes); the snapshot rides the room stream.
+	get("/v1/live/rooms/{id}/stage", readLimit, h.authed(h.liveStage))
+	post("/v1/live/rooms/{id}/stage/settings", typeLimit, h.authed(h.liveStageSettings))
+	post("/v1/live/rooms/{id}/stage/request", typeLimit, h.authed(h.liveStageRequest))
+	get("/v1/live/rooms/{id}/stage/requests", readLimit, h.authed(h.liveStageRequests))
+	post("/v1/live/rooms/{id}/stage/decide", typeLimit, h.authed(h.liveStageDecide))
+	post("/v1/live/rooms/{id}/stage/take", typeLimit, h.authed(h.liveStageTake))
+	post("/v1/live/rooms/{id}/stage/leave", typeLimit, h.authed(h.liveStageLeave))
+	post("/v1/live/rooms/{id}/stage/mute", typeLimit, h.authed(h.liveStageMute))
 	post("/v1/live/rooms/{id}/chat", typeLimit, h.authed(h.liveChat))
 	get("/v1/live/rooms/{id}/people", readLimit, h.authed(h.livePeople))
 	// Gifts: the sheet's catalog, the send (idempotent on client_id, one

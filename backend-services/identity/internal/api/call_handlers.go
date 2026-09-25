@@ -233,6 +233,10 @@ func (h *handlers) liveStart(w http.ResponseWriter, r *http.Request, p principal
 		Tint     string `json:"tint"`
 		Audience string `json:"audience"`
 		Password string `json:"password"`
+		// Seats: audio room seats, host included. Requests: video co-host
+		// requests open (default yes).
+		Seats    int   `json:"seats"`
+		Requests *bool `json:"requests"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
@@ -240,7 +244,7 @@ func (h *handlers) liveStart(w http.ResponseWriter, r *http.Request, p principal
 	}
 	res, err := h.live.Start(r.Context(), p.UserID, broadcast.StartInput{
 		Kind: req.Kind, Title: req.Title, CoverURL: req.CoverURL, Tint: req.Tint,
-		Audience: req.Audience, Password: req.Password,
+		Audience: req.Audience, Password: req.Password, Seats: req.Seats, Requests: req.Requests,
 	})
 	if err != nil {
 		httpx.WriteError(w, err)

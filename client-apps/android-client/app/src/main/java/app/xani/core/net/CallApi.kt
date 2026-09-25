@@ -148,6 +148,10 @@ data class LiveRoomData(
     val hostAway: Boolean = false,
     /** Coins gifted into the room so far. */
     val giftCoins: Long = 0L,
+    /** Audio seats, host included (0 on a video room). */
+    val seats: Int = 0,
+    /** Video: viewers may ask to co-host. */
+    val requests: Boolean = true,
 ) {
     companion object {
         fun from(json: JSONObject) = LiveRoomData(
@@ -158,7 +162,79 @@ data class LiveRoomData(
             peakViewers = json.long("peak_viewers"), guests = json.int("guests"),
             audience = json.str("audience", "public"), locked = json.bool("locked"),
             hostAway = json.bool("host_away"), giftCoins = json.long("gift_coins"),
+            seats = json.int("seats"), requests = json.bool("requests", true),
         )
+    }
+}
+
+/** One seat on the stage: who, which seat, mic, and what they were gifted up there. */
+@Immutable
+data class StageMemberData(
+    val user: LivePersonData,
+    val seat: Int,
+    val muted: Boolean,
+    val satAtMs: Long,
+    val coins: Long,
+) {
+    companion object {
+        fun from(json: JSONObject) = StageMemberData(
+            user = LivePersonData.from(json.obj("user") ?: JSONObject()),
+            seat = json.int("seat"),
+            muted = json.bool("muted"),
+            satAtMs = json.long("sat_at_ms"),
+            coins = json.long("coins"),
+        )
+    }
+}
+
+/**
+ * The stage snapshot: seats (host at 0), whether viewers may ask to join,
+ * and everyone up right now. Replaced wholesale on every `live_stage` frame.
+ */
+@Immutable
+data class StageData(
+    val roomId: Long,
+    val kind: String,
+    val seats: Int,
+    val requests: Boolean,
+    val members: List<StageMemberData>,
+    val rev: Long,
+) {
+    /** Everyone but the host, by seat. */
+    val guests: List<StageMemberData> get() = members.filter { it.seat != 0 }
+
+    fun member(userId: Long): StageMemberData? = members.firstOrNull { it.user.id == userId }
+    fun at(seat: Int): StageMemberData? = members.firstOrNull { it.seat == seat }
+
+    companion object {
+        val Empty = StageData(0L, "video", 0, true, emptyList(), 0L)
+        fun from(json: JSONObject?) = if (json == null) Empty else StageData(
+            roomId = json.id("room_id"),
+            kind = json.str("kind", "video"),
+            seats = json.int("seats"),
+            requests = json.bool("requests", true),
+            members = json.objects("members").map(StageMemberData::from).sortedBy { it.seat },
+            rev = json.long("rev"),
+        )
+    }
+}
+
+/** A viewer waiting for the host's yes. */
+@Immutable
+data class StageRequestData(val user: LivePersonData, val atMs: Long) {
+    companion object {
+        fun from(json: JSONObject) = StageRequestData(
+            user = LivePersonData.from(json.obj("user") ?: JSONObject()),
+            atMs = json.long("at_ms"),
+        )
+    }
+}
+
+/** Sitting down: the seat taken and the publishing door. */
+@Immutable
+data class StageSeatData(val seat: Int, val sfu: RoomJoinData) {
+    companion object {
+        fun from(json: JSONObject) = StageSeatData(json.int("seat"), RoomJoinData.from(json.obj("sfu") ?: JSONObject()))
     }
 }
 
@@ -274,6 +350,7 @@ data class LiveStartData(
     val heartbeatSeconds: Int,
     /** A stale room this start replaced (the previous End never arrived). */
     val replacedRoomId: Long,
+    val stage: StageData = StageData.Empty,
 )
 
 @Immutable
@@ -285,6 +362,7 @@ data class LiveJoinData(
     val hlsUrl: String,
     val reconnectGraceSeconds: Int,
     val heartbeatSeconds: Int,
+    val stage: StageData = StageData.Empty,
 )
 
 @Immutable
@@ -309,8 +387,14 @@ sealed class CallEvent {
     data class Participant(val callId: Long, val userId: Long, val state: String) : CallEvent()
     data class Room(val room: RoomJoinData) : CallEvent()
     data class LiveViewers(val roomId: Long, val viewers: Long) : CallEvent()
-    data class LiveGuest(val roomId: Long, val sfu: RoomJoinData) : CallEvent()
+    data class LiveGuest(val roomId: Long, val sfu: RoomJoinData, val seat: Int = 0) : CallEvent()
     data class LiveEnded(val roomId: Long, val reason: String, val summary: LiveSummaryData?) : CallEvent()
+    /** Host only: someone asked to co-host (`add`) or is no longer asking (`remove`). */
+    data class LiveStageRequest(val roomId: Long, val op: String, val user: LivePersonData, val atMs: Long) : CallEvent()
+    /** The host declined my co-host request. */
+    data class LiveStageDenied(val roomId: Long) : CallEvent()
+    /** I am off the stage (dropped, or left from another device); [sfu] is a viewer seat, or null. */
+    data class LiveStageOff(val roomId: Long, val reason: String, val sfu: RoomJoinData?) : CallEvent()
     /** Live tab: a room appeared, changed audience, or went away. */
     data class LiveDirectory(val op: String, val room: LiveRoomData) : CallEvent()
     /** The host's link went quiet (`away=true`) or came back. */
@@ -337,7 +421,16 @@ sealed class CallEvent {
             "call_participant" -> Participant(data.id("call_id"), data.id("user_id"), data.str("state"))
             "call_room" -> Room(RoomJoinData.from(data))
             "live_viewers" -> LiveViewers(data.id("room_id"), data.long("viewers"))
-            "live_guest" -> LiveGuest(data.id("room_id"), RoomJoinData.from(data.obj("sfu") ?: JSONObject()))
+            "live_guest" -> LiveGuest(data.id("room_id"), RoomJoinData.from(data.obj("sfu") ?: JSONObject()), data.int("seat"))
+            "live_stage_request" -> LiveStageRequest(
+                data.id("room_id"), data.str("op", "add"),
+                LivePersonData.from(data.obj("user") ?: JSONObject()), data.long("at_ms"),
+            )
+            "live_stage_denied" -> LiveStageDenied(data.id("room_id"))
+            "live_stage_off" -> LiveStageOff(
+                data.id("room_id"), data.str("reason"),
+                data.obj("sfu")?.let(RoomJoinData::from)?.takeIf { it.token.isNotBlank() },
+            )
             "live_ended" -> LiveEnded(data.id("room_id"), data.str("reason"), data.obj("summary")?.let(LiveSummaryData::from))
             "live_directory" -> data.obj("room")?.let { LiveDirectory(data.str("op", "upsert"), LiveRoomData.from(it)) }
             "live_host" -> LiveHost(data.id("room_id"), data.bool("away"))
@@ -422,12 +515,17 @@ class CallApi internal constructor(private val api: ApiClient) {
         coverUrl: String = "",
         audience: String = "public",
         password: String = "",
+        /** Audio: seats including the host (2..35). Video: 0. */
+        seats: Int = 0,
+        /** Video: may viewers ask to co-host. */
+        requests: Boolean = true,
     ): ApiResponse<LiveStartData> =
         api.post(
             "/v1/live/rooms",
             jsonOf(
                 "kind" to kind, "title" to title, "tint" to tint, "cover_url" to coverUrl,
                 "audience" to audience, "password" to password,
+                "seats" to seats, "requests" to requests,
             ),
             authenticated = true,
         ) { d ->
@@ -439,8 +537,51 @@ class CallApi internal constructor(private val api: ApiClient) {
                 reconnectGraceSeconds = d.int("reconnect_grace_seconds", 180),
                 heartbeatSeconds = d.int("heartbeat_seconds", 15),
                 replacedRoomId = room.id("replaced_room_id"),
+                stage = StageData.from(d.obj("stage")),
             )
         }
+
+    // ─── stage: co-hosts (video) and seats (audio) ───────────────────────────
+
+    suspend fun stage(roomId: Long): ApiResponse<StageData> =
+        api.get("/v1/live/rooms/$roomId/stage", authenticated = true) { StageData.from(it.obj("stage")) }
+
+    /** Host policy: pass only what changes. */
+    suspend fun stageSettings(roomId: Long, seats: Int? = null, requests: Boolean? = null): ApiResponse<StageData> =
+        api.post(
+            "/v1/live/rooms/$roomId/stage/settings",
+            JSONObject().apply {
+                if (seats != null) put("seats", seats)
+                if (requests != null) put("requests", requests)
+            },
+            authenticated = true,
+        ) { StageData.from(it.obj("stage")) }
+
+    /** Viewer asks to co-host ([cancel] withdraws). */
+    suspend fun stageRequest(roomId: Long, cancel: Boolean = false): ApiResponse<Unit> =
+        api.post("/v1/live/rooms/$roomId/stage/request", jsonOf("cancel" to cancel), authenticated = true)
+
+    suspend fun stageRequests(roomId: Long): ApiResponse<List<StageRequestData>> =
+        api.get("/v1/live/rooms/$roomId/stage/requests", authenticated = true) { d ->
+            d.objects("items").map(StageRequestData::from)
+        }
+
+    /** Host: [op] accept | reject | drop. */
+    suspend fun stageDecide(roomId: Long, userId: Long, op: String): ApiResponse<Unit> =
+        api.post("/v1/live/rooms/$roomId/stage/decide", jsonOf("user_id" to userId.toString(), "op" to op), authenticated = true)
+
+    /** Audio: sit on [seat] (0 = first free). The reply carries the publishing door. */
+    suspend fun stageTake(roomId: Long, seat: Int): ApiResponse<StageSeatData> =
+        api.post("/v1/live/rooms/$roomId/stage/take", jsonOf("seat" to seat), authenticated = true) { StageSeatData.from(it) }
+
+    /** Step down and keep watching; the reply is a viewer seat (may be empty). */
+    suspend fun stageLeave(roomId: Long): ApiResponse<RoomJoinData?> =
+        api.post("/v1/live/rooms/$roomId/stage/leave", JSONObject(), authenticated = true) { d ->
+            d.obj("sfu")?.let(RoomJoinData::from)?.takeIf { it.token.isNotBlank() }
+        }
+
+    suspend fun stageMute(roomId: Long, muted: Boolean): ApiResponse<Unit> =
+        api.post("/v1/live/rooms/$roomId/stage/mute", jsonOf("muted" to muted), authenticated = true)
 
     suspend fun liveHeartbeat(roomId: Long, mode: String): ApiResponse<LiveHeartbeatData> =
         api.post("/v1/live/rooms/$roomId/heartbeat", jsonOf("mode" to mode), authenticated = true) { d ->
@@ -469,6 +610,7 @@ class CallApi internal constructor(private val api: ApiClient) {
                 hlsUrl = d.str("hls_url"),
                 reconnectGraceSeconds = d.int("reconnect_grace_seconds", 150),
                 heartbeatSeconds = d.int("heartbeat_seconds", 20),
+                stage = StageData.from(d.obj("stage")),
             )
         }
 

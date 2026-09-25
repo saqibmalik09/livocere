@@ -58,6 +58,7 @@ import app.xani.core.isolate.runFeature
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.GiftData
 import app.xani.core.net.LivePersonData
+import app.xani.core.net.StageData
 import app.xani.core.net.Xani
 import app.xani.feature.call.LiveSession
 import app.xani.feature.profile.ProfileStore
@@ -99,12 +100,17 @@ internal fun LiveGiftSheet(
     /** The room's animation lane: the sheet hides while it plays what was sent. */
     overlay: GiftOverlayState? = null,
     onRecharge: (() -> Unit)? = null,
+    /** Who to open on (a seat the sender tapped); 0 = the host. */
+    receiverId: Long = 0L,
+    /** The stage right now: its people lead the receiver row before the roster read lands. */
+    stage: StageData? = null,
 ) {
     val scope = rememberCoroutineScope()
     val catalog by GiftCatalogStore.state.collectAsState()
     val profile by ProfileStore.state.collectAsState()
-    var people by remember(roomId) { mutableStateOf<List<LivePersonData>>(emptyList()) }
-    var receiverId by remember(roomId) { mutableLongStateOf(hostId) }
+    val stagePeople = remember(stage?.rev) { stage?.members?.map { it.user }.orEmpty() }
+    var people by remember(roomId) { mutableStateOf(stagePeople) }
+    var receiverId by remember(roomId) { mutableLongStateOf(if (receiverId > 0L) receiverId else hostId) }
     var categoryId by remember { mutableLongStateOf(0L) }
     var selectedId by remember { mutableLongStateOf(0L) }
     var loading by remember { mutableStateOf(catalog.categories.isEmpty()) }
@@ -137,9 +143,13 @@ internal fun LiveGiftSheet(
             // Host first; then guests; then viewers in join order. Yourself
             // included — a self-gift converts coins into diamonds on stage.
             val host = items.firstOrNull { it.role == "host" }
+                ?: stagePeople.firstOrNull { it.role == "host" }
                 ?: LivePersonData(hostId, "", "", "", "host").takeIf { hostId > 0L }
-            val rest = items.filter { it.role != "host" }.sortedBy { if (it.role == "guest") 0 else 1 }
-            val list = listOfNotNull(host) + rest
+            // The stage leads (seat order), then guests the roster knows, then viewers.
+            val seated = stagePeople.filter { it.role != "host" }
+            val seen = HashSet<Long>().apply { host?.let { add(it.id) }; seated.forEach { add(it.id) } }
+            val rest = items.filter { it.role != "host" && seen.add(it.id) }.sortedBy { if (it.role == "guest") 0 else 1 }
+            val list = listOfNotNull(host) + seated + rest
             people = list
             if (receiverId == 0L || list.none { it.id == receiverId }) {
                 receiverId = list.firstOrNull()?.id ?: 0L

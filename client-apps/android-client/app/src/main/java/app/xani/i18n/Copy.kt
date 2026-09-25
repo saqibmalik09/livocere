@@ -179,6 +179,29 @@ class Copy(private val lang: String) {
         const val LivePeopleEmpty = "live.people_empty"
         const val LivePeopleHost = "live.people_host"
         const val LivePeopleGuest = "live.people_guest"
+        const val LiveCoHosts = "live.cohosts"
+        const val LiveCoHostRequest = "live.cohost_request"
+        const val LiveCoHostRequested = "live.cohost_requested"
+        const val LiveCoHostWants = "live.cohost_wants"
+        const val LiveCoHostAccept = "live.cohost_accept"
+        const val LiveCoHostDecline = "live.cohost_decline"
+        const val LiveCoHostMore = "live.cohost_more"
+        const val LiveCoHostNone = "live.cohost_none"
+        const val LiveRequestsOn = "live.requests_on"
+        const val LiveRequestsOff = "live.requests_off"
+        const val LiveStageRemove = "live.stage_remove"
+        const val LiveStageLeave = "live.stage_leave"
+        const val LiveStageDenied = "live.stage_denied"
+        const val LiveStageDropped = "live.stage_dropped"
+        const val LiveStageFull = "live.stage_full"
+        const val LiveStageCoins = "live.stage_coins"
+        const val LiveStageSince = "live.stage_since"
+        const val LiveSeatTap = "live.seat_tap"
+        const val LiveSeatsTitle = "live.seats_title"
+        const val LiveSeatsHint = "live.seats_hint"
+        const val LiveSeatsCount = "live.seats_count"
+        const val LiveEndCall = "live.end_call"
+        const val LiveMore = "live.more"
         const val LiveWatchEndedTitle = "live.watch_ended_title"
         const val LiveWatchEndedDuration = "live.watch_ended_duration"
         const val GamesTitle = "games.title"
@@ -793,6 +816,29 @@ private val En = mapOf(
     Copy.LivePeopleEmpty to "Nobody else is here yet",
     Copy.LivePeopleHost to "Host",
     Copy.LivePeopleGuest to "Guest",
+    Copy.LiveCoHosts to "Co-hosts",
+    Copy.LiveCoHostRequest to "Join as co-host",
+    Copy.LiveCoHostRequested to "Requested · tap to cancel",
+    Copy.LiveCoHostWants to "{name} wants to join as co-host",
+    Copy.LiveCoHostAccept to "Accept",
+    Copy.LiveCoHostDecline to "Decline",
+    Copy.LiveCoHostMore to "+{n} more",
+    Copy.LiveCoHostNone to "No co-hosts yet",
+    Copy.LiveRequestsOn to "Co-host requests on",
+    Copy.LiveRequestsOff to "Co-host requests off",
+    Copy.LiveStageRemove to "Remove",
+    Copy.LiveStageLeave to "Leave stage",
+    Copy.LiveStageDenied to "The host declined your request.",
+    Copy.LiveStageDropped to "The host removed you from the stage.",
+    Copy.LiveStageFull to "The stage is full.",
+    Copy.LiveStageCoins to "Received on stage",
+    Copy.LiveStageSince to "On stage {t}",
+    Copy.LiveSeatTap to "Tap to join",
+    Copy.LiveSeatsTitle to "Seats",
+    Copy.LiveSeatsHint to "Add seats while live — nobody has to leave.",
+    Copy.LiveSeatsCount to "{n} seats",
+    Copy.LiveEndCall to "End",
+    Copy.LiveMore to "More",
     Copy.LiveWatchEndedTitle to "This live has ended",
     Copy.LiveWatchEndedDuration to "Was live for",
     Copy.GamesTitle to "Games",
