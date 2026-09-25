@@ -111,9 +111,11 @@ class AuthController(private val scope: CoroutineScope) {
         run {
             val idToken = Xani.google.idToken(context)
             if (idToken.isNullOrBlank()) {
-                // Cancelled, or this build has no Google provider wired.
+                // Cancelled, misconfigured OAuth (package/SHA-1/Web client), or no provider.
                 if (!Xani.googleAvailable) {
                     error = "Google sign-in isn't available in this build. Use your email."
+                } else {
+                    error = "Google sign-in didn't finish. Check Google Cloud: Android client for this app's package + SHA-1, and the Web client id on the server."
                 }
                 return@run
             }

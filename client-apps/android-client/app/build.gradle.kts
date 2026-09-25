@@ -33,8 +33,8 @@ android {
         applicationId = brand("APP_ID", "app.xani")
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 30
+        versionName = "30.0.0"
 
         val appName = brand("APP_NAME", "App")
         resValue("string", "app_name", appName)
