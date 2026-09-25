@@ -219,8 +219,8 @@ fun PersonProfileScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(rdp(6)),
                         ) {
-                            if (person != null && person.badgeUrl.isNotEmpty()) {
-                                NameBadge(person.badgeUrl, person.badgeMime, rdp(20))
+                            person?.takeIf { it.badgeUrl.isNotEmpty() }?.let { p ->
+                                NameBadge(p.badgeUrl, p.badgeMime, rdp(20))
                             }
                             XaniText(
                                 display.ifBlank { copy.t(Copy.ProfileName) },
