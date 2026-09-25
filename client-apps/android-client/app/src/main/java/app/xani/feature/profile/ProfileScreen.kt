@@ -262,6 +262,8 @@ fun ProfileScreen(
                     "logout" -> Xani.session.signOut()
                     "frames" -> route = ProfileRoute.Frames
                     "gifting" -> route = ProfileRoute.GiftRecord
+                    "txn" -> route = ProfileRoute.Transactions
+                    "diamonds", "wallet" -> route = ProfileRoute.Withdraw
                 }
             },
         )
@@ -281,6 +283,8 @@ fun ProfileScreen(
                     when (action) {
                         "logout" -> Xani.session.signOut()
                         "password" -> route = ProfileRoute.Password
+                        "txn" -> route = ProfileRoute.Transactions
+                        "withdraw" -> route = ProfileRoute.Withdraw
                     }
                 },
             )
@@ -304,6 +308,14 @@ fun ProfileScreen(
                 onBack = { route = ProfileRoute.Home },
             )
             ProfileRoute.GiftRecord -> GiftRecordScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
+            )
+            ProfileRoute.Transactions -> TransactionsScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
+            )
+            ProfileRoute.Withdraw -> WithdrawScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
             )

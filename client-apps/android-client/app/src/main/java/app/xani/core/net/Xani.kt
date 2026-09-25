@@ -107,6 +107,9 @@ object Xani {
     /** Typed gifting-level endpoints: the ladders and the caller's record. */
     val levels: LevelApi get() = LevelApi(api)
 
+    /** Typed wallet statement + diamond withdrawal endpoints. */
+    val wallet: WalletApi get() = WalletApi(api)
+
     fun init(context: Context, googleProvider: GoogleIdTokenProvider = NoGoogleSignIn) {
         if (initialized) return
         synchronized(this) {

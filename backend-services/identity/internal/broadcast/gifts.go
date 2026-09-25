@@ -361,6 +361,19 @@ func (s *Service) mediaURL(key string) string {
 	return s.mediaBase + "/" + strings.TrimLeft(key, "/")
 }
 
+// GiftListingURL is the catalog picture of a gift, from the warm cache only
+// (a retired gift draws no picture rather than costing a read per row).
+func (s *Service) GiftListingURL(ctx context.Context, id int64) string {
+	c, err := s.catalog(ctx)
+	if err != nil {
+		return ""
+	}
+	if g, ok := c.byID[id]; ok {
+		return g.ListingURL
+	}
+	return ""
+}
+
 // giftByID answers from the cache, falling back to one read for a gift that
 // was just activated (the cache is at most giftCatalogTTL behind).
 func (s *Service) giftByID(ctx context.Context, id int64) (GiftView, bool) {

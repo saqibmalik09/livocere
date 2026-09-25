@@ -286,6 +286,18 @@ func New(d Deps) http.Handler {
 	// own record (lifetime totals, current rungs, day rows for a date range).
 	get("/v1/levels/catalog", readLimit, h.authed(h.levelsCatalog))
 	get("/v1/me/gifts/stats", readLimit, h.authed(h.myGiftStats))
+	// Wallet statement: category totals + day rows for a date range, then
+	// drill-downs (gifts by counterpart → each gift, store purchases, ledger).
+	get("/v1/me/transactions", readLimit, h.authed(h.myTransactions))
+	get("/v1/me/transactions/gifts", readLimit, h.authed(h.myTransactionGifts))
+	get("/v1/me/transactions/gifts/{id}", readLimit, h.authed(h.myTransactionGiftsWith))
+	get("/v1/me/transactions/store", readLimit, h.authed(h.myTransactionStore))
+	get("/v1/me/transactions/entries", readLimit, h.authed(h.myTransactionEntries))
+	// Diamond withdrawals: methods + policy + window, request (holds the
+	// diamonds, idempotent on client_id), own request history.
+	get("/v1/me/withdraw", readLimit, h.authed(h.myWithdrawHome))
+	post("/v1/me/withdraw", loginLimit, h.authed(h.myWithdrawCreate))
+	get("/v1/me/withdraw/requests", readLimit, h.authed(h.myWithdraws))
 	// Frames shop: browse, buy a duration package (idempotent on client_id),
 	// list what you own, wear one.
 	get("/v1/store/frames", readLimit, h.authed(h.framesCatalog))
@@ -401,6 +413,19 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/live/rooms/{id}", readLimit, h.authed(h.requirePerm("admin.manage_live", h.adminLiveRoom)))
 	get("/v1/admin/live/rooms/{id}/people", readLimit, h.authed(h.requirePerm("admin.manage_live", h.adminLivePeople)))
 	post("/v1/admin/live/rooms/{id}/end", loginLimit, h.authed(h.requirePerm("live.end_any", h.adminLiveEnd)))
+
+	// Admin: withdrawals — payment methods, policy (min/max/window), queue by
+	// country, approve / reject
+	get("/v1/admin/payment-methods", readLimit, h.authed(h.requirePerm(permWithdrawals, h.adminPaymentMethods)))
+	post("/v1/admin/payment-methods", loginLimit, h.authed(h.requirePerm(permWithdrawals, h.adminPaymentMethodCreate)))
+	patch("/v1/admin/payment-methods/{id}", loginLimit, h.authed(h.requirePerm(permWithdrawals, h.adminPaymentMethodUpdate)))
+	del("/v1/admin/payment-methods/{id}", loginLimit, h.authed(h.requirePerm(permWithdrawals, h.adminPaymentMethodDelete)))
+	get("/v1/admin/withdrawals/settings", readLimit, h.authed(h.requirePerm(permWithdrawals, h.adminWithdrawSettingsGet)))
+	put("/v1/admin/withdrawals/settings", loginLimit, h.authed(h.requirePerm(permWithdrawals, h.adminWithdrawSettingsPut)))
+	get("/v1/admin/withdrawals/countries", readLimit, h.authed(h.requirePerm(permWithdrawals, h.adminWithdrawCountries)))
+	get("/v1/admin/withdrawals", readLimit, h.authed(h.requirePerm(permWithdrawals, h.adminWithdraws)))
+	post("/v1/admin/withdrawals/{id}/approve", loginLimit, h.authed(h.requirePerm(permWithdrawals, h.adminWithdrawDecide(true))))
+	post("/v1/admin/withdrawals/{id}/reject", loginLimit, h.authed(h.requirePerm(permWithdrawals, h.adminWithdrawDecide(false))))
 
 	// Admin: banners (nested categories + images for splash / promo)
 	get("/v1/admin/banner-categories", readLimit, h.authed(h.requirePerm("finance.manage_banners", h.bannerCategoriesList)))

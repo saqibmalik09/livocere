@@ -22,6 +22,8 @@ const NAV: NavItem[] = [
   { to: '/frame-purchases', label: 'Store purchases', perm: 'finance.manage_store' },
   { to: '/levels', label: 'Levels', perm: 'finance.manage_levels' },
   { to: '/level-users', label: 'Level users', perm: 'finance.manage_levels' },
+  { to: '/withdrawals', label: 'Withdrawals', perm: 'finance.manage_withdrawals' },
+  { to: '/payment-methods', label: 'Payment methods', perm: 'finance.manage_withdrawals' },
   { to: '/roles', label: 'Roles', perm: 'admin.manage_roles' },
   { to: '/role-applications', label: 'Role apps', perm: 'admin.assign_roles' },
   { to: '/permissions', label: 'Permissions', perm: 'admin.manage_permissions' },

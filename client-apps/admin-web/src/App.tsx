@@ -31,6 +31,10 @@ const LevelUserDetailPage = lazy(() =>
   import('./pages/LevelUserDetail').then((m) => ({ default: m.LevelUserDetailPage })),
 )
 const LivePage = lazy(() => import('./pages/Live').then((m) => ({ default: m.LivePage })))
+const WithdrawalsPage = lazy(() => import('./pages/Withdrawals').then((m) => ({ default: m.WithdrawalsPage })))
+const PaymentMethodsPage = lazy(() =>
+  import('./pages/PaymentMethods').then((m) => ({ default: m.PaymentMethodsPage })),
+)
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { ready, session, can } = useAuth()
@@ -131,6 +135,22 @@ function AppRoutes() {
             element={
               <RequirePerm perm="admin.manage_live">
                 <LivePage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="withdrawals"
+            element={
+              <RequirePerm perm="finance.manage_withdrawals">
+                <WithdrawalsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="payment-methods"
+            element={
+              <RequirePerm perm="finance.manage_withdrawals">
+                <PaymentMethodsPage />
               </RequirePerm>
             }
           />

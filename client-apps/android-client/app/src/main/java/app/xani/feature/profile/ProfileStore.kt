@@ -83,6 +83,8 @@ enum class ProfileRoute {
     Visits,
     Frames,
     GiftRecord,
+    Transactions,
+    Withdraw,
 }
 
 /** One grid cell. [views] doubles as the searchable label; [likes] is the count shown. */

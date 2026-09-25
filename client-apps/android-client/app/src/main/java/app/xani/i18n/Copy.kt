@@ -146,6 +146,58 @@ class Copy(private val lang: String) {
         const val GiftRecordTo = "gift_record.to"
         const val GiftRecordApply = "gift_record.apply"
         const val GiftRecordBadDate = "gift_record.bad_date"
+        const val TxnTitle = "txn.title"
+        const val TxnSpent = "txn.spent"
+        const val TxnEarned = "txn.earned"
+        const val TxnCoins = "txn.coins"
+        const val TxnDiamonds = "txn.diamonds"
+        const val TxnCatGiftsSent = "txn.cat.gifts_sent"
+        const val TxnCatStore = "txn.cat.store"
+        const val TxnCatGameBets = "txn.cat.game_bets"
+        const val TxnCatGiftsReceived = "txn.cat.gifts_received"
+        const val TxnCatTopups = "txn.cat.topups"
+        const val TxnCatGameWins = "txn.cat.game_wins"
+        const val TxnCatWithdrawals = "txn.cat.withdrawals"
+        const val TxnCatAdjustments = "txn.cat.adjustments"
+        const val TxnEntries = "txn.entries"
+        const val TxnByDay = "txn.by_day"
+        const val TxnEmpty = "txn.empty"
+        const val TxnSentTo = "txn.sent_to"
+        const val TxnReceivedFrom = "txn.received_from"
+        const val TxnGiftsWith = "txn.gifts_with"
+        const val TxnGiftsFromName = "txn.gifts_from_name"
+        const val TxnLoadMore = "txn.load_more"
+        const val TxnRetry = "txn.retry"
+        const val TxnDaysPack = "txn.days_pack"
+        const val TxnExpires = "txn.expires"
+        const val TxnPeople = "txn.people"
+        const val WithdrawTitle = "withdraw.title"
+        const val WithdrawTabMethods = "withdraw.tab_methods"
+        const val WithdrawTabRequests = "withdraw.tab_requests"
+        const val WithdrawAvailable = "withdraw.available"
+        const val WithdrawOnHold = "withdraw.on_hold"
+        const val WithdrawLimits = "withdraw.limits"
+        const val WithdrawClosedRange = "withdraw.closed_range"
+        const val WithdrawClosedDay = "withdraw.closed_day"
+        const val WithdrawOpenRange = "withdraw.open_range"
+        const val WithdrawOpenDay = "withdraw.open_day"
+        const val WithdrawNoMethods = "withdraw.no_methods"
+        const val WithdrawPickMethod = "withdraw.pick_method"
+        const val WithdrawAccountTitle = "withdraw.account_title"
+        const val WithdrawAmount = "withdraw.amount"
+        const val WithdrawSubmit = "withdraw.submit"
+        const val WithdrawSubmitting = "withdraw.submitting"
+        const val WithdrawFill = "withdraw.fill"
+        const val WithdrawInsufficient = "withdraw.insufficient"
+        const val WithdrawBelowMin = "withdraw.below_min"
+        const val WithdrawAboveMax = "withdraw.above_max"
+        const val WithdrawDone = "withdraw.done"
+        const val WithdrawStatusPending = "withdraw.status_pending"
+        const val WithdrawStatusApproved = "withdraw.status_approved"
+        const val WithdrawStatusRejected = "withdraw.status_rejected"
+        const val WithdrawNoRequests = "withdraw.no_requests"
+        const val WithdrawCountry = "withdraw.country"
+        const val WithdrawAll = "withdraw.all"
         const val LiveSaySomething = "live.say_something"
         const val LiveLeaveTitle = "live.leave_title"
         const val LiveMinimize = "live.minimize"
@@ -810,6 +862,58 @@ private val En = mapOf(
     Copy.GiftRecordTo to "To (YYYY-MM-DD)",
     Copy.GiftRecordApply to "Show",
     Copy.GiftRecordBadDate to "Enter dates as YYYY-MM-DD.",
+    Copy.TxnTitle to "Transaction history",
+    Copy.TxnSpent to "Spent",
+    Copy.TxnEarned to "Received",
+    Copy.TxnCoins to "Coins",
+    Copy.TxnDiamonds to "Diamonds",
+    Copy.TxnCatGiftsSent to "Gifts sent",
+    Copy.TxnCatStore to "Store purchases",
+    Copy.TxnCatGameBets to "Game bets",
+    Copy.TxnCatGiftsReceived to "Gifts received",
+    Copy.TxnCatTopups to "Top-ups",
+    Copy.TxnCatGameWins to "Game wins",
+    Copy.TxnCatWithdrawals to "Withdrawals",
+    Copy.TxnCatAdjustments to "Adjustments",
+    Copy.TxnEntries to "{n} entries",
+    Copy.TxnByDay to "By day",
+    Copy.TxnEmpty to "Nothing in this period.",
+    Copy.TxnSentTo to "Sent to",
+    Copy.TxnReceivedFrom to "Received from",
+    Copy.TxnGiftsWith to "Gifts to {name}",
+    Copy.TxnGiftsFromName to "Gifts from {name}",
+    Copy.TxnLoadMore to "Load more",
+    Copy.TxnRetry to "Retry",
+    Copy.TxnDaysPack to "{n}-day pack",
+    Copy.TxnExpires to "Expires {date}",
+    Copy.TxnPeople to "{n} people",
+    Copy.WithdrawTitle to "Withdraw diamonds",
+    Copy.WithdrawTabMethods to "Payment methods",
+    Copy.WithdrawTabRequests to "My requests",
+    Copy.WithdrawAvailable to "Available diamonds",
+    Copy.WithdrawOnHold to "{n} on hold in {c} pending",
+    Copy.WithdrawLimits to "Min {min} · Max {max} diamonds",
+    Copy.WithdrawClosedRange to "Withdrawals open from the {from} to the {to} of each month. Next window: {next}.",
+    Copy.WithdrawClosedDay to "Withdrawals open on the {from} of each month. Next window: {next}.",
+    Copy.WithdrawOpenRange to "Open from the {from} to the {to} of each month",
+    Copy.WithdrawOpenDay to "Open on the {from} of each month",
+    Copy.WithdrawNoMethods to "No payment methods are available in your country yet.",
+    Copy.WithdrawPickMethod to "Choose how you want to be paid",
+    Copy.WithdrawAccountTitle to "Account holder name",
+    Copy.WithdrawAmount to "Diamonds to withdraw",
+    Copy.WithdrawSubmit to "Submit request",
+    Copy.WithdrawSubmitting to "Submitting…",
+    Copy.WithdrawFill to "Fill in every field.",
+    Copy.WithdrawInsufficient to "You only have {n} diamonds.",
+    Copy.WithdrawBelowMin to "Minimum is {n} diamonds.",
+    Copy.WithdrawAboveMax to "Maximum is {n} diamonds.",
+    Copy.WithdrawDone to "Request submitted. {n} diamonds are on hold until it is reviewed.",
+    Copy.WithdrawStatusPending to "Pending",
+    Copy.WithdrawStatusApproved to "Approved",
+    Copy.WithdrawStatusRejected to "Rejected",
+    Copy.WithdrawNoRequests to "No withdrawal requests yet.",
+    Copy.WithdrawCountry to "Country: {c}",
+    Copy.WithdrawAll to "All",
     Copy.LiveSaySomething to "Say something…",
     Copy.LiveLeaveTitle to "Leave this broadcast?",
     Copy.LiveMinimize to "Minimize",

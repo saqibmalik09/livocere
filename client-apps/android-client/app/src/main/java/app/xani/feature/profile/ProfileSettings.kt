@@ -78,6 +78,14 @@ internal fun ProfileSettingsScreen(
                 onAction = onAction,
             )
             SettingsGroup(
+                title = copy.t(Copy.ProfileWallet),
+                items = listOf(
+                    copy.t(Copy.TxnTitle) to "txn",
+                    copy.t(Copy.WithdrawTitle) to "withdraw",
+                ),
+                onAction = onAction,
+            )
+            SettingsGroup(
                 title = copy.t(Copy.ProfilePrivacySafety),
                 items = listOf(
                     copy.t(Copy.ProfilePrivacy) to "privacy",
