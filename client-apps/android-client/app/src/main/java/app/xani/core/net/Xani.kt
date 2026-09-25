@@ -26,16 +26,23 @@ import app.xani.feature.upload.UploadManager
  * empty the provider reports unavailable and the button soft-fails. Pass the
  * same web client id to the identity service as `GOOGLE_CLIENT_IDS`.
  */
+sealed class GoogleTokenResult {
+    data class Ok(val idToken: String) : GoogleTokenResult()
+    /** User backed out of the account picker — not an error. */
+    data object Cancelled : GoogleTokenResult()
+    data class Failed(val message: String) : GoogleTokenResult()
+}
+
 interface GoogleIdTokenProvider {
-    /** Returns the ID token, or null when the user cancelled. */
-    suspend fun idToken(context: Context): String?
+    suspend fun idToken(context: Context): GoogleTokenResult
 
     /** False when this build cannot do Google sign-in, so the UI hides the button. */
     val available: Boolean
 }
 
 internal object NoGoogleSignIn : GoogleIdTokenProvider {
-    override suspend fun idToken(context: Context): String? = null
+    override suspend fun idToken(context: Context) =
+        GoogleTokenResult.Failed("Google sign-in isn't available in this build.")
     override val available: Boolean = false
 }
 

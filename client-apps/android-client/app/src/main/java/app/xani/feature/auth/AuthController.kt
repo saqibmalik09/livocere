@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import app.xani.core.net.ApiResponse
+import app.xani.core.net.GoogleTokenResult
 import app.xani.core.net.Xani
 import app.xani.feature.auth.help.DialCountries
 import kotlinx.coroutines.CoroutineScope
@@ -109,20 +110,19 @@ class AuthController(private val scope: CoroutineScope) {
 
     fun signInWithGoogle(context: Context, onDone: (created: Boolean) -> Unit) {
         run {
-            val idToken = Xani.google.idToken(context)
-            if (idToken.isNullOrBlank()) {
-                // Cancelled, misconfigured OAuth (package/SHA-1/Web client), or no provider.
-                if (!Xani.googleAvailable) {
-                    error = "Google sign-in isn't available in this build. Use your email."
-                } else {
-                    error = "Google sign-in didn't finish. Check Google Cloud: Android client for this app's package + SHA-1, and the Web client id on the server."
+            when (val got = Xani.google.idToken(context)) {
+                is GoogleTokenResult.Cancelled -> return@run
+                is GoogleTokenResult.Failed -> {
+                    error = got.message
+                    return@run
                 }
-                return@run
-            }
-            val response = Xani.auth.signInWithGoogle(idToken, DialCountries.deviceIso(context))
-            handle(response) { session ->
-                Xani.session.adopt(session)
-                onDone(session.created)
+                is GoogleTokenResult.Ok -> {
+                    val response = Xani.auth.signInWithGoogle(got.idToken, DialCountries.deviceIso(context))
+                    handle(response) { session ->
+                        Xani.session.adopt(session)
+                        onDone(session.created)
+                    }
+                }
             }
         }
     }

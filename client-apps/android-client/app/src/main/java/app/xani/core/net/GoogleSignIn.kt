@@ -7,6 +7,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import app.xani.BuildConfig
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
@@ -29,9 +30,12 @@ class CredentialGoogleSignIn(
     override val available: Boolean
         get() = webClientId.isNotEmpty()
 
-    override suspend fun idToken(context: Context): String? {
-        if (!available) return null
-        val activity = context.findActivity() ?: return null
+    override suspend fun idToken(context: Context): GoogleTokenResult {
+        if (!available) {
+            return GoogleTokenResult.Failed("Google sign-in isn't available in this build. Use your email.")
+        }
+        val activity = context.findActivity()
+            ?: return GoogleTokenResult.Failed("Google sign-in needs an activity.")
         val option = GetGoogleIdOption.Builder()
             .setFilterByAuthorizedAccounts(false)
             .setServerClientId(webClientId)
@@ -48,22 +52,32 @@ class CredentialGoogleSignIn(
             if (credential is CustomCredential &&
                 credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
             ) {
-                GoogleIdTokenCredential.createFrom(credential.data).idToken
+                val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
+                if (token.isNullOrBlank()) {
+                    GoogleTokenResult.Failed("Google returned an empty token.")
+                } else {
+                    GoogleTokenResult.Ok(token)
+                }
             } else {
                 Log.w(TAG, "unexpected credential type: ${credential.type}")
-                null
+                GoogleTokenResult.Failed("Unexpected Google credential type.")
             }
         } catch (_: GetCredentialCancellationException) {
-            null
-        } catch (_: NoCredentialException) {
-            // No Google account on device / user dismissed account picker.
-            null
+            GoogleTokenResult.Cancelled
+        } catch (e: NoCredentialException) {
+            Log.w(TAG, "no credential", e)
+            GoogleTokenResult.Failed(
+                "No Google account available, or this package/SHA-1 is not registered in Google Cloud.",
+            )
         } catch (t: GoogleIdTokenParsingException) {
             Log.w(TAG, "google id token parse failed", t)
-            null
+            GoogleTokenResult.Failed("Could not read the Google token.")
+        } catch (t: GetCredentialException) {
+            Log.w(TAG, "google credential failed", t)
+            GoogleTokenResult.Failed(t.message?.takeIf { it.isNotBlank() } ?: "Google sign-in failed.")
         } catch (t: Throwable) {
             Log.w(TAG, "google sign-in failed", t)
-            null
+            GoogleTokenResult.Failed(t.message?.takeIf { it.isNotBlank() } ?: "Google sign-in failed.")
         }
     }
 
