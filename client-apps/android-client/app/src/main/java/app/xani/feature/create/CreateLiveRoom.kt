@@ -45,6 +45,10 @@ import app.xani.feature.call.LiveSession
 import app.xani.feature.call.LiveUi
 import app.xani.feature.call.MessageMark
 import app.xani.feature.call.MoreMark
+import app.xani.feature.call.PkArena
+import app.xani.feature.call.PkIncomingCard
+import app.xani.feature.call.PkInviteSheet
+import app.xani.feature.call.PkMark
 import app.xani.feature.call.SeatsSheet
 import app.xani.feature.call.StageNotices
 import app.xani.feature.call.StagePersonSheet
@@ -147,9 +151,13 @@ internal fun CreateLiveRoom(
     var stickerSheet by remember { mutableStateOf(false) }
     var coHostSheet by remember { mutableStateOf(false) }
     var seatsSheet by remember { mutableStateOf(false) }
+    var pkSheet by remember { mutableStateOf(false) }
     var stagePerson by remember { mutableStateOf<StageMemberData?>(null) }
     // Who the gift sheet opens on (a seat tap → gift that person).
     var giftTo by remember { mutableStateOf(0L) }
+    val pk = live?.pk
+    val pkInvite = live?.pkInvite
+    val inPk = pk != null && pk.phase != "ended"
     LaunchedEffect(composing) {
         if (composing) {
             chatFocus.requestFocus()
@@ -174,8 +182,8 @@ internal fun CreateLiveRoom(
         if (chat.isNotEmpty()) listState.animateScrollToItem(chat.lastIndex)
     }
 
-    BackHandler(enabled = peopleSheet || giftSheet || stickerSheet || coHostSheet || seatsSheet || stagePerson != null || composing) {
-        peopleSheet = false; giftSheet = false; stickerSheet = false; coHostSheet = false; seatsSheet = false
+    BackHandler(enabled = peopleSheet || giftSheet || stickerSheet || coHostSheet || seatsSheet || pkSheet || stagePerson != null || composing) {
+        peopleSheet = false; giftSheet = false; stickerSheet = false; coHostSheet = false; seatsSheet = false; pkSheet = false
         stagePerson = null; composing = false
     }
 
@@ -187,7 +195,7 @@ internal fun CreateLiveRoom(
                 else Modifier.background(CreateTokens.LiveSetupWash),
             ),
     ) {
-        if (config.isVideo && camOn && !over) {
+        if (config.isVideo && camOn && !over && !inPk) {
             if (hostView != null) {
                 // The engine owns the camera while publishing; paint its preview.
                 // Keyed on the instance: a rejoin hands out a new renderer and the
@@ -203,7 +211,7 @@ internal fun CreateLiveRoom(
             }
         } else if (!config.isVideo) {
             // Audio: the wash alone; the seats draw in the column below.
-        } else {
+        } else if (!inPk) {
             Box(Modifier.fillMaxSize().background(Color(0xFF0D0D12)), contentAlignment = Alignment.Center) {
                 CreateIco.Cam(Color.White.copy(alpha = 0.4f), rdp(40), off = true)
             }
@@ -354,25 +362,54 @@ internal fun CreateLiveRoom(
             }
 
             if (config.isVideo) {
-                // The host's inbox: one request at a time, top centre.
-                if (requests.isNotEmpty()) {
-                    StageRequestCard(
-                        requests = requests,
+                pkInvite?.let { inv ->
+                    PkIncomingCard(
+                        invite = inv,
                         copy = copy,
                         modifier = Modifier.padding(horizontal = rdp(14), vertical = rdp(6)),
-                        onAccept = { LiveSession.decideStage(it, "accept") },
-                        onReject = { LiveSession.decideStage(it, "reject") },
                     )
                 }
-                // Co-hosts, top-right: 1 2 3 4 and "…" for the rest.
-                Row(Modifier.fillMaxWidth().padding(horizontal = rdp(14), vertical = rdp(6))) {
-                    Spacer(Modifier.weight(1f))
-                    CoHostRail(
-                        stage = stage,
+                if (inPk && pk != null) {
+                    PkArena(
+                        pk = pk,
+                        myHostId = live?.room?.hostId ?: 0L,
+                        myRoomId = live?.roomId ?: 0L,
+                        isHost = true,
                         mediaRev = live?.mediaRev ?: 0,
-                        onTile = { stagePerson = it },
-                        onMore = { coHostSheet = true },
+                        copy = copy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(rdp(280))
+                            .padding(horizontal = rdp(10), vertical = rdp(6)),
+                        localHostView = {
+                            if (hostView != null) {
+                                key(hostView) { AndroidView(factory = { hostView }, modifier = Modifier.fillMaxSize()) }
+                            } else {
+                                Box(Modifier.fillMaxSize().background(Color(0xFF15122A)))
+                            }
+                        },
                     )
+                } else {
+                    // The host's inbox: one request at a time, top centre.
+                    if (requests.isNotEmpty()) {
+                        StageRequestCard(
+                            requests = requests,
+                            copy = copy,
+                            modifier = Modifier.padding(horizontal = rdp(14), vertical = rdp(6)),
+                            onAccept = { LiveSession.decideStage(it, "accept") },
+                            onReject = { LiveSession.decideStage(it, "reject") },
+                        )
+                    }
+                    // Co-hosts, top-right: 1 2 3 4 and "…" for the rest.
+                    Row(Modifier.fillMaxWidth().padding(horizontal = rdp(14), vertical = rdp(6))) {
+                        Spacer(Modifier.weight(1f))
+                        CoHostRail(
+                            stage = stage,
+                            mediaRev = live?.mediaRev ?: 0,
+                            onTile = { stagePerson = it },
+                            onMore = { coHostSheet = true },
+                        )
+                    }
                 }
             } else {
                 // The seats: host in the middle, guests around, growing live.
@@ -488,6 +525,11 @@ internal fun CreateLiveRoom(
                         LiveTool(active = camOn, onClick = { LiveSession.toggleCamera() }) {
                             CreateIco.Cam(if (camOn) Color.White else Color.White.copy(alpha = 0.35f), rdp(18), off = !camOn)
                         }
+                        LiveTool(active = true, onClick = {
+                            if ((live?.roomId ?: 0L) != 0L && !inPk) pkSheet = true
+                        }) {
+                            PkMark(Color.White, rdp(22))
+                        }
                     } else {
                         // "…": seats grow from here while live.
                         LiveTool(active = true, onClick = { if ((live?.roomId ?: 0L) != 0L) seatsSheet = true }) {
@@ -540,6 +582,7 @@ internal fun CreateLiveRoom(
                     overlay = giftOverlay,
                     receiverId = giftTo,
                     stage = stage,
+                    pk = pk,
                 )
             }
         }
@@ -562,6 +605,13 @@ internal fun CreateLiveRoom(
                 onSeats = { LiveSession.setSeats(it) },
                 onClose = { seatsSheet = false },
             )
+        }
+
+        if (pkSheet) {
+            val id = live?.roomId ?: 0L
+            if (id != 0L) {
+                PkInviteSheet(roomId = id, copy = copy, onClose = { pkSheet = false })
+            }
         }
 
         stagePerson?.let { m ->

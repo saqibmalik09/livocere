@@ -58,6 +58,7 @@ import app.xani.core.isolate.runFeature
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.GiftData
 import app.xani.core.net.LivePersonData
+import app.xani.core.net.PkData
 import app.xani.core.net.StageData
 import app.xani.core.net.Xani
 import app.xani.feature.call.LiveSession
@@ -104,11 +105,24 @@ internal fun LiveGiftSheet(
     receiverId: Long = 0L,
     /** The stage right now: its people lead the receiver row before the roster read lands. */
     stage: StageData? = null,
+    /** Active PK: both hosts lead the receiver row so either side can be gifted. */
+    pk: PkData? = null,
 ) {
     val scope = rememberCoroutineScope()
     val catalog by GiftCatalogStore.state.collectAsState()
     val profile by ProfileStore.state.collectAsState()
-    val stagePeople = remember(stage?.rev) { stage?.members?.map { it.user }.orEmpty() }
+    val stagePeople = remember(stage?.rev, pk?.id, pk?.left?.score, pk?.right?.score) {
+        val seated = stage?.members?.map { it.user }.orEmpty()
+        val pkPeople = listOfNotNull(
+            pk?.left?.host?.let { h ->
+                LivePersonData(h.id, h.username, h.fullName, h.avatarUrl, "host", frameUrl = h.frameUrl, frameMime = h.frameMime, senderLevel = h.senderLevel, receiverLevel = h.receiverLevel)
+            },
+            pk?.right?.host?.let { h ->
+                LivePersonData(h.id, h.username, h.fullName, h.avatarUrl, "host", frameUrl = h.frameUrl, frameMime = h.frameMime, senderLevel = h.senderLevel, receiverLevel = h.receiverLevel)
+            },
+        )
+        (pkPeople + seated).distinctBy { it.id }
+    }
     var people by remember(roomId) { mutableStateOf(stagePeople) }
     var receiverId by remember(roomId) { mutableLongStateOf(if (receiverId > 0L) receiverId else hostId) }
     var categoryId by remember { mutableLongStateOf(0L) }

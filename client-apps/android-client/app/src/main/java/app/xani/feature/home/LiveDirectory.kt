@@ -139,6 +139,7 @@ internal fun LiveRoomData.toTile(): LiveTile {
         friendsOnly = audience == "friends",
         coverUrl = coverUrl,
         hostLevel = host.receiverLevel,
+        pk = this.pk != null,
     )
 }
 

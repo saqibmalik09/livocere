@@ -21,6 +21,9 @@ import kotlinx.coroutines.flow.SharedFlow
 import app.xani.core.net.LivePersonData
 import app.xani.core.net.LiveRoomData
 import app.xani.core.net.LiveSummaryData
+import app.xani.core.net.PkData
+import app.xani.core.net.PkInviteData
+import app.xani.core.net.PkStartData
 import app.xani.core.net.RoomJoinData
 import app.xani.core.net.StageData
 import app.xani.core.net.StageRequestData
@@ -91,6 +94,10 @@ data class LiveUi(
     val requests: List<StageRequestData> = emptyList(),
     /** A sit / stand is in flight: the seat taps ignore a second finger. */
     val stageBusy: Boolean = false,
+    /** Active PK battle; null when this room is not fighting. */
+    val pk: PkData? = null,
+    /** Incoming PK invite for me as a live host (null when none). */
+    val pkInvite: PkInviteData? = null,
 ) {
     /** Am I publishing (host or on stage)? */
     val onStage: Boolean get() = role != LiveRole.Viewer
@@ -185,6 +192,8 @@ object LiveSession {
     private var attached = false
     private var engine: RtcEngine? = null
     private var room: RtcRoom? = null
+    /** Second SFU seat: publish into the opponent's room during PK. */
+    private var pkRoom: RtcRoom? = null
     private var hold: Job? = null
     private var roomStream: Job? = null
     private var heartbeat: Job? = null
@@ -277,7 +286,7 @@ object LiveSession {
             }
             heartbeatSeconds = data.heartbeatSeconds.coerceIn(5, 60)
             graceSeconds = data.reconnectGraceSeconds.coerceIn(30, 600)
-            update { it.copy(roomId = data.room.id, room = data.room, hlsUrl = data.hlsUrl, stage = data.stage).synced(data.room) }
+            update { it.copy(roomId = data.room.id, room = data.room, hlsUrl = data.hlsUrl, stage = data.stage, pk = data.room.pk).synced(data.room) }
             join(data.sfu, publish = true, video = video)
             startHeartbeat(mine, "sfu")
             openRoomStream(mine, data.room.id)
@@ -302,7 +311,7 @@ object LiveSession {
             }
             heartbeatSeconds = data.heartbeatSeconds.coerceIn(5, 60)
             graceSeconds = data.reconnectGraceSeconds.coerceIn(30, 600)
-            update { it.copy(room = data.room, transport = data.mode, hlsUrl = data.hlsUrl, stage = data.stage).synced(data.room) }
+            update { it.copy(room = data.room, transport = data.mode, hlsUrl = data.hlsUrl, stage = data.stage, pk = data.room.pk).synced(data.room) }
             val sfu = data.sfu
             if (data.mode == "sfu" && sfu != null) {
                 join(sfu, publish = false, video = true)
@@ -408,6 +417,18 @@ object LiveSession {
                     "live_stage" -> {
                         val st = StageData.from(data)
                         if (st.roomId == roomId) scope.launch { runFeature(Unit) { onStage(st) } }
+                    }
+                    "live_pk" -> {
+                        val phase = data.str("phase")
+                        if (phase == "ended") {
+                            closePkRoom()
+                            update { it.copy(pk = null) }
+                        } else {
+                            val pk = runFeature(null) { PkData.from(data) }
+                            if (pk != null && (pk.left.roomId == roomId || pk.right.roomId == roomId || pk.id != 0L)) {
+                                update { it.copy(pk = pk) }
+                            }
+                        }
                     }
                     "live_ended" -> scope.launch {
                         runFeature(Unit) {
@@ -713,6 +734,78 @@ object LiveSession {
         room?.remoteView(context, userId)
     }
 
+    // ─── PK battles ──────────────────────────────────────────────────────────
+
+    /** Host: invite [userId] for [durationSec] (60..3600). */
+    fun invitePk(userId: Long, durationSec: Int) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over) return
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.pkInvite(ui.roomId, userId, durationSec)
+            if (mine != session) return@launch
+            if (!r.ok) _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+        }
+    }
+
+    fun acceptPkInvite() {
+        val inv = _state.value?.pkInvite ?: return
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.pkAccept(inv.id)
+            if (mine != session) return@launch
+            val data = r.value
+            if (r.ok && data != null) {
+                update { it.copy(pk = data.pk, pkInvite = null) }
+                openPkPublish(data.sfu)
+            } else if (!r.ok) {
+                update { it.copy(pkInvite = null) }
+                _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            }
+        }
+    }
+
+    fun declinePkInvite() {
+        val inv = _state.value?.pkInvite ?: return
+        update { it.copy(pkInvite = null) }
+        scope.launch { Xani.calls.pkDecline(inv.id) }
+    }
+
+    fun endPk() {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L) return
+        scope.launch { Xani.calls.pkEnd(ui.roomId) }
+    }
+
+    fun rematchPk(durationSec: Int = 0) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L) return
+        scope.launch {
+            val r = Xani.calls.pkRematch(ui.roomId, durationSec)
+            if (!r.ok) _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+        }
+    }
+
+    private fun openPkPublish(sfu: RoomJoinData) {
+        if (sfu.token.isBlank() || sfu.url.isBlank()) return
+        val eng = engine ?: return
+        val mine = session
+        closePkRoom()
+        pkRoom = runFeature(null) {
+            eng.joinRoom(sfu.url, sfu.token, video = true, publish = true, object : RtcRoom.Listener {
+                override fun onLink(link: RtcLink) = Unit
+                override fun onParticipants(userIds: List<Long>) = Unit
+                override fun onRemoteVideo(userId: Long, present: Boolean) = Unit
+            })
+        }
+        if (mine != session) closePkRoom()
+    }
+
+    private fun closePkRoom() {
+        pkRoom?.let { runFeature(Unit) { it.close() } }
+        pkRoom = null
+    }
+
     fun toggleCamera() {
         val ui = _state.value ?: return
         if (ui.role == LiveRole.Viewer) return
@@ -836,6 +929,21 @@ object LiveSession {
             }
             is CallEvent.LiveStageOff -> if (e.roomId == ui.roomId && ui.role == LiveRole.Guest) {
                 stepDown(e.sfu, e.reason)
+            }
+            is CallEvent.LivePkInvite -> {
+                when (e.invite.op) {
+                    "remove", "declined" -> update {
+                        if (it.pkInvite?.id == e.invite.id) it.copy(pkInvite = null) else it
+                    }
+                    else -> update { it.copy(pkInvite = e.invite) }
+                }
+            }
+            is CallEvent.LivePkStart -> if (ui.role == LiveRole.Host) {
+                update { it.copy(pk = e.start.pk, pkInvite = null) }
+                // Cross-publish into the opponent's SFU so their audience sees us
+                // without anyone leaving their room. Camera may already be on the
+                // primary seat; a failed second publish falls back to HLS on their side.
+                openPkPublish(e.start.sfu)
             }
             else -> Unit
         }
@@ -1006,6 +1114,7 @@ object LiveSession {
         syncAtMs = SystemClock.elapsedRealtime(),
         // Heartbeat carries host_away so a mid-gap join learns the same truth.
         hostAway = if (role == LiveRole.Host) false else room.hostAway,
+        pk = room.pk ?: pk,
     )
 
     private fun fail(reason: String, message: String = "") {
@@ -1022,6 +1131,7 @@ object LiveSession {
         coinsSeen.set(0L)
         room?.let { runFeature(Unit) { it.close() } }
         room = null
+        closePkRoom()
         seat = null
         lostAtMs = 0L
     }

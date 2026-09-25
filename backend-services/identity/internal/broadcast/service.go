@@ -216,6 +216,8 @@ type room struct {
 	// stageDue/lastStage: the coalescing stage frame (stage.go).
 	stageDue  atomic.Bool
 	lastStage atomic.Int64
+	// pk: active battle shared with the opponent room (nil when idle).
+	pk atomic.Pointer[pkBattle]
 
 	// Name and avatar of everyone who has chatted here, so a line costs no
 	// read. Bounded: past maxChatBriefs the next chatter pays one lookup.
@@ -326,6 +328,9 @@ type RoomView struct {
 	// may ask to co-host. The stage itself rides live_stage and Stage().
 	Seats    int  `json:"seats"`
 	Requests bool `json:"requests"`
+	// Pk: active battle (nil when this room is not fighting). Listing cards
+	// use it for the PK category; the room stream carries live_pk updates.
+	Pk *PkView `json:"pk,omitempty"`
 }
 
 // Person is somebody in the room: the host, a guest on stage, or a viewer.
@@ -1120,6 +1125,7 @@ func (s *Service) close(r *room, reason string) Summary {
 	}
 	cancel()
 	go s.closeStage(r, ended)
+	s.closePk(r)
 
 	sum := Summary{
 		RoomID: id64(r.id), Reason: reason,
@@ -1275,6 +1281,7 @@ func (s *Service) view(r *room) RoomView {
 		Viewers: r.viewers.Load(), PeakViewers: r.peak.Load(), Guests: guests, Live: !r.ended.Load(),
 		Audience: r.audience, Locked: r.passHash != "", HostAway: r.quiet.Load(),
 		GiftCoins: r.giftCoins.Load(), Seats: seats, Requests: req,
+		Pk: s.pkOf(r),
 	}
 }
 

@@ -152,6 +152,8 @@ data class LiveRoomData(
     val seats: Int = 0,
     /** Video: viewers may ask to co-host. */
     val requests: Boolean = true,
+    /** Active PK battle; null when idle. */
+    val pk: PkData? = null,
 ) {
     companion object {
         fun from(json: JSONObject) = LiveRoomData(
@@ -163,6 +165,124 @@ data class LiveRoomData(
             audience = json.str("audience", "public"), locked = json.bool("locked"),
             hostAway = json.bool("host_away"), giftCoins = json.long("gift_coins"),
             seats = json.int("seats"), requests = json.bool("requests", true),
+            pk = json.obj("pk")?.let(PkData::from),
+        )
+    }
+}
+
+/** One half of a PK battle. */
+@Immutable
+data class PkSideData(
+    val roomId: Long,
+    val host: LiveHostData,
+    val score: Long,
+    val hlsUrl: String,
+) {
+    companion object {
+        fun from(json: JSONObject) = PkSideData(
+            roomId = json.id("room_id"),
+            host = LiveHostData.from(json.obj("host")),
+            score = json.long("score"),
+            hlsUrl = json.str("hls_url"),
+        )
+    }
+}
+
+/**
+ * Linked-room PK snapshot. phase: fighting | result | ended.
+ * Scores are coins gifted to each host during the fight.
+ */
+@Immutable
+data class PkData(
+    val id: Long,
+    val phase: String,
+    val durationSec: Int,
+    val endsAtMs: Long,
+    val resultUntilMs: Long,
+    val left: PkSideData,
+    val right: PkSideData,
+    val winnerId: Long,
+    val rematchLeft: Boolean,
+    val rematchRight: Boolean,
+) {
+    val fighting: Boolean get() = phase == "fighting"
+    val showingResult: Boolean get() = phase == "result"
+
+    fun sideFor(hostId: Long): PkSideData? = when (hostId) {
+        left.host.id -> left
+        right.host.id -> right
+        else -> null
+    }
+
+    fun opponentOf(hostId: Long): PkSideData? = when (hostId) {
+        left.host.id -> right
+        right.host.id -> left
+        else -> null
+    }
+
+    companion object {
+        fun from(json: JSONObject) = PkData(
+            id = json.id("id"),
+            phase = json.str("phase", "fighting"),
+            durationSec = json.int("duration_sec"),
+            endsAtMs = json.long("ends_at_ms"),
+            resultUntilMs = json.long("result_until_ms"),
+            left = PkSideData.from(json.obj("left") ?: JSONObject()),
+            right = PkSideData.from(json.obj("right") ?: JSONObject()),
+            winnerId = json.id("winner_id"),
+            rematchLeft = json.bool("rematch_left"),
+            rematchRight = json.bool("rematch_right"),
+        )
+    }
+}
+
+@Immutable
+data class PkInviteData(
+    val id: Long,
+    val fromRoomId: Long,
+    val fromHost: LiveHostData,
+    val durationSec: Int,
+    val atMs: Long,
+    /** remove | declined | empty = new invite */
+    val op: String = "",
+) {
+    companion object {
+        fun from(json: JSONObject) = PkInviteData(
+            id = json.id("id"),
+            fromRoomId = json.id("from_room_id"),
+            fromHost = LiveHostData.from(json.obj("from_host")),
+            durationSec = json.int("duration_sec"),
+            atMs = json.long("at_ms"),
+            op = json.str("op"),
+        )
+    }
+}
+
+@Immutable
+data class PkHostHitData(
+    val roomId: Long,
+    val host: LiveHostData,
+    val title: String,
+    val kind: String,
+    val viewers: Long,
+) {
+    companion object {
+        fun from(json: JSONObject) = PkHostHitData(
+            roomId = json.id("room_id"),
+            host = LiveHostData.from(json.obj("host")),
+            title = json.str("title"),
+            kind = json.str("kind", "video"),
+            viewers = json.long("viewers"),
+        )
+    }
+}
+
+@Immutable
+data class PkStartData(val pk: PkData, val sfu: RoomJoinData) {
+    companion object {
+        fun from(json: JSONObject) = PkStartData(
+            pk = PkData.from(json.obj("pk") ?: json),
+            sfu = RoomJoinData.from(json.obj("sfu") ?: JSONObject()),
         )
     }
 }
@@ -395,6 +515,10 @@ sealed class CallEvent {
     data class LiveStageDenied(val roomId: Long) : CallEvent()
     /** I am off the stage (dropped, or left from another device); [sfu] is a viewer seat, or null. */
     data class LiveStageOff(val roomId: Long, val reason: String, val sfu: RoomJoinData?) : CallEvent()
+    /** Someone invited me to a PK battle (or withdrew / declined). */
+    data class LivePkInvite(val invite: PkInviteData) : CallEvent()
+    /** Host-only: PK started / rematch — open a publish seat in the opponent's SFU. */
+    data class LivePkStart(val start: PkStartData) : CallEvent()
     /** Live tab: a room appeared, changed audience, or went away. */
     data class LiveDirectory(val op: String, val room: LiveRoomData) : CallEvent()
     /** The host's link went quiet (`away=true`) or came back. */
@@ -431,6 +555,8 @@ sealed class CallEvent {
                 data.id("room_id"), data.str("reason"),
                 data.obj("sfu")?.let(RoomJoinData::from)?.takeIf { it.token.isNotBlank() },
             )
+            "live_pk_invite" -> LivePkInvite(PkInviteData.from(data))
+            "live_pk_start" -> LivePkStart(PkStartData.from(data))
             "live_ended" -> LiveEnded(data.id("room_id"), data.str("reason"), data.obj("summary")?.let(LiveSummaryData::from))
             "live_directory" -> data.obj("room")?.let { LiveDirectory(data.str("op", "upsert"), LiveRoomData.from(it)) }
             "live_host" -> LiveHost(data.id("room_id"), data.bool("away"))
@@ -582,6 +708,44 @@ class CallApi internal constructor(private val api: ApiClient) {
 
     suspend fun stageMute(roomId: Long, muted: Boolean): ApiResponse<Unit> =
         api.post("/v1/live/rooms/$roomId/stage/mute", jsonOf("muted" to muted), authenticated = true)
+
+    // ─── PK battles ──────────────────────────────────────────────────────────
+
+    suspend fun pkHosts(roomId: Long, q: String, limit: Int = 20): ApiResponse<List<PkHostHitData>> =
+        api.get(
+            "/v1/live/rooms/$roomId/pk/hosts",
+            buildMap {
+                if (q.isNotBlank()) put("q", q)
+                put("limit", limit.toString())
+            },
+            authenticated = true,
+        ) { d -> d.objects("items").map(PkHostHitData::from) }
+
+    suspend fun pkInvite(roomId: Long, userId: Long, durationSec: Int): ApiResponse<PkInviteData> =
+        api.post(
+            "/v1/live/rooms/$roomId/pk/invite",
+            jsonOf("user_id" to userId.toString(), "duration_sec" to durationSec),
+            authenticated = true,
+        ) { PkInviteData.from(it.obj("invite") ?: it) }
+
+    suspend fun pkCancel(roomId: Long, inviteId: Long): ApiResponse<Unit> =
+        api.post("/v1/live/rooms/$roomId/pk/cancel", jsonOf("invite_id" to inviteId.toString()), authenticated = true)
+
+    suspend fun pkAccept(inviteId: Long): ApiResponse<PkStartData> =
+        api.post("/v1/live/pk/accept", jsonOf("invite_id" to inviteId.toString()), authenticated = true) { PkStartData.from(it) }
+
+    suspend fun pkDecline(inviteId: Long): ApiResponse<Unit> =
+        api.post("/v1/live/pk/decline", jsonOf("invite_id" to inviteId.toString()), authenticated = true)
+
+    suspend fun pkEnd(roomId: Long): ApiResponse<Unit> =
+        api.post("/v1/live/rooms/$roomId/pk/end", JSONObject(), authenticated = true)
+
+    suspend fun pkRematch(roomId: Long, durationSec: Int = 0): ApiResponse<Unit> =
+        api.post(
+            "/v1/live/rooms/$roomId/pk/rematch",
+            if (durationSec > 0) jsonOf("duration_sec" to durationSec) else JSONObject(),
+            authenticated = true,
+        )
 
     suspend fun liveHeartbeat(roomId: Long, mode: String): ApiResponse<LiveHeartbeatData> =
         api.post("/v1/live/rooms/$roomId/heartbeat", jsonOf("mode" to mode), authenticated = true) { d ->

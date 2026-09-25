@@ -52,6 +52,7 @@ import app.xani.feature.call.HlsPlayerView
 import app.xani.feature.call.LivePhase
 import app.xani.feature.call.LiveRole
 import app.xani.feature.call.LiveSession
+import app.xani.feature.call.PkArena
 import app.xani.feature.call.RaiseHandMark
 import app.xani.feature.call.StageNotices
 import app.xani.feature.call.StagePersonSheet
@@ -174,6 +175,8 @@ internal fun LiveViewerScreen(
     val session = live?.takeIf { it.roomId == stream.roomId }
     val stage = session?.stage ?: StageData.Empty
     val myRole = session?.role ?: LiveRole.Viewer
+    val pk = session?.pk
+    val inPk = pk != null && pk.phase != "ended"
     val audioRoom = (session?.room?.kind ?: (if (stream.kind == LiveKind.Audio) "audio" else "video")) == "audio"
     val viewerCount = session?.viewers ?: stream.viewerCount
     val viewersLabel = if (session != null || stream.viewerCount > 0) compactCount(viewerCount) else stream.viewers
@@ -269,6 +272,7 @@ internal fun LiveViewerScreen(
                 when {
                     session == null || session.over -> Unit
                     audioRoom -> Unit // audio rooms keep the tinted wash; the seats draw in the column
+                    inPk -> Unit // PK arena draws in the column; keep the wash behind
                     session.transport == "sfu" -> {
                         // Re-ask for the renderer when the media session or the host's track changes.
                         var hostRetry by remember(session.roomId) { mutableIntStateOf(0) }
@@ -501,7 +505,34 @@ internal fun LiveViewerScreen(
             }
 
             if (session != null && !session.over) {
-                if (audioRoom) {
+                if (inPk && pk != null && !audioRoom) {
+                    val hostId = session.room.hostId
+                    PkArena(
+                        pk = pk,
+                        myHostId = hostId,
+                        myRoomId = session.roomId,
+                        isHost = myRole == LiveRole.Host,
+                        mediaRev = session.mediaRev,
+                        copy = copy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(rdp(280))
+                            .padding(horizontal = rdp(10), vertical = rdp(6)),
+                        myHostVideo = {
+                            when {
+                                session.transport == "sfu" -> {
+                                    val host = remember(session.roomId, session.mediaRev, hostId) {
+                                        LiveSession.hostView(ctx)
+                                    }
+                                    if (host != null) key(host) {
+                                        AndroidView(factory = { host }, modifier = Modifier.fillMaxSize())
+                                    }
+                                }
+                                session.hlsUrl.isNotBlank() -> HlsPlayerView(session.hlsUrl, Modifier.fillMaxSize())
+                            }
+                        },
+                    )
+                } else if (audioRoom) {
                     // The seats: host in the middle, guests around. An empty seat
                     // is a door — tap it to sit; a taken one opens that person.
                     AudioStage(
@@ -754,6 +785,7 @@ internal fun LiveViewerScreen(
                 overlay = giftOverlay,
                 receiverId = giftTo,
                 stage = stage,
+                pk = pk,
             )
         }
 

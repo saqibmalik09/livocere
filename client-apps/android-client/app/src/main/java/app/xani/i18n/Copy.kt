@@ -202,6 +202,26 @@ class Copy(private val lang: String) {
         const val LiveSeatsCount = "live.seats_count"
         const val LiveEndCall = "live.end_call"
         const val LiveMore = "live.more"
+        const val PkTitle = "pk.title"
+        const val PkHint = "pk.hint"
+        const val PkDuration = "pk.duration"
+        const val PkCustomMin = "pk.custom_min"
+        const val PkSearch = "pk.search"
+        const val PkSearchHint = "pk.search_hint"
+        const val PkNoHosts = "pk.no_hosts"
+        const val PkInvite = "pk.invite"
+        const val PkSent = "pk.sent"
+        const val PkIncoming = "pk.incoming"
+        const val PkAccept = "pk.accept"
+        const val PkDecline = "pk.decline"
+        const val PkWin = "pk.win"
+        const val PkLose = "pk.lose"
+        const val PkDraw = "pk.draw"
+        const val PkResult = "pk.result"
+        const val PkResultHold = "pk.result_hold"
+        const val PkRematch = "pk.rematch"
+        const val PkRematchWait = "pk.rematch_wait"
+        const val PkEnd = "pk.end"
         const val LiveWatchEndedTitle = "live.watch_ended_title"
         const val LiveWatchEndedDuration = "live.watch_ended_duration"
         const val GamesTitle = "games.title"
@@ -839,6 +859,26 @@ private val En = mapOf(
     Copy.LiveSeatsCount to "{n} seats",
     Copy.LiveEndCall to "End",
     Copy.LiveMore to "More",
+    Copy.PkTitle to "PK Battle",
+    Copy.PkHint to "Pick a time, find a live host, and invite them. Neither room ends — both audiences watch the fight.",
+    Copy.PkDuration to "Duration",
+    Copy.PkCustomMin to "min",
+    Copy.PkSearch to "Find a host",
+    Copy.PkSearchHint to "Search username or name",
+    Copy.PkNoHosts to "No live hosts match that search",
+    Copy.PkInvite to "Invite",
+    Copy.PkSent to "Sent",
+    Copy.PkIncoming to "{name} invited you to a {m} min PK battle",
+    Copy.PkAccept to "Accept",
+    Copy.PkDecline to "Decline",
+    Copy.PkWin to "Victory!",
+    Copy.PkLose to "Defeat",
+    Copy.PkDraw to "Draw",
+    Copy.PkResult to "Result",
+    Copy.PkResultHold to "{s}s left to rematch",
+    Copy.PkRematch to "Rematch",
+    Copy.PkRematchWait to "Waiting for opponent…",
+    Copy.PkEnd to "End PK",
     Copy.LiveWatchEndedTitle to "This live has ended",
     Copy.LiveWatchEndedDuration to "Was live for",
     Copy.GamesTitle to "Games",

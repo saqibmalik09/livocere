@@ -262,6 +262,14 @@ func New(d Deps) http.Handler {
 	post("/v1/live/rooms/{id}/stage/take", typeLimit, h.authed(h.liveStageTake))
 	post("/v1/live/rooms/{id}/stage/leave", typeLimit, h.authed(h.liveStageLeave))
 	post("/v1/live/rooms/{id}/stage/mute", typeLimit, h.authed(h.liveStageMute))
+	// PK battles: two live video rooms, scores from gifts, rematch window.
+	get("/v1/live/rooms/{id}/pk/hosts", readLimit, h.authed(h.livePkSearch))
+	post("/v1/live/rooms/{id}/pk/invite", typeLimit, h.authed(h.livePkInvite))
+	post("/v1/live/rooms/{id}/pk/cancel", typeLimit, h.authed(h.livePkCancel))
+	post("/v1/live/pk/accept", typeLimit, h.authed(h.livePkAccept))
+	post("/v1/live/pk/decline", typeLimit, h.authed(h.livePkDecline))
+	post("/v1/live/rooms/{id}/pk/end", typeLimit, h.authed(h.livePkEnd))
+	post("/v1/live/rooms/{id}/pk/rematch", typeLimit, h.authed(h.livePkRematch))
 	post("/v1/live/rooms/{id}/chat", typeLimit, h.authed(h.liveChat))
 	get("/v1/live/rooms/{id}/people", readLimit, h.authed(h.livePeople))
 	// Gifts: the sheet's catalog, the send (idempotent on client_id, one

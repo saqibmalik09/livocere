@@ -505,6 +505,7 @@ func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGif
 	// The receiver's seat box counts along (coalesced with everything else
 	// moving on the stage; a combo is one frame, not fifty).
 	s.stageCoins(r, receiver, res.Gift.TotalCoins)
+	s.pkCoins(r, receiver, res.Gift.TotalCoins)
 
 	// One publish for the whole room. Non-blocking; a wedged socket sheds,
 	// it never holds the sender's reply.
