@@ -91,6 +91,14 @@ class Copy(private val lang: String) {
         const val FramesEmpty = "frames.empty"
         const val FramesOwnedEmpty = "frames.owned_empty"
         const val FramesPickDuration = "frames.pick_duration"
+        const val StoreTitle = "store.title"
+        const val StoreMine = "store.mine"
+        const val StoreKindFrames = "store.kind_frames"
+        const val StoreKindBadges = "store.kind_badges"
+        const val StoreKindEntrance = "store.kind_entrance"
+        const val StoreKindVip = "store.kind_vip"
+        const val StoreKindBubbles = "store.kind_bubbles"
+        const val LiveEntranceJoined = "live.entrance_joined"
         const val LiveSendGift = "live.send_gift"
         const val LiveGiftsTitle = "live.gifts_title"
         const val LiveGiftSend = "live.gift_send"
@@ -671,6 +679,14 @@ private val En = mapOf(
     Copy.FramesEmpty to "No frames in the shop yet.",
     Copy.FramesOwnedEmpty to "You don't own any frames yet.",
     Copy.FramesPickDuration to "Choose duration",
+    Copy.StoreTitle to "Store",
+    Copy.StoreMine to "My items",
+    Copy.StoreKindFrames to "Avatar frames",
+    Copy.StoreKindBadges to "Badges",
+    Copy.StoreKindEntrance to "Entrance effects",
+    Copy.StoreKindVip to "VIP",
+    Copy.StoreKindBubbles to "Chat bubbles",
+    Copy.LiveEntranceJoined to "{name} joined",
     Copy.LiveSendGift to "Send Gift",
     Copy.LiveGiftsTitle to "Gifts",
     Copy.LiveGiftSend to "Send",

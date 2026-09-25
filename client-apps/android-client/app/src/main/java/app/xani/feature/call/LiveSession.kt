@@ -9,6 +9,7 @@ import app.xani.core.net.CallEvent
 import app.xani.core.net.GiftData
 import app.xani.core.net.LiveChatData
 import app.xani.core.net.LiveFeed
+import app.xani.core.net.LiveEnterEvent
 import app.xani.core.net.LiveGiftEvent
 import app.xani.core.net.id
 import app.xani.core.net.long
@@ -137,6 +138,18 @@ object LiveSession {
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     val giftErrors: SharedFlow<GiftFailure> = _giftErrors
+
+    /**
+     * Someone with an entrance effect walking into this room. The overlay
+     * plays each for a few seconds; a burst of arrivals sheds the oldest —
+     * an entrance is a moment, not history.
+     */
+    private val _entrances = MutableSharedFlow<LiveEnterEvent>(
+        replay = 0,
+        extraBufferCapacity = 16,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val entrances: SharedFlow<LiveEnterEvent> = _entrances
 
     data class GiftFailure(val clientId: String, val code: String, val message: String)
 
@@ -348,6 +361,12 @@ object LiveSession {
                 val data = frame.obj("data") ?: frame
                 when (name) {
                     "live_gift" -> deliverGift(LiveGiftEvent.from(data))
+                    "live_enter" -> {
+                        val ev = LiveEnterEvent.from(data)
+                        if (ev.roomId == (_state.value?.roomId ?: 0L) && ev.entranceUrl.isNotEmpty()) {
+                            _entrances.tryEmit(ev)
+                        }
+                    }
                     "live_room" -> noteRoomCoins(data.long("gift_coins", -1L))
                     "live_ended" -> scope.launch {
                         runFeature(Unit) {

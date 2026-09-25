@@ -34,6 +34,9 @@ type PersonView struct {
 	// absolute; the client resolves keys the same way it does avatar_url).
 	FrameURL  string `json:"frame_url,omitempty"`
 	FrameMime string `json:"frame_mime,omitempty"`
+	// BadgeURL/BadgeMime: the badge worn next to the name, same contract.
+	BadgeURL  string `json:"badge_url,omitempty"`
+	BadgeMime string `json:"badge_mime,omitempty"`
 }
 
 // FollowView is the ack for a follow toggle: the caller's and the target's
@@ -102,16 +105,19 @@ func (s *Service) Person(ctx context.Context, viewerID, id int64) (PersonView, e
 	if err != nil {
 		return PersonView{}, err
 	}
-	frames, err := s.store.ActiveFrames(ctx, []int64{id})
+	worn, err := s.store.ActiveItems(ctx, []int64{id})
 	if err != nil {
 		return PersonView{}, err
 	}
+	frame := worn[id]["frame"]
+	badge := worn[id]["badge"]
 	return PersonView{
 		ID: strconv.FormatInt(p.UserID, 10), Username: p.Username, FullName: p.FullName,
 		AvatarURL: p.AvatarURL, Verified: p.EmailVerified, Followers: p.FollowerCount,
 		Following: flags[id], FollowsYou: back[viewerID],
 		Bio: p.Bio, Status: p.Status, FollowingCount: p.FollowingCount,
-		FrameURL: frames[id].AssetKey, FrameMime: frames[id].AssetMime,
+		FrameURL: frame.AssetKey, FrameMime: frame.AssetMime,
+		BadgeURL: badge.AssetKey, BadgeMime: badge.AssetMime,
 	}, nil
 }
 
@@ -162,6 +168,7 @@ func (s *Service) people(ctx context.Context, viewerID int64, list []store.Autho
 			AvatarURL: a.AvatarURL, Verified: a.Verified, Followers: a.FollowerCount,
 			Following: following[a.ID], FollowsYou: followsYou[a.ID], Status: a.Status,
 			FrameURL: a.FrameKey, FrameMime: a.FrameMime,
+			BadgeURL: a.BadgeKey, BadgeMime: a.BadgeMime,
 		})
 	}
 	return out, nil

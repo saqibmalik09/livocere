@@ -72,6 +72,7 @@ import app.xani.core.net.PersonData
 import app.xani.core.net.Xani
 import app.xani.feature.games.LiveGamesOverlay
 import app.xani.feature.games.rememberLiveGamesState
+import app.xani.feature.gift.EntranceOverlay
 import app.xani.feature.gift.GiftOverlay
 import app.xani.feature.gift.LiveGiftSheet
 import app.xani.feature.gift.formatCoins
@@ -79,6 +80,7 @@ import app.xani.feature.gift.rememberGiftOverlayState
 import app.xani.feature.main.GamesMark
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.FrameStore
+import app.xani.feature.social.NameBadge
 import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
 import app.xani.ui.components.KeepScreenOn
@@ -511,6 +513,9 @@ internal fun LiveViewerScreen(
                             .padding(horizontal = rdp(9), vertical = rdp(5)),
                         horizontalArrangement = Arrangement.spacedBy(rdp(5)),
                     ) {
+                        if (m.user.badgeUrl.isNotEmpty()) {
+                            NameBadge(m.user.badgeUrl, m.user.badgeMime, rdp(14))
+                        }
                         XaniText(name, Type.LabelBold, color = tint, fontSizeOverride = 11f, maxLines = 1)
                         XaniText(
                             m.text,
@@ -638,6 +643,9 @@ internal fun LiveViewerScreen(
 
         // Gifts landing in the room — over the video and chrome, under the sheets.
         GiftOverlay(state = giftOverlay, copy = copy)
+
+        // Someone with an entrance effect walking in — same layer as gifts.
+        EntranceOverlay(roomId = stream.roomId, copy = copy)
 
         // Exit sheet
         if (exitSheet) {

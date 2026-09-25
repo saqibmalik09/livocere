@@ -247,6 +247,9 @@ type HostBrief struct {
 	// absolute; the client resolves keys like it does avatar_url).
 	FrameURL  string `json:"frame_url,omitempty"`
 	FrameMime string `json:"frame_mime,omitempty"`
+	// BadgeURL/BadgeMime: the badge worn next to the name.
+	BadgeURL  string `json:"badge_url,omitempty"`
+	BadgeMime string `json:"badge_mime,omitempty"`
 }
 
 // RoomView is a live room as clients list and join it.
@@ -289,6 +292,9 @@ type Person struct {
 	// surface a person appears on (roster, chat, gift banner) draws the ring.
 	FrameURL  string `json:"frame_url,omitempty"`
 	FrameMime string `json:"frame_mime,omitempty"`
+	// BadgeURL/BadgeMime: the badge worn next to the name, same contract.
+	BadgeURL  string `json:"badge_url,omitempty"`
+	BadgeMime string `json:"badge_mime,omitempty"`
 	// Role: host | guest | viewer.
 	Role       string `json:"role"`
 	JoinedAtMs int64  `json:"joined_at_ms,omitempty"`
@@ -667,9 +673,46 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, password strin
 			}
 		}
 		s.pushViewers(r, false)
+		// A first arrival wearing an entrance effect walks in with it: one
+		// bounded event to the room, played by every device for a few seconds.
+		// A player restart is not an entrance. Off the join path — the door
+		// never waits on the effect, and a failed read costs only the sparkle.
+		if !was {
+			go s.announceEntrance(r, viewer)
+		}
 	}
 	res.Room = s.view(r)
 	return res, nil
+}
+
+// KindEnter is one person walking into the room with an entrance effect.
+const KindEnter = "live_enter"
+
+// announceEntrance tells the room that someone with an active entrance effect
+// just walked in. Quiet joins (no effect) send nothing.
+func (s *Service) announceEntrance(r *room, viewer int64) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	worn, err := s.st.ActiveItems(ctx, []int64{viewer})
+	if err != nil {
+		return
+	}
+	e, ok := worn[viewer]["entrance"]
+	if !ok || e.AssetKey == "" {
+		return
+	}
+	person, err := s.personOf(ctx, r, viewer)
+	if err != nil {
+		return
+	}
+	now := time.Now().UnixMilli()
+	s.fanoutRoom(r, live.Event{Kind: KindEnter, Rev: now, Data: map[string]any{
+		"room_id":       id64(r.id),
+		"user":          person,
+		"entrance_url":  s.mediaURL(e.AssetKey),
+		"entrance_mime": e.AssetMime,
+		"at_ms":         now,
+	}}, 0)
 }
 
 // Leave removes the viewer's presence. Not required for correctness (TTL
@@ -1345,7 +1388,7 @@ func (s *Service) personOf(ctx context.Context, r *room, user int64) (Person, er
 	if user == r.host {
 		h := r.hostInfo
 		return Person{ID: h.ID, Username: h.Username, FullName: h.FullName, AvatarURL: h.AvatarURL,
-			FrameURL: h.FrameURL, FrameMime: h.FrameMime, Role: "host"}, nil
+			FrameURL: h.FrameURL, FrameMime: h.FrameMime, BadgeURL: h.BadgeURL, BadgeMime: h.BadgeMime, Role: "host"}, nil
 	}
 	r.bmu.Lock()
 	if p, ok := r.briefs[user]; ok {
@@ -1376,7 +1419,7 @@ func (s *Service) peopleBriefs(ctx context.Context, r *room, ids []int64) (map[i
 		if id == r.host {
 			h := r.hostInfo
 			out[id] = Person{ID: h.ID, Username: h.Username, FullName: h.FullName, AvatarURL: h.AvatarURL,
-				FrameURL: h.FrameURL, FrameMime: h.FrameMime}
+				FrameURL: h.FrameURL, FrameMime: h.FrameMime, BadgeURL: h.BadgeURL, BadgeMime: h.BadgeMime}
 			continue
 		}
 		if p, ok := r.briefs[id]; ok {
@@ -1397,7 +1440,7 @@ func (s *Service) peopleBriefs(ctx context.Context, r *room, ids []int64) (map[i
 	for _, id := range missing {
 		a := authors[id]
 		p := Person{ID: id64(id), Username: a.Username, FullName: a.FullName, AvatarURL: a.AvatarURL,
-			FrameURL: a.FrameKey, FrameMime: a.FrameMime}
+			FrameURL: a.FrameKey, FrameMime: a.FrameMime, BadgeURL: a.BadgeKey, BadgeMime: a.BadgeMime}
 		out[id] = p
 		if len(r.briefs) < maxChatBriefs {
 			r.briefs[id] = p
@@ -1433,6 +1476,7 @@ func (s *Service) hostBriefs(ctx context.Context, ids []int64) map[int64]HostBri
 		out[id] = HostBrief{
 			ID: id64(id), Username: a.Username, FullName: a.FullName, AvatarURL: a.AvatarURL,
 			FrameURL: a.FrameKey, FrameMime: a.FrameMime,
+			BadgeURL: a.BadgeKey, BadgeMime: a.BadgeMime,
 			Country: strings.ToUpper(strings.TrimSpace(countries[id])),
 		}
 	}

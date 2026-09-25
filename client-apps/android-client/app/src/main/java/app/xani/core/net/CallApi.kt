@@ -102,6 +102,9 @@ data class LiveHostData(
     /** The avatar frame the host is wearing; key or absolute URL. */
     val frameUrl: String = "",
     val frameMime: String = "",
+    /** The badge worn next to the name; key or absolute URL. */
+    val badgeUrl: String = "",
+    val badgeMime: String = "",
 ) {
     companion object {
         val Empty = LiveHostData(0L, "", "", "", "")
@@ -109,6 +112,7 @@ data class LiveHostData(
             id = json.id("id"), username = json.str("username"), fullName = json.str("full_name"),
             avatarUrl = json.str("avatar_url"), country = json.str("country"),
             frameUrl = json.str("frame_url"), frameMime = json.str("frame_mime"),
+            badgeUrl = json.str("badge_url"), badgeMime = json.str("badge_mime"),
         )
     }
 }
@@ -166,6 +170,9 @@ data class LivePersonData(
     /** The avatar frame this person is wearing; key or absolute URL. */
     val frameUrl: String = "",
     val frameMime: String = "",
+    /** The badge worn next to the name; key or absolute URL. */
+    val badgeUrl: String = "",
+    val badgeMime: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = LivePersonData(
@@ -177,6 +184,8 @@ data class LivePersonData(
             joinedAtMs = json.long("joined_at_ms"),
             frameUrl = json.str("frame_url"),
             frameMime = json.str("frame_mime"),
+            badgeUrl = json.str("badge_url"),
+            badgeMime = json.str("badge_mime"),
         )
     }
 }

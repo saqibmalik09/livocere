@@ -10,7 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
-import app.xani.core.media.RemoteImage
+import app.xani.core.media.AnimatedRemoteImage
 import app.xani.core.net.MediaConfig
 import app.xani.feature.gift.LottieLoader
 import app.xani.feature.gift.SvgaLoader
@@ -66,20 +66,42 @@ private const val FRAME_SCALE = 1.34f
 @Composable
 fun AvatarFrame(url: String, mime: String, size: Dp) {
     if (url.isEmpty()) return
+    AssetAnimation(url, mime, Modifier.requiredSize(size * FRAME_SCALE))
+}
+
+/**
+ * A badge worn next to the name — same animation stack as the frame ring,
+ * boxed to a small square so a lavish SVGA cannot shove the name aside.
+ */
+@Composable
+fun NameBadge(url: String, mime: String, size: Dp) {
+    if (url.isEmpty()) return
+    AssetAnimation(url, mime, Modifier.requiredSize(size))
+}
+
+/**
+ * One store asset playing forever inside [modifier]'s bounds: SVGA on the
+ * gift player (draw-phase only, no recomposition per frame), Lottie on its
+ * own runtime, animated WebP / GIF / APNG on the platform decoder, and a
+ * plain still draws once. Frames, badges, and entrance effects all come
+ * through here, so every surface shares the same caches and quirks.
+ */
+@Composable
+fun AssetAnimation(url: String, mime: String, modifier: Modifier, maxEdge: Int = 480) {
+    if (url.isEmpty()) return
     val resolved = if (url.startsWith("http")) url else MediaConfig.url(url)
     if (resolved.isEmpty()) return
     val isSvga = mime.contains("svga") || url.endsWith(".svga", ignoreCase = true)
     val isLottie = !isSvga &&
         (mime == "application/json" || mime.contains("lottie") || url.endsWith(".json", ignoreCase = true))
-    val box = Modifier.requiredSize(size * FRAME_SCALE)
     when {
         isSvga -> {
             val state = remember { SvgaPlayerState() }
             LaunchedEffect(resolved) {
                 val movie = SvgaLoader.load(resolved) ?: return@LaunchedEffect
-                state.play(movie, loops = 0) // until this avatar leaves the screen
+                state.play(movie, loops = 0) // until this surface leaves the screen
             }
-            SvgaPlayer(state, box)
+            SvgaPlayer(state, modifier)
         }
         isLottie -> {
             var comp by remember(resolved) { mutableStateOf(LottieLoader.cached(resolved)) }
@@ -88,9 +110,9 @@ fun AvatarFrame(url: String, mime: String, size: Dp) {
             }
             comp?.let { c ->
                 val progress by animateLottieCompositionAsState(c, iterations = LottieConstants.IterateForever)
-                LottieAnimation(c, { progress }, modifier = box)
+                LottieAnimation(c, { progress }, modifier = modifier)
             }
         }
-        else -> RemoteImage(url = resolved, modifier = box, maxEdge = 320, fallback = Color.Transparent)
+        else -> AnimatedRemoteImage(url = resolved, modifier = modifier, maxEdge = maxEdge, fallback = Color.Transparent)
     }
 }

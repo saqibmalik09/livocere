@@ -121,6 +121,10 @@ fun PersonRow(
         Spacer(Modifier.width(rdp(12)))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (person.badgeUrl.isNotEmpty()) {
+                    NameBadge(person.badgeUrl, person.badgeMime, rdp(16))
+                    Spacer(Modifier.width(rdp(5)))
+                }
                 XaniText(
                     if (showMeta) display else person.username.ifBlank { display },
                     Type.LabelBold,

@@ -60,17 +60,21 @@ type ListResp<T> = { items: T[] }
 type FrameCat = { id: string; title: string; status: number }
 
 type FrameItemRow = {
-  item: { id: string; category_id: string; title: string; preview_key: string; status: number }
+  item: { id: string; category_id: string; kind: string; title: string; preview_key: string; status: number }
   prices: Array<{ days: number; coin_price: number }>
 }
 
 const frameDayLabel = (d: number) =>
   d === 0 ? 'Permanent' : d === 1 ? '1 day' : d === 7 ? '1 week' : d === 30 ? '1 month' : d === 90 ? '3 months' : `${d} days`
 
+const itemKindLabel = (k: string) =>
+  k === 'frame' ? 'Frame' : k === 'vip' ? 'VIP' : k === 'entrance' ? 'Entrance' : k === 'bubble' ? 'Bubble' : k === 'badge' ? 'Badge' : k || 'Frame'
+
 /**
- * Grant a frame from the dashboard: category → frame → duration → assign.
- * The grant is free (source=admin), the user wears it at once, and it shows
- * up both in their own listing and on the Frame purchases log.
+ * Grant a store item (frame, badge, entrance…) from the dashboard:
+ * category → item → duration → assign. The grant is free (source=admin), the
+ * user wears it at once, and it shows up both in their own listing and on the
+ * Store purchases log.
  */
 function AssignFrameCard({ userId }: { userId: string }) {
   const { mediaBase } = useAuth()
@@ -88,7 +92,7 @@ function AssignFrameCard({ userId }: { userId: string }) {
     void (async () => {
       const [c, i] = await Promise.all([
         get<ListResp<FrameCat>>('/v1/admin/store-categories?status=1'),
-        get<ListResp<FrameItemRow>>('/v1/admin/store-items?kind=frame&status=1'),
+        get<ListResp<FrameItemRow>>('/v1/admin/store-items?status=1'),
       ])
       if (c.ok) setCats(c.data.items || [])
       if (i.ok) setRows(i.data.items || [])
@@ -115,7 +119,7 @@ function AssignFrameCard({ userId }: { userId: string }) {
   }
 
   return (
-    <Card title="Assign frame">
+    <Card title="Assign store item">
       {err ? <div className="err-banner">{err}</div> : null}
       {msg ? <div className="ok-banner">{msg}</div> : null}
       <div className="accounts-wallet-fields">
@@ -138,7 +142,7 @@ function AssignFrameCard({ userId }: { userId: string }) {
           </select>
         </label>
         <label className="field-label">
-          Frame
+          Item
           <select
             value={itemId}
             onChange={(e) => {
@@ -147,10 +151,10 @@ function AssignFrameCard({ userId }: { userId: string }) {
             }}
             style={{ height: 36, borderRadius: 8, border: '1px solid var(--line)', padding: '0 10px' }}
           >
-            <option value="">Choose a frame…</option>
+            <option value="">Choose an item…</option>
             {inCat.map((r) => (
               <option key={r.item.id} value={r.item.id}>
-                {r.item.title}
+                {itemKindLabel(r.item.kind)} — {r.item.title}
               </option>
             ))}
           </select>
@@ -191,7 +195,7 @@ function AssignFrameCard({ userId }: { userId: string }) {
         </Button>
       </div>
       <p className="muted" style={{ fontSize: 12, marginBottom: 0 }}>
-        Free grant — no coins move. It becomes the user's active frame and is logged under Frame purchases.
+        Free grant — no coins move. The user wears it at once and it is logged under Store purchases.
       </p>
     </Card>
   )

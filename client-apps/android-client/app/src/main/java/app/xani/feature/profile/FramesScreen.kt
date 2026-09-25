@@ -50,10 +50,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * The frames shop and the user's own frames, one screen. Owned frames lead —
- * active first, expiring ones with their countdown, expired ones greyed with
- * the shop a scroll below. Buying picks a duration package (each has its own
- * price); the coins move on the server and the ring appears everywhere the
+ * The store and the user's own items, one screen. Owned items lead — active
+ * first, expiring ones with their countdown, expired ones greyed — with the
+ * shop a scroll below, grouped by what the item does: avatar frames, badges,
+ * entrance effects. One of each kind can be worn at once (a frame AND a badge
+ * AND an entrance together; never two frames). Buying picks a duration
+ * package; the coins move on the server and the ring appears everywhere the
  * moment the ack lands, because the ack teaches [FrameStore].
  */
 @Composable
@@ -71,8 +73,8 @@ internal fun FramesScreen(copy: Copy, onBack: () -> Unit) {
 
     fun ownedNow(list: List<OwnedFrameData>) {
         owned = list
-        // Whatever is active is what the rest of the app should ring.
-        val active = list.firstOrNull { it.active && !it.expired }
+        // Whatever frame is active is what the rest of the app should ring.
+        val active = list.firstOrNull { it.active && !it.expired && it.kind == "frame" }
         FrameStore.learn(selfId, active?.assetKey.orEmpty(), active?.assetMime.orEmpty())
     }
 
@@ -109,7 +111,7 @@ internal fun FramesScreen(copy: Copy, onBack: () -> Unit) {
                     contentAlignment = Alignment.Center,
                 ) { ProfileIco.Back(ProfileTokens.Text, rdp(18)) }
                 Spacer(Modifier.width(rdp(12)))
-                XaniText(copy.t(Copy.FramesTitle), Type.H2, color = ProfileTokens.Text, fontSizeOverride = 18f)
+                XaniText(copy.t(Copy.StoreTitle), Type.H2, color = ProfileTokens.Text, fontSizeOverride = 18f)
                 Spacer(Modifier.weight(1f))
                 Box(
                     Modifier
@@ -123,7 +125,7 @@ internal fun FramesScreen(copy: Copy, onBack: () -> Unit) {
 
             LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = rdp(32))) {
                 if (owned.isNotEmpty()) {
-                    item(key = "mine-head") { SectionHead(copy.t(Copy.FramesMine)) }
+                    item(key = "mine-head") { SectionHead(copy.t(Copy.StoreMine)) }
                     items(owned, key = { "own-${it.id}" }) { f ->
                         OwnedFrameRow(
                             frame = f,
@@ -132,9 +134,13 @@ internal fun FramesScreen(copy: Copy, onBack: () -> Unit) {
                             onActivate = {
                                 if (busy) return@OwnedFrameRow
                                 busy = true
-                                // Optimistic: the row flips now, the server ack settles it.
-                                owned = owned.map { it.copy(active = it.id == f.id && !it.expired) }
-                                FrameStore.learn(selfId, f.assetKey, f.assetMime)
+                                // Optimistic: the row flips now, the server ack settles
+                                // it. Only rivals of the same kind park — wearing a badge
+                                // does not undress the frame.
+                                owned = owned.map {
+                                    if (it.kind == f.kind) it.copy(active = it.id == f.id && !it.expired) else it
+                                }
+                                if (f.kind == "frame") FrameStore.learn(selfId, f.assetKey, f.assetMime)
                                 scope.launch {
                                     val r = Xani.frames.activate(f.id)
                                     if (r.value == null) toast = r.message
@@ -156,21 +162,15 @@ internal fun FramesScreen(copy: Copy, onBack: () -> Unit) {
                     }
                 }
 
-                val byCat = catalog.items.groupBy { it.categoryId }
-                for (cat in catalog.categories) {
-                    val inCat = byCat[cat.id] ?: continue
-                    if (inCat.isEmpty()) continue
-                    item(key = "cat-${cat.id}") { SectionHead(cat.title) }
-                    items(inCat, key = { "shop-${it.id}" }) { item ->
-                        ShopFrameRow(item = item, copy = copy, onBuy = { buying = item })
-                    }
-                }
-                // Items whose category is inactive or unknown still sell.
-                val known = catalog.categories.mapTo(HashSet()) { it.id }
-                val orphans = catalog.items.filter { it.categoryId !in known }
-                if (orphans.isNotEmpty()) {
-                    item(key = "cat-other") { SectionHead(copy.t(Copy.FramesShop)) }
-                    items(orphans, key = { "shop-${it.id}" }) { item ->
+                // The shop, one section per kind: frames, badges, entrance
+                // effects… every kind the catalog carries is purchasable.
+                val byKind = catalog.items.groupBy { it.kind }
+                val kinds = kindOrder.filter { byKind.containsKey(it) } +
+                    byKind.keys.filterNot { it in kindOrder }.sorted()
+                for (kind in kinds) {
+                    val inKind = byKind[kind] ?: continue
+                    item(key = "kind-$kind") { SectionHead(kindTitle(copy, kind)) }
+                    items(inKind, key = { "shop-${it.id}" }) { item ->
                         ShopFrameRow(item = item, copy = copy, onBuy = { buying = item })
                     }
                 }
@@ -204,7 +204,9 @@ internal fun FramesScreen(copy: Copy, onBack: () -> Unit) {
                             toast = if (r.code == "insufficient_funds") copy.t(Copy.FramesInsufficient) else r.message
                         } else {
                             ProfileStore.setBalance(data.balance)
-                            FrameStore.learn(selfId, data.frame.assetKey, data.frame.assetMime)
+                            if (data.frame.kind == "frame") {
+                                FrameStore.learn(selfId, data.frame.assetKey, data.frame.assetMime)
+                            }
                             Xani.frames.mine().value?.let { ownedNow(it) }
                             buying = null
                         }
@@ -230,6 +232,18 @@ internal fun FramesScreen(copy: Copy, onBack: () -> Unit) {
     }
 }
 
+/** Kinds in the order the shop lists them; unknown kinds trail alphabetically. */
+private val kindOrder = listOf("frame", "badge", "entrance", "vip", "bubble")
+
+private fun kindTitle(copy: Copy, kind: String): String = when (kind) {
+    "frame" -> copy.t(Copy.StoreKindFrames)
+    "badge" -> copy.t(Copy.StoreKindBadges)
+    "entrance" -> copy.t(Copy.StoreKindEntrance)
+    "vip" -> copy.t(Copy.StoreKindVip)
+    "bubble" -> copy.t(Copy.StoreKindBubbles)
+    else -> kind.replaceFirstChar { it.uppercase() }
+}
+
 private fun durationLabel(copy: Copy, days: Int): String = when (days) {
     0 -> copy.t(Copy.FramesPermanent)
     1 -> copy.t(Copy.FramesDay1)
@@ -250,16 +264,22 @@ private fun SectionHead(text: String) {
     )
 }
 
-/** The frame drawn live around a neutral disc — the listing shows the real thing. */
+/**
+ * The item drawn live in the listing. A frame rings a neutral disc — the
+ * listing shows the real thing; badges and entrance effects show their own
+ * preview (or asset) with nothing underneath.
+ */
 @Composable
-private fun FramePreview(previewKey: String, assetKey: String, assetMime: String, size: androidx.compose.ui.unit.Dp) {
+private fun FramePreview(kind: String, previewKey: String, assetKey: String, assetMime: String, size: androidx.compose.ui.unit.Dp) {
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier
-                .size(size * 0.72f)
-                .clip(CircleShape)
-                .background(ProfileTokens.Bg3),
-        )
+        if (kind == "frame") {
+            Box(
+                Modifier
+                    .size(size * 0.72f)
+                    .clip(CircleShape)
+                    .background(ProfileTokens.Bg3),
+            )
+        }
         when {
             previewKey.isNotEmpty() ->
                 RemoteImage(url = MediaConfig.url(previewKey), modifier = Modifier.size(size), maxEdge = 240, fallback = Color.Transparent)
@@ -278,7 +298,7 @@ private fun OwnedFrameRow(frame: OwnedFrameData, copy: Copy, busy: Boolean, onAc
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(rdp(56)), contentAlignment = Alignment.Center) {
-            FramePreview(frame.previewKey, if (frame.expired) "" else frame.assetKey, frame.assetMime, rdp(56))
+            FramePreview(frame.kind, frame.previewKey, if (frame.expired) "" else frame.assetKey, frame.assetMime, rdp(56))
         }
         Spacer(Modifier.width(rdp(12)))
         Column(Modifier.weight(1f)) {
@@ -291,7 +311,12 @@ private fun OwnedFrameRow(frame: OwnedFrameData, copy: Copy, busy: Boolean, onAc
                     copy.t(Copy.FramesDaysLeft, "n" to left.toString())
                 }
             }
-            XaniText(sub, Type.Micro, color = ProfileTokens.Sub.copy(alpha = faded), fontSizeOverride = 11f)
+            XaniText(
+                "${kindTitle(copy, frame.kind)} · $sub",
+                Type.Micro,
+                color = ProfileTokens.Sub.copy(alpha = faded),
+                fontSizeOverride = 11f,
+            )
         }
         Spacer(Modifier.width(rdp(10)))
         when {
@@ -326,7 +351,7 @@ private fun ShopFrameRow(item: FrameItemData, copy: Copy, onBuy: () -> Unit) {
             .padding(horizontal = rdp(20), vertical = rdp(8)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FramePreview(item.previewKey, item.assetKey, item.assetMime, rdp(56))
+        FramePreview(item.kind, item.previewKey, item.assetKey, item.assetMime, rdp(56))
         Spacer(Modifier.width(rdp(12)))
         Column(Modifier.weight(1f)) {
             XaniText(item.title, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f)
@@ -361,7 +386,7 @@ private fun DurationSheet(
                 Modifier.fillMaxWidth().padding(horizontal = rdp(20), vertical = rdp(12)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FramePreview(item.previewKey, item.assetKey, item.assetMime, rdp(64))
+                FramePreview(item.kind, item.previewKey, item.assetKey, item.assetMime, rdp(64))
                 Spacer(Modifier.width(rdp(14)))
                 Column {
                     XaniText(item.title, Type.H2, color = Color.White, fontSizeOverride = 17f)

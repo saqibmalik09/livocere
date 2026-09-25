@@ -118,6 +118,7 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
         // Warm what the next repeat (or the next viewer) will need.
         if (ev.gift.isSvga) SvgaLoader.prefetch(ev.gift.animationUrl)
         if (ev.gift.isLottie) LottieLoader.prefetch(giftImageUrl(ev.gift.animationUrl))
+        if (ev.gift.isAnimatedImage) app.xani.core.media.AssetCache.prefetch(giftImageUrl(ev.gift.animationUrl))
         if (ev.gift.soundUrl.isNotEmpty()) GiftSound.prefetch(ev.gift.soundUrl)
         banner(ev)
         enqueue(ev)
@@ -202,6 +203,8 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
             movie != null -> movie.durationMs
             lottie != null -> lottie.duration.toLong()
             gift.isLottie -> LOTTIE_MS
+            // Animated WebP/GIF: the decoder owns frame timing, we own the hold.
+            gift.isAnimatedImage -> LOTTIE_MS
             else -> STILL_MS
         }.coerceIn(MIN_MS, MAX_MS)
         if (gift.soundUrl.isNotEmpty()) GiftSound.play(gift.soundUrl, hold)
@@ -293,7 +296,11 @@ internal fun GiftOverlay(state: GiftOverlayState, copy: Copy, modifier: Modifier
         val p = state.playing
         if (p != null && p.movie == null) {
             val c = p.lottie
-            if (c != null) LottieGift(p, c) else StillGift(p)
+            when {
+                c != null -> LottieGift(p, c)
+                p.ev.gift.isAnimatedImage -> AnimatedGift(p)
+                else -> StillGift(p)
+            }
         }
         if (p != null && p.repeats > 1) ComboBadge(p.repeats, Modifier.align(Alignment.CenterEnd).padding(end = rdp(18)))
 
@@ -329,6 +336,26 @@ private fun LottieGift(p: GiftOverlayState.Playing, c: LottieComposition) {
             .fillMaxSize()
             .graphicsLayer { alpha = enter.value }
             .padding(rdp(24)),
+    )
+}
+
+/**
+ * A gift uploaded as animated WebP / GIF / APNG, full screen with the same
+ * pop-in as the still. The platform decoder loops it for the hold; a file that
+ * turns out to be a plain still draws once — same surface either way.
+ */
+@Composable
+private fun AnimatedGift(p: GiftOverlayState.Playing) {
+    val enter = remember(p) { Animatable(0f) }
+    LaunchedEffect(p) { enter.animateTo(1f, tween(140)) }
+    app.xani.core.media.AnimatedRemoteImage(
+        url = giftImageUrl(p.ev.gift.animationUrl),
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = enter.value }
+            .padding(rdp(24)),
+        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+        maxEdge = 1080,
     )
 }
 

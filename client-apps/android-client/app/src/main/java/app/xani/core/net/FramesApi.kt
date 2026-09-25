@@ -24,6 +24,8 @@ data class FramePriceData(val id: Long, val days: Int, val coinPrice: Long) {
 data class FrameItemData(
     val id: Long,
     val categoryId: Long,
+    /** frame · badge · entrance · vip · bubble — which surface the item decorates. */
+    val kind: String,
     val title: String,
     val description: String,
     val previewKey: String,
@@ -35,6 +37,7 @@ data class FrameItemData(
         fun from(json: JSONObject) = FrameItemData(
             id = json.id("id"),
             categoryId = json.id("category_id"),
+            kind = json.str("kind").ifEmpty { "frame" },
             title = json.str("title"),
             description = json.str("description"),
             previewKey = json.str("preview_key"),
@@ -68,6 +71,7 @@ data class FrameCatalogData(val categories: List<FrameCategoryData>, val items: 
 data class OwnedFrameData(
     val id: Long,
     val itemId: Long,
+    val kind: String,
     val title: String,
     val previewKey: String,
     val assetKey: String,
@@ -84,6 +88,7 @@ data class OwnedFrameData(
         fun from(json: JSONObject) = OwnedFrameData(
             id = json.id("id"),
             itemId = json.id("item_id"),
+            kind = json.str("kind").ifEmpty { "frame" },
             title = json.str("item_title"),
             previewKey = json.str("preview_key"),
             assetKey = json.str("asset_key"),

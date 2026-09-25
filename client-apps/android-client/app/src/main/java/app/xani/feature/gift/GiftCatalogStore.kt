@@ -70,6 +70,7 @@ internal object GiftCatalogStore {
     fun warm(gift: app.xani.core.net.GiftData) {
         if (gift.isSvga) SvgaLoader.prefetch(gift.animationUrl)
         if (gift.isLottie) LottieLoader.prefetch(giftImageUrl(gift.animationUrl))
+        if (gift.isAnimatedImage) app.xani.core.media.AssetCache.prefetch(giftImageUrl(gift.animationUrl))
         if (gift.soundUrl.isNotEmpty()) GiftSound.prefetch(gift.soundUrl)
     }
 }

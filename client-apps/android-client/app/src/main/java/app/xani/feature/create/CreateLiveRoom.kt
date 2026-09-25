@@ -51,12 +51,14 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
 import app.xani.feature.games.LiveGamesOverlay
 import app.xani.feature.games.rememberLiveGamesState
+import app.xani.feature.gift.EntranceOverlay
 import app.xani.feature.gift.GiftOverlay
 import app.xani.feature.gift.LiveGiftSheet
 import app.xani.feature.gift.formatCoins
 import app.xani.feature.gift.rememberGiftOverlayState
 import app.xani.feature.inbox.CameraPreview
 import app.xani.feature.main.GamesMark
+import app.xani.feature.social.NameBadge
 import app.xani.i18n.Copy
 import app.xani.ui.components.KeepScreenOn
 import app.xani.ui.components.XaniText
@@ -315,6 +317,10 @@ internal fun CreateLiveRoom(
                             .background(CreateTokens.LivePill)
                             .padding(horizontal = rdp(10), vertical = rdp(6)),
                     ) {
+                        if (m.user.badgeUrl.isNotEmpty()) {
+                            NameBadge(m.user.badgeUrl, m.user.badgeMime, rdp(15))
+                            Spacer(Modifier.width(rdp(5)))
+                        }
                         XaniText(name, Type.LabelBold, color = tint, fontSizeOverride = 12f)
                         Spacer(Modifier.width(rdp(6)))
                         XaniText(m.text, Type.Caption, color = Color.White.copy(alpha = 0.92f), fontSizeOverride = 12f)
@@ -393,6 +399,9 @@ internal fun CreateLiveRoom(
 
         // Gifts landing in the room, over the picture and chrome.
         GiftOverlay(state = giftOverlay, copy = copy)
+
+        // Someone with an entrance effect walking in — same layer as gifts.
+        EntranceOverlay(roomId = live?.roomId ?: 0L, copy = copy)
 
         // Half-mode games layer over the broadcast — catalog sheet + game sheet.
         LiveGamesOverlay(state = gamesState, copy = copy)

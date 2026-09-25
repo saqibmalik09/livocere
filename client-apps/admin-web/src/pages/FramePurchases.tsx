@@ -9,6 +9,7 @@ type FrameLogRow = {
   id: string
   user_id: string
   item_id: string
+  kind: string
   source: string
   price_paid: number
   days: number
@@ -27,10 +28,13 @@ type ListResp = { items: FrameLogRow[]; next_cursor?: string }
 const dayLabel = (d: number) =>
   d === 0 ? 'Permanent' : d === 1 ? '1 day' : d === 7 ? '1 week' : d === 30 ? '1 month' : d === 90 ? '3 months' : `${d} days`
 
+const kindLabel = (k: string) =>
+  k === 'frame' ? 'Frame' : k === 'vip' ? 'VIP' : k === 'entrance' ? 'Entrance' : k === 'bubble' ? 'Bubble' : k === 'badge' ? 'Badge' : k || 'Frame'
+
 /**
- * The frames ledger: every purchase and admin grant, newest first — who,
- * which frame, which package, what they paid, and whether it is still worn,
- * parked, or expired.
+ * The store ledger: every purchase and admin grant of any item kind — frame,
+ * badge, entrance — newest first: who, which item, which package, what they
+ * paid, and whether it is still worn, parked, or expired.
  */
 export function FramePurchasesPage() {
   const { mediaBase } = useAuth()
@@ -67,13 +71,13 @@ export function FramePurchasesPage() {
 
   const stateOf = (r: FrameLogRow) => (r.expired ? 'Expired' : r.active ? 'Active' : 'Owned')
 
-  if (loading && rows.length === 0) return <PageLoader label="Loading frame purchases…" />
+  if (loading && rows.length === 0) return <PageLoader label="Loading store purchases…" />
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="page-head">
-        <h1>Frame purchases</h1>
-        <p>Every frame bought or assigned: the account, the package, the coins paid, and whether it is still worn.</p>
+        <h1>Store purchases</h1>
+        <p>Every store item bought or assigned — frames, badges, entrance effects — with the coins paid and whether it is still worn.</p>
       </div>
 
       <Card>
@@ -112,7 +116,7 @@ export function FramePurchasesPage() {
 
         {rows.length === 0 ? (
           <p className="muted" style={{ margin: 0 }}>
-            No frame purchases yet.
+            No store purchases yet.
           </p>
         ) : (
           <div className="table-wrap">
@@ -120,7 +124,8 @@ export function FramePurchasesPage() {
               <thead>
                 <tr>
                   <th>User</th>
-                  <th>Frame</th>
+                  <th>Item</th>
+                  <th>Type</th>
                   <th>Duration</th>
                   <th>Paid</th>
                   <th>Source</th>
@@ -149,6 +154,7 @@ export function FramePurchasesPage() {
                         {r.item_title}
                       </span>
                     </td>
+                    <td>{kindLabel(r.kind)}</td>
                     <td>{dayLabel(r.days)}</td>
                     <td>{r.price_paid > 0 ? `${r.price_paid.toLocaleString()} coins` : 'Free'}</td>
                     <td>{r.source === 'admin' ? 'Admin grant' : 'Purchase'}</td>

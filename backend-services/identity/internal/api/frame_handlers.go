@@ -19,12 +19,14 @@ type frameItemView struct {
 	Prices []store.ItemPrice `json:"prices"`
 }
 
-// framesCatalog: GET /v1/store/frames — active frame items with their duration
-// packages, plus the active categories to group them under. Keys are storage
-// keys; the client resolves them like it does avatar_url.
+// framesCatalog: GET /v1/store/frames — the whole shop: every active item of
+// every kind (frame · badge · entrance) with its duration packages, plus the
+// active categories to group them under. `?kind=` narrows to one kind. Keys
+// are storage keys; the client resolves them like it does avatar_url.
 func (h *handlers) framesCatalog(w http.ResponseWriter, r *http.Request, _ principal) {
 	active := int16(store.GiftStatusActive)
-	items, err := h.store.ListStoreItems(r.Context(), store.StoreItemFilter{Kind: "frame", Status: &active})
+	kind := strings.TrimSpace(r.URL.Query().Get("kind"))
+	items, err := h.store.ListStoreItems(r.Context(), store.StoreItemFilter{Kind: kind, Status: &active})
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
@@ -117,7 +119,7 @@ func (h *handlers) framesPurchase(w http.ResponseWriter, r *http.Request, p prin
 func frameView(f store.UserFrame, now time.Time) map[string]any {
 	v := map[string]any{
 		"id": strconv.FormatInt(f.ID, 10), "item_id": strconv.FormatInt(f.ItemID, 10),
-		"user_id": strconv.FormatInt(f.UserID, 10), "source": f.Source,
+		"user_id": strconv.FormatInt(f.UserID, 10), "kind": f.Kind, "source": f.Source,
 		"price_paid": f.PricePaid, "days": f.Days, "active": f.Active,
 		"created_at": f.CreatedAt, "expired": f.Expired(now),
 		"item_title": f.ItemTitle, "preview_key": f.PreviewKey,

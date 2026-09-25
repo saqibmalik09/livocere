@@ -205,7 +205,7 @@ func (s *Store) listEdges(ctx context.Context, where, other string, userID int64
 		var e FollowEdge
 		if err := rows.Scan(&e.Author.ID, &e.Author.Username, &e.Author.FullName, &e.Author.AvatarURL,
 			&e.Author.Verified, &e.Author.FollowerCount, &e.Author.Status,
-			&e.Author.FrameKey, &e.Author.FrameMime, &e.CreatedAt); err != nil {
+			&e.Author.FrameKey, &e.Author.FrameMime, &e.Author.BadgeKey, &e.Author.BadgeMime, &e.CreatedAt); err != nil {
 			return nil, "", err
 		}
 		out = append(out, e)

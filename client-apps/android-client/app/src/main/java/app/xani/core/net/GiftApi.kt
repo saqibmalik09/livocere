@@ -33,6 +33,14 @@ data class GiftData(
             animationUrl.endsWith(".json", ignoreCase = true))
     val isStill: Boolean get() = animationUrl.isEmpty() || animationMime.startsWith("image/")
 
+    /**
+     * An animation uploaded as WebP / GIF / APNG: played by the platform image
+     * decoder. A still uploaded the same way costs one extra probe and then
+     * draws as the still it is.
+     */
+    val isAnimatedImage: Boolean get() = animationUrl.isNotEmpty() &&
+        animationMime.startsWith("image/") && !animationMime.contains("svg+xml")
+
     companion object {
         val Empty = GiftData(0L, 0L, "", 0L, "", "", "", "", "", 0, false)
         fun from(json: JSONObject) = GiftData(
@@ -105,6 +113,30 @@ data class LiveGiftEvent(
             combo = json.int("combo", 1),
             totalCoins = json.long("total_coins"),
             roomCoins = json.long("room_coins"),
+            atMs = json.long("at_ms"),
+        )
+    }
+}
+
+/**
+ * Someone with an active entrance effect walked into the room: everyone plays
+ * their effect for a few seconds. Quiet joins never produce this frame.
+ */
+@Immutable
+data class LiveEnterEvent(
+    val roomId: Long,
+    val user: LivePersonData,
+    /** The entrance asset; key or absolute URL, resolved like avatars. */
+    val entranceUrl: String,
+    val entranceMime: String,
+    val atMs: Long,
+) {
+    companion object {
+        fun from(json: JSONObject) = LiveEnterEvent(
+            roomId = json.id("room_id"),
+            user = LivePersonData.from(json.obj("user") ?: JSONObject()),
+            entranceUrl = json.str("entrance_url"),
+            entranceMime = json.str("entrance_mime"),
             atMs = json.long("at_ms"),
         )
     }

@@ -338,7 +338,12 @@ internal object SvgaLoader {
             when (wire) {
                 0 -> varint()
                 1 -> pos += 8
-                2 -> pos += varint().toInt()
+                // Two steps on purpose: `pos += varint()` reads the OLD pos
+                // before varint() advances it, silently dropping the length
+                // byte(s) and desyncing the reader — which made every SVGA 2.0
+                // file (they all open with a skipped `version` string) fail to
+                // decode and play as a frozen still.
+                2 -> { val n = varint().toInt(); pos += n }
                 5 -> pos += 4
                 else -> throw IllegalStateException("wire $wire")
             }

@@ -70,9 +70,12 @@ func (s *Store) PricesByItems(ctx context.Context, itemIDs []int64) (map[int64][
 // UserFrame is one owned frame: bought or granted, active or parked, and —
 // once expires_at passes — expired. Item fields are joined for rendering.
 type UserFrame struct {
-	ID        int64      `json:"id,string"`
-	UserID    int64      `json:"user_id,string"`
-	ItemID    int64      `json:"item_id,string"`
+	ID     int64  `json:"id,string"`
+	UserID int64  `json:"user_id,string"`
+	ItemID int64  `json:"item_id,string"`
+	// Kind mirrors the item's kind (frame · badge · entrance): the active-slot
+	// rule is per kind, and every people query filters on it.
+	Kind      string     `json:"kind"`
 	Source    string     `json:"source"`
 	PricePaid int64      `json:"price_paid"`
 	Days      int        `json:"days"`
@@ -94,12 +97,12 @@ func (f UserFrame) Expired(now time.Time) bool {
 	return f.ExpiresAt != nil && f.ExpiresAt.Before(now)
 }
 
-const userFrameCols = `f.id, f.user_id, f.item_id, f.source, f.price_paid, f.days, f.active, f.expires_at, f.created_at,
+const userFrameCols = `f.id, f.user_id, f.item_id, f.kind, f.source, f.price_paid, f.days, f.active, f.expires_at, f.created_at,
 	i.title, i.preview_key, i.asset_key, i.asset_mime`
 
 func scanUserFrame(row rowScanner) (UserFrame, error) {
 	var f UserFrame
-	err := row.Scan(&f.ID, &f.UserID, &f.ItemID, &f.Source, &f.PricePaid, &f.Days, &f.Active, &f.ExpiresAt, &f.CreatedAt,
+	err := row.Scan(&f.ID, &f.UserID, &f.ItemID, &f.Kind, &f.Source, &f.PricePaid, &f.Days, &f.Active, &f.ExpiresAt, &f.CreatedAt,
 		&f.ItemTitle, &f.PreviewKey, &f.AssetKey, &f.AssetMime)
 	return f, err
 }
@@ -143,11 +146,12 @@ func (s *Store) PurchaseFrame(ctx context.Context, in PurchaseFrameInput) (Purch
 	var days int
 	var price int64
 	var status int16
+	var kind string
 	err = tx.QueryRow(ctx,
-		`SELECT p.days, p.coin_price, i.status
+		`SELECT p.days, p.coin_price, i.status, i.kind
 		 FROM store_item_prices p JOIN store_items i ON i.id = p.item_id
 		 WHERE p.id = $1 AND p.item_id = $2`, in.PriceID, in.ItemID,
-	).Scan(&days, &price, &status)
+	).Scan(&days, &price, &status, &kind)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && status != GiftStatusActive) {
 		return PurchaseFrameResult{}, ErrFrameUnavailable
 	}
@@ -158,12 +162,12 @@ func (s *Store) PurchaseFrame(ctx context.Context, in PurchaseFrameInput) (Purch
 	// Ownership row first: a replayed idem_key short-circuits before money.
 	var frameID int64
 	err = tx.QueryRow(ctx,
-		`INSERT INTO user_frames (id, user_id, item_id, source, price_paid, days, active, expires_at, idem_key)
-		 VALUES ($1, $2, $3, 'purchase', $4, $5, FALSE,
-		         CASE WHEN $5::int > 0 THEN now() + make_interval(days => $5::int) END, $6)
+		`INSERT INTO user_frames (id, user_id, item_id, kind, source, price_paid, days, active, expires_at, idem_key)
+		 VALUES ($1, $2, $3, $4, 'purchase', $5, $6, FALSE,
+		         CASE WHEN $6::int > 0 THEN now() + make_interval(days => $6::int) END, $7)
 		 ON CONFLICT (idem_key) WHERE idem_key <> '' DO NOTHING
 		 RETURNING id`,
-		in.ID, in.UserID, in.ItemID, price, days, in.IdemKey,
+		in.ID, in.UserID, in.ItemID, kind, price, days, in.IdemKey,
 	).Scan(&frameID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		_ = tx.Rollback(ctx)
@@ -217,10 +221,11 @@ func (s *Store) PurchaseFrame(ctx context.Context, in PurchaseFrameInput) (Purch
 		return PurchaseFrameResult{}, err
 	}
 
-	// The new frame takes the active slot; the old one parks, still owned.
+	// The new item takes its kind's active slot; the old one of the SAME kind
+	// parks, still owned. A frame purchase never takes a badge off.
 	if _, err = tx.Exec(ctx,
-		`UPDATE user_frames SET active = FALSE WHERE user_id = $1 AND active AND id <> $2`,
-		in.UserID, frameID); err != nil {
+		`UPDATE user_frames SET active = FALSE WHERE user_id = $1 AND kind = $2 AND active AND id <> $3`,
+		in.UserID, kind, frameID); err != nil {
 		return PurchaseFrameResult{}, err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE user_frames SET active = TRUE WHERE id = $1`, frameID); err != nil {
@@ -255,16 +260,17 @@ func (s *Store) GrantFrame(ctx context.Context, id, userID, itemID int64, days i
 	defer tx.Rollback(ctx) //nolint:errcheck
 	var frameID int64
 	if err = tx.QueryRow(ctx,
-		`INSERT INTO user_frames (id, user_id, item_id, source, price_paid, days, active, expires_at)
-		 VALUES ($1, $2, $3, 'admin', 0, $4, FALSE,
-		         CASE WHEN $4::int > 0 THEN now() + make_interval(days => $4::int) END)
+		`INSERT INTO user_frames (id, user_id, item_id, kind, source, price_paid, days, active, expires_at)
+		 VALUES ($1, $2, $3, $4, 'admin', 0, $5, FALSE,
+		         CASE WHEN $5::int > 0 THEN now() + make_interval(days => $5::int) END)
 		 RETURNING id`,
-		id, userID, itemID, days,
+		id, userID, itemID, kind, days,
 	).Scan(&frameID); err != nil {
 		return UserFrame{}, err
 	}
 	if _, err = tx.Exec(ctx,
-		`UPDATE user_frames SET active = FALSE WHERE user_id = $1 AND active AND id <> $2`, userID, frameID); err != nil {
+		`UPDATE user_frames SET active = FALSE WHERE user_id = $1 AND kind = $2 AND active AND id <> $3`,
+		userID, kind, frameID); err != nil {
 		return UserFrame{}, err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE user_frames SET active = TRUE WHERE id = $1`, frameID); err != nil {
@@ -285,9 +291,10 @@ func (s *Store) ActivateFrame(ctx context.Context, userID, frameID int64) (UserF
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 	var expires *time.Time
+	var kind string
 	err = tx.QueryRow(ctx,
-		`SELECT expires_at FROM user_frames WHERE id = $1 AND user_id = $2 FOR UPDATE`,
-		frameID, userID).Scan(&expires)
+		`SELECT expires_at, kind FROM user_frames WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+		frameID, userID).Scan(&expires, &kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return UserFrame{}, ErrNotFound
 	}
@@ -298,7 +305,8 @@ func (s *Store) ActivateFrame(ctx context.Context, userID, frameID int64) (UserF
 		return UserFrame{}, ErrFrameUnavailable
 	}
 	if _, err = tx.Exec(ctx,
-		`UPDATE user_frames SET active = FALSE WHERE user_id = $1 AND active AND id <> $2`, userID, frameID); err != nil {
+		`UPDATE user_frames SET active = FALSE WHERE user_id = $1 AND kind = $2 AND active AND id <> $3`,
+		userID, kind, frameID); err != nil {
 		return UserFrame{}, err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE user_frames SET active = TRUE WHERE id = $1`, frameID); err != nil {
@@ -366,21 +374,23 @@ func (s *Store) MyFrames(ctx context.Context, userID int64) ([]UserFrame, error)
 	return out, rows.Err()
 }
 
-// FrameBrief is the two fields every avatar needs to draw a person's frame.
+// FrameBrief is what an avatar (or a room) needs to render one worn item.
 type FrameBrief struct {
+	Kind      string
 	AssetKey  string
 	AssetMime string
 }
 
-// ActiveFrames answers "what frame is each of these people wearing" for a
-// page of user ids in one indexed read. Expired actives read as bare.
-func (s *Store) ActiveFrames(ctx context.Context, ids []int64) (map[int64]FrameBrief, error) {
-	out := make(map[int64]FrameBrief, len(ids))
+// ActiveItems answers "what is each of these people wearing" — every active,
+// unexpired kind (frame, badge, entrance) — for a page of user ids in one
+// indexed read. Keyed userID → kind → brief.
+func (s *Store) ActiveItems(ctx context.Context, ids []int64) (map[int64]map[string]FrameBrief, error) {
+	out := make(map[int64]map[string]FrameBrief, len(ids))
 	if len(ids) == 0 {
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT f.user_id, i.asset_key, i.asset_mime
+		`SELECT f.user_id, f.kind, i.asset_key, i.asset_mime
 		 FROM user_frames f JOIN store_items i ON i.id = f.item_id
 		 WHERE f.user_id = ANY($1) AND f.active
 		   AND (f.expires_at IS NULL OR f.expires_at > now())`, ids)
@@ -391,10 +401,15 @@ func (s *Store) ActiveFrames(ctx context.Context, ids []int64) (map[int64]FrameB
 	for rows.Next() {
 		var id int64
 		var b FrameBrief
-		if err := rows.Scan(&id, &b.AssetKey, &b.AssetMime); err != nil {
+		if err := rows.Scan(&id, &b.Kind, &b.AssetKey, &b.AssetMime); err != nil {
 			return nil, err
 		}
-		out[id] = b
+		m := out[id]
+		if m == nil {
+			m = make(map[string]FrameBrief, 3)
+			out[id] = m
+		}
+		m[b.Kind] = b
 	}
 	return out, rows.Err()
 }
@@ -441,7 +456,7 @@ func (s *Store) ListFramePurchases(ctx context.Context, f FramePurchaseFilter) (
 	out := make([]UserFrame, 0, f.Limit)
 	for rows.Next() {
 		var f UserFrame
-		if err := rows.Scan(&f.ID, &f.UserID, &f.ItemID, &f.Source, &f.PricePaid, &f.Days, &f.Active, &f.ExpiresAt, &f.CreatedAt,
+		if err := rows.Scan(&f.ID, &f.UserID, &f.ItemID, &f.Kind, &f.Source, &f.PricePaid, &f.Days, &f.Active, &f.ExpiresAt, &f.CreatedAt,
 			&f.ItemTitle, &f.PreviewKey, &f.AssetKey, &f.AssetMime, &f.Username, &f.FullName); err != nil {
 			return nil, err
 		}

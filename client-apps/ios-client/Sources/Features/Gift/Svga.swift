@@ -322,7 +322,12 @@ final class SvgaLoader {
             switch wire {
             case 0: _ = try varint()
             case 1: pos += 8
-            case 2: pos += Int(try varint())
+            // Two steps on purpose: the length varint advances pos itself, and
+            // folding it into `pos +=` must never capture pos before that
+            // advance (the Kotlin twin had exactly that desync bug).
+            case 2:
+                let n = Int(try varint())
+                pos += n
             case 5: pos += 4
             default: throw SvgaError.malformed
             }
