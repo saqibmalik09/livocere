@@ -80,6 +80,7 @@ enum class ProfileRoute {
     Password,
     Stats,
     Visits,
+    Frames,
 }
 
 /** One grid cell. [views] doubles as the searchable label; [likes] is the count shown. */

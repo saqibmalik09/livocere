@@ -94,6 +94,9 @@ object Xani {
     /** Typed live gift catalog, send and ledger endpoints. */
     val gifts: GiftApi get() = GiftApi(api)
 
+    /** Typed avatar-frames shop endpoints. */
+    val frames: FramesApi get() = FramesApi(api)
+
     fun init(context: Context, googleProvider: GoogleIdTokenProvider = NoGoogleSignIn) {
         if (initialized) return
         synchronized(this) {

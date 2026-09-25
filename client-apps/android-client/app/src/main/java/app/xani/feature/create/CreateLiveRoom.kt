@@ -58,6 +58,7 @@ import app.xani.feature.gift.rememberGiftOverlayState
 import app.xani.feature.inbox.CameraPreview
 import app.xani.feature.main.GamesMark
 import app.xani.i18n.Copy
+import app.xani.ui.components.KeepScreenOn
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
@@ -76,6 +77,9 @@ internal fun CreateLiveRoom(
     onEnd: () -> Unit,
 ) {
     var elapsed by remember { mutableIntStateOf(0) }
+    // Hosting holds the screen awake: a sleeping phone stops the camera and
+    // freezes the broadcast for everyone watching.
+    KeepScreenOn()
     // The broadcast itself: the session owns the room, the SFU seat and the
     // camera once it publishes; this screen renders it. Ending here ends it
     // for every viewer, and leaving the screen never leaves a ghost room.

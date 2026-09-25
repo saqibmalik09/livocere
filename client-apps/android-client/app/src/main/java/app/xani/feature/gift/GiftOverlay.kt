@@ -403,7 +403,7 @@ private fun GiftBanner(b: GiftOverlayState.Banner, copy: Copy) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(rdp(8)),
     ) {
-        PersonAvatar(b.sender.id, senderName, b.sender.avatarUrl, rdp(34))
+        PersonAvatar(b.sender.id, senderName, b.sender.avatarUrl, rdp(34), frameUrl = b.sender.frameUrl, frameMime = b.sender.frameMime)
         Column(Modifier.weight(1f, fill = false)) {
             XaniText(senderName, Type.LabelBold, color = Color.White, fontSizeOverride = 12f, maxLines = 1, overflow = TextOverflow.Ellipsis)
             XaniText(

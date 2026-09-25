@@ -246,6 +246,15 @@ func (s *Service) split(ctx context.Context) (bps int, platformID int64) {
 	return bps, v.(int64)
 }
 
+// PlatformAccount is the account store purchases (frames, VIP…) are booked
+// to — the same resolution as the gift cut (settings override, then the first
+// superadmin), on the same cache, so "the administrator" is one account
+// everywhere money lands.
+func (s *Service) PlatformAccount(ctx context.Context) int64 {
+	_, id := s.split(ctx)
+	return id
+}
+
 func newGiftState() *giftState {
 	return &giftState{
 		// Ten a second sustained, thirty in a burst, per sender: a lucky combo

@@ -20,6 +20,10 @@ const (
 	// platform account's ledger only (its wallets row is never updated: see
 	// PlatformLedgerTotals).
 	WalletPlatformCut int16 = 8
+	// WalletFramePurchase is a store purchase (avatar frame, VIP, …): coins
+	// leave the buyer here and land on the platform account as a
+	// WalletPlatformCut ledger row, same shape as the gift cut.
+	WalletFramePurchase int16 = 9
 )
 
 // Balance is the wallet row clients render.

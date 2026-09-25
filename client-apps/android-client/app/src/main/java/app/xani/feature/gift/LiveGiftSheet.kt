@@ -564,7 +564,7 @@ private fun ReceiverRow(people: List<LivePersonData>, receiverId: Long, copy: Co
                         .pressable(pressedScale = 0.92f, onClick = { onPick(p.id) }),
                     contentAlignment = Alignment.Center,
                 ) {
-                    PersonAvatar(p.id, name, p.avatarUrl, rdp(40))
+                    PersonAvatar(p.id, name, p.avatarUrl, rdp(40), frameUrl = p.frameUrl, frameMime = p.frameMime)
                     if (p.role == "host") {
                         Box(
                             Modifier

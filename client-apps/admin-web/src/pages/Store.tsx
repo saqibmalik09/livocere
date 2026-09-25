@@ -33,6 +33,25 @@ type StoreItem = {
   category_title?: string
 }
 
+type ItemPrice = {
+  id?: string
+  days: number
+  coin_price: number
+}
+
+type ItemRow = { item: StoreItem; prices: ItemPrice[] }
+
+/** The usual packages, one tap each; anything else via “+ Custom days”. */
+const PRESET_DAYS: Array<[number, string]> = [
+  [1, '1 day'],
+  [7, '1 week'],
+  [30, '1 month'],
+  [90, '3 months'],
+]
+
+const dayLabel = (d: number) =>
+  d === 0 ? 'Permanent' : PRESET_DAYS.find(([v]) => v === d)?.[1] || `${d} days`
+
 const ITEM_KINDS: Array<[string, string]> = [
   ['frame', 'Avatar frame'],
   ['vip', 'VIP'],
@@ -372,7 +391,7 @@ export function StorePage() {
  */
 function ItemsPanel({ category }: { category: StoreCat }) {
   const { mediaBase } = useAuth()
-  const [items, setItems] = useState<StoreItem[]>([])
+  const [items, setItems] = useState<ItemRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [ok, setOk] = useState('')
@@ -391,12 +410,13 @@ function ItemsPanel({ category }: { category: StoreCat }) {
   const [assetKey, setAssetKey] = useState('')
   const [assetMime, setAssetMime] = useState('')
   const [assetName, setAssetName] = useState('')
+  const [packages, setPackages] = useState<ItemPrice[]>([])
   const previewRef = useRef<HTMLInputElement>(null)
   const assetRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
-    const r = await get<ListResp<StoreItem>>(`/v1/admin/store-items?category_id=${category.id}`)
+    const r = await get<ListResp<ItemRow>>(`/v1/admin/store-items?category_id=${category.id}`)
     setLoading(false)
     if (!r.ok) {
       setError(r.message)
@@ -409,7 +429,8 @@ function ItemsPanel({ category }: { category: StoreCat }) {
     void load()
   }, [load])
 
-  const fillForm = (it: StoreItem | null) => {
+  const fillForm = (it: StoreItem | null, prices: ItemPrice[] = []) => {
+    setPackages(prices.map((p) => ({ days: p.days, coin_price: p.coin_price })))
     setKind(it?.kind || 'frame')
     setTitle(it?.title || '')
     setDescription(it?.description || '')
@@ -431,10 +452,10 @@ function ItemsPanel({ category }: { category: StoreCat }) {
     setOk('')
   }
 
-  const startEdit = (it: StoreItem) => {
+  const startEdit = (row: ItemRow) => {
     setCreating(false)
-    setEditing(it)
-    fillForm(it)
+    setEditing(row.item)
+    fillForm(row.item, row.prices)
     setError('')
     setOk('')
   }
@@ -500,6 +521,7 @@ function ItemsPanel({ category }: { category: StoreCat }) {
       asset_key: assetKey,
       asset_mime: assetMime,
       sort_order: editing?.sort_order ?? 0,
+      prices: packages,
     }
     const r = creating
       ? await post<StoreItem>('/v1/admin/store-items', body)
@@ -512,7 +534,7 @@ function ItemsPanel({ category }: { category: StoreCat }) {
     setOk(creating ? 'Item created.' : 'Saved.')
     setCreating(false)
     setEditing(r.data)
-    fillForm(r.data)
+    fillForm(r.data, packages)
     await load()
   }
 
@@ -549,22 +571,24 @@ function ItemsPanel({ category }: { category: StoreCat }) {
           <PageLoader label="Loading items…" />
         ) : (
           <div className="role-list">
-            {items.map((it) => (
+            {items.map((row) => (
               <button
-                key={it.id}
+                key={row.item.id}
                 type="button"
-                className={`role-row${editing?.id === it.id ? ' is-active' : ''}`}
-                onClick={() => startEdit(it)}
+                className={`role-row${editing?.id === row.item.id ? ' is-active' : ''}`}
+                onClick={() => startEdit(row)}
               >
                 <div className="sticker-thumb">
-                  {it.preview_key ? <img src={mediaUrl(mediaBase, it.preview_key)} alt="" /> : null}
+                  {row.item.preview_key ? <img src={mediaUrl(mediaBase, row.item.preview_key)} alt="" /> : null}
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontWeight: 700, fontSize: 14 }}>{it.title}</div>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>{row.item.title}</div>
                   <div className="muted" style={{ fontSize: 12 }}>
-                    {kindLabel(it.kind)} · {it.coin_price} coins ·{' '}
-                    {it.duration_days > 0 ? `${it.duration_days} days` : 'permanent'} ·{' '}
-                    {it.status === 1 ? 'Active' : 'Off'}
+                    {kindLabel(row.item.kind)} ·{' '}
+                    {row.prices.length > 0
+                      ? row.prices.map((p) => `${dayLabel(p.days)} ${p.coin_price}c`).join(' · ')
+                      : `${row.item.coin_price} coins`}{' '}
+                    · {row.item.status === 1 ? 'Active' : 'Off'}
                   </div>
                 </div>
               </button>
@@ -616,6 +640,73 @@ function ItemsPanel({ category }: { category: StoreCat }) {
                 <option value={0}>Inactive</option>
               </select>
             </label>
+            <div className="field-label" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span>Duration packages (what users buy)</span>
+              {packages.map((p, i) => (
+                <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <input
+                    type="number"
+                    min={0}
+                    value={String(p.days)}
+                    onChange={(e) => {
+                      const v = Math.max(0, Number(e.target.value) || 0)
+                      setPackages((list) => list.map((x, j) => (j === i ? { ...x, days: v } : x)))
+                    }}
+                    style={{ ...selectStyle, width: 90 }}
+                  />
+                  <span className="muted" style={{ fontSize: 12, width: 76 }}>
+                    {dayLabel(p.days)}
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={String(p.coin_price)}
+                    onChange={(e) => {
+                      const v = Math.max(0, Number(e.target.value) || 0)
+                      setPackages((list) => list.map((x, j) => (j === i ? { ...x, coin_price: v } : x)))
+                    }}
+                    style={{ ...selectStyle, width: 110 }}
+                  />
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    coins
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    style={{ minWidth: 0, padding: '0 8px' }}
+                    onClick={() => setPackages((list) => list.filter((_, j) => j !== i))}
+                  >
+                    ✕
+                  </Button>
+                </div>
+              ))}
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {PRESET_DAYS.map(([d, label]) => (
+                  <Button
+                    key={d}
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={packages.some((p) => p.days === d)}
+                    onClick={() => setPackages((list) => [...list, { days: d, coin_price: price || 0 }])}
+                  >
+                    + {label}
+                  </Button>
+                ))}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setPackages((list) => [...list, { days: 0, coin_price: price || 0 }])}
+                >
+                  + Custom days
+                </Button>
+              </div>
+              <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>
+                Each package is one buyable option: its days (0 = permanent) and its own price.
+              </span>
+            </div>
             <div className="brand-pick">
               <span className="brand-label">Preview image (shop card)</span>
               <button

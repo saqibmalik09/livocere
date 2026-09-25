@@ -57,6 +57,146 @@ type DeviceUser = {
 
 type ListResp<T> = { items: T[] }
 
+type FrameCat = { id: string; title: string; status: number }
+
+type FrameItemRow = {
+  item: { id: string; category_id: string; title: string; preview_key: string; status: number }
+  prices: Array<{ days: number; coin_price: number }>
+}
+
+const frameDayLabel = (d: number) =>
+  d === 0 ? 'Permanent' : d === 1 ? '1 day' : d === 7 ? '1 week' : d === 30 ? '1 month' : d === 90 ? '3 months' : `${d} days`
+
+/**
+ * Grant a frame from the dashboard: category → frame → duration → assign.
+ * The grant is free (source=admin), the user wears it at once, and it shows
+ * up both in their own listing and on the Frame purchases log.
+ */
+function AssignFrameCard({ userId }: { userId: string }) {
+  const { mediaBase } = useAuth()
+  const [cats, setCats] = useState<FrameCat[]>([])
+  const [rows, setRows] = useState<FrameItemRow[]>([])
+  const [catId, setCatId] = useState('')
+  const [itemId, setItemId] = useState('')
+  const [days, setDays] = useState<string>('')
+  const [customDays, setCustomDays] = useState('7')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
+
+  useEffect(() => {
+    void (async () => {
+      const [c, i] = await Promise.all([
+        get<ListResp<FrameCat>>('/v1/admin/store-categories?status=1'),
+        get<ListResp<FrameItemRow>>('/v1/admin/store-items?kind=frame&status=1'),
+      ])
+      if (c.ok) setCats(c.data.items || [])
+      if (i.ok) setRows(i.data.items || [])
+    })()
+  }, [])
+
+  const inCat = rows.filter((r) => !catId || r.item.category_id === catId)
+  const picked = rows.find((r) => r.item.id === itemId)
+  const previewUrl = picked?.item.preview_key ? mediaUrl(mediaBase, picked.item.preview_key) : ''
+  const effectiveDays = days === 'custom' ? Math.max(0, Number(customDays) || 0) : Number(days)
+
+  const assign = async () => {
+    if (!picked || days === '') return
+    setBusy(true)
+    setErr('')
+    setMsg('')
+    const r = await post(`/v1/admin/users/${userId}/frame`, { item_id: picked.item.id, days: effectiveDays })
+    setBusy(false)
+    if (!r.ok) {
+      setErr(r.message)
+      return
+    }
+    setMsg(`Assigned “${picked.item.title}” for ${frameDayLabel(effectiveDays)}.`)
+  }
+
+  return (
+    <Card title="Assign frame">
+      {err ? <div className="err-banner">{err}</div> : null}
+      {msg ? <div className="ok-banner">{msg}</div> : null}
+      <div className="accounts-wallet-fields">
+        <label className="field-label">
+          Category
+          <select
+            value={catId}
+            onChange={(e) => {
+              setCatId(e.target.value)
+              setItemId('')
+            }}
+            style={{ height: 36, borderRadius: 8, border: '1px solid var(--line)', padding: '0 10px' }}
+          >
+            <option value="">All categories</option>
+            {cats.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field-label">
+          Frame
+          <select
+            value={itemId}
+            onChange={(e) => {
+              setItemId(e.target.value)
+              setDays('')
+            }}
+            style={{ height: 36, borderRadius: 8, border: '1px solid var(--line)', padding: '0 10px' }}
+          >
+            <option value="">Choose a frame…</option>
+            {inCat.map((r) => (
+              <option key={r.item.id} value={r.item.id}>
+                {r.item.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field-label">
+          Duration
+          <select
+            value={days}
+            onChange={(e) => setDays(e.target.value)}
+            disabled={!picked}
+            style={{ height: 36, borderRadius: 8, border: '1px solid var(--line)', padding: '0 10px' }}
+          >
+            <option value="">Choose duration…</option>
+            {(picked?.prices || []).map((p) => (
+              <option key={p.days} value={String(p.days)}>
+                {frameDayLabel(p.days)}
+              </option>
+            ))}
+            <option value="custom">Custom days…</option>
+          </select>
+        </label>
+        {days === 'custom' ? (
+          <Field
+            label="Days (0 = permanent)"
+            type="number"
+            min={0}
+            value={customDays}
+            onChange={(e) => setCustomDays(e.target.value)}
+          />
+        ) : null}
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 10 }}>
+        {previewUrl ? (
+          <img src={previewUrl} alt="" style={{ width: 44, height: 44, borderRadius: '50%', objectFit: 'cover' }} />
+        ) : null}
+        <Button size="sm" loading={busy} disabled={!picked || days === ''} onClick={() => void assign()}>
+          Assign frame
+        </Button>
+      </div>
+      <p className="muted" style={{ fontSize: 12, marginBottom: 0 }}>
+        Free grant — no coins move. It becomes the user's active frame and is logged under Frame purchases.
+      </p>
+    </Card>
+  )
+}
+
 const genderLabel = (g: number) => (['—', 'Male', 'Female', 'Prefer not'][g] ?? '—')
 const platformLabel = (p: number) => (['?', 'Android', 'iOS', 'Web'][p] ?? '?')
 const stateLabel = (h: Hit) => {
@@ -461,6 +601,8 @@ export function AccountsPage() {
                 </Button>
               </Card>
             ) : null}
+
+            {can('finance.manage_store') ? <AssignFrameCard userId={user.id} /> : null}
 
             <Card title="Moderation">
               <div className="accounts-actions">

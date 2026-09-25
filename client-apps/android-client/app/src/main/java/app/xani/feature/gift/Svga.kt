@@ -98,7 +98,15 @@ internal object SvgaLoader {
     @Volatile
     var screenWidthPx: Int = 1080
 
-    fun cached(url: String): SvgaMovie? = synchronized(cache) { cache.get(url) }
+    // Catalog URLs are absolute when the server has a media base configured;
+    // otherwise they are bare storage keys ("gf/1/anim.svga"). Every entry
+    // point resolves through the media config, so the cache key, the download
+    // and the decode all see the same absolute URL — a bare key must animate,
+    // not 404 into the still fallback.
+    fun cached(url: String): SvgaMovie? {
+        val u = giftImageUrl(url)
+        return synchronized(cache) { cache.get(u) }
+    }
 
     /** Warms disk + memory for a gift the room is likely to see. */
     fun prefetch(url: String) {
@@ -106,10 +114,11 @@ internal object SvgaLoader {
         scope.launch { load(url) }
     }
 
-    /** Decoded movie for [url]; null when the file is missing or not SVGA 2.0. */
-    suspend fun load(url: String): SvgaMovie? {
+    /** Decoded movie for [url]; null when the file is missing or not SVGA. */
+    suspend fun load(rawUrl: String): SvgaMovie? {
+        val url = giftImageUrl(rawUrl)
         if (url.isEmpty()) return null
-        cached(url)?.let { return it }
+        synchronized(cache) { cache.get(url) }?.let { return it }
         // A file that does not decode is not retried for a minute: one bad
         // upload must not cost every viewer a re-download per gift. A download
         // that merely failed (weak network) is retried after a few seconds —
@@ -202,12 +211,15 @@ internal object SvgaLoader {
         if (fps <= 0) fps = 20
 
         // 1.x keeps images as zip entries; movie.spec maps key → entry name.
+        // Some packs inline the PNG itself as base64 in the spec instead —
+        // both dialects must draw, or the gift is a frozen box.
         val images = HashMap<String, ByteArray>()
         val imgJson = root.optJSONObject("images")
         if (imgJson != null) {
             for (k in imgJson.keys()) {
                 val v = imgJson.optString(k)
-                val bytes = files[v] ?: files["$v.png"] ?: files[k] ?: files["$k.png"] ?: continue
+                val bytes = files[v] ?: files["$v.png"] ?: files[k] ?: files["$k.png"]
+                    ?: inlineImage(v) ?: continue
                 images[k] = bytes
             }
         } else {
@@ -246,6 +258,17 @@ internal object SvgaLoader {
             sprites.add(RawSprite(sp.optString("imageKey"), list))
         }
         return buildMovie(vw, vh, fps, frames, images, sprites, audioKey = null)
+    }
+
+    /** Base64-inlined PNG in a 1.x movie.spec; null when [v] is a file name. */
+    private fun inlineImage(v: String): ByteArray? {
+        if (v.length < 64) return null
+        return try {
+            val b = android.util.Base64.decode(v, android.util.Base64.DEFAULT)
+            if (b.size > 8 && b[0] == 0x89.toByte() && b[1] == 'P'.code.toByte()) b else null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun inflate(z: ByteArray): ByteArray? {

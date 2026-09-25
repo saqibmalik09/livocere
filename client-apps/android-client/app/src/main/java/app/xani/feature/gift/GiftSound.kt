@@ -29,10 +29,13 @@ internal object GiftSound {
     @Volatile
     var muted: Boolean = false
 
-    fun prefetch(url: String) = AssetCache.prefetch(url)
+    fun prefetch(url: String) = AssetCache.prefetch(giftImageUrl(url))
 
     /** Play [url] once; a later call replaces the current sound. */
-    fun play(url: String, maxMs: Long) {
+    fun play(rawUrl: String, maxMs: Long) {
+        // A bare storage key resolves through the media config like every
+        // other catalog asset; a relative path must not fail the download.
+        val url = giftImageUrl(rawUrl)
         if (url.isEmpty() || muted) return
         val file = AssetCache.cached(url) ?: run { AssetCache.prefetch(url); return }
         current?.cancel()

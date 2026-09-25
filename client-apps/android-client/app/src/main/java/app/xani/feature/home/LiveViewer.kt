@@ -78,8 +78,10 @@ import app.xani.feature.gift.formatCoins
 import app.xani.feature.gift.rememberGiftOverlayState
 import app.xani.feature.main.GamesMark
 import app.xani.feature.social.FollowStore
+import app.xani.feature.social.FrameStore
 import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
+import app.xani.ui.components.KeepScreenOn
 import app.xani.ui.components.LiveSheet
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -162,7 +164,12 @@ internal fun LiveViewerScreen(
         r?.value?.let { p ->
             hostPerson = p
             FollowStore.learn(listOf(p))
+            FrameStore.learn(p.id, p.frameUrl, p.frameMime)
         }
+    }
+    // The room payload carries the host's frame; every avatar of them rings.
+    LaunchedEffect(session?.room?.host) {
+        session?.room?.host?.let { h -> if (h.id != 0L) FrameStore.learn(h.id, h.frameUrl, h.frameMime) }
     }
     LaunchedEffect(composing) {
         if (composing) {
@@ -200,6 +207,10 @@ internal fun LiveViewerScreen(
         }
     }
 
+    // Watching a broadcast holds the screen awake: no dim, no lock, no "the
+    // stream froze because the phone slept".
+    KeepScreenOn()
+
     val color = Color(stream.color)
     Box(
         Modifier
@@ -234,7 +245,20 @@ internal fun LiveViewerScreen(
                     audioRoom -> Unit // audio rooms keep the tinted wash; sound flows through the same seat
                     session.transport == "sfu" -> {
                         // Re-ask for the renderer when the media session or the host's track changes.
-                        val host = remember(session.roomId, session.mediaRev, session.room.hostId) { LiveSession.hostView(ctx) }
+                        var hostRetry by remember(session.roomId) { mutableIntStateOf(0) }
+                        val host = remember(session.roomId, session.mediaRev, session.room.hostId, hostRetry) {
+                            LiveSession.hostView(ctx)
+                        }
+                        // The track can land before the room says who the host
+                        // is (or a beat after the ask): while there is no
+                        // renderer, re-ask on a short clock instead of leaving
+                        // the viewer on the wash until some unrelated event.
+                        if (host == null) {
+                            LaunchedEffect(session.roomId, session.mediaRev, hostRetry) {
+                                kotlinx.coroutines.delay(600)
+                                hostRetry++
+                            }
+                        }
                         // Keyed on the renderer instance: AndroidView runs its factory
                         // once, so a rejoin (new room, new renderer) would otherwise
                         // keep painting the released one — a black host, at random.

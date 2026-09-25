@@ -147,7 +147,24 @@ func (h *handlers) storeItemsList(w http.ResponseWriter, r *http.Request, _ prin
 		httpx.WriteError(w, err)
 		return
 	}
-	httpx.WriteList(w, "OK", list, "")
+	ids := make([]int64, 0, len(list))
+	for _, it := range list {
+		ids = append(ids, it.ID)
+	}
+	prices, err := h.store.PricesByItems(r.Context(), ids)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	out := make([]map[string]any, 0, len(list))
+	for _, it := range list {
+		p := prices[it.ID]
+		if p == nil {
+			p = []store.ItemPrice{}
+		}
+		out = append(out, map[string]any{"item": it, "prices": p})
+	}
+	httpx.WriteList(w, "OK", out, "")
 }
 
 type storeItemReq struct {
@@ -163,6 +180,24 @@ type storeItemReq struct {
 	AssetMime    string `json:"asset_mime"`
 	Status       int16  `json:"status"`
 	SortOrder    int    `json:"sort_order"`
+	// Prices: the duration packages ("1 day 100", "7 days 500", custom…).
+	// The form submits the full set; nil leaves the stored set alone.
+	Prices []struct {
+		Days      int   `json:"days"`
+		CoinPrice int64 `json:"coin_price"`
+	} `json:"prices"`
+}
+
+// savePrices replaces an item's package list when the request carries one.
+func (h *handlers) savePrices(r *http.Request, itemID int64, req storeItemReq) error {
+	if req.Prices == nil {
+		return nil
+	}
+	prices := make([]store.ItemPrice, 0, len(req.Prices))
+	for _, p := range req.Prices {
+		prices = append(prices, store.ItemPrice{ID: h.ids(), Days: p.Days, CoinPrice: p.CoinPrice})
+	}
+	return h.store.ReplaceItemPrices(r.Context(), itemID, prices)
 }
 
 func (r storeItemReq) toItem(id int64) (store.StoreItem, error) {
@@ -197,6 +232,10 @@ func (h *handlers) storeItemCreate(w http.ResponseWriter, r *http.Request, _ pri
 	out, err := h.store.CreateStoreItem(r.Context(), it)
 	if err != nil {
 		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_item", err.Error()))
+		return
+	}
+	if err := h.savePrices(r, out.ID, req); err != nil {
+		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_prices", err.Error()))
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, "Item created.", out)
@@ -236,6 +275,10 @@ func (h *handlers) storeItemUpdate(w http.ResponseWriter, r *http.Request, _ pri
 		if prev.AssetKey != "" && prev.AssetKey != out.AssetKey {
 			_ = h.gifts.DropPrefixed(r.Context(), shopPrefix, prev.AssetKey)
 		}
+	}
+	if err := h.savePrices(r, out.ID, req); err != nil {
+		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_prices", err.Error()))
+		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, "Saved.", out)
 }

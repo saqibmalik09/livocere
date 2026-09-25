@@ -30,6 +30,10 @@ type PersonView struct {
 	Status string `json:"status,omitempty"`
 	// FollowingCount is only filled on the public profile read.
 	FollowingCount int32 `json:"following_count,omitempty"`
+	// FrameURL/FrameMime: the avatar frame this person is wearing (key or
+	// absolute; the client resolves keys the same way it does avatar_url).
+	FrameURL  string `json:"frame_url,omitempty"`
+	FrameMime string `json:"frame_mime,omitempty"`
 }
 
 // FollowView is the ack for a follow toggle: the caller's and the target's
@@ -98,11 +102,16 @@ func (s *Service) Person(ctx context.Context, viewerID, id int64) (PersonView, e
 	if err != nil {
 		return PersonView{}, err
 	}
+	frames, err := s.store.ActiveFrames(ctx, []int64{id})
+	if err != nil {
+		return PersonView{}, err
+	}
 	return PersonView{
 		ID: strconv.FormatInt(p.UserID, 10), Username: p.Username, FullName: p.FullName,
 		AvatarURL: p.AvatarURL, Verified: p.EmailVerified, Followers: p.FollowerCount,
 		Following: flags[id], FollowsYou: back[viewerID],
 		Bio: p.Bio, Status: p.Status, FollowingCount: p.FollowingCount,
+		FrameURL: frames[id].AssetKey, FrameMime: frames[id].AssetMime,
 	}, nil
 }
 
@@ -152,6 +161,7 @@ func (s *Service) people(ctx context.Context, viewerID int64, list []store.Autho
 			ID: strconv.FormatInt(a.ID, 10), Username: a.Username, FullName: a.FullName,
 			AvatarURL: a.AvatarURL, Verified: a.Verified, Followers: a.FollowerCount,
 			Following: following[a.ID], FollowsYou: followsYou[a.ID], Status: a.Status,
+			FrameURL: a.FrameKey, FrameMime: a.FrameMime,
 		})
 	}
 	return out, nil

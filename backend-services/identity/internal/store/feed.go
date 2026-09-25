@@ -90,15 +90,27 @@ type Author struct {
 	// Status is the one-line "what's on your mind": it belongs to the person,
 	// so it travels with them onto a card, a search hit or a chat header.
 	Status string
+	// FrameKey/FrameMime: the avatar frame the person is wearing (their one
+	// active, unexpired user_frames row). Travels with every people list so
+	// any avatar anywhere can draw the ring without another read.
+	FrameKey  string
+	FrameMime string
 }
 
-// authorCols is the Author projection; every people list uses it.
+// authorCols is the Author projection; every people list uses it. The frame
+// pair is a correlated probe on the partial one-active index — one row each,
+// pennies next to the join it rides on.
 const authorCols = `u.id, u.username, coalesce(p.full_name,''), coalesce(p.avatar_url,''),
-	u.email_verified_at IS NOT NULL, u.follower_count, coalesce(p.status,'')`
+	u.email_verified_at IS NOT NULL, u.follower_count, coalesce(p.status,''),
+	coalesce((SELECT si.asset_key FROM user_frames uf JOIN store_items si ON si.id = uf.item_id
+	          WHERE uf.user_id = u.id AND uf.active AND (uf.expires_at IS NULL OR uf.expires_at > now()) LIMIT 1), ''),
+	coalesce((SELECT si.asset_mime FROM user_frames uf JOIN store_items si ON si.id = uf.item_id
+	          WHERE uf.user_id = u.id AND uf.active AND (uf.expires_at IS NULL OR uf.expires_at > now()) LIMIT 1), '')`
 
 func scanAuthor(row rowScanner) (Author, error) {
 	var a Author
-	err := row.Scan(&a.ID, &a.Username, &a.FullName, &a.AvatarURL, &a.Verified, &a.FollowerCount, &a.Status)
+	err := row.Scan(&a.ID, &a.Username, &a.FullName, &a.AvatarURL, &a.Verified, &a.FollowerCount, &a.Status,
+		&a.FrameKey, &a.FrameMime)
 	return a, err
 }
 

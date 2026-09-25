@@ -1,0 +1,238 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"xani.dev/identity/internal/store"
+	"xani.dev/pkg/httpx"
+)
+
+// ─── The frames shop (signed-in users) ───────────────────────────────────────
+
+// frameItemView is one buyable frame with its duration packages.
+type frameItemView struct {
+	store.StoreItem
+	Prices []store.ItemPrice `json:"prices"`
+}
+
+// framesCatalog: GET /v1/store/frames — active frame items with their duration
+// packages, plus the active categories to group them under. Keys are storage
+// keys; the client resolves them like it does avatar_url.
+func (h *handlers) framesCatalog(w http.ResponseWriter, r *http.Request, _ principal) {
+	active := int16(store.GiftStatusActive)
+	items, err := h.store.ListStoreItems(r.Context(), store.StoreItemFilter{Kind: "frame", Status: &active})
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	ids := make([]int64, 0, len(items))
+	for _, it := range items {
+		ids = append(ids, it.ID)
+	}
+	prices, err := h.store.PricesByItems(r.Context(), ids)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	out := make([]frameItemView, 0, len(items))
+	for _, it := range items {
+		p := prices[it.ID]
+		if p == nil {
+			p = []store.ItemPrice{}
+		}
+		out = append(out, frameItemView{StoreItem: it, Prices: p})
+	}
+	cats, err := h.store.ListStoreCategories(r.Context(), &active)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
+		"categories": cats, "items": out,
+	})
+}
+
+// framesPurchase: POST /v1/store/frames/purchase
+// {"item_id","price_id","client_id"}. Coins leave the buyer, land on the
+// administrator's ledger, and the new frame takes the active slot. Idempotent
+// on client_id: a retried tap buys once. 409 insufficient_funds.
+func (h *handlers) framesPurchase(w http.ResponseWriter, r *http.Request, p principal) {
+	if h.ids == nil {
+		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "unavailable", "Service not ready."))
+		return
+	}
+	var req struct {
+		ItemID   string `json:"item_id"`
+		PriceID  string `json:"price_id"`
+		ClientID string `json:"client_id"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	itemID, _ := strconv.ParseInt(strings.TrimSpace(req.ItemID), 10, 64)
+	priceID, _ := strconv.ParseInt(strings.TrimSpace(req.PriceID), 10, 64)
+	if itemID < 1 || priceID < 1 {
+		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_frame", "Pick a frame and a duration."))
+		return
+	}
+	idem := strings.TrimSpace(req.ClientID)
+	if idem == "" || len(idem) > 64 {
+		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_client_id", "client_id is required."))
+		return
+	}
+	res, err := h.store.PurchaseFrame(r.Context(), store.PurchaseFrameInput{
+		ID:       h.ids(),
+		EntryIDs: [2]int64{h.ids(), h.ids()},
+		UserID:   p.UserID, ItemID: itemID, PriceID: priceID,
+		IdemKey:    "u" + strconv.FormatInt(p.UserID, 10) + ":" + idem,
+		PlatformID: h.live.PlatformAccount(r.Context()),
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrInsufficientFunds):
+			httpx.WriteError(w, httpx.E(http.StatusConflict, "insufficient_funds", "Not enough coins."))
+		case errors.Is(err, store.ErrFrameUnavailable):
+			httpx.WriteError(w, httpx.E(http.StatusNotFound, "frame_unavailable", "That frame is no longer available."))
+		default:
+			httpx.WriteError(w, err)
+		}
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Purchased.", map[string]any{
+		"frame":   frameView(res.Frame, time.Now()),
+		"applied": res.Applied,
+		"balance": map[string]int64{
+			"coins": res.Balance.Coins, "diamonds": res.Balance.Diamonds,
+			"beans": res.Balance.Beans, "rev": res.Balance.Rev,
+		},
+	})
+}
+
+// frameView decorates an owned frame with the read-time expired flag.
+func frameView(f store.UserFrame, now time.Time) map[string]any {
+	v := map[string]any{
+		"id": strconv.FormatInt(f.ID, 10), "item_id": strconv.FormatInt(f.ItemID, 10),
+		"user_id": strconv.FormatInt(f.UserID, 10), "source": f.Source,
+		"price_paid": f.PricePaid, "days": f.Days, "active": f.Active,
+		"created_at": f.CreatedAt, "expired": f.Expired(now),
+		"item_title": f.ItemTitle, "preview_key": f.PreviewKey,
+		"asset_key": f.AssetKey, "asset_mime": f.AssetMime,
+	}
+	if f.ExpiresAt != nil {
+		v["expires_at"] = f.ExpiresAt
+		v["expires_at_ms"] = f.ExpiresAt.UnixMilli()
+	}
+	if f.Username != "" {
+		v["username"] = f.Username
+		v["full_name"] = f.FullName
+	}
+	return v
+}
+
+// myFrames: GET /v1/me/frames — everything owned: active first, then owned,
+// then expired, each telling the client when it lapses.
+func (h *handlers) myFrames(w http.ResponseWriter, r *http.Request, p principal) {
+	list, err := h.store.MyFrames(r.Context(), p.UserID)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	now := time.Now()
+	out := make([]map[string]any, 0, len(list))
+	for _, f := range list {
+		out = append(out, frameView(f, now))
+	}
+	httpx.WriteList(w, "OK", out, "")
+}
+
+// frameActivate: POST /v1/me/frames/{id}/activate — wear an owned, unexpired
+// frame; whatever was active parks, its clock still running.
+func (h *handlers) frameActivate(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathBigID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	f, err := h.store.ActivateFrame(r.Context(), p.UserID, id)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			httpx.WriteError(w, httpx.E(http.StatusNotFound, "not_found", "You do not own that frame."))
+		case errors.Is(err, store.ErrFrameUnavailable):
+			httpx.WriteError(w, httpx.E(http.StatusConflict, "frame_expired", "That frame has expired."))
+		default:
+			httpx.WriteError(w, err)
+		}
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Activated.", frameView(f, time.Now()))
+}
+
+// ─── Dashboard ───────────────────────────────────────────────────────────────
+
+// adminAssignFrame: POST /v1/admin/users/{id}/frame {"item_id","days"} — a
+// free grant that the user wears at once; it shows up in their listing and in
+// the purchases log as source=admin.
+func (h *handlers) adminAssignFrame(w http.ResponseWriter, r *http.Request, _ principal) {
+	if h.ids == nil {
+		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "unavailable", "Service not ready."))
+		return
+	}
+	userID, err := pathBigID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		ItemID string `json:"item_id"`
+		Days   int    `json:"days"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	itemID, _ := strconv.ParseInt(strings.TrimSpace(req.ItemID), 10, 64)
+	if itemID < 1 || req.Days < 0 {
+		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_frame", "Pick a frame and a duration."))
+		return
+	}
+	f, err := h.store.GrantFrame(r.Context(), h.ids(), userID, itemID, req.Days)
+	if err != nil {
+		if errors.Is(err, store.ErrFrameUnavailable) {
+			httpx.WriteError(w, httpx.E(http.StatusNotFound, "frame_unavailable", "That frame does not exist."))
+			return
+		}
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, "Assigned.", frameView(f, time.Now()))
+}
+
+// adminFramePurchases: GET /v1/admin/frame-purchases?q=&before_id=&limit= —
+// the log page: who holds what, for how much, until when.
+func (h *handlers) adminFramePurchases(w http.ResponseWriter, r *http.Request, _ principal) {
+	q := r.URL.Query()
+	before, _ := strconv.ParseInt(q.Get("before_id"), 10, 64)
+	list, err := h.store.ListFramePurchases(r.Context(), store.FramePurchaseFilter{
+		Q: q.Get("q"), BeforeID: before, Limit: atoi(q.Get("limit")),
+	})
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	now := time.Now()
+	out := make([]map[string]any, 0, len(list))
+	for _, f := range list {
+		out = append(out, frameView(f, now))
+	}
+	next := ""
+	if len(list) > 0 && len(list) >= pageOr(atoi(q.Get("limit")), 50) {
+		next = strconv.FormatInt(list[len(list)-1].ID, 10)
+	}
+	httpx.WriteList(w, "OK", out, next)
+}

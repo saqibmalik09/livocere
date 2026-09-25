@@ -593,7 +593,11 @@ object LiveSession {
                 override fun onLink(link: RtcLink): Unit = post(mine) { this@LiveSession.onLink(link) }
                 override fun onParticipants(userIds: List<Long>) = Unit
                 override fun onRemoteVideo(userId: Long, present: Boolean): Unit = post(mine) {
-                    if (userId == _state.value?.room?.hostId) update { it.copy(mediaRev = it.mediaRev + 1) }
+                    // Any remote track change re-keys the renderers. The old
+                    // host-only filter raced the join: the track event could
+                    // land before the room told us who the host is, nothing
+                    // bumped afterwards, and the viewer stared at black.
+                    update { it.copy(mediaRev = it.mediaRev + 1) }
                 }
             })
         }

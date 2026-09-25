@@ -73,6 +73,24 @@ class Copy(private val lang: String) {
         const val LiveHostDiamonds = "live.host_diamonds"
         const val LiveHostWatching = "live.host_watching"
         const val LiveHostFollowers = "live.host_followers"
+        const val FramesTitle = "frames.title"
+        const val FramesMine = "frames.mine"
+        const val FramesShop = "frames.shop"
+        const val FramesBuy = "frames.buy"
+        const val FramesActivate = "frames.activate"
+        const val FramesActive = "frames.active"
+        const val FramesExpired = "frames.expired"
+        const val FramesPermanent = "frames.permanent"
+        const val FramesDays = "frames.days"
+        const val FramesDay1 = "frames.day1"
+        const val FramesWeek1 = "frames.week1"
+        const val FramesMonth1 = "frames.month1"
+        const val FramesMonths3 = "frames.months3"
+        const val FramesDaysLeft = "frames.days_left"
+        const val FramesInsufficient = "frames.insufficient"
+        const val FramesEmpty = "frames.empty"
+        const val FramesOwnedEmpty = "frames.owned_empty"
+        const val FramesPickDuration = "frames.pick_duration"
         const val LiveSendGift = "live.send_gift"
         const val LiveGiftsTitle = "live.gifts_title"
         const val LiveGiftSend = "live.gift_send"
@@ -635,6 +653,24 @@ private val En = mapOf(
     Copy.LiveHostDiamonds to "Diamonds this LIVE",
     Copy.LiveHostWatching to "Watching",
     Copy.LiveHostFollowers to "Followers",
+    Copy.FramesTitle to "Frames",
+    Copy.FramesMine to "My frames",
+    Copy.FramesShop to "Frame shop",
+    Copy.FramesBuy to "Buy · {n} coins",
+    Copy.FramesActivate to "Activate",
+    Copy.FramesActive to "Active",
+    Copy.FramesExpired to "Expired",
+    Copy.FramesPermanent to "Permanent",
+    Copy.FramesDays to "{n} days",
+    Copy.FramesDay1 to "1 day",
+    Copy.FramesWeek1 to "1 week",
+    Copy.FramesMonth1 to "1 month",
+    Copy.FramesMonths3 to "3 months",
+    Copy.FramesDaysLeft to "{n}d left",
+    Copy.FramesInsufficient to "Not enough coins.",
+    Copy.FramesEmpty to "No frames in the shop yet.",
+    Copy.FramesOwnedEmpty to "You don't own any frames yet.",
+    Copy.FramesPickDuration to "Choose duration",
     Copy.LiveSendGift to "Send Gift",
     Copy.LiveGiftsTitle to "Gifts",
     Copy.LiveGiftSend to "Send",

@@ -243,6 +243,10 @@ type HostBrief struct {
 	FullName  string `json:"full_name"`
 	AvatarURL string `json:"avatar_url,omitempty"`
 	Country   string `json:"country,omitempty"` // ISO-2
+	// FrameURL/FrameMime: the avatar frame the host is wearing (key or
+	// absolute; the client resolves keys like it does avatar_url).
+	FrameURL  string `json:"frame_url,omitempty"`
+	FrameMime string `json:"frame_mime,omitempty"`
 }
 
 // RoomView is a live room as clients list and join it.
@@ -281,6 +285,10 @@ type Person struct {
 	Username  string `json:"username"`
 	FullName  string `json:"full_name"`
 	AvatarURL string `json:"avatar_url,omitempty"`
+	// FrameURL/FrameMime: the avatar frame this person is wearing, so every
+	// surface a person appears on (roster, chat, gift banner) draws the ring.
+	FrameURL  string `json:"frame_url,omitempty"`
+	FrameMime string `json:"frame_mime,omitempty"`
 	// Role: host | guest | viewer.
 	Role       string `json:"role"`
 	JoinedAtMs int64  `json:"joined_at_ms,omitempty"`
@@ -1336,7 +1344,8 @@ func (s *Service) People(ctx context.Context, user, roomID int64, cursor int64, 
 func (s *Service) personOf(ctx context.Context, r *room, user int64) (Person, error) {
 	if user == r.host {
 		h := r.hostInfo
-		return Person{ID: h.ID, Username: h.Username, FullName: h.FullName, AvatarURL: h.AvatarURL, Role: "host"}, nil
+		return Person{ID: h.ID, Username: h.Username, FullName: h.FullName, AvatarURL: h.AvatarURL,
+			FrameURL: h.FrameURL, FrameMime: h.FrameMime, Role: "host"}, nil
 	}
 	r.bmu.Lock()
 	if p, ok := r.briefs[user]; ok {
@@ -1366,7 +1375,8 @@ func (s *Service) peopleBriefs(ctx context.Context, r *room, ids []int64) (map[i
 	for _, id := range ids {
 		if id == r.host {
 			h := r.hostInfo
-			out[id] = Person{ID: h.ID, Username: h.Username, FullName: h.FullName, AvatarURL: h.AvatarURL}
+			out[id] = Person{ID: h.ID, Username: h.Username, FullName: h.FullName, AvatarURL: h.AvatarURL,
+				FrameURL: h.FrameURL, FrameMime: h.FrameMime}
 			continue
 		}
 		if p, ok := r.briefs[id]; ok {
@@ -1386,7 +1396,8 @@ func (s *Service) peopleBriefs(ctx context.Context, r *room, ids []int64) (map[i
 	r.bmu.Lock()
 	for _, id := range missing {
 		a := authors[id]
-		p := Person{ID: id64(id), Username: a.Username, FullName: a.FullName, AvatarURL: a.AvatarURL}
+		p := Person{ID: id64(id), Username: a.Username, FullName: a.FullName, AvatarURL: a.AvatarURL,
+			FrameURL: a.FrameKey, FrameMime: a.FrameMime}
 		out[id] = p
 		if len(r.briefs) < maxChatBriefs {
 			r.briefs[id] = p
@@ -1421,6 +1432,7 @@ func (s *Service) hostBriefs(ctx context.Context, ids []int64) map[int64]HostBri
 		a := authors[id]
 		out[id] = HostBrief{
 			ID: id64(id), Username: a.Username, FullName: a.FullName, AvatarURL: a.AvatarURL,
+			FrameURL: a.FrameKey, FrameMime: a.FrameMime,
 			Country: strings.ToUpper(strings.TrimSpace(countries[id])),
 		}
 	}

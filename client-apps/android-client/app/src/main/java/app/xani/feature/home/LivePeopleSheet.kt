@@ -140,7 +140,7 @@ private fun PersonRow(p: LivePersonData, copy: Copy) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(rdp(10)),
     ) {
-        PersonAvatar(p.id, name, p.avatarUrl, rdp(40))
+        PersonAvatar(p.id, name, p.avatarUrl, rdp(40), frameUrl = p.frameUrl, frameMime = p.frameMime)
         Column(Modifier.weight(1f)) {
             XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 14f, maxLines = 1)
             if (handle.isNotEmpty()) {

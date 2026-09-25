@@ -22,6 +22,9 @@ const GiftsPage = lazy(() => import('./pages/Gifts').then((m) => ({ default: m.G
 const StickersPage = lazy(() => import('./pages/Stickers').then((m) => ({ default: m.StickersPage })))
 const BannersPage = lazy(() => import('./pages/Banners').then((m) => ({ default: m.BannersPage })))
 const StorePage = lazy(() => import('./pages/Store').then((m) => ({ default: m.StorePage })))
+const FramePurchasesPage = lazy(() =>
+  import('./pages/FramePurchases').then((m) => ({ default: m.FramePurchasesPage })),
+)
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { ready, session, can } = useAuth()
@@ -106,6 +109,14 @@ function AppRoutes() {
             element={
               <RequirePerm perm="finance.manage_store">
                 <StorePage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="frame-purchases"
+            element={
+              <RequirePerm perm="finance.manage_store">
+                <FramePurchasesPage />
               </RequirePerm>
             }
           />

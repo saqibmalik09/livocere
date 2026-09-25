@@ -60,6 +60,7 @@ import app.xani.core.net.Xani
 import app.xani.feature.home.FeedRepo
 import app.xani.feature.home.PostViewer
 import app.xani.feature.inbox.InboxController
+import app.xani.feature.social.AvatarFrame
 import app.xani.feature.social.FollowButton
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.PersonRouter
@@ -357,22 +358,28 @@ private fun PersonPicture(
 ) {
     val url = MediaConfig.url(person?.avatarUrl?.ifEmpty { null })
     val name = person?.fullName?.ifBlank { person.username }.orEmpty()
-    Box(
-        modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(Brush.linearGradient(listOf(ProfileTokens.Accent, ProfileTokens.AccentDeep))),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (url.isNotEmpty()) {
-            RemoteImage(url = url, modifier = Modifier.fillMaxSize(), maxEdge = 512, fallback = Color.Transparent)
-        } else {
-            XaniText(
-                FeedRepo.initials(name.ifBlank { "?" }),
-                Type.LabelBold,
-                color = Color.White,
-                fontSizeOverride = size.value * 0.34f,
-            )
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(ProfileTokens.Accent, ProfileTokens.AccentDeep))),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (url.isNotEmpty()) {
+                RemoteImage(url = url, modifier = Modifier.fillMaxSize(), maxEdge = 512, fallback = Color.Transparent)
+            } else {
+                XaniText(
+                    FeedRepo.initials(name.ifBlank { "?" }),
+                    Type.LabelBold,
+                    color = Color.White,
+                    fontSizeOverride = size.value * 0.34f,
+                )
+            }
+        }
+        // Their frame, from the profile read (or whatever surface saw it last).
+        if (person != null && person.frameUrl.isNotEmpty()) {
+            AvatarFrame(person.frameUrl, person.frameMime, size)
         }
     }
 }

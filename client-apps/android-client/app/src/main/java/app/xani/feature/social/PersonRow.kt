@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -39,23 +40,47 @@ private val Tints = listOf(
 
 internal fun tintsFor(id: Long): Pair<Long, Long> = Tints[((id ushr 5) % Tints.size).toInt().coerceAtLeast(0)]
 
-/** Avatar: the person's picture when they have one, initials on their gradient otherwise. */
+/**
+ * Avatar: the person's picture when they have one, initials on their gradient
+ * otherwise — and, when they wear one, their frame ringed around it. Callers
+ * whose payload carries the frame pass it in (and teach [FrameStore]); every
+ * other surface reads the store by id, so one purchase updates all of them.
+ */
 @Composable
-fun PersonAvatar(id: Long, name: String, avatarUrl: String, size: Dp) {
+fun PersonAvatar(
+    id: Long,
+    name: String,
+    avatarUrl: String,
+    size: Dp,
+    frameUrl: String? = null,
+    frameMime: String = "",
+) {
+    if (frameUrl != null) {
+        SideEffect { FrameStore.learn(id, frameUrl, frameMime) }
+    }
+    val frames by FrameStore.frames.collectAsState()
+    val worn = frames[id]
+    val fUrl = frameUrl?.ifEmpty { null } ?: worn?.url.orEmpty()
+    val fMime = if (!frameUrl.isNullOrEmpty()) frameMime else worn?.mime.orEmpty()
     val (a, b) = tintsFor(id)
-    Box(
-        Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(Brush.linearGradient(listOf(Color(a), Color(b)))),
-        contentAlignment = Alignment.Center,
-    ) {
-        val url = if (avatarUrl.startsWith("http")) avatarUrl else MediaConfig.url(avatarUrl.ifEmpty { null })
-        if (url.isNotEmpty()) {
-            RemoteImage(url = url, modifier = Modifier.size(size), maxEdge = 160, fallback = Color.Transparent)
-        } else {
-            XaniText(FeedRepo.initials(name), Type.LabelBold, color = Color.White, fontSizeOverride = (size.value * 0.36f))
+    // The outer box is the layout slot; the picture clips to the circle inside
+    // it and the frame overflows it, so rows and grids never re-measure.
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(Color(a), Color(b)))),
+            contentAlignment = Alignment.Center,
+        ) {
+            val url = if (avatarUrl.startsWith("http")) avatarUrl else MediaConfig.url(avatarUrl.ifEmpty { null })
+            if (url.isNotEmpty()) {
+                RemoteImage(url = url, modifier = Modifier.size(size), maxEdge = 160, fallback = Color.Transparent)
+            } else {
+                XaniText(FeedRepo.initials(name), Type.LabelBold, color = Color.White, fontSizeOverride = (size.value * 0.36f))
+            }
         }
+        if (fUrl.isNotEmpty()) AvatarFrame(fUrl, fMime, size)
     }
 }
 
@@ -92,7 +117,7 @@ fun PersonRow(
             .padding(horizontal = rdp(18), vertical = rdp(10)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PersonAvatar(person.id, display, person.avatarUrl, rdp(46))
+        PersonAvatar(person.id, display, person.avatarUrl, rdp(46), frameUrl = person.frameUrl, frameMime = person.frameMime)
         Spacer(Modifier.width(rdp(12)))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

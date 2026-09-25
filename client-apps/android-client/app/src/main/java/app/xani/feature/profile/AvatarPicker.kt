@@ -55,7 +55,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.MediaConfig
+import app.xani.core.net.Xani
 import app.xani.feature.home.FeedRepo
+import app.xani.feature.social.AvatarFrame
+import app.xani.feature.social.FrameStore
 import app.xani.feature.inbox.newCaptureUri
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
@@ -145,6 +148,14 @@ fun MyAvatar(
             // new picture, and covering it to say "working" would hide the thing
             // they are waiting to see.
             if (upload.uploading) UploadRing(Modifier.fillMaxSize())
+        }
+        // The frame the account wears, same source of truth as everyone else's.
+        run {
+            val selfId = if (Xani.isReady) Xani.session.lastKnownUser?.id ?: 0L else 0L
+            if (selfId != 0L) {
+                val frames by FrameStore.frames.collectAsState()
+                frames[selfId]?.takeIf { it.url.isNotEmpty() }?.let { AvatarFrame(it.url, it.mime, size) }
+            }
         }
         if (onPick != null) {
             Box(

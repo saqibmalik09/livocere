@@ -59,6 +59,7 @@ import app.xani.core.media.RemoteImage
 import app.xani.core.net.AuthState
 import app.xani.core.net.PostData
 import app.xani.core.net.Xani
+import app.xani.feature.social.FrameStore
 import app.xani.feature.home.PostViewer
 import app.xani.feature.inbox.InboxController
 import app.xani.feature.main.LocalFeedBottomReserve
@@ -110,6 +111,11 @@ fun ProfileScreen(
         )
         // Live profile and balance updates, held only while this screen is on screen.
         ProfileStore.observeLive()
+        // The frame this account wears, so the header ring survives a restart.
+        Xani.frames.mine().value?.let { owned ->
+            val active = owned.firstOrNull { it.active && !it.expired }
+            FrameStore.learn(user.id, active?.assetKey.orEmpty(), active?.assetMime.orEmpty())
+        }
     }
 
     var filter by rememberSaveable { mutableStateOf(ProfileFilter.Posts) }
@@ -251,7 +257,10 @@ fun ProfileScreen(
             },
             onAction = { action ->
                 drawer = false
-                if (action == "logout") Xani.session.signOut()
+                when (action) {
+                    "logout" -> Xani.session.signOut()
+                    "frames" -> route = ProfileRoute.Frames
+                }
             },
         )
 
@@ -286,6 +295,10 @@ fun ProfileScreen(
             ProfileRoute.Visits -> ProfileVisitsScreen(
                 copy = copy,
                 snapshot = snapshot,
+                onBack = { route = ProfileRoute.Home },
+            )
+            ProfileRoute.Frames -> FramesScreen(
+                copy = copy,
                 onBack = { route = ProfileRoute.Home },
             )
             ProfileRoute.Home -> Unit

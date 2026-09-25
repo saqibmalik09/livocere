@@ -22,6 +22,9 @@ data class PersonData(
     val bio: String = "",
     val status: String = "",
     val followingCount: Int = 0,
+    /** The avatar frame this person is wearing; key or absolute URL. */
+    val frameUrl: String = "",
+    val frameMime: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = PersonData(
@@ -36,6 +39,8 @@ data class PersonData(
             bio = json.str("bio"),
             status = json.str("status"),
             followingCount = json.int("following_count"),
+            frameUrl = json.str("frame_url"),
+            frameMime = json.str("frame_mime"),
         )
     }
 }

@@ -259,6 +259,12 @@ func New(d Deps) http.Handler {
 	get("/v1/live/rooms/{id}/gifts", readLimit, h.authed(h.liveGifts))
 	get("/v1/live/rooms/{id}/stream", streamLimit, h.authed(h.liveStream))
 	get("/v1/me/gifts", readLimit, h.authed(h.myGifts))
+	// Frames shop: browse, buy a duration package (idempotent on client_id),
+	// list what you own, wear one.
+	get("/v1/store/frames", readLimit, h.authed(h.framesCatalog))
+	post("/v1/store/frames/purchase", typeLimit, h.authed(h.framesPurchase))
+	get("/v1/me/frames", readLimit, h.authed(h.myFrames))
+	post("/v1/me/frames/{id}/activate", typeLimit, h.authed(h.frameActivate))
 
 	// ─── games (Wave tenant + catalog) ─────────────────────────────────────
 	// Catalog is an authenticated read so only signed-in users see playable
@@ -338,6 +344,10 @@ func New(d Deps) http.Handler {
 	patch("/v1/admin/store-items/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.storeItemUpdate)))
 	del("/v1/admin/store-items/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.storeItemDelete)))
 	put("/v1/admin/store-items/upload", partLimit, h.authed(h.requirePerm("finance.manage_store", h.storeItemUpload)))
+
+	// Admin: frames — assign to a user, and the purchases/grants log
+	post("/v1/admin/users/{id}/frame", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.adminAssignFrame)))
+	get("/v1/admin/frame-purchases", readLimit, h.authed(h.requirePerm("finance.manage_store", h.adminFramePurchases)))
 
 	// Admin: sticker catalog (categories + options)
 	get("/v1/admin/sticker-categories", readLimit, h.authed(h.requirePerm("finance.manage_stickers", h.stickerCategoriesList)))

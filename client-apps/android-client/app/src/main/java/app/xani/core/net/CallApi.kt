@@ -93,12 +93,22 @@ data class CallStartData(val call: CallData, val ice: IceConfigData, val calleeO
 data class CallAcceptData(val call: CallData, val ice: IceConfigData, val room: RoomJoinData?)
 
 @Immutable
-data class LiveHostData(val id: Long, val username: String, val fullName: String, val avatarUrl: String, val country: String) {
+data class LiveHostData(
+    val id: Long,
+    val username: String,
+    val fullName: String,
+    val avatarUrl: String,
+    val country: String,
+    /** The avatar frame the host is wearing; key or absolute URL. */
+    val frameUrl: String = "",
+    val frameMime: String = "",
+) {
     companion object {
         val Empty = LiveHostData(0L, "", "", "", "")
         fun from(json: JSONObject?) = if (json == null) Empty else LiveHostData(
             id = json.id("id"), username = json.str("username"), fullName = json.str("full_name"),
             avatarUrl = json.str("avatar_url"), country = json.str("country"),
+            frameUrl = json.str("frame_url"), frameMime = json.str("frame_mime"),
         )
     }
 }
@@ -153,6 +163,9 @@ data class LivePersonData(
     /** host | guest | viewer */
     val role: String,
     val joinedAtMs: Long = 0L,
+    /** The avatar frame this person is wearing; key or absolute URL. */
+    val frameUrl: String = "",
+    val frameMime: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = LivePersonData(
@@ -162,6 +175,8 @@ data class LivePersonData(
             avatarUrl = json.str("avatar_url"),
             role = json.str("role", "viewer"),
             joinedAtMs = json.long("joined_at_ms"),
+            frameUrl = json.str("frame_url"),
+            frameMime = json.str("frame_mime"),
         )
     }
 }

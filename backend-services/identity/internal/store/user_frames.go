@@ -1,0 +1,453 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// ItemPrice is one buyable duration package of a store item: "7 days for 500".
+type ItemPrice struct {
+	ID        int64 `json:"id,string"`
+	ItemID    int64 `json:"item_id,string"`
+	Days      int   `json:"days"` // 0 = permanent
+	CoinPrice int64 `json:"coin_price"`
+	SortOrder int   `json:"sort_order"`
+}
+
+// ReplaceItemPrices swaps an item's package list for the given one (the admin
+// form always submits the full set). IDs come from the caller's id source.
+func (s *Store) ReplaceItemPrices(ctx context.Context, itemID int64, prices []ItemPrice) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `DELETE FROM store_item_prices WHERE item_id = $1`, itemID); err != nil {
+		return err
+	}
+	for i, p := range prices {
+		if p.Days < 0 || p.CoinPrice < 0 {
+			return errors.New("packages cannot be negative")
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO store_item_prices (id, item_id, days, coin_price, sort_order)
+			 VALUES ($1, $2, $3, $4, $5)`,
+			p.ID, itemID, p.Days, p.CoinPrice, i); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// PricesByItems loads every package of a page of items in one read.
+func (s *Store) PricesByItems(ctx context.Context, itemIDs []int64) (map[int64][]ItemPrice, error) {
+	out := make(map[int64][]ItemPrice, len(itemIDs))
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, item_id, days, coin_price, sort_order FROM store_item_prices
+		 WHERE item_id = ANY($1) ORDER BY item_id, sort_order, days`, itemIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p ItemPrice
+		if err := rows.Scan(&p.ID, &p.ItemID, &p.Days, &p.CoinPrice, &p.SortOrder); err != nil {
+			return nil, err
+		}
+		out[p.ItemID] = append(out[p.ItemID], p)
+	}
+	return out, rows.Err()
+}
+
+// UserFrame is one owned frame: bought or granted, active or parked, and —
+// once expires_at passes — expired. Item fields are joined for rendering.
+type UserFrame struct {
+	ID        int64      `json:"id,string"`
+	UserID    int64      `json:"user_id,string"`
+	ItemID    int64      `json:"item_id,string"`
+	Source    string     `json:"source"`
+	PricePaid int64      `json:"price_paid"`
+	Days      int        `json:"days"`
+	Active    bool       `json:"active"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	// Joined from store_items.
+	ItemTitle  string `json:"item_title"`
+	PreviewKey string `json:"preview_key"`
+	AssetKey   string `json:"asset_key"`
+	AssetMime  string `json:"asset_mime"`
+	// Joined for the admin log.
+	Username string `json:"username,omitempty"`
+	FullName string `json:"full_name,omitempty"`
+}
+
+// Expired is a read-time judgement; nothing runs a clock over the table.
+func (f UserFrame) Expired(now time.Time) bool {
+	return f.ExpiresAt != nil && f.ExpiresAt.Before(now)
+}
+
+const userFrameCols = `f.id, f.user_id, f.item_id, f.source, f.price_paid, f.days, f.active, f.expires_at, f.created_at,
+	i.title, i.preview_key, i.asset_key, i.asset_mime`
+
+func scanUserFrame(row rowScanner) (UserFrame, error) {
+	var f UserFrame
+	err := row.Scan(&f.ID, &f.UserID, &f.ItemID, &f.Source, &f.PricePaid, &f.Days, &f.Active, &f.ExpiresAt, &f.CreatedAt,
+		&f.ItemTitle, &f.PreviewKey, &f.AssetKey, &f.AssetMime)
+	return f, err
+}
+
+// PurchaseFrameInput is a validated frame purchase about to move money.
+type PurchaseFrameInput struct {
+	ID         int64 // user_frames row id
+	EntryIDs   [2]int64
+	UserID     int64
+	ItemID     int64
+	PriceID    int64
+	IdemKey    string
+	PlatformID int64 // receives the coins as an append-only ledger row; 0 = log only
+}
+
+// PurchaseFrameResult is what the buyer renders.
+type PurchaseFrameResult struct {
+	Frame   UserFrame
+	Balance Balance
+	Applied bool
+}
+
+// ErrFrameUnavailable: the item or package is gone or inactive.
+var ErrFrameUnavailable = errors.New("frame unavailable")
+
+// PurchaseFrame moves the coins and hands over the frame in one transaction:
+//
+//  1. load the item + chosen package FOR SHARE (active frame items only),
+//  2. insert the ownership row (unique idem_key — a retried buy is one buy),
+//  3. debit the buyer (wallets CHECK coins >= 0 is the overdraft rule),
+//  4. book the coins to the platform account as an append-only ledger row —
+//     same shape as the gift cut, so the administrator's take is one SUM,
+//  5. take the active slot: the previous active frame is parked, still owned.
+func (s *Store) PurchaseFrame(ctx context.Context, in PurchaseFrameInput) (PurchaseFrameResult, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return PurchaseFrameResult{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	var days int
+	var price int64
+	var status int16
+	err = tx.QueryRow(ctx,
+		`SELECT p.days, p.coin_price, i.status
+		 FROM store_item_prices p JOIN store_items i ON i.id = p.item_id
+		 WHERE p.id = $1 AND p.item_id = $2`, in.PriceID, in.ItemID,
+	).Scan(&days, &price, &status)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && status != GiftStatusActive) {
+		return PurchaseFrameResult{}, ErrFrameUnavailable
+	}
+	if err != nil {
+		return PurchaseFrameResult{}, err
+	}
+
+	// Ownership row first: a replayed idem_key short-circuits before money.
+	var frameID int64
+	err = tx.QueryRow(ctx,
+		`INSERT INTO user_frames (id, user_id, item_id, source, price_paid, days, active, expires_at, idem_key)
+		 VALUES ($1, $2, $3, 'purchase', $4, $5, FALSE,
+		         CASE WHEN $5::int > 0 THEN now() + make_interval(days => $5::int) END, $6)
+		 ON CONFLICT (idem_key) WHERE idem_key <> '' DO NOTHING
+		 RETURNING id`,
+		in.ID, in.UserID, in.ItemID, price, days, in.IdemKey,
+	).Scan(&frameID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		_ = tx.Rollback(ctx)
+		prev, perr := s.frameByIdem(ctx, in.IdemKey)
+		if perr != nil {
+			return PurchaseFrameResult{}, perr
+		}
+		bal, berr := s.GetBalance(ctx, in.UserID)
+		if berr != nil {
+			return PurchaseFrameResult{}, berr
+		}
+		return PurchaseFrameResult{Frame: prev, Balance: bal, Applied: false}, nil
+	}
+	if err != nil {
+		return PurchaseFrameResult{}, err
+	}
+
+	var bal Balance
+	if price > 0 {
+		if _, err = tx.Exec(ctx,
+			`INSERT INTO wallets (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, in.UserID); err != nil {
+			return PurchaseFrameResult{}, err
+		}
+		err = tx.QueryRow(ctx,
+			`WITH ins AS (
+			     INSERT INTO wallet_entries (id, user_id, kind, coins, ref)
+			     VALUES ($1, $2, $3, $4, $5)
+			     RETURNING user_id
+			 )
+			 UPDATE wallets w SET coins = w.coins + $4, rev = w.rev + 1, updated_at = now()
+			 FROM ins WHERE w.user_id = ins.user_id
+			 RETURNING w.coins, w.diamonds, w.beans, w.rev`,
+			in.EntryIDs[0], in.UserID, WalletFramePurchase, -price, "frame:"+in.IdemKey,
+		).Scan(&bal.Coins, &bal.Diamonds, &bal.Beans, &bal.Rev)
+		if err != nil {
+			if CheckViolation(err) {
+				return PurchaseFrameResult{}, ErrInsufficientFunds
+			}
+			return PurchaseFrameResult{}, err
+		}
+		if in.PlatformID > 0 {
+			if _, err = tx.Exec(ctx,
+				`INSERT INTO wallet_entries (id, user_id, kind, coins, ref)
+				 VALUES ($1, $2, $3, $4, $5)`,
+				in.EntryIDs[1], in.PlatformID, WalletPlatformCut, price, "framep:"+in.IdemKey,
+			); err != nil {
+				return PurchaseFrameResult{}, err
+			}
+		}
+	} else if bal, err = s.balanceTx(ctx, tx, in.UserID); err != nil {
+		return PurchaseFrameResult{}, err
+	}
+
+	// The new frame takes the active slot; the old one parks, still owned.
+	if _, err = tx.Exec(ctx,
+		`UPDATE user_frames SET active = FALSE WHERE user_id = $1 AND active AND id <> $2`,
+		in.UserID, frameID); err != nil {
+		return PurchaseFrameResult{}, err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE user_frames SET active = TRUE WHERE id = $1`, frameID); err != nil {
+		return PurchaseFrameResult{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return PurchaseFrameResult{}, err
+	}
+	f, err := s.GetUserFrame(ctx, frameID)
+	if err != nil {
+		return PurchaseFrameResult{}, err
+	}
+	return PurchaseFrameResult{Frame: f, Balance: bal, Applied: true}, nil
+}
+
+// GrantFrame is the dashboard assigning a frame: no money moves, the grant
+// takes the active slot so the user wears it at once.
+func (s *Store) GrantFrame(ctx context.Context, id, userID, itemID int64, days int) (UserFrame, error) {
+	var kind string
+	var status int16
+	err := s.pool.QueryRow(ctx, `SELECT kind, status FROM store_items WHERE id = $1`, itemID).Scan(&kind, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return UserFrame{}, ErrFrameUnavailable
+	}
+	if err != nil {
+		return UserFrame{}, err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return UserFrame{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var frameID int64
+	if err = tx.QueryRow(ctx,
+		`INSERT INTO user_frames (id, user_id, item_id, source, price_paid, days, active, expires_at)
+		 VALUES ($1, $2, $3, 'admin', 0, $4, FALSE,
+		         CASE WHEN $4::int > 0 THEN now() + make_interval(days => $4::int) END)
+		 RETURNING id`,
+		id, userID, itemID, days,
+	).Scan(&frameID); err != nil {
+		return UserFrame{}, err
+	}
+	if _, err = tx.Exec(ctx,
+		`UPDATE user_frames SET active = FALSE WHERE user_id = $1 AND active AND id <> $2`, userID, frameID); err != nil {
+		return UserFrame{}, err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE user_frames SET active = TRUE WHERE id = $1`, frameID); err != nil {
+		return UserFrame{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return UserFrame{}, err
+	}
+	return s.GetUserFrame(ctx, frameID)
+}
+
+// ActivateFrame parks whatever is active and activates one owned, unexpired
+// frame. ErrNotFound: not theirs; ErrFrameUnavailable: expired.
+func (s *Store) ActivateFrame(ctx context.Context, userID, frameID int64) (UserFrame, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return UserFrame{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var expires *time.Time
+	err = tx.QueryRow(ctx,
+		`SELECT expires_at FROM user_frames WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+		frameID, userID).Scan(&expires)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return UserFrame{}, ErrNotFound
+	}
+	if err != nil {
+		return UserFrame{}, err
+	}
+	if expires != nil && expires.Before(time.Now()) {
+		return UserFrame{}, ErrFrameUnavailable
+	}
+	if _, err = tx.Exec(ctx,
+		`UPDATE user_frames SET active = FALSE WHERE user_id = $1 AND active AND id <> $2`, userID, frameID); err != nil {
+		return UserFrame{}, err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE user_frames SET active = TRUE WHERE id = $1`, frameID); err != nil {
+		return UserFrame{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return UserFrame{}, err
+	}
+	return s.GetUserFrame(ctx, frameID)
+}
+
+// DeactivateFrame takes the frame off without giving it up.
+func (s *Store) DeactivateFrame(ctx context.Context, userID, frameID int64) error {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE user_frames SET active = FALSE WHERE id = $1 AND user_id = $2`, frameID, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// GetUserFrame loads one owned frame with its item joined.
+func (s *Store) GetUserFrame(ctx context.Context, id int64) (UserFrame, error) {
+	f, err := scanUserFrame(s.pool.QueryRow(ctx,
+		`SELECT `+userFrameCols+` FROM user_frames f JOIN store_items i ON i.id = f.item_id WHERE f.id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return UserFrame{}, ErrNotFound
+	}
+	return f, err
+}
+
+func (s *Store) frameByIdem(ctx context.Context, idem string) (UserFrame, error) {
+	f, err := scanUserFrame(s.pool.QueryRow(ctx,
+		`SELECT `+userFrameCols+` FROM user_frames f JOIN store_items i ON i.id = f.item_id WHERE f.idem_key = $1`, idem))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return UserFrame{}, ErrNotFound
+	}
+	return f, err
+}
+
+// MyFrames lists a user's frames newest first, active first, expired last —
+// exactly the order the "my frames" sheet renders. Bounded.
+func (s *Store) MyFrames(ctx context.Context, userID int64) ([]UserFrame, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT `+userFrameCols+`
+		 FROM user_frames f JOIN store_items i ON i.id = f.item_id
+		 WHERE f.user_id = $1
+		 ORDER BY f.active DESC, (f.expires_at IS NOT NULL AND f.expires_at < now()), f.created_at DESC
+		 LIMIT 200`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]UserFrame, 0, 8)
+	for rows.Next() {
+		f, err := scanUserFrame(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// FrameBrief is the two fields every avatar needs to draw a person's frame.
+type FrameBrief struct {
+	AssetKey  string
+	AssetMime string
+}
+
+// ActiveFrames answers "what frame is each of these people wearing" for a
+// page of user ids in one indexed read. Expired actives read as bare.
+func (s *Store) ActiveFrames(ctx context.Context, ids []int64) (map[int64]FrameBrief, error) {
+	out := make(map[int64]FrameBrief, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT f.user_id, i.asset_key, i.asset_mime
+		 FROM user_frames f JOIN store_items i ON i.id = f.item_id
+		 WHERE f.user_id = ANY($1) AND f.active
+		   AND (f.expires_at IS NULL OR f.expires_at > now())`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var b FrameBrief
+		if err := rows.Scan(&id, &b.AssetKey, &b.AssetMime); err != nil {
+			return nil, err
+		}
+		out[id] = b
+	}
+	return out, rows.Err()
+}
+
+// FramePurchaseFilter pages the dashboard log. Newest first.
+type FramePurchaseFilter struct {
+	Q        string // username / full name prefix
+	BeforeID int64
+	Limit    int
+}
+
+// ListFramePurchases is the dashboard's log: who holds what, since when, for
+// how much, until when — purchases and admin grants alike.
+func (s *Store) ListFramePurchases(ctx context.Context, f FramePurchaseFilter) ([]UserFrame, error) {
+	if f.Limit <= 0 || f.Limit > 100 {
+		f.Limit = 50
+	}
+	args := make([]any, 0, 3)
+	where := make([]string, 0, 2)
+	if q := strings.TrimSpace(f.Q); q != "" {
+		args = append(args, strings.ToLower(q)+"%")
+		n := strconv.Itoa(len(args))
+		where = append(where, "(lower(u.username) LIKE $"+n+" OR lower(coalesce(p.full_name,'')) LIKE $"+n+")")
+	}
+	if f.BeforeID > 0 {
+		args = append(args, f.BeforeID)
+		where = append(where, "f.id < $"+strconv.Itoa(len(args)))
+	}
+	sql := `SELECT ` + userFrameCols + `, u.username, coalesce(p.full_name,'')
+	        FROM user_frames f
+	        JOIN store_items i ON i.id = f.item_id
+	        JOIN users u ON u.id = f.user_id
+	        LEFT JOIN profiles p ON p.user_id = u.id`
+	if len(where) > 0 {
+		sql += " WHERE " + strings.Join(where, " AND ")
+	}
+	args = append(args, f.Limit)
+	sql += " ORDER BY f.id DESC LIMIT $" + strconv.Itoa(len(args))
+	rows, err := s.pool.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]UserFrame, 0, f.Limit)
+	for rows.Next() {
+		var f UserFrame
+		if err := rows.Scan(&f.ID, &f.UserID, &f.ItemID, &f.Source, &f.PricePaid, &f.Days, &f.Active, &f.ExpiresAt, &f.CreatedAt,
+			&f.ItemTitle, &f.PreviewKey, &f.AssetKey, &f.AssetMime, &f.Username, &f.FullName); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+var _ = pgx.ErrNoRows
