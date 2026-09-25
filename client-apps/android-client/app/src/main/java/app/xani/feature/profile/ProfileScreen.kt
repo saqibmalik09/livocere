@@ -60,6 +60,7 @@ import app.xani.core.net.AuthState
 import app.xani.core.net.PostData
 import app.xani.core.net.Xani
 import app.xani.feature.social.FrameStore
+import app.xani.feature.social.LevelMark
 import app.xani.feature.home.PostViewer
 import app.xani.feature.inbox.InboxController
 import app.xani.feature.main.LocalFeedBottomReserve
@@ -260,6 +261,7 @@ fun ProfileScreen(
                 when (action) {
                     "logout" -> Xani.session.signOut()
                     "frames" -> route = ProfileRoute.Frames
+                    "gifting" -> route = ProfileRoute.GiftRecord
                 }
             },
         )
@@ -298,6 +300,10 @@ fun ProfileScreen(
                 onBack = { route = ProfileRoute.Home },
             )
             ProfileRoute.Frames -> FramesScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
+            )
+            ProfileRoute.GiftRecord -> GiftRecordScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
             )
@@ -506,6 +512,8 @@ private fun ProfileHeader(
                 if (snapshot.verified) {
                     ProfileIco.Verified(rdp(16))
                 }
+                LevelMark(snapshot.senderLevel, rdp(20))
+                LevelMark(snapshot.receiverLevel, rdp(20))
             }
 
             var handleFlash by remember { mutableStateOf(false) }

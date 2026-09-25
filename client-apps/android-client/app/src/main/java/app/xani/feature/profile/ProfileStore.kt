@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import app.xani.core.net.ApiResponse
 import app.xani.core.net.Balance
+import app.xani.core.net.LevelData
 import app.xani.core.net.LiveFeed
 import app.xani.core.net.ProfileData
 import app.xani.core.net.Xani
@@ -81,6 +82,7 @@ enum class ProfileRoute {
     Stats,
     Visits,
     Frames,
+    GiftRecord,
 }
 
 /** One grid cell. [views] doubles as the searchable label; [likes] is the count shown. */
@@ -187,6 +189,9 @@ data class ProfileSnapshot(
      */
     val coinsValue: Long,
     val usernameCooldownDays: Int,
+    /** Gifting rungs the owner has reached; null = none yet (nothing drawn). */
+    val senderLevel: LevelData? = null,
+    val receiverLevel: LevelData? = null,
     val posts: List<ProfilePost>,
     val people: List<ProfilePerson>,
     val receivingDaily: ProfileReceivingSummary,
@@ -578,6 +583,8 @@ object ProfileStore {
                 followers = compact(data.followers.toLong()),
                 following = compact(data.following.toLong()),
                 profileViews = compact(data.profileViews),
+                senderLevel = data.senderLevel,
+                receiverLevel = data.receiverLevel,
             )
         }
         persist(data)

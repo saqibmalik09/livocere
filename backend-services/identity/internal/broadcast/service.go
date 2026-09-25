@@ -38,6 +38,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"xani.dev/identity/internal/call"
+	"xani.dev/identity/internal/levels"
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/store"
@@ -121,6 +122,9 @@ type Deps struct {
 	Policy Policy
 	// MediaBase prefixes relative catalog keys into URLs the app can load.
 	MediaBase string
+	// Levels places lifetime gifting on the sender / receiver ladders (nil:
+	// nobody wears a level picture).
+	Levels *levels.Resolver
 }
 
 // Service is the live use-case layer.
@@ -152,6 +156,7 @@ type Service struct {
 	wallets   Wallets
 	policy    Policy
 	mediaBase string
+	levels    *levels.Resolver
 
 	stop    chan struct{}
 	stopped chan struct{}
@@ -176,6 +181,9 @@ type room struct {
 	audience string // AudiencePublic | AudienceFriends | AudiencePrivate
 	passHash string // bcrypt; set only for a private room
 	hostInfo HostBrief
+	// hostLevels moves when the host is gifted mid-broadcast; hostInfo itself
+	// is read lock-free everywhere, so the moving part lives behind a pointer.
+	hostLevels atomic.Pointer[levelPair]
 
 	viewers  atomic.Int64 // len(present), mirrored for lock-free reads
 	peak     atomic.Int64
@@ -226,6 +234,7 @@ func New(d Deps) *Service {
 		wallets:   d.Wallets,
 		policy:    d.Policy,
 		mediaBase: strings.TrimRight(d.MediaBase, "/"),
+		levels:    d.Levels,
 		stop:      make(chan struct{}), stopped: make(chan struct{}),
 	}
 }
@@ -253,6 +262,24 @@ type HostBrief struct {
 	// BadgeURL/BadgeMime: the badge worn next to the name.
 	BadgeURL  string `json:"badge_url,omitempty"`
 	BadgeMime string `json:"badge_mime,omitempty"`
+	// SenderLevel / ReceiverLevel: the gifting rungs reached (nil: none yet).
+	SenderLevel   *levels.View `json:"sender_level,omitempty"`
+	ReceiverLevel *levels.View `json:"receiver_level,omitempty"`
+}
+
+// levelPair is a host's current rungs, swapped atomically after a gift.
+type levelPair struct {
+	sender, receiver *levels.View
+}
+
+// hostBrief is the host as the room shows them right now: the stable brief
+// plus whatever levels the latest gift moved.
+func (r *room) hostBrief() HostBrief {
+	h := r.hostInfo
+	if lp := r.hostLevels.Load(); lp != nil {
+		h.SenderLevel, h.ReceiverLevel = lp.sender, lp.receiver
+	}
+	return h
 }
 
 // RoomView is a live room as clients list and join it.
@@ -298,6 +325,10 @@ type Person struct {
 	// BadgeURL/BadgeMime: the badge worn next to the name, same contract.
 	BadgeURL  string `json:"badge_url,omitempty"`
 	BadgeMime string `json:"badge_mime,omitempty"`
+	// SenderLevel / ReceiverLevel: the gifting rungs reached (nil: none yet).
+	// The picture sits next to the name on every surface the person appears.
+	SenderLevel   *levels.View `json:"sender_level,omitempty"`
+	ReceiverLevel *levels.View `json:"receiver_level,omitempty"`
 	// Role: host | guest | viewer.
 	Role       string `json:"role"`
 	JoinedAtMs int64  `json:"joined_at_ms,omitempty"`
@@ -1206,7 +1237,7 @@ func (s *Service) view(r *room) RoomView {
 	guests := len(r.guests)
 	r.pmu.Unlock()
 	return RoomView{
-		ID: id64(r.id), HostID: id64(r.host), Host: r.hostInfo, Kind: r.kind, Title: r.title,
+		ID: id64(r.id), HostID: id64(r.host), Host: r.hostBrief(), Kind: r.kind, Title: r.title,
 		CoverURL: r.coverURL, Tint: r.tint,
 		StartedAt: r.started.UTC().Format(time.RFC3339Nano), StartedAtMs: r.started.UnixMilli(),
 		DurationSeconds: int64(time.Since(r.started) / time.Second),
@@ -1427,9 +1458,9 @@ func (s *Service) People(ctx context.Context, user, roomID int64, cursor int64, 
 
 func (s *Service) personOf(ctx context.Context, r *room, user int64) (Person, error) {
 	if user == r.host {
-		h := r.hostInfo
-		return Person{ID: h.ID, Username: h.Username, FullName: h.FullName, AvatarURL: h.AvatarURL,
-			FrameURL: h.FrameURL, FrameMime: h.FrameMime, BadgeURL: h.BadgeURL, BadgeMime: h.BadgeMime, Role: "host"}, nil
+		p := hostPerson(r.hostBrief())
+		p.Role = "host"
+		return p, nil
 	}
 	r.bmu.Lock()
 	if p, ok := r.briefs[user]; ok {
@@ -1458,9 +1489,7 @@ func (s *Service) peopleBriefs(ctx context.Context, r *room, ids []int64) (map[i
 	r.bmu.Lock()
 	for _, id := range ids {
 		if id == r.host {
-			h := r.hostInfo
-			out[id] = Person{ID: h.ID, Username: h.Username, FullName: h.FullName, AvatarURL: h.AvatarURL,
-				FrameURL: h.FrameURL, FrameMime: h.FrameMime, BadgeURL: h.BadgeURL, BadgeMime: h.BadgeMime}
+			out[id] = hostPerson(r.hostBrief())
 			continue
 		}
 		if p, ok := r.briefs[id]; ok {
@@ -1479,9 +1508,7 @@ func (s *Service) peopleBriefs(ctx context.Context, r *room, ids []int64) (map[i
 	}
 	r.bmu.Lock()
 	for _, id := range missing {
-		a := authors[id]
-		p := Person{ID: id64(id), Username: a.Username, FullName: a.FullName, AvatarURL: a.AvatarURL,
-			FrameURL: a.FrameKey, FrameMime: a.FrameMime, BadgeURL: a.BadgeKey, BadgeMime: a.BadgeMime}
+		p := s.personFrom(ctx, id, authors[id])
 		out[id] = p
 		if len(r.briefs) < maxChatBriefs {
 			r.briefs[id] = p
@@ -1489,6 +1516,51 @@ func (s *Service) peopleBriefs(ctx context.Context, r *room, ids []int64) (map[i
 	}
 	r.bmu.Unlock()
 	return out, nil
+}
+
+// personFrom is an author row as a room Person, level pictures included.
+func (s *Service) personFrom(ctx context.Context, id int64, a store.Author) Person {
+	p := Person{ID: id64(id), Username: a.Username, FullName: a.FullName, AvatarURL: a.AvatarURL,
+		FrameURL: a.FrameKey, FrameMime: a.FrameMime, BadgeURL: a.BadgeKey, BadgeMime: a.BadgeMime}
+	p.SenderLevel, p.ReceiverLevel = s.levelsOf(ctx, a.SentCoins, a.ReceivedCoins)
+	return p
+}
+
+// levelsOf places lifetime coins on both ladders; nil, nil without a resolver.
+func (s *Service) levelsOf(ctx context.Context, sent, received int64) (*levels.View, *levels.View) {
+	if s.levels == nil {
+		return nil, nil
+	}
+	return s.levels.Sender(ctx, sent), s.levels.Receiver(ctx, received)
+}
+
+// hostPerson is the host brief as a room Person.
+func hostPerson(h HostBrief) Person {
+	return Person{ID: h.ID, Username: h.Username, FullName: h.FullName, AvatarURL: h.AvatarURL,
+		FrameURL: h.FrameURL, FrameMime: h.FrameMime, BadgeURL: h.BadgeURL, BadgeMime: h.BadgeMime,
+		SenderLevel: h.SenderLevel, ReceiverLevel: h.ReceiverLevel}
+}
+
+// levelsMoved is called after a gift applied: the two people involved may
+// have climbed a rung, so their cached briefs are rebuilt from the totals
+// the transaction returned (no read), and the host's picture is swapped.
+func (s *Service) levelsMoved(ctx context.Context, r *room, totals map[int64]store.GiftTotals) {
+	if s.levels == nil || len(totals) == 0 {
+		return
+	}
+	for id, t := range totals {
+		sl, rl := s.levelsOf(ctx, t.SentCoins, t.ReceivedCoins)
+		if id == r.host {
+			r.hostLevels.Store(&levelPair{sender: sl, receiver: rl})
+			continue
+		}
+		r.bmu.Lock()
+		if p, ok := r.briefs[id]; ok {
+			p.SenderLevel, p.ReceiverLevel = sl, rl
+			r.briefs[id] = p
+		}
+		r.bmu.Unlock()
+	}
 }
 
 func (s *Service) hostBrief(ctx context.Context, host int64) (HostBrief, error) {
@@ -1514,12 +1586,14 @@ func (s *Service) hostBriefs(ctx context.Context, ids []int64) map[int64]HostBri
 	}
 	for _, id := range ids {
 		a := authors[id]
-		out[id] = HostBrief{
+		b := HostBrief{
 			ID: id64(id), Username: a.Username, FullName: a.FullName, AvatarURL: a.AvatarURL,
 			FrameURL: a.FrameKey, FrameMime: a.FrameMime,
 			BadgeURL: a.BadgeKey, BadgeMime: a.BadgeMime,
 			Country: strings.ToUpper(strings.TrimSpace(countries[id])),
 		}
+		b.SenderLevel, b.ReceiverLevel = s.levelsOf(ctx, a.SentCoins, a.ReceivedCoins)
+		out[id] = b
 	}
 	return out
 }

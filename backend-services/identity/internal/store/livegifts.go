@@ -55,6 +55,9 @@ type SendGiftResult struct {
 	Sender Balance
 	// Applied is false when IdemKey was already used: nothing moved.
 	Applied bool
+	// Totals are both sides' lifetime gifting after this gift (only when
+	// Applied), so the level pictures move with the same event.
+	Totals map[int64]GiftTotals
 }
 
 // ErrInsufficientFunds: the sender's coins did not cover the gift.
@@ -185,10 +188,16 @@ func (s *Store) SendGift(ctx context.Context, in SendGiftInput) (SendGiftResult,
 		}
 	}
 
+	// 5. Lifetime + day totals for both sides: the level ladders read these.
+	totals, err := bumpGiftTotals(ctx, tx, in.SenderID, in.ReceiverID, total, g.CreatedAt)
+	if err != nil {
+		return SendGiftResult{}, err
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return SendGiftResult{}, err
 	}
-	return SendGiftResult{Gift: g, Sender: sender, Applied: true}, nil
+	return SendGiftResult{Gift: g, Sender: sender, Applied: true, Totals: totals}, nil
 }
 
 func (s *Store) balanceTx(ctx context.Context, tx pgx.Tx, userID int64) (Balance, error) {

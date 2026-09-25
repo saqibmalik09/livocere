@@ -1,6 +1,8 @@
 package app.xani.feature.social
 
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -11,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import app.xani.core.media.AnimatedRemoteImage
+import app.xani.core.net.LevelData
 import app.xani.core.net.MediaConfig
 import app.xani.feature.gift.LottieLoader
 import app.xani.feature.gift.SvgaLoader
@@ -77,6 +80,26 @@ fun AvatarFrame(url: String, mime: String, size: Dp) {
 fun NameBadge(url: String, mime: String, size: Dp) {
     if (url.isEmpty()) return
     AssetAnimation(url, mime, Modifier.requiredSize(size))
+}
+
+/**
+ * The gifting-level picture next to a name: the rung's still or animated
+ * asset in a small box. Draws nothing for `null` — a person below the first
+ * rung, or a ladder the dashboard has not set up — so no surface has to ask.
+ * Level pictures are wider than tall on most ladders; the box keeps the
+ * height and lets the width follow (capped at two heights).
+ */
+@Composable
+fun LevelMark(level: LevelData?, height: Dp) {
+    if (level == null || level.assetUrl.isEmpty()) return
+    AssetAnimation(
+        level.assetUrl,
+        level.assetMime,
+        Modifier
+            .requiredHeight(height)
+            .widthIn(min = height, max = height * 2),
+        maxEdge = 160,
+    )
 }
 
 /**

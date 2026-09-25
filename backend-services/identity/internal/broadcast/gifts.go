@@ -475,6 +475,18 @@ func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGif
 		return SendGiftResult{}, mapErr(err)
 	}
 
+	if res.Applied {
+		// The gift may have lifted either side a rung: the banner carries the
+		// new picture, and the room's cached briefs follow.
+		s.levelsMoved(ctx, r, res.Totals)
+		if t, ok := res.Totals[sender]; ok {
+			from.SenderLevel, from.ReceiverLevel = s.levelsOf(ctx, t.SentCoins, t.ReceivedCoins)
+		}
+		if t, ok := res.Totals[receiver]; ok {
+			to.SenderLevel, to.ReceiverLevel = s.levelsOf(ctx, t.SentCoins, t.ReceivedCoins)
+		}
+	}
+
 	bal := WalletView{Coins: res.Sender.Coins, Diamonds: res.Sender.Diamonds, Beans: res.Sender.Beans, Rev: res.Sender.Rev}
 	ev := GiftEvent{
 		ID: id64(res.Gift.ID), RoomID: id64(roomID), ClientID: clientID, Gift: gift,
@@ -603,10 +615,7 @@ func (s *Service) records(ctx context.Context, rows []store.LiveGift) ([]GiftRec
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	person := func(id int64) Person {
-		a := authors[id]
-		return Person{ID: id64(id), Username: a.Username, FullName: a.FullName, AvatarURL: a.AvatarURL}
-	}
+	person := func(id int64) Person { return s.personFrom(ctx, id, authors[id]) }
 	cat, _ := s.catalog(ctx)
 	out := make([]GiftRecord, 0, len(rows))
 	for _, g := range rows {

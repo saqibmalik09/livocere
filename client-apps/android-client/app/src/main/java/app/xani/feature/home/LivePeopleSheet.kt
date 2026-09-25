@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.SolidColor
 import app.xani.core.isolate.runFeature
 import app.xani.core.net.LivePersonData
 import app.xani.core.net.Xani
+import app.xani.feature.social.LevelMark
 import app.xani.feature.social.NameBadge
 import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
@@ -149,8 +150,10 @@ private fun PersonRow(p: LivePersonData, copy: Copy) {
         PersonAvatar(p.id, name, p.avatarUrl, rdp(40), frameUrl = p.frameUrl, frameMime = p.frameMime)
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(5))) {
-                if (p.badgeUrl.isNotEmpty()) NameBadge(p.badgeUrl, p.badgeMime, rdp(16))
                 XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 14f, maxLines = 1)
+                // Hosts wear what they have received; everyone else what they have given.
+                LevelMark(if (p.role == "host") p.receiverLevel else p.senderLevel, rdp(16))
+                if (p.badgeUrl.isNotEmpty()) NameBadge(p.badgeUrl, p.badgeMime, rdp(16))
             }
             if (handle.isNotEmpty()) {
                 XaniText(handle, Type.Caption, color = Color.White.copy(alpha = 0.5f), fontSizeOverride = 12f, maxLines = 1)

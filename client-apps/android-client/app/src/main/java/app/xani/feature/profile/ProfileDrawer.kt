@@ -132,6 +132,10 @@ internal fun ProfileDrawer(
                     // A ring with a face inside: the avatar-frame glyph.
                     ProfileIco.Path("M12 3a9 9 0 100 18 9 9 0 000-18zm0 3a6 6 0 110 12 6 6 0 010-12zm0 2.5a2 2 0 110 4 2 2 0 010-4zM8.5 15.5c.9-1.1 2.1-1.7 3.5-1.7s2.6.6 3.5 1.7", Color(0xFF555555))
                 }
+                DrawerRow(copy.t(Copy.GiftRecordTitle), onClick = { onAction("gifting") }) {
+                    // A wrapped gift box: lid, ribbon, body.
+                    ProfileIco.Path("M20 12v10H4V12M2 7h20v5H2zM12 22V7m0 0H7.5a2.5 2.5 0 010-5C11 2 12 7 12 7zm0 0h4.5a2.5 2.5 0 000-5C13 2 12 7 12 7z", Color(0xFF555555))
+                }
                 DrawerRow(copy.t(Copy.ProfileTxnHistory), onClick = { onAction("txn") }) {
                     ProfileIco.Path("M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2", Color(0xFF555555))
                 }

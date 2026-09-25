@@ -1,6 +1,7 @@
 package app.xani.feature.home
 
 import androidx.compose.runtime.Immutable
+import app.xani.core.net.LevelData
 
 @Immutable
 data class Creator(
@@ -99,6 +100,8 @@ data class LiveTile(
     val friendsOnly: Boolean = false,
     /** Host-picked card picture (storage key); empty → tinted gradient. */
     val coverUrl: String = "",
+    /** The host's receiver level (what they have been gifted); null = none. */
+    val hostLevel: LevelData? = null,
 )
 
 @Immutable

@@ -17,6 +17,7 @@ import (
 	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/chat"
 	"xani.dev/identity/internal/games"
+	"xani.dev/identity/internal/levels"
 	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/profile"
 	"xani.dev/identity/internal/settings"
@@ -37,6 +38,7 @@ type handlers struct {
 	live      *broadcast.Service
 	covers    *media.LiveCovers // nil: cover upload answers 503
 	gifts     *media.GiftAssets // nil: gift uploads answer 503
+	levels    *levels.Resolver  // nil: level routes answer 503
 	store     *store.Store
 	ids       func() int64
 	// mediaBase is the public prefix clients put in front of relative media
@@ -59,6 +61,7 @@ type Deps struct {
 	Live           *broadcast.Service
 	LiveCovers     *media.LiveCovers
 	GiftAssets     *media.GiftAssets
+	Levels         *levels.Resolver
 	Store          *store.Store
 	IDs            func() int64
 	MediaBase      string
@@ -71,7 +74,7 @@ func New(d Deps) http.Handler {
 	h := &handlers{
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
 		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, covers: d.LiveCovers,
-		gifts: d.GiftAssets, store: d.Store, ids: d.IDs,
+		gifts: d.GiftAssets, levels: d.Levels, store: d.Store, ids: d.IDs,
 		mediaBase: d.MediaBase, reconnectGrace: d.ReconnectGrace,
 	}
 
@@ -261,6 +264,10 @@ func New(d Deps) http.Handler {
 	get("/v1/live/rooms/{id}/gifts", readLimit, h.authed(h.liveGifts))
 	get("/v1/live/rooms/{id}/stream", streamLimit, h.authed(h.liveStream))
 	get("/v1/me/gifts", readLimit, h.authed(h.myGifts))
+	// Gifting levels: both ladders for the progress screen, and the caller's
+	// own record (lifetime totals, current rungs, day rows for a date range).
+	get("/v1/levels/catalog", readLimit, h.authed(h.levelsCatalog))
+	get("/v1/me/gifts/stats", readLimit, h.authed(h.myGiftStats))
 	// Frames shop: browse, buy a duration package (idempotent on client_id),
 	// list what you own, wear one.
 	get("/v1/store/frames", readLimit, h.authed(h.framesCatalog))
@@ -361,6 +368,15 @@ func New(d Deps) http.Handler {
 	patch("/v1/admin/stickers/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_stickers", h.stickerUpdate)))
 	del("/v1/admin/stickers/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_stickers", h.stickerDelete)))
 	put("/v1/admin/stickers/upload", partLimit, h.authed(h.requirePerm("finance.manage_stickers", h.stickerUpload)))
+
+	// Admin: gifting levels (sender / receiver ladders) + who stands where
+	get("/v1/admin/levels", readLimit, h.authed(h.requirePerm("finance.manage_levels", h.levelTiersList)))
+	post("/v1/admin/levels", loginLimit, h.authed(h.requirePerm("finance.manage_levels", h.levelTierCreate)))
+	patch("/v1/admin/levels/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_levels", h.levelTierUpdate)))
+	del("/v1/admin/levels/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_levels", h.levelTierDelete)))
+	put("/v1/admin/levels/upload", partLimit, h.authed(h.requirePerm("finance.manage_levels", h.levelUpload)))
+	get("/v1/admin/levels/users", readLimit, h.authed(h.requirePerm("finance.manage_levels", h.levelUsers)))
+	get("/v1/admin/levels/users/{id}", readLimit, h.authed(h.requirePerm("finance.manage_levels", h.levelUser)))
 
 	// Admin: banners (nested categories + images for splash / promo)
 	get("/v1/admin/banner-categories", readLimit, h.authed(h.requirePerm("finance.manage_banners", h.bannerCategoriesList)))

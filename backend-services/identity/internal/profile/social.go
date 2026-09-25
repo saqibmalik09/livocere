@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"xani.dev/identity/internal/levels"
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
@@ -37,6 +38,9 @@ type PersonView struct {
 	// BadgeURL/BadgeMime: the badge worn next to the name, same contract.
 	BadgeURL  string `json:"badge_url,omitempty"`
 	BadgeMime string `json:"badge_mime,omitempty"`
+	// SenderLevel / ReceiverLevel: gifting rungs reached (nil: none yet).
+	SenderLevel   *levels.View `json:"sender_level,omitempty"`
+	ReceiverLevel *levels.View `json:"receiver_level,omitempty"`
 }
 
 // FollowView is the ack for a follow toggle: the caller's and the target's
@@ -111,14 +115,23 @@ func (s *Service) Person(ctx context.Context, viewerID, id int64) (PersonView, e
 	}
 	frame := worn[id]["frame"]
 	badge := worn[id]["badge"]
-	return PersonView{
+	out := PersonView{
 		ID: strconv.FormatInt(p.UserID, 10), Username: p.Username, FullName: p.FullName,
 		AvatarURL: p.AvatarURL, Verified: p.EmailVerified, Followers: p.FollowerCount,
 		Following: flags[id], FollowsYou: back[viewerID],
 		Bio: p.Bio, Status: p.Status, FollowingCount: p.FollowingCount,
 		FrameURL: frame.AssetKey, FrameMime: frame.AssetMime,
 		BadgeURL: badge.AssetKey, BadgeMime: badge.AssetMime,
-	}, nil
+	}
+	if s.levels != nil {
+		totals, err := s.store.GiftTotalsByIDs(ctx, []int64{id})
+		if err != nil {
+			return PersonView{}, err
+		}
+		t := totals[id]
+		out.SenderLevel, out.ReceiverLevel = s.levels.Sender(ctx, t.SentCoins), s.levels.Receiver(ctx, t.ReceivedCoins)
+	}
+	return out, nil
 }
 
 // Followers pages who follows userID; Following pages who userID follows.
@@ -163,13 +176,17 @@ func (s *Service) people(ctx context.Context, viewerID int64, list []store.Autho
 	}
 	out := make([]PersonView, 0, len(list))
 	for _, a := range list {
-		out = append(out, PersonView{
+		v := PersonView{
 			ID: strconv.FormatInt(a.ID, 10), Username: a.Username, FullName: a.FullName,
 			AvatarURL: a.AvatarURL, Verified: a.Verified, Followers: a.FollowerCount,
 			Following: following[a.ID], FollowsYou: followsYou[a.ID], Status: a.Status,
 			FrameURL: a.FrameKey, FrameMime: a.FrameMime,
 			BadgeURL: a.BadgeKey, BadgeMime: a.BadgeMime,
-		})
+		}
+		if s.levels != nil {
+			v.SenderLevel, v.ReceiverLevel = s.levels.Sender(ctx, a.SentCoins), s.levels.Receiver(ctx, a.ReceivedCoins)
+		}
+		out = append(out, v)
 	}
 	return out, nil
 }

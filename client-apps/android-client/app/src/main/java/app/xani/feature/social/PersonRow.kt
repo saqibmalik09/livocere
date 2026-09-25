@@ -131,6 +131,10 @@ fun PersonRow(
                     color = ink,
                     fontSizeOverride = 14f,
                 )
+                if (person.senderLevel != null) {
+                    Spacer(Modifier.width(rdp(5)))
+                    LevelMark(person.senderLevel, rdp(16))
+                }
                 if (person.verified) {
                     Spacer(Modifier.width(rdp(4)))
                     XaniText("✓", Type.LabelBold, color = Color(0xFF7C3AED), fontSizeOverride = 12f)

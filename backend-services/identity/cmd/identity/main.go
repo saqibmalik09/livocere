@@ -28,6 +28,7 @@ import (
 	"xani.dev/identity/internal/chat"
 	"xani.dev/identity/internal/config"
 	"xani.dev/identity/internal/games"
+	"xani.dev/identity/internal/levels"
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/migrations"
@@ -216,7 +217,9 @@ func serve() error {
 		slog.Error("media: profile pictures disabled", "err", err)
 		avatars = nil
 	}
-	profiles := profile.New(profile.Deps{Store: st, Hub: hub, IDs: ids.Next, Avatars: avatarsOrNil(avatars)})
+	// Gifting ladders: cached in memory, looked up on every name a client sees.
+	levelSvc := levels.New(st, cfg.Media.PublicBase)
+	profiles := profile.New(profile.Deps{Store: st, Hub: hub, IDs: ids.Next, Avatars: avatarsOrNil(avatars), Levels: levelSvc})
 	// Live covers ride the same tiny inline pipeline under their own prefix.
 	covers, err := media.NewLiveCovers(media.AvatarConfig{Blob: objects, Tools: tools, WorkDir: cfg.Media.WorkDir})
 	if err != nil {
@@ -262,7 +265,7 @@ func serve() error {
 	callSvc.Run(ctx)
 	liveSvc := broadcast.New(broadcast.Deps{
 		Store: st, Hub: hub, IDs: ids.Next, Rooms: callSvc.Rooms(),
-		Wallets: profiles, Policy: cache, MediaBase: cfg.Media.PublicBase,
+		Wallets: profiles, Policy: cache, MediaBase: cfg.Media.PublicBase, Levels: levelSvc,
 		Config: broadcast.Config{
 			HLSBase: rtc.LiveHLSBase, SFUViewers: rtc.LiveSFUSeats, MaxGuests: rtc.LiveMaxGuests,
 		},
@@ -283,7 +286,7 @@ func serve() error {
 		Handler: api.New(api.Deps{
 			Auth: svc, Settings: cache, Profiles: profiles, Media: mediaSvc, Chat: chatSvc,
 			Games: gamesSvc, Calls: callSvc, Live: liveSvc, LiveCovers: covers, GiftAssets: giftAssets,
-			Store: st, IDs: ids.Next, MediaBase: cfg.Media.PublicBase,
+			Store: st, IDs: ids.Next, MediaBase: cfg.Media.PublicBase, Levels: levelSvc,
 			ReconnectGrace: time.Duration(rtc.ReconnectGraceSec) * time.Second,
 		}),
 		// Header read stays tight so slowloris cannot hold sockets open.

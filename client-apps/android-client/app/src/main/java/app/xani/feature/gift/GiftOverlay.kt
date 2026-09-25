@@ -40,6 +40,7 @@ import app.xani.core.net.LiveGiftEvent
 import app.xani.core.net.LivePersonData
 import app.xani.core.net.MediaConfig
 import app.xani.feature.call.LiveSession
+import app.xani.feature.social.LevelMark
 import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
@@ -432,7 +433,14 @@ private fun GiftBanner(b: GiftOverlayState.Banner, copy: Copy) {
     ) {
         PersonAvatar(b.sender.id, senderName, b.sender.avatarUrl, rdp(34), frameUrl = b.sender.frameUrl, frameMime = b.sender.frameMime)
         Column(Modifier.weight(1f, fill = false)) {
-            XaniText(senderName, Type.LabelBold, color = Color.White, fontSizeOverride = 12f, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(5))) {
+                XaniText(
+                    senderName, Type.LabelBold, color = Color.White, fontSizeOverride = 12f, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                )
+                // The sender's gifting level: this gift may be the one that lifted it.
+                LevelMark(b.sender.senderLevel, rdp(14))
+            }
             XaniText(
                 copy.t(Copy.LiveGiftSentLine, "gift" to b.gift.title, "to" to toName),
                 Type.Caption,

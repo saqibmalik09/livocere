@@ -125,6 +125,27 @@ class Copy(private val lang: String) {
         const val LiveStickerEveryone = "live.sticker_everyone"
         const val LiveStickerEmpty = "live.sticker_empty"
         const val LiveStickerLoading = "live.sticker_loading"
+        const val GiftRecordTitle = "gift_record.title"
+        const val GiftRecordToday = "gift_record.today"
+        const val GiftRecordWeek = "gift_record.week"
+        const val GiftRecordMonth = "gift_record.month"
+        const val GiftRecordCustom = "gift_record.custom"
+        const val GiftRecordSent = "gift_record.sent"
+        const val GiftRecordReceived = "gift_record.received"
+        const val GiftRecordGifts = "gift_record.gifts"
+        const val GiftRecordSenderLevel = "gift_record.sender_level"
+        const val GiftRecordReceiverLevel = "gift_record.receiver_level"
+        const val GiftRecordNoLevel = "gift_record.no_level"
+        const val GiftRecordLevelN = "gift_record.level_n"
+        const val GiftRecordToNext = "gift_record.to_next"
+        const val GiftRecordTop = "gift_record.top"
+        const val GiftRecordRange = "gift_record.range"
+        const val GiftRecordByDay = "gift_record.by_day"
+        const val GiftRecordEmpty = "gift_record.empty"
+        const val GiftRecordFrom = "gift_record.from"
+        const val GiftRecordTo = "gift_record.to"
+        const val GiftRecordApply = "gift_record.apply"
+        const val GiftRecordBadDate = "gift_record.bad_date"
         const val LiveSaySomething = "live.say_something"
         const val LiveLeaveTitle = "live.leave_title"
         const val LiveMinimize = "live.minimize"
@@ -718,6 +739,27 @@ private val En = mapOf(
     Copy.LiveStickerEveryone to "Everyone",
     Copy.LiveStickerEmpty to "No stickers yet.",
     Copy.LiveStickerLoading to "Loading stickers…",
+    Copy.GiftRecordTitle to "Gifting record",
+    Copy.GiftRecordToday to "Today",
+    Copy.GiftRecordWeek to "This week",
+    Copy.GiftRecordMonth to "This month",
+    Copy.GiftRecordCustom to "Dates",
+    Copy.GiftRecordSent to "Sent",
+    Copy.GiftRecordReceived to "Received",
+    Copy.GiftRecordGifts to "{n} gifts",
+    Copy.GiftRecordSenderLevel to "Sender level",
+    Copy.GiftRecordReceiverLevel to "Receiver level",
+    Copy.GiftRecordNoLevel to "No level yet",
+    Copy.GiftRecordLevelN to "Level {n}",
+    Copy.GiftRecordToNext to "{n} coins to the next level",
+    Copy.GiftRecordTop to "Top level reached",
+    Copy.GiftRecordRange to "{from} – {to}",
+    Copy.GiftRecordByDay to "By day",
+    Copy.GiftRecordEmpty to "No gifts in this period.",
+    Copy.GiftRecordFrom to "From (YYYY-MM-DD)",
+    Copy.GiftRecordTo to "To (YYYY-MM-DD)",
+    Copy.GiftRecordApply to "Show",
+    Copy.GiftRecordBadDate to "Enter dates as YYYY-MM-DD.",
     Copy.LiveSaySomething to "Say something…",
     Copy.LiveLeaveTitle to "Leave this broadcast?",
     Copy.LiveMinimize to "Minimize",

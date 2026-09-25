@@ -105,6 +105,9 @@ data class LiveHostData(
     /** The badge worn next to the name; key or absolute URL. */
     val badgeUrl: String = "",
     val badgeMime: String = "",
+    /** Gifting rungs reached; null = none yet (nothing is drawn). */
+    val senderLevel: LevelData? = null,
+    val receiverLevel: LevelData? = null,
 ) {
     companion object {
         val Empty = LiveHostData(0L, "", "", "", "")
@@ -113,6 +116,8 @@ data class LiveHostData(
             avatarUrl = json.str("avatar_url"), country = json.str("country"),
             frameUrl = json.str("frame_url"), frameMime = json.str("frame_mime"),
             badgeUrl = json.str("badge_url"), badgeMime = json.str("badge_mime"),
+            senderLevel = LevelData.fromOrNull(json.obj("sender_level")),
+            receiverLevel = LevelData.fromOrNull(json.obj("receiver_level")),
         )
     }
 }
@@ -173,6 +178,9 @@ data class LivePersonData(
     /** The badge worn next to the name; key or absolute URL. */
     val badgeUrl: String = "",
     val badgeMime: String = "",
+    /** Gifting rungs reached; null = none yet (nothing is drawn). */
+    val senderLevel: LevelData? = null,
+    val receiverLevel: LevelData? = null,
 ) {
     companion object {
         fun from(json: JSONObject) = LivePersonData(
@@ -186,6 +194,8 @@ data class LivePersonData(
             frameMime = json.str("frame_mime"),
             badgeUrl = json.str("badge_url"),
             badgeMime = json.str("badge_mime"),
+            senderLevel = LevelData.fromOrNull(json.obj("sender_level")),
+            receiverLevel = LevelData.fromOrNull(json.obj("receiver_level")),
         )
     }
 }

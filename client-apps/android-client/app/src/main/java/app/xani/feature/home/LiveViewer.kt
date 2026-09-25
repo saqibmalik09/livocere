@@ -83,6 +83,7 @@ import app.xani.feature.gift.rememberGiftOverlayState
 import app.xani.feature.main.GamesMark
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.FrameStore
+import app.xani.feature.social.LevelMark
 import app.xani.feature.social.NameBadge
 import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
@@ -404,6 +405,7 @@ internal fun LiveViewerScreen(
                             horizontalArrangement = Arrangement.spacedBy(rdp(5)),
                         ) {
                             XaniText(stream.name, Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+                            LevelMark(stream.hostLevel, rdp(14))
                             XaniText(stream.flag, Type.Label, fontSizeOverride = 13f)
                         }
                         XaniText(stream.host, Type.Caption, color = Color.White.copy(alpha = 0.5f), fontSizeOverride = 10f)

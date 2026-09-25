@@ -49,11 +49,20 @@ data class ProfileData(
     val following: Int = 0,
     /** How many people have opened this profile. Only the owner is told. */
     val profileViews: Long = 0,
+    /** Lifetime gifting and the rungs it has reached (null = none yet). */
+    val sentCoins: Long = 0,
+    val receivedCoins: Long = 0,
+    val senderLevel: LevelData? = null,
+    val receiverLevel: LevelData? = null,
 ) {
     fun toJson(): JSONObject = jsonOf(
         "followers" to followers,
         "following" to following,
         "profile_views" to profileViews,
+        "sent_coins" to sentCoins,
+        "received_coins" to receivedCoins,
+        "sender_level" to senderLevel?.toJson(),
+        "receiver_level" to receiverLevel?.toJson(),
         "id" to id.toString(),
         "username" to username,
         "full_name" to fullName,
@@ -94,6 +103,10 @@ data class ProfileData(
             followers = json.int("followers"),
             following = json.int("following"),
             profileViews = json.long("profile_views"),
+            sentCoins = json.long("sent_coins"),
+            receivedCoins = json.long("received_coins"),
+            senderLevel = LevelData.fromOrNull(json.obj("sender_level")),
+            receiverLevel = LevelData.fromOrNull(json.obj("receiver_level")),
         )
     }
 }

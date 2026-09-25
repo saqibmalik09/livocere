@@ -104,6 +104,9 @@ object Xani {
     /** Typed avatar-frames shop endpoints. */
     val frames: FramesApi get() = FramesApi(api)
 
+    /** Typed gifting-level endpoints: the ladders and the caller's record. */
+    val levels: LevelApi get() = LevelApi(api)
+
     fun init(context: Context, googleProvider: GoogleIdTokenProvider = NoGoogleSignIn) {
         if (initialized) return
         synchronized(this) {

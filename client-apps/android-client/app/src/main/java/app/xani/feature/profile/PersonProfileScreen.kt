@@ -63,6 +63,7 @@ import app.xani.feature.inbox.InboxController
 import app.xani.feature.social.AvatarFrame
 import app.xani.feature.social.FollowButton
 import app.xani.feature.social.FollowStore
+import app.xani.feature.social.LevelMark
 import app.xani.feature.social.NameBadge
 import app.xani.feature.social.PersonRouter
 import app.xani.i18n.Copy
@@ -229,6 +230,8 @@ fun PersonProfileScreen(
                                 fontSizeOverride = 20f,
                             )
                             if (person?.verified == true) ProfileIco.Verified(rdp(16))
+                            LevelMark(person?.senderLevel, rdp(20))
+                            LevelMark(person?.receiverLevel, rdp(20))
                         }
                         XaniText(
                             handle,

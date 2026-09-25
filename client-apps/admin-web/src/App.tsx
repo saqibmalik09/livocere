@@ -25,6 +25,11 @@ const StorePage = lazy(() => import('./pages/Store').then((m) => ({ default: m.S
 const FramePurchasesPage = lazy(() =>
   import('./pages/FramePurchases').then((m) => ({ default: m.FramePurchasesPage })),
 )
+const LevelsPage = lazy(() => import('./pages/Levels').then((m) => ({ default: m.LevelsPage })))
+const LevelUsersPage = lazy(() => import('./pages/LevelUsers').then((m) => ({ default: m.LevelUsersPage })))
+const LevelUserDetailPage = lazy(() =>
+  import('./pages/LevelUserDetail').then((m) => ({ default: m.LevelUserDetailPage })),
+)
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { ready, session, can } = useAuth()
@@ -117,6 +122,30 @@ function AppRoutes() {
             element={
               <RequirePerm perm="finance.manage_store">
                 <FramePurchasesPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="levels"
+            element={
+              <RequirePerm perm="finance.manage_levels">
+                <LevelsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="level-users"
+            element={
+              <RequirePerm perm="finance.manage_levels">
+                <LevelUsersPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="level-users/:id"
+            element={
+              <RequirePerm perm="finance.manage_levels">
+                <LevelUserDetailPage />
               </RequirePerm>
             }
           />

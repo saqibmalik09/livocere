@@ -98,6 +98,10 @@ type Author struct {
 	// BadgeKey/BadgeMime: the badge worn next to the name, same contract.
 	BadgeKey  string
 	BadgeMime string
+	// SentCoins / ReceivedCoins: lifetime gifting, so the level picture next
+	// to a name is a lookup in the cached ladder, never another read.
+	SentCoins     int64
+	ReceivedCoins int64
 }
 
 // authorCols is the Author projection; every people list uses it. The frame
@@ -112,12 +116,14 @@ const authorCols = `u.id, u.username, coalesce(p.full_name,''), coalesce(p.avata
 	coalesce((SELECT si.asset_key FROM user_frames uf JOIN store_items si ON si.id = uf.item_id
 	          WHERE uf.user_id = u.id AND uf.kind = 'badge' AND uf.active AND (uf.expires_at IS NULL OR uf.expires_at > now()) LIMIT 1), ''),
 	coalesce((SELECT si.asset_mime FROM user_frames uf JOIN store_items si ON si.id = uf.item_id
-	          WHERE uf.user_id = u.id AND uf.kind = 'badge' AND uf.active AND (uf.expires_at IS NULL OR uf.expires_at > now()) LIMIT 1), '')`
+	          WHERE uf.user_id = u.id AND uf.kind = 'badge' AND uf.active AND (uf.expires_at IS NULL OR uf.expires_at > now()) LIMIT 1), ''),
+	coalesce((SELECT t.sent_coins FROM user_gift_totals t WHERE t.user_id = u.id), 0),
+	coalesce((SELECT t.received_coins FROM user_gift_totals t WHERE t.user_id = u.id), 0)`
 
 func scanAuthor(row rowScanner) (Author, error) {
 	var a Author
 	err := row.Scan(&a.ID, &a.Username, &a.FullName, &a.AvatarURL, &a.Verified, &a.FollowerCount, &a.Status,
-		&a.FrameKey, &a.FrameMime, &a.BadgeKey, &a.BadgeMime)
+		&a.FrameKey, &a.FrameMime, &a.BadgeKey, &a.BadgeMime, &a.SentCoins, &a.ReceivedCoins)
 	return a, err
 }
 
