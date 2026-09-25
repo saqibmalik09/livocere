@@ -54,21 +54,45 @@ const dayLabel = (d: number) =>
 
 const ITEM_KINDS: Array<[string, string]> = [
   ['frame', 'Avatar frame'],
-  ['vip', 'VIP'],
-  ['entrance', 'Entrance effect'],
-  ['bubble', 'Chat bubble'],
   ['badge', 'Badge'],
+  ['entrance', 'Entrance effect'],
+  ['vip', 'VIP'],
+  ['bubble', 'Chat bubble'],
 ]
+
+/** Accepted kinds only — unknown / blank / title-cased values become a real option. */
+function normalizeKind(raw: string | undefined | null): string {
+  const k = (raw || '').trim().toLowerCase()
+  if (ITEM_KINDS.some(([v]) => v === k)) return k
+  return 'frame'
+}
+
+/**
+ * When the admin named the category “Badges” / “Entrance effects”, new items
+ * under it should open on that type — not stuck on Avatar frame.
+ */
+function kindFromCategoryTitle(title: string): string {
+  const t = title.trim().toLowerCase()
+  if (/\bbadge/.test(t)) return 'badge'
+  if (/\bentrance|\bentry|\bjoin/.test(t)) return 'entrance'
+  if (/\bvip/.test(t)) return 'vip'
+  if (/\bbubble|\bchat\s*bubble/.test(t)) return 'bubble'
+  if (/\bframe/.test(t)) return 'frame'
+  return 'frame'
+}
 
 type ListResp<T> = { items: T[] }
 
 const selectStyle: CSSProperties = {
   height: 36,
+  width: '100%',
   borderRadius: 8,
   border: '1px solid var(--line)',
   padding: '0 10px',
   background: 'var(--surface)',
+  color: 'var(--ink)',
   fontSize: 13,
+  cursor: 'pointer',
 }
 
 type TreeNode = StoreCat & { children: TreeNode[]; depth: number }
@@ -431,7 +455,7 @@ function ItemsPanel({ category }: { category: StoreCat }) {
 
   const fillForm = (it: StoreItem | null, prices: ItemPrice[] = []) => {
     setPackages(prices.map((p) => ({ days: p.days, coin_price: p.coin_price })))
-    setKind(it?.kind || 'frame')
+    setKind(it ? normalizeKind(it.kind) : kindFromCategoryTitle(category.title))
     setTitle(it?.title || '')
     setDescription(it?.description || '')
     setPrice(it?.coin_price ?? 0)
@@ -510,7 +534,7 @@ function ItemsPanel({ category }: { category: StoreCat }) {
     setOk('')
     const body = {
       category_id: category.id,
-      kind,
+      kind: normalizeKind(kind),
       title: title.trim(),
       description,
       coin_price: price,
@@ -533,8 +557,10 @@ function ItemsPanel({ category }: { category: StoreCat }) {
     }
     setOk(creating ? 'Item created.' : 'Saved.')
     setCreating(false)
-    setEditing(r.data)
-    fillForm(r.data, packages)
+    // Keep the kind we just saved if the ack omits it (older servers).
+    const saved = { ...r.data, kind: normalizeKind(r.data.kind || kind) }
+    setEditing(saved)
+    fillForm(saved, packages)
     await load()
   }
 
@@ -554,7 +580,7 @@ function ItemsPanel({ category }: { category: StoreCat }) {
     await load()
   }
 
-  const kindLabel = (k: string) => ITEM_KINDS.find(([v]) => v === k)?.[1] || k
+  const kindLabel = (k: string) => ITEM_KINDS.find(([v]) => v === normalizeKind(k))?.[1] || k || 'Avatar frame'
   const previewUrl = mediaUrl(mediaBase, previewKey)
 
   return (
@@ -610,13 +636,22 @@ function ItemsPanel({ category }: { category: StoreCat }) {
             <Field label="Title *" value={title} onChange={(e) => setTitle(e.target.value)} required />
             <label className="field-label">
               Type
-              <select style={selectStyle} value={kind} onChange={(e) => setKind(e.target.value)}>
+              <select
+                name="kind"
+                style={selectStyle}
+                value={normalizeKind(kind)}
+                onChange={(e) => setKind(e.target.value)}
+              >
                 {ITEM_KINDS.map(([v, label]) => (
                   <option key={v} value={v}>
                     {label}
                   </option>
                 ))}
               </select>
+              <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>
+                What the app does with this item: frame around the avatar, badge next to the name,
+                entrance effect when they join a LIVE, and so on. Change it before saving.
+              </span>
             </label>
             <TextArea label="Description" value={description} onChange={(e) => setDescription(e.target.value)} />
             <Field
