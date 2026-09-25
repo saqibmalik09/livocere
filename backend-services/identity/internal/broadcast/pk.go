@@ -20,10 +20,16 @@ import (
 // publishes into the opponent's SFU so that room's viewers see both sides
 // on one connection. Scores are coins gifted to each host during the fight.
 // At the timer the result hangs for pkResultHold, then both hosts may rematch.
+//
+// Concurrency model: a battle is shared by two rooms through an atomic
+// pointer on each room. Scores are atomics (a gift never takes the battle
+// lock); the phase machine (fighting → result → ended) is behind b.mu and
+// stamped with a round number, so a stale timer from a finished round can
+// never end the next one.
 
 const (
 	KindPk       = "live_pk"        // room stream: snapshot (scores / phase)
-	KindPkInvite = "live_pk_invite" // invitee's user stream
+	KindPkInvite = "live_pk_invite" // both hosts' user streams: invite lifecycle
 	KindPkStart  = "live_pk_start"  // each host: snapshot + cross-publish SFU seat
 
 	pkResultHold = 30 * time.Second
@@ -31,25 +37,33 @@ const (
 	pkMaxSec     = 60 * 60
 	pkInviteTTL  = 60 * time.Second
 	pkScoreGap   = 200 * time.Millisecond // coalesce score frames
+	pkSearchCap  = 200                    // matches considered before ranking
+)
+
+const (
+	pkFighting = "fighting"
+	pkResult   = "result"
+	pkEnded    = "ended"
 )
 
 // pkBattle is one fight shared by two rooms.
 type pkBattle struct {
-	id       int64
-	left     int64 // room id (inviter)
-	right    int64 // room id (invitee)
-	leftHost int64
+	id        int64
+	left      int64 // room id (inviter)
+	right     int64 // room id (invitee)
+	leftHost  int64
 	rightHost int64
-	duration int
-	started  time.Time
-	endsAt   time.Time
 
 	leftScore  atomic.Int64
 	rightScore atomic.Int64
 
 	mu           sync.Mutex
-	phase        string // fighting | result | ended
-	winner       int64  // 0 = draw
+	round        int64 // bumps on every (re)start; timers carry the round they belong to
+	phase        string
+	duration     int
+	started      time.Time
+	endsAt       time.Time
+	winner       int64 // 0 = draw
 	resultUntil  time.Time
 	rematchLeft  bool
 	rematchRight bool
@@ -57,7 +71,6 @@ type pkBattle struct {
 
 	scoreDue  atomic.Bool
 	lastScore atomic.Int64
-	timerOnce sync.Once
 }
 
 // pendingPk is an unanswered invite.
@@ -69,6 +82,37 @@ type pendingPk struct {
 	toRoom   int64
 	duration int
 	at       time.Time
+}
+
+// pkState is the service-wide PK registry: open battles and pending invites.
+type pkState struct {
+	mu      sync.Mutex
+	byID    map[int64]*pkBattle
+	pending map[int64]*pendingPk // invite id
+	byHost  map[int64]int64      // invitee host → invite id waiting on them
+}
+
+func newPkState() *pkState {
+	return &pkState{
+		byID:    make(map[int64]*pkBattle),
+		pending: make(map[int64]*pendingPk),
+		byHost:  make(map[int64]int64),
+	}
+}
+
+// take removes an invite when it is still pending and the predicate agrees.
+func (p *pkState) take(id int64, ok func(*pendingPk) bool) (*pendingPk, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	inv, found := p.pending[id]
+	if !found || (ok != nil && !ok(inv)) {
+		return nil, false
+	}
+	delete(p.pending, id)
+	if p.byHost[inv.toHost] == id {
+		delete(p.byHost, inv.toHost)
+	}
+	return inv, true
 }
 
 // PkSide is one half of the battle as clients draw it.
@@ -83,7 +127,9 @@ type PkSide struct {
 type PkView struct {
 	ID            string `json:"id"`
 	Phase         string `json:"phase"` // fighting | result | ended
+	Round         int64  `json:"round"`
 	DurationSec   int    `json:"duration_sec"`
+	StartedAtMs   int64  `json:"started_at_ms"`
 	EndsAtMs      int64  `json:"ends_at_ms"`
 	ResultUntilMs int64  `json:"result_until_ms,omitempty"`
 	Left          PkSide `json:"left"`
@@ -100,15 +146,16 @@ type PkInviteView struct {
 	FromHost    HostBrief `json:"from_host"`
 	DurationSec int       `json:"duration_sec"`
 	AtMs        int64     `json:"at_ms"`
+	ExpiresAtMs int64     `json:"expires_at_ms"`
 }
 
 // PkHostHit is one live host a PK search can pick.
 type PkHostHit struct {
-	RoomID string    `json:"room_id"`
-	Host   HostBrief `json:"host"`
-	Title  string    `json:"title"`
-	Kind   string    `json:"kind"`
-	Viewers int64    `json:"viewers"`
+	RoomID  string    `json:"room_id"`
+	Host    HostBrief `json:"host"`
+	Title   string    `json:"title"`
+	Kind    string    `json:"kind"`
+	Viewers int64     `json:"viewers"`
 }
 
 // PkStart is the host-only kickoff: the public snapshot plus a publish seat
@@ -118,17 +165,11 @@ type PkStart struct {
 	SFU call.RoomJoin `json:"sfu"`
 }
 
-var (
-	pkMu       sync.Mutex
-	pkByID     = map[int64]*pkBattle{}
-	pkPending  = map[int64]*pendingPk{} // invite id
-	pkByHost   = map[int64]int64{}      // host → invite id waiting on them
-)
-
 // ─── search ──────────────────────────────────────────────────────────────────
 
 // SearchPkHosts lists open video rooms whose host matches q (username /
-// full name). Bounded, in-memory — the live set is already warm.
+// full name), busiest first. In-memory over the warm live set; the scan is
+// capped so a huge live set never turns one keystroke into a long walk.
 func (s *Service) SearchPkHosts(host, roomID int64, q string, limit int) ([]PkHostHit, error) {
 	r := s.get(roomID)
 	if r == nil || r.host != host {
@@ -150,28 +191,29 @@ func (s *Service) SearchPkHosts(host, roomID int64, q string, limit int) ([]PkHo
 
 	out := make([]PkHostHit, 0, limit)
 	for _, o := range rooms {
-		if o.id == roomID || o.host == host || o.kind != "video" || o.ended.Load() {
+		if o.id == roomID || o.host == host || o.kind != "video" || o.ended.Load() || o.hidden.Load() {
 			continue
 		}
-		if o.pk.Load() != nil {
-			continue // already fighting
+		if o.audience != AudiencePublic || o.pk.Load() != nil {
+			continue // private / friends rooms and hosts already fighting stay out
 		}
 		h := o.hostBrief()
-		if q != "" {
-			un := strings.ToLower(h.Username)
-			fn := strings.ToLower(h.FullName)
-			if !strings.Contains(un, q) && !strings.Contains(fn, q) && !strings.HasPrefix(un, q) {
-				continue
-			}
+		if q != "" &&
+			!strings.Contains(strings.ToLower(h.Username), q) &&
+			!strings.Contains(strings.ToLower(h.FullName), q) {
+			continue
 		}
 		out = append(out, PkHostHit{
 			RoomID: id64(o.id), Host: h, Title: o.title, Kind: o.kind, Viewers: o.viewers.Load(),
 		})
-		if len(out) >= limit {
+		if len(out) >= pkSearchCap {
 			break
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Viewers > out[j].Viewers })
+	if len(out) > limit {
+		out = out[:limit]
+	}
 	return out, nil
 }
 
@@ -221,86 +263,75 @@ func (s *Service) InvitePk(ctx context.Context, host, roomID, toHost int64, dura
 		id: s.ids(), fromRoom: r.id, fromHost: host, toHost: toHost, toRoom: them.id,
 		duration: durationSec, at: now,
 	}
-	pkMu.Lock()
-	if prev, ok := pkByHost[toHost]; ok {
-		delete(pkPending, prev)
+	// One open invite per invitee: a newer one replaces the older, and the
+	// older inviter learns theirs lapsed.
+	var replaced *pendingPk
+	s.pk.mu.Lock()
+	if prevID, ok := s.pk.byHost[toHost]; ok {
+		replaced = s.pk.pending[prevID]
+		delete(s.pk.pending, prevID)
 	}
-	pkPending[inv.id] = inv
-	pkByHost[toHost] = inv.id
-	pkMu.Unlock()
+	s.pk.pending[inv.id] = inv
+	s.pk.byHost[toHost] = inv.id
+	s.pk.mu.Unlock()
+	if replaced != nil && replaced.fromHost != host {
+		s.pkInviteOp(replaced.fromHost, replaced.id, "expired")
+	}
 
 	view := PkInviteView{
 		ID: id64(inv.id), FromRoomID: id64(r.id), FromHost: r.hostBrief(),
-		DurationSec: durationSec, AtMs: now.UnixMilli(),
+		DurationSec: durationSec, AtMs: now.UnixMilli(), ExpiresAtMs: now.Add(pkInviteTTL).UnixMilli(),
 	}
 	s.hub.Publish(toHost, live.Event{Kind: KindPkInvite, Rev: now.UnixMilli(), Data: view})
-	go s.expireInvite(inv.id, pkInviteTTL)
+	time.AfterFunc(pkInviteTTL, func() { s.expireInvite(inv.id) })
 	return view, nil
 }
 
-func (s *Service) expireInvite(id int64, after time.Duration) {
-	time.Sleep(after)
-	pkMu.Lock()
-	inv, ok := pkPending[id]
-	if ok {
-		delete(pkPending, id)
-		if pkByHost[inv.toHost] == id {
-			delete(pkByHost, inv.toHost)
-		}
+// expireInvite drops an unanswered invite and tells both sides.
+func (s *Service) expireInvite(id int64) {
+	inv, ok := s.pk.take(id, nil)
+	if !ok {
+		return
 	}
-	pkMu.Unlock()
+	s.pkInviteOp(inv.toHost, id, "remove")
+	s.pkInviteOp(inv.fromHost, id, "expired")
+}
+
+// pkInviteOp is one lifecycle frame on a host's user stream
+// (remove | declined | expired).
+func (s *Service) pkInviteOp(user, inviteID int64, op string) {
+	s.hub.Publish(user, live.Event{Kind: KindPkInvite, Rev: time.Now().UnixMilli(), Data: map[string]any{
+		"id": id64(inviteID), "op": op,
+	}})
 }
 
 // CancelPkInvite withdraws my outstanding invite to someone.
 func (s *Service) CancelPkInvite(host, roomID, inviteID int64) {
-	pkMu.Lock()
-	inv, ok := pkPending[inviteID]
-	if ok && inv.fromHost == host && inv.fromRoom == roomID {
-		delete(pkPending, inviteID)
-		if pkByHost[inv.toHost] == inviteID {
-			delete(pkByHost, inv.toHost)
-		}
-	} else {
-		ok = false
-	}
-	pkMu.Unlock()
+	inv, ok := s.pk.take(inviteID, func(p *pendingPk) bool {
+		return p.fromHost == host && p.fromRoom == roomID
+	})
 	if ok {
-		s.hub.Publish(inv.toHost, live.Event{Kind: KindPkInvite, Rev: time.Now().UnixMilli(), Data: map[string]any{
-			"id": id64(inviteID), "op": "remove",
-		}})
+		s.pkInviteOp(inv.toHost, inviteID, "remove")
 	}
 }
 
 // DeclinePk refuses an invite.
 func (s *Service) DeclinePk(user, inviteID int64) error {
-	pkMu.Lock()
-	inv, ok := pkPending[inviteID]
-	if !ok || inv.toHost != user {
-		pkMu.Unlock()
+	inv, ok := s.pk.take(inviteID, func(p *pendingPk) bool { return p.toHost == user })
+	if !ok {
 		return httpx.E(http.StatusNotFound, "invite_gone", "That invite is no longer available.")
 	}
-	delete(pkPending, inviteID)
-	delete(pkByHost, user)
-	from := inv.fromHost
-	pkMu.Unlock()
-	s.hub.Publish(from, live.Event{Kind: KindPkInvite, Rev: time.Now().UnixMilli(), Data: map[string]any{
-		"id": id64(inviteID), "op": "declined",
-	}})
+	s.pkInviteOp(inv.fromHost, inviteID, "declined")
 	return nil
 }
 
 // AcceptPk starts the battle. Both rooms stay open; each host gets a publish
 // seat in the opponent's SFU so audiences see both sides without leaving.
 func (s *Service) AcceptPk(ctx context.Context, user, inviteID int64) (PkStart, error) {
-	pkMu.Lock()
-	inv, ok := pkPending[inviteID]
-	if !ok || inv.toHost != user {
-		pkMu.Unlock()
+	inv, ok := s.pk.take(inviteID, func(p *pendingPk) bool { return p.toHost == user })
+	if !ok {
 		return PkStart{}, httpx.E(http.StatusNotFound, "invite_gone", "That invite is no longer available.")
 	}
-	delete(pkPending, inviteID)
-	delete(pkByHost, user)
-	pkMu.Unlock()
 
 	left := s.get(inv.fromRoom)
 	right := s.get(inv.toRoom)
@@ -310,46 +341,60 @@ func (s *Service) AcceptPk(ctx context.Context, user, inviteID int64) (PkStart, 
 	if left.host != inv.fromHost || right.host != inv.toHost {
 		return PkStart{}, httpx.E(http.StatusConflict, "not_live", "One of the hosts changed.")
 	}
-	if left.pk.Load() != nil || right.pk.Load() != nil {
-		return PkStart{}, httpx.E(http.StatusConflict, "busy", "A PK is already running.")
-	}
 
 	now := time.Now()
 	b := &pkBattle{
 		id: s.ids(), left: left.id, right: right.id,
 		leftHost: left.host, rightHost: right.host,
-		duration: inv.duration, started: now, endsAt: now.Add(time.Duration(inv.duration) * time.Second),
-		phase: "fighting",
+		round: 1, phase: pkFighting, duration: inv.duration,
+		started: now, endsAt: now.Add(time.Duration(inv.duration) * time.Second),
 	}
-	left.pk.Store(b)
-	right.pk.Store(b)
-	pkMu.Lock()
-	pkByID[b.id] = b
-	pkMu.Unlock()
+	// Attach atomically: two accepts racing for the same room cannot both win.
+	if !left.pk.CompareAndSwap(nil, b) {
+		return PkStart{}, httpx.E(http.StatusConflict, "busy", "That host is already in a PK battle.")
+	}
+	if !right.pk.CompareAndSwap(nil, b) {
+		left.pk.CompareAndSwap(b, nil)
+		return PkStart{}, httpx.E(http.StatusConflict, "busy", "You are already in a PK battle.")
+	}
+	s.pk.mu.Lock()
+	s.pk.byID[b.id] = b
+	s.pk.mu.Unlock()
 
 	// Cross-publish seats: each host publishes into the other's SFU room.
 	leftSFU, err := s.pkSeat(right, left.host)
 	if err != nil {
-		s.abortPk(b, "failed")
+		s.clearPk(b)
 		return PkStart{}, err
 	}
 	rightSFU, err := s.pkSeat(left, right.host)
 	if err != nil {
-		s.abortPk(b, "failed")
+		s.clearPk(b)
 		return PkStart{}, err
 	}
 
+	snap := s.kickoffPk(b, left, right, leftSFU, rightSFU, now)
+	// Accepter's reply carries their cross-publish seat.
+	return PkStart{Pk: snap, SFU: rightSFU}, nil
+}
+
+// kickoffPk publishes the opening frame of a round to both rooms, the
+// directory, and each host's private start frame; then arms the round timer.
+func (s *Service) kickoffPk(b *pkBattle, left, right *room, leftSFU, rightSFU call.RoomJoin, now time.Time) PkView {
 	snap := s.pkView(b)
 	s.pushPk(b, true)
 	s.directory("upsert", s.view(left))
 	s.directory("upsert", s.view(right))
-
 	s.hub.Publish(left.host, live.Event{Kind: KindPkStart, Rev: now.UnixMilli(), Data: PkStart{Pk: snap, SFU: leftSFU}})
 	s.hub.Publish(right.host, live.Event{Kind: KindPkStart, Rev: now.UnixMilli(), Data: PkStart{Pk: snap, SFU: rightSFU}})
+	go s.pkTimer(b, snap.Round, time.Until(b.roundEnds()))
+	return snap
+}
 
-	b.timerOnce.Do(func() { go s.pkTimer(b) })
-	// Accepter's reply carries their cross-publish seat.
-	return PkStart{Pk: snap, SFU: rightSFU}, nil
+func (b *pkBattle) roundEnds() time.Time {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.endsAt
 }
 
 func (s *Service) pkSeat(target *room, user int64) (call.RoomJoin, error) {
@@ -381,7 +426,10 @@ func (s *Service) EndPk(host, roomID int64) error {
 	if host != b.leftHost && host != b.rightHost {
 		return httpx.E(http.StatusForbidden, "not_host", "Only a PK host can end the battle.")
 	}
-	s.finishPk(b, false)
+	b.mu.Lock()
+	round := b.round
+	b.mu.Unlock()
+	s.finishPk(b, round)
 	return nil
 }
 
@@ -397,14 +445,16 @@ func (s *Service) RematchPk(host, roomID int64, durationSec int) error {
 	if b == nil {
 		return httpx.E(http.StatusConflict, "no_pk", "No PK battle to rematch.")
 	}
+	if host != b.leftHost && host != b.rightHost {
+		return httpx.E(http.StatusForbidden, "not_host", "Only a PK host can rematch.")
+	}
 	b.mu.Lock()
-	if b.phase != "result" {
+	if b.phase != pkResult {
 		b.mu.Unlock()
 		return httpx.E(http.StatusConflict, "not_result", "Rematch is only during the result.")
 	}
 	if time.Now().After(b.resultUntil) {
 		b.mu.Unlock()
-		s.clearPk(b)
 		return httpx.E(http.StatusConflict, "result_over", "The rematch window closed.")
 	}
 	if durationSec >= pkMinSec && durationSec <= pkMaxSec {
@@ -412,11 +462,8 @@ func (s *Service) RematchPk(host, roomID int64, durationSec int) error {
 	}
 	if host == b.leftHost {
 		b.rematchLeft = true
-	} else if host == b.rightHost {
-		b.rematchRight = true
 	} else {
-		b.mu.Unlock()
-		return httpx.E(http.StatusForbidden, "not_host", "Only a PK host can rematch.")
+		b.rematchRight = true
 	}
 	both := b.rematchLeft && b.rematchRight
 	dur := b.duration
@@ -440,7 +487,12 @@ func (s *Service) restartPk(b *pkBattle, duration int) {
 	}
 	now := time.Now()
 	b.mu.Lock()
-	b.phase = "fighting"
+	if b.phase != pkResult {
+		b.mu.Unlock() // someone else already restarted or ended it
+		return
+	}
+	b.round++
+	b.phase = pkFighting
 	b.winner = 0
 	b.rematchLeft, b.rematchRight = false, false
 	b.nextDuration = 0
@@ -451,25 +503,21 @@ func (s *Service) restartPk(b *pkBattle, duration int) {
 	b.mu.Unlock()
 	b.leftScore.Store(0)
 	b.rightScore.Store(0)
-	b.timerOnce = sync.Once{}
-	b.timerOnce.Do(func() { go s.pkTimer(b) })
 
+	// Fresh seats: the hosts' first tokens may be near expiry after a long
+	// fight, and a host who dropped the cross-publish rejoins on this frame.
 	leftSFU, err1 := s.pkSeat(right, left.host)
 	rightSFU, err2 := s.pkSeat(left, right.host)
-	snap := s.pkView(b)
-	s.pushPk(b, true)
-	s.directory("upsert", s.view(left))
-	s.directory("upsert", s.view(right))
-	if err1 == nil {
-		s.hub.Publish(left.host, live.Event{Kind: KindPkStart, Rev: now.UnixMilli(), Data: PkStart{Pk: snap, SFU: leftSFU}})
+	if err1 != nil || err2 != nil {
+		s.clearPk(b)
+		return
 	}
-	if err2 == nil {
-		s.hub.Publish(right.host, live.Event{Kind: KindPkStart, Rev: now.UnixMilli(), Data: PkStart{Pk: snap, SFU: rightSFU}})
-	}
+	s.kickoffPk(b, left, right, leftSFU, rightSFU, now)
 }
 
-func (s *Service) pkTimer(b *pkBattle) {
-	wait := time.Until(b.endsAt)
+// pkTimer ends round `round` when its clock runs out. A rematch bumps the
+// round, so this timer becomes a no-op rather than ending the new fight.
+func (s *Service) pkTimer(b *pkBattle, round int64, wait time.Duration) {
 	if wait > 0 {
 		timer := time.NewTimer(wait)
 		defer timer.Stop()
@@ -479,80 +527,81 @@ func (s *Service) pkTimer(b *pkBattle) {
 			return
 		}
 	}
-	s.finishPk(b, true)
+	s.finishPk(b, round)
 }
 
-// finishPk locks in the winner and holds the result for pkResultHold.
-func (s *Service) finishPk(b *pkBattle, fromTimer bool) {
+// finishPk locks in the winner of `round` and holds the result for
+// pkResultHold, after which the battle ends unless both hosts rematched.
+func (s *Service) finishPk(b *pkBattle, round int64) {
 	b.mu.Lock()
-	if b.phase != "fighting" {
+	if b.phase != pkFighting || b.round != round {
 		b.mu.Unlock()
 		return
 	}
 	ls, rs := b.leftScore.Load(), b.rightScore.Load()
-	var winner int64
 	switch {
 	case ls > rs:
-		winner = b.leftHost
+		b.winner = b.leftHost
 	case rs > ls:
-		winner = b.rightHost
+		b.winner = b.rightHost
 	default:
-		winner = 0
+		b.winner = 0
 	}
-	b.phase = "result"
-	b.winner = winner
+	b.phase = pkResult
 	b.resultUntil = time.Now().Add(pkResultHold)
-	until := b.resultUntil
 	b.mu.Unlock()
-	_ = fromTimer
 	s.pushPk(b, true)
-	go func() {
-		time.Sleep(time.Until(until))
-		b.mu.Lock()
-		still := b.phase == "result" && time.Now().After(b.resultUntil.Add(-time.Second))
-		// If rematch already started, phase is fighting — leave it.
-		if still && !(b.rematchLeft && b.rematchRight) {
-			b.phase = "ended"
-		}
-		ended := b.phase == "ended"
-		b.mu.Unlock()
-		if ended {
-			s.clearPk(b)
-		}
-	}()
+	time.AfterFunc(pkResultHold, func() { s.expireResult(b, round) })
 }
 
-func (s *Service) abortPk(b *pkBattle, _ string) {
-	s.clearPk(b)
+// expireResult closes the battle when the result window of `round` passes
+// without a rematch (a rematch moved the round on, so this does nothing).
+func (s *Service) expireResult(b *pkBattle, round int64) {
+	b.mu.Lock()
+	ended := b.phase == pkResult && b.round == round
+	if ended {
+		b.phase = pkEnded
+	}
+	b.mu.Unlock()
+	if ended {
+		s.clearPk(b)
+	}
 }
 
+// clearPk detaches the battle from both rooms and tells each room it ended.
 func (s *Service) clearPk(b *pkBattle) {
-	if left := s.get(b.left); left != nil {
-		left.pk.CompareAndSwap(b, nil)
-		s.directory("upsert", s.view(left))
-		s.hub.PublishRoom(left.id, live.Event{Kind: KindPk, Rev: time.Now().UnixMilli(), Data: map[string]any{
-			"id": id64(b.id), "phase": "ended", "room_id": id64(left.id),
+	b.mu.Lock()
+	b.phase = pkEnded
+	b.mu.Unlock()
+	now := time.Now().UnixMilli()
+	for _, id := range [2]int64{b.left, b.right} {
+		r := s.get(id)
+		if r == nil || !r.pk.CompareAndSwap(b, nil) {
+			continue
+		}
+		s.directory("upsert", s.view(r))
+		s.hub.PublishRoom(r.id, live.Event{Kind: KindPk, Rev: now, Data: map[string]any{
+			"id": id64(b.id), "phase": pkEnded, "room_id": id64(r.id),
 		}})
 	}
-	if right := s.get(b.right); right != nil {
-		right.pk.CompareAndSwap(b, nil)
-		s.directory("upsert", s.view(right))
-		s.hub.PublishRoom(right.id, live.Event{Kind: KindPk, Rev: time.Now().UnixMilli(), Data: map[string]any{
-			"id": id64(b.id), "phase": "ended", "room_id": id64(right.id),
-		}})
-	}
-	pkMu.Lock()
-	delete(pkByID, b.id)
-	pkMu.Unlock()
+	s.pk.mu.Lock()
+	delete(s.pk.byID, b.id)
+	s.pk.mu.Unlock()
 }
 
 // closePk ends any fight this room is in when the live ends.
 func (s *Service) closePk(r *room) {
-	b := r.pk.Load()
-	if b == nil {
-		return
+	if b := r.pk.Load(); b != nil {
+		s.clearPk(b)
 	}
-	s.clearPk(b)
+}
+
+// pkHostOf reports whether user is a side host of the battle r is in. The
+// opponent host is a legal gift receiver in this room even though they never
+// joined it: their coins count on their half.
+func pkHostOf(r *room, user int64) bool {
+	b := r.pk.Load()
+	return b != nil && (user == b.leftHost || user == b.rightHost)
 }
 
 // pkCoins credits a gift to the receiver's PK score when they are a side host.
@@ -562,7 +611,7 @@ func (s *Service) pkCoins(r *room, receiver, coins int64) {
 		return
 	}
 	b.mu.Lock()
-	fighting := b.phase == "fighting"
+	fighting := b.phase == pkFighting
 	b.mu.Unlock()
 	if !fighting {
 		return
@@ -578,34 +627,39 @@ func (s *Service) pkCoins(r *room, receiver, coins int64) {
 	s.pushPk(b, false)
 }
 
+// pushPk publishes the snapshot to both rooms. Forced frames (phase changes)
+// go now; score frames coalesce so a gift combo is one frame per pkScoreGap,
+// not one per gift.
 func (s *Service) pushPk(b *pkBattle, force bool) {
-	if !force {
-		if !b.scoreDue.CompareAndSwap(false, true) {
-			return
-		}
-		go func() {
-			wait := pkScoreGap.Milliseconds() - (time.Now().UnixMilli() - b.lastScore.Load())
-			if wait > 0 {
-				time.Sleep(time.Duration(wait) * time.Millisecond)
-			}
-			b.scoreDue.Store(false)
-			b.lastScore.Store(time.Now().UnixMilli())
-			s.emitPk(b)
-		}()
+	if force {
+		b.lastScore.Store(time.Now().UnixMilli())
+		s.emitPk(b)
 		return
 	}
-	b.lastScore.Store(time.Now().UnixMilli())
-	s.emitPk(b)
+	if !b.scoreDue.CompareAndSwap(false, true) {
+		return // a frame is already scheduled; it will carry this score
+	}
+	wait := pkScoreGap - time.Duration(time.Now().UnixMilli()-b.lastScore.Load())*time.Millisecond
+	if wait < 0 {
+		wait = 0
+	}
+	time.AfterFunc(wait, func() {
+		b.scoreDue.Store(false)
+		b.lastScore.Store(time.Now().UnixMilli())
+		s.emitPk(b)
+	})
 }
 
 func (s *Service) emitPk(b *pkBattle) {
 	v := s.pkView(b)
-	ev := live.Event{Kind: KindPk, Rev: time.Now().UnixMilli(), Data: v}
-	if left := s.get(b.left); left != nil {
-		s.hub.PublishRoom(left.id, ev)
+	if v.Phase == pkEnded {
+		return // clearPk already sent the terminal frame
 	}
-	if right := s.get(b.right); right != nil {
-		s.hub.PublishRoom(right.id, ev)
+	ev := live.Event{Kind: KindPk, Rev: time.Now().UnixMilli(), Data: v}
+	for _, id := range [2]int64{b.left, b.right} {
+		if r := s.get(id); r != nil && r.pk.Load() == b {
+			s.hub.PublishRoom(r.id, ev)
+		}
 	}
 }
 
@@ -614,22 +668,21 @@ func (s *Service) pkView(b *pkBattle) PkView {
 	b.mu.Lock()
 	phase, winner, until := b.phase, b.winner, b.resultUntil
 	rl, rr := b.rematchLeft, b.rematchRight
-	dur := b.duration
-	ends := b.endsAt
+	round, dur := b.round, b.duration
+	started, ends := b.started, b.endsAt
 	b.mu.Unlock()
 
-	side := func(r *room, score int64) PkSide {
+	side := func(r *room, host int64, score int64) PkSide {
 		if r == nil {
-			return PkSide{Score: score}
+			return PkSide{Host: HostBrief{ID: id64(host)}, Score: score}
 		}
-		return PkSide{
-			RoomID: id64(r.id), Host: r.hostBrief(), Score: score, HLS: s.hls(r),
-		}
+		return PkSide{RoomID: id64(r.id), Host: r.hostBrief(), Score: score, HLS: s.hls(r)}
 	}
 	v := PkView{
-		ID: id64(b.id), Phase: phase, DurationSec: dur, EndsAtMs: ends.UnixMilli(),
-		Left: side(left, b.leftScore.Load()),
-		Right: side(right, b.rightScore.Load()),
+		ID: id64(b.id), Phase: phase, Round: round, DurationSec: dur,
+		StartedAtMs: started.UnixMilli(), EndsAtMs: ends.UnixMilli(),
+		Left:        side(left, b.leftHost, b.leftScore.Load()),
+		Right:       side(right, b.rightHost, b.rightScore.Load()),
 		RematchLeft: rl, RematchRight: rr,
 	}
 	if !until.IsZero() {

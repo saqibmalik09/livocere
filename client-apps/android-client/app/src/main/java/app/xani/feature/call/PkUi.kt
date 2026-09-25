@@ -1,5 +1,8 @@
 package app.xani.feature.call
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -60,6 +64,9 @@ import kotlinx.coroutines.withContext
 private val PkPurple = Color(0xFF8B5CF6)
 private val PkPink = Color(0xFFEC4899)
 private val PkGold = Color(0xFFF59E0B)
+private val PkBlue = Color(0xFF3B82F6)
+private val PkOrange = Color(0xFFF97316)
+private val PkInk = Color(0xFF0B0818)
 
 /**
  * Host sheet: pick a duration, search a live host, tap to invite.
@@ -296,9 +303,16 @@ internal fun PkIncomingCard(
 }
 
 /**
- * Split arena: left = this room's host, right = opponent.
- * Prefer SFU remote track of the opponent when they cross-published into
- * this room; otherwise their HLS. Chat and gifts stay below this layer.
+ * Split arena, the way every live app draws a PK: this room's host on the
+ * left, the opponent on the right, both 9:16 halves, one score bar under
+ * them that tilts toward whoever is ahead, and the clock over the seam.
+ *
+ * The opponent's picture is the SFU track they cross-published into this
+ * room; until it lands (or if it never does) their HLS plays, and before
+ * either, their avatar. Chat and gifts stay below this layer.
+ *
+ * Cost: the clock recomposes once per second (it sleeps to the next whole
+ * second, not on a fixed tick); scores animate on the GPU via one float.
  */
 @Composable
 internal fun PkArena(
@@ -309,179 +323,329 @@ internal fun PkArena(
     mediaRev: Int,
     copy: Copy,
     modifier: Modifier = Modifier,
-    /** Local host preview when this device is hosting (left or whichever side is mine). */
+    /** Local host preview when this device is hosting. */
     localHostView: (@Composable () -> Unit)? = null,
     /** Primary room host video for viewers (SFU / HLS already chosen by caller). */
     myHostVideo: (@Composable () -> Unit)? = null,
 ) {
-    val mine = if (pk.left.host.id == myHostId || pk.left.roomId == myRoomId) pk.left else pk.right
+    val mine = if (pk.left.roomId == myRoomId || pk.left.host.id == myHostId) pk.left else pk.right
     val opp = if (mine === pk.left) pk.right else pk.left
-    var remain by remember(pk.id, pk.endsAtMs, pk.phase) { mutableIntStateOf(0) }
-    LaunchedEffect(pk.id, pk.endsAtMs, pk.phase, pk.resultUntilMs) {
-        while (true) {
-            val now = System.currentTimeMillis()
-            remain = when (pk.phase) {
-                "fighting" -> ((pk.endsAtMs - now) / 1000L).toInt().coerceAtLeast(0)
-                "result" -> ((pk.resultUntilMs - now) / 1000L).toInt().coerceAtLeast(0)
-                else -> 0
-            }
-            delay(250)
-        }
+    val remain = pkCountdown(pk)
+    val leader = when {
+        !pk.fighting || mine.score == opp.score -> 0L
+        mine.score > opp.score -> mine.host.id
+        else -> opp.host.id
     }
 
-    Box(modifier.clip(RoundedCornerShape(rdp(16)))) {
-        Row(Modifier.fillMaxSize()) {
-            PkHalf(
-                side = mine,
-                isLeft = true,
-                mediaRev = mediaRev,
-                isLocalHost = isHost && mine.host.id == myHostId,
-                localHostView = localHostView,
-                myHostVideo = myHostVideo,
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-            )
-            Box(Modifier.width(2.dp).fillMaxHeight().background(Brush.verticalGradient(listOf(PkPurple, PkPink))))
-            PkHalf(
-                side = opp,
-                isLeft = false,
-                mediaRev = mediaRev,
-                isLocalHost = false,
-                localHostView = null,
-                myHostVideo = null,
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-            )
-        }
-
-        // Score bar + timer over the seam.
-        Column(
-            Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .padding(top = rdp(8), start = rdp(10), end = rdp(10)),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(rdp(14)))
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .padding(horizontal = rdp(10), vertical = rdp(6)),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                XaniText("💎 ${formatCoins(mine.score)}", Type.LabelBold, color = Color(0xFFC4B5FD), fontSizeOverride = 12f)
-                Spacer(Modifier.weight(1f))
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(rdp(10)))
-                        .background(Brush.linearGradient(listOf(PkPurple, PkPink)))
-                        .padding(horizontal = rdp(10), vertical = rdp(3)),
-                ) {
-                    XaniText(
-                        if (pk.showingResult) copy.t(Copy.PkResult) else formatPkClock(remain),
-                        Type.LabelBold,
-                        color = Color.White,
-                        fontSizeOverride = 12f,
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                XaniText("💎 ${formatCoins(opp.score)}", Type.LabelBold, color = PkGold, fontSizeOverride = 12f)
+    Column(modifier.clip(RoundedCornerShape(rdp(16))).background(PkInk)) {
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            Row(Modifier.fillMaxSize()) {
+                PkHalf(
+                    side = mine,
+                    outcome = pk.outcomeOf(mine.host.id),
+                    leading = leader == mine.host.id,
+                    copy = copy,
+                    video = if (isHost) localHostView else myHostVideo,
+                    remoteOf = null,
+                    mediaRev = mediaRev,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+                PkHalf(
+                    side = opp,
+                    outcome = pk.outcomeOf(opp.host.id),
+                    leading = leader == opp.host.id,
+                    copy = copy,
+                    video = null,
+                    remoteOf = opp.host.id,
+                    mediaRev = mediaRev,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
             }
-            // Progress: mine vs opp.
-            val total = (mine.score + opp.score).coerceAtLeast(1L)
-            val frac = mine.score.toFloat() / total.toFloat()
+            // Seam: a hairline of the brand gradient between the two pictures.
             Box(
                 Modifier
-                    .padding(top = rdp(6))
-                    .fillMaxWidth()
-                    .height(rdp(6))
-                    .clip(RoundedCornerShape(rdp(3)))
-                    .background(Color.White.copy(alpha = 0.15f)),
-            ) {
+                    .align(Alignment.Center)
+                    .width(rdp(2))
+                    .fillMaxHeight()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, PkPurple, PkPink, Color.Transparent))),
+            )
+
+            PkClock(
+                pk = pk,
+                remain = remain,
+                copy = copy,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = rdp(8)),
+            )
+
+            if (isHost && pk.fighting) {
                 Box(
                     Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(frac.coerceIn(0.05f, 0.95f))
-                        .background(Brush.horizontalGradient(listOf(PkPurple, PkPink))),
+                        .align(Alignment.TopEnd)
+                        .padding(rdp(8))
+                        .clip(RoundedCornerShape(rdp(12)))
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(rdp(12)))
+                        .pressable(pressedScale = 0.94f, onClick = { LiveSession.endPk() })
+                        .padding(horizontal = rdp(10), vertical = rdp(5)),
+                ) { XaniText(copy.t(Copy.PkEnd), Type.LabelBold, color = Color.White, fontSizeOverride = 10f) }
+            }
+
+            if (pk.showingResult) {
+                PkResultOverlay(
+                    pk = pk,
+                    mine = mine,
+                    opp = opp,
+                    isHost = isHost,
+                    remain = remain,
+                    copy = copy,
+                    modifier = Modifier.align(Alignment.Center),
                 )
             }
         }
+        PkScoreBar(mine = mine.score, opp = opp.score, modifier = Modifier.fillMaxWidth())
+    }
+}
 
-        if (pk.showingResult) {
-            PkResultOverlay(
-                pk = pk,
-                myHostId = myHostId,
-                isHost = isHost,
-                remain = remain,
-                copy = copy,
-                modifier = Modifier.align(Alignment.Center),
+/** Seconds left in the current phase; recomposes once a second, not on a tick. */
+@Composable
+private fun pkCountdown(pk: PkData): Int {
+    var remain by remember(pk.id) { mutableIntStateOf(0) }
+    LaunchedEffect(pk.id, pk.round, pk.phase, pk.endsAtMs, pk.resultUntilMs) {
+        val target = when (pk.phase) {
+            "fighting" -> pk.endsAtMs
+            "result" -> pk.resultUntilMs
+            else -> 0L
+        }
+        while (true) {
+            val left = target - System.currentTimeMillis()
+            remain = ((left + 999L) / 1000L).toInt().coerceAtLeast(0)
+            if (target == 0L || left <= 0L) break
+            // Sleep to the next second boundary (never a hot loop on drift).
+            delay((left % 1000L).coerceIn(80L, 1000L))
+        }
+    }
+    return remain
+}
+
+/** 1 = won, -1 = lost, 0 = no result / draw. */
+private fun PkData.outcomeOf(hostId: Long): Int = when {
+    !showingResult || winnerId == 0L -> 0
+    winnerId == hostId -> 1
+    else -> -1
+}
+
+@Composable
+private fun PkClock(pk: PkData, remain: Int, copy: Copy, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(rdp(14)))
+                .background(Color.Black.copy(alpha = 0.55f))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(rdp(14)))
+                .padding(start = rdp(6), end = rdp(12), top = rdp(4), bottom = rdp(4)),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(rdp(6)),
+        ) {
+            PkMark(Color.White, rdp(18))
+            XaniText(
+                if (pk.showingResult) copy.t(Copy.PkResult) else formatPkClock(remain),
+                Type.LabelBold,
+                color = if (pk.fighting && remain <= 10) PkGold else Color.White,
+                fontSizeOverride = 13f,
             )
         }
-
-        if (isHost && pk.fighting) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(rdp(10))
-                    .clip(RoundedCornerShape(rdp(14)))
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(rdp(14)))
-                    .pressable(onClick = { LiveSession.endPk() })
-                    .padding(horizontal = rdp(12), vertical = rdp(6)),
-            ) { XaniText(copy.t(Copy.PkEnd), Type.LabelBold, color = Color.White, fontSizeOverride = 11f) }
+        if (pk.round > 1) {
+            XaniText(
+                copy.t(Copy.PkRound, "n" to "${pk.round}"),
+                Type.Caption,
+                color = Color.White.copy(alpha = 0.75f),
+                fontSizeOverride = 10f,
+                modifier = Modifier.padding(top = rdp(3)),
+            )
         }
     }
 }
 
+/**
+ * The tug-of-war bar: left fill is mine, right fill is theirs, the lightning
+ * seam slides to the split. One animated float; no per-gift recomposition
+ * beyond the score text.
+ */
+@Composable
+private fun PkScoreBar(mine: Long, opp: Long, modifier: Modifier) {
+    val total = mine + opp
+    val target = if (total <= 0L) 0.5f else (mine.toFloat() / total.toFloat()).coerceIn(0.12f, 0.88f)
+    val frac by animateFloatAsState(target, tween(420, easing = FastOutSlowInEasing), label = "pk_split")
+    Box(modifier.height(rdp(24))) {
+        Row(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .weight(frac)
+                    .fillMaxHeight()
+                    .background(Brush.horizontalGradient(listOf(PkBlue, PkPurple))),
+            )
+            Box(
+                Modifier
+                    .weight(1f - frac)
+                    .fillMaxHeight()
+                    .background(Brush.horizontalGradient(listOf(PkPink, PkOrange))),
+            )
+        }
+        XaniText(
+            formatCoins(mine),
+            Type.LabelBold,
+            color = Color.White,
+            fontSizeOverride = 12f,
+            modifier = Modifier.align(Alignment.CenterStart).padding(start = rdp(10)),
+        )
+        XaniText(
+            formatCoins(opp),
+            Type.LabelBold,
+            color = Color.White,
+            fontSizeOverride = 12f,
+            modifier = Modifier.align(Alignment.CenterEnd).padding(end = rdp(10)),
+        )
+        Box(
+            Modifier
+                .align(BiasAlignment(frac * 2f - 1f, 0f))
+                .size(rdp(22))
+                .clip(CircleShape)
+                .background(Color.White)
+                .border(1.dp, Color.Black.copy(alpha = 0.15f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { XaniText("⚡", Type.LabelBold, fontSizeOverride = 12f, align = TextAlign.Center) }
+    }
+}
+
+/**
+ * One half. [video] is the caller's own picture (host preview / primary
+ * host track); when absent and [remoteOf] is set, the SFU track that user
+ * cross-published here, then HLS, then the avatar. The remote ask is retried
+ * a bounded number of times: a late track lands within a few seconds or the
+ * HLS carries the half — never a loop for the life of the fight.
+ */
 @Composable
 private fun PkHalf(
     side: PkSideData,
-    isLeft: Boolean,
+    outcome: Int,
+    leading: Boolean,
+    copy: Copy,
+    video: (@Composable () -> Unit)?,
+    remoteOf: Long?,
     mediaRev: Int,
-    isLocalHost: Boolean,
-    localHostView: (@Composable () -> Unit)?,
-    myHostVideo: (@Composable () -> Unit)?,
     modifier: Modifier,
 ) {
-    val ctx = LocalContext.current
     val name = side.host.fullName.ifBlank { side.host.username }
-    Box(modifier.background(Color(0xFF0B0818))) {
+    Box(modifier.background(PkInk)) {
         when {
-            isLocalHost && localHostView != null -> localHostView()
-            isLeft && myHostVideo != null -> myHostVideo()
-            else -> {
-                // Opponent (or remote half): SFU remote if they published here, else HLS.
-                var retry by remember(side.host.id, mediaRev) { mutableIntStateOf(0) }
-                val remote = remember(side.host.id, mediaRev, retry) {
-                    LiveSession.remoteView(ctx, side.host.id)
-                }
-                if (remote != null) {
-                    key(remote) { AndroidView(factory = { remote }, modifier = Modifier.fillMaxSize()) }
-                } else if (side.hlsUrl.isNotBlank()) {
-                    HlsPlayerView(side.hlsUrl, Modifier.fillMaxSize())
-                } else {
-                    if (!isLeft) {
-                        LaunchedEffect(side.host.id, mediaRev, retry) {
-                            delay(700)
-                            retry++
-                        }
-                    }
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        PersonAvatar(side.host.id, name, side.host.avatarUrl, rdp(64), frameUrl = side.host.frameUrl, frameMime = side.host.frameMime)
-                    }
-                }
+            video != null -> video()
+            remoteOf != null -> RemoteHalf(side = side, userId = remoteOf, mediaRev = mediaRev, copy = copy)
+            else -> AvatarHalf(side = side, hint = "")
+        }
+
+        // Losing half dims under the result; winning half gets the gold edge.
+        if (outcome < 0) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+        if (outcome > 0) Box(Modifier.fillMaxSize().border(2.dp, PkGold))
+
+        if (outcome != 0) {
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(rdp(8))
+                    .clip(RoundedCornerShape(rdp(8)))
+                    .then(
+                        if (outcome > 0) Modifier.background(Brush.linearGradient(listOf(PkGold, Color(0xFFFBBF24))))
+                        else Modifier.background(Color.Black.copy(alpha = 0.55f)),
+                    )
+                    .padding(horizontal = rdp(8), vertical = rdp(3)),
+            ) {
+                XaniText(
+                    if (outcome > 0) copy.t(Copy.PkWinTag) else copy.t(Copy.PkLoseTag),
+                    Type.LabelBold,
+                    color = if (outcome > 0) Color(0xFF3B2A00) else Color.White.copy(alpha = 0.8f),
+                    fontSizeOverride = 10f,
+                )
             }
         }
-        Column(
+
+        // Name plate, bottom: avatar · name · level, on a soft scrim.
+        Row(
             Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))))
                 .padding(horizontal = rdp(8), vertical = rdp(8)),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(rdp(5)),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(5))) {
-                PersonAvatar(side.host.id, name, side.host.avatarUrl, rdp(22), frameUrl = side.host.frameUrl, frameMime = side.host.frameMime)
-                XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 11f, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                LevelMark(side.host.receiverLevel, rdp(12))
+            PersonAvatar(side.host.id, name, side.host.avatarUrl, rdp(22), frameUrl = side.host.frameUrl, frameMime = side.host.frameMime)
+            if (leading) XaniText("👑", Type.LabelBold, fontSizeOverride = 11f)
+            XaniText(
+                name,
+                Type.LabelBold,
+                color = Color.White,
+                fontSizeOverride = 11f,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            LevelMark(side.host.receiverLevel, rdp(12))
+        }
+    }
+}
+
+private const val PkRemoteRetries = 12
+private const val PkRemoteRetryMs = 700L
+
+@Composable
+private fun RemoteHalf(side: PkSideData, userId: Long, mediaRev: Int, copy: Copy) {
+    val ctx = LocalContext.current
+    var retry by remember(userId, mediaRev) { mutableIntStateOf(0) }
+    val remote = remember(userId, mediaRev, retry) { LiveSession.remoteView(ctx, userId) }
+    when {
+        remote != null -> key(remote) { AndroidView(factory = { remote }, modifier = Modifier.fillMaxSize()) }
+        side.hlsUrl.isNotBlank() -> {
+            HlsPlayerView(side.hlsUrl, Modifier.fillMaxSize())
+            // Keep asking briefly for the sharper SFU track behind the HLS.
+            if (retry < PkRemoteRetries) {
+                LaunchedEffect(userId, mediaRev, retry) {
+                    delay(PkRemoteRetryMs)
+                    retry++
+                }
+            }
+        }
+        else -> {
+            if (retry < PkRemoteRetries) {
+                LaunchedEffect(userId, mediaRev, retry) {
+                    delay(PkRemoteRetryMs)
+                    retry++
+                }
+            }
+            AvatarHalf(side = side, hint = if (retry < PkRemoteRetries) copy.t(Copy.PkConnecting) else "")
+        }
+    }
+}
+
+/** No picture yet: the person's avatar over a soft brand wash. */
+@Composable
+private fun AvatarHalf(side: PkSideData, hint: String) {
+    val name = side.host.fullName.ifBlank { side.host.username }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF1B1533), PkInk))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            PersonAvatar(side.host.id, name, side.host.avatarUrl, rdp(64), frameUrl = side.host.frameUrl, frameMime = side.host.frameMime)
+            if (hint.isNotBlank()) {
+                XaniText(
+                    hint,
+                    Type.Caption,
+                    color = Color.White.copy(alpha = 0.5f),
+                    fontSizeOverride = 11f,
+                    modifier = Modifier.padding(top = rdp(8)),
+                )
             }
         }
     }
@@ -490,20 +654,21 @@ private fun PkHalf(
 @Composable
 private fun PkResultOverlay(
     pk: PkData,
-    myHostId: Long,
+    mine: PkSideData,
+    opp: PkSideData,
     isHost: Boolean,
     remain: Int,
     copy: Copy,
     modifier: Modifier,
 ) {
-    val iWon = pk.winnerId == myHostId
+    val iWon = pk.winnerId == mine.host.id
     val draw = pk.winnerId == 0L
     val title = when {
         draw -> copy.t(Copy.PkDraw)
         iWon -> copy.t(Copy.PkWin)
         else -> copy.t(Copy.PkLose)
     }
-    val iVoted = if (pk.left.host.id == myHostId) pk.rematchLeft else pk.rematchRight
+    val iVoted = if (pk.left.host.id == mine.host.id) pk.rematchLeft else pk.rematchRight
     Column(
         modifier
             .clip(RoundedCornerShape(rdp(20)))
@@ -512,8 +677,21 @@ private fun PkResultOverlay(
             .padding(horizontal = rdp(22), vertical = rdp(16)),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        XaniText("⚔", Type.Label, fontSizeOverride = 28f)
-        XaniText(title, Type.LabelBold, color = Color.White, fontSizeOverride = 20f, modifier = Modifier.padding(top = rdp(4)))
+        XaniText(if (draw) "🤝" else if (iWon) "🏆" else "⚔", Type.Label, fontSizeOverride = 28f)
+        XaniText(
+            title,
+            Type.LabelBold,
+            color = if (iWon) PkGold else Color.White,
+            fontSizeOverride = 20f,
+            modifier = Modifier.padding(top = rdp(4)),
+        )
+        XaniText(
+            "${formatCoins(mine.score)}  ·  ${formatCoins(opp.score)}",
+            Type.LabelBold,
+            color = Color.White.copy(alpha = 0.8f),
+            fontSizeOverride = 12f,
+            modifier = Modifier.padding(top = rdp(4)),
+        )
         XaniText(
             copy.t(Copy.PkResultHold, "s" to "$remain"),
             Type.Caption,

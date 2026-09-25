@@ -196,7 +196,10 @@ data class PkSideData(
 data class PkData(
     val id: Long,
     val phase: String,
+    /** 1 for the first fight; a rematch bumps it. */
+    val round: Int,
     val durationSec: Int,
+    val startedAtMs: Long,
     val endsAtMs: Long,
     val resultUntilMs: Long,
     val left: PkSideData,
@@ -207,6 +210,7 @@ data class PkData(
 ) {
     val fighting: Boolean get() = phase == "fighting"
     val showingResult: Boolean get() = phase == "result"
+    val draw: Boolean get() = showingResult && winnerId == 0L
 
     fun sideFor(hostId: Long): PkSideData? = when (hostId) {
         left.host.id -> left
@@ -224,7 +228,9 @@ data class PkData(
         fun from(json: JSONObject) = PkData(
             id = json.id("id"),
             phase = json.str("phase", "fighting"),
+            round = json.int("round", 1).coerceAtLeast(1),
             durationSec = json.int("duration_sec"),
+            startedAtMs = json.long("started_at_ms"),
             endsAtMs = json.long("ends_at_ms"),
             resultUntilMs = json.long("result_until_ms"),
             left = PkSideData.from(json.obj("left") ?: JSONObject()),

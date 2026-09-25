@@ -425,7 +425,9 @@ object LiveSession {
                             update { it.copy(pk = null) }
                         } else {
                             val pk = runFeature(null) { PkData.from(data) }
-                            if (pk != null && (pk.left.roomId == roomId || pk.right.roomId == roomId || pk.id != 0L)) {
+                            // Only a battle this room is a side of; a frame for
+                            // another room (stale stream) cannot repaint ours.
+                            if (pk != null && pk.id != 0L && (pk.left.roomId == roomId || pk.right.roomId == roomId)) {
                                 update { it.copy(pk = pk) }
                             }
                         }
@@ -744,7 +746,7 @@ object LiveSession {
         scope.launch {
             val r = Xani.calls.pkInvite(ui.roomId, userId, durationSec)
             if (mine != session) return@launch
-            if (!r.ok) _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            _notices.tryEmit(if (r.ok) LiveNotice("pk_sent") else LiveNotice(r.code.ifBlank { "failed" }, r.message))
         }
     }
 
@@ -932,10 +934,14 @@ object LiveSession {
             }
             is CallEvent.LivePkInvite -> {
                 when (e.invite.op) {
-                    "remove", "declined" -> update {
+                    // Invitee side: the inviter withdrew or the clock ran out.
+                    "remove" -> update {
                         if (it.pkInvite?.id == e.invite.id) it.copy(pkInvite = null) else it
                     }
-                    else -> update { it.copy(pkInvite = e.invite) }
+                    // Inviter side: the answer (or the lack of one).
+                    "declined" -> if (ui.role == LiveRole.Host) _notices.tryEmit(LiveNotice("pk_declined"))
+                    "expired" -> if (ui.role == LiveRole.Host) _notices.tryEmit(LiveNotice("pk_expired"))
+                    else -> if (!ui.over && ui.pk == null) update { it.copy(pkInvite = e.invite) }
                 }
             }
             is CallEvent.LivePkStart -> if (ui.role == LiveRole.Host) {

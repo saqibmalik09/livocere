@@ -222,6 +222,13 @@ class Copy(private val lang: String) {
         const val PkRematch = "pk.rematch"
         const val PkRematchWait = "pk.rematch_wait"
         const val PkEnd = "pk.end"
+        const val PkSentNotice = "pk.sent_notice"
+        const val PkDeclined = "pk.declined"
+        const val PkExpired = "pk.expired"
+        const val PkRound = "pk.round"
+        const val PkWinTag = "pk.win_tag"
+        const val PkLoseTag = "pk.lose_tag"
+        const val PkConnecting = "pk.connecting"
         const val LiveWatchEndedTitle = "live.watch_ended_title"
         const val LiveWatchEndedDuration = "live.watch_ended_duration"
         const val GamesTitle = "games.title"
@@ -879,6 +886,13 @@ private val En = mapOf(
     Copy.PkRematch to "Rematch",
     Copy.PkRematchWait to "Waiting for opponent…",
     Copy.PkEnd to "End PK",
+    Copy.PkSentNotice to "PK invite sent",
+    Copy.PkDeclined to "Your PK invite was declined",
+    Copy.PkExpired to "No answer to your PK invite",
+    Copy.PkRound to "Round {n}",
+    Copy.PkWinTag to "WIN",
+    Copy.PkLoseTag to "LOSE",
+    Copy.PkConnecting to "Connecting…",
     Copy.LiveWatchEndedTitle to "This live has ended",
     Copy.LiveWatchEndedDuration to "Was live for",
     Copy.GamesTitle to "Games",

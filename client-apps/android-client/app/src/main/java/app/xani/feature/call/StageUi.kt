@@ -740,6 +740,9 @@ internal fun StageNotices(copy: Copy, modifier: Modifier = Modifier) {
                 "stage_denied" -> copy.t(Copy.LiveStageDenied)
                 "host_dropped" -> copy.t(Copy.LiveStageDropped)
                 "stage_full", "seat_taken" -> n.message.ifBlank { copy.t(Copy.LiveStageFull) }
+                "pk_sent" -> copy.t(Copy.PkSentNotice)
+                "pk_declined" -> copy.t(Copy.PkDeclined)
+                "pk_expired" -> copy.t(Copy.PkExpired)
                 else -> n.message
             }
             if (text.isNotBlank()) {

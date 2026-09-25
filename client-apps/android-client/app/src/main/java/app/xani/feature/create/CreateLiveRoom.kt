@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -377,10 +378,12 @@ internal fun CreateLiveRoom(
                         isHost = true,
                         mediaRev = live?.mediaRev ?: 0,
                         copy = copy,
+                        // Two 9:16 halves plus the score bar: the arena is about as
+                        // tall as it is wide, chat and gifts take the rest.
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(rdp(280))
-                            .padding(horizontal = rdp(10), vertical = rdp(6)),
+                            .padding(horizontal = rdp(8), vertical = rdp(6))
+                            .aspectRatio(1.04f),
                         localHostView = {
                             if (hostView != null) {
                                 key(hostView) { AndroidView(factory = { hostView }, modifier = Modifier.fillMaxSize()) }

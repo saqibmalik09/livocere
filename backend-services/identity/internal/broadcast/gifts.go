@@ -402,8 +402,9 @@ func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGif
 		receiver = r.host
 	}
 	// Sending to yourself is allowed: the coins convert into diamonds at the
-	// same split as any other gift, and the room sees the animation.
-	if receiver != sender && receiver != r.host && !r.isInside(receiver) {
+	// same split as any other gift, and the room sees the animation. During a
+	// PK the opponent host is a receiver too: their coins score on their half.
+	if receiver != sender && receiver != r.host && !r.isInside(receiver) && !pkHostOf(r, receiver) {
 		return SendGiftResult{}, httpx.E(http.StatusBadRequest, "receiver_left", "That person is no longer in the live.")
 	}
 	count := in.Count

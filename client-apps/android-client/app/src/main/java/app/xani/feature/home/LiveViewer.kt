@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -516,8 +517,8 @@ internal fun LiveViewerScreen(
                         copy = copy,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(rdp(280))
-                            .padding(horizontal = rdp(10), vertical = rdp(6)),
+                            .padding(horizontal = rdp(8), vertical = rdp(6))
+                            .aspectRatio(1.04f),
                         myHostVideo = {
                             when {
                                 session.transport == "sfu" -> {

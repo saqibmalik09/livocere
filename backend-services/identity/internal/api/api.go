@@ -396,6 +396,12 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/levels/users", readLimit, h.authed(h.requirePerm("finance.manage_levels", h.levelUsers)))
 	get("/v1/admin/levels/users/{id}", readLimit, h.authed(h.requirePerm("finance.manage_levels", h.levelUser)))
 
+	// Admin: live broadcasts (audio / video / PK), rosters, end any room
+	get("/v1/admin/live/rooms", readLimit, h.authed(h.requirePerm("admin.manage_live", h.adminLiveRooms)))
+	get("/v1/admin/live/rooms/{id}", readLimit, h.authed(h.requirePerm("admin.manage_live", h.adminLiveRoom)))
+	get("/v1/admin/live/rooms/{id}/people", readLimit, h.authed(h.requirePerm("admin.manage_live", h.adminLivePeople)))
+	post("/v1/admin/live/rooms/{id}/end", loginLimit, h.authed(h.requirePerm("live.end_any", h.adminLiveEnd)))
+
 	// Admin: banners (nested categories + images for splash / promo)
 	get("/v1/admin/banner-categories", readLimit, h.authed(h.requirePerm("finance.manage_banners", h.bannerCategoriesList)))
 	post("/v1/admin/banner-categories", loginLimit, h.authed(h.requirePerm("finance.manage_banners", h.bannerCategoryCreate)))

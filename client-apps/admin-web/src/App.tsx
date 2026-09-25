@@ -30,6 +30,7 @@ const LevelUsersPage = lazy(() => import('./pages/LevelUsers').then((m) => ({ de
 const LevelUserDetailPage = lazy(() =>
   import('./pages/LevelUserDetail').then((m) => ({ default: m.LevelUserDetailPage })),
 )
+const LivePage = lazy(() => import('./pages/Live').then((m) => ({ default: m.LivePage })))
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { ready, session, can } = useAuth()
@@ -122,6 +123,14 @@ function AppRoutes() {
             element={
               <RequirePerm perm="finance.manage_store">
                 <FramePurchasesPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="live"
+            element={
+              <RequirePerm perm="admin.manage_live">
+                <LivePage />
               </RequirePerm>
             }
           />

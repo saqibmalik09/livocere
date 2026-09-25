@@ -157,6 +157,8 @@ type Service struct {
 	policy    Policy
 	mediaBase string
 	levels    *levels.Resolver
+	// pk: open battles and pending invites (see pk.go).
+	pk *pkState
 
 	stop    chan struct{}
 	stopped chan struct{}
@@ -249,6 +251,7 @@ func New(d Deps) *Service {
 		policy:    d.Policy,
 		mediaBase: strings.TrimRight(d.MediaBase, "/"),
 		levels:    d.Levels,
+		pk:        newPkState(),
 		stop:      make(chan struct{}), stopped: make(chan struct{}),
 	}
 }
@@ -1407,6 +1410,11 @@ func (s *Service) People(ctx context.Context, user, roomID int64, cursor int64, 
 	if user != r.host && !r.isInside(user) {
 		return People{}, httpx.E(http.StatusForbidden, "not_in_room", "Join the live to see who is here.")
 	}
+	return s.people(ctx, r, cursor, limit)
+}
+
+// people is the roster page itself, shared by the viewer door and the console.
+func (s *Service) people(ctx context.Context, r *room, cursor int64, limit int) (People, error) {
 	if limit <= 0 || limit > maxPeoplePage {
 		limit = 50
 	}
