@@ -38,6 +38,7 @@ import app.xani.feature.call.LivePhase
 import app.xani.feature.call.LiveSession
 import app.xani.feature.call.LiveUi
 import app.xani.feature.home.LivePeopleSheet
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -143,7 +144,9 @@ internal fun CreateLiveRoom(
         if (config.isVideo && camOn && !over) {
             if (hostView != null) {
                 // The engine owns the camera while publishing; paint its preview.
-                AndroidView(factory = { hostView }, modifier = Modifier.fillMaxSize())
+                // Keyed on the instance: a rejoin hands out a new renderer and the
+                // factory-once AndroidView must follow it, not keep the released one.
+                key(hostView) { AndroidView(factory = { hostView }, modifier = Modifier.fillMaxSize()) }
             } else {
                 CameraPreview(
                     modifier = Modifier.fillMaxSize(),
@@ -411,6 +414,7 @@ internal fun CreateLiveRoom(
                     hostId = live?.room?.hostId ?: 0L,
                     copy = copy,
                     onClose = { giftSheet = false },
+                    overlay = giftOverlay,
                 )
             }
         }

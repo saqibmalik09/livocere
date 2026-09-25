@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +51,8 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import app.xani.ui.theme.rdp
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.sign
 
 /**
  * The bottom sheet used over a broadcast: springs up from the bottom edge,
@@ -63,10 +67,25 @@ import kotlinx.coroutines.launch
  *
  * [content] receives `close`, which animates out and then calls [onClose].
  */
+/**
+ * A drag surface for the sheet's own horizontal rows (receivers, tabs): it
+ * claims a vertical pull in the Initial pass, before the row's own scroll sees
+ * it, so the sheet follows the thumb from anywhere on those rows. A sideways
+ * swipe is left alone and scrolls the row as usual. [LiveSheet] provides it;
+ * outside a sheet it is a no-op.
+ */
+val LocalLiveSheetDrag = compositionLocalOf<Modifier> { Modifier }
+
 @Composable
 fun LiveSheet(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * Slide the sheet off-screen without unmounting it: state survives (the
+     * selected gift, a combo in progress) while the room shows what was sent.
+     * Taps fall through to the broadcast while hidden.
+     */
+    hidden: Boolean = false,
     background: Brush = Brush.verticalGradient(listOf(Color(0xFF1B1430), Color(0xFF110C21))),
     content: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
@@ -74,6 +93,8 @@ fun LiveSheet(
     // 1 = fully below the screen, 0 = resting. Fraction of the sheet's height.
     val offset = remember { Animatable(1f) }
     val state = remember { SheetMotion() }
+    // Gesture lambdas below are built once; they read the live flag from here.
+    state.hidden = hidden
     // The finger's live displacement, in px, on top of [offset].
     var dragPx by remember { mutableFloatStateOf(0f) }
 
@@ -92,6 +113,7 @@ fun LiveSheet(
     }
     fun settle(velocityPxPerSec: Float) {
         state.dragging = false
+        if (state.closing || state.hidden) return
         val at = fraction()
         // Generous close: a quarter of the sheet's height, or any real
         // downward fling, dismisses. Closing must never feel like a fight.
@@ -111,7 +133,7 @@ fun LiveSheet(
         }
     }
     fun dragBy(dyPx: Float) {
-        if (state.closing) return
+        if (state.closing || state.hidden) return
         val h = state.heightPx
         if (h <= 0f) return
         // Resist above the resting position so an upward pull feels anchored.
@@ -119,10 +141,65 @@ fun LiveSheet(
         dragPx = if (offset.value * h + raw < 0f) raw * 0.25f else raw
     }
 
-    LaunchedEffect(Unit) {
-        offset.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 340f))
+    // Enter on mount; slide away and back as [hidden] flips. One animatable,
+    // so a re-show mid-slide simply reverses — no jump, no double sheet.
+    LaunchedEffect(hidden) {
+        if (state.closing) return@LaunchedEffect
+        if (hidden) {
+            offset.snapTo(fraction()); dragPx = 0f
+            offset.animateTo(1f, tween(220, easing = FastOutLinearInEasing))
+        } else {
+            offset.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 340f))
+        }
     }
-    BackHandler { close() }
+    BackHandler(enabled = !hidden) { close() }
+
+    // Priority drag for horizontal rows: claims a vertical pull in the Initial
+    // pass (parent before child) so the row's LazyRow never starts a scroll
+    // that would swallow the gesture. A sideways swipe is not consumed.
+    val handleDrag = Modifier.pointerInput(Unit) {
+        val slop = viewConfiguration.touchSlop
+        val tracker = VelocityTracker()
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            tracker.resetTracking()
+            // Accumulated finger travel in a frame that does not move. The raw
+            // positions here are relative to this row — which slides with the
+            // sheet the drag itself moves — so a delta measured across two
+            // events would include the sheet's own motion and feed back as a
+            // fast up-down wobble. positionChange() maps both endpoints with
+            // the same transform, so it is pure finger motion.
+            var total = Offset.Zero
+            tracker.addPosition(down.uptimeMillis, total)
+            var dragging = false
+            var acc = Offset.Zero
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) {
+                    if (dragging) settle(tracker.calculateVelocity().y)
+                    break
+                }
+                val delta = change.positionChange()
+                total += delta
+                tracker.addPosition(change.uptimeMillis, total)
+                if (!dragging) {
+                    acc += delta
+                    if (abs(acc.x) > slop && abs(acc.x) >= abs(acc.y)) break // the row's own scroll
+                    if (abs(acc.y) > slop) {
+                        dragging = true
+                        state.dragging = true
+                        change.consume()
+                        dragBy(acc.y - slop * sign(acc.y))
+                    }
+                } else {
+                    change.consume()
+                    dragBy(delta.y)
+                }
+            }
+            if (dragging && state.dragging) settle(0f)
+        }
+    }
 
     val nested = remember {
         object : NestedScrollConnection {
@@ -181,12 +258,16 @@ fun LiveSheet(
 
     val shape = RoundedCornerShape(topStart = rdp(24), topEnd = rdp(24))
     Box(modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .drawBehind { drawRect(Color.Black.copy(alpha = 0.45f * (1f - fraction()))) }
-                .pressable(pressedScale = 1f, onClick = { close() }),
-        )
+        // The scrim only exists while the sheet is up: hidden, every tap on the
+        // room (the host, the chat, the floating combo button) reaches it.
+        if (!hidden) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .drawBehind { drawRect(Color.Black.copy(alpha = 0.45f * (1f - fraction()))) }
+                    .pressable(pressedScale = 1f, onClick = { close() }),
+            )
+        }
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
@@ -213,7 +294,9 @@ fun LiveSheet(
                         .background(Color.White.copy(alpha = 0.28f)),
                 )
             }
-            content(::close)
+            CompositionLocalProvider(LocalLiveSheetDrag provides handleDrag) {
+                content(::close)
+            }
         }
     }
 }
@@ -222,4 +305,5 @@ private class SheetMotion {
     var heightPx = 0f
     var dragging = false
     var closing = false
+    var hidden = false
 }

@@ -56,14 +56,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import app.xani.core.isolate.runFeature
+import app.xani.core.net.PersonData
+import app.xani.core.net.Xani
 import app.xani.feature.games.LiveGamesOverlay
 import app.xani.feature.games.rememberLiveGamesState
 import app.xani.feature.gift.GiftOverlay
@@ -71,8 +77,10 @@ import app.xani.feature.gift.LiveGiftSheet
 import app.xani.feature.gift.formatCoins
 import app.xani.feature.gift.rememberGiftOverlayState
 import app.xani.feature.main.GamesMark
+import app.xani.feature.social.FollowStore
 import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
+import app.xani.ui.components.LiveSheet
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
@@ -80,7 +88,9 @@ import app.xani.ui.theme.rdp
 import app.xani.ui.vector.VShape
 import app.xani.ui.vector.VectorCanvas
 import app.xani.ui.vector.stroke
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -115,7 +125,14 @@ internal fun LiveViewerScreen(
     val giftOverlay = rememberGiftOverlayState(stream.roomId)
     var swipeY by remember { mutableStateOf(0f) }
     var chatDraft by remember { mutableStateOf("") }
-    var followedHost by remember { mutableStateOf(false) }
+    // The composer starts as a comment bubble; tapping it opens the field.
+    var composing by remember { mutableStateOf(false) }
+    val chatFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    // The host as a person: card sheet from the top pill, follow state shared
+    // with every other surface through FollowStore.
+    var hostSheet by remember { mutableStateOf(false) }
+    var hostPerson by remember { mutableStateOf<PersonData?>(null) }
     var heartSeq by remember { mutableIntStateOf(0) }
     val gamesState = rememberLiveGamesState()
     val hearts = remember { mutableStateListOf<FloatingHeart>() }
@@ -133,6 +150,26 @@ internal fun LiveViewerScreen(
     val session = live?.takeIf { it.roomId == stream.roomId }
     val viewerCount = session?.viewers ?: stream.viewerCount
     val viewersLabel = if (session != null || stream.viewerCount > 0) compactCount(viewerCount) else stream.viewers
+
+    // Do I follow this host — the same relation every other surface reads, so
+    // a follow here flips the button on their profile and in the feed too.
+    val hostUid = session?.room?.hostId?.takeIf { it != 0L } ?: stream.hostId
+    val relations by FollowStore.relations.collectAsState()
+    val following = relations[hostUid]?.following ?: false
+    LaunchedEffect(hostUid) {
+        if (hostUid == 0L) return@LaunchedEffect
+        val r = withContext(Dispatchers.IO) { runFeature(null) { Xani.people.get(hostUid) } }
+        r?.value?.let { p ->
+            hostPerson = p
+            FollowStore.learn(listOf(p))
+        }
+    }
+    LaunchedEffect(composing) {
+        if (composing) {
+            chatFocus.requestFocus()
+            keyboard?.show()
+        }
+    }
 
     LaunchedEffect(Unit) { enter.animateTo(0f, tween(360, easing = FastOutSlowInEasing)) }
 
@@ -155,6 +192,8 @@ internal fun LiveViewerScreen(
     BackHandler {
         when {
             giftSheet -> giftSheet = false
+            hostSheet -> hostSheet = false
+            composing -> composing = false
             peopleSheet -> peopleSheet = false
             exitSheet -> exitSheet = false
             else -> exitSheet = true
@@ -196,7 +235,10 @@ internal fun LiveViewerScreen(
                     session.transport == "sfu" -> {
                         // Re-ask for the renderer when the media session or the host's track changes.
                         val host = remember(session.roomId, session.mediaRev, session.room.hostId) { LiveSession.hostView(ctx) }
-                        if (host != null) AndroidView(factory = { host }, modifier = Modifier.fillMaxSize())
+                        // Keyed on the renderer instance: AndroidView runs its factory
+                        // once, so a rejoin (new room, new renderer) would otherwise
+                        // keep painting the released one — a black host, at random.
+                        if (host != null) key(host) { AndroidView(factory = { host }, modifier = Modifier.fillMaxSize()) }
                     }
                     session.hlsUrl.isNotBlank() -> HlsPlayerView(session.hlsUrl, Modifier.fillMaxSize())
                 }
@@ -287,13 +329,15 @@ internal fun LiveViewerScreen(
                         modifier = Modifier.size(rdp(16)),
                     )
                 }
-                // Host pill
+                // Host pill — the host's profile, not the broadcast title.
+                // Tapping it opens the host card.
                 Row(
                     Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(rdp(28)))
                         .background(Color.Black.copy(alpha = 0.42f))
                         .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(rdp(28)))
+                        .pressable(pressedScale = 0.98f, onClick = { hostSheet = true })
                         .padding(start = rdp(6), end = rdp(10), top = rdp(6), bottom = rdp(6)),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(rdp(8)),
@@ -334,16 +378,29 @@ internal fun LiveViewerScreen(
                         }
                         XaniText(stream.host, Type.Caption, color = Color.White.copy(alpha = 0.5f), fontSizeOverride = 10f)
                     }
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(rdp(5)))
-                            .background(Color(0xFFEC4899))
-                            .padding(horizontal = rdp(8), vertical = rdp(3)),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(rdp(4)),
-                    ) {
-                        Box(Modifier.size(rdp(4)).clip(CircleShape).background(Color.White.copy(alpha = 0.8f)))
-                        XaniText(copy.t(Copy.LiveBadge), Type.LabelBold, color = Color.White, fontSizeOverride = 10f)
+                    // Where LIVE used to sit: Follow. Once following, the chip
+                    // opens the host card (message, gifts, their numbers).
+                    if (!following) {
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(rdp(14)))
+                                .background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))))
+                                .pressable(pressedScale = 0.92f, onClick = { if (hostUid != 0L) FollowStore.set(hostUid, true) })
+                                .padding(horizontal = rdp(12), vertical = rdp(6)),
+                        ) {
+                            XaniText("+ " + copy.t(Copy.LiveFollow), Type.LabelBold, color = Color.White, fontSizeOverride = 11f)
+                        }
+                    } else {
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(rdp(14)))
+                                .background(Color.White.copy(alpha = 0.1f))
+                                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(rdp(14)))
+                                .pressable(pressedScale = 0.92f, onClick = { hostSheet = true })
+                                .padding(horizontal = rdp(12), vertical = rdp(6)),
+                        ) {
+                            XaniText("✓ " + copy.t(Copy.LiveFollowing), Type.LabelBold, color = Color.White.copy(alpha = 0.9f), fontSizeOverride = 11f)
+                        }
                     }
                 }
                 Box(
@@ -352,18 +409,10 @@ internal fun LiveViewerScreen(
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.5f))
                         .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-                        .pressable(onClick = { }),
+                        .pressable(onClick = { exitSheet = true }),
                     contentAlignment = Alignment.Center,
                 ) {
-                    VectorCanvas(
-                        shapes = listOf(
-                            VShape.Circle(3f, 8f, 1.5f, app.xani.ui.vector.fill(Color.White.copy(alpha = 0.8f))),
-                            VShape.Circle(8f, 8f, 1.5f, app.xani.ui.vector.fill(Color.White.copy(alpha = 0.8f))),
-                            VShape.Circle(13f, 8f, 1.5f, app.xani.ui.vector.fill(Color.White.copy(alpha = 0.8f))),
-                        ),
-                        viewport = 16f,
-                        modifier = Modifier.size(rdp(16)),
-                    )
+                    ThreeDots()
                 }
             }
 
@@ -450,7 +499,9 @@ internal fun LiveViewerScreen(
                 }
             }
 
-            // Action bar
+            // Action bar. Resting: a comment bubble and the tools (gift box,
+            // games, heart, more). Composing: the field takes the row, Send
+            // beside it; the tools come back when the message is away.
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -459,46 +510,46 @@ internal fun LiveViewerScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(rdp(10)),
             ) {
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(rdp(22)))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(rdp(22)))
-                        .padding(horizontal = rdp(14), vertical = rdp(9)),
-                ) {
-                    BasicTextField(
-                        value = chatDraft,
-                        onValueChange = { chatDraft = it.take(200) },
-                        textStyle = Type.Caption.copy(color = Color.White),
-                        cursorBrush = SolidColor(Color.White),
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = {
-                            val t = chatDraft.trim()
-                            if (t.isNotEmpty()) {
-                                LiveSession.sendChat(t)
-                                chatDraft = ""
-                            }
-                        }),
-                        modifier = Modifier.fillMaxWidth(),
-                        decorationBox = { inner ->
-                            Box {
-                                if (chatDraft.isEmpty()) {
-                                    XaniText(
-                                        copy.t(Copy.LiveSaySomething),
-                                        Type.Caption,
-                                        color = Color.White.copy(alpha = 0.45f),
-                                        fontSizeOverride = 13f,
-                                    )
+                if (composing || chatDraft.isNotBlank()) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(rdp(22)))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(rdp(22)))
+                            .padding(horizontal = rdp(14), vertical = rdp(9)),
+                    ) {
+                        BasicTextField(
+                            value = chatDraft,
+                            onValueChange = { chatDraft = it.take(200) },
+                            textStyle = Type.Caption.copy(color = Color.White),
+                            cursorBrush = SolidColor(Color.White),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = {
+                                val t = chatDraft.trim()
+                                if (t.isNotEmpty()) {
+                                    LiveSession.sendChat(t)
+                                    chatDraft = ""
                                 }
-                                inner()
-                            }
-                        },
-                    )
-                }
-                if (chatDraft.isNotBlank()) {
-                    // Typing: the row becomes composer + Send, the tools step aside.
+                                composing = false
+                            }),
+                            modifier = Modifier.fillMaxWidth().focusRequester(chatFocus),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (chatDraft.isEmpty()) {
+                                        XaniText(
+                                            copy.t(Copy.LiveSaySomething),
+                                            Type.Caption,
+                                            color = Color.White.copy(alpha = 0.45f),
+                                            fontSizeOverride = 13f,
+                                        )
+                                    }
+                                    inner()
+                                }
+                            },
+                        )
+                    }
                     Box(
                         Modifier
                             .height(rdp(40))
@@ -507,6 +558,7 @@ internal fun LiveViewerScreen(
                             .pressable(pressedScale = 0.92f, onClick = {
                                 val t = chatDraft.trim()
                                 if (t.isNotEmpty()) { LiveSession.sendChat(t); chatDraft = "" }
+                                composing = false
                             })
                             .padding(horizontal = rdp(16)),
                         contentAlignment = Alignment.Center,
@@ -514,87 +566,48 @@ internal fun LiveViewerScreen(
                         XaniText(copy.t(Copy.LiveChatSend), Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
                     }
                 } else {
-                Box(
-                    Modifier
-                        .size(rdp(44))
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                        .pressable(pressedScale = 0.88f, onClick = { gamesState.showSheet = true }),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    GamesMark(size = rdp(20), tint = Color.White)
-                }
-                Box(
-                    Modifier
-                        .size(rdp(44))
-                        .clip(CircleShape)
-                        .background(Color(0x33EC4899))
-                        .border(1.dp, Color(0x66EC4899), CircleShape)
-                        .pressable(pressedScale = 0.88f, onClick = {
+                    ActionCircle(onClick = { composing = true }) {
+                        // Comment bubble
+                        VectorCanvas(
+                            shapes = listOf(
+                                VShape.D(
+                                    "M13 2.5H3c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h1.5V13l3.2-2.5H13c.55 0 1-.45 1-1v-6c0-.55-.45-1-1-1z",
+                                    stroke(Color.White, 1.5f),
+                                ),
+                            ),
+                            viewport = 16f,
+                            modifier = Modifier.size(rdp(19)),
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    // Gift box, not a diamond: the diamond is the host's counter.
+                    Box(
+                        Modifier
+                            .size(rdp(44))
+                            .clip(CircleShape)
+                            .background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))))
+                            .pressable(pressedScale = 0.88f, onClick = { if (stream.roomId != 0L) giftSheet = true }),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        GiftBoxMark()
+                    }
+                    ActionCircle(onClick = { gamesState.showSheet = true }) {
+                        GamesMark(size = rdp(20), tint = Color.White)
+                    }
+                    ActionCircle(
+                        background = Color(0x33EC4899),
+                        border = Color(0x66EC4899),
+                        onClick = {
                             heartSeq += 1
                             hearts.add(FloatingHeart(heartSeq, 0.15f + (heartSeq % 7) * 0.045f))
                             if (hearts.size > 12) hearts.removeAt(0)
-                        }),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    XaniText("❤️", Type.Label, fontSizeOverride = 18f)
-                }
-                Box(
-                    Modifier
-                        .size(rdp(44))
-                        .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))))
-                        .pressable(pressedScale = 0.88f, onClick = { if (stream.roomId != 0L) giftSheet = true }),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    XaniText("💎", Type.Label, fontSizeOverride = 17f)
-                }
-                }
-            }
-
-            // Follow / gift row
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xD907070F))
-                    .padding(horizontal = rdp(14), vertical = rdp(10)),
-                horizontalArrangement = Arrangement.spacedBy(rdp(10)),
-            ) {
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .height(rdp(42))
-                        .clip(RoundedCornerShape(rdp(21)))
-                        .background(
-                            if (followedHost) Color.White.copy(alpha = 0.1f)
-                            else Color.Transparent,
-                        )
-                        .then(
-                            if (followedHost) Modifier
-                            else Modifier.background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899)))),
-                        )
-                        .pressable(onClick = { followedHost = !followedHost }),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    XaniText(
-                        if (followedHost) "✓ " + copy.t(Copy.LiveFollow) else "+ " + copy.t(Copy.LiveFollow),
-                        Type.LabelBold,
-                        color = Color.White,
-                        fontSizeOverride = 14f,
-                    )
-                }
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .height(rdp(42))
-                        .clip(RoundedCornerShape(rdp(21)))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(rdp(21)))
-                        .pressable(onClick = { if (stream.roomId != 0L) giftSheet = true }),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    XaniText("💎 " + copy.t(Copy.LiveSendGift), Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+                        },
+                    ) {
+                        XaniText("❤️", Type.Label, fontSizeOverride = 18f)
+                    }
+                    ActionCircle(onClick = { exitSheet = true }) {
+                        ThreeDots()
+                    }
                 }
             }
         }
@@ -628,6 +641,24 @@ internal fun LiveViewerScreen(
                 hostId = session?.room?.hostId?.takeIf { it != 0L } ?: stream.hostId,
                 copy = copy,
                 onClose = { giftSheet = false },
+                overlay = giftOverlay,
+            )
+        }
+
+        // The host's card: profile, follow, a line into chat, what the room
+        // has given them. Opened from the top pill or the Following chip.
+        if (hostSheet) {
+            LiveHostSheet(
+                stream = stream,
+                person = hostPerson,
+                following = following,
+                diamonds = session?.roomCoins ?: 0L,
+                viewers = viewerCount,
+                copy = copy,
+                onFollowToggle = { if (hostUid != 0L) FollowStore.set(hostUid, !following) },
+                onMessage = { composing = true },
+                onGift = { if (stream.roomId != 0L) giftSheet = true },
+                onClose = { hostSheet = false },
             )
         }
 
@@ -897,6 +928,182 @@ private fun chatTint(userId: Long): Color {
     )
     val i = ((userId % palette.size) + palette.size) % palette.size
     return palette[i.toInt()]
+}
+
+/** A 44dp round tool on the action bar. */
+@Composable
+private fun ActionCircle(
+    background: Color = Color.White.copy(alpha = 0.08f),
+    border: Color = Color.White.copy(alpha = 0.14f),
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        Modifier
+            .size(rdp(44))
+            .clip(CircleShape)
+            .background(background)
+            .border(1.dp, border, CircleShape)
+            .pressable(pressedScale = 0.88f, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+@Composable
+private fun ThreeDots() {
+    VectorCanvas(
+        shapes = listOf(
+            VShape.Circle(3f, 8f, 1.5f, app.xani.ui.vector.fill(Color.White.copy(alpha = 0.8f))),
+            VShape.Circle(8f, 8f, 1.5f, app.xani.ui.vector.fill(Color.White.copy(alpha = 0.8f))),
+            VShape.Circle(13f, 8f, 1.5f, app.xani.ui.vector.fill(Color.White.copy(alpha = 0.8f))),
+        ),
+        viewport = 16f,
+        modifier = Modifier.size(rdp(16)),
+    )
+}
+
+/** A wrapped present: lid, box, ribbon and bow, all strokes. */
+@Composable
+private fun GiftBoxMark() {
+    val s = stroke(Color.White, 1.5f)
+    VectorCanvas(
+        shapes = listOf(
+            VShape.D("M2.5 5.5h11V8h-11z", s),
+            VShape.D("M3.5 8v5.5h9V8", s),
+            VShape.Line(8f, 5.5f, 8f, 13.5f, s),
+            VShape.D("M8 5.5C8 3.8 6.7 2.4 5.6 3 4.5 3.6 6 5.5 8 5.5z", s),
+            VShape.D("M8 5.5c0-1.7 1.3-3.1 2.4-2.5 1.1.6-.4 2.5-2.4 2.5z", s),
+        ),
+        viewport = 16f,
+        modifier = Modifier.size(rdp(20)),
+    )
+}
+
+/**
+ * The host as a card over their own broadcast: avatar, follow state, their
+ * numbers (diamonds received this live, watchers, followers), and the two
+ * doors — Message drops into the composer, Send gift opens the gift sheet.
+ */
+@Composable
+private fun LiveHostSheet(
+    stream: LiveTile,
+    person: PersonData?,
+    following: Boolean,
+    diamonds: Long,
+    viewers: Long,
+    copy: Copy,
+    onFollowToggle: () -> Unit,
+    onMessage: () -> Unit,
+    onGift: () -> Unit,
+    onClose: () -> Unit,
+) {
+    LiveSheet(onClose = onClose) { close ->
+        val name = person?.fullName?.takeIf { it.isNotBlank() } ?: stream.name
+        val handle = person?.username?.takeIf { it.isNotBlank() }?.let { "@$it" } ?: stream.host
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = rdp(20))
+                .padding(bottom = rdp(18)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                Modifier
+                    .border(rdp(2), Brush.linearGradient(listOf(Color(0xFFA78BFA), Color(0xFFF472B6))), CircleShape)
+                    .padding(rdp(3)),
+            ) {
+                PersonAvatar(stream.hostId, name, person?.avatarUrl ?: stream.avatarUrl, rdp(72))
+            }
+            XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 17f, modifier = Modifier.padding(top = rdp(10)))
+            if (handle.isNotBlank()) {
+                XaniText(handle, Type.Caption, color = Color.White.copy(alpha = 0.55f), fontSizeOverride = 12f)
+            }
+            if (person != null && person.bio.isNotBlank()) {
+                XaniText(
+                    person.bio,
+                    Type.Caption,
+                    color = Color.White.copy(alpha = 0.7f),
+                    fontSizeOverride = 12f,
+                    maxLines = 2,
+                    align = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.padding(top = rdp(6)),
+                )
+            }
+
+            Row(
+                Modifier.padding(top = rdp(14)),
+                horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+            ) {
+                HostStat("💎 " + formatCoins(diamonds), copy.t(Copy.LiveHostDiamonds))
+                HostStat(compactCount(viewers), copy.t(Copy.LiveHostWatching))
+                if (person != null) HostStat(compactCount(person.followers.toLong()), copy.t(Copy.LiveHostFollowers))
+            }
+
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = rdp(18)),
+                horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+            ) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(rdp(44))
+                        .clip(RoundedCornerShape(rdp(22)))
+                        .then(
+                            if (following) Modifier
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(rdp(22)))
+                            else Modifier.background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899)))),
+                        )
+                        .pressable(pressedScale = 0.95f, onClick = onFollowToggle),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    XaniText(
+                        if (following) "✓ " + copy.t(Copy.LiveFollowing) else "+ " + copy.t(Copy.LiveFollow),
+                        Type.LabelBold, color = Color.White, fontSizeOverride = 12f,
+                    )
+                }
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(rdp(44))
+                        .clip(RoundedCornerShape(rdp(22)))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(rdp(22)))
+                        .pressable(pressedScale = 0.95f, onClick = { onMessage(); close() }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    XaniText(copy.t(Copy.LiveHostMessage), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+                }
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(rdp(44))
+                        .clip(RoundedCornerShape(rdp(22)))
+                        .background(Brush.linearGradient(listOf(Color(0xFFF59E0B), Color(0xFFEC4899))))
+                        .pressable(pressedScale = 0.95f, onClick = { onGift(); close() }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    XaniText(copy.t(Copy.LiveSendGift), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HostStat(value: String, label: String) {
+    Column(
+        Modifier
+            .clip(RoundedCornerShape(rdp(14)))
+            .background(Color.White.copy(alpha = 0.05f))
+            .padding(horizontal = rdp(14), vertical = rdp(10)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        XaniText(value, Type.LabelBold, color = Color.White, fontSizeOverride = 14f)
+        XaniText(label, Type.Caption, color = Color.White.copy(alpha = 0.5f), fontSizeOverride = 10f, modifier = Modifier.padding(top = rdp(2)))
+    }
 }
 
 @Composable

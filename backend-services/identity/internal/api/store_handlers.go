@@ -117,3 +117,180 @@ func (h *handlers) storeCategoryDelete(w http.ResponseWriter, r *http.Request, _
 	}
 	httpx.WriteJSON(w, http.StatusOK, "Category deleted.", map[string]bool{"deleted": true})
 }
+
+// ─── Store items (frames, VIP, entrance effects, bubbles) ───────────────────
+
+const shopPrefix = "sh"
+
+func (h *handlers) storeItemsList(w http.ResponseWriter, r *http.Request, _ principal) {
+	q := r.URL.Query()
+	f := store.StoreItemFilter{Kind: q.Get("kind")}
+	if raw := strings.TrimSpace(q.Get("category_id")); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_category", "category_id must be an integer."))
+			return
+		}
+		f.CategoryID = id
+	}
+	if raw := strings.TrimSpace(q.Get("status")); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 16)
+		if err != nil {
+			httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_status", "status must be 0 or 1."))
+			return
+		}
+		s := int16(n)
+		f.Status = &s
+	}
+	list, err := h.store.ListStoreItems(r.Context(), f)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteList(w, "OK", list, "")
+}
+
+type storeItemReq struct {
+	CategoryID   string `json:"category_id"`
+	Kind         string `json:"kind"`
+	Title        string `json:"title"`
+	Description  string `json:"description"`
+	CoinPrice    int64  `json:"coin_price"`
+	DurationDays int    `json:"duration_days"`
+	PreviewKey   string `json:"preview_key"`
+	PreviewMime  string `json:"preview_mime"`
+	AssetKey     string `json:"asset_key"`
+	AssetMime    string `json:"asset_mime"`
+	Status       int16  `json:"status"`
+	SortOrder    int    `json:"sort_order"`
+}
+
+func (r storeItemReq) toItem(id int64) (store.StoreItem, error) {
+	catID, err := strconv.ParseInt(strings.TrimSpace(r.CategoryID), 10, 64)
+	if err != nil || catID < 1 {
+		return store.StoreItem{}, errors.New("choose a category")
+	}
+	return store.StoreItem{
+		ID: id, CategoryID: catID, Kind: r.Kind, Title: r.Title, Description: r.Description,
+		CoinPrice: r.CoinPrice, DurationDays: r.DurationDays,
+		PreviewKey: r.PreviewKey, PreviewMime: r.PreviewMime,
+		AssetKey: r.AssetKey, AssetMime: r.AssetMime,
+		Status: r.Status, SortOrder: r.SortOrder,
+	}, nil
+}
+
+func (h *handlers) storeItemCreate(w http.ResponseWriter, r *http.Request, _ principal) {
+	if h.ids == nil {
+		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "unavailable", "Service not ready."))
+		return
+	}
+	var req storeItemReq
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	it, err := req.toItem(h.ids())
+	if err != nil {
+		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_item", err.Error()))
+		return
+	}
+	out, err := h.store.CreateStoreItem(r.Context(), it)
+	if err != nil {
+		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_item", err.Error()))
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, "Item created.", out)
+}
+
+func (h *handlers) storeItemUpdate(w http.ResponseWriter, r *http.Request, _ principal) {
+	id, err := pathBigID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req storeItemReq
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	it, err := req.toItem(id)
+	if err != nil {
+		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_item", err.Error()))
+		return
+	}
+	// The old row: a replaced upload's blob is dropped after a successful save.
+	prev, _ := h.store.GetStoreItem(r.Context(), id)
+	out, err := h.store.UpdateStoreItem(r.Context(), it)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			httpx.WriteError(w, httpx.E(http.StatusNotFound, "not_found", "Item not found."))
+			return
+		}
+		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_item", err.Error()))
+		return
+	}
+	if h.gifts != nil {
+		if prev.PreviewKey != "" && prev.PreviewKey != out.PreviewKey {
+			_ = h.gifts.DropPrefixed(r.Context(), shopPrefix, prev.PreviewKey)
+		}
+		if prev.AssetKey != "" && prev.AssetKey != out.AssetKey {
+			_ = h.gifts.DropPrefixed(r.Context(), shopPrefix, prev.AssetKey)
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Saved.", out)
+}
+
+func (h *handlers) storeItemDelete(w http.ResponseWriter, r *http.Request, _ principal) {
+	id, err := pathBigID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	existing, err := h.store.DeleteStoreItem(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			httpx.WriteError(w, httpx.E(http.StatusNotFound, "not_found", "Item not found."))
+			return
+		}
+		httpx.WriteError(w, err)
+		return
+	}
+	if h.gifts != nil {
+		_ = h.gifts.DropPrefixed(r.Context(), shopPrefix, existing.PreviewKey)
+		_ = h.gifts.DropPrefixed(r.Context(), shopPrefix, existing.AssetKey)
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Deleted.", map[string]bool{"deleted": true})
+}
+
+// storeItemUpload stores a preview image or the wearable asset. kind=preview
+// keeps the shop card an image; kind=asset takes PNG/WebP/GIF, SVGA, Lottie
+// JSON or MP4 — the same family the gift pipeline already plays.
+func (h *handlers) storeItemUpload(w http.ResponseWriter, r *http.Request, _ principal) {
+	if h.gifts == nil || h.ids == nil {
+		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "storage_unavailable",
+			"Store file storage is not available on this server."))
+		return
+	}
+	kind := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("kind")))
+	if kind != "preview" && kind != "asset" {
+		kind = "asset"
+	}
+	mime := r.Header.Get("Content-Type")
+	ext := r.URL.Query().Get("ext")
+	body := http.MaxBytesReader(w, r.Body, h.gifts.MaxBytes()+1024)
+	defer body.Close()
+	key, outMime, err := h.gifts.PutPrefixed(r.Context(), shopPrefix, h.ids(), kind, mime, ext, body)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if kind == "preview" && !strings.HasPrefix(outMime, "image/") {
+		_ = h.gifts.DropPrefixed(r.Context(), shopPrefix, key)
+		httpx.WriteError(w, httpx.E(http.StatusUnsupportedMediaType, "invalid_media",
+			"The preview must be an image (JPEG, PNG, WebP, GIF or SVG)."))
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Uploaded.", map[string]any{
+		"key": key, "mime": outMime,
+	})
+}

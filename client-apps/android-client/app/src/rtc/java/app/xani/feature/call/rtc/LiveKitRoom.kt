@@ -6,8 +6,13 @@ import app.xani.core.device.DeviceClass
 import app.xani.core.isolate.runFeature
 import app.xani.feature.call.RtcLink
 import app.xani.feature.call.RtcRoom
+import com.twilio.audioswitch.AudioDevice
+import io.livekit.android.AudioOptions
+import io.livekit.android.AudioType
 import io.livekit.android.LiveKit
+import io.livekit.android.LiveKitOverrides
 import io.livekit.android.RoomOptions
+import io.livekit.android.audio.AudioSwitchHandler
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.renderer.TextureViewRenderer
@@ -54,7 +59,11 @@ internal class LiveKitRoom(
     private val listener: RtcRoom.Listener,
 ) : RtcRoom {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val room: Room = LiveKit.create(app, options(DeviceClass.read(app), publish))
+    private val room: Room = LiveKit.create(
+        app,
+        options(DeviceClass.read(app), publish),
+        overrides = LiveKitOverrides(audioOptions = audioOptions(app, publish)),
+    )
     private val remoteTracks = HashMap<Long, VideoTrack>()
     private val views = HashMap<Long, TextureViewRenderer>()
     private var localView: TextureViewRenderer? = null
@@ -176,6 +185,28 @@ internal class LiveKitRoom(
     private fun RemoteParticipant.userId(): Long? = identity?.value?.toLongOrNull()
 
     private companion object {
+        /**
+         * Where the sound comes out. The SDK's default is a phone call: audio
+         * mode IN_COMMUNICATION with the earpiece ahead of the speaker, which
+         * for a broadcast viewer is the host whispering from the top of the
+         * phone — the "I cannot hear the live" report. A viewer seat plays
+         * as media (speaker, media volume, no voice-call processing); a
+         * publisher keeps call mode for echo cancellation but prefers the
+         * speaker so a guest on stage is heard too.
+         */
+        fun audioOptions(app: Context, publish: Boolean): AudioOptions {
+            if (!publish) return AudioOptions(audioOutputType = AudioType.MediaAudioType())
+            val handler = AudioSwitchHandler(app).apply {
+                preferredDeviceList = listOf(
+                    AudioDevice.BluetoothHeadset::class.java,
+                    AudioDevice.WiredHeadset::class.java,
+                    AudioDevice.Speakerphone::class.java,
+                    AudioDevice.Earpiece::class.java,
+                )
+            }
+            return AudioOptions(audioOutputType = AudioType.CallAudioType(), audioHandler = handler)
+        }
+
         /**
          * Capture + encode ladder. Bitrates are ceilings; the SFU's congestion
          * control and dynacast trim below them. Viewers never publish, so a

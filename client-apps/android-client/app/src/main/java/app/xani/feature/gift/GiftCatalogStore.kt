@@ -1,7 +1,6 @@
 package app.xani.feature.gift
 
 import app.xani.core.isolate.runFeature
-import app.xani.core.media.AssetCache
 import app.xani.core.media.ImageLoader
 import app.xani.core.net.GiftCatalogData
 import app.xani.core.net.Xani
@@ -70,7 +69,7 @@ internal object GiftCatalogStore {
     /** A gift the user is about to send: get its heavy assets to disk now. */
     fun warm(gift: app.xani.core.net.GiftData) {
         if (gift.isSvga) SvgaLoader.prefetch(gift.animationUrl)
-        if (gift.isLottie) AssetCache.prefetch(giftImageUrl(gift.animationUrl))
+        if (gift.isLottie) LottieLoader.prefetch(giftImageUrl(gift.animationUrl))
         if (gift.soundUrl.isNotEmpty()) GiftSound.prefetch(gift.soundUrl)
     }
 }

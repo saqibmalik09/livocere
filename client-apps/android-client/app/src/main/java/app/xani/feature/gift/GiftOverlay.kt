@@ -34,8 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
-import app.xani.core.isolate.runFeature
-import app.xani.core.media.AssetCache
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.GiftData
 import app.xani.core.net.LiveGiftEvent
@@ -47,18 +45,15 @@ import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
+import com.airbnb.lottie.LottieComposition
 import com.airbnb.lottie.compose.LottieAnimation
-import com.airbnb.lottie.compose.LottieCompositionSpec
 import com.airbnb.lottie.compose.LottieConstants
 import com.airbnb.lottie.compose.animateLottieCompositionAsState
-import com.airbnb.lottie.compose.rememberLottieComposition
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -95,7 +90,7 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
         var expiry: Job? = null
     }
 
-    class Playing(val ev: LiveGiftEvent, val movie: SvgaMovie?) {
+    class Playing(val ev: LiveGiftEvent, val movie: SvgaMovie?, val lottie: LottieComposition? = null) {
         var repeats by mutableStateOf(1)
     }
 
@@ -122,7 +117,7 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
         }
         // Warm what the next repeat (or the next viewer) will need.
         if (ev.gift.isSvga) SvgaLoader.prefetch(ev.gift.animationUrl)
-        if (ev.gift.isLottie) AssetCache.prefetch(giftImageUrl(ev.gift.animationUrl))
+        if (ev.gift.isLottie) LottieLoader.prefetch(giftImageUrl(ev.gift.animationUrl))
         if (ev.gift.soundUrl.isNotEmpty()) GiftSound.prefetch(ev.gift.soundUrl)
         banner(ev)
         enqueue(ev)
@@ -192,11 +187,20 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
             SvgaLoader.cached(gift.animationUrl)
                 ?: withTimeoutOrNull(READY_MS) { SvgaLoader.load(gift.animationUrl) }
         } else null
-        val p = Playing(ev, movie).also { it.repeats = repeats }
+        // Lottie takes the same beat: parsed once, then every play is instant.
+        // Any animation that is not SVGA and not a plain image gets the try —
+        // a JSON uploaded before the mime fix has a generic type in the
+        // catalog, and the decode (cached, failure-marked) is the real test.
+        val lottie = if (gift.isLottie || (movie == null && !gift.isSvga && !gift.isStill)) {
+            val url = giftImageUrl(gift.animationUrl)
+            LottieLoader.cached(url) ?: withTimeoutOrNull(READY_MS) { LottieLoader.load(url) }
+        } else null
+        val p = Playing(ev, movie, lottie).also { it.repeats = repeats }
         playing = p
         val hold = when {
             gift.durationMs > 0 -> gift.durationMs.toLong()
             movie != null -> movie.durationMs
+            lottie != null -> lottie.duration.toLong()
             gift.isLottie -> LOTTIE_MS
             else -> STILL_MS
         }.coerceIn(MIN_MS, MAX_MS)
@@ -205,6 +209,23 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
             val loops = if (movie.durationMs <= 0L) 1 else ((hold + movie.durationMs / 2) / movie.durationMs).toInt().coerceAtLeast(1)
             withTimeoutOrNull(hold + 800) { player.play(movie, loops) }
             player.stop()
+        } else if (gift.isSvga && lottie == null) {
+            // The still is a placeholder, not the performance: the decode is
+            // still running, and if it lands while this gift holds the lane
+            // the animation takes over mid-hold instead of waiting for the
+            // next send of the same gift.
+            val started = System.currentTimeMillis()
+            val late = withTimeoutOrNull(hold) { SvgaLoader.load(gift.animationUrl) }
+            if (late != null) {
+                playing = Playing(ev, late).also { it.repeats = p.repeats }
+                val left = (hold - (System.currentTimeMillis() - started)).coerceAtLeast(late.durationMs).coerceAtMost(MAX_MS)
+                val loops = if (late.durationMs <= 0L) 1 else ((left + late.durationMs / 2) / late.durationMs).toInt().coerceAtLeast(1)
+                withTimeoutOrNull(left + 800) { player.play(late, loops) }
+                player.stop()
+            } else {
+                val left = hold - (System.currentTimeMillis() - started)
+                if (left > 0) delay(left)
+            }
         } else {
             delay(hold)
         }
@@ -271,7 +292,8 @@ internal fun GiftOverlay(state: GiftOverlayState, copy: Copy, modifier: Modifier
         SvgaPlayer(state.player, Modifier.fillMaxSize())
         val p = state.playing
         if (p != null && p.movie == null) {
-            if (p.ev.gift.isLottie) LottieGift(p) else StillGift(p)
+            val c = p.lottie
+            if (c != null) LottieGift(p, c) else StillGift(p)
         }
         if (p != null && p.repeats > 1) ComboBadge(p.repeats, Modifier.align(Alignment.CenterEnd).padding(end = rdp(18)))
 
@@ -291,34 +313,22 @@ internal fun GiftOverlay(state: GiftOverlayState, copy: Copy, modifier: Modifier
 }
 
 /**
- * A gift uploaded as Lottie JSON, full screen, looping for its hold. The file
- * comes through [AssetCache] (same disk cache as SVGA); until it is decoded
- * the listing image plays, so the room is never staring at nothing.
+ * A gift uploaded as Lottie JSON, full screen, looping for its hold. The
+ * composition was decoded by [LottieLoader] before this composable exists
+ * (see [GiftOverlayState.play]), so the first frame is the animation itself.
  */
 @Composable
-private fun LottieGift(p: GiftOverlayState.Playing) {
-    var json by remember(p) { mutableStateOf<String?>(null) }
-    LaunchedEffect(p) {
-        json = withContext(Dispatchers.IO) {
-            runFeature(null) { AssetCache.load(giftImageUrl(p.ev.gift.animationUrl))?.readText() }
-        }
-    }
-    val spec = json
-    if (spec == null) {
-        StillGift(p)
-        return
-    }
-    val composition by rememberLottieComposition(LottieCompositionSpec.JsonString(spec))
-    val c = composition
-    if (c == null) {
-        StillGift(p)
-        return
-    }
+private fun LottieGift(p: GiftOverlayState.Playing, c: LottieComposition) {
+    val enter = remember(p) { Animatable(0f) }
+    LaunchedEffect(p) { enter.animateTo(1f, tween(140)) }
     val progress by animateLottieCompositionAsState(c, iterations = LottieConstants.IterateForever)
     LottieAnimation(
         composition = c,
         progress = { progress },
-        modifier = Modifier.fillMaxSize().padding(rdp(24)),
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = enter.value }
+            .padding(rdp(24)),
     )
 }
 

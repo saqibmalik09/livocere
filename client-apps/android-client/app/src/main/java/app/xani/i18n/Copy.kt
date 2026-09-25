@@ -68,6 +68,11 @@ class Copy(private val lang: String) {
         const val LiveNow = "live.live_now"
         const val LiveCount = "live.count"
         const val LiveFollow = "live.follow"
+        const val LiveFollowing = "live.following"
+        const val LiveHostMessage = "live.host_message"
+        const val LiveHostDiamonds = "live.host_diamonds"
+        const val LiveHostWatching = "live.host_watching"
+        const val LiveHostFollowers = "live.host_followers"
         const val LiveSendGift = "live.send_gift"
         const val LiveGiftsTitle = "live.gifts_title"
         const val LiveGiftSend = "live.gift_send"
@@ -625,6 +630,11 @@ private val En = mapOf(
     Copy.LiveNow to "Live Now",
     Copy.LiveCount to "{n} live",
     Copy.LiveFollow to "Follow",
+    Copy.LiveFollowing to "Following",
+    Copy.LiveHostMessage to "Message",
+    Copy.LiveHostDiamonds to "Diamonds this LIVE",
+    Copy.LiveHostWatching to "Watching",
+    Copy.LiveHostFollowers to "Followers",
     Copy.LiveSendGift to "Send Gift",
     Copy.LiveGiftsTitle to "Gifts",
     Copy.LiveGiftSend to "Send",

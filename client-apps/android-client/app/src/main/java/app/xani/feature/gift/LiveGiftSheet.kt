@@ -64,11 +64,13 @@ import app.xani.feature.profile.ProfileStore
 import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
 import app.xani.ui.components.LiveSheet
+import app.xani.ui.components.LocalLiveSheetDrag
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -79,9 +81,14 @@ import java.util.Locale
  *
  * Send is optimistic: the tap plays the gift and drops the coin pill by the
  * price at once; the server's balance replaces the pill on reply and a refusal
- * puts the coins back with a one-line reason. A lucky gift (or any gift, once
- * sent) turns Send into a combo button with a 3 s ring: each tap sends again
- * with combo+1, and everybody's banner counts along.
+ * puts the coins back in a modal. On every send the sheet slides away so the
+ * sender watches their gift land on the room like everyone else, and slides
+ * back the moment the animation lane is idle.
+ *
+ * Lucky gifts (the category is flagged in the dashboard) are the only ones
+ * with a combo: the sheet stays hidden and a combo button floats bottom-right
+ * with a 3 s ring; each tap sends again with combo+1 and everybody's banner
+ * counts along. When the ring empties and the lane is idle, the sheet returns.
  */
 @Composable
 internal fun LiveGiftSheet(
@@ -89,6 +96,8 @@ internal fun LiveGiftSheet(
     hostId: Long,
     copy: Copy,
     onClose: () -> Unit,
+    /** The room's animation lane: the sheet hides while it plays what was sent. */
+    overlay: GiftOverlayState? = null,
     onRecharge: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
@@ -110,6 +119,9 @@ internal fun LiveGiftSheet(
     var combo by remember { mutableIntStateOf(0) }
     val comboRing = remember { Animatable(0f) }
     var comboGift by remember { mutableLongStateOf(0L) }
+    // Off-screen while what was just sent plays; state (selection, combo) stays.
+    var hidden by remember { mutableStateOf(false) }
+    var hiddenAt by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(roomId) {
         // The sheet opens on the ledger's number, not on whatever this process
@@ -157,6 +169,7 @@ internal fun LiveGiftSheet(
             LiveSession.giftErrors.collect { f ->
                 if (pending.remove(f.clientId) != null) pendingTotal = pending.values.sum()
                 combo = 0
+                hidden = false // the refusal is read over the sheet, not over an empty room
                 val g = catalog.all.firstOrNull { it.id == selectedId }
                 dialog = when (f.code) {
                     "insufficient_funds" -> {
@@ -179,6 +192,12 @@ internal fun LiveGiftSheet(
     LaunchedEffect(Unit) { ProfileStore.observeLive() }
 
     val selected = remember(selectedId, catalog) { catalog.all.firstOrNull { it.id == selectedId } }
+    // Lucky is the category's flag from the dashboard (the server folds it into
+    // the gift too). Only a lucky gift combos; everything else sends once.
+    val selectedLucky = remember(selected, catalog) {
+        val g = selected
+        g != null && (g.lucky || catalog.categories.firstOrNull { it.id == g.categoryId }?.lucky == true)
+    }
     // Reads the snapshot's exact number: a recharge landing on the wallet
     // stream recomposes this sheet, so the pill moves without reopening.
     val coins = (profile.coinsValue - pendingTotal).coerceAtLeast(0L)
@@ -192,31 +211,58 @@ internal fun LiveGiftSheet(
         // An unknown balance goes to the ledger, which is the only judge.
         if (ProfileStore.balanceKnown && coins < price) {
             combo = 0
+            hidden = false
             dialog = GiftDialog.NotEnough(g.title, price)
             return
         }
-        val next = if (combo > 0 && comboGift == g.id) combo + 1 else 1
+        val lucky = selectedLucky
+        val next = if (lucky && combo > 0 && comboGift == g.id) combo + 1 else 1
         val clientId = LiveSession.sendGift(g, receiverId, combo = next) ?: return
         pending[clientId] = price
         pendingTotal += price
-        combo = next
-        comboGift = g.id
-        scope.launch {
-            comboRing.snapTo(1f)
-            comboRing.animateTo(0f, tween(3_000, easing = LinearEasing))
-            if (comboGift == g.id) combo = 0
+        // Out of the way: the sender sees the gift land like everyone else.
+        hidden = true
+        hiddenAt = System.currentTimeMillis()
+        if (lucky) {
+            combo = next
+            comboGift = g.id
+            scope.launch {
+                comboRing.snapTo(1f)
+                comboRing.animateTo(0f, tween(3_000, easing = LinearEasing))
+                if (comboGift == g.id && combo == next) combo = 0
+            }
+        } else {
+            combo = 0
+            comboGift = 0L
         }
     }
 
+    // Come back when the lane is idle and no combo is running. A busy room
+    // (other people's gifts queued behind ours) does not hold the sheet
+    // hostage: it returns after [HIDDEN_MAX_MS] regardless.
+    val lanePlaying = overlay?.playing != null
+    LaunchedEffect(hidden, lanePlaying, combo) {
+        if (!hidden) return@LaunchedEffect
+        // The optimistic frame reaches the lane a few dispatches after the tap.
+        delay(HIDDEN_MIN_MS)
+        if (combo > 0) return@LaunchedEffect // the ring's end re-triggers this effect
+        if (lanePlaying) {
+            // Lane idle re-triggers this effect sooner; the cap is the ceiling.
+            val left = HIDDEN_MAX_MS - (System.currentTimeMillis() - hiddenAt)
+            if (left > 0L) delay(left)
+        }
+        hidden = false
+    }
+
     Box(Modifier.fillMaxSize()) {
-    LiveSheet(onClose = onClose) { _ ->
+    LiveSheet(onClose = onClose, hidden = hidden) { _ ->
             // Receivers: everyone in the room, host selected by default.
             ReceiverRow(people, receiverId, copy) { receiverId = it }
 
             // Categories
             if (catalog.categories.isNotEmpty()) {
                 LazyRow(
-                    Modifier.fillMaxWidth().padding(top = rdp(6)),
+                    Modifier.fillMaxWidth().padding(top = rdp(6)).then(LocalLiveSheetDrag.current),
                     contentPadding = PaddingValues(horizontal = rdp(14)),
                     horizontalArrangement = Arrangement.spacedBy(rdp(18)),
                 ) {
@@ -262,12 +308,14 @@ internal fun LiveGiftSheet(
                         verticalArrangement = Arrangement.spacedBy(rdp(6)),
                     ) {
                         items(cat.gifts, key = { it.id }) { g ->
+                            val luckyCell = cat.lucky || g.lucky
                             GiftCell(
                                 g,
                                 selected = g.id == selectedId,
-                                lucky = cat.lucky || g.lucky,
+                                lucky = luckyCell,
                                 onTap = {
-                                    if (selectedId == g.id && combo > 0) send() else { selectedId = g.id; combo = 0 }
+                                    // A lucky gift already selected: the cell is a send button too.
+                                    if (selectedId == g.id && luckyCell && combo > 0) send() else { selectedId = g.id; combo = 0 }
                                 },
                             )
                         }
@@ -306,8 +354,8 @@ internal fun LiveGiftSheet(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                if (combo > 0 && selected != null && comboGift == selected.id) {
-                    ComboButton(combo, comboRing.value, copy, onTap = ::send)
+                if (selectedLucky && combo > 0 && selected != null && comboGift == selected.id) {
+                    ComboButton(combo, { comboRing.value }, copy, onTap = ::send)
                 } else {
                     Box(
                         Modifier
@@ -323,6 +371,29 @@ internal fun LiveGiftSheet(
                 }
             }
     }
+    // Sheet away, combo running: the send-again button floats over the room,
+    // bottom-right, above the chrome, so the streak continues while the
+    // gift plays full screen. It springs in and fades out with the sheet.
+    val floating = hidden && selectedLucky && combo > 0 && selected != null && comboGift == selected.id
+    val floatIn = remember { Animatable(0f) }
+    LaunchedEffect(floating) {
+        if (floating) floatIn.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = 500f))
+        else floatIn.animateTo(0f, tween(140))
+    }
+    if (floatIn.value > 0.01f) {
+        Box(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = rdp(16), bottom = rdp(112))
+                .graphicsLayer {
+                    val s = 0.6f + 0.4f * floatIn.value
+                    scaleX = s; scaleY = s; alpha = floatIn.value
+                },
+        ) {
+            ComboButton(combo, { comboRing.value }, copy, onTap = { if (floating) send() })
+        }
+    }
     dialog?.let { d ->
         GiftModal(
             d, coins, copy,
@@ -333,6 +404,10 @@ internal fun LiveGiftSheet(
     }
     }
 }
+
+/** How long the sheet waits for the lane to pick up the send, and how long it hides at most. */
+private const val HIDDEN_MIN_MS = 350L
+private const val HIDDEN_MAX_MS = 8_000L
 
 /** What the sheet has to say when a send does not go through. */
 private sealed interface GiftDialog {
@@ -458,7 +533,11 @@ private fun GiftModal(
 @Composable
 private fun ReceiverRow(people: List<LivePersonData>, receiverId: Long, copy: Copy, onPick: (Long) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(top = rdp(12), start = rdp(14), end = rdp(14)),
+        Modifier
+            .fillMaxWidth()
+            // A vertical pull on the receivers row moves the sheet, not the list.
+            .then(LocalLiveSheetDrag.current)
+            .padding(top = rdp(12), start = rdp(14), end = rdp(14)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         XaniText(copy.t(Copy.LiveGiftSendTo), Type.Caption, color = Color.White.copy(alpha = 0.5f), fontSizeOverride = 12f)
@@ -551,9 +630,14 @@ private fun GiftCell(g: GiftData, selected: Boolean, lucky: Boolean, onTap: () -
     }
 }
 
-/** Send-again button: count in the middle, a ring that empties over 3 s. */
+/**
+ * Send-again button: count in the middle, a ring that empties over 3 s.
+ * [ring] is a lambda read inside the Canvas draw phase only, so the emptying
+ * ring redraws one node per frame instead of recomposing the sheet — which
+ * would stutter the gift grid for the whole streak.
+ */
 @Composable
-private fun ComboButton(count: Int, ring: Float, copy: Copy, onTap: () -> Unit) {
+private fun ComboButton(count: Int, ring: () -> Float, copy: Copy, onTap: () -> Unit) {
     val pop = remember { Animatable(1f) }
     LaunchedEffect(count) {
         pop.snapTo(1.18f)
@@ -579,7 +663,7 @@ private fun ComboButton(count: Int, ring: Float, copy: Copy, onTap: () -> Unit) 
             )
             drawArc(
                 color = Color.White,
-                startAngle = -90f, sweepAngle = 360f * ring, useCenter = false,
+                startAngle = -90f, sweepAngle = 360f * ring(), useCenter = false,
                 style = Stroke(stroke, cap = StrokeCap.Round),
                 topLeft = Offset(stroke / 2, stroke / 2),
                 size = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke),

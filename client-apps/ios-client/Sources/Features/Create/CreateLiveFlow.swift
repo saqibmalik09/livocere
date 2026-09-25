@@ -81,7 +81,8 @@ struct CreateLiveFlow: View {
                     seatCount: max(1, min(35, resolvedSeats)),
                     hostSeat: $hostSeat,
                     onBack: { withAnimation(.easeInOut(duration: 0.32)) { step = 0 } },
-                    onStart: { withAnimation(.easeInOut(duration: 0.32)) { step = 2 } }
+                    // Mic granted before the room opens: publishing without it is silent, not an error.
+                    onStart: { CallPermissions.request(video: false) { withAnimation(.easeInOut(duration: 0.32)) { step = 2 } } }
                 )
                 .transition(.asymmetric(
                     insertion: .move(edge: .trailing).combined(with: .opacity),
@@ -108,7 +109,7 @@ struct CreateLiveFlow: View {
                     canNextAudio: canNextAudio,
                     onClose: onPost,
                     onFlipCam: { frontCam.toggle() },
-                    onGoLive: { withAnimation(.easeInOut(duration: 0.32)) { step = 2 } },
+                    onGoLive: { CallPermissions.request(video: true) { withAnimation(.easeInOut(duration: 0.32)) { step = 2 } } },
                     onNextSeats: { withAnimation(.easeInOut(duration: 0.32)) { step = 1 } }
                 )
                 .transition(.asymmetric(

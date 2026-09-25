@@ -341,8 +341,11 @@ object LiveSession {
         coinsFlush?.cancel(); coinsFlush = null
         coinsSeen.set(_state.value?.roomCoins ?: 0L)
         roomStream = scope.launch {
-            Xani.gifts.stream(roomId) { name, data ->
+            Xani.gifts.stream(roomId) { name, frame ->
                 if (mine != session) return@stream
+                // Frames are `{kind, rev, data}` envelopes, the same shape as the
+                // profile stream; the payload is under `data`.
+                val data = frame.obj("data") ?: frame
                 when (name) {
                     "live_gift" -> deliverGift(LiveGiftEvent.from(data))
                     "live_room" -> noteRoomCoins(data.long("gift_coins", -1L))

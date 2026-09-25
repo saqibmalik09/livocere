@@ -12,9 +12,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.Inflater
+import java.util.zip.ZipInputStream
 
 /**
  * SVGA 2.0 — the gift animation format TikTok-class apps ship (zlib-compressed
@@ -143,10 +147,105 @@ internal object SvgaLoader {
     private fun decode(file: File): SvgaMovie? {
         val raw = file.readBytes()
         if (raw.size < 4) return null
-        // SVGA 1.x is a zip ("PK"); not supported — the still fallback plays.
-        if (raw[0] == 'P'.code.toByte() && raw[1] == 'K'.code.toByte()) return null
+        // SVGA 1.x is a zip ("PK"): movie.spec JSON + PNG entries. Most gift
+        // packs in circulation are 1.x, so both dialects have to animate —
+        // a format nobody can tell apart in the dashboard must not be the
+        // difference between the animation and a frozen box.
+        if (raw[0] == 'P'.code.toByte() && raw[1] == 'K'.code.toByte()) return decodeV1(raw)
         val body = inflate(raw) ?: return null
         return parseMovie(body)
+    }
+
+    // ─── SVGA 1.x (zip + movie.spec JSON) ───────────────────────────────────
+
+    private fun decodeV1(raw: ByteArray): SvgaMovie? {
+        val entries = HashMap<String, ByteArray>()
+        try {
+            ZipInputStream(ByteArrayInputStream(raw)).use { zip ->
+                var total = 0L
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val e = zip.nextEntry ?: break
+                    if (e.isDirectory) continue
+                    val name = e.name.substringAfterLast('/')
+                    if (name.isEmpty() || name.startsWith(".")) continue
+                    val out = ByteArrayOutputStream()
+                    while (true) {
+                        val n = zip.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > 160L shl 20) return null // refuse a zip bomb
+                        out.write(buf, 0, n)
+                    }
+                    entries[name] = out.toByteArray()
+                }
+            }
+        } catch (_: Exception) {
+            return null
+        }
+        val spec = entries.remove("movie.spec") ?: return null
+        return try {
+            parseMovieV1(JSONObject(String(spec, Charsets.UTF_8)), entries)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun parseMovieV1(root: JSONObject, files: Map<String, ByteArray>): SvgaMovie? {
+        val movie = root.optJSONObject("movie") ?: return null
+        val vb = movie.optJSONObject("viewBox")
+        val vw = (vb?.optDouble("width", 0.0) ?: 0.0).toFloat()
+        val vh = (vb?.optDouble("height", 0.0) ?: 0.0).toFloat()
+        var fps = movie.optInt("fps", 20)
+        val frames = movie.optInt("frames", 0)
+        if (frames <= 0 || vw <= 0f || vh <= 0f) return null
+        if (fps <= 0) fps = 20
+
+        // 1.x keeps images as zip entries; movie.spec maps key → entry name.
+        val images = HashMap<String, ByteArray>()
+        val imgJson = root.optJSONObject("images")
+        if (imgJson != null) {
+            for (k in imgJson.keys()) {
+                val v = imgJson.optString(k)
+                val bytes = files[v] ?: files["$v.png"] ?: files[k] ?: files["$k.png"] ?: continue
+                images[k] = bytes
+            }
+        } else {
+            for ((n, b) in files) images[n.removeSuffix(".png")] = b
+        }
+
+        val sprites = ArrayList<RawSprite>()
+        val sArr = root.optJSONArray("sprites") ?: return null
+        for (i in 0 until sArr.length()) {
+            val sp = sArr.optJSONObject(i) ?: continue
+            val list = ArrayList<FloatArray>(64)
+            val fArr = sp.optJSONArray("frames")
+            if (fArr != null) {
+                for (j in 0 until fArr.length()) {
+                    val fr = fArr.optJSONObject(j)
+                    val out = FloatArray(SvgaSprite.STRIDE)
+                    out[1] = 1f; out[4] = 1f
+                    if (fr != null) {
+                        out[0] = fr.optDouble("alpha", 0.0).toFloat()
+                        fr.optJSONObject("layout")?.let { l ->
+                            out[7] = l.optDouble("width", 0.0).toFloat()
+                            out[8] = l.optDouble("height", 0.0).toFloat()
+                        }
+                        fr.optJSONObject("transform")?.let { t ->
+                            out[1] = t.optDouble("a", 1.0).toFloat()
+                            out[2] = t.optDouble("b", 0.0).toFloat()
+                            out[3] = t.optDouble("c", 0.0).toFloat()
+                            out[4] = t.optDouble("d", 1.0).toFloat()
+                            out[5] = t.optDouble("tx", 0.0).toFloat()
+                            out[6] = t.optDouble("ty", 0.0).toFloat()
+                        }
+                    }
+                    list.add(out)
+                }
+            }
+            sprites.add(RawSprite(sp.optString("imageKey"), list))
+        }
+        return buildMovie(vw, vh, fps, frames, images, sprites, audioKey = null)
     }
 
     private fun inflate(z: ByteArray): ByteArray? {
@@ -282,7 +381,19 @@ internal object SvgaLoader {
         }
         if (frames <= 0 || vw <= 0f || vh <= 0f) return null
         if (fps <= 0) fps = 20
+        return buildMovie(vw, vh, fps, frames, images, sprites, audioKey)
+    }
 
+    /** Decoded bitmaps + packed transforms, shared by the 1.x and 2.0 parsers. */
+    private fun buildMovie(
+        vw: Float,
+        vh: Float,
+        fps: Int,
+        frames: Int,
+        images: Map<String, ByteArray>,
+        sprites: List<RawSprite>,
+        audioKey: String?,
+    ): SvgaMovie? {
         // Sub-sample so the widest sprite is at most the screen width and the
         // movie fits its budget; both are one sample-size decision per movie.
         val sample = chooseSample(images, sprites, vw)

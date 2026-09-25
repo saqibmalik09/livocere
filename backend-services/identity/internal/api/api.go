@@ -332,6 +332,13 @@ func New(d Deps) http.Handler {
 	patch("/v1/admin/store-categories/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.storeCategoryUpdate)))
 	del("/v1/admin/store-categories/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.storeCategoryDelete)))
 
+	// Admin: store items (frames, VIP, entrance effects) + asset uploads
+	get("/v1/admin/store-items", readLimit, h.authed(h.requirePerm("finance.manage_store", h.storeItemsList)))
+	post("/v1/admin/store-items", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.storeItemCreate)))
+	patch("/v1/admin/store-items/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.storeItemUpdate)))
+	del("/v1/admin/store-items/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.storeItemDelete)))
+	put("/v1/admin/store-items/upload", partLimit, h.authed(h.requirePerm("finance.manage_store", h.storeItemUpload)))
+
 	// Admin: sticker catalog (categories + options)
 	get("/v1/admin/sticker-categories", readLimit, h.authed(h.requirePerm("finance.manage_stickers", h.stickerCategoriesList)))
 	post("/v1/admin/sticker-categories", loginLimit, h.authed(h.requirePerm("finance.manage_stickers", h.stickerCategoryCreate)))

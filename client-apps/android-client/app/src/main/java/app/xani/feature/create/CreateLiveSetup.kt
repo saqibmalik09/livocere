@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.xani.feature.call.rememberCallPermissions
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -128,6 +129,10 @@ internal fun CreateLiveFlow(
     var frontCam by rememberSaveable { mutableStateOf(true) }
     val suggestions = remember { TitleSuggestions.shuffled().take(5) }
     val cover by LiveCoverStore.state.collectAsState()
+    // Mic (and camera for video) are granted before the room opens. Publishing
+    // without RECORD_AUDIO does not throw: the capture silently fails and the
+    // host broadcasts dead air — every "viewers cannot hear me" report.
+    val permissions = rememberCallPermissions()
 
     val resolvedSeats = when {
         seats == -1 -> customSeats.toIntOrNull()?.coerceIn(1, 35) ?: 0
@@ -178,7 +183,7 @@ internal fun CreateLiveFlow(
                 hostSeat = hostSeat,
                 onHost = { hostSeat = it },
                 onBack = { step = 0 },
-                onStart = { step = 2 },
+                onStart = { permissions(false) { step = 2 } },
             )
             2 -> CreateLiveRoom(
                 copy = copy,
@@ -212,7 +217,7 @@ internal fun CreateLiveFlow(
                 canNextAudio = canNextAudio,
                 onClose = onPost,
                 onFlipCam = { frontCam = !frontCam },
-                onGoLive = { step = 2 },
+                onGoLive = { permissions(true) { step = 2 } },
                 onNextSeats = { step = 1 },
             )
         }

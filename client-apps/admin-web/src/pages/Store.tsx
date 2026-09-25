@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react'
-import { del, get, patch, post } from '../lib/api'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
+import { del, get, patch, post, putBytes } from '../lib/api'
+import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 import { Card, Field, TextArea } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
@@ -13,6 +14,32 @@ type StoreCat = {
   sort_order: number
   child_count?: number
 }
+
+type StoreItem = {
+  id: string
+  category_id: string
+  kind: string
+  title: string
+  description: string
+  coin_price: number
+  duration_days: number
+  preview_key: string
+  preview_mime: string
+  asset_key: string
+  asset_mime: string
+  status: number
+  sort_order: number
+  created_at: string
+  category_title?: string
+}
+
+const ITEM_KINDS: Array<[string, string]> = [
+  ['frame', 'Avatar frame'],
+  ['vip', 'VIP'],
+  ['entrance', 'Entrance effect'],
+  ['bubble', 'Chat bubble'],
+  ['badge', 'Badge'],
+]
 
 type ListResp<T> = { items: T[] }
 
@@ -331,6 +358,328 @@ export function StorePage() {
           )}
         </Card>
       </div>
+
+      {editing && !creating ? <ItemsPanel key={editing.id} category={editing} /> : null}
+    </div>
+  )
+}
+
+/**
+ * The items sold under the selected category: avatar frames, VIP passes,
+ * entrance effects, chat bubbles. Each item carries a preview image (the shop
+ * card) and the asset the app wears or plays — PNG/WebP for a static frame,
+ * SVGA / Lottie JSON / MP4 for an animated one.
+ */
+function ItemsPanel({ category }: { category: StoreCat }) {
+  const { mediaBase } = useAuth()
+  const [items, setItems] = useState<StoreItem[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [ok, setOk] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const [editing, setEditing] = useState<StoreItem | null>(null)
+  const [creating, setCreating] = useState(false)
+  const [kind, setKind] = useState('frame')
+  const [title, setTitle] = useState('')
+  const [description, setDescription] = useState('')
+  const [price, setPrice] = useState(0)
+  const [days, setDays] = useState(0)
+  const [status, setStatus] = useState(1)
+  const [previewKey, setPreviewKey] = useState('')
+  const [previewMime, setPreviewMime] = useState('')
+  const [assetKey, setAssetKey] = useState('')
+  const [assetMime, setAssetMime] = useState('')
+  const [assetName, setAssetName] = useState('')
+  const previewRef = useRef<HTMLInputElement>(null)
+  const assetRef = useRef<HTMLInputElement>(null)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    const r = await get<ListResp<StoreItem>>(`/v1/admin/store-items?category_id=${category.id}`)
+    setLoading(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setItems(r.data.items || [])
+  }, [category.id])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const fillForm = (it: StoreItem | null) => {
+    setKind(it?.kind || 'frame')
+    setTitle(it?.title || '')
+    setDescription(it?.description || '')
+    setPrice(it?.coin_price ?? 0)
+    setDays(it?.duration_days ?? 0)
+    setStatus(it?.status ?? 1)
+    setPreviewKey(it?.preview_key || '')
+    setPreviewMime(it?.preview_mime || '')
+    setAssetKey(it?.asset_key || '')
+    setAssetMime(it?.asset_mime || '')
+    setAssetName(it?.asset_key ? it.asset_key.split('/').pop() || it.asset_key : '')
+  }
+
+  const startCreate = () => {
+    setCreating(true)
+    setEditing(null)
+    fillForm(null)
+    setError('')
+    setOk('')
+  }
+
+  const startEdit = (it: StoreItem) => {
+    setCreating(false)
+    setEditing(it)
+    fillForm(it)
+    setError('')
+    setOk('')
+  }
+
+  const upload = async (k: 'preview' | 'asset', file: File) => {
+    const ext = file.name.includes('.') ? file.name.split('.').pop() : ''
+    // Browsers report no type for .svga; the server resolves the extension.
+    const r = await putBytes<{ key: string; mime: string }>(
+      `/v1/admin/store-items/upload?kind=${k}&ext=${encodeURIComponent((ext || '').toLowerCase())}`,
+      file,
+      file.type || 'application/octet-stream',
+    )
+    if (!r.ok) throw new Error(r.message)
+    return r.data
+  }
+
+  const onPreviewPick = async (file: File | null) => {
+    if (!file) return
+    setBusy(true)
+    setError('')
+    try {
+      const up = await upload('preview', file)
+      setPreviewKey(up.key)
+      setPreviewMime(up.mime)
+      setOk('Preview uploaded.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Upload failed')
+    }
+    setBusy(false)
+  }
+
+  const onAssetPick = async (file: File | null) => {
+    if (!file) return
+    setBusy(true)
+    setError('')
+    try {
+      const up = await upload('asset', file)
+      setAssetKey(up.key)
+      setAssetMime(up.mime)
+      setAssetName(file.name || up.key)
+      setOk('Asset uploaded.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Upload failed')
+    }
+    setBusy(false)
+  }
+
+  const onSubmit = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    setOk('')
+    const body = {
+      category_id: category.id,
+      kind,
+      title: title.trim(),
+      description,
+      coin_price: price,
+      duration_days: days,
+      status,
+      preview_key: previewKey,
+      preview_mime: previewMime,
+      asset_key: assetKey,
+      asset_mime: assetMime,
+      sort_order: editing?.sort_order ?? 0,
+    }
+    const r = creating
+      ? await post<StoreItem>('/v1/admin/store-items', body)
+      : await patch<StoreItem>(`/v1/admin/store-items/${editing?.id}`, body)
+    setBusy(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setOk(creating ? 'Item created.' : 'Saved.')
+    setCreating(false)
+    setEditing(r.data)
+    fillForm(r.data)
+    await load()
+  }
+
+  const onDelete = async () => {
+    if (!editing) return
+    if (!window.confirm(`Delete “${editing.title}”?`)) return
+    setBusy(true)
+    const r = await del(`/v1/admin/store-items/${editing.id}`)
+    setBusy(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setOk('Deleted.')
+    setEditing(null)
+    setCreating(false)
+    await load()
+  }
+
+  const kindLabel = (k: string) => ITEM_KINDS.find(([v]) => v === k)?.[1] || k
+  const previewUrl = mediaUrl(mediaBase, previewKey)
+
+  return (
+    <div className="catalog-split">
+      <Card
+        title={`Items in “${category.title}”`}
+        actions={
+          <Button size="sm" onClick={startCreate}>
+            + New item
+          </Button>
+        }
+      >
+        {loading ? (
+          <PageLoader label="Loading items…" />
+        ) : (
+          <div className="role-list">
+            {items.map((it) => (
+              <button
+                key={it.id}
+                type="button"
+                className={`role-row${editing?.id === it.id ? ' is-active' : ''}`}
+                onClick={() => startEdit(it)}
+              >
+                <div className="sticker-thumb">
+                  {it.preview_key ? <img src={mediaUrl(mediaBase, it.preview_key)} alt="" /> : null}
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>{it.title}</div>
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    {kindLabel(it.kind)} · {it.coin_price} coins ·{' '}
+                    {it.duration_days > 0 ? `${it.duration_days} days` : 'permanent'} ·{' '}
+                    {it.status === 1 ? 'Active' : 'Off'}
+                  </div>
+                </div>
+              </button>
+            ))}
+            {items.length === 0 ? <p className="muted">No items in this category yet.</p> : null}
+          </div>
+        )}
+      </Card>
+
+      <Card title={creating ? 'New item' : editing ? 'Edit item' : 'Item details'}>
+        {error ? <div className="err-banner">{error}</div> : null}
+        {ok ? <div className="ok-banner">{ok}</div> : null}
+        {!creating && !editing ? (
+          <p className="muted" style={{ margin: 0 }}>
+            Select an item or create one — an avatar frame, a VIP pass, an entrance effect.
+          </p>
+        ) : (
+          <form className="form-grid" onSubmit={(e) => void onSubmit(e)}>
+            <Field label="Title *" value={title} onChange={(e) => setTitle(e.target.value)} required />
+            <label className="field-label">
+              Type
+              <select style={selectStyle} value={kind} onChange={(e) => setKind(e.target.value)}>
+                {ITEM_KINDS.map(([v, label]) => (
+                  <option key={v} value={v}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <TextArea label="Description" value={description} onChange={(e) => setDescription(e.target.value)} />
+            <Field
+              label="Price (coins)"
+              type="number"
+              min={0}
+              value={String(price)}
+              onChange={(e) => setPrice(Math.max(0, Number(e.target.value) || 0))}
+            />
+            <Field
+              label="Validity (days, 0 = permanent)"
+              type="number"
+              min={0}
+              value={String(days)}
+              onChange={(e) => setDays(Math.max(0, Number(e.target.value) || 0))}
+            />
+            <label className="field-label">
+              Status
+              <select style={selectStyle} value={status} onChange={(e) => setStatus(Number(e.target.value))}>
+                <option value={1}>Active</option>
+                <option value={0}>Inactive</option>
+              </select>
+            </label>
+            <div className="brand-pick">
+              <span className="brand-label">Preview image (shop card)</span>
+              <button
+                type="button"
+                className="brand-thumb brand-thumb-lg"
+                onClick={() => previewRef.current?.click()}
+                disabled={busy}
+              >
+                {previewUrl ? <img src={previewUrl} alt="" /> : <span>Click to set</span>}
+              </button>
+              <input
+                ref={previewRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                hidden
+                onChange={(e) => void onPreviewPick(e.target.files?.[0] || null)}
+              />
+            </div>
+            <div className="brand-pick">
+              <span className="brand-label">Asset (worn / played in-app)</span>
+              <Button type="button" size="sm" variant="ghost" onClick={() => assetRef.current?.click()} disabled={busy}>
+                {assetKey ? 'Replace file' : 'Upload file'}
+              </Button>
+              {assetKey ? (
+                <span className="muted" style={{ fontSize: 12 }}>
+                  {assetName} · {assetMime || 'file'}
+                </span>
+              ) : (
+                <span className="muted" style={{ fontSize: 12 }}>
+                  PNG / WebP for static, SVGA / Lottie JSON / MP4 for animated.
+                </span>
+              )}
+              <input
+                ref={assetRef}
+                type="file"
+                accept="image/*,.svga,.json,video/mp4,video/webm"
+                hidden
+                onChange={(e) => void onAssetPick(e.target.files?.[0] || null)}
+              />
+            </div>
+            <div className="form-actions">
+              <Button type="submit" size="sm" loading={busy}>
+                {creating ? 'Create' : 'Save'}
+              </Button>
+              {editing ? (
+                <Button type="button" size="sm" variant="ghost" onClick={() => void onDelete()} disabled={busy}>
+                  Delete
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setCreating(false)
+                  setEditing(null)
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        )}
+      </Card>
     </div>
   )
 }
