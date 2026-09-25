@@ -229,7 +229,12 @@ class AuthController(private val scope: CoroutineScope) {
         if (response.ok && value != null) {
             onSuccess(value)
         } else {
-            error = response.message
+            error = response.message.ifBlank {
+                when {
+                    response.code.isNotBlank() -> response.code
+                    else -> "Request failed. Please try again."
+                }
+            }
         }
     }
 

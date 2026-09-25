@@ -144,15 +144,7 @@ fun AuthChoiceScreen(
                     FacebookIcon(size = rdp(20))
                 }
 
-                if (error.isNotEmpty()) {
-                    XaniText(
-                        text = error,
-                        style = Type.Caption,
-                        color = Colors.Error,
-                        align = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                AuthMessageCard(text = error)
             }
 
             Spacer(Modifier.height(rdp(24)))

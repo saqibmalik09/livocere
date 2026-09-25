@@ -148,14 +148,7 @@ fun LogInScreen(
                     )
                 }
 
-                if (error.isNotEmpty()) {
-                    XaniText(
-                        text = error,
-                        style = Type.Caption,
-                        color = Colors.Error,
-                        align = TextAlign.Center,
-                    )
-                }
+                AuthMessageCard(text = error)
 
                 PrimaryCta(
                     text = "Log in",

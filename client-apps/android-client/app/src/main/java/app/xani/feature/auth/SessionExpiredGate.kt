@@ -124,14 +124,7 @@ private fun ExpiredSheet() {
                 imeAction = ImeAction.Done,
             )
 
-            if (controller.error.isNotEmpty()) {
-                XaniText(
-                    text = controller.error,
-                    style = Type.Caption,
-                    color = Colors.Error,
-                    align = TextAlign.Center,
-                )
-            }
+            AuthMessageCard(text = controller.error)
 
             PrimaryCta(
                 text = "Sign in",

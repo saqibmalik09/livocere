@@ -240,16 +240,8 @@ fun CompleteProfileScreen(
 
                 Spacer(Modifier.height(rdp(20)))
 
-                if (error.isNotEmpty()) {
-                    XaniText(
-                        error,
-                        Type.Caption,
-                        color = Colors.Error,
-                        align = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(rdp(10)))
-                }
+                AuthMessageCard(text = error)
+                if (error.isNotEmpty()) Spacer(Modifier.height(rdp(10)))
 
                 PrimaryCta(
                     text = "Continue",

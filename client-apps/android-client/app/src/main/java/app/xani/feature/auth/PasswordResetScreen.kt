@@ -161,14 +161,7 @@ fun PasswordResetScreen(
                 }
             }
 
-            if (error.isNotEmpty()) {
-                XaniText(
-                    text = error,
-                    style = Type.Caption,
-                    color = Colors.Error,
-                    align = TextAlign.Center,
-                )
-            }
+            AuthMessageCard(text = error)
 
             Spacer(Modifier.height(rdp(4)))
 

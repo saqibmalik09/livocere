@@ -160,22 +160,12 @@ fun OtpScreen(
 
                 when {
                     error.isNotEmpty() -> {
-                        XaniText(
-                            text = error,
-                            style = Type.Caption,
-                            color = Dark.Error,
-                            align = TextAlign.Center,
-                        )
+                        AuthMessageCard(text = error)
                         Spacer(Modifier.height(rdp(24)))
                     }
 
                     notice.isNotEmpty() -> {
-                        XaniText(
-                            text = notice,
-                            style = Type.Caption,
-                            color = Dark.PrimarySoft,
-                            align = TextAlign.Center,
-                        )
+                        AuthMessageCard(text = notice, error = false)
                         Spacer(Modifier.height(rdp(24)))
                     }
 
