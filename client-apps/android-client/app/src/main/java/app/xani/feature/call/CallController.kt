@@ -317,7 +317,9 @@ object CallController {
             is CallEvent.LiveViewers, is CallEvent.LiveGuest, is CallEvent.LiveEnded,
             is CallEvent.LiveDirectory, is CallEvent.LiveHost, is CallEvent.LiveChat,
             is CallEvent.LiveStageRequest, is CallEvent.LiveStageDenied, is CallEvent.LiveStageOff,
-            is CallEvent.LivePkInvite, is CallEvent.LivePkStart -> Unit // owned by the live feature
+            is CallEvent.LivePkInvite, is CallEvent.LivePkStart,
+            is CallEvent.LiveKicked, is CallEvent.LiveMuted, is CallEvent.LiveMods,
+            is CallEvent.LiveEnter -> Unit // owned by the live feature
         }
     }
 
