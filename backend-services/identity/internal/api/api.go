@@ -22,6 +22,7 @@ import (
 	"xani.dev/identity/internal/profile"
 	"xani.dev/identity/internal/settings"
 	"xani.dev/identity/internal/store"
+	"xani.dev/identity/internal/stories"
 	"xani.dev/pkg/httpx"
 )
 
@@ -36,6 +37,7 @@ type handlers struct {
 	games     *games.Service
 	calls     *call.Service
 	live      *broadcast.Service
+	stories   *stories.Service  // nil: story routes answer 503
 	covers    *media.LiveCovers // nil: cover upload answers 503
 	gifts     *media.GiftAssets // nil: gift uploads answer 503
 	levels    *levels.Resolver  // nil: level routes answer 503
@@ -62,6 +64,7 @@ type Deps struct {
 	Games          *games.Service
 	Calls          *call.Service
 	Live           *broadcast.Service
+	Stories        *stories.Service
 	LiveCovers     *media.LiveCovers
 	GiftAssets     *media.GiftAssets
 	Levels         *levels.Resolver
@@ -77,7 +80,7 @@ func New(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	h := &handlers{
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
-		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, covers: d.LiveCovers,
+		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, stories: d.Stories, covers: d.LiveCovers,
 		gifts: d.GiftAssets, levels: d.Levels, store: d.Store, ids: d.IDs,
 		mediaBase: d.MediaBase, webBase: strings.TrimRight(d.WebBase, "/"),
 		reconnectGrace: d.ReconnectGrace,
@@ -279,7 +282,23 @@ func New(d Deps) http.Handler {
 	post("/v1/live/rooms/{id}/pk/end", typeLimit, h.authed(h.livePkEnd))
 	post("/v1/live/rooms/{id}/pk/rematch", typeLimit, h.authed(h.livePkRematch))
 	post("/v1/live/rooms/{id}/chat", typeLimit, h.authed(h.liveChat))
+	post("/v1/live/rooms/{id}/chat/react", typeLimit, h.authed(h.liveChatReact))
+	post("/v1/live/rooms/{id}/like", typeLimit, h.authed(h.liveLike))
 	get("/v1/live/rooms/{id}/people", readLimit, h.authed(h.livePeople))
+	// Moderation: the host's moderators, and mute / block / kick by them.
+	get("/v1/live/rooms/{id}/mods", readLimit, h.authed(h.liveMods))
+	post("/v1/live/rooms/{id}/mods", typeLimit, h.authed(h.liveSetMod))
+	post("/v1/live/rooms/{id}/moderate", typeLimit, h.authed(h.liveModerate))
+	// Stories: 24-hour status. Media is one raw PUT the device already
+	// encoded; the rail is one read; a view is one primary-key insert.
+	get("/v1/stories", readLimit, h.authed(h.storyRail))
+	post("/v1/stories", loginLimit, h.authed(h.storyPost))
+	put("/v1/stories/media", loginLimit, h.authed(h.storyMedia))
+	del("/v1/stories/{id}", typeLimit, h.authed(h.storyDelete))
+	post("/v1/stories/{id}/view", typeLimit, h.authed(h.storyView))
+	get("/v1/stories/{id}/viewers", readLimit, h.authed(h.storyViewers))
+	// The activity lane: things that happened to me ("x viewed your story").
+	get("/v1/activity", readLimit, h.authed(h.activityList))
 	// Gifts: the sheet's catalog, the send (idempotent on client_id, one
 	// transaction for record + debit + credit), the room stream every device
 	// inside holds for gift frames, and the ledger read-backs.

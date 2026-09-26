@@ -524,9 +524,13 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                     onDrawBehind { drawRect(brush) }
                 },
         ) {
-            // The host's picture, stored at exactly this card's 3:4 frame; the
-            // tint gradient underneath shows until it arrives (or when there is none).
-            val coverUrl = if (tile.coverUrl.startsWith("http")) tile.coverUrl else MediaConfig.url(tile.coverUrl.ifEmpty { null })
+            // The host's picture, stored at exactly this card's 3:4 frame. A host
+            // who picked no cover shows their profile picture, not a bare tint:
+            // the listing is faces, and a coloured block reads as broken.
+            val coverUrl = remember(tile.coverUrl, tile.avatarUrl) {
+                val cover = if (tile.coverUrl.startsWith("http")) tile.coverUrl else MediaConfig.url(tile.coverUrl.ifEmpty { null })
+                cover.ifEmpty { if (tile.avatarUrl.startsWith("http")) tile.avatarUrl else MediaConfig.url(tile.avatarUrl.ifEmpty { null }) }
+            }
             if (coverUrl.isNotEmpty()) {
                 RemoteImage(url = coverUrl, modifier = Modifier.fillMaxSize(), maxEdge = 720, fallback = Color.Transparent)
             }

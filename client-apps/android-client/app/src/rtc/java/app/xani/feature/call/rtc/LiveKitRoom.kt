@@ -31,6 +31,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -42,9 +43,9 @@ import kotlinx.coroutines.launch
  * Publish quality is a device-class ladder, not one number: a 2 GB phone
  * encodes 360p@20 so it does not cook itself over an hour-long broadcast, a
  * flagship sends 720p with simulcast so the SFU can hand weak viewers the
- * small layer. H.264 rides the hardware encoder where libwebrtc has one
- * (Qualcomm/Exynos); other chips get VP8 on a lower rung, because libwebrtc
- * ships no software H.264 and a codec it cannot encode is a black stream.
+ * small layer. The codec is VP8 everywhere — the one codec every phone here
+ * can both encode and decode — and chips without hardware encoders take a
+ * lower rung with a single layer (see [options]).
  *
  * Renderers are TextureViews: a SurfaceView punches a hole in the window,
  * which any Compose parent with alpha/translation (every slide-in screen we
@@ -82,8 +83,8 @@ internal class LiveKitRoom(
             val ok = runFeature(false) { room.connect(url, token); true }
             if (!ok) { listener.onLink(RtcLink.Failed); return@launch }
             if (publish) {
-                runFeature(Unit) { room.localParticipant.setMicrophoneEnabled(true) }
-                if (video) runFeature(Unit) { room.localParticipant.setCameraEnabled(true) }
+                enableLocal(Track.Source.MICROPHONE)
+                if (video) enableLocal(Track.Source.CAMERA)
             }
             listener.onLink(RtcLink.Connected)
             publishParticipants()
@@ -93,6 +94,25 @@ internal class LiveKitRoom(
                 val t = p.getTrackPublication(Track.Source.CAMERA)?.track as? VideoTrack ?: return@forEach
                 attach(id, t)
             }
+        }
+    }
+
+    /**
+     * Turn a local source on and make sure it actually published. The first
+     * attempt can lose to a race — the preview's Camera2 session is still
+     * closing, the audio device is mid-switch — and a swallowed failure here
+     * is the "host is live but nobody sees them" report. Three tries with a
+     * short back-off; the publication is the proof, not the call returning.
+     */
+    private suspend fun enableLocal(source: Track.Source) {
+        repeat(3) { attempt ->
+            if (closed) return
+            runFeature(Unit) {
+                if (source == Track.Source.CAMERA) room.localParticipant.setCameraEnabled(true)
+                else room.localParticipant.setMicrophoneEnabled(true)
+            }
+            if (room.localParticipant.getTrackPublication(source)?.track != null) return
+            delay(350L * (attempt + 1))
         }
     }
 
@@ -222,13 +242,26 @@ internal class LiveKitRoom(
             // full-screen video, so there is nothing for adaptive stream to
             // save; skipping the visibility handshake also starts the first
             // frame sooner after join.
-            if (!publish) return RoomOptions(adaptiveStream = false, dynacast = true)
-            // Codec follows the encoder that exists, not a wish: H.264 rides
-            // the hardware on Qualcomm/Exynos; everywhere else libwebrtc has
-            // no H.264 encoder at all, and asking for one publishes silence
-            // over a black frame. VP8 always has libvpx behind it. The
-            // software path steps one rung down the ladder and sends a single
-            // layer — two libvpx encoders at 720p is the "phone burns" report.
+            //
+            // Dynacast is OFF on both sides. It lets the SFU pause a layer no
+            // one is watching and ask the publisher to resume it when a viewer
+            // subscribes; that resume is a signalling round-trip the host can
+            // miss (backgrounded, reconnecting, still opening the camera), and
+            // then the viewer subscribes to a track that never sends a frame —
+            // the "host is live, audio plays, picture is black" report. A
+            // broadcast always has watchers; there is nothing to save.
+            if (!publish) return RoomOptions(adaptiveStream = false, dynacast = false)
+            // VP8 on the wire, always. Every Android build of libwebrtc can
+            // encode it (libvpx, or the Qualcomm/Exynos/Intel hardware VP8
+            // encoder where there is one) and every Android and web viewer can
+            // decode it in software, so a stream that publishes is a stream
+            // that shows. H.264 is not that: publisher and viewer must agree
+            // on a profile-level the SFU is willing to forward, and a mismatch
+            // is a black frame with no error on either phone. [hardwareH264]
+            // stands in for "this chip has hardware encoders": with them the
+            // ladder runs at the device's own tier and sends simulcast layers;
+            // software-only chips step one rung down and send a single layer —
+            // two libvpx encoders at 720p is the "phone burns" report.
             val tier = if (hardwareH264) device else when (device) {
                 DeviceClass.High -> DeviceClass.Mid
                 DeviceClass.Mid, DeviceClass.Low -> DeviceClass.Low
@@ -239,14 +272,16 @@ internal class LiveKitRoom(
                 DeviceClass.High -> VideoCaptureParameter(1280, 720, 24) to VideoEncoding(1_800_000, 24)
             }
             return RoomOptions(
-                adaptiveStream = true,
-                dynacast = true,
+                // The host also watches co-hosts in small tiles under Compose
+                // chrome — the same visibility heuristic that froze viewers.
+                adaptiveStream = false,
+                dynacast = false,
                 videoTrackCaptureDefaults = LocalVideoTrackOptions(captureParams = capture),
                 videoTrackPublishDefaults = VideoTrackPublishDefaults(
                     videoEncoding = encoding,
                     // Low devices send one layer: a second encoder is the heat we are avoiding.
                     simulcast = hardwareH264 && device != DeviceClass.Low,
-                    videoCodec = (if (hardwareH264) VideoCodec.H264 else VideoCodec.VP8).codecName,
+                    videoCodec = VideoCodec.VP8.codecName,
                 ),
                 audioTrackPublishDefaults = AudioTrackPublishDefaults(audioBitrate = 32_000, dtx = true),
             )

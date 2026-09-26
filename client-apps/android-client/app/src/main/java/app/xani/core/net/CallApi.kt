@@ -383,6 +383,8 @@ data class LivePersonData(
     /** Gifting rungs reached; null = none yet (nothing is drawn). */
     val senderLevel: LevelData? = null,
     val receiverLevel: LevelData? = null,
+    /** One of the host's moderators. */
+    val mod: Boolean = false,
 ) {
     companion object {
         fun from(json: JSONObject) = LivePersonData(
@@ -398,6 +400,18 @@ data class LivePersonData(
             badgeMime = json.str("badge_mime"),
             senderLevel = LevelData.fromOrNull(json.obj("sender_level")),
             receiverLevel = LevelData.fromOrNull(json.obj("receiver_level")),
+            mod = json.bool("mod"),
+        )
+    }
+}
+
+/** One of a host's moderators and when the appointment lapses. */
+@Immutable
+data class LiveModeratorData(val user: LivePersonData, val expiresMs: Long) {
+    companion object {
+        fun from(json: JSONObject) = LiveModeratorData(
+            user = LivePersonData.from(json.obj("user") ?: JSONObject()),
+            expiresMs = json.long("expires_ms"),
         )
     }
 }
@@ -426,6 +440,10 @@ data class LiveChatData(
     val sticker: StickerData? = null,
     /** Who the line is aimed at ("@name" above the sticker); null = the room. */
     val to: LivePersonData? = null,
+    /** Emoji reactions on this line so far (emoji → count), from room frames. */
+    val reactions: Map<String, Int> = emptyMap(),
+    /** The emoji I put on this line, or empty. */
+    val myReaction: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = LiveChatData(
@@ -489,6 +507,10 @@ data class LiveJoinData(
     val reconnectGraceSeconds: Int,
     val heartbeatSeconds: Int,
     val stage: StageData = StageData.Empty,
+    /** I am one of the host's moderators here. */
+    val mod: Boolean = false,
+    /** Hearts tapped in the room so far. */
+    val likes: Long = 0L,
 )
 
 @Immutable
@@ -531,6 +553,12 @@ sealed class CallEvent {
     data class LiveHost(val roomId: Long, val away: Boolean) : CallEvent()
     /** One chat line in a room this device is in. */
     data class LiveChat(val message: LiveChatData) : CallEvent()
+    /** A moderator removed me from the room; I may come back at [untilMs]. */
+    data class LiveKicked(val roomId: Long, val reason: String, val untilMs: Long) : CallEvent()
+    /** My chat is muted until [untilMs] (0 = lifted). */
+    data class LiveMuted(val roomId: Long, val untilMs: Long) : CallEvent()
+    /** Someone became (or stopped being) one of the host's moderators. */
+    data class LiveMods(val roomId: Long, val user: LivePersonData, val mod: Boolean, val expiresMs: Long) : CallEvent()
 
     companion object {
         fun from(name: String, data: JSONObject): CallEvent? = when (name) {
@@ -567,6 +595,12 @@ sealed class CallEvent {
             "live_directory" -> data.obj("room")?.let { LiveDirectory(data.str("op", "upsert"), LiveRoomData.from(it)) }
             "live_host" -> LiveHost(data.id("room_id"), data.bool("away"))
             "live_chat" -> LiveChat(LiveChatData.from(data))
+            "live_kicked" -> LiveKicked(data.id("room_id"), data.str("reason"), data.long("until_ms"))
+            "live_muted" -> LiveMuted(data.id("room_id"), data.long("until_ms"))
+            "live_mods" -> LiveMods(
+                data.id("room_id"), LivePersonData.from(data.obj("user") ?: JSONObject()),
+                data.bool("mod"), data.long("expires_ms"),
+            )
             else -> null
         }
     }
@@ -715,6 +749,43 @@ class CallApi internal constructor(private val api: ApiClient) {
     suspend fun stageMute(roomId: Long, muted: Boolean): ApiResponse<Unit> =
         api.post("/v1/live/rooms/$roomId/stage/mute", jsonOf("muted" to muted), authenticated = true)
 
+    // ─── hearts · reactions · moderation ─────────────────────────────────────
+
+    /** [n] hearts tapped since the last call; the reply is the room total. */
+    suspend fun like(roomId: Long, n: Int): ApiResponse<Long> =
+        api.post("/v1/live/rooms/$roomId/like", jsonOf("n" to n), authenticated = true) { it.long("likes") }
+
+    /** Put [emoji] on chat line [lineId] for the room (or take it off). */
+    suspend fun reactChat(roomId: Long, lineId: Long, emoji: String, remove: Boolean = false): ApiResponse<Unit> =
+        api.post(
+            "/v1/live/rooms/$roomId/chat/react",
+            jsonOf("line_id" to lineId.toString(), "emoji" to emoji, "remove" to remove),
+            authenticated = true,
+        )
+
+    /** The host's moderators (host and moderators may read). */
+    suspend fun moderators(roomId: Long): ApiResponse<List<LiveModeratorData>> =
+        api.get("/v1/live/rooms/$roomId/mods", authenticated = true) { d -> d.objects("items").map(LiveModeratorData::from) }
+
+    /** Host: appoint [userId] for [days] (≤ 0 removes). */
+    suspend fun setModerator(roomId: Long, userId: Long, days: Int): ApiResponse<LiveModeratorData> =
+        api.post(
+            "/v1/live/rooms/$roomId/mods",
+            jsonOf("user_id" to userId.toString(), "days" to days),
+            authenticated = true,
+        ) { LiveModeratorData.from(it.obj("moderator") ?: JSONObject()) }
+
+    /**
+     * Host or moderator: [action] mute | unmute | block | unblock | kick on
+     * [userId]; [minutes] bounds mute and block. Reply: when it lifts (ms), 0 = untimed.
+     */
+    suspend fun moderate(roomId: Long, userId: Long, action: String, minutes: Int = 0): ApiResponse<Long> =
+        api.post(
+            "/v1/live/rooms/$roomId/moderate",
+            jsonOf("user_id" to userId.toString(), "action" to action, "minutes" to minutes),
+            authenticated = true,
+        ) { it.long("until_ms") }
+
     // ─── PK battles ──────────────────────────────────────────────────────────
 
     suspend fun pkHosts(roomId: Long, q: String, limit: Int = 20): ApiResponse<List<PkHostHitData>> =
@@ -781,6 +852,8 @@ class CallApi internal constructor(private val api: ApiClient) {
                 reconnectGraceSeconds = d.int("reconnect_grace_seconds", 150),
                 heartbeatSeconds = d.int("heartbeat_seconds", 20),
                 stage = StageData.from(d.obj("stage")),
+                mod = d.bool("mod"),
+                likes = d.long("likes"),
             )
         }
 

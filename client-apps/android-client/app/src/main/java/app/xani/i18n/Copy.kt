@@ -266,6 +266,41 @@ class Copy(private val lang: String) {
         const val LiveSeatsCount = "live.seats_count"
         const val LiveEndCall = "live.end_call"
         const val LiveMore = "live.more"
+        const val LiveViewProfile = "live.view_profile"
+        const val LiveModeration = "live.moderation"
+        const val LiveModerators = "live.moderators"
+        const val LiveModeratorsNone = "live.moderators_none"
+        const val LiveMakeMod = "live.make_mod"
+        const val LiveRemoveMod = "live.remove_mod"
+        const val LiveModFor = "live.mod_for"
+        const val LiveMute = "live.mute"
+        const val LiveUnmute = "live.unmute"
+        const val LiveMuteFor = "live.mute_for"
+        const val LiveBlock = "live.block"
+        const val LiveBlockFor = "live.block_for"
+        const val LiveKick = "live.kick"
+        const val LiveDays = "live.days"
+        const val LiveMinutes = "live.minutes"
+        const val LiveCustom = "live.custom"
+        const val LiveApply = "live.apply"
+        const val LiveDaysLeft = "live.days_left"
+        const val LiveChatMuted = "live.chat_muted"
+        const val LiveKickedNotice = "live.kicked_notice"
+        const val LiveBannedNotice = "live.banned_notice"
+        const val LiveMadeMod = "live.made_mod"
+        const val LiveModRemoved = "live.mod_removed"
+        const val LiveModDone = "live.mod_done"
+        const val LiveReactMore = "live.react_more"
+        const val LiveLikes = "live.likes"
+        const val StorySeenBy = "story.seen_by"
+        const val StoryNoViews = "story.no_views"
+        const val StoryViewedYours = "story.viewed_yours"
+        const val StoryPosting = "story.posting"
+        const val StoryFailed = "story.failed"
+        const val StoryTooBig = "story.too_big"
+        const val StoryDeleted = "story.deleted"
+        const val StoryYou = "story.you"
+        const val ActivityEmpty = "activity.empty"
         const val PkTitle = "pk.title"
         const val PkHint = "pk.hint"
         const val PkDuration = "pk.duration"
@@ -996,6 +1031,41 @@ private val En = mapOf(
     Copy.LiveSeatsCount to "{n} seats",
     Copy.LiveEndCall to "End",
     Copy.LiveMore to "More",
+    Copy.LiveViewProfile to "View profile",
+    Copy.LiveModeration to "Moderation",
+    Copy.LiveModerators to "Moderators",
+    Copy.LiveModeratorsNone to "No moderators yet. Open someone's card in chat to make them one.",
+    Copy.LiveMakeMod to "Make moderator",
+    Copy.LiveRemoveMod to "Remove moderator",
+    Copy.LiveModFor to "Moderator for",
+    Copy.LiveMute to "Mute",
+    Copy.LiveUnmute to "Unmute",
+    Copy.LiveMuteFor to "Mute chat for",
+    Copy.LiveBlock to "Block from room",
+    Copy.LiveBlockFor to "Block from joining for",
+    Copy.LiveKick to "Kick",
+    Copy.LiveDays to "{n} days",
+    Copy.LiveMinutes to "{n} min",
+    Copy.LiveCustom to "Custom",
+    Copy.LiveApply to "Apply",
+    Copy.LiveDaysLeft to "{n}d left",
+    Copy.LiveChatMuted to "A moderator muted your chat for now.",
+    Copy.LiveKickedNotice to "A moderator removed you from this live.",
+    Copy.LiveBannedNotice to "You can't join this live right now.",
+    Copy.LiveMadeMod to "You're now a moderator of this live.",
+    Copy.LiveModRemoved to "You're no longer a moderator here.",
+    Copy.LiveModDone to "Done",
+    Copy.LiveReactMore to "More",
+    Copy.LiveLikes to "{n} likes",
+    Copy.StorySeenBy to "Seen by {n}",
+    Copy.StoryNoViews to "No views yet",
+    Copy.StoryViewedYours to "viewed your status",
+    Copy.StoryPosting to "Posting…",
+    Copy.StoryFailed to "Couldn't post your story. Try again.",
+    Copy.StoryTooBig to "That file is too large for a story.",
+    Copy.StoryDeleted to "Story deleted",
+    Copy.StoryYou to "You",
+    Copy.ActivityEmpty to "Nothing here yet. When someone views your status it shows up here.",
     Copy.PkTitle to "PK Battle",
     Copy.PkHint to "Pick a time, find a live host, and invite them. Neither room ends — both audiences watch the fight.",
     Copy.PkDuration to "Duration",

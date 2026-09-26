@@ -1,0 +1,370 @@
+package broadcast
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"xani.dev/identity/internal/live"
+	"xani.dev/pkg/httpx"
+)
+
+// Moderation, hearts and chat reactions.
+//
+// A host appoints moderators for a span of days; they follow the host from
+// room to room (store). A moderator — or the host — can mute someone's chat
+// for a few minutes (in memory, this room only), block them from joining
+// for a while (store, so the next broadcast is closed too), or kick them
+// out now (which is a two-minute block, so the door does not swing back).
+// Moderators cannot touch the host or each other; only the host can.
+//
+// Hearts and reactions are ephemeral room frames on the room stream, the
+// same pipe as gifts: one publish per event however large the room.
+
+const (
+	// KindLike: room stream — someone tapped the heart n times; likes is the
+	// room total. Every device floats n hearts and shows the total.
+	KindLike = "live_like"
+	// KindChatReact: room stream — an emoji landed on (or left) a chat line.
+	KindChatReact = "live_chat_react"
+	// KindKicked: one user — you were removed from the room.
+	KindKicked = "live_kicked"
+	// KindMuted: one user — your chat is muted until until_ms (0 = lifted).
+	KindMuted = "live_muted"
+	// KindMods: room stream — the moderator set changed (badges repaint).
+	KindMods = "live_mods"
+
+	maxLikeBatch  = 50
+	modMaxDays    = 365
+	muteMaxMin    = 24 * 60
+	blockMaxMin   = 30 * 24 * 60
+	kickBlockSpan = 2 * time.Minute
+	maxEmojiRunes = 4
+)
+
+// ModeratorView is one row of the host's moderator list.
+type ModeratorView struct {
+	User      Person `json:"user"`
+	ExpiresMs int64  `json:"expires_ms"`
+}
+
+// ─── who may do what ─────────────────────────────────────────────────────────
+
+// modSet returns the room host's live moderators (user → expiry unix ms),
+// loading them once per room. Expired entries are dropped as seen.
+func (s *Service) modSet(ctx context.Context, r *room) map[int64]int64 {
+	r.mmu.Lock()
+	defer r.mmu.Unlock()
+	if !r.modsLoaded {
+		r.modsLoaded = true
+		mods, err := s.st.Moderators(ctx, r.host)
+		if err != nil {
+			// Read failed: no one is a moderator until the next look. Fail
+			// closed on power, open on the room.
+			r.modsLoaded = false
+			slog.Warn("live: moderators read", "host", r.host, "err", err)
+		}
+		for _, m := range mods {
+			r.mods[m.UserID] = m.Expires.UnixMilli()
+		}
+	}
+	now := time.Now().UnixMilli()
+	out := make(map[int64]int64, len(r.mods))
+	for u, until := range r.mods {
+		if until <= now {
+			delete(r.mods, u)
+			continue
+		}
+		out[u] = until
+	}
+	return out
+}
+
+func (s *Service) isMod(ctx context.Context, r *room, user int64) bool {
+	if user == r.host {
+		return false
+	}
+	_, ok := s.modSet(ctx, r)[user]
+	return ok
+}
+
+// canModerate: the host over anyone; a moderator over viewers and guests
+// only (not the host, not another moderator).
+func (s *Service) canModerate(ctx context.Context, r *room, actor, target int64) error {
+	if target == r.host {
+		return httpx.E(http.StatusForbidden, "is_host", "The host cannot be moderated.")
+	}
+	if actor == r.host {
+		return nil
+	}
+	mods := s.modSet(ctx, r)
+	if _, ok := mods[actor]; !ok {
+		return httpx.E(http.StatusForbidden, "not_moderator", "Only the host or a moderator can do that.")
+	}
+	if _, ok := mods[target]; ok {
+		return httpx.E(http.StatusForbidden, "is_moderator", "Only the host can moderate a moderator.")
+	}
+	return nil
+}
+
+func (r *room) mutedUntil(user int64) int64 {
+	r.mmu.Lock()
+	defer r.mmu.Unlock()
+	until, ok := r.muted[user]
+	if !ok {
+		return 0
+	}
+	if until <= time.Now().UnixMilli() {
+		delete(r.muted, user)
+		return 0
+	}
+	return until
+}
+
+// ─── moderators ──────────────────────────────────────────────────────────────
+
+// Moderators lists the host's current moderators. Host and moderators may read.
+func (s *Service) Moderators(ctx context.Context, user, roomID int64) ([]ModeratorView, error) {
+	r := s.get(roomID)
+	if r == nil {
+		return nil, errGone()
+	}
+	if user != r.host && !s.isMod(ctx, r, user) {
+		return nil, httpx.E(http.StatusForbidden, "not_moderator", "Only the host or a moderator can see this.")
+	}
+	mods := s.modSet(ctx, r)
+	ids := make([]int64, 0, len(mods))
+	for u := range mods {
+		ids = append(ids, u)
+	}
+	briefs, err := s.peopleBriefs(ctx, r, ids)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out := make([]ModeratorView, 0, len(ids))
+	for _, u := range ids {
+		p := briefs[u]
+		p.Mod = true
+		out = append(out, ModeratorView{User: p, ExpiresMs: mods[u]})
+	}
+	return out, nil
+}
+
+// SetModerator appoints user for days (1..365), or removes them (days <= 0).
+// Host only. The room stream learns so badges repaint.
+func (s *Service) SetModerator(ctx context.Context, host, roomID, user int64, days int) (ModeratorView, error) {
+	r := s.get(roomID)
+	if r == nil {
+		return ModeratorView{}, errGone()
+	}
+	if host != r.host {
+		return ModeratorView{}, httpx.E(http.StatusForbidden, "not_host", "Only the host can appoint moderators.")
+	}
+	if user == 0 || user == host {
+		return ModeratorView{}, httpx.E(http.StatusBadRequest, "invalid_user", "Pick someone in the room.")
+	}
+	var untilMs int64
+	if days <= 0 {
+		if err := s.st.RemoveModerator(ctx, host, user); err != nil {
+			return ModeratorView{}, mapErr(err)
+		}
+		r.mmu.Lock()
+		delete(r.mods, user)
+		r.mmu.Unlock()
+	} else {
+		if days > modMaxDays {
+			days = modMaxDays
+		}
+		until := time.Now().Add(time.Duration(days) * 24 * time.Hour)
+		if err := s.st.SetModerator(ctx, host, user, until); err != nil {
+			return ModeratorView{}, mapErr(err)
+		}
+		untilMs = until.UnixMilli()
+		s.modSet(ctx, r) // make sure the set is loaded before we add to it
+		r.mmu.Lock()
+		r.mods[user] = untilMs
+		r.mmu.Unlock()
+	}
+	p, err := s.personOf(ctx, r, user)
+	if err != nil {
+		return ModeratorView{}, mapErr(err)
+	}
+	p.Mod = untilMs > 0
+	now := time.Now().UnixMilli()
+	s.hub.PublishRoom(r.id, live.Event{Kind: KindMods, Rev: now, Data: map[string]any{
+		"room_id": id64(r.id), "user": p, "mod": p.Mod, "expires_ms": untilMs,
+	}})
+	// The person themself learns on their own stream too (their controls change).
+	s.hub.Publish(user, live.Event{Kind: KindMods, Rev: now, Data: map[string]any{
+		"room_id": id64(r.id), "user": p, "mod": p.Mod, "expires_ms": untilMs,
+	}})
+	return ModeratorView{User: p, ExpiresMs: untilMs}, nil
+}
+
+// ─── mute · block · kick ─────────────────────────────────────────────────────
+
+// Moderate applies one action to target: mute | unmute | block | unblock |
+// kick. minutes bounds mute (≤ 24 h) and block (≤ 30 days); kick ignores it.
+func (s *Service) Moderate(ctx context.Context, actor, roomID, target int64, action string, minutes int) (int64, error) {
+	r := s.get(roomID)
+	if r == nil {
+		return 0, errGone()
+	}
+	if target == 0 {
+		return 0, httpx.E(http.StatusBadRequest, "invalid_user", "Pick someone in the room.")
+	}
+	if err := s.canModerate(ctx, r, actor, target); err != nil {
+		return 0, err
+	}
+	now := time.Now()
+	switch action {
+	case "mute":
+		if minutes <= 0 {
+			minutes = 5
+		}
+		if minutes > muteMaxMin {
+			minutes = muteMaxMin
+		}
+		until := now.Add(time.Duration(minutes) * time.Minute).UnixMilli()
+		r.mmu.Lock()
+		r.muted[target] = until
+		r.mmu.Unlock()
+		s.hub.Publish(target, live.Event{Kind: KindMuted, Rev: now.UnixMilli(), Data: map[string]any{
+			"room_id": id64(r.id), "until_ms": until,
+		}})
+		return until, nil
+	case "unmute":
+		r.mmu.Lock()
+		delete(r.muted, target)
+		r.mmu.Unlock()
+		s.hub.Publish(target, live.Event{Kind: KindMuted, Rev: now.UnixMilli(), Data: map[string]any{
+			"room_id": id64(r.id), "until_ms": 0,
+		}})
+		return 0, nil
+	case "block":
+		if minutes <= 0 {
+			minutes = 5
+		}
+		if minutes > blockMaxMin {
+			minutes = blockMaxMin
+		}
+		until := now.Add(time.Duration(minutes) * time.Minute)
+		if err := s.st.SetLiveBan(ctx, r.host, target, actor, until); err != nil {
+			return 0, mapErr(err)
+		}
+		s.evict(r, target, "blocked", until.UnixMilli())
+		return until.UnixMilli(), nil
+	case "unblock":
+		if err := s.st.ClearLiveBan(ctx, r.host, target); err != nil {
+			return 0, mapErr(err)
+		}
+		return 0, nil
+	case "kick":
+		until := now.Add(kickBlockSpan)
+		if err := s.st.SetLiveBan(ctx, r.host, target, actor, until); err != nil {
+			return 0, mapErr(err)
+		}
+		s.evict(r, target, "kicked", until.UnixMilli())
+		return until.UnixMilli(), nil
+	}
+	return 0, httpx.E(http.StatusBadRequest, "invalid_action", "Unknown moderation action.")
+}
+
+// evict removes user from the room now — off the stage, out of the
+// audience, request withdrawn — and tells their device why.
+func (s *Service) evict(r *room, user int64, reason string, untilMs int64) {
+	s.Leave(user, r.id)
+	s.hub.Publish(user, live.Event{Kind: KindKicked, Rev: time.Now().UnixMilli(), Data: map[string]any{
+		"room_id": id64(r.id), "reason": reason, "until_ms": untilMs,
+	}})
+}
+
+func banMessage(until time.Time) string {
+	return "You were removed from this live. You can join again " + spanText(time.Until(until)) + "."
+}
+
+func muteMessage(untilMs int64) string {
+	return "Your chat is muted for " + spanText(time.Until(time.UnixMilli(untilMs))) + "."
+}
+
+func spanText(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "in under a minute"
+	case d < time.Hour:
+		return fmt.Sprintf("in %d min", int(d.Minutes()+0.5))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("in %d h", int(d.Hours()+0.5))
+	default:
+		return fmt.Sprintf("in %d days", int(d.Hours()/24+0.5))
+	}
+}
+
+// ─── hearts ──────────────────────────────────────────────────────────────────
+
+// Like adds n hearts (1..50, batched on the device) and tells the room.
+// Returns the room total.
+func (s *Service) Like(user, roomID int64, n int) (int64, error) {
+	r := s.get(roomID)
+	if r == nil {
+		return 0, errGone()
+	}
+	if user != r.host && !r.isInside(user) {
+		return 0, httpx.E(http.StatusForbidden, "not_in_room", "Join the live to react.")
+	}
+	if n <= 0 {
+		n = 1
+	}
+	if n > maxLikeBatch {
+		n = maxLikeBatch
+	}
+	if !s.likeTries.Allow(id64(user)) {
+		return r.likes.Load(), nil // silently coalesced; the device keeps its own hearts
+	}
+	total := r.likes.Add(int64(n))
+	s.hub.PublishRoom(r.id, live.Event{Kind: KindLike, Rev: time.Now().UnixMilli(), Data: map[string]any{
+		"room_id": id64(r.id), "user_id": id64(user), "n": n, "likes": total,
+	}})
+	return total, nil
+}
+
+// ─── chat reactions ──────────────────────────────────────────────────────────
+
+// ReactChat puts emoji on chat line lineID for everyone in the room (or
+// takes it off with remove). Lines are ephemeral, so reactions are too: a
+// device that missed the line ignores the frame.
+func (s *Service) ReactChat(ctx context.Context, user, roomID, lineID int64, emoji string, remove bool) error {
+	r := s.get(roomID)
+	if r == nil {
+		return errGone()
+	}
+	if user != r.host && !r.isInside(user) {
+		return httpx.E(http.StatusForbidden, "not_in_room", "Join the live to react.")
+	}
+	if until := r.mutedUntil(user); until > 0 {
+		return httpx.E(http.StatusForbidden, "live_muted", muteMessage(until))
+	}
+	emoji = strings.TrimSpace(emoji)
+	if lineID == 0 || emoji == "" || utf8.RuneCountInString(emoji) > maxEmojiRunes || len(emoji) > 32 {
+		return httpx.E(http.StatusBadRequest, "invalid_reaction", "Pick an emoji.")
+	}
+	if !s.chatTries.Allow(id64(user)) {
+		return httpx.E(http.StatusTooManyRequests, "too_fast", "Slow down a moment.")
+	}
+	person, err := s.personOf(ctx, r, user)
+	if err != nil {
+		return mapErr(err)
+	}
+	op := "add"
+	if remove {
+		op = "remove"
+	}
+	s.hub.PublishRoom(r.id, live.Event{Kind: KindChatReact, Rev: time.Now().UnixMilli(), Data: map[string]any{
+		"room_id": id64(r.id), "line_id": id64(lineID), "emoji": emoji, "op": op, "user": person,
+	}})
+	return nil
+}

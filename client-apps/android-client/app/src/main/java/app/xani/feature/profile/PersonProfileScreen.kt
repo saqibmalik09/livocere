@@ -186,12 +186,17 @@ fun PersonProfileScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box {
+                            // A worn frame is drawn a third wider than the face
+                            // and is the ring itself: the slot grows to hold it
+                            // and the flat ring steps aside, so nothing clips.
+                            val framed = person?.frameUrl?.isNotEmpty() == true
                             Box(
                                 Modifier
-                                    .size(rdp(90))
-                                    .clip(CircleShape)
-                                    .background(ProfileTokens.AvatarRing)
-                                    .padding(rdp(3)),
+                                    .size(rdp(if (framed) 116 else 90))
+                                    .then(
+                                        if (framed) Modifier
+                                        else Modifier.background(ProfileTokens.AvatarRing, CircleShape).padding(rdp(3)),
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 // Hold to see the picture big, as every profile

@@ -101,6 +101,9 @@ object Xani {
     /** Typed live gift catalog, send and ledger endpoints. */
     val gifts: GiftApi get() = GiftApi(api)
 
+    /** Typed stories (24-hour status) and activity-lane endpoints. */
+    val stories: StoryApi get() = StoryApi(api)
+
     /** Typed avatar-frames shop endpoints. */
     val frames: FramesApi get() = FramesApi(api)
 

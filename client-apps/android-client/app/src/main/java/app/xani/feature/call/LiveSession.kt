@@ -11,7 +11,10 @@ import app.xani.core.net.LiveChatData
 import app.xani.core.net.LiveFeed
 import app.xani.core.net.LiveEnterEvent
 import app.xani.core.net.LiveGiftEvent
+import app.xani.core.net.LiveModeratorData
+import app.xani.core.net.bool
 import app.xani.core.net.id
+import app.xani.core.net.int
 import app.xani.core.net.long
 import app.xani.core.net.obj
 import app.xani.core.net.str
@@ -98,9 +101,18 @@ data class LiveUi(
     val pk: PkData? = null,
     /** Incoming PK invite for me as a live host (null when none). */
     val pkInvite: PkInviteData? = null,
+    /** Hearts tapped in this room so far, by everyone (server total). */
+    val likes: Long = 0L,
+    /** My chat is muted by a moderator until this moment (unix ms); 0 = free. */
+    val mutedUntilMs: Long = 0L,
+    /** The host's moderators in this room, by user id. */
+    val mods: Set<Long> = emptySet(),
 ) {
     /** Am I publishing (host or on stage)? */
     val onStage: Boolean get() = role != LiveRole.Viewer
+    /** Can I mute / block / kick here — the host, or one of their moderators. */
+    val canModerate: Boolean get() = role == LiveRole.Host || ProfileStore.currentUserId in mods
+    val chatMuted: Boolean get() = mutedUntilMs > System.currentTimeMillis()
     val over: Boolean get() = phase == LivePhase.Ended || phase == LivePhase.Ending
 
     /** The door needs (a different) password; the viewer should be asked again, not told "ended". */
@@ -185,6 +197,14 @@ object LiveSession {
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     val notices: SharedFlow<LiveNotice> = _notices
+
+    /** Hearts other people tapped: how many to float this frame. */
+    private val _hearts = MutableSharedFlow<Int>(
+        replay = 0,
+        extraBufferCapacity = 32,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val hearts: SharedFlow<Int> = _hearts
 
     data class GiftFailure(val clientId: String, val code: String, val message: String)
 
@@ -311,7 +331,13 @@ object LiveSession {
             }
             heartbeatSeconds = data.heartbeatSeconds.coerceIn(5, 60)
             graceSeconds = data.reconnectGraceSeconds.coerceIn(30, 600)
-            update { it.copy(room = data.room, transport = data.mode, hlsUrl = data.hlsUrl, stage = data.stage, pk = data.room.pk).synced(data.room) }
+            update {
+                it.copy(
+                    room = data.room, transport = data.mode, hlsUrl = data.hlsUrl, stage = data.stage, pk = data.room.pk,
+                    likes = maxOf(it.likes, data.likes),
+                    mods = if (data.mod) it.mods + ProfileStore.currentUserId else it.mods,
+                ).synced(data.room)
+            }
             val sfu = data.sfu
             if (data.mode == "sfu" && sfu != null) {
                 join(sfu, publish = false, video = true)
@@ -414,6 +440,29 @@ object LiveSession {
                         }
                     }
                     "live_room" -> noteRoomCoins(data.long("gift_coins", -1L))
+                    // Hearts from someone else: float them and move the total.
+                    // Mine are already on screen (and counted on the reply).
+                    "live_like" -> if (data.id("room_id") == roomId) {
+                        val total = data.long("likes")
+                        val n = data.int("n").coerceIn(0, 12)
+                        val from = data.id("user_id")
+                        update { if (total > it.likes) it.copy(likes = total) else it }
+                        if (from != ProfileStore.currentUserId && n > 0) _hearts.tryEmit(n)
+                    }
+                    "live_chat_react" -> if (data.id("room_id") == roomId) {
+                        val lineId = data.id("line_id")
+                        val emoji = data.str("emoji")
+                        val add = data.str("op", "add") == "add"
+                        val from = data.id("user_id").let { if (it != 0L) it else data.obj("user")?.id("id") ?: 0L }
+                        if (lineId != 0L && emoji.isNotEmpty() && from != ProfileStore.currentUserId) {
+                            update { it.copy(chat = it.chat.react(lineId, emoji, add, mine = false)) }
+                        }
+                    }
+                    "live_mods" -> if (data.id("room_id") == roomId) {
+                        val who = data.obj("user")?.id("id") ?: 0L
+                        val on = data.bool("mod")
+                        if (who != 0L) update { it.copy(mods = if (on) it.mods + who else it.mods - who) }
+                    }
                     "live_stage" -> {
                         val st = StageData.from(data)
                         if (st.roomId == roomId) scope.launch { runFeature(Unit) { onStage(st) } }
@@ -817,6 +866,20 @@ object LiveSession {
 
     fun switchCamera() = room?.switchCamera() ?: Unit
 
+    /**
+     * Publish mic (and camera in a video room) again to match the UI state.
+     * A viewer promoted to guest joins the SFU before the runtime permission
+     * prompt has been answered — LiveKit's enable then fails and the seat is
+     * a silent, black tile. The screen calls this once the grant lands.
+     */
+    fun republish() {
+        val ui = _state.value ?: return
+        if (ui.role == LiveRole.Viewer || ui.over) return
+        val r = room ?: return
+        r.setMuted(ui.muted)
+        if (ui.room.kind == "video") r.setVideoEnabled(!ui.cameraOff)
+    }
+
     /** Host invites a viewer up as a guest (they get `live_guest` with an SFU seat). */
     fun inviteGuest(userId: Long) {
         val ui = _state.value ?: return
@@ -877,6 +940,7 @@ object LiveSession {
             } else if (!r.ok) {
                 // Drop the optimistic bubble so a refused send does not linger.
                 update { it.copy(chat = it.chat.filterNot { m -> m.clientId == clientId && m.id == 0L }) }
+                if (r.code == "live_muted") _notices.tryEmit(LiveNotice("chat_muted"))
             }
         }
     }
@@ -951,8 +1015,116 @@ object LiveSession {
                 // primary seat; a failed second publish falls back to HLS on their side.
                 openPkPublish(e.start.sfu)
             }
+            // A moderator showed me the door: the room ends for this device
+            // with its own reason, so the surface says so instead of "host ended".
+            is CallEvent.LiveKicked -> if (e.roomId == ui.roomId && ui.role != LiveRole.Host && !ui.over) {
+                stopMedia()
+                update { it.copy(phase = LivePhase.Ended, endReason = e.reason.ifBlank { "kicked" }, hostAway = false) }
+                _notices.tryEmit(LiveNotice(e.reason.ifBlank { "kicked" }))
+            }
+            is CallEvent.LiveMuted -> if (e.roomId == ui.roomId) {
+                update { it.copy(mutedUntilMs = e.untilMs) }
+                _notices.tryEmit(LiveNotice(if (e.untilMs > 0) "chat_muted" else "chat_unmuted"))
+            }
+            is CallEvent.LiveMods -> if (e.roomId == ui.roomId) {
+                update { it.copy(mods = if (e.mod) it.mods + e.user.id else it.mods - e.user.id) }
+                if (e.user.id == ProfileStore.currentUserId) _notices.tryEmit(LiveNotice(if (e.mod) "made_mod" else "mod_removed"))
+            }
             else -> Unit
         }
+    }
+
+    // ─── hearts · reactions · moderation ─────────────────────────────────────
+
+    private var likePending = 0
+    private var likeFlush: Job? = null
+
+    /**
+     * One heart tapped. Taps are batched: the first starts a short timer,
+     * every tap until it fires adds one, then a single request carries the
+     * count. The room sees them as one frame; my own screen already floated
+     * each heart the moment the finger landed.
+     */
+    fun like() {
+        val ui = _state.value ?: return
+        if (ui.over || ui.roomId == 0L) return
+        likePending++
+        update { it.copy(likes = it.likes + 1) }
+        if (likeFlush?.isActive == true) return
+        val mine = session
+        val roomId = ui.roomId
+        likeFlush = scope.launch {
+            delay(700)
+            val n = likePending
+            likePending = 0
+            if (n <= 0 || mine != session) return@launch
+            val r = Xani.calls.like(roomId, n)
+            if (mine != session) return@launch
+            r.value?.let { total -> update { if (total > it.likes) it.copy(likes = total) else it } }
+        }
+    }
+
+    /** Put [emoji] on chat line [line] for everyone (tap the same one again to take it off). */
+    fun reactChat(line: LiveChatData, emoji: String) {
+        val ui = _state.value ?: return
+        if (ui.over || ui.roomId == 0L || line.id == 0L || emoji.isEmpty()) return
+        if (ui.chatMuted) { _notices.tryEmit(LiveNotice("chat_muted")); return }
+        val remove = line.myReaction == emoji
+        update { it.copy(chat = it.chat.react(line.id, emoji, add = !remove, mine = true)) }
+        val mine = session
+        val roomId = ui.roomId
+        scope.launch {
+            val r = Xani.calls.reactChat(roomId, line.id, emoji, remove)
+            if (mine != session) return@launch
+            if (!r.ok) {
+                update { it.copy(chat = it.chat.react(line.id, emoji, add = remove, mine = true)) }
+                _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            }
+        }
+    }
+
+    /**
+     * Host or moderator: [action] mute | unmute | block | unblock | kick on
+     * [userId], [minutes] for the timed ones. The server answers with the
+     * moment it lifts; the room learns through its own frames.
+     */
+    fun moderate(userId: Long, action: String, minutes: Int = 0, then: (ok: Boolean, untilMs: Long) -> Unit = { _, _ -> }) {
+        val ui = _state.value ?: return
+        if (ui.over || ui.roomId == 0L || !ui.canModerate || userId == 0L) return
+        val mine = session
+        val roomId = ui.roomId
+        scope.launch {
+            val r = Xani.calls.moderate(roomId, userId, action, minutes)
+            if (mine != session) return@launch
+            if (!r.ok) _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            else _notices.tryEmit(LiveNotice("mod_$action"))
+            then(r.ok, r.value ?: 0L)
+        }
+    }
+
+    /** Host: make [userId] a moderator for [days] (≤ 0 removes). */
+    fun setModerator(userId: Long, days: Int, then: (ok: Boolean) -> Unit = {}) {
+        val ui = _state.value ?: return
+        if (ui.over || ui.roomId == 0L || ui.role != LiveRole.Host || userId == 0L) return
+        val mine = session
+        val roomId = ui.roomId
+        scope.launch {
+            val r = Xani.calls.setModerator(roomId, userId, days)
+            if (mine != session) return@launch
+            if (!r.ok) _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            else update { it.copy(mods = if (days > 0) it.mods + userId else it.mods - userId) }
+            then(r.ok)
+        }
+    }
+
+    /** Host / moderator: the current moderator list, or null when refused. */
+    suspend fun moderators(): List<LiveModeratorData>? {
+        val ui = _state.value ?: return null
+        if (ui.roomId == 0L) return null
+        val r = Xani.calls.moderators(ui.roomId)
+        val items = r.value ?: return null
+        update { it.copy(mods = items.map { m -> m.user.id }.toSet()) }
+        return items
     }
 
     /**
@@ -1164,4 +1336,24 @@ private fun List<LiveChatData>.settle(line: LiveChatData): List<LiveChatData> {
         if (any { it.id != 0L && it.id == line.id }) this else this + line
     }
     return next.takeLast(LiveUi.ChatCap)
+}
+
+/**
+ * Move one emoji on one line: count up or down, and remember mine. A line
+ * this device never had (scrolled off, joined late) is left alone.
+ */
+private fun List<LiveChatData>.react(lineId: Long, emoji: String, add: Boolean, mine: Boolean): List<LiveChatData> {
+    val i = indexOfFirst { it.id == lineId }
+    if (i < 0) return this
+    val line = this[i]
+    val counts = line.reactions.toMutableMap()
+    var my = line.myReaction
+    if (mine) {
+        // One reaction per person: swapping takes the old one off first.
+        if (my.isNotEmpty() && my != emoji) counts[my] = ((counts[my] ?: 1) - 1).coerceAtLeast(0)
+        my = if (add) emoji else ""
+    }
+    counts[emoji] = ((counts[emoji] ?: 0) + if (add) 1 else -1).coerceAtLeast(0)
+    counts.entries.removeAll { it.value <= 0 }
+    return toMutableList().also { it[i] = line.copy(reactions = counts, myReaction = my) }
 }

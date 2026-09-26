@@ -34,6 +34,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.viewinterop.AndroidView
+import app.xani.core.net.LiveChatData
+import app.xani.core.net.LivePersonData
 import app.xani.core.net.StageData
 import app.xani.core.net.StageMemberData
 import app.xani.feature.call.AudioStage
@@ -41,9 +43,17 @@ import app.xani.feature.call.CoHostRail
 import app.xani.feature.call.CoHostSheet
 import app.xani.feature.call.HangUpMark
 import app.xani.feature.call.LiveChatLine
+import app.xani.feature.call.LiveChatReactOverlay
+import app.xani.feature.call.LiveHeartsLayer
+import app.xani.feature.call.LiveModeratorsSheet
 import app.xani.feature.call.LivePhase
 import app.xani.feature.call.LiveSession
 import app.xani.feature.call.LiveUi
+import app.xani.feature.call.LiveUserSheet
+import app.xani.feature.call.rememberLiveHearts
+import app.xani.ui.vector.VShape
+import app.xani.ui.vector.VectorCanvas
+import app.xani.ui.vector.stroke
 import app.xani.feature.call.MessageMark
 import app.xani.feature.call.MoreMark
 import app.xani.feature.call.PkArena
@@ -66,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
@@ -156,6 +167,12 @@ internal fun CreateLiveRoom(
     var stagePerson by remember { mutableStateOf<StageMemberData?>(null) }
     // Who the gift sheet opens on (a seat tap → gift that person).
     var giftTo by remember { mutableStateOf(0L) }
+    // Someone in chat: their card (tap) or the reaction row (hold); the moderators list.
+    var chatUser by remember { mutableStateOf<LivePersonData?>(null) }
+    var reactLine by remember { mutableStateOf<LiveChatData?>(null) }
+    var modsSheet by remember { mutableStateOf(false) }
+    // Viewers' hearts, floating over the chat as they land.
+    val hearts = rememberLiveHearts()
     val pk = live?.pk
     val pkInvite = live?.pkInvite
     val inPk = pk != null && pk.phase != "ended"
@@ -311,6 +328,43 @@ internal fun CreateLiveRoom(
                     Spacer(Modifier.width(rdp(5)))
                     XaniText(formatViewers(viewers), Type.LabelBold, color = ink, fontSizeOverride = 11f)
                 }
+                // Hearts the room has tapped so far.
+                val likes = live?.likes ?: 0L
+                if (likes > 0L) {
+                    Spacer(Modifier.width(rdp(6)))
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(rdp(14)))
+                            .background(pill)
+                            .border(1.dp, pillBorder, RoundedCornerShape(rdp(14)))
+                            .padding(horizontal = rdp(10), vertical = rdp(5)),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        XaniText("❤️", Type.Label, fontSizeOverride = 10f)
+                        Spacer(Modifier.width(rdp(4)))
+                        XaniText(formatViewers(likes.toInt()), Type.LabelBold, color = ink, fontSizeOverride = 11f)
+                    }
+                }
+                // Moderators: who helps run the room.
+                Spacer(Modifier.width(rdp(6)))
+                Box(
+                    Modifier
+                        .size(rdp(28))
+                        .clip(CircleShape)
+                        .background(pill)
+                        .border(1.dp, pillBorder, CircleShape)
+                        .pressable(onClick = { if ((live?.roomId ?: 0L) != 0L) modsSheet = true }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    VectorCanvas(
+                        shapes = listOf(
+                            VShape.D("M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6z", stroke(ink, 1.8f)),
+                            VShape.D("M9 12l2 2 4-4", stroke(ink, 1.8f)),
+                        ),
+                        viewport = 24f,
+                        modifier = Modifier.size(rdp(14)),
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 if (config.isVideo) {
                     // Co-host requests: on / off. Off clears the queue for everyone.
@@ -416,17 +470,26 @@ internal fun CreateLiveRoom(
                 }
             } else {
                 // The seats: host in the middle, guests around, growing live.
-                AudioStage(
-                    stage = if (stage.seats > 0) stage else stage.copy(seats = config.seats.coerceIn(2, 35)),
-                    copy = copy,
-                    light = light,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = rdp(10), vertical = rdp(8)),
-                    onSeat = { _, member -> if (member != null) stagePerson = member },
-                )
+                // The stage takes the height left over, so the keyboard shrinks
+                // the rings rather than pushing the composer off the screen.
+                Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
+                    AudioStage(
+                        stage = if (stage.seats > 0) stage else stage.copy(seats = config.seats.coerceIn(2, 35)),
+                        copy = copy,
+                        light = light,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter)
+                            .padding(horizontal = rdp(10), vertical = rdp(8)),
+                        onSeat = { _, member -> if (member != null) stagePerson = member },
+                    )
+                }
             }
             StageNotices(copy, Modifier.align(Alignment.CenterHorizontally).padding(top = rdp(4)))
 
-            Spacer(Modifier.weight(1f))
+            if (config.isVideo) Spacer(Modifier.weight(1f))
+
+            if (!composing) LiveHeartsLayer(hearts, Modifier.fillMaxWidth().height(rdp(96)))
 
             LazyColumn(
                 state = listState,
@@ -444,6 +507,9 @@ internal fun CreateLiveRoom(
                         corner = rdp(14),
                         badgeSize = rdp(15),
                         nameSize = 12f,
+                        onUser = { chatUser = m.user },
+                        onHold = { reactLine = m },
+                        onReact = { LiveSession.reactChat(m, it) },
                     )
                 }
             }
@@ -627,6 +693,25 @@ internal fun CreateLiveRoom(
                 onClose = { stagePerson = null },
             )
         }
+
+        chatUser?.let { u ->
+            LiveUserSheet(
+                user = u,
+                copy = copy,
+                onGift = { giftTo = it; giftSheet = true },
+                onClose = { chatUser = null },
+            )
+        }
+        reactLine?.let { line ->
+            LiveChatReactOverlay(
+                line = line,
+                copy = copy,
+                onReact = { LiveSession.reactChat(line, it) },
+                onUser = { chatUser = line.user },
+                onClose = { reactLine = null },
+            )
+        }
+        if (modsSheet) LiveModeratorsSheet(copy = copy, onClose = { modsSheet = false })
 
         if (stickerSheet) {
             val id = live?.roomId ?: 0L

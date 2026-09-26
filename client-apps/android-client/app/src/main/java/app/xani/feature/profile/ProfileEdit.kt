@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -38,7 +37,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import app.xani.i18n.Copy
 import app.xani.ui.brand.LocalBrand
-import app.xani.ui.components.XaniMark
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
@@ -66,6 +64,7 @@ internal fun ProfileEditScreen(
     var copied by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var handleState by remember { mutableStateOf(UsernameState.Idle) }
+    var photoSheet by remember { mutableStateOf(false) }
     val usernameLocked = !ProfileStore.canChangeUsername()
     val daysLeft = ProfileStore.usernameCooldownDays()
 
@@ -119,25 +118,10 @@ internal fun ProfileEditScreen(
                         .padding(vertical = rdp(28)),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box {
-                        Box(
-                            Modifier
-                                .size(rdp(90))
-                                .clip(CircleShape)
-                                .background(Color(0xFFF0EEFF))
-                                .border(rdp(3), ProfileTokens.Hairline, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) { XaniMark(rdp(44)) }
-                        Box(
-                            Modifier
-                                .align(Alignment.BottomEnd)
-                                .size(rdp(28))
-                                .clip(CircleShape)
-                                .background(ProfileTokens.Text)
-                                .border(rdp(2), Color.White, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) { ProfileIco.Camera(Color.White, rdp(14)) }
-                    }
+                    // The same picture as the profile header: the stored photo,
+                    // the one uploading right now, or the initials on the account
+                    // tint — never a placeholder mark. Tap opens the picker.
+                    MyAvatar(size = rdp(90), onPick = { photoSheet = true })
                     XaniText(
                         copy.t(Copy.ProfileChangePhoto),
                         Type.LabelBold,
@@ -145,7 +129,7 @@ internal fun ProfileEditScreen(
                         fontSizeOverride = 14f,
                         modifier = Modifier
                             .padding(top = rdp(10))
-                            .pressable(onClick = { /* photo picker hooks in later */ }),
+                            .pressable(onClick = { photoSheet = true }),
                     )
                 }
 
@@ -324,6 +308,9 @@ internal fun ProfileEditScreen(
                 },
                 onDismiss = { genderSheet = false },
             )
+        }
+        if (photoSheet) {
+            AvatarPickerSheet(copy = copy, onClose = { photoSheet = false })
         }
     }
 }

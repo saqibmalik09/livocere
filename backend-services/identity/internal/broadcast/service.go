@@ -148,6 +148,8 @@ type Service struct {
 	// chatTries is per person across rooms: fast enough to hold a
 	// conversation, slow enough that one account cannot flood a broadcast.
 	chatTries *httpx.RateLimiter
+	// likeTries: hearts arrive batched (one call per ~second of tapping).
+	likeTries *httpx.RateLimiter
 
 	// gifts: cached catalog + per-sender limiter (see gifts.go).
 	gifts *giftState
@@ -225,6 +227,16 @@ type room struct {
 	// read. Bounded: past maxChatBriefs the next chatter pays one lookup.
 	bmu    sync.Mutex
 	briefs map[int64]Person
+
+	// likes: hearts tapped in this room so far (every device shows the total).
+	likes atomic.Int64
+	// Moderation (moderation.go). mods is the host's moderator set, loaded
+	// from the store on first need (unix ms expiry); muted is per room and
+	// in memory only — a mute is minutes, a room is hours.
+	mmu        sync.Mutex
+	mods       map[int64]int64
+	modsLoaded bool
+	muted      map[int64]int64
 }
 
 // New builds the service.
@@ -245,6 +257,7 @@ func New(d Deps) *Service {
 		watchers:  make(map[int64]int64),
 		passTries: httpx.NewRateLimiter(10, 5, 200_000),
 		chatTries: httpx.NewRateLimiter(30, 6, 200_000),
+		likeTries: httpx.NewRateLimiter(120, 20, 200_000),
 		gifts:     newGiftState(),
 		stickers:  &stickerState{},
 		wallets:   d.Wallets,
@@ -356,6 +369,8 @@ type Person struct {
 	// Role: host | guest | viewer.
 	Role       string `json:"role"`
 	JoinedAtMs int64  `json:"joined_at_ms,omitempty"`
+	// Mod: one of the host's moderators (moderation.go); drawn as a badge.
+	Mod bool `json:"mod,omitempty"`
 }
 
 // People is the room's roster page: who is here, and how many in total.
@@ -432,6 +447,10 @@ type JoinResult struct {
 	HeartbeatSeconds      int `json:"heartbeat_seconds"`
 	// Stage: who is up right now, so the seats draw with the first frame.
 	Stage StageView `json:"stage"`
+	// Mod: the joiner is one of the host's moderators — their tools show at once.
+	Mod bool `json:"mod,omitempty"`
+	// Likes: hearts tapped in this room so far.
+	Likes int64 `json:"likes"`
 }
 
 // Heartbeat is the keepalive answer: the room as it is now.
@@ -654,6 +673,13 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, password strin
 		if blocked {
 			return JoinResult{}, httpx.E(http.StatusForbidden, "blocked", "You cannot watch this live.")
 		}
+		// Shown the door by the host or a moderator: the ban outlives the
+		// room, so the next broadcast is closed too until it lapses.
+		if until, err := s.st.LiveBanUntil(ctx, r.host, viewer); err != nil {
+			return JoinResult{}, mapErr(err)
+		} else if !until.IsZero() {
+			return JoinResult{}, httpx.E(http.StatusForbidden, "live_banned", banMessage(until))
+		}
 		// Friends room: only people the host follows. Guests the host pulled
 		// on stage and viewers already inside (a player restart) walk through.
 		if r.audience == AudienceFriends && !r.isInside(viewer) {
@@ -742,6 +768,10 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, password strin
 	}
 	res.Room = s.view(r)
 	res.Stage = s.stageView(ctx, r)
+	res.Likes = r.likes.Load()
+	if viewer != r.host {
+		res.Mod = s.isMod(ctx, r, viewer)
+	}
 	return res, nil
 }
 
@@ -1050,6 +1080,7 @@ func newRoom(id, host int64, kind, title string, started time.Time, cover, tint 
 		present: make(map[int64]*presence, 64), unique: make(map[int64]struct{}, 64), guests: map[int64]*seat{},
 		pending: map[int64]int64{}, seats: defaultAudioSeats, stageReq: true,
 		briefs: make(map[int64]Person, 32),
+		mods:   map[int64]int64{}, muted: map[int64]int64{},
 	}
 }
 
@@ -1351,6 +1382,9 @@ func (s *Service) Chat(ctx context.Context, user, roomID int64, in ChatInput) (C
 	if user != r.host && !r.isInside(user) {
 		return ChatLine{}, httpx.E(http.StatusForbidden, "not_in_room", "Join the live to chat.")
 	}
+	if until := r.mutedUntil(user); until > 0 {
+		return ChatLine{}, httpx.E(http.StatusForbidden, "live_muted", muteMessage(until))
+	}
 	text := strings.TrimSpace(in.Text)
 	if text == "" && in.StickerID == 0 {
 		return ChatLine{}, httpx.E(http.StatusBadRequest, "empty", "Type something to send.")
@@ -1377,6 +1411,7 @@ func (s *Service) Chat(ctx context.Context, user, roomID int64, in ChatInput) (C
 	if err != nil {
 		return ChatLine{}, mapErr(err)
 	}
+	person.Mod = s.isMod(ctx, r, user)
 	var to *Person
 	if in.ToUserID != 0 && in.ToUserID != user {
 		// Only someone actually in the room can be named: a line aimed at a
@@ -1492,11 +1527,13 @@ func (s *Service) people(ctx context.Context, r *room, cursor int64, limit int) 
 	if err != nil {
 		return People{}, mapErr(err)
 	}
+	mods := s.modSet(ctx, r)
 	out := make([]Person, 0, len(rows))
 	for _, row := range rows {
 		p := briefs[row.id]
 		p.Role = row.role
 		p.JoinedAtMs = row.joined
+		_, p.Mod = mods[row.id]
 		out = append(out, p)
 	}
 	return People{Items: out, Viewers: viewers}, nil

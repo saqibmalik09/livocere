@@ -870,14 +870,15 @@ private fun AttachSheet(
         val rows = items.chunked(4)
         rows.forEach { row ->
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = rdp(8), vertical = rdp(4)),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = rdp(12), vertical = rdp(8)),
+                horizontalArrangement = Arrangement.spacedBy(rdp(10)),
             ) {
                 row.forEach { (label, kind, action) ->
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .pressable(role = Role.Button, onClick = action),
+                            .pressable(role = Role.Button, onClick = action)
+                            .padding(vertical = rdp(4)),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(

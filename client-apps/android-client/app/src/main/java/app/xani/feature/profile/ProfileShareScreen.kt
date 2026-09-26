@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +55,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import app.xani.core.isolate.runFeature
 import app.xani.core.net.MediaConfig
+import app.xani.core.net.Xani
+import app.xani.feature.social.FrameStore
 import app.xani.feature.social.LevelMark
 import app.xani.i18n.Copy
 import app.xani.ui.brand.LocalBrand
@@ -276,12 +279,19 @@ private fun ShareCard(
 
         Spacer(Modifier.weight(1f))
 
+        // A worn frame wraps the face a third wider and is the ring itself:
+        // the slot grows to hold it and the flat ring steps aside, so the
+        // frame is never cut by a clip.
+        val selfId = if (Xani.isReady) Xani.session.lastKnownUser?.id ?: 0L else 0L
+        val frames by FrameStore.frames.collectAsState()
+        val framed = selfId != 0L && frames[selfId]?.url?.isNotEmpty() == true
         Box(
             Modifier
-                .size(rdp(124))
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.28f))
-                .padding(rdp(4)),
+                .size(rdp(if (framed) 156 else 124))
+                .then(
+                    if (framed) Modifier
+                    else Modifier.background(Color.White.copy(alpha = 0.28f), CircleShape).padding(rdp(4)),
+                ),
             contentAlignment = Alignment.Center,
         ) {
             MyAvatar(size = rdp(116))

@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import app.xani.core.device.DeviceClass
 import app.xani.core.isolate.LocalFeatureHost
+import app.xani.core.net.StoryGroupData
 import app.xani.core.result.Envelope
 import app.xani.feature.main.LocalFeedBottomReserve
 import app.xani.i18n.Copy
@@ -96,7 +97,7 @@ fun InboxScreen(
     var overlay by remember { mutableStateOf(InboxOverlay.None) }
     var openId by remember { mutableStateOf<Int?>(null) }
     var contextId by remember { mutableStateOf<Int?>(null) }
-    var storyId by remember { mutableStateOf<Int?>(null) }
+    var storyGroup by remember { mutableStateOf<StoryGroupData?>(null) }
     var archivedOpen by rememberSaveable { mutableStateOf(false) }
     var chatError by remember { mutableStateOf(false) }
 
@@ -114,7 +115,7 @@ fun InboxScreen(
         finishedListener = { if (openId == null) heldChat = null },
         label = "chatSlide",
     )
-    val immersive = openId != null || overlay != InboxOverlay.None || storyId != null
+    val immersive = openId != null || overlay != InboxOverlay.None || storyGroup != null
     LaunchedEffect(immersive) { onImmersive(immersive) }
     // The store acks reads for the thread on screen as messages land.
     LaunchedEffect(openId) { inbox.opened(openId) }
@@ -133,10 +134,11 @@ fun InboxScreen(
         when {
             openId != null -> {
                 openId = null
-                if (overlay == InboxOverlay.None && storyId == null) onImmersive(false)
+                if (overlay == InboxOverlay.None && storyGroup == null) onImmersive(false)
             }
+            // The composer and the player own their own Back while they are up.
+            overlay == InboxOverlay.StoryCreate || storyGroup != null -> Unit
             overlay != InboxOverlay.None -> overlay = InboxOverlay.None
-            storyId != null -> storyId = null
             contextId != null -> contextId = null
         }
     }
@@ -254,11 +256,11 @@ fun InboxScreen(
                     },
                     onContext = { contextId = it },
                     onStory = { overlay = InboxOverlay.StoryCreate },
-                    onViewStory = { storyId = it },
+                    onViewStory = { storyGroup = it },
                     bottom = bottom,
                 )
                 InboxLane.Notifications -> NotifyList(inbox, copy, bottom)
-                InboxLane.Activity -> ActivityList(inbox, copy, bottom)
+                InboxLane.Activity -> ActivityLane(copy, bottom)
             }
         }
 
@@ -298,13 +300,10 @@ fun InboxScreen(
                 heldChat = created
                 openId = created.id
             }
-            InboxOverlay.StoryCreate -> StoryCreator(
+            InboxOverlay.StoryCreate -> StoryComposer(
                 copy = copy,
                 onClose = { overlay = InboxOverlay.None },
-                onShare = { text ->
-                    inbox.myStory.value = text
-                    overlay = InboxOverlay.None
-                },
+                onPosted = { overlay = InboxOverlay.None },
             )
             else -> Unit
         }
@@ -323,9 +322,8 @@ fun InboxScreen(
                 onDismiss = { contextId = null },
             )
         }
-        val storyChat = storyId?.let { inbox.chat(it) ?: inbox.stories.firstOrNull { s -> s.id == it } }
-        if (storyChat != null) {
-            StoryViewer(storyChat, onClose = { storyId = null })
+        storyGroup?.let { g ->
+            StoryPlayer(group = g, copy = copy, onClose = { storyGroup = null })
         }
         }
         shownChat?.let { chat ->
@@ -341,7 +339,7 @@ fun InboxScreen(
                     device = device,
                     onBack = {
                         openId = null
-                        if (overlay == InboxOverlay.None && storyId == null) onImmersive(false)
+                        if (overlay == InboxOverlay.None && storyGroup == null) onImmersive(false)
                     },
                     onOpenContact = { name ->
                         val next = inbox.openDirect(name)
@@ -401,7 +399,7 @@ private fun ChatList(
     onOpen: (Int) -> Unit,
     onContext: (Int) -> Unit,
     onStory: () -> Unit,
-    onViewStory: (Int) -> Unit,
+    onViewStory: (StoryGroupData) -> Unit,
     bottom: androidx.compose.ui.unit.Dp,
 ) {
     val seq = inbox.seq.longValue
@@ -450,59 +448,7 @@ private fun ChatList(
                 }
             }
         } else item(key = "stories") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = rdp(20), vertical = rdp(10)),
-                horizontalArrangement = Arrangement.spacedBy(rdp(12)),
-            ) {
-                Column(
-                    modifier = Modifier.pressable(onClick = onStory),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(
-                        Modifier
-                            .size(rdp(52))
-                            .clip(CircleShape)
-                            .border(rdp(2), Dark.Primary.copy(alpha = 0.35f), CircleShape)
-                            .background(Dark.Primary.copy(alpha = 0.08f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        XaniText("+", Type.H1, color = Dark.Primary, fontSizeOverride = 22f)
-                    }
-                    Spacer(Modifier.height(rdp(4)))
-                    XaniText(copy.t(Copy.InboxMyStory), Type.Micro, color = Colors.Sub, fontSizeOverride = 10f)
-                }
-                inbox.stories.forEach { c ->
-                    Column(
-                        modifier = Modifier.pressable { onViewStory(c.id) },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(
-                            Modifier
-                                .size(rdp(56))
-                                .clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(Dark.Primary, Dark.Accent)))
-                                .padding(rdp(2.5f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape)
-                                    .background(c.tint)
-                                    .border(rdp(2), Color.White, CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                XaniText(c.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
-                            }
-                        }
-                        Spacer(Modifier.height(rdp(4)))
-                        XaniText(c.name.substringBefore(' '), Type.Micro, color = Colors.Sub, fontSizeOverride = 10f, maxLines = 1)
-                    }
-                }
-            }
+            StoriesRail(copy = copy, onCreate = onStory, onOpen = onViewStory)
         }
         if (pinnedChats.isNotEmpty()) {
             item(key = "pinned-label") {
@@ -740,28 +686,6 @@ private fun NotifyList(inbox: InboxController, copy: Copy, bottom: androidx.comp
                     XaniText(n.msg, Type.Caption, color = Colors.Sub)
                 }
                 XaniText(n.time, Type.Micro, color = Colors.Muted, fontSizeOverride = 11f)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ActivityList(inbox: InboxController, copy: Copy, bottom: androidx.compose.ui.unit.Dp) {
-    LazyColumn(contentPadding = PaddingValues(bottom = bottom + rdp(16))) {
-        items(inbox.activity, key = { it.id }) { item ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = rdp(20), vertical = rdp(11)),
-            ) {
-                Box(Modifier.size(rdp(44)).clip(CircleShape).background(Color(item.color)), contentAlignment = Alignment.Center) {
-                    XaniText(item.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
-                }
-                Spacer(Modifier.width(rdp(12)))
-                Column(Modifier.weight(1f)) {
-                    XaniText("${item.user} ${item.msg}", Type.Caption, color = Colors.Text)
-                    XaniText(item.time, Type.Micro, color = Colors.Muted, fontSizeOverride = 11f)
-                }
             }
         }
     }
@@ -1046,193 +970,6 @@ internal fun NewGroupScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun StoryCreator(copy: Copy, onClose: () -> Unit, onShare: (String) -> Unit) {
-    var type by remember { mutableStateOf<String?>(null) }
-    var text by remember { mutableStateOf("") }
-    var bg by remember { mutableIntStateOf(0) }
-    var galleryOpen by remember { mutableStateOf(false) }
-    val capture = rememberCaptureLaunchers(
-        onPhoto = { onShare(it.toString()) },
-        onMedia = { onShare(it.toString()) },
-        onDocument = {},
-    )
-    Box(Modifier.fillMaxSize()) {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(if (type == "text") Color(StoryBgs[bg]) else Colors.Background)
-            .statusBarsPadding(),
-    ) {
-        if (type == null) {
-            HeaderRow(copy.t(Copy.InboxCreateStory), onClose)
-            Box(
-                Modifier
-                    .padding(rdp(20))
-                    .fillMaxWidth()
-                    .height(rdp(200))
-                    .clip(RoundedCornerShape(rdp(20)))
-                    .background(Brush.linearGradient(listOf(Dark.Primary, Dark.Accent))),
-                contentAlignment = Alignment.Center,
-            ) {
-                XaniText(copy.t(Copy.InboxYourStory), Type.LabelStrong, color = Color.White)
-            }
-            XaniText(copy.t(Copy.InboxChooseType), Type.Micro, color = Colors.Muted, modifier = Modifier.padding(horizontal = rdp(20)), fontSizeOverride = 12f)
-            Row(Modifier.padding(rdp(20)), horizontalArrangement = Arrangement.spacedBy(rdp(10))) {
-                listOf("photo" to copy.t(Copy.InboxPhoto), "video" to copy.t(Copy.InboxVideo), "text" to copy.t(Copy.InboxText)).forEach { (key, label) ->
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(rdp(16)))
-                            .background(Colors.Surface)
-                            .border(rdp(1), Colors.Border, RoundedCornerShape(rdp(16)))
-                            .pressable { type = key }
-                            .padding(vertical = rdp(14)),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        XaniText(label, Type.LabelBold, color = Colors.Text, fontSizeOverride = 13f)
-                    }
-                }
-            }
-            XaniText(copy.t(Copy.InboxAudience), Type.Micro, color = Colors.Muted, modifier = Modifier.padding(horizontal = rdp(20)), fontSizeOverride = 12f)
-            Row(Modifier.padding(rdp(20)), horizontalArrangement = Arrangement.spacedBy(rdp(8))) {
-                listOf(copy.t(Copy.InboxEveryone), copy.t(Copy.InboxFriends), copy.t(Copy.InboxOnlyMe)).forEachIndexed { i, label ->
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(rdp(20)))
-                            .background(if (i == 0) Dark.Primary.copy(alpha = 0.08f) else Color.Transparent)
-                            .border(rdp(1), if (i == 0) Dark.Primary else Colors.BorderStrong, RoundedCornerShape(rdp(20)))
-                            .padding(vertical = rdp(8)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        XaniText(label, Type.LabelStrong, color = if (i == 0) Color(0xFF7C3AED) else Colors.Sub, fontSizeOverride = 12f)
-                    }
-                }
-            }
-        } else if (type == "text") {
-            Row(Modifier.fillMaxWidth().padding(rdp(16)), horizontalArrangement = Arrangement.SpaceBetween) {
-                XaniText(copy.t(Copy.InboxCancel), Type.LabelStrong, color = Color.White, modifier = Modifier.pressable { type = null })
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(rdp(20)))
-                        .background(Brush.linearGradient(listOf(Dark.Primary, Dark.Accent)))
-                        .pressable { onShare(text.ifBlank { "✨" }) }
-                        .padding(horizontal = rdp(16), vertical = rdp(6)),
-                ) {
-                    XaniText(copy.t(Copy.InboxShareStory), Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
-                }
-            }
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                BasicTextField(
-                    value = text,
-                    onValueChange = { text = it.take(240) },
-                    textStyle = Type.H2.copy(color = Color.White, textAlign = TextAlign.Center),
-                    cursorBrush = SolidColor(Color.White),
-                    modifier = Modifier.fillMaxWidth().padding(rdp(24)),
-                    decorationBox = { inner ->
-                        Box(contentAlignment = Alignment.Center) {
-                            if (text.isEmpty()) XaniText("Type something…", Type.H2, color = Color.White.copy(alpha = 0.6f), align = TextAlign.Center)
-                            inner()
-                        }
-                    },
-                )
-            }
-            Row(Modifier.background(Color.White).padding(rdp(12)), horizontalArrangement = Arrangement.spacedBy(rdp(10)), verticalAlignment = Alignment.CenterVertically) {
-                XaniText(copy.t(Copy.InboxBackground), Type.Caption, color = Colors.Sub)
-                StoryBgs.forEachIndexed { i, color ->
-                    Box(
-                        Modifier
-                            .size(rdp(30))
-                            .clip(CircleShape)
-                            .background(Color(color))
-                            .border(rdp(3), if (bg == i) Dark.Primary else Color.Transparent, CircleShape)
-                            .pressable { bg = i },
-                    )
-                }
-            }
-        } else {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF111111)),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Row(Modifier.fillMaxWidth().padding(rdp(16)), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    XaniText(copy.t(Copy.InboxCancel), Type.LabelStrong, color = Color.White, modifier = Modifier.pressable { type = null })
-                    XaniText(if (type == "photo") copy.t(Copy.InboxPhotoStory) else copy.t(Copy.InboxVideoStory), Type.LabelBold, color = Color.White)
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(rdp(20)))
-                            .background(Brush.linearGradient(listOf(Dark.Primary, Dark.Accent)))
-                            .pressable { capture.requestCamera { capture.takePhoto() } }
-                            .padding(horizontal = rdp(16), vertical = rdp(6)),
-                    ) {
-                        XaniText(copy.t(Copy.InboxShareStory), Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(rdp(24)))
-                        .background(Brush.linearGradient(listOf(Dark.Primary, Dark.Accent)))
-                        .pressable { capture.requestCamera { capture.takePhoto() } }
-                        .padding(horizontal = rdp(28), vertical = rdp(12)),
-                ) {
-                    XaniText(copy.t(Copy.InboxOpenCamera), Type.LabelBold, color = Color.White)
-                }
-                Spacer(Modifier.height(rdp(12)))
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(rdp(24)))
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .border(rdp(1), Color.White.copy(alpha = 0.2f), RoundedCornerShape(rdp(24)))
-                        .pressable { galleryOpen = true }
-                        .padding(horizontal = rdp(28), vertical = rdp(12)),
-                ) {
-                    XaniText(copy.t(Copy.InboxChooseGallery), Type.LabelStrong, color = Color.White)
-                }
-                Spacer(Modifier.weight(1f))
-            }
-        }
-    }
-    if (galleryOpen) {
-        DeviceGallerySheet(
-            copy = copy,
-            onClose = { galleryOpen = false },
-            onPick = { uri ->
-                onShare(uri.toString())
-                galleryOpen = false
-            },
-        )
-    }
-    }
-}
-
-@Composable
-private fun StoryViewer(chat: InboxChat, onClose: () -> Unit) {
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(chat.tint)
-            .pressable(onClick = onClose)
-            .statusBarsPadding(),
-    ) {
-        Column(Modifier.padding(rdp(20))) {
-            Box(Modifier.fillMaxWidth().height(rdp(3)).clip(RoundedCornerShape(rdp(2))).background(Color.White.copy(alpha = 0.85f)))
-            Spacer(Modifier.height(rdp(16)))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(rdp(36)).clip(CircleShape).background(Color.White.copy(alpha = 0.25f)), contentAlignment = Alignment.Center) {
-                    XaniText(chat.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
-                }
-                Spacer(Modifier.width(rdp(10)))
-                XaniText(chat.name, Type.LabelBold, color = Color.White)
-            }
-        }
-        XaniText(chat.preview, Type.H2, color = Color.White, modifier = Modifier.align(Alignment.Center).padding(rdp(24)), align = TextAlign.Center)
     }
 }
 

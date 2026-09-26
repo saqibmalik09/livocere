@@ -93,21 +93,25 @@ private const val RailTiles = 4
 // ─── video: co-host rail ─────────────────────────────────────────────────────
 
 /**
- * Top-right stack of co-hosts: up to [RailTiles] pictures numbered 1..4,
- * then one "…" chip for the rest. Tapping a tile opens that person; the
- * chip opens the full list.
+ * The co-hosts: up to [RailTiles] pictures numbered 1..4 in seat order, then
+ * one "…" chip for the rest. The host's screen stacks them down the right
+ * edge ([horizontal] false); a viewer's screen lays them left → right under
+ * the host's name ([horizontal] true), where nothing else sits, so tiles
+ * never land on the chrome. Tapping a tile opens that person; the chip
+ * opens the full list.
  */
 @Composable
 internal fun CoHostRail(
     stage: StageData,
     mediaRev: Int,
     modifier: Modifier = Modifier,
+    horizontal: Boolean = false,
     onTile: (StageMemberData) -> Unit,
     onMore: () -> Unit,
 ) {
     val guests = stage.guests
     if (guests.isEmpty()) return
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(rdp(6)), horizontalAlignment = Alignment.End) {
+    val tiles: @Composable () -> Unit = {
         guests.take(RailTiles).forEachIndexed { i, m ->
             key(m.user.id) {
                 CoHostTile(m, index = i + 1, mediaRev = mediaRev, onClick = { onTile(m) })
@@ -127,6 +131,11 @@ internal fun CoHostRail(
                 XaniText("··· +${guests.size - RailTiles}", Type.LabelBold, color = Color.White, fontSizeOverride = 11f)
             }
         }
+    }
+    if (horizontal) {
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(rdp(6)), verticalAlignment = Alignment.CenterVertically) { tiles() }
+    } else {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(rdp(6)), horizontalAlignment = Alignment.End) { tiles() }
     }
 }
 
@@ -684,12 +693,16 @@ private fun SeatBox(
 
 // ─── bottom-bar glyphs shared by host and viewer ─────────────────────────────
 
-/** A raised hand: ask to join the stage. */
+/** Ask to co-host: a person stepping up, with a plus — the "join stage" request. */
 @Composable
 internal fun RaiseHandMark(tint: Color, size: Dp) = VectorCanvas(
     shapes = listOf(
-        VShape.D("M7 11V5.5a1.5 1.5 0 013 0V11M10 10V4a1.5 1.5 0 013 0v7M13 10.5V5.5a1.5 1.5 0 013 0V13", stroke(tint, 1.6f)),
-        VShape.D("M16 13v2a6 6 0 01-6 6h-.5a6 6 0 01-5.2-3L2 13.5a1.5 1.5 0 012.5-1.6L7 14", stroke(tint, 1.6f)),
+        // head + shoulders
+        VShape.D("M9.5 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7z", stroke(tint, 1.7f)),
+        VShape.D("M2.5 20a7 7 0 0114 0", stroke(tint, 1.7f)),
+        // plus badge, top right
+        VShape.Line(18.5f, 5.5f, 18.5f, 11.5f, stroke(tint, 1.8f)),
+        VShape.Line(15.5f, 8.5f, 21.5f, 8.5f, stroke(tint, 1.8f)),
     ),
     viewport = 24f,
     modifier = Modifier.size(size),
@@ -743,6 +756,11 @@ internal fun StageNotices(copy: Copy, modifier: Modifier = Modifier) {
                 "pk_sent" -> copy.t(Copy.PkSentNotice)
                 "pk_declined" -> copy.t(Copy.PkDeclined)
                 "pk_expired" -> copy.t(Copy.PkExpired)
+                "chat_muted", "live_muted" -> copy.t(Copy.LiveChatMuted)
+                "chat_unmuted" -> copy.t(Copy.LiveUnmute)
+                "made_mod" -> copy.t(Copy.LiveMadeMod)
+                "mod_removed" -> copy.t(Copy.LiveModRemoved)
+                "mod_mute", "mod_unmute", "mod_block", "mod_unblock", "mod_kick" -> copy.t(Copy.LiveModDone)
                 else -> n.message
             }
             if (text.isNotBlank()) {

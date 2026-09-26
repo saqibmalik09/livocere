@@ -70,6 +70,15 @@ object LiveFeed {
     /** Call signalling and live-room frames: invite, accept, SDP/ICE relay, end. */
     val call: SharedFlow<CallEvent> = _call
 
+    private val _activity = MutableSharedFlow<ActivityData>(
+        replay = 0,
+        extraBufferCapacity = 32,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /** My activity lane, live: "X viewed your story" the moment it happens. */
+    val activity: SharedFlow<ActivityData> = _activity
+
     /** Connection state, so the thread header can say "Connecting…" honestly. */
     private val _connected = kotlinx.coroutines.flow.MutableStateFlow(false)
     val connected: kotlinx.coroutines.flow.StateFlow<Boolean> = _connected
@@ -151,6 +160,7 @@ object LiveFeed {
                         onResync = { _resync.tryEmit(Unit); _chat.tryEmit(ChatEvent.Resync) },
                         onChat = { name, data -> ChatEvent.from(name, data)?.let { _chat.tryEmit(it) } },
                         onCall = { name, data -> CallEvent.from(name, data)?.let { _call.tryEmit(it) } },
+                        onActivity = { _activity.tryEmit(it) },
                     )
                 } finally {
                     _connected.value = false

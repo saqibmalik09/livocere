@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -278,6 +279,9 @@ fun LiveSheet(
                 .background(background)
                 .border(1.dp, Color(0x408B5CF6), shape)
                 .navigationBarsPadding()
+                // A sheet with a field in it (PK search, a custom amount) rides
+                // up with the keyboard; the background stays under both.
+                .imePadding()
                 .then(surfaceDrag)
                 .nestedScroll(nested),
         ) {

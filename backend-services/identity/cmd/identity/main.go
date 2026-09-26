@@ -38,6 +38,7 @@ import (
 	"xani.dev/identity/internal/refdata"
 	"xani.dev/identity/internal/settings"
 	"xani.dev/identity/internal/store"
+	"xani.dev/identity/internal/stories"
 	"xani.dev/pkg/snowflake"
 	"xani.dev/pkg/tokens"
 )
@@ -275,6 +276,10 @@ func serve() error {
 	liveSvc.Run(ctx)
 	defer liveSvc.Shutdown(context.Background())
 
+	// Stories: 24-hour status on the same object store; sweeps hourly.
+	storySvc := stories.New(stories.Deps{Store: st, Blob: objects, Hub: hub, IDs: ids.Next})
+	storySvc.Run(ctx)
+
 	gamesSvc := &games.Service{
 		Profiles:  profiles,
 		Catalog:   games.NewCatalogSource(),
@@ -285,7 +290,7 @@ func serve() error {
 		Addr: cfg.Addr,
 		Handler: api.New(api.Deps{
 			Auth: svc, Settings: cache, Profiles: profiles, Media: mediaSvc, Chat: chatSvc,
-			Games: gamesSvc, Calls: callSvc, Live: liveSvc, LiveCovers: covers, GiftAssets: giftAssets,
+			Games: gamesSvc, Calls: callSvc, Live: liveSvc, Stories: storySvc, LiveCovers: covers, GiftAssets: giftAssets,
 			Store: st, IDs: ids.Next, MediaBase: cfg.Media.PublicBase, WebBase: cfg.WebBase, Levels: levelSvc,
 			ReconnectGrace: time.Duration(rtc.ReconnectGraceSec) * time.Second,
 		}),
