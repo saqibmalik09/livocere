@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -56,8 +57,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import app.xani.core.device.DeviceClass
 import app.xani.core.isolate.LocalFeatureHost
+import app.xani.core.isolate.runFeature
+import app.xani.core.net.PostData
 import app.xani.core.net.StoryGroupData
+import app.xani.core.net.Xani
 import app.xani.core.result.Envelope
+import app.xani.feature.home.PostViewer
 import app.xani.feature.main.LocalFeedBottomReserve
 import app.xani.i18n.Copy
 import app.xani.ui.brand.LocalBrand
@@ -71,6 +76,7 @@ import app.xani.ui.theme.rdp
 import app.xani.ui.vector.VShape
 import app.xani.ui.vector.VectorCanvas
 import app.xani.ui.vector.stroke
+import kotlinx.coroutines.launch
 
 @Composable
 fun InboxScreen(
@@ -85,6 +91,7 @@ fun InboxScreen(
         InboxController.from(host.run(Envelope.fail("unavailable", "inbox")) { InboxController.seed(brand.name) })
     }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     // Bind to the account and keep the realtime socket open while this pane
     // lives: messages, ticks and presence arrive on it, not by polling.
     LaunchedEffect(inbox) {
@@ -98,6 +105,8 @@ fun InboxScreen(
     var openId by remember { mutableStateOf<Int?>(null) }
     var contextId by remember { mutableStateOf<Int?>(null) }
     var storyGroup by remember { mutableStateOf<StoryGroupData?>(null) }
+    // "X commented on your post" tapped: that post, full-screen over the inbox.
+    var viewingPost by remember { mutableStateOf<PostData?>(null) }
     var archivedOpen by rememberSaveable { mutableStateOf(false) }
     var chatError by remember { mutableStateOf(false) }
 
@@ -115,7 +124,7 @@ fun InboxScreen(
         finishedListener = { if (openId == null) heldChat = null },
         label = "chatSlide",
     )
-    val immersive = openId != null || overlay != InboxOverlay.None || storyGroup != null
+    val immersive = openId != null || overlay != InboxOverlay.None || storyGroup != null || viewingPost != null
     LaunchedEffect(immersive) { onImmersive(immersive) }
     // The store acks reads for the thread on screen as messages land.
     LaunchedEffect(openId) { inbox.opened(openId) }
@@ -136,8 +145,8 @@ fun InboxScreen(
                 openId = null
                 if (overlay == InboxOverlay.None && storyGroup == null) onImmersive(false)
             }
-            // The composer and the player own their own Back while they are up.
-            overlay == InboxOverlay.StoryCreate || storyGroup != null -> Unit
+            // The composer, the player and the post viewer own their own Back.
+            overlay == InboxOverlay.StoryCreate || storyGroup != null || viewingPost != null -> Unit
             overlay != InboxOverlay.None -> overlay = InboxOverlay.None
             contextId != null -> contextId = null
         }
@@ -260,7 +269,13 @@ fun InboxScreen(
                     bottom = bottom,
                 )
                 InboxLane.Notifications -> NotifyList(inbox, copy, bottom)
-                InboxLane.Activity -> ActivityLane(copy, bottom)
+                InboxLane.Activity -> ActivityLane(copy, bottom, onOpenPost = { postId ->
+                    // One read brings the post; the viewer opens over the inbox
+                    // exactly as it does over a profile grid.
+                    scope.launch {
+                        runFeature(null) { Xani.media.post(postId) }?.value?.let { viewingPost = it }
+                    }
+                })
             }
         }
 
@@ -324,6 +339,9 @@ fun InboxScreen(
         }
         storyGroup?.let { g ->
             StoryPlayer(group = g, copy = copy, onClose = { storyGroup = null })
+        }
+        viewingPost?.let { p ->
+            PostViewer(post = p, device = device, copy = copy, onClose = { viewingPost = null })
         }
         }
         shownChat?.let { chat ->

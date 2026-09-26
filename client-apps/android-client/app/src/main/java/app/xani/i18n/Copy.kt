@@ -302,6 +302,9 @@ class Copy(private val lang: String) {
         const val StoryDeleted = "story.deleted"
         const val StoryYou = "story.you"
         const val ActivityEmpty = "activity.empty"
+        const val ActivityCommented = "activity.commented"
+        const val ActivityReplied = "activity.replied"
+        const val ActivityCommentLiked = "activity.comment_liked"
         const val PkTitle = "pk.title"
         const val PkHint = "pk.hint"
         const val PkDuration = "pk.duration"
@@ -1068,6 +1071,9 @@ private val En = mapOf(
     Copy.StoryDeleted to "Story deleted",
     Copy.StoryYou to "You",
     Copy.ActivityEmpty to "Nothing here yet. When someone views your status it shows up here.",
+    Copy.ActivityCommented to "commented on your post",
+    Copy.ActivityReplied to "replied to your comment",
+    Copy.ActivityCommentLiked to "liked your comment",
     Copy.PkTitle to "PK Battle",
     Copy.PkHint to "Pick a time, find a live host, and invite them. Neither room ends — both audiences watch the fight.",
     Copy.PkDuration to "Duration",

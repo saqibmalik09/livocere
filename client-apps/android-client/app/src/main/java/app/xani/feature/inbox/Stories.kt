@@ -645,7 +645,7 @@ private fun StoryViewersSheet(story: StoryData, copy: Copy, onClose: () -> Unit,
 
 /** "X viewed your status", newest first, live. Tap a row for their profile. */
 @Composable
-internal fun ActivityLane(copy: Copy, bottom: androidx.compose.ui.unit.Dp) {
+internal fun ActivityLane(copy: Copy, bottom: androidx.compose.ui.unit.Dp, onOpenPost: (Long) -> Unit = {}) {
     val rows by StoryStore.activity.collectAsState()
     LaunchedEffect(Unit) { StoryStore.loadActivity() }
     if (rows.isEmpty()) {
@@ -657,10 +657,15 @@ internal fun ActivityLane(copy: Copy, bottom: androidx.compose.ui.unit.Dp) {
     }
     LazyColumn(contentPadding = PaddingValues(bottom = bottom + rdp(16))) {
         items(rows, key = { it.id }) { a ->
+            // Engagement rows lead to the post they happened on; everything
+            // else leads to the person who did it.
+            val postKind = a.kind == "post_comment" || a.kind == "comment_reply" || a.kind == "comment_like"
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .pressable(pressedScale = 1f) { PersonRouter.open(a.actor.id) }
+                    .pressable(pressedScale = 1f) {
+                        if (postKind && a.refId != 0L) onOpenPost(a.refId) else PersonRouter.open(a.actor.id)
+                    }
                     .padding(horizontal = rdp(20), vertical = rdp(11)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -670,13 +675,20 @@ internal fun ActivityLane(copy: Copy, bottom: androidx.compose.ui.unit.Dp) {
                     XaniText(
                         a.actor.name + " " + when (a.kind) {
                             "story_view" -> copy.t(Copy.StoryViewedYours)
+                            "post_comment" -> copy.t(Copy.ActivityCommented)
+                            "comment_reply" -> copy.t(Copy.ActivityReplied)
+                            "comment_like" -> copy.t(Copy.ActivityCommentLiked)
                             else -> a.kind.replace('_', ' ')
                         },
                         Type.Caption, color = Colors.Text,
                     )
                     XaniText(ago(a.createdMs), Type.Micro, color = Colors.Muted, fontSizeOverride = 11f)
                 }
-                if (a.kind == "story_view") XaniText("👁", Type.Label, fontSizeOverride = 14f)
+                when (a.kind) {
+                    "story_view" -> XaniText("👁", Type.Label, fontSizeOverride = 14f)
+                    "post_comment", "comment_reply" -> XaniText("💬", Type.Label, fontSizeOverride = 14f)
+                    "comment_like" -> XaniText("❤️", Type.Label, fontSizeOverride = 14f)
+                }
             }
         }
     }
