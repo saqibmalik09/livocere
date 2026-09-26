@@ -61,18 +61,14 @@ internal object ProfileIco {
         modifier = Modifier.size(size),
     )
 
+    /** Keep the share card: arrow into a tray. */
     @Composable
-    fun Qr(tint: Color, size: Dp = rdp(16)) = VectorCanvas(
+    fun Download(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
         shapes = listOf(
-            VShape.Box(1f, 1f, 5f, 5f, 1f, stroke(tint, 1.3f)),
-            VShape.Box(1f, 10f, 5f, 5f, 1f, stroke(tint, 1.3f)),
-            VShape.Box(10f, 1f, 5f, 5f, 1f, stroke(tint, 1.3f)),
-            VShape.Box(10f, 10f, 5f, 5f, 1f, stroke(tint, 1.3f)),
-            VShape.Box(2.5f, 2.5f, 2f, 2f, 0f, fill(tint)),
-            VShape.Box(2.5f, 11.5f, 2f, 2f, 0f, fill(tint)),
-            VShape.Box(11.5f, 2.5f, 2f, 2f, 0f, fill(tint)),
+            VShape.D("M12 3v11m0 0l-4.2-4.2M12 14l4.2-4.2", stroke(tint, 1.8f)),
+            VShape.D("M4 16v2.5A2.5 2.5 0 006.5 21h11a2.5 2.5 0 002.5-2.5V16", stroke(tint, 1.8f)),
         ),
-        viewport = 16f,
+        viewport = 24f,
         modifier = Modifier.size(size),
     )
 

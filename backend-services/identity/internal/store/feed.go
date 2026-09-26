@@ -30,6 +30,42 @@ func (s *Store) ListFeed(ctx context.Context, beforeID int64, limit int) ([]Post
 	return scanPosts(rows)
 }
 
+// ListReactedPosts is the owner's "liked" / "saved" tab: the posts they put a
+// row against, newest reaction first, keyset on post_id. It reads
+// post_likes_user_idx / post_saves_user_idx and joins each post by primary
+// key, so the page costs the same whether they reacted ten times or a million.
+//
+// A post that has since been deleted or hidden simply drops out of the join;
+// the tab never shows a tombstone.
+func (s *Store) ListReactedPosts(ctx context.Context, table string, userID, beforeID int64, limit int) ([]Post, error) {
+	var rowsTable string
+	switch table {
+	case "like":
+		rowsTable = "post_likes"
+	case "save":
+		rowsTable = "post_saves"
+	default:
+		return nil, ErrNotFound
+	}
+	if limit <= 0 || limit > 50 {
+		limit = 24
+	}
+	if beforeID <= 0 {
+		beforeID = 1<<63 - 1
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT `+postColsP+` FROM `+rowsTable+` r
+		 JOIN posts p ON p.id = r.post_id
+		 WHERE r.user_id = $1 AND r.post_id < $2 AND p.state = $3
+		   AND (p.visibility = $4 OR p.author_id = $1)
+		 ORDER BY r.post_id DESC LIMIT $5`,
+		userID, beforeID, PostLive, VisibilityPublic, limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanPosts(rows)
+}
+
 // AssetsByIDs loads a page's assets in one round trip.
 func (s *Store) AssetsByIDs(ctx context.Context, ids []int64) (map[int64]Asset, error) {
 	out := make(map[int64]Asset, len(ids))

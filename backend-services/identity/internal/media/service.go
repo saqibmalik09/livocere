@@ -490,6 +490,23 @@ func (s *Service) UserPosts(ctx context.Context, viewerID, authorID, beforeID in
 	return out, nextCursor(posts, limit), nil
 }
 
+// Reacted is the caller's "liked" or "saved" tab: [table] is "like" or
+// "save". Same hydration as any other grid, so a cell opens with no re-read.
+func (s *Service) Reacted(ctx context.Context, table string, viewerID, beforeID int64, limit int) ([]PostView, string, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 24
+	}
+	posts, err := s.st.ListReactedPosts(ctx, table, viewerID, beforeID, limit)
+	if err != nil {
+		return nil, "", err
+	}
+	out, err := s.loadMany(ctx, viewerID, posts)
+	if err != nil {
+		return nil, "", err
+	}
+	return out, nextCursor(posts, limit), nil
+}
+
 func nextCursor(posts []store.Post, limit int) string {
 	if len(posts) == limit && len(posts) > 0 {
 		return strconv.FormatInt(posts[len(posts)-1].ID, 10)

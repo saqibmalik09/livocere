@@ -177,6 +177,25 @@ func (h *handlers) postsMine(w http.ResponseWriter, r *http.Request, p principal
 	httpx.WriteList(w, "OK", items, next)
 }
 
+// postsLiked / postsSaved are the owner's own tabs, keyset paged on post id.
+func (h *handlers) postsLiked(w http.ResponseWriter, r *http.Request, p principal) {
+	h.postsReacted(w, r, p, "like")
+}
+
+func (h *handlers) postsSaved(w http.ResponseWriter, r *http.Request, p principal) {
+	h.postsReacted(w, r, p, "save")
+}
+
+func (h *handlers) postsReacted(w http.ResponseWriter, r *http.Request, p principal, table string) {
+	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	items, next, err := h.media.Reacted(r.Context(), table, p.UserID, before, queryLimit(r, 24, 50))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteList(w, "OK", items, next)
+}
+
 // postsByUser is another user's grid: live public posts only.
 func (h *handlers) postsByUser(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)

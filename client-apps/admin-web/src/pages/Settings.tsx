@@ -14,6 +14,7 @@ type FcmStatus = {
 
 type Branding = {
   app_name: string
+  web_url: string
   favicon_key: string
   default_avatar_key: string
   referral_code_length: number
@@ -28,6 +29,7 @@ export function SettingsPage() {
   const [ok, setOk] = useState('')
 
   const [appName, setAppName] = useState('')
+  const [webUrl, setWebUrl] = useState('')
   const [faviconKey, setFaviconKey] = useState('')
   const [avatarKey, setAvatarKey] = useState('')
   const [length, setLength] = useState(5)
@@ -39,6 +41,7 @@ export function SettingsPage() {
 
   const apply = (d: Branding) => {
     setAppName(d.app_name || '')
+    setWebUrl(d.web_url || '')
     setFaviconKey(d.favicon_key || '')
     setAvatarKey(d.default_avatar_key || '')
     setLength(d.referral_code_length || 5)
@@ -67,6 +70,7 @@ export function SettingsPage() {
     setOk('')
     const r = await put<Branding>('/v1/admin/settings', {
       app_name: appName.trim(),
+      web_url: webUrl.trim(),
       referral_code_length: length,
     })
     setBusy(false)
@@ -190,6 +194,14 @@ export function SettingsPage() {
                 onChange={(e) => setAppName(e.target.value)}
                 maxLength={64}
                 required
+              />
+              <Field
+                label="Website URL"
+                hint="Where shared profile and post links point. Blank uses APP_WEB_URL from the server environment."
+                placeholder="https://example.com"
+                value={webUrl}
+                onChange={(e) => setWebUrl(e.target.value)}
+                maxLength={200}
               />
               <div className="brand-row">
                 <div className="brand-pick">

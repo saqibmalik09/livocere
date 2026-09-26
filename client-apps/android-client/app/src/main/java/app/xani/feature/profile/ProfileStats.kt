@@ -31,26 +31,31 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.Dp
 import app.xani.core.net.PersonData
+import app.xani.core.net.TxnGiftGroupData
+import app.xani.core.net.TxnGiftGroupsData
 import app.xani.core.net.Xani
 import app.xani.feature.social.FollowStore
+import app.xani.feature.social.LevelMark
+import app.xani.feature.social.PersonAvatar
 import app.xani.feature.social.PersonRouter
 import app.xani.feature.social.PersonRow
 import app.xani.i18n.Copy
+import app.xani.ui.components.Spinner
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 import kotlinx.coroutines.launch
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 @Composable
 internal fun ProfileStatsScreen(
     copy: Copy,
     kind: ProfileStatsKind,
-    snapshot: ProfileSnapshot,
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -106,49 +111,92 @@ internal fun ProfileStatsScreen(
                 .verticalScroll(rememberScrollState()),
         ) {
             if (kind == ProfileStatsKind.Receiving) {
-                val summary = when (period) {
-                    ReceivingPeriod.Daily -> snapshot.receivingDaily
-                    ReceivingPeriod.Weekly -> snapshot.receivingWeekly
-                    ReceivingPeriod.Monthly -> snapshot.receivingMonthly
-                }
-                Row(
-                    Modifier
-                        .padding(rdp(20))
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(rdp(16)))
-                        .border(rdp(1), Color(0x266D28D9), RoundedCornerShape(rdp(16)))
-                        .background(ProfileTokens.ReceivingWash)
-                        .padding(rdp(16)),
-                ) {
-                    SummaryCell(summary.diamonds, copy.t(Copy.ProfileDiamonds)) {
-                        ProfileIco.Diamond(ProfileTokens.AccentDeep, rdp(22))
-                    }
-                    SummaryCell(summary.coins, copy.t(Copy.ProfileCoins)) {
-                        ProfileIco.Coin(ProfileTokens.AccentDeep, rdp(22))
-                    }
-                    SummaryCell(summary.gifts, copy.t(Copy.ProfileGifts)) {
-                        ProfileIco.Path(
-                            "M20 12v8a2 2 0 01-2 2H6a2 2 0 01-2-2v-8M12 2v6m0 0l-3-3m3 3l3-3M4 10h16",
-                            ProfileTokens.AccentDeep,
-                            rdp(22),
-                        )
-                    }
-                }
-                XaniText(
-                    copy.t(Copy.ProfileTopSenders),
-                    Type.LabelBold,
-                    color = ProfileTokens.Sub,
-                    fontSizeOverride = 13f,
-                    modifier = Modifier.padding(horizontal = rdp(20)).padding(bottom = rdp(10)),
-                )
-                snapshot.people.take(5).forEachIndexed { i, person ->
-                    SenderRow(person, i + 1, diamondOverride(period, person.diamonds))
-                    if (i < 4) Box(Modifier.fillMaxWidth().padding(horizontal = rdp(20)).height(rdp(1)).background(ProfileTokens.Border))
-                }
+                ReceivingPane(copy, period)
             } else {
                 PeopleList(copy, kind)
             }
             Spacer(Modifier.height(rdp(24)))
+        }
+    }
+}
+
+/**
+ * What gifting actually brought in over the chosen window, and who sent it.
+ *
+ * One read per period against the statement endpoint — the same numbers the
+ * transaction history shows, folded by sender and already ordered biggest
+ * first, so nothing here recomputes a total the ledger already knows.
+ */
+@Composable
+private fun ReceivingPane(copy: Copy, period: ReceivingPeriod) {
+    var data by remember { mutableStateOf<TxnGiftGroupsData?>(null) }
+    var loading by remember { mutableStateOf(false) }
+
+    LaunchedEffect(period) {
+        val today = LocalDate.now()
+        val from = when (period) {
+            ReceivingPeriod.Daily -> today
+            ReceivingPeriod.Weekly -> today.with(DayOfWeek.MONDAY)
+            ReceivingPeriod.Monthly -> today.withDayOfMonth(1)
+        }
+        loading = true
+        val got = Xani.wallet.giftGroups(from.format(IsoDay), today.format(IsoDay), sent = false).value
+        if (got != null) data = got
+        loading = false
+    }
+
+    val totals = data
+    Row(
+        Modifier
+            .padding(rdp(20))
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(rdp(16)))
+            .border(rdp(1), Color(0x266D28D9), RoundedCornerShape(rdp(16)))
+            .background(ProfileTokens.ReceivingWash)
+            .padding(rdp(16)),
+    ) {
+        SummaryCell(compact(totals?.diamonds ?: 0L), copy.t(Copy.ProfileDiamonds)) {
+            ProfileIco.Diamond(ProfileTokens.AccentDeep, rdp(22))
+        }
+        SummaryCell(compact(totals?.coins ?: 0L), copy.t(Copy.ProfileCoins)) {
+            ProfileIco.Coin(ProfileTokens.AccentDeep, rdp(22))
+        }
+        SummaryCell(compact(totals?.count ?: 0L), copy.t(Copy.ProfileGifts)) {
+            ProfileIco.Path(
+                "M20 12v8a2 2 0 01-2 2H6a2 2 0 01-2-2v-8M12 2v6m0 0l-3-3m3 3l3-3M4 10h16",
+                ProfileTokens.AccentDeep,
+                rdp(22),
+            )
+        }
+    }
+    XaniText(
+        copy.t(Copy.ProfileTopSenders),
+        Type.LabelBold,
+        color = ProfileTokens.Sub,
+        fontSizeOverride = 13f,
+        modifier = Modifier.padding(horizontal = rdp(20)).padding(bottom = rdp(10)),
+    )
+    val senders = data?.items.orEmpty().take(10)
+    when {
+        loading && senders.isEmpty() -> Box(
+            Modifier.fillMaxWidth().padding(rdp(24)),
+            contentAlignment = Alignment.Center,
+        ) { Spinner(rdp(20), ProfileTokens.Accent) }
+
+        senders.isEmpty() -> XaniText(
+            copy.t(Copy.ProfileReceivingEmpty),
+            Type.Caption,
+            color = ProfileTokens.Muted,
+            fontSizeOverride = 14f,
+            modifier = Modifier.fillMaxWidth().padding(rdp(32)),
+            align = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+
+        else -> senders.forEachIndexed { i, g ->
+            SenderRow(g, i + 1)
+            if (i < senders.lastIndex) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = rdp(20)).height(rdp(1)).background(ProfileTokens.Border))
+            }
         }
     }
 }
@@ -239,10 +287,13 @@ private fun PeriodChip(modifier: Modifier, label: String, on: Boolean, onClick: 
 }
 
 @Composable
-private fun SenderRow(person: ProfilePerson, rank: Int, diamonds: String) {
+private fun SenderRow(group: TxnGiftGroupData, rank: Int) {
+    val person = group.user
+    val name = person.fullName.ifBlank { person.username }
     Row(
         Modifier
             .fillMaxWidth()
+            .pressable(onClick = { if (person.id != 0L) PersonRouter.open(person.id) })
             .padding(horizontal = rdp(20), vertical = rdp(12)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -256,47 +307,26 @@ private fun SenderRow(person: ProfilePerson, rank: Int, diamonds: String) {
             XaniText("#$rank", Type.LabelBold, color = Color.White, fontSizeOverride = 11f)
         }
         Spacer(Modifier.width(rdp(12)))
-        Avatar(person)
+        PersonAvatar(person.id, name, person.avatarUrl, rdp(40), frameUrl = person.frameUrl, frameMime = person.frameMime)
         Spacer(Modifier.width(rdp(12)))
         Column(Modifier.weight(1f)) {
-            XaniText(person.name, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f)
-            XaniText(person.handle, Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 11f)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(6))) {
+                XaniText(name, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f, maxLines = 1)
+                LevelMark(person.senderLevel, rdp(15))
+            }
+            if (person.username.isNotBlank()) {
+                XaniText("@${person.username}", Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 11f, maxLines = 1)
+            }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ProfileIco.Diamond(ProfileTokens.AccentDeep, rdp(14))
-            Spacer(Modifier.width(rdp(4)))
-            XaniText(diamonds, Type.LabelBold, color = ProfileTokens.AccentDeep, fontSizeOverride = 14f)
+        Column(horizontalAlignment = Alignment.End) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ProfileIco.Diamond(ProfileTokens.AccentDeep, rdp(14))
+                Spacer(Modifier.width(rdp(4)))
+                XaniText(compact(group.diamonds), Type.LabelBold, color = ProfileTokens.AccentDeep, fontSizeOverride = 14f)
+            }
+            XaniText(compact(group.count), Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 10f)
         }
     }
 }
 
-@Composable
-private fun Avatar(person: ProfilePerson, size: Dp = rdp(40)) {
-    Box(
-        Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(Brush.linearGradient(listOf(Color(person.tintA), Color(person.tintB)))),
-        contentAlignment = Alignment.Center,
-    ) {
-        XaniText(person.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
-    }
-}
-
-private fun diamondOverride(period: ReceivingPeriod, base: String): String = when (period) {
-    ReceivingPeriod.Daily -> base
-    ReceivingPeriod.Weekly -> when (base) {
-        "124" -> "840"
-        "98" -> "612"
-        "62" -> "388"
-        "44" -> "210"
-        else -> "78"
-    }
-    ReceivingPeriod.Monthly -> when (base) {
-        "124" -> "3.2K"
-        "98" -> "2.4K"
-        "62" -> "1.5K"
-        "44" -> "840"
-        else -> "312"
-    }
-}
+private val IsoDay: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE

@@ -58,6 +58,7 @@ import app.xani.core.isolate.runFeature
 import app.xani.feature.inbox.CameraPreview
 import app.xani.feature.inbox.LocalThumb
 import app.xani.feature.inbox.TextureHolder
+import app.xani.feature.inbox.captureDir
 import app.xani.feature.upload.PostFormScreen
 import app.xani.feature.upload.TextPoster
 import app.xani.i18n.Copy
@@ -196,6 +197,39 @@ private fun PostStudio(
         ShootMode.Fifteen -> 15
         else -> 0
     }
+    /** Where the take in progress is being written. */
+    var clipFile by remember { mutableStateOf<File?>(null) }
+    /** Set while the clip is being finalised, so a second tap cannot race it. */
+    var closingClip by remember { mutableStateOf(false) }
+    /** Why the last take produced nothing, shown over the viewfinder. */
+    var captureError by remember { mutableStateOf("") }
+    LaunchedEffect(captureError) {
+        if (captureError.isEmpty()) return@LaunchedEffect
+        delay(2200)
+        captureError = ""
+    }
+
+    fun stopClip() {
+        if (closingClip) return
+        closingClip = true
+        recording = false
+        val file = clipFile
+        clipFile = null
+        scope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                val ok = holder.stopVideo()
+                if (ok && file != null && file.length() > 0L) clipUri(context, file) else {
+                    file?.delete()
+                    null
+                }
+            }
+            closingClip = false
+            // Straight into preview → Next → the post form, exactly where a
+            // gallery pick lands.
+            if (uri != null) composing = uri else captureError = copy.t(Copy.CreateClipTooShort)
+        }
+    }
+
     // 1 Hz tick — progress ring + clock only; camera surface is a sibling.
     LaunchedEffect(recording, capSec) {
         if (!recording) return@LaunchedEffect
@@ -203,31 +237,67 @@ private fun PostStudio(
         while (recording) {
             delay(1000)
             elapsed = ((SystemClock.elapsedRealtime() - start) / 1000L).toInt()
-            if (capSec > 0 && elapsed >= capSec) {
-                recording = false
-                snap(holder, context, scope) { composing = it }
+            // The mode's cap is the take's length: stop it here exactly as a
+            // tap would, so the clip still reaches the preview.
+            if (capSec > 0 && elapsed >= capSec) stopClip()
+        }
+    }
+
+    fun startClip() {
+        if (recording || closingClip) return
+        elapsed = 0
+        recording = true
+        scope.launch {
+            // Denied mic records a silent clip rather than refusing the take.
+            val withAudio = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            val file = withContext(Dispatchers.IO) {
+                val f = newClipFile(context)
+                if (holder.startVideo(f, withAudio)) f else { f.delete(); null }
             }
+            if (file != null) {
+                clipFile = file
+            } else {
+                recording = false
+                captureError = copy.t(Copy.CreateCameraBusy)
+            }
+        }
+    }
+
+    // Asked once, on the first take, and the answer either way starts it.
+    var micAsked by rememberSaveable { mutableStateOf(false) }
+    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { startClip() }
+
+    // Leaving mid-take drops it: the camera is about to be closed under the
+    // encoder, and half a clip is not something to hand anyone.
+    LaunchedEffect(active) {
+        if (active || !recording) return@LaunchedEffect
+        recording = false
+        val file = clipFile
+        clipFile = null
+        withContext(Dispatchers.IO) {
+            holder.stopVideo()
+            file?.delete()
         }
     }
 
     fun shutter() {
         when {
             mode == ShootMode.Photo -> snap(holder, context, scope) { uri -> composing = uri }
-            recording -> {
-                recording = false
-                snap(holder, context, scope) { uri -> composing = uri }
-            }
-            else -> {
+            recording || closingClip -> stopClip()
+            timerSec > 0 -> {
                 elapsed = 0
-                if (timerSec > 0) {
-                    scope.launch {
-                        delay(timerSec * 1000L)
-                        if (active) recording = true
-                    }
-                } else {
-                    recording = true
+                scope.launch {
+                    delay(timerSec * 1000L)
+                    if (active) startClip()
                 }
             }
+            !micAsked && context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED -> {
+                micAsked = true
+                micPerm.launch(Manifest.permission.RECORD_AUDIO)
+            }
+            else -> startClip()
         }
     }
 
@@ -367,6 +437,19 @@ private fun PostStudio(
                     .statusBarsPadding()
                     .padding(top = rdp(108)),
             )
+        }
+        // A take that produced nothing says so where the user is looking,
+        // rather than leaving the studio silently sitting there.
+        if (captureError.isNotEmpty()) {
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(rdp(14)))
+                    .background(Color(0xCC000000))
+                    .padding(horizontal = rdp(16), vertical = rdp(10)),
+            ) {
+                XaniText(captureError, Type.Label, color = Color.White, fontSizeOverride = 13f)
+            }
         }
         Column(
             Modifier
@@ -608,15 +691,24 @@ private fun snap(holder: TextureHolder, context: Context, scope: CoroutineScope,
         val bmp = holder.snapshot() ?: return@launch
         val uri = withContext(Dispatchers.IO) {
             runFeature(null as Uri?) {
-                val dir = File(context.cacheDir, "create").also { it.mkdirs() }
-                val file = File(dir, "cap_${System.currentTimeMillis()}.jpg")
+                val file = File(captureDir(context), "cap_${System.currentTimeMillis()}.jpg")
                 file.outputStream().use { out -> bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out) }
-                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                clipUri(context, file)
             }
         }
         if (uri != null) withContext(Dispatchers.Main) { onDone(uri) }
     }
 }
+
+private fun newClipFile(context: Context): File =
+    File(captureDir(context), "clip_${System.currentTimeMillis()}.mp4")
+
+/**
+ * A capture becomes a content:// URI through the app's own provider — the same
+ * shape a gallery pick has, so preview, probing and upload take one path.
+ */
+private fun clipUri(context: Context, file: File): Uri =
+    FileProvider.getUriForFile(context, "${context.packageName}.files", file)
 
 private fun lastGallery(context: Context): Uri? = runFeature(null) {
     val proj = arrayOf(MediaStore.Images.Media._ID)

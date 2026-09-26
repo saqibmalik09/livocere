@@ -85,6 +85,7 @@ enum class ProfileRoute {
     GiftRecord,
     Transactions,
     Withdraw,
+    Share,
 }
 
 /** One grid cell. [views] doubles as the searchable label; [likes] is the count shown. */
@@ -101,33 +102,6 @@ data class ProfilePost(
     val caption: String = "",
     val isPrivate: Boolean = false,
     val durationMs: Int = 0,
-)
-
-@Immutable
-data class ProfilePerson(
-    val id: String,
-    val name: String,
-    val handle: String,
-    val initials: String,
-    val tintA: Long,
-    val tintB: Long,
-    val mutual: Boolean = false,
-    val diamonds: String = "",
-    val userId: Long = 0,
-    val avatarUrl: String = "",
-    val verified: Boolean = false,
-    /** The signed-in user follows this person. */
-    val following: Boolean = false,
-    /** This person follows the signed-in user. */
-    val followsYou: Boolean = false,
-    val followers: String = "",
-)
-
-@Immutable
-data class ProfileReceivingSummary(
-    val diamonds: String,
-    val coins: String,
-    val gifts: String,
 )
 
 @Immutable
@@ -195,10 +169,6 @@ data class ProfileSnapshot(
     val senderLevel: LevelData? = null,
     val receiverLevel: LevelData? = null,
     val posts: List<ProfilePost>,
-    val people: List<ProfilePerson>,
-    val receivingDaily: ProfileReceivingSummary,
-    val receivingWeekly: ProfileReceivingSummary,
-    val receivingMonthly: ProfileReceivingSummary,
 )
 
 /**
@@ -585,6 +555,9 @@ object ProfileStore {
                 followers = compact(data.followers.toLong()),
                 following = compact(data.following.toLong()),
                 profileViews = compact(data.profileViews),
+                // What gifting has brought in over the account's life, the
+                // same number the receiver level is cut from.
+                receiving = compact(data.receivedCoins),
                 senderLevel = data.senderLevel,
                 receiverLevel = data.receiverLevel,
             )
@@ -709,15 +682,6 @@ private fun trim(v: Double): String {
     return if (rounded % 1.0 == 0.0) rounded.toLong().toString() else rounded.toString()
 }
 
-private val SeedPeople = listOf(
-    ProfilePerson("1", "alex_k", "@alex_k", "AK", 0xFF8B5CF6, 0xFFEC4899, mutual = true, diamonds = "124"),
-    ProfilePerson("2", "zara_w", "@zara_w", "ZW", 0xFF10B981, 0xFF3B82F6, mutual = true, diamonds = "62"),
-    ProfilePerson("3", "leo99", "@leo99", "LO", 0xFFF59E0B, 0xFFEF4444, mutual = false, diamonds = "98"),
-    ProfilePerson("4", "mika_v", "@mika_v", "MV", 0xFF06B6D4, 0xFF8B5CF6, mutual = false, diamonds = "12"),
-    ProfilePerson("5", "sky_9", "@sky_9", "S9", 0xFFEC4899, 0xFFF59E0B, mutual = true, diamonds = "44"),
-    ProfilePerson("6", "pure_", "@pure_", "PU", 0xFF34D399, 0xFF60A5FA, mutual = false, diamonds = "8"),
-)
-
 /**
  * First-paint values for a screen that has never had a payload: counters and
  * grid content still come from the feed and social services, which are not this
@@ -735,7 +699,7 @@ private val Seed = ProfileSnapshot(
     following = "0",
     followers = "0",
     profileViews = "0",
-    receiving = "3.2K",
+    receiving = "0",
     coins = "0",
     diamonds = "0",
     beans = "0",
@@ -744,8 +708,4 @@ private val Seed = ProfileSnapshot(
     usernameCooldownDays = 0,
     // The grid is served by [MyPosts] from /v1/posts/mine, not this snapshot.
     posts = emptyList(),
-    people = SeedPeople,
-    receivingDaily = ProfileReceivingSummary("340", "1,240", "18"),
-    receivingWeekly = ProfileReceivingSummary("2.1K", "7.8K", "112"),
-    receivingMonthly = ProfileReceivingSummary("8.4K", "31K", "448"),
 )

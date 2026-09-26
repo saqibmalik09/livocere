@@ -16,7 +16,10 @@ import (
 
 // Keys (documented registry — add here, seed in migration).
 const (
-	KeyAppName              = "app.name"
+	KeyAppName = "app.name"
+	// KeyAppWebURL overrides APP_WEB_URL: the public site shared links point
+	// at, so moving the domain is a dashboard edit and not a redeploy.
+	KeyAppWebURL            = "app.web_url"
 	KeyFaviconKey           = "app.favicon_key"
 	KeyDefaultAvatarKey     = "app.default_avatar_key"
 	KeyMaxAccountsPerDevice = "auth.max_accounts_per_device"

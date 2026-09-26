@@ -20,6 +20,7 @@ const maxFCMBody = 64 << 10 // service-account JSON is a few KiB
 func (h *handlers) adminBrandingGet(w http.ResponseWriter, _ *http.Request, _ principal) {
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
 		"app_name":            h.settings.AppName(),
+		"web_url":             h.publicWeb(),
 		"favicon_key":         h.settings.FaviconKey(),
 		"default_avatar_key":  h.settings.DefaultAvatarKey(),
 		"referral_code_length":  h.settings.ReferralCodeLength(),
@@ -30,7 +31,10 @@ func (h *handlers) adminBrandingGet(w http.ResponseWriter, _ *http.Request, _ pr
 }
 
 type brandingPutReq struct {
-	AppName            *string `json:"app_name"`
+	AppName *string `json:"app_name"`
+	// WebURL is the public site shared links point at; "" falls back to
+	// APP_WEB_URL.
+	WebURL             *string `json:"web_url"`
 	FaviconKey         *string `json:"favicon_key"`
 	DefaultAvatarKey   *string `json:"default_avatar_key"`
 	ReferralCodeLength *int    `json:"referral_code_length"`
@@ -62,6 +66,20 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 			return
 		}
 		h.settings.Put(settings.KeyAppName, raw)
+	}
+	if req.WebURL != nil {
+		url := strings.TrimRight(strings.TrimSpace(*req.WebURL), "/")
+		if url != "" && !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
+			httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_web_url",
+				"Web URL must start with https:// (or http:// for a local server)."))
+			return
+		}
+		raw, _ := json.Marshal(url)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyAppWebURL, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyAppWebURL, raw)
 	}
 	if req.FaviconKey != nil {
 		key := strings.TrimSpace(*req.FaviconKey)
@@ -127,6 +145,7 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 	}
 	httpx.WriteJSON(w, http.StatusOK, "Settings saved.", map[string]any{
 		"app_name":              h.settings.AppName(),
+		"web_url":               h.publicWeb(),
 		"favicon_key":           h.settings.FaviconKey(),
 		"default_avatar_key":    h.settings.DefaultAvatarKey(),
 		"referral_code_length":  h.settings.ReferralCodeLength(),

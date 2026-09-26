@@ -391,8 +391,25 @@ private fun decodeSampled(context: Context, uri: Uri, maxEdge: Int): Bitmap? = r
     }
 }
 
+/**
+ * Recording, as the camera owner implements it. A preview is not enough for
+ * the create studio: the shutter has to produce a real clip with sound.
+ */
+internal interface VideoRecorder {
+    val recording: Boolean
+
+    /** Writes an MP4 into [file]. False when the camera could not take it. */
+    fun startVideo(file: File, withAudio: Boolean): Boolean
+
+    /** Stops and finalises the clip; false when it is unusable (too short). */
+    fun stopVideo(): Boolean
+}
+
 class TextureHolder {
     @Volatile var view: TextureView? = null
+
+    /** The open camera, while one is bound to this holder's TextureView. */
+    @Volatile internal var camera: VideoRecorder? = null
 
     /** GPU surface grab — never decode frames on the UI thread. */
     fun snapshot(): android.graphics.Bitmap? {
@@ -402,6 +419,14 @@ class TextureHolder {
             tv.bitmap
         }
     }
+
+    internal val recording: Boolean get() = camera?.recording == true
+
+    /** Blocking (MediaRecorder.prepare touches disk): call off the main thread. */
+    internal fun startVideo(file: File, withAudio: Boolean): Boolean =
+        camera?.startVideo(file, withAudio) == true
+
+    internal fun stopVideo(): Boolean = camera?.stopVideo() == true
 }
 
 internal fun mediaReadPerms(): Array<String> =
@@ -451,7 +476,10 @@ fun CameraPreview(
     val context = LocalContext.current
     val session = remember { Camera2Session() }
     DisposableEffect(enabled, front) {
-        onDispose { session.close() }
+        onDispose {
+            if (holder != null && holder.camera === session) holder.camera = null
+            session.close()
+        }
     }
     if (!enabled) {
         Box(modifier.background(fallback))
@@ -462,6 +490,7 @@ fun CameraPreview(
         factory = { ctx ->
             TextureView(ctx).apply {
                 holder?.view = this
+                holder?.camera = session
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
                         session.open(context, this@apply, front)
@@ -480,12 +509,13 @@ fun CameraPreview(
         },
         update = { view ->
             holder?.view = view
+            holder?.camera = session
             if (enabled && view.isAvailable) session.open(context, view, front)
         },
     )
 }
 
-private class Camera2Session {
+private class Camera2Session : VideoRecorder {
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
     private var device: CameraDevice? = null
@@ -495,6 +525,20 @@ private class Camera2Session {
     private var previewH = 1
     private var facingFront = false
     private var displayRot = Surface.ROTATION_0
+
+    // Recording state. The preview surface is kept because a clip is a second
+    // session over the same one: stopping puts the viewfinder straight back.
+    private var appContext: Context? = null
+    private var previewSurface: Surface? = null
+    private var sensorOrientation = 90
+    private var videoSize = Size(1280, 720)
+
+    @Volatile
+    private var recorder: MediaRecorder? = null
+
+    @Volatile
+    override var recording: Boolean = false
+        private set
 
     fun open(context: Context, view: TextureView, front: Boolean) {
         val mgr = context.getSystemService(CameraManager::class.java) ?: return
@@ -515,6 +559,11 @@ private class Camera2Session {
         previewH = size.height
         facingFront = front
         displayRot = rot
+        appContext = context.applicationContext
+        sensorOrientation = runFeature(90) {
+            mgr.getCameraCharacteristics(id).get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        }
+        videoSize = chooseVideoSize(mgr, id, size)
         val ht = HandlerThread("chat-cam").also { it.start() }
         thread = ht
         val h = Handler(ht.looper)
@@ -523,26 +572,137 @@ private class Camera2Session {
         texture.setDefaultBufferSize(size.width, size.height)
         view.setTransform(fillCenter(vw, vh, size.width, size.height, rot, front))
         val surface = Surface(texture)
+        previewSurface = surface
         runFeature(Unit) {
             mgr.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     device = camera
-                    runFeature(Unit) {
-                        val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                            addTarget(surface)
-                        }
-                        camera.createCaptureSession(listOf(surface), object : android.hardware.camera2.CameraCaptureSession.StateCallback() {
-                            override fun onConfigured(session: android.hardware.camera2.CameraCaptureSession) {
-                                capture = session
-                                runFeature(Unit) { session.setRepeatingRequest(req.build(), null, h) }
-                            }
-                            override fun onConfigureFailed(session: android.hardware.camera2.CameraCaptureSession) = Unit
-                        }, h)
-                    }
+                    startPreview(camera, surface, h)
                 }
                 override fun onDisconnected(camera: CameraDevice) { close() }
                 override fun onError(camera: CameraDevice, error: Int) { close() }
             }, h)
+        }
+    }
+
+    private fun startPreview(camera: CameraDevice, surface: Surface, h: Handler) {
+        runFeature(Unit) {
+            val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                addTarget(surface)
+            }
+            camera.createCaptureSession(listOf(surface), object : android.hardware.camera2.CameraCaptureSession.StateCallback() {
+                override fun onConfigured(session: android.hardware.camera2.CameraCaptureSession) {
+                    capture = session
+                    runFeature(Unit) { session.setRepeatingRequest(req.build(), null, h) }
+                }
+                override fun onConfigureFailed(session: android.hardware.camera2.CameraCaptureSession) = Unit
+            }, h)
+        }
+    }
+
+    /**
+     * Starts writing a clip. The encoder surface joins the preview in one new
+     * session, so the viewfinder never blanks while recording.
+     */
+    override fun startVideo(file: File, withAudio: Boolean): Boolean {
+        if (recording || recorder != null) return false
+        val camera = device ?: return false
+        val h = handler ?: return false
+        val preview = previewSurface ?: return false
+        val ctx = appContext ?: return false
+        val rec = buildRecorder(ctx, file, withAudio) ?: return false
+        recorder = rec
+        val target = rec.surface
+        val started = runFeature(false) {
+            val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                addTarget(preview)
+                addTarget(target)
+            }
+            camera.createCaptureSession(
+                listOf(preview, target),
+                object : android.hardware.camera2.CameraCaptureSession.StateCallback() {
+                    override fun onConfigured(session: android.hardware.camera2.CameraCaptureSession) {
+                        capture = session
+                        runFeature(Unit) { session.setRepeatingRequest(req.build(), null, h) }
+                        // Frames only count from here; starting the encoder
+                        // earlier writes a clip with a stalled first second.
+                        if (runFeature(false) { rec.start(); true }) recording = true else dropRecorder()
+                    }
+                    override fun onConfigureFailed(session: android.hardware.camera2.CameraCaptureSession) {
+                        dropRecorder()
+                        startPreview(camera, preview, h)
+                    }
+                },
+                h,
+            )
+            true
+        }
+        if (!started) dropRecorder()
+        return started
+    }
+
+    override fun stopVideo(): Boolean {
+        val rec = recorder ?: return false
+        val wasRecording = recording
+        recording = false
+        recorder = null
+        // stop() throws when the encoder never got a frame (a tap-length
+        // "recording"); the file is then unusable and the caller is told.
+        val ok = runFeature(false) { rec.stop(); true } && wasRecording
+        runFeature(Unit) { rec.reset() }
+        runFeature(Unit) { rec.release() }
+        val camera = device
+        val preview = previewSurface
+        val h = handler
+        if (camera != null && preview != null && h != null) startPreview(camera, preview, h)
+        return ok
+    }
+
+    private fun dropRecorder() {
+        val rec = recorder ?: return
+        recorder = null
+        recording = false
+        runFeature(Unit) { rec.reset() }
+        runFeature(Unit) { rec.release() }
+    }
+
+    private fun buildRecorder(context: Context, file: File, withAudio: Boolean): MediaRecorder? = runFeature(null) {
+        val rec = if (Build.VERSION.SDK_INT >= 31) {
+            MediaRecorder(context)
+        } else {
+            @Suppress("DEPRECATION")
+            MediaRecorder()
+        }
+        if (withAudio) rec.setAudioSource(MediaRecorder.AudioSource.CAMCORDER)
+        rec.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+        rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+        rec.setOutputFile(file.absolutePath)
+        rec.setVideoSize(videoSize.width, videoSize.height)
+        rec.setVideoFrameRate(30)
+        rec.setVideoEncodingBitRate(bitrateFor(videoSize))
+        rec.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+        if (withAudio) {
+            rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            rec.setAudioEncodingBitRate(128_000)
+            rec.setAudioSamplingRate(44_100)
+        }
+        rec.setOrientationHint(orientationHint())
+        rec.prepare()
+        rec
+    }
+
+    /** Upright playback everywhere: the sensor's rotation against the screen's. */
+    private fun orientationHint(): Int {
+        val degrees = when (displayRot) {
+            Surface.ROTATION_90 -> 90
+            Surface.ROTATION_180 -> 180
+            Surface.ROTATION_270 -> 270
+            else -> 0
+        }
+        return if (facingFront) {
+            (sensorOrientation + degrees) % 360
+        } else {
+            (sensorOrientation - degrees + 360) % 360
         }
     }
 
@@ -560,6 +720,14 @@ private class Camera2Session {
      */
     fun close() {
         openedKey = null
+        // A clip in flight is finalised rather than abandoned: the file is
+        // already on disk and the encoder holds a surface we are about to
+        // drop. The preview is cleared first so stopping does not rebuild a
+        // session we are in the middle of tearing down.
+        previewSurface = null
+        if (recorder != null) {
+            if (recording) stopVideo() else dropRecorder()
+        }
         val cap = capture
         val dev = device
         val ht = thread
@@ -602,6 +770,32 @@ private class Camera2Session {
             }
             ?: sizes.first()
     }
+
+    /**
+     * The encoder takes its own set of sizes, not the preview's. Pick the one
+     * closest to the preview's shape at 1080p or below — above that a mid
+     * device drops frames and the upload is pointlessly large.
+     */
+    private fun chooseVideoSize(mgr: CameraManager, id: String, preview: Size): Size = runFeature(preview) {
+        val map = mgr.getCameraCharacteristics(id).get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?: return@runFeature preview
+        val sizes = map.getOutputSizes(MediaRecorder::class.java) ?: return@runFeature preview
+        val target = preview.width.toFloat() / preview.height.coerceAtLeast(1)
+        sizes
+            .filter { maxOf(it.width, it.height) <= 1920 }
+            .maxWithOrNull(
+                compareBy(
+                    { -kotlin.math.abs(it.width.toFloat() / it.height.coerceAtLeast(1) - target) },
+                    { it.width.toLong() * it.height },
+                ),
+            )
+            ?: sizes.first()
+    }
+}
+
+private fun bitrateFor(size: Size): Int {
+    val pixels = size.width.toLong() * size.height
+    return (pixels * 4L).coerceIn(2_000_000L, 12_000_000L).toInt()
 }
 
 private fun fillCenter(viewW: Int, viewH: Int, bufW: Int, bufH: Int, rotation: Int, front: Boolean): Matrix {

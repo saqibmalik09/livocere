@@ -316,6 +316,20 @@ class MediaApi internal constructor(private val api: ApiClient) {
         authenticated = true,
     ) { PostPage.from(it) }
 
+    /** The owner's own tabs: posts they liked, or saved for later. */
+    suspend fun liked(before: Long = 0, limit: Int = 24): ApiResponse<PostPage> = reacted("liked", before, limit)
+
+    suspend fun saved(before: Long = 0, limit: Int = 24): ApiResponse<PostPage> = reacted("saved", before, limit)
+
+    private suspend fun reacted(tab: String, before: Long, limit: Int): ApiResponse<PostPage> = api.get(
+        "/v1/posts/$tab",
+        buildMap {
+            put("limit", limit.toString())
+            if (before > 0) put("before", before.toString())
+        },
+        authenticated = true,
+    ) { PostPage.from(it) }
+
     suspend fun byUser(userId: Long, before: Long = 0, limit: Int = 24): ApiResponse<PostPage> = api.get(
         "/v1/users/$userId/posts",
         buildMap {

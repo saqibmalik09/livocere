@@ -146,6 +146,18 @@ class Copy(private val lang: String) {
         const val GiftRecordTo = "gift_record.to"
         const val GiftRecordApply = "gift_record.apply"
         const val GiftRecordBadDate = "gift_record.bad_date"
+        const val ProfileShareTitle = "profile.share_title"
+        const val ProfileShareTagline = "profile.share_tagline"
+        const val ProfileShareCopy = "profile.share_copy"
+        const val ProfileShareSave = "profile.share_save"
+        const val ProfileShareSaved = "profile.share_saved"
+        const val ProfileShareSaveFailed = "profile.share_save_failed"
+        const val ProfileShareLinkCopied = "profile.share_link_copied"
+        const val ProfileShareLinkPending = "profile.share_link_pending"
+        const val ProfileNoLiked = "profile.no_liked"
+        const val ProfileNoSaved = "profile.no_saved"
+        const val ProfileNoPrivate = "profile.no_private"
+        const val ProfileReceivingEmpty = "profile.receiving_empty"
         const val TxnTitle = "txn.title"
         const val TxnSpent = "txn.spent"
         const val TxnEarned = "txn.earned"
@@ -294,6 +306,8 @@ class Copy(private val lang: String) {
         const val CreateTitle = "create.title"
         const val CreateBody = "create.body"
         const val CreateAddSound = "create.add_sound"
+        const val CreateClipTooShort = "create.clip_too_short"
+        const val CreateCameraBusy = "create.camera_busy"
         const val CreatePost = "create.post"
         const val CreateGoLive = "create.go_live"
         const val CreateGoLiveTitle = "create.go_live_title"
@@ -862,6 +876,18 @@ private val En = mapOf(
     Copy.GiftRecordTo to "To (YYYY-MM-DD)",
     Copy.GiftRecordApply to "Show",
     Copy.GiftRecordBadDate to "Enter dates as YYYY-MM-DD.",
+    Copy.ProfileShareTitle to "Share profile",
+    Copy.ProfileShareTagline to "Follow me on {app}",
+    Copy.ProfileShareCopy to "Copy link",
+    Copy.ProfileShareSave to "Save card",
+    Copy.ProfileShareSaved to "Saved to your gallery",
+    Copy.ProfileShareSaveFailed to "Couldn't save the card",
+    Copy.ProfileShareLinkCopied to "Profile link copied",
+    Copy.ProfileShareLinkPending to "Your link isn't ready yet. Try again in a moment.",
+    Copy.ProfileNoLiked to "Videos you like will show up here",
+    Copy.ProfileNoSaved to "Nothing saved for later yet",
+    Copy.ProfileNoPrivate to "No private posts",
+    Copy.ProfileReceivingEmpty to "No gifts received in this period",
     Copy.TxnTitle to "Transaction history",
     Copy.TxnSpent to "Spent",
     Copy.TxnEarned to "Received",
@@ -1010,6 +1036,8 @@ private val En = mapOf(
     Copy.CreateTitle to "Create",
     Copy.CreateBody to "Shoot, upload, or go live.",
     Copy.CreateAddSound to "Add sound",
+    Copy.CreateClipTooShort to "Hold a little longer to record a clip",
+    Copy.CreateCameraBusy to "Couldn't start recording. Try again.",
     Copy.CreatePost to "Post",
     Copy.CreateGoLive to "Live",
     Copy.CreateGoLiveTitle to "Live",

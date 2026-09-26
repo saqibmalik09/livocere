@@ -384,17 +384,22 @@ object FeedRepo {
             if (like) p.copy(liked = on, likeCount = (p.likeCount + if (on) 1 else -1).coerceAtLeast(0))
             else p.copy(saved = on, saveCount = (p.saveCount + if (on) 1 else -1).coerceAtLeast(0))
         }
+        // The owner's Liked and Saved tabs are these rows: they move now, and
+        // roll back with the feed card if the server refuses.
+        LiveFeed.emitReaction(id, like, on)
         scope.launch {
             val r = if (like) Xani.media.like(id, on) else Xani.media.save(id, on)
             val ack = r.value
             if (ack != null) {
                 patch(id) { p -> if (like) p.copy(liked = ack.on, likeCount = ack.count) else p.copy(saved = ack.on, saveCount = ack.count) }
+                if (ack.on != on) LiveFeed.emitReaction(id, like, ack.on)
             } else if (!r.isSessionExpired) {
                 // Roll back to what the server last told us.
                 patch(id) { p ->
                     if (like) p.copy(liked = before.liked, likeCount = before.likeCount)
                     else p.copy(saved = before.saved, saveCount = before.saveCount)
                 }
+                LiveFeed.emitReaction(id, like, if (like) before.liked else before.saved)
             }
         }
     }

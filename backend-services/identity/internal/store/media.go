@@ -227,6 +227,11 @@ type Post struct {
 const postCols = `id, author_id, kind, coalesce(asset_id,0), caption, visibility, allow_comments, allow_duet, state,
 	like_count, comment_count, save_count, share_count, view_count, created_at, published_at`
 
+// postColsP is postCols qualified for reads that join another table carrying
+// its own created_at (the liked / saved tabs). Keep the two in step.
+const postColsP = `p.id, p.author_id, p.kind, coalesce(p.asset_id,0), p.caption, p.visibility, p.allow_comments, p.allow_duet, p.state,
+	p.like_count, p.comment_count, p.save_count, p.share_count, p.view_count, p.created_at, p.published_at`
+
 func scanPost(row rowScanner) (Post, error) {
 	var p Post
 	err := row.Scan(&p.ID, &p.AuthorID, &p.Kind, &p.AssetID, &p.Caption, &p.Visibility, &p.AllowComments, &p.AllowDuet,

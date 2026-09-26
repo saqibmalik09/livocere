@@ -286,7 +286,7 @@ func serve() error {
 		Handler: api.New(api.Deps{
 			Auth: svc, Settings: cache, Profiles: profiles, Media: mediaSvc, Chat: chatSvc,
 			Games: gamesSvc, Calls: callSvc, Live: liveSvc, LiveCovers: covers, GiftAssets: giftAssets,
-			Store: st, IDs: ids.Next, MediaBase: cfg.Media.PublicBase, Levels: levelSvc,
+			Store: st, IDs: ids.Next, MediaBase: cfg.Media.PublicBase, WebBase: cfg.WebBase, Levels: levelSvc,
 			ReconnectGrace: time.Duration(rtc.ReconnectGraceSec) * time.Second,
 		}),
 		// Header read stays tight so slowloris cannot hold sockets open.

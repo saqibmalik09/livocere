@@ -24,6 +24,13 @@ import kotlinx.coroutines.launch
  * present; that lets a store subscribe once at startup and only pay for the
  * socket while something on screen (or a pending post) needs freshness.
  */
+/**
+ * The owner turned a like or a save on or off. Their "Liked" and "Saved" tabs
+ * are lists of exactly these rows, so they move with the tap rather than
+ * waiting for the next time the tab is opened.
+ */
+data class PostReaction(val postId: Long, val like: Boolean, val on: Boolean)
+
 object LiveFeed {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -39,6 +46,7 @@ object LiveFeed {
     private val _postsGone = bus<Long>()
     private val _counts = bus<PostCountsEvent>()
     private val _profileViews = bus<Long>()
+    private val _reactions = bus<PostReaction>()
     private val _resync = bus<Unit>()
     private val _chat = MutableSharedFlow<ChatEvent>(
         replay = 0,
@@ -83,6 +91,13 @@ object LiveFeed {
 
     /** Somebody opened this account's profile: the new visit count. */
     val profileViews: SharedFlow<Long> = _profileViews
+
+    /** A like or save this device just made, wherever it was made. */
+    val reactions: SharedFlow<PostReaction> = _reactions
+
+    fun emitReaction(postId: Long, like: Boolean, on: Boolean) {
+        _reactions.tryEmit(PostReaction(postId, like, on))
+    }
 
     /** Fired when the server says the client fell behind: re-read, do not patch. */
     val resync: SharedFlow<Unit> = _resync

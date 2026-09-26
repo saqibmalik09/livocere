@@ -44,6 +44,9 @@ type handlers struct {
 	// mediaBase is the public prefix clients put in front of relative media
 	// keys; reported in /v1/config, never stored in a row.
 	mediaBase string
+	// webBase is the public site shared links point at, from APP_WEB_URL. The
+	// dashboard can override it (app.web_url) without a redeploy.
+	webBase string
 	// reconnectGrace is the one "Reconnecting…" budget every call and live
 	// viewer shares, so no side gives up before the other.
 	reconnectGrace time.Duration
@@ -65,6 +68,7 @@ type Deps struct {
 	Store          *store.Store
 	IDs            func() int64
 	MediaBase      string
+	WebBase        string
 	ReconnectGrace time.Duration
 }
 
@@ -75,7 +79,8 @@ func New(d Deps) http.Handler {
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
 		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, covers: d.LiveCovers,
 		gifts: d.GiftAssets, levels: d.Levels, store: d.Store, ids: d.IDs,
-		mediaBase: d.MediaBase, reconnectGrace: d.ReconnectGrace,
+		mediaBase: d.MediaBase, webBase: strings.TrimRight(d.WebBase, "/"),
+		reconnectGrace: d.ReconnectGrace,
 	}
 
 	// Limits are per IP+route. Codes and password attempts are the cheapest
@@ -167,6 +172,9 @@ func New(d Deps) http.Handler {
 	post("/v1/media/uploads/{id}/abort", loginLimit, h.authed(h.mediaAbort))
 	post("/v1/posts/text", loginLimit, h.authed(h.postText))
 	get("/v1/posts/mine", readLimit, h.authed(h.postsMine))
+	// The owner's own tabs, newest reaction first.
+	get("/v1/posts/liked", readLimit, h.authed(h.postsLiked))
+	get("/v1/posts/saved", readLimit, h.authed(h.postsSaved))
 	get("/v1/posts/{id}", readLimit, h.authed(h.postGet))
 	get("/v1/users/{id}/posts", readLimit, h.authed(h.postsByUser))
 	// An author editing or retiring their own post. Both are scoped to the

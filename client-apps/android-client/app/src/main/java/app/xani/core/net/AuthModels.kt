@@ -192,6 +192,8 @@ data class AppConfig(
     val codeResendSeconds: Int,
     /** Public prefix for relative media keys. Never stored in rows. */
     val mediaBaseUrl: String = "",
+    /** The site a shared link points at, e.g. https://example.com. */
+    val webBaseUrl: String = "",
     val maxVideoSeconds: Int = 600,
     val maxVideoMb: Int = 2048,
     val maxImageMb: Int = 25,
@@ -205,6 +207,7 @@ data class AppConfig(
             sessionHours = json.int("session_hours", 72),
             codeResendSeconds = json.int("code_resend_seconds", 60),
             mediaBaseUrl = json.str("media_base_url").trimEnd('/'),
+            webBaseUrl = json.str("web_base_url").trimEnd('/'),
             maxVideoSeconds = json.int("media_max_video_seconds", 600),
             maxVideoMb = json.int("media_max_video_mb", 2048),
             maxImageMb = json.int("media_max_image_mb", 25),

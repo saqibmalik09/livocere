@@ -2,12 +2,20 @@ package api
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"xani.dev/identity/internal/auth"
 	"xani.dev/identity/internal/media"
+	"xani.dev/identity/internal/settings"
 	"xani.dev/pkg/httpx"
 )
+
+// publicWeb is the site shared links point at: APP_WEB_URL, overridable from
+// the dashboard (app.web_url) so a domain move needs no redeploy.
+func (h *handlers) publicWeb() string {
+	return strings.TrimRight(h.settings.String(settings.KeyAppWebURL, h.webBase), "/")
+}
 
 // config is the public bootstrap. The app name comes from app_settings, so
 // rebranding is a dashboard UPDATE and never a client release.
@@ -25,6 +33,9 @@ func (h *handlers) config(w http.ResponseWriter, r *http.Request) {
 		"session_slide":           auth.RefreshSlide(),
 		"code_resend_seconds":     h.settings.Int("auth.code_resend_seconds", 60),
 		"max_accounts_per_device": h.settings.MaxAccountsPerDevice(),
+		// The public site a shared link points at. Apps build profile and post
+		// links from it, so the brand's domain is never compiled into a client.
+		"web_base_url":            h.publicWeb(),
 		// Media: rows and events carry relative keys; the app prefixes this.
 		// Limits are here so the app rejects an oversize file before uploading.
 		"media_base_url":          h.mediaBase,

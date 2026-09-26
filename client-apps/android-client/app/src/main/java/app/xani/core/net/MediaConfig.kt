@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.withLock
 object MediaConfig {
     private const val PREFS = "xani.media"
     private const val KEY_BASE = "base"
+    private const val KEY_WEB = "web"
     private const val KEY_VIDEO_SEC = "video_sec"
     private const val KEY_VIDEO_MB = "video_mb"
     private const val KEY_IMAGE_MB = "image_mb"
@@ -33,6 +34,15 @@ object MediaConfig {
 
     @Volatile
     var baseUrl: String = ""
+        private set
+
+    /**
+     * The public site shared links point at, as the deployment set it. Empty
+     * until `/v1/config` has answered once — a share sheet with nothing to
+     * share is better than one carrying somebody else's domain.
+     */
+    @Volatile
+    var webBaseUrl: String = ""
         private set
 
     @Volatile
@@ -59,6 +69,7 @@ object MediaConfig {
         val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs = p
         baseUrl = p.getString(KEY_BASE, "").orEmpty()
+        webBaseUrl = p.getString(KEY_WEB, "").orEmpty()
         maxVideoSeconds = p.getInt(KEY_VIDEO_SEC, 600)
         maxVideoBytes = p.getInt(KEY_VIDEO_MB, DEFAULT_MB.toInt()).toLong() shl 20
         maxImageBytes = p.getInt(KEY_IMAGE_MB, DEFAULT_MB.toInt()).toLong() shl 20
@@ -76,6 +87,13 @@ object MediaConfig {
         return "$base/$key"
     }
 
+    /** The public link to a profile, or empty when the server has not said. */
+    fun profileLink(username: String): String {
+        val base = webBaseUrl
+        if (base.isEmpty() || username.isEmpty()) return ""
+        return "$base/@$username"
+    }
+
     /** Re-reads config. Collapses concurrent callers. */
     suspend fun refresh(): Boolean = refreshing.withLock {
         val cfg = Xani.auth.config().value ?: return false
@@ -85,12 +103,14 @@ object MediaConfig {
 
     fun remember(cfg: AppConfig) {
         if (cfg.mediaBaseUrl.isNotEmpty()) baseUrl = cfg.mediaBaseUrl
+        if (cfg.webBaseUrl.isNotEmpty()) webBaseUrl = cfg.webBaseUrl
         maxVideoSeconds = cfg.maxVideoSeconds
         maxVideoBytes = cfg.maxVideoMb.toLong() shl 20
         maxImageBytes = cfg.maxImageMb.toLong() shl 20
         maxCaption = cfg.maxCaption
         prefs?.edit()
             ?.putString(KEY_BASE, baseUrl)
+            ?.putString(KEY_WEB, webBaseUrl)
             ?.putInt(KEY_VIDEO_SEC, cfg.maxVideoSeconds)
             ?.putInt(KEY_VIDEO_MB, cfg.maxVideoMb)
             ?.putInt(KEY_IMAGE_MB, cfg.maxImageMb)

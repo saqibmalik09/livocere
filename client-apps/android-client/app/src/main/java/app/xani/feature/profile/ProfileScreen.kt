@@ -65,6 +65,7 @@ import app.xani.feature.home.PostViewer
 import app.xani.feature.inbox.InboxController
 import app.xani.feature.main.LocalFeedBottomReserve
 import app.xani.i18n.Copy
+import app.xani.ui.components.Spinner
 import app.xani.ui.components.XaniMark
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -97,6 +98,7 @@ fun ProfileScreen(
             if (authState is AuthState.SignedOut) {
                 ProfileStore.signedOut()
                 MyPosts.signedOut()
+                ReactedPosts.signedOut()
                 AvatarStore.signedOut()
                 InboxController.shared.signedOut()
             }
@@ -167,23 +169,44 @@ fun ProfileScreen(
     }
 
     val mine by MyPosts.state.collectAsState()
+    val liked by ReactedPosts.Liked.state.collectAsState()
+    val saved by ReactedPosts.Saved.state.collectAsState()
+    // The reaction tabs are separate lists on the server; they are read when
+    // the user asks for them, not on every profile open.
+    LaunchedEffect(filter) {
+        when (filter) {
+            ProfileFilter.Liked -> ReactedPosts.Liked.open()
+            ProfileFilter.Saved -> ReactedPosts.Saved.open()
+            else -> Unit
+        }
+    }
+    val tab = when (filter) {
+        ProfileFilter.Liked -> liked
+        ProfileFilter.Saved -> saved
+        else -> null
+    }
 
     // A post can go away while the app is showing it â€” deleted here, or on the
     // user's other device. Close whatever is pointing at it rather than leave a
     // viewer playing a post that no longer exists.
     LaunchedEffect(mine.raw) {
-        viewing?.let { if (it.id !in mine.raw) viewing = null }
+        // Only the owner's own posts leave through this grid; a liked or saved
+        // cell belongs to somebody else and is closed by the post bus instead.
+        viewing?.let { if (it.authorId == ProfileStore.currentUserId && it.id !in mine.raw) viewing = null }
         acting?.let { if (it.id !in mine.raw) acting = null }
         editing?.let { if (it.id !in mine.raw) editing = null }
     }
-    val posts = remember(mine.items, sort, filter) {
+    val posts = remember(mine.items, liked.items, saved.items, sort, filter) {
         val raw = when (filter) {
             ProfileFilter.Posts -> mine.items.filter { !it.isPrivate }
             ProfileFilter.Private -> mine.items.filter { it.isPrivate }
-            else -> emptyList()
+            ProfileFilter.Liked -> liked.items
+            ProfileFilter.Saved -> saved.items
         }
         if (sort == ProfileSort.Popular) raw.sortedByDescending { it.rank } else raw
     }
+    // Which list a tapped cell comes from, so the viewer opens with no re-read.
+    val cells = tab?.raw ?: mine.raw
 
     Box(Modifier.fillMaxSize().background(ProfileTokens.Bg)) {
         LazyVerticalGrid(
@@ -212,6 +235,7 @@ fun ProfileScreen(
                     onSort = { sort = it },
                     onDrawer = { drawer = true },
                     onEdit = { route = ProfileRoute.Edit },
+                    onShare = { route = ProfileRoute.Share },
                     onCopied = { toast = copy.t(Copy.ProfileCopied) },
                     onStats = {
                         statsKind = it
@@ -219,10 +243,24 @@ fun ProfileScreen(
                     },
                 )
             }
-            if (posts.isEmpty() && mine.loaded && filter == ProfileFilter.Posts) {
+            val loaded = tab?.loaded ?: mine.loaded
+            if (posts.isEmpty() && !loaded) {
+                item(span = { GridItemSpan(3) }, key = "loading") {
+                    Box(Modifier.fillMaxWidth().padding(vertical = rdp(40)), contentAlignment = Alignment.Center) {
+                        Spinner(rdp(22), ProfileTokens.Muted)
+                    }
+                }
+            } else if (posts.isEmpty()) {
                 item(span = { GridItemSpan(3) }, key = "empty") {
                     XaniText(
-                        copy.t(Copy.ProfileNoPosts),
+                        copy.t(
+                            when (filter) {
+                                ProfileFilter.Liked -> Copy.ProfileNoLiked
+                                ProfileFilter.Saved -> Copy.ProfileNoSaved
+                                ProfileFilter.Private -> Copy.ProfileNoPrivate
+                                ProfileFilter.Posts -> Copy.ProfileNoPosts
+                            },
+                        ),
                         Type.Caption,
                         color = ProfileTokens.Muted,
                         align = TextAlign.Center,
@@ -232,13 +270,23 @@ fun ProfileScreen(
             }
             items(posts, key = { it.id }) { post ->
                 // Ask for the next page while the last row is still off-screen.
-                if (post.id == posts.lastOrNull()?.id) LaunchedEffect(post.id) { MyPosts.loadMore() }
+                if (post.id == posts.lastOrNull()?.id) {
+                    LaunchedEffect(post.id, filter) {
+                        when (filter) {
+                            ProfileFilter.Liked -> ReactedPosts.Liked.loadMore()
+                            ProfileFilter.Saved -> ReactedPosts.Saved.loadMore()
+                            else -> MyPosts.loadMore()
+                        }
+                    }
+                }
                 PostCell(
                     post = post,
                     device = device,
                     copy = copy,
-                    onOpen = { if (post.state == "live") viewing = mine.raw[post.id] },
-                    onActions = { mine.raw[post.id]?.let { acting = it } },
+                    onOpen = { if (post.state == "live") viewing = cells[post.id] },
+                    // Edit and delete are the author's, so a liked or saved
+                    // post that belongs to somebody else has no hold menu.
+                    onActions = { cells[post.id]?.let { if (it.authorId == ProfileStore.currentUserId) acting = it } },
                 )
             }
         }
@@ -295,7 +343,6 @@ fun ProfileScreen(
             ProfileRoute.Stats -> ProfileStatsScreen(
                 copy = copy,
                 kind = statsKind,
-                snapshot = snapshot,
                 onBack = { route = ProfileRoute.Home },
             )
             ProfileRoute.Visits -> ProfileVisitsScreen(
@@ -318,6 +365,12 @@ fun ProfileScreen(
             ProfileRoute.Withdraw -> WithdrawScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
+            )
+            ProfileRoute.Share -> ProfileShareScreen(
+                copy = copy,
+                snapshot = snapshot,
+                onBack = { route = ProfileRoute.Home },
+                onToast = { toast = it },
             )
             ProfileRoute.Home -> Unit
         }
@@ -431,6 +484,7 @@ private fun ProfileHeader(
     onSort: (ProfileSort) -> Unit,
     onDrawer: () -> Unit,
     onEdit: () -> Unit,
+    onShare: () -> Unit,
     onCopied: () -> Unit,
     onStats: (ProfileStatsKind) -> Unit,
 ) {
@@ -473,7 +527,7 @@ private fun ProfileHeader(
                     .clip(CircleShape)
                     .background(ProfileTokens.Bg2)
                     .border(rdp(1), ProfileTokens.Border, CircleShape)
-                    .pressable(onClick = { }),
+                    .pressable(onClick = onShare),
                 contentAlignment = Alignment.Center,
             ) { ProfileIco.Share(ProfileTokens.Text, rdp(18)) }
             Spacer(Modifier.width(rdp(8)))
@@ -598,16 +652,12 @@ private fun ProfileHeader(
                 horizontalArrangement = Arrangement.spacedBy(rdp(8)),
             ) {
                 Pill(copy.t(Copy.ProfileEdit), Modifier.weight(1f), onClick = onEdit)
-                Pill(copy.t(Copy.ProfileShare), Modifier.weight(1f), onClick = { }, leading = { ProfileIco.ShareMini(ProfileTokens.Text) })
-                Box(
-                    modifier = Modifier
-                        .size(rdp(38))
-                        .clip(RoundedCornerShape(rdp(10)))
-                        .background(ProfileTokens.Bg2)
-                        .border(rdp(1), ProfileTokens.BorderStrong, RoundedCornerShape(rdp(10)))
-                        .pressable(onClick = { }),
-                    contentAlignment = Alignment.Center,
-                ) { ProfileIco.Qr(ProfileTokens.Text) }
+                Pill(
+                    copy.t(Copy.ProfileShare),
+                    Modifier.weight(1f),
+                    onClick = onShare,
+                    leading = { ProfileIco.ShareMini(ProfileTokens.Text) },
+                )
             }
         }
 

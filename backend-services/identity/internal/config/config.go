@@ -25,6 +25,10 @@ type Config struct {
 	// It is an env flag, not a database setting, so it cannot be turned on in
 	// production by editing app_settings.
 	EchoCodes bool
+	// WebBase is the public site a shared link points at
+	// (https://smilee.online). Apps build profile and post links from it, so
+	// it is deployment truth, never a constant in a client.
+	WebBase string
 
 	Media MediaConfig
 	RTC   RTCConfig
@@ -96,6 +100,7 @@ func Load() (Config, error) {
 		WorkerID:        getint("WORKER_ID", 0),
 		GoogleClientIDs: os.Getenv("GOOGLE_CLIENT_IDS"),
 		EchoCodes:       os.Getenv("AUTH_ECHO_CODES") == "1",
+		WebBase:         strings.TrimRight(os.Getenv("APP_WEB_URL"), "/"),
 		Media: MediaConfig{
 			Store:           getenv("MEDIA_STORE", "fs"),
 			FSRoot:          getenv("MEDIA_FS_ROOT", "/var/lib/xani/media"),
