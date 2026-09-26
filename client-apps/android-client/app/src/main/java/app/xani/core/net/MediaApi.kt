@@ -218,7 +218,11 @@ data class CommentData(
     val parentId: Long,
     val author: PostAuthor,
     val body: String,
+    /** Storage key of an attached picture; empty for a text-only comment. */
+    val imageKey: String,
     val likes: Int,
+    /** Whether the caller has liked this comment (list reads only). */
+    val liked: Boolean,
     val createdAt: String,
 ) {
     companion object {
@@ -228,7 +232,9 @@ data class CommentData(
             parentId = json.id("parent_id"),
             author = PostAuthor.from(json.obj("author")),
             body = json.str("body"),
+            imageKey = json.str("image_key"),
             likes = json.int("likes"),
+            liked = json.bool("liked"),
             createdAt = json.str("created_at"),
         )
     }
@@ -406,11 +412,26 @@ class MediaApi internal constructor(private val api: ApiClient) {
         api.delete("/v1/posts/$postId", authenticated = true) { it.id("post_id").takeIf { id -> id > 0 } ?: postId }
 
     /** Returns the stored comment and the post's new comment count. */
-    suspend fun comment(postId: Long, body: String, parentId: Long = 0): ApiResponse<Pair<CommentData, Int>> = api.post(
+    suspend fun comment(postId: Long, body: String, parentId: Long = 0, imageKey: String = ""): ApiResponse<Pair<CommentData, Int>> = api.post(
         "/v1/posts/$postId/comments",
-        jsonOf("body" to body, "parent_id" to (if (parentId > 0) parentId.toString() else null)),
+        jsonOf(
+            "body" to body,
+            "parent_id" to (if (parentId > 0) parentId.toString() else null),
+            "image_key" to imageKey.ifEmpty { null },
+        ),
         authenticated = true,
     ) { data -> CommentData.from(data.obj("comment") ?: JSONObject()) to data.int("count") }
+
+    /** Likes or unlikes one comment; answers the true count. */
+    suspend fun likeComment(postId: Long, commentId: Long, on: Boolean): ApiResponse<Int> = api.post(
+        "/v1/posts/$postId/comments/$commentId/like",
+        jsonOf("on" to on),
+        authenticated = true,
+    ) { it.int("likes") }
+
+    /** Uploads a comment picture the device already downscaled; answers its key. */
+    suspend fun putCommentImage(jpeg: ByteArray): ApiResponse<String> =
+        api.putBytes("/v1/comments/image", jpeg, contentType = "image/jpeg") { it.str("image_key") }
 
     /**
      * The per-post realtime channel while a comment sheet is open: new comments
@@ -421,10 +442,12 @@ class MediaApi internal constructor(private val api: ApiClient) {
         postId: Long,
         onComment: (CommentData, Int) -> Unit,
         onCounts: (JSONObject) -> Unit,
+        onCommentLike: (Long, Int) -> Unit = { _, _ -> },
     ) = api.stream("/v1/posts/$postId/stream") { name, json ->
         val data = json.obj("data") ?: JSONObject()
         when (name) {
             "comment" -> data.obj("comment")?.let { onComment(CommentData.from(it), data.int("count")) }
+            "comment_like" -> onCommentLike(data.id("comment_id"), data.int("likes"))
             "counts" -> onCounts(data)
         }
     }

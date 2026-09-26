@@ -35,6 +35,7 @@ class Copy(private val lang: String) {
         const val Home2x = "home.speed_2x"
         const val HomeCommentsCount = "home.comments_count"
         const val HomeReply = "home.reply"
+        const val HomeReplyingTo = "home.replying_to"
         const val HomeViewReplies = "home.view_replies"
         const val HomeAddComment = "home.add_comment"
         const val HomeSortTop = "home.sort_top"
@@ -800,6 +801,7 @@ private val En = mapOf(
     Copy.Home2x to "2×",
     Copy.HomeCommentsCount to "{n} comments",
     Copy.HomeReply to "Reply",
+    Copy.HomeReplyingTo to "Replying to {name}",
     Copy.HomeViewReplies to "View {n} replies",
     Copy.HomeAddComment to "Add comment…",
     Copy.HomeSortTop to "Top comments",

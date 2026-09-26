@@ -34,6 +34,7 @@ import app.xani.core.net.StickerData
 import app.xani.core.net.Xani
 import app.xani.feature.call.rtc.RtcEngineFactory
 import app.xani.feature.profile.ProfileStore
+import app.xani.feature.social.FrameStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -908,6 +909,10 @@ object LiveSession {
         val target = to?.takeIf { it.id != 0L && it.id != ProfileStore.currentUserId }
         val clientId = UUID.randomUUID().toString()
         val me = ProfileStore.state.value
+        // My worn frame and badge dress the optimistic bubble; the server echo
+        // settles the line with the same values, so nothing flickers.
+        val myFrame = FrameStore.frames.value[ProfileStore.currentUserId]
+        val myBadge = FrameStore.badges.value[ProfileStore.currentUserId]
         val optimistic = LiveChatData(
             id = 0L,
             roomId = ui.roomId,
@@ -922,6 +927,10 @@ object LiveSession {
                     LiveRole.Guest -> "guest"
                     LiveRole.Viewer -> "viewer"
                 },
+                frameUrl = myFrame?.url.orEmpty(),
+                frameMime = myFrame?.mime.orEmpty(),
+                badgeUrl = myBadge?.url.orEmpty(),
+                badgeMime = myBadge?.mime.orEmpty(),
             ),
             text = body,
             atMs = System.currentTimeMillis(),
@@ -1029,6 +1038,12 @@ object LiveSession {
             is CallEvent.LiveMods -> if (e.roomId == ui.roomId) {
                 update { it.copy(mods = if (e.mod) it.mods + e.user.id else it.mods - e.user.id) }
                 if (e.user.id == ProfileStore.currentUserId) _notices.tryEmit(LiveNotice(if (e.mod) "made_mod" else "mod_removed"))
+            }
+            // Entrances arrive on the per-user stream (the room fanout targets
+            // each person's own channel), so this is where everyone — including
+            // the person walking in — actually hears about them.
+            is CallEvent.LiveEnter -> if (e.enter.roomId == ui.roomId && e.enter.entranceUrl.isNotEmpty()) {
+                _entrances.tryEmit(e.enter)
             }
             else -> Unit
         }

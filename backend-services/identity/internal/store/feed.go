@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ─── feed reads ──────────────────────────────────────────────────────────────
@@ -364,50 +365,143 @@ type Comment struct {
 	UserID    int64
 	ParentID  int64
 	Body      string
+	ImageKey  string
 	LikeCount int32
 	CreatedAt time.Time
+}
+
+// CommentRefs is who a new comment concerns besides its writer — the post's
+// author and, for a reply, the parent comment's author — read in the same
+// transaction so the activity rows it triggers never name a deleted target.
+type CommentRefs struct {
+	PostAuthor   int64
+	ParentAuthor int64
 }
 
 // AddComment inserts a comment and bumps the post counter atomically. Returns
 // the stored comment and every counter, so the realtime event it triggers can
 // repaint the whole rail.
-func (s *Store) AddComment(ctx context.Context, c Comment) (Comment, Counts, error) {
+func (s *Store) AddComment(ctx context.Context, c Comment) (Comment, Counts, CommentRefs, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return Comment{}, Counts{}, err
+		return Comment{}, Counts{}, CommentRefs{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var state int16
 	var allow bool
-	if err := tx.QueryRow(ctx, `SELECT state, allow_comments FROM posts WHERE id = $1 FOR UPDATE`, c.PostID).Scan(&state, &allow); err != nil {
+	var refs CommentRefs
+	if err := tx.QueryRow(ctx, `SELECT state, allow_comments, author_id FROM posts WHERE id = $1 FOR UPDATE`, c.PostID).
+		Scan(&state, &allow, &refs.PostAuthor); err != nil {
 		if noRows(err) {
-			return Comment{}, Counts{}, ErrNotFound
+			return Comment{}, Counts{}, CommentRefs{}, ErrNotFound
 		}
-		return Comment{}, Counts{}, err
+		return Comment{}, Counts{}, CommentRefs{}, err
 	}
 	if state != PostLive {
-		return Comment{}, Counts{}, ErrNotFound
+		return Comment{}, Counts{}, CommentRefs{}, ErrNotFound
 	}
 	if !allow {
-		return Comment{}, Counts{}, ErrCommentsOff
+		return Comment{}, Counts{}, CommentRefs{}, ErrCommentsOff
+	}
+	if c.ParentID != 0 {
+		// A reply hangs off a visible comment on this same post; a stale or
+		// foreign parent quietly becomes a top-level comment instead of a 500.
+		err := tx.QueryRow(ctx,
+			`SELECT user_id FROM post_comments WHERE id = $1 AND post_id = $2 AND state = 1`,
+			c.ParentID, c.PostID).Scan(&refs.ParentAuthor)
+		if noRows(err) {
+			c.ParentID = 0
+		} else if err != nil {
+			return Comment{}, Counts{}, CommentRefs{}, err
+		}
 	}
 	var parent *int64
 	if c.ParentID != 0 {
 		parent = &c.ParentID
 	}
 	if err := tx.QueryRow(ctx,
-		`INSERT INTO post_comments (id, post_id, user_id, parent_id, body) VALUES ($1, $2, $3, $4, $5)
-		 RETURNING created_at`, c.ID, c.PostID, c.UserID, parent, c.Body,
+		`INSERT INTO post_comments (id, post_id, user_id, parent_id, body, image_key) VALUES ($1, $2, $3, $4, $5, $6)
+		 RETURNING created_at`, c.ID, c.PostID, c.UserID, parent, c.Body, c.ImageKey,
 	).Scan(&c.CreatedAt); err != nil {
-		return Comment{}, Counts{}, err
+		return Comment{}, Counts{}, CommentRefs{}, err
 	}
 	counts, err := scanCounts(tx.QueryRow(ctx,
 		`UPDATE posts SET comment_count = comment_count + 1 WHERE id = $1 RETURNING `+countCols, c.PostID))
 	if err != nil {
-		return Comment{}, Counts{}, err
+		return Comment{}, Counts{}, CommentRefs{}, err
 	}
-	return c, counts, tx.Commit(ctx)
+	return c, counts, refs, tx.Commit(ctx)
+}
+
+// SetCommentLike turns one person's like of one comment on or off. Idempotent:
+// liking twice is one row and one count. Returns the new count and the
+// comment's author (for the "liked your comment" notice).
+func (s *Store) SetCommentLike(ctx context.Context, userID, postID, commentID int64, on bool) (likes int32, author int64, changed bool, err error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return 0, 0, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	err = tx.QueryRow(ctx,
+		`SELECT user_id, like_count FROM post_comments WHERE id = $1 AND post_id = $2 AND state = 1 FOR UPDATE`,
+		commentID, postID).Scan(&author, &likes)
+	if noRows(err) {
+		return 0, 0, false, ErrNotFound
+	}
+	if err != nil {
+		return 0, 0, false, err
+	}
+	var tag pgconn.CommandTag
+	if on {
+		tag, err = tx.Exec(ctx,
+			`INSERT INTO comment_likes (comment_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+			commentID, userID)
+	} else {
+		tag, err = tx.Exec(ctx,
+			`DELETE FROM comment_likes WHERE comment_id = $1 AND user_id = $2`, commentID, userID)
+	}
+	if err != nil {
+		return 0, 0, false, err
+	}
+	if tag.RowsAffected() == 0 {
+		// Already in the asked-for state; the count on hand is the truth.
+		return likes, author, false, tx.Commit(ctx)
+	}
+	delta := int32(1)
+	if !on {
+		delta = -1
+	}
+	if err := tx.QueryRow(ctx,
+		`UPDATE post_comments SET like_count = greatest(like_count + $2, 0) WHERE id = $1 RETURNING like_count`,
+		commentID, delta).Scan(&likes); err != nil {
+		return 0, 0, false, err
+	}
+	return likes, author, true, tx.Commit(ctx)
+}
+
+// CommentLikedSet marks which of a page's comments the viewer has liked — one
+// indexed read for the whole sheet.
+func (s *Store) CommentLikedSet(ctx context.Context, viewer int64, ids []int64) (map[int64]bool, error) {
+	out := make(map[int64]bool, len(ids))
+	if viewer == 0 || len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT comment_id FROM comment_likes WHERE user_id = $1 AND comment_id = ANY($2)`, viewer, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
 }
 
 // ListComments pages a post's visible comments, keyset paged.
@@ -422,12 +516,12 @@ func (s *Store) ListComments(ctx context.Context, postID, beforeID int64, limit 
 	if beforeID <= 0 {
 		beforeID = 1<<63 - 1
 	}
-	sql := `SELECT id, post_id, user_id, coalesce(parent_id,0), body, like_count, created_at
+	sql := `SELECT id, post_id, user_id, coalesce(parent_id,0), body, image_key, like_count, created_at
 		 FROM post_comments WHERE post_id = $1 AND state = 1 AND id < $2
 		 ORDER BY id DESC LIMIT $3`
 	args := []any{postID, beforeID, limit}
 	if top {
-		sql = `SELECT id, post_id, user_id, coalesce(parent_id,0), body, like_count, created_at
+		sql = `SELECT id, post_id, user_id, coalesce(parent_id,0), body, image_key, like_count, created_at
 		 FROM post_comments
 		 WHERE post_id = $1 AND state = 1 AND (like_count, id) < ($4, $2)
 		 ORDER BY like_count DESC, id DESC LIMIT $3`
@@ -441,7 +535,7 @@ func (s *Store) ListComments(ctx context.Context, postID, beforeID int64, limit 
 	var out []Comment
 	for rows.Next() {
 		var c Comment
-		if err := rows.Scan(&c.ID, &c.PostID, &c.UserID, &c.ParentID, &c.Body, &c.LikeCount, &c.CreatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.PostID, &c.UserID, &c.ParentID, &c.Body, &c.ImageKey, &c.LikeCount, &c.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

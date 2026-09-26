@@ -1,6 +1,9 @@
 package app.xani.feature.home
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +25,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import app.xani.core.device.DeviceClass
 import app.xani.core.device.rememberReduceMotion
@@ -109,11 +114,30 @@ fun PostViewer(
         }
     }
 
+    // While comments are open the card keeps playing, scaled into the strip the
+    // sheet leaves free on top — same move as the home feed.
+    var commentsClosing by remember { mutableStateOf(false) }
+    val commentsUp = comments && !commentsClosing
+    val cardScale by animateFloatAsState(
+        targetValue = if (commentsUp) 0.40f else 1f,
+        animationSpec = tween(if (commentsUp) 420 else 380, easing = FastOutSlowInEasing),
+        label = "commentShrink",
+    )
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         CompositionLocalProvider(LocalFeedBottomReserve provides 0.dp) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = cardScale
+                        scaleY = cardScale
+                        transformOrigin = TransformOrigin(0.5f, 0f)
+                    },
+            ) {
             FeedPager(
                 posts = listOf(card),
-                active = !comments,
+                active = true,
                 device = device,
                 reduceMotion = reduceMotion,
                 liked = if (card.liked) setOf(card.id) else emptySet(),
@@ -131,7 +155,10 @@ fun PostViewer(
                 onSave = { react(like = false) },
                 onFollow = { FollowStore.set(card.authorId, !following) },
                 onPage = {},
-                onComments = { comments = true },
+                onComments = {
+                    commentsClosing = false
+                    comments = true
+                },
                 onSound = {},
                 onOpenProfile = {
                     // Closes this viewer first: the profile is the destination,
@@ -140,6 +167,7 @@ fun PostViewer(
                     PersonRouter.open(card.authorId)
                 },
             )
+            }
         }
 
         // Close — top-left, over the card.
@@ -161,10 +189,15 @@ fun PostViewer(
                 post = card,
                 comments = allComments[post.id].orEmpty(),
                 copy = copy,
-                onSend = { body -> FeedRepo.addComment(post.id, body) },
+                onSend = { body, parentId, imageKey -> FeedRepo.addComment(post.id, body, parentId, imageKey) },
+                onLikeComment = { commentId -> FeedRepo.toggleCommentLike(post.id, commentId) },
                 onLoadMore = { FeedRepo.loadMoreComments(post.id) },
                 onSort = { order -> FeedRepo.loadComments(post.id, order) },
-                onClose = { comments = false },
+                onClosing = { commentsClosing = true },
+                onClose = {
+                    comments = false
+                    commentsClosing = false
+                },
             )
         }
     }

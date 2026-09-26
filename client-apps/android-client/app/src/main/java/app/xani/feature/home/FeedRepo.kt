@@ -468,12 +468,42 @@ object FeedRepo {
         synchronized(commentJobs) { commentJobs[postId] = job }
     }
 
-    fun addComment(postId: Long, body: String) {
+    fun addComment(postId: Long, body: String, parentId: Long = 0, imageKey: String = "") {
         val text = body.trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty() && imageKey.isEmpty()) return
         scope.launch {
-            val r = Xani.media.comment(postId, text)
+            val r = Xani.media.comment(postId, text, parentId, imageKey)
             r.value?.let { (c, count) -> receiveComment(c, count) }
+        }
+    }
+
+    /**
+     * Flips the caller's heart on one comment: the row moves before the request
+     * leaves, the server count snaps it straight (or back, on failure).
+     */
+    fun toggleCommentLike(postId: Long, commentId: Long) {
+        var turnedOn = false
+        patchComment(postId, commentId) { c ->
+            turnedOn = !c.liked
+            c.copy(liked = turnedOn, likes = (c.likes + if (turnedOn) 1 else -1).coerceAtLeast(0))
+        }
+        scope.launch {
+            val r = Xani.media.likeComment(postId, commentId, turnedOn)
+            val likes = r.value
+            if (likes != null) {
+                patchComment(postId, commentId) { it.copy(likes = likes) }
+            } else if (!r.isSessionExpired) {
+                patchComment(postId, commentId) { c ->
+                    c.copy(liked = !turnedOn, likes = (c.likes + if (turnedOn) -1 else 1).coerceAtLeast(0))
+                }
+            }
+        }
+    }
+
+    private fun patchComment(postId: Long, commentId: Long, f: (FeedComment) -> FeedComment) {
+        _comments.update { m ->
+            val cur = m[postId] ?: return@update m
+            m + (postId to cur.map { if (it.id == commentId) f(it) else it })
         }
     }
 
@@ -487,6 +517,10 @@ object FeedRepo {
             postId,
             onComment = { c, count -> receiveComment(c, count) },
             onCounts = { data -> applyCounts(postId, data) },
+            onCommentLike = { commentId, likes ->
+                // Another viewer's heart: only the number moves; my own flag is mine.
+                patchComment(postId, commentId) { it.copy(likes = likes) }
+            },
         )
     }
 
@@ -708,6 +742,9 @@ object FeedRepo {
             time = relativeTime(c.createdAt),
             likes = c.likes,
             color = paletteFor(c.author.id),
+            parentId = c.parentId,
+            liked = c.liked,
+            imageUrl = if (c.imageKey.isEmpty()) "" else MediaConfig.url(c.imageKey),
             authorId = c.author.id,
             avatarUrl = MediaConfig.url(avatar.ifEmpty { null }),
         )

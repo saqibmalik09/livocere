@@ -305,7 +305,7 @@ func (h *handlers) postComments(w http.ResponseWriter, r *http.Request, p princi
 		return
 	}
 	q := r.URL.Query()
-	items, next, err := h.media.Comments(r.Context(), id, q.Get("cursor"), q.Get("sort"), queryLimit(r, 30, 50))
+	items, next, err := h.media.Comments(r.Context(), p.UserID, id, q.Get("cursor"), q.Get("sort"), queryLimit(r, 30, 50))
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
@@ -357,18 +357,57 @@ func (h *handlers) postComment(w http.ResponseWriter, r *http.Request, p princip
 	var req struct {
 		Body     string `json:"body"`
 		ParentID string `json:"parent_id"`
+		ImageKey string `json:"image_key"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
 	parent, _ := strconv.ParseInt(req.ParentID, 10, 64)
-	view, count, err := h.media.Comment(r.Context(), p.UserID, id, parent, req.Body)
+	view, count, err := h.media.Comment(r.Context(), p.UserID, id, parent, req.Body, req.ImageKey)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"comment": view, "count": count})
+}
+
+// postCommentLike: POST /v1/posts/{id}/comments/{cid}/like body {"on":bool}.
+func (h *handlers) postCommentLike(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	cid, err := strconv.ParseInt(r.PathValue("cid"), 10, 64)
+	if err != nil || cid <= 0 {
+		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "bad_id", "Bad comment id."))
+		return
+	}
+	var req struct {
+		On bool `json:"on"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	likes, err := h.media.CommentLike(r.Context(), p.UserID, id, cid, req.On)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"likes": likes, "on": req.On})
+}
+
+// commentImage: POST /v1/comments/image — the raw picture; answers its key.
+func (h *handlers) commentImage(w http.ResponseWriter, r *http.Request, p principal) {
+	body := http.MaxBytesReader(w, r.Body, (4<<20)+1)
+	key, err := h.media.PutCommentImage(r.Context(), p.UserID, r.Header.Get("Content-Type"), r.ContentLength, body)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Saved.", map[string]any{"image_key": key})
 }
 
 func queryLimit(r *http.Request, def, max int) int {

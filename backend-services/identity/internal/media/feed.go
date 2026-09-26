@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"xani.dev/identity/internal/blob"
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
@@ -233,24 +236,46 @@ type CommentView struct {
 	ParentID  string      `json:"parent_id,omitempty"`
 	Author    *AuthorView `json:"author,omitempty"`
 	Body      string      `json:"body"`
+	ImageKey  string      `json:"image_key,omitempty"`
 	Likes     int32       `json:"likes"`
+	Liked     bool        `json:"liked,omitempty"`
 	CreatedAt string      `json:"created_at"`
 }
 
 // maxCommentRunes matches the CHECK on post_comments.body.
 const maxCommentRunes = 1000
 
-// Comment adds a comment; returns it and the post's new comment count.
-func (s *Service) Comment(ctx context.Context, userID, postID, parentID int64, body string) (CommentView, int32, error) {
+// Activity kinds the comments feature writes onto people's lanes. Same wire
+// contract as the stories lane: kind "activity" on the person's own stream.
+const (
+	ActivityPostComment = "post_comment"  // actor commented on your post ref_id
+	ActivityReply       = "comment_reply" // actor replied to your comment on post ref_id
+	ActivityCommentLike = "comment_like"  // actor liked your comment on post ref_id
+)
+
+// commentImagePrefix roots comment picture keys: comments/{userID}/{ms}.{ext}.
+const commentImagePrefix = "comments"
+
+// maxCommentImage bounds one comment picture; the app downscales to fit.
+const maxCommentImage = 4 << 20
+
+// Comment adds a comment; returns it and the post's new comment count. An
+// image comment may have an empty body; imageKey must come from
+// PutCommentImage under the caller's own prefix.
+func (s *Service) Comment(ctx context.Context, userID, postID, parentID int64, body, imageKey string) (CommentView, int32, error) {
 	body = strings.TrimSpace(body)
-	if body == "" {
+	if imageKey != "" && !ownsCommentImage(userID, imageKey) {
+		return CommentView{}, 0, httpx.E(http.StatusForbidden, "invalid_image", "That picture is not yours to attach.")
+	}
+	if body == "" && imageKey == "" {
 		return CommentView{}, 0, httpx.E(http.StatusUnprocessableEntity, "empty_comment", "Write something first.")
 	}
 	if utf8.RuneCountInString(body) > maxCommentRunes {
 		return CommentView{}, 0, httpx.E(http.StatusUnprocessableEntity, "comment_too_long",
 			fmt.Sprintf("Comments can be up to %d characters.", maxCommentRunes))
 	}
-	c, counts, err := s.st.AddComment(ctx, store.Comment{ID: s.ids(), PostID: postID, UserID: userID, ParentID: parentID, Body: body})
+	c, counts, refs, err := s.st.AddComment(ctx,
+		store.Comment{ID: s.ids(), PostID: postID, UserID: userID, ParentID: parentID, Body: body, ImageKey: imageKey})
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrNotFound):
@@ -269,7 +294,98 @@ func (s *Service) Comment(ctx context.Context, userID, postID, parentID int64, b
 	// and every card on screen gets the whole rail.
 	s.hub.Publish(live.PostTopic(postID), live.Event{Kind: live.KindComment, Rev: c.ID,
 		Data: map[string]any{"comment": views[0], "count": cv.Comments, "counts": cv}})
+	// Activity lane: the post's owner hears about the comment; a reply also
+	// tells the parent comment's writer. When they are the same person the
+	// reply notice alone carries it — one lane row per thing that happened.
+	if c.ParentID != 0 && refs.ParentAuthor != 0 && refs.ParentAuthor != userID {
+		s.notify(ctx, refs.ParentAuthor, ActivityReply, userID, postID)
+	}
+	if refs.PostAuthor != userID && !(c.ParentID != 0 && refs.ParentAuthor == refs.PostAuthor) {
+		s.notify(ctx, refs.PostAuthor, ActivityPostComment, userID, postID)
+	}
 	return views[0], cv.Comments, nil
+}
+
+// CommentLike turns the caller's like of one comment on or off and returns the
+// new count. Everyone with the sheet open sees the number move; the comment's
+// writer gets a lane row the first time someone likes it.
+func (s *Service) CommentLike(ctx context.Context, userID, postID, commentID int64, on bool) (int32, error) {
+	likes, author, changed, err := s.st.SetCommentLike(ctx, userID, postID, commentID, on)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return 0, httpx.E(http.StatusNotFound, "not_found", "That comment is not available.")
+		}
+		return 0, err
+	}
+	if !changed {
+		return likes, nil
+	}
+	s.hub.Publish(live.PostTopic(postID), live.Event{Kind: "comment_like", Rev: time.Now().UnixMilli(),
+		Data: map[string]any{"comment_id": strconv.FormatInt(commentID, 10), "likes": likes}})
+	if on && author != userID {
+		s.notify(ctx, author, ActivityCommentLike, userID, postID)
+	}
+	return likes, nil
+}
+
+// PutCommentImage stores one comment picture and returns its key. Small and
+// synchronous: the app already downscaled to a phone-screen JPEG.
+func (s *Service) PutCommentImage(ctx context.Context, userID int64, mime string, size int64, body io.Reader) (string, error) {
+	if s.blob == nil {
+		return "", httpx.E(http.StatusServiceUnavailable, "storage_unavailable", "Image storage is unavailable. Try again.")
+	}
+	ext, ok := imageMimes[normalizeMime(mime)]
+	if !ok {
+		return "", httpx.E(http.StatusUnsupportedMediaType, "invalid_image", "Send a JPEG, PNG or WebP.")
+	}
+	if size <= 0 {
+		return "", httpx.E(http.StatusLengthRequired, "length_required", "Image length is missing.")
+	}
+	if size > maxCommentImage {
+		return "", httpx.E(http.StatusRequestEntityTooLarge, "too_large",
+			fmt.Sprintf("Comment pictures can be up to %d MB.", maxCommentImage>>20))
+	}
+	key := fmt.Sprintf("%s/%d/%d.%s", commentImagePrefix, userID, time.Now().UnixMilli(), ext)
+	if err := s.blob.Put(ctx, key, io.LimitReader(body, size), size, mime); err != nil {
+		return "", httpx.E(http.StatusServiceUnavailable, "storage_unavailable", "Image storage is unavailable. Try again.")
+	}
+	return key, nil
+}
+
+func ownsCommentImage(userID int64, key string) bool {
+	return strings.HasPrefix(key, fmt.Sprintf("%s/%d/", commentImagePrefix, userID)) && blob.ValidKey(key)
+}
+
+// notify writes one activity row and pushes it on the person's stream — the
+// same wire shape the stories lane uses, so the app's one lane draws both.
+func (s *Service) notify(ctx context.Context, user int64, kind string, actor, ref int64) {
+	if user == 0 || user == actor {
+		return
+	}
+	a := store.Activity{ID: s.ids(), UserID: user, Kind: kind, ActorID: actor, RefID: ref, CreatedAt: time.Now()}
+	first, err := s.st.AddActivity(ctx, a)
+	if err != nil {
+		slog.Warn("media: activity", "kind", kind, "err", err)
+		return
+	}
+	if !first || s.hub == nil {
+		return
+	}
+	authors, err := s.st.AuthorsByIDs(ctx, []int64{actor})
+	if err != nil {
+		return
+	}
+	who := authors[actor]
+	s.hub.Publish(user, live.Event{Kind: "activity", Rev: a.CreatedAt.UnixMilli(), Data: map[string]any{
+		"id":   strconv.FormatInt(a.ID, 10),
+		"kind": kind,
+		"actor": map[string]any{
+			"id": strconv.FormatInt(actor, 10), "username": who.Username, "full_name": who.FullName,
+			"avatar_url": who.AvatarURL, "frame_url": who.FrameKey, "frame_mime": who.FrameMime,
+		},
+		"ref_id":     strconv.FormatInt(ref, 10),
+		"created_ms": a.CreatedAt.UnixMilli(),
+	}})
 }
 
 // Comments pages a post's comments. sort "top" is most-liked first, anything
@@ -278,7 +394,7 @@ func (s *Service) Comment(ctx context.Context, userID, postID, parentID int64, b
 // The cursor is opaque to the client and encodes whatever the chosen order
 // needs: an id for newest, "likes:id" for top (ordering on a non-unique column
 // alone would repeat or skip rows across a page boundary).
-func (s *Service) Comments(ctx context.Context, postID int64, cursor, sort string, limit int) ([]CommentView, string, error) {
+func (s *Service) Comments(ctx context.Context, viewer, postID int64, cursor, sort string, limit int) ([]CommentView, string, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 30
 	}
@@ -291,6 +407,20 @@ func (s *Service) Comments(ctx context.Context, postID int64, cursor, sort strin
 	views, err := s.commentViews(ctx, list)
 	if err != nil {
 		return nil, "", err
+	}
+	// The viewer's own hearts, one indexed read for the page.
+	if len(list) > 0 {
+		ids := make([]int64, len(list))
+		for i, c := range list {
+			ids[i] = c.ID
+		}
+		liked, err := s.st.CommentLikedSet(ctx, viewer, ids)
+		if err != nil {
+			return nil, "", err
+		}
+		for i, c := range list {
+			views[i].Liked = liked[c.ID]
+		}
 	}
 	next := ""
 	if len(list) == limit && len(list) > 0 {
@@ -421,7 +551,7 @@ func (s *Service) commentViews(ctx context.Context, list []store.Comment) ([]Com
 	for _, c := range list {
 		v := CommentView{
 			ID: strconv.FormatInt(c.ID, 10), PostID: strconv.FormatInt(c.PostID, 10),
-			Body: c.Body, Likes: c.LikeCount, CreatedAt: c.CreatedAt.UTC().Format(time.RFC3339),
+			Body: c.Body, ImageKey: c.ImageKey, Likes: c.LikeCount, CreatedAt: c.CreatedAt.UTC().Format(time.RFC3339),
 		}
 		if c.ParentID != 0 {
 			v.ParentID = strconv.FormatInt(c.ParentID, 10)

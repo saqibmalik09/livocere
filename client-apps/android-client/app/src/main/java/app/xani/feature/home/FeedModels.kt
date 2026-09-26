@@ -114,16 +114,6 @@ data class LiveBanner(val id: Int, val a: Long, val b: Long)
 data class LiveChatLine(val id: Int, val user: String, val text: String, val tint: Long)
 
 @Immutable
-data class FeedReply(
-    val id: Long,
-    val user: String,
-    val text: String,
-    val time: String,
-    val likes: String,
-    val color: Long,
-)
-
-@Immutable
 data class FeedComment(
     val id: Long,
     val user: String,
@@ -131,7 +121,13 @@ data class FeedComment(
     val time: String,
     val likes: Int,
     val color: Long,
-    val replies: List<FeedReply> = emptyList(),
+    /** Non-zero: this row is a reply hanging under that comment. */
+    val parentId: Long = 0,
+    /** Whether the signed-in person has liked it (server truth, optimistic on tap). */
+    val liked: Boolean = false,
+    /** Absolute URL of an attached picture; empty for a text-only comment. */
+    val imageUrl: String = "",
+    val replies: List<FeedComment> = emptyList(),
     /** Who wrote it, so the row can open their profile. */
     val authorId: Long = 0,
     /** Absolute URL of their picture; empty falls back to the first letter. */

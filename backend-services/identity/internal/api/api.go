@@ -199,6 +199,11 @@ func New(d Deps) http.Handler {
 	post("/v1/posts/{id}/view", typeLimit, h.authed(h.postView))
 	get("/v1/posts/{id}/comments", readLimit, h.authed(h.postComments))
 	post("/v1/posts/{id}/comments", loginLimit, h.authed(h.postComment))
+	post("/v1/posts/{id}/comments/{cid}/like", typeLimit, h.authed(h.postCommentLike))
+	// A comment picture rides up first, small and synchronous; the comment
+	// then references the key it got back. PUT: the app's raw-bytes uploader
+	// (idempotent — re-sending just stores another copy under a new key).
+	put("/v1/comments/image", loginLimit, h.authed(h.commentImage))
 	get("/v1/posts/{id}/stream", streamLimit, h.authed(h.postStream))
 
 	// ─── authenticated: people + follow graph ──────────────────────────────

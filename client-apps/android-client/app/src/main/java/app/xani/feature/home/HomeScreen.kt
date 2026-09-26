@@ -1,5 +1,6 @@
 package app.xani.feature.home
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -26,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -89,9 +91,23 @@ fun HomeScreen(
         }
     }
 
-    // A full-screen live broadcast owns the screen: the shell drops its bottom
-    // nav while one is open, so only the viewer's own back (top-left) remains.
-    LaunchedEffect(viewing) { onImmersive(viewing != null) }
+    // Comments closing: the sheet is animating away, so the video is already
+    // growing back to full while it slides.
+    var commentsClosing by remember { mutableStateOf(false) }
+
+    // A full-screen live broadcast owns the screen — and so does the comments
+    // sheet: the shell drops its bottom nav while one is open, so the sheet's
+    // own input bar sits on the bottom edge instead of under the nav.
+    LaunchedEffect(viewing, overlay) { onImmersive(viewing != null || overlay == HomeOverlay.Comments) }
+
+    // While comments are open the card keeps playing, scaled into the strip the
+    // sheet leaves free on top — the TikTok move.
+    val commentsUp = overlay == HomeOverlay.Comments && !commentsClosing
+    val cardScale by animateFloatAsState(
+        targetValue = if (commentsUp) 0.40f else 1f,
+        animationSpec = tween(if (commentsUp) 420 else 380, easing = FastOutSlowInEasing),
+        label = "commentShrink",
+    )
 
     // The feed: disk head paints first, the network replaces it, pages stream in
     // ahead of the scroll. Liked/saved come from the cards themselves (server
@@ -181,9 +197,22 @@ fun HomeScreen(
                         else -> EmptyFeed(copy, offline = feedState.offline, onRetry = { FeedRepo.refresh() })
                     }
                 } else {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                // Anchored top-center: the card shrinks up into
+                                // the window above the comments sheet and keeps
+                                // playing there (the player is a TextureView, so
+                                // scaling is free).
+                                scaleX = cardScale
+                                scaleY = cardScale
+                                transformOrigin = TransformOrigin(0.5f, 0f)
+                            },
+                    ) {
                     FeedPager(
                         posts = posts,
-                        active = active && overlay == HomeOverlay.None,
+                        active = active && (overlay == HomeOverlay.None || overlay == HomeOverlay.Comments),
                         device = device,
                         reduceMotion = reduceMotion,
                         liked = likedSet,
@@ -211,6 +240,7 @@ fun HomeScreen(
                         },
                         onComments = { post ->
                             overlayPost = post
+                            commentsClosing = false
                             overlay = HomeOverlay.Comments
                         },
                         onSound = { post ->
@@ -219,6 +249,7 @@ fun HomeScreen(
                         },
                         onOpenProfile = { post -> PersonRouter.open(post.authorId) },
                     )
+                    }
                 }
             }
         }
@@ -316,10 +347,15 @@ fun HomeScreen(
                     post = current,
                     comments = allComments[post.id].orEmpty(),
                     copy = copy,
-                    onSend = { body -> FeedRepo.addComment(post.id, body) },
+                    onSend = { body, parentId, imageKey -> FeedRepo.addComment(post.id, body, parentId, imageKey) },
+                    onLikeComment = { commentId -> FeedRepo.toggleCommentLike(post.id, commentId) },
                     onLoadMore = { FeedRepo.loadMoreComments(post.id) },
                     onSort = { order -> FeedRepo.loadComments(post.id, order) },
-                    onClose = { overlay = HomeOverlay.None },
+                    onClosing = { commentsClosing = true },
+                    onClose = {
+                        overlay = HomeOverlay.None
+                        commentsClosing = false
+                    },
                 )
             }
             HomeOverlay.Sound -> overlayPost?.let { post ->

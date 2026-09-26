@@ -73,9 +73,12 @@ internal fun FramesScreen(copy: Copy, onBack: () -> Unit) {
 
     fun ownedNow(list: List<OwnedFrameData>) {
         owned = list
-        // Whatever frame is active is what the rest of the app should ring.
+        // Whatever frame is active is what the rest of the app should ring —
+        // and the badge worn next to the name follows the same rule.
         val active = list.firstOrNull { it.active && !it.expired && it.kind == "frame" }
         FrameStore.learn(selfId, active?.assetKey.orEmpty(), active?.assetMime.orEmpty())
+        val badge = list.firstOrNull { it.active && !it.expired && it.kind == "badge" }
+        FrameStore.learnBadge(selfId, badge?.assetKey.orEmpty(), badge?.assetMime.orEmpty())
     }
 
     LaunchedEffect(Unit) {
@@ -141,6 +144,7 @@ internal fun FramesScreen(copy: Copy, onBack: () -> Unit) {
                                     if (it.kind == f.kind) it.copy(active = it.id == f.id && !it.expired) else it
                                 }
                                 if (f.kind == "frame") FrameStore.learn(selfId, f.assetKey, f.assetMime)
+                                if (f.kind == "badge") FrameStore.learnBadge(selfId, f.assetKey, f.assetMime)
                                 scope.launch {
                                     val r = Xani.frames.activate(f.id)
                                     if (r.value == null) toast = r.message
@@ -206,6 +210,9 @@ internal fun FramesScreen(copy: Copy, onBack: () -> Unit) {
                             ProfileStore.setBalance(data.balance)
                             if (data.frame.kind == "frame") {
                                 FrameStore.learn(selfId, data.frame.assetKey, data.frame.assetMime)
+                            }
+                            if (data.frame.kind == "badge") {
+                                FrameStore.learnBadge(selfId, data.frame.assetKey, data.frame.assetMime)
                             }
                             Xani.frames.mine().value?.let { ownedNow(it) }
                             buying = null

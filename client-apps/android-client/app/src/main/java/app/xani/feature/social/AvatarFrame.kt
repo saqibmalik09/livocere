@@ -1,5 +1,7 @@
 package app.xani.feature.social
 
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.widthIn
@@ -26,19 +28,40 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import org.json.JSONArray
 
 /**
- * Who is wearing which avatar frame, by user id — the one map every avatar on
- * every surface reads. Payloads that carry frame fields (people lists, live
- * rosters, profile reads, a purchase ack) teach it; an avatar that only knows
- * the user id still draws the right ring. Values are storage keys or absolute
- * URLs, resolved at draw time like avatars are.
+ * Who is wearing which avatar frame (and name badge), by user id — the one map
+ * every avatar on every surface reads. Payloads that carry frame fields (people
+ * lists, live rosters, profile reads, a purchase ack) teach it; an avatar that
+ * only knows the user id still draws the right ring. Values are storage keys or
+ * absolute URLs, resolved at draw time like avatars are.
+ *
+ * The maps persist across process death: the ring on your own profile header
+ * draws on the first frame after a cold start, not seconds later when the
+ * network read lands.
  */
 object FrameStore {
     data class Frame(val url: String, val mime: String)
 
     private val _frames = MutableStateFlow<Map<Long, Frame>>(emptyMap())
     val frames: StateFlow<Map<Long, Frame>> = _frames.asStateFlow()
+
+    /** Badges worn next to the name, same contract as frames. */
+    private val _badges = MutableStateFlow<Map<Long, Frame>>(emptyMap())
+    val badges: StateFlow<Map<Long, Frame>> = _badges.asStateFlow()
+
+    private var prefs: SharedPreferences? = null
+
+    /** One cheap SharedPreferences read at process start; safe to call twice. */
+    fun attach(context: Context) {
+        if (prefs != null) return
+        val p = context.applicationContext.getSharedPreferences("xani.worn", Context.MODE_PRIVATE)
+        prefs = p
+        // What the network taught this session already wins over the disk copy.
+        _frames.update { fresh -> load(p, "frames") + fresh }
+        _badges.update { fresh -> load(p, "badges") + fresh }
+    }
 
     /**
      * Record what [id] is wearing. An empty [url] means "none" and clears a
@@ -49,11 +72,47 @@ object FrameStore {
         val cur = _frames.value[id]
         if (cur != null && cur.url == url && cur.mime == mime) return
         _frames.update { it + (id to Frame(url, mime)) }
+        save("frames", _frames.value)
+    }
+
+    /** Record the badge [id] wears next to their name; empty [url] clears it. */
+    fun learnBadge(id: Long, url: String, mime: String) {
+        if (id == 0L) return
+        val cur = _badges.value[id]
+        if (cur != null && cur.url == url && cur.mime == mime) return
+        _badges.update { it + (id to Frame(url, mime)) }
+        save("badges", _badges.value)
     }
 
     fun signedOut() {
         _frames.value = emptyMap()
+        _badges.value = emptyMap()
+        prefs?.edit()?.clear()?.apply()
     }
+
+    /** Flat [id, url, mime, …] triples; bounded so the file never grows past a page. */
+    private fun save(key: String, map: Map<Long, Frame>) {
+        val p = prefs ?: return
+        val arr = JSONArray()
+        var left = 64
+        for ((id, f) in map) {
+            if (left-- <= 0) break
+            arr.put(id.toString()).put(f.url).put(f.mime)
+        }
+        p.edit().putString(key, arr.toString()).apply()
+    }
+
+    private fun load(p: SharedPreferences, key: String): Map<Long, Frame> = runCatching {
+        val arr = JSONArray(p.getString(key, "") ?: "")
+        val out = HashMap<Long, Frame>(arr.length() / 3)
+        var i = 0
+        while (i + 2 < arr.length()) {
+            val id = arr.optString(i).toLongOrNull() ?: 0L
+            if (id != 0L) out[id] = Frame(arr.optString(i + 1), arr.optString(i + 2))
+            i += 3
+        }
+        out as Map<Long, Frame>
+    }.getOrDefault(emptyMap())
 }
 
 /** Frames are drawn a third larger than the avatar so the ring wraps it. */

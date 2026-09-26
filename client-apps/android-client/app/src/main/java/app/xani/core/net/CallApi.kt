@@ -559,6 +559,12 @@ sealed class CallEvent {
     data class LiveMuted(val roomId: Long, val untilMs: Long) : CallEvent()
     /** Someone became (or stopped being) one of the host's moderators. */
     data class LiveMods(val roomId: Long, val user: LivePersonData, val mod: Boolean, val expiresMs: Long) : CallEvent()
+    /**
+     * Someone with an entrance effect walked into a room this device is in.
+     * Rides the per-user stream (the room fanout targets each person's own
+     * channel), so the enterer sees their own entrance too.
+     */
+    data class LiveEnter(val enter: LiveEnterEvent) : CallEvent()
 
     companion object {
         fun from(name: String, data: JSONObject): CallEvent? = when (name) {
@@ -601,6 +607,7 @@ sealed class CallEvent {
                 data.id("room_id"), LivePersonData.from(data.obj("user") ?: JSONObject()),
                 data.bool("mod"), data.long("expires_ms"),
             )
+            "live_enter" -> LiveEnter(LiveEnterEvent.from(data))
             else -> null
         }
     }

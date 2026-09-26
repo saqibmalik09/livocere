@@ -212,11 +212,17 @@ internal fun LiveViewerScreen(
             hostPerson = p
             FollowStore.learn(listOf(p))
             FrameStore.learn(p.id, p.frameUrl, p.frameMime)
+            FrameStore.learnBadge(p.id, p.badgeUrl, p.badgeMime)
         }
     }
     // The room payload carries the host's frame; every avatar of them rings.
     LaunchedEffect(session?.room?.host) {
-        session?.room?.host?.let { h -> if (h.id != 0L) FrameStore.learn(h.id, h.frameUrl, h.frameMime) }
+        session?.room?.host?.let { h ->
+            if (h.id != 0L) {
+                FrameStore.learn(h.id, h.frameUrl, h.frameMime)
+                FrameStore.learnBadge(h.id, h.badgeUrl, h.badgeMime)
+            }
+        }
     }
     LaunchedEffect(composing) {
         if (composing) {

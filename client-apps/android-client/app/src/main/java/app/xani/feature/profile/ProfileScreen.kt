@@ -61,6 +61,7 @@ import app.xani.core.net.PostData
 import app.xani.core.net.Xani
 import app.xani.feature.social.FrameStore
 import app.xani.feature.social.LevelMark
+import app.xani.feature.social.NameBadge
 import app.xani.feature.home.PostViewer
 import app.xani.feature.inbox.InboxController
 import app.xani.feature.main.LocalFeedBottomReserve
@@ -114,10 +115,12 @@ fun ProfileScreen(
         )
         // Live profile and balance updates, held only while this screen is on screen.
         ProfileStore.observeLive()
-        // The frame this account wears, so the header ring survives a restart.
+        // The frame and badge this account wears, so the header survives a restart.
         Xani.frames.mine().value?.let { owned ->
-            val active = owned.firstOrNull { it.active && !it.expired }
+            val active = owned.firstOrNull { it.kind == "frame" && it.active && !it.expired }
             FrameStore.learn(user.id, active?.assetKey.orEmpty(), active?.assetMime.orEmpty())
+            val badge = owned.firstOrNull { it.kind == "badge" && it.active && !it.expired }
+            FrameStore.learnBadge(user.id, badge?.assetKey.orEmpty(), badge?.assetMime.orEmpty())
         }
     }
 
@@ -577,6 +580,12 @@ private fun ProfileHeader(
                 XaniText(snapshot.displayName, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 20f)
                 if (snapshot.verified) {
                     ProfileIco.Verified(rdp(16))
+                }
+                // The badge this account wears — same store the live surfaces read,
+                // persisted, so it is on the header from the first frame.
+                val wornBadges by FrameStore.badges.collectAsState()
+                wornBadges[ProfileStore.currentUserId]?.takeIf { it.url.isNotEmpty() }?.let { b ->
+                    NameBadge(b.url, b.mime, rdp(20))
                 }
                 LevelMark(snapshot.senderLevel, rdp(20))
                 LevelMark(snapshot.receiverLevel, rdp(20))

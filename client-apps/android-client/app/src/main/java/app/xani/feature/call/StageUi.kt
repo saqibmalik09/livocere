@@ -368,6 +368,7 @@ internal fun StagePersonSheet(
             person = it
             FollowStore.learn(listOf(it))
             FrameStore.learn(it.id, it.frameUrl, it.frameMime)
+            FrameStore.learnBadge(it.id, it.badgeUrl, it.badgeMime)
         }
     }
     LiveSheet(onClose = onClose) { close ->

@@ -16,6 +16,7 @@ import app.xani.core.net.CredentialGoogleSignIn
 import app.xani.core.net.Xani
 import app.xani.feature.auth.AuthFlow
 import app.xani.feature.auth.SessionExpiredGate
+import app.xani.feature.social.FrameStore
 import app.xani.feature.upload.UploadManager
 import app.xani.ui.brand.Brand
 import app.xani.ui.brand.LocalBrand
@@ -42,6 +43,11 @@ class MainActivity : ComponentActivity() {
         // that follows — runs on a background dispatcher, so the splash still draws
         // immediately and the network never sits between process start and frame one.
         Xani.init(this, googleProvider = CredentialGoogleSignIn())
+
+        // The frame/badge this account wears, off disk: the profile header's
+        // ring draws on the first frame after a cold start, not when the
+        // network read lands seconds later.
+        FrameStore.attach(this)
 
         // If the process died last time, say why. `adb logcat -s XaniCrash` turns
         // "it crashes when I post" into a stack trace without a crash SDK.
