@@ -47,6 +47,35 @@ func (s *Store) AddStory(ctx context.Context, st Story) error {
 	return err
 }
 
+// StoryAudienceIDs lists who may see a new story by poster: their followers,
+// narrowed to mutuals when friendsOnly. Bounded — this feeds a realtime nudge
+// to phones that are on right now, not a delivery guarantee; the rail read
+// is the source of truth for anyone past the cap.
+func (s *Store) StoryAudienceIDs(ctx context.Context, poster int64, friendsOnly bool, limit int) ([]int64, error) {
+	if limit <= 0 {
+		limit = 5000
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT f.follower_id FROM follows f
+		 WHERE f.followee_id = $1
+		   AND ($2 = false OR EXISTS (SELECT 1 FROM follows f2 WHERE f2.follower_id = $1 AND f2.followee_id = f.follower_id))
+		 ORDER BY f.created_at DESC
+		 LIMIT $3`, poster, friendsOnly, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]int64, 0, 64)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // DeleteStory soft-deletes the owner's story; false when it is not theirs.
 func (s *Store) DeleteStory(ctx context.Context, owner, id int64) (bool, error) {
 	tag, err := s.pool.Exec(ctx,

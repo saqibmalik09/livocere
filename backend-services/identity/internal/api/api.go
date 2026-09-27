@@ -284,6 +284,7 @@ func New(d Deps) http.Handler {
 	post("/v1/live/rooms/{id}/pk/cancel", typeLimit, h.authed(h.livePkCancel))
 	post("/v1/live/pk/accept", typeLimit, h.authed(h.livePkAccept))
 	post("/v1/live/pk/decline", typeLimit, h.authed(h.livePkDecline))
+	post("/v1/live/rooms/{id}/pk/seat", typeLimit, h.authed(h.livePkSeat))
 	post("/v1/live/rooms/{id}/pk/end", typeLimit, h.authed(h.livePkEnd))
 	post("/v1/live/rooms/{id}/pk/rematch", typeLimit, h.authed(h.livePkRematch))
 	post("/v1/live/rooms/{id}/chat", typeLimit, h.authed(h.liveChat))

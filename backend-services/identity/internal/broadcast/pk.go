@@ -16,9 +16,11 @@ import (
 )
 
 // PK (player-kill) battles link two live video rooms. Neither room closes:
-// each host keeps broadcasting to their own audience, and additionally
-// publishes into the opponent's SFU so that room's viewers see both sides
-// on one connection. Scores are coins gifted to each host during the fight.
+// each host keeps broadcasting to their own audience, and every phone in a
+// room takes a subscribe-only seat in the opponent's SFU (PkWatchSeat) to
+// draw the other half. The publish seat in PkStart is kept for clients that
+// can share one capture across two rooms (web); Android does not use it.
+// Scores are coins gifted to each host during the fight.
 // At the timer the result hangs for pkResultHold, then both hosts may rematch.
 //
 // Concurrency model: a battle is shared by two rooms through an atomic
@@ -395,6 +397,49 @@ func (b *pkBattle) roundEnds() time.Time {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.endsAt
+}
+
+// PkWatchSeat is a subscribe-only seat in the opponent's SFU room for
+// someone inside roomID (host, guest or viewer) while a battle is on.
+//
+// This is how the other half of a PK reaches a phone. Publishing a second
+// copy of the host's camera into the opponent's room would need a second
+// capture of the same camera on the same phone, which Android hands to the
+// newest opener and takes from the older one: the host's own room goes
+// black, or the two sessions evict each other and both audiences stutter.
+// Watching the opponent's room directly costs one more subscription per
+// phone and no extra capture, and the SFU already has the track.
+func (s *Service) PkWatchSeat(user, roomID int64) (call.RoomJoin, error) {
+	r := s.get(roomID)
+	if r == nil {
+		return call.RoomJoin{}, errGone()
+	}
+	if user != r.host && !r.isInside(user) {
+		return call.RoomJoin{}, httpx.E(http.StatusForbidden, "not_in_room", "Join the live first.")
+	}
+	b := r.pk.Load()
+	if b == nil {
+		return call.RoomJoin{}, httpx.E(http.StatusConflict, "no_pk", "There is no PK battle in this live.")
+	}
+	otherID := b.left
+	if roomID == b.left {
+		otherID = b.right
+	}
+	other := s.get(otherID)
+	if other == nil || other.ended.Load() {
+		return call.RoomJoin{}, httpx.E(http.StatusConflict, "not_live", "The other live has ended.")
+	}
+	if s.rooms == nil {
+		return call.RoomJoin{}, errUnavailable()
+	}
+	token, url, err := s.rooms.Token(call.RoomGrant{
+		Room: other.name, Identity: id64(user), Name: "pk-watch", Publish: false, Subscribe: true,
+	}, s.cfg.TokenTTL)
+	if err != nil {
+		slog.Error("live: pk watch seat", "err", err)
+		return call.RoomJoin{}, errUnavailable()
+	}
+	return call.RoomJoin{URL: url, Token: token, Room: other.name}, nil
 }
 
 func (s *Service) pkSeat(target *room, user int64) (call.RoomJoin, error) {

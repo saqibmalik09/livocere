@@ -165,7 +165,7 @@ func countsView(c store.Counts) CountsView {
 
 // React sets or clears a like ("like") or save ("save"). Idempotent.
 func (s *Service) React(ctx context.Context, userID, postID int64, kind string, on bool) (ReactionView, error) {
-	counts, err := s.st.SetReaction(ctx, kind, postID, userID, on)
+	counts, author, changed, err := s.st.SetReaction(ctx, kind, postID, userID, on)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return ReactionView{}, httpx.E(http.StatusNotFound, "not_found", "That post is not available.")
@@ -181,6 +181,20 @@ func (s *Service) React(ctx context.Context, userID, postID int64, kind string, 
 	// Everyone with this post on screen sees the counter move, not just the
 	// device that tapped.
 	s.hub.Publish(live.PostTopic(postID), countsEvent(postID, cv))
+	// The author's grid is not on the post topic while a stranger reacts:
+	// their own stream carries the number too, and the lane row that says
+	// who. Only a first like/save is news; un-liking and re-liking is not
+	// (the lane's (user, kind, actor, ref) uniqueness would drop it anyway).
+	if changed {
+		s.hub.Publish(author, countsEvent(postID, cv))
+		if on {
+			what := ActivityPostLike
+			if kind == "save" {
+				what = ActivityPostSave
+			}
+			s.notify(ctx, author, what, userID, postID)
+		}
+	}
 	return view, nil
 }
 
@@ -248,10 +262,17 @@ const maxCommentRunes = 1000
 // Activity kinds the comments feature writes onto people's lanes. Same wire
 // contract as the stories lane: kind "activity" on the person's own stream.
 const (
-	ActivityPostComment = "post_comment"  // actor commented on your post ref_id
-	ActivityReply       = "comment_reply" // actor replied to your comment on post ref_id
-	ActivityCommentLike = "comment_like"  // actor liked your comment on post ref_id
+	ActivityPostComment = "post_comment"    // actor commented on your post ref_id
+	ActivityReply       = "comment_reply"   // actor replied to your comment on post ref_id
+	ActivityCommentLike = "comment_like"    // actor liked your comment on post ref_id
+	ActivityPostLike    = "post_like"       // actor liked your post ref_id
+	ActivityPostSave    = "post_save"       // actor saved your post ref_id
+	ActivityMention     = "comment_mention" // actor mentioned you in a comment on post ref_id
 )
+
+// maxMentions bounds how many people one comment can @-mention; anything past
+// it is plain text. Keeps a spam comment from fanning out to a thousand lanes.
+const maxMentions = 5
 
 // commentImagePrefix roots comment picture keys: comments/{userID}/{ms}.{ext}.
 const commentImagePrefix = "comments"
@@ -303,7 +324,55 @@ func (s *Service) Comment(ctx context.Context, userID, postID, parentID int64, b
 	if refs.PostAuthor != userID && !(c.ParentID != 0 && refs.ParentAuthor == refs.PostAuthor) {
 		s.notify(ctx, refs.PostAuthor, ActivityPostComment, userID, postID)
 	}
+	// @handles in the body: each named person hears about it once, unless
+	// the comment already reached them as the post's or parent's author.
+	if names := mentions(body, maxMentions); len(names) > 0 {
+		ids, err := s.st.IDsByUsernames(ctx, names)
+		if err != nil {
+			slog.Warn("media: mentions", "err", err)
+		}
+		for _, id := range ids {
+			if id == userID || id == refs.PostAuthor || (c.ParentID != 0 && id == refs.ParentAuthor) {
+				continue
+			}
+			s.notify(ctx, id, ActivityMention, userID, postID)
+		}
+	}
 	return views[0], cv.Comments, nil
+}
+
+// mentions pulls up to max distinct lowercase @handles out of text. A handle
+// is letters, digits, "_" or "." (what signup allows), 2–30 runes, and must
+// start a word: "a@b.c" is an address, not a mention.
+func mentions(text string, max int) []string {
+	out := make([]string, 0, 4)
+	seen := make(map[string]struct{}, 4)
+	rs := []rune(text)
+	for i := 0; i < len(rs) && len(out) < max; i++ {
+		if rs[i] != '@' || (i > 0 && isHandleRune(rs[i-1])) {
+			continue
+		}
+		j := i + 1
+		for j < len(rs) && isHandleRune(rs[j]) {
+			j++
+		}
+		n := j - (i + 1)
+		if n < 2 || n > 30 {
+			i = j - 1
+			continue
+		}
+		h := strings.ToLower(strings.TrimRight(string(rs[i+1:j]), "."))
+		if _, dup := seen[h]; !dup && len(h) >= 2 {
+			seen[h] = struct{}{}
+			out = append(out, h)
+		}
+		i = j - 1
+	}
+	return out
+}
+
+func isHandleRune(r rune) bool {
+	return r == '_' || r == '.' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
 }
 
 // CommentLike turns the caller's like of one comment on or off and returns the

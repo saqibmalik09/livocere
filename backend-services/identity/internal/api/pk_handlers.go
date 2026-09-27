@@ -103,6 +103,22 @@ func (h *handlers) livePkDecline(w http.ResponseWriter, r *http.Request, p princ
 	httpx.WriteJSON(w, http.StatusOK, "Declined.", nil)
 }
 
+// livePkSeat: a subscribe-only seat in the opponent's SFU room, for anyone
+// inside this room while the battle is on. Reply is a RoomJoin.
+func (h *handlers) livePkSeat(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	seat, err := h.live.PkWatchSeat(p.UserID, id)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", seat)
+}
+
 // livePkEnd: either host stops the fight early.
 func (h *handlers) livePkEnd(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)

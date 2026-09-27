@@ -193,7 +193,33 @@ func (s *Service) Post(ctx context.Context, user int64, in Input) (StoryView, er
 	if err := s.st.AddStory(ctx, st); err != nil {
 		return StoryView{}, err
 	}
-	return view(st), nil
+	v := view(st)
+	// Followers who are on right now learn about it this second instead of
+	// at their next rail read. Off the poster's reply; bounded audience;
+	// Publish is a map lookup for anyone without an open stream.
+	if s.hub != nil && aud != store.StoryOnlyMe {
+		go s.announce(user, v, aud == store.StoryFriends)
+	}
+	return v, nil
+}
+
+// KindStoryNew is the follower-stream nudge: {user_id, story_id}. The app
+// re-reads its rail on it; the payload is deliberately not the story, because
+// the rail's ordering and seen-state come from the same read anyway.
+const KindStoryNew = "story_new"
+
+func (s *Service) announce(poster int64, v StoryView, friendsOnly bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ids, err := s.st.StoryAudienceIDs(ctx, poster, friendsOnly, 5000)
+	if err != nil {
+		slog.Warn("stories: audience", "err", err)
+		return
+	}
+	ev := live.Event{Kind: KindStoryNew, Rev: v.CreatedMs, Data: map[string]any{"user_id": v.UserID, "story_id": v.ID}}
+	for _, id := range ids {
+		s.hub.Publish(id, ev)
+	}
 }
 
 // Delete removes the caller's story.

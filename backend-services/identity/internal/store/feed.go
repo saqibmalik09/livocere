@@ -248,7 +248,10 @@ func scanCounts(row rowScanner) (Counts, error) {
 // SetReaction flips a like or save. Idempotent: liking twice is one like. The
 // counter moves only when a row actually appears or disappears, in the same
 // transaction, so display and truth cannot diverge. Returns every counter.
-func (s *Store) SetReaction(ctx context.Context, table string, postID, userID int64, on bool) (Counts, error) {
+//
+// Also reports the post's author and whether this call changed anything, so
+// the caller can tell the author exactly once (a repeated tap is not news).
+func (s *Store) SetReaction(ctx context.Context, table string, postID, userID int64, on bool) (Counts, int64, bool, error) {
 	var rowsTable, counter string
 	switch table {
 	case "like":
@@ -256,37 +259,38 @@ func (s *Store) SetReaction(ctx context.Context, table string, postID, userID in
 	case "save":
 		rowsTable, counter = "post_saves", "save_count"
 	default:
-		return Counts{}, ErrNotFound
+		return Counts{}, 0, false, ErrNotFound
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return Counts{}, err
+		return Counts{}, 0, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	// Only live posts take reactions; the lock serialises counter updates.
 	var state int16
-	if err := tx.QueryRow(ctx, `SELECT state FROM posts WHERE id = $1 FOR UPDATE`, postID).Scan(&state); err != nil {
+	var author int64
+	if err := tx.QueryRow(ctx, `SELECT state, author_id FROM posts WHERE id = $1 FOR UPDATE`, postID).Scan(&state, &author); err != nil {
 		if noRows(err) {
-			return Counts{}, ErrNotFound
+			return Counts{}, 0, false, ErrNotFound
 		}
-		return Counts{}, err
+		return Counts{}, 0, false, err
 	}
 	if state != PostLive {
-		return Counts{}, ErrNotFound
+		return Counts{}, 0, false, ErrNotFound
 	}
 	var changed int64
 	if on {
 		tag, err := tx.Exec(ctx,
 			`INSERT INTO `+rowsTable+` (post_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, postID, userID)
 		if err != nil {
-			return Counts{}, err
+			return Counts{}, 0, false, err
 		}
 		changed = tag.RowsAffected()
 	} else {
 		tag, err := tx.Exec(ctx, `DELETE FROM `+rowsTable+` WHERE post_id = $1 AND user_id = $2`, postID, userID)
 		if err != nil {
-			return Counts{}, err
+			return Counts{}, 0, false, err
 		}
 		changed = -tag.RowsAffected()
 	}
@@ -299,9 +303,32 @@ func (s *Store) SetReaction(ctx context.Context, table string, postID, userID in
 		counts, err = scanCounts(tx.QueryRow(ctx, `SELECT `+countCols+` FROM posts WHERE id = $1`, postID))
 	}
 	if err != nil {
-		return Counts{}, err
+		return Counts{}, 0, false, err
 	}
-	return counts, tx.Commit(ctx)
+	return counts, author, changed != 0, tx.Commit(ctx)
+}
+
+// IDsByUsernames resolves handles (already lowercased, no "@") to user ids.
+// Unknown names are simply absent. Bounded by the caller.
+func (s *Store) IDsByUsernames(ctx context.Context, names []string) (map[string]int64, error) {
+	out := make(map[string]int64, len(names))
+	if len(names) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id, username FROM users WHERE username = ANY($1)`, names)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		out[name] = id
+	}
+	return out, rows.Err()
 }
 
 // ErrOwnPost means the author tried to act on their own post where that would
