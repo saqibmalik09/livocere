@@ -70,6 +70,21 @@ const frameDayLabel = (d: number) =>
 const itemKindLabel = (k: string) =>
   k === 'frame' ? 'Frame' : k === 'vip' ? 'VIP' : k === 'entrance' ? 'Entrance' : k === 'bubble' ? 'Bubble' : k === 'badge' ? 'Badge' : k || 'Frame'
 
+function parseWhole(raw: string): number | null {
+  const t = raw.trim()
+  if (!/^\d+$/.test(t)) return null
+  const n = Number(t)
+  if (!Number.isSafeInteger(n) || n < 0) return null
+  return n
+}
+
+function changeHint(next: number, current: number, unit: string) {
+  const d = next - current
+  if (d === 0) return `No change — stays at ${current.toLocaleString()} ${unit}`
+  if (d > 0) return `Will add ${d.toLocaleString()} ${unit} → ${next.toLocaleString()}`
+  return `Will remove ${Math.abs(d).toLocaleString()} ${unit} → ${next.toLocaleString()}`
+}
+
 /**
  * Grant a store item (frame, badge, entrance…) from the dashboard:
  * category → item → duration → assign. The grant is free (source=admin), the
@@ -122,16 +137,16 @@ function AssignFrameCard({ userId }: { userId: string }) {
     <Card title="Assign store item">
       {err ? <div className="err-banner">{err}</div> : null}
       {msg ? <div className="ok-banner">{msg}</div> : null}
-      <div className="accounts-wallet-fields">
+      <div className="accounts-stack-fields">
         <label className="field-label">
           Category
           <select
+            className="accounts-select"
             value={catId}
             onChange={(e) => {
               setCatId(e.target.value)
               setItemId('')
             }}
-            style={{ height: 36, borderRadius: 8, border: '1px solid var(--line)', padding: '0 10px' }}
           >
             <option value="">All categories</option>
             {cats.map((c) => (
@@ -144,12 +159,12 @@ function AssignFrameCard({ userId }: { userId: string }) {
         <label className="field-label">
           Item
           <select
+            className="accounts-select"
             value={itemId}
             onChange={(e) => {
               setItemId(e.target.value)
               setDays('')
             }}
-            style={{ height: 36, borderRadius: 8, border: '1px solid var(--line)', padding: '0 10px' }}
           >
             <option value="">Choose an item…</option>
             {inCat.map((r) => (
@@ -162,10 +177,10 @@ function AssignFrameCard({ userId }: { userId: string }) {
         <label className="field-label">
           Duration
           <select
+            className="accounts-select"
             value={days}
             onChange={(e) => setDays(e.target.value)}
             disabled={!picked}
-            style={{ height: 36, borderRadius: 8, border: '1px solid var(--line)', padding: '0 10px' }}
           >
             <option value="">Choose duration…</option>
             {(picked?.prices || []).map((p) => (
@@ -186,7 +201,7 @@ function AssignFrameCard({ userId }: { userId: string }) {
           />
         ) : null}
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 10, flexWrap: 'wrap' }}>
         {previewUrl ? (
           <img src={previewUrl} alt="" style={{ width: 44, height: 44, borderRadius: '50%', objectFit: 'cover' }} />
         ) : null}
@@ -227,9 +242,10 @@ export function AccountsPage() {
   const [busy, setBusy] = useState(false)
   const [loadingUser, setLoadingUser] = useState(false)
 
-  const [addCoins, setAddCoins] = useState('')
-  const [addDiamonds, setAddDiamonds] = useState('')
-  const [addBeans, setAddBeans] = useState('')
+  const [editCoins, setEditCoins] = useState('')
+  const [editBeans, setEditBeans] = useState('')
+  const [diamondOpen, setDiamondOpen] = useState(false)
+  const [editDiamonds, setEditDiamonds] = useState('')
   const [banReason, setBanReason] = useState('')
 
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -278,6 +294,15 @@ export function AccountsPage() {
     return () => document.removeEventListener('mousedown', onDoc)
   }, [])
 
+  useEffect(() => {
+    if (!diamondOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDiamondOpen(false)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [diamondOpen])
+
   const loadUser = async (h: Hit) => {
     setSuggestOpen(false)
     setQ(`@${h.username}`)
@@ -286,15 +311,17 @@ export function AccountsPage() {
     setOk('')
     setError('')
     setDeviceUsers(null)
-    setAddCoins('')
-    setAddDiamonds('')
-    setAddBeans('')
+    setEditCoins(String(h.coins))
+    setEditBeans(String(h.beans))
+    setDiamondOpen(false)
     setBanReason('')
     setLoadingUser(true)
     // Re-fetch by id for freshest data
     const r = await get<ListResp<Hit>>(`/v1/admin/users/search?q=${encodeURIComponent(h.id)}&limit=3`)
     const fresh = r.ok ? r.data.items?.find((x) => x.id === h.id) || h : h
     setUser(fresh)
+    setEditCoins(String(fresh.coins))
+    setEditBeans(String(fresh.beans))
     const d = await get<ListResp<Device>>(`/v1/admin/users/${fresh.id}/devices`)
     setDevices(d.ok ? d.data.items || [] : [])
     setLoadingUser(false)
@@ -305,7 +332,12 @@ export function AccountsPage() {
     const r = await get<ListResp<Hit>>(`/v1/admin/users/search?q=${encodeURIComponent(user.id)}&limit=3`)
     if (r.ok) {
       const fresh = r.data.items?.find((x) => x.id === user.id)
-      if (fresh) setUser(fresh)
+      if (fresh) {
+        setUser(fresh)
+        setEditCoins(String(fresh.coins))
+        setEditBeans(String(fresh.beans))
+        if (diamondOpen) setEditDiamonds(String(fresh.diamonds))
+      }
     }
     const d = await get<ListResp<Device>>(`/v1/admin/users/${user.id}/devices`)
     if (d.ok) setDevices(d.data.items || [])
@@ -319,10 +351,11 @@ export function AccountsPage() {
     setBusy(false)
     if (!r.ok) {
       setError(r.message)
-      return
+      return false
     }
     setOk(success)
     await reloadUser()
+    return true
   }
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -359,6 +392,12 @@ export function AccountsPage() {
   }
 
   const face = user ? mediaUrl(mediaBase, user.avatar_url) : ''
+  const nextCoins = parseWhole(editCoins)
+  const nextBeans = parseWhole(editBeans)
+  const nextDiamonds = parseWhole(editDiamonds)
+  const coinsDelta = user && nextCoins !== null ? nextCoins - user.coins : 0
+  const beansDelta = user && nextBeans !== null ? nextBeans - user.beans : 0
+  const diamondsDelta = user && nextDiamonds !== null ? nextDiamonds - user.diamonds : 0
 
   return (
     <div className="accounts-page">
@@ -482,19 +521,34 @@ export function AccountsPage() {
               </Button>
             </div>
 
-            <div className="accounts-stats">
-              <div>
+            <div className="accounts-wallet-row">
+              <div className="accounts-wallet-stat">
                 <span className="muted">Coins</span>
                 <strong>{user.coins.toLocaleString()}</strong>
               </div>
-              <div>
-                <span className="muted">Diamonds</span>
-                <strong>{user.diamonds.toLocaleString()}</strong>
-              </div>
-              <div>
+              <div className="accounts-wallet-stat">
                 <span className="muted">Beans</span>
                 <strong>{user.beans.toLocaleString()}</strong>
               </div>
+              <div className="accounts-wallet-stat accounts-wallet-stat--wide">
+                <span className="muted">Diamonds</span>
+                <strong>{user.diamonds.toLocaleString()}</strong>
+                {can('finance.adjust_wallet') ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setEditDiamonds(String(user.diamonds))
+                      setDiamondOpen(true)
+                    }}
+                  >
+                    Edit diamonds
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="accounts-stats">
               <div>
                 <span className="muted">Followers</span>
                 <strong>{user.follower_count}</strong>
@@ -553,60 +607,61 @@ export function AccountsPage() {
             </Card>
 
             {can('finance.adjust_wallet') ? (
-              <Card title="Add balance">
+              <div className="accounts-span-2">
+              <Card title="Edit balance">
                 <p className="muted" style={{ marginTop: 0, fontSize: 12 }}>
-                  Enter amounts to credit (positive numbers). Balances refresh here the moment the credit lands.
+                  Fields open with the current totals. Raise a number to add, lower it to remove. Diamonds are edited from the wallet row above.
                 </p>
-                <div className="accounts-wallet-fields">
+                <div className="accounts-stack-fields">
                   <Field
                     label={`Coins — now ${user.coins.toLocaleString()}`}
                     type="number"
                     min={0}
-                    value={addCoins}
-                    onChange={(e) => setAddCoins(e.target.value)}
-                  />
-                  <Field
-                    label={`Diamonds — now ${user.diamonds.toLocaleString()}`}
-                    type="number"
-                    min={0}
-                    value={addDiamonds}
-                    onChange={(e) => setAddDiamonds(e.target.value)}
+                    step={1}
+                    value={editCoins}
+                    onChange={(e) => setEditCoins(e.target.value)}
+                    hint={nextCoins === null ? 'Enter a whole number 0 or more.' : changeHint(nextCoins, user.coins, 'coins')}
+                    error={editCoins !== '' && nextCoins === null ? 'Invalid amount' : undefined}
                   />
                   <Field
                     label={`Beans — now ${user.beans.toLocaleString()}`}
                     type="number"
                     min={0}
-                    value={addBeans}
-                    onChange={(e) => setAddBeans(e.target.value)}
+                    step={1}
+                    value={editBeans}
+                    onChange={(e) => setEditBeans(e.target.value)}
+                    hint={nextBeans === null ? 'Enter a whole number 0 or more.' : changeHint(nextBeans, user.beans, 'beans')}
+                    error={editBeans !== '' && nextBeans === null ? 'Invalid amount' : undefined}
                   />
                 </div>
                 <Button
                   size="sm"
                   loading={busy}
                   style={{ marginTop: 10 }}
-                  disabled={!Number(addCoins) && !Number(addDiamonds) && !Number(addBeans)}
+                  disabled={nextCoins === null || nextBeans === null || (coinsDelta === 0 && beansDelta === 0)}
                   onClick={() =>
                     void act(
                       () =>
                         post(`/v1/admin/users/${user.id}/wallet`, {
-                          coins: Number(addCoins) || 0,
-                          diamonds: Number(addDiamonds) || 0,
-                          beans: Number(addBeans) || 0,
+                          coins: coinsDelta,
+                          diamonds: 0,
+                          beans: beansDelta,
                         }),
                       'Balance updated.',
-                    ).then(() => {
-                      setAddCoins('')
-                      setAddDiamonds('')
-                      setAddBeans('')
-                    })
+                    )
                   }
                 >
-                  Credit wallet
+                  Save coins & beans
                 </Button>
               </Card>
+              </div>
             ) : null}
 
-            {can('finance.manage_store') ? <AssignFrameCard userId={user.id} /> : null}
+            {can('finance.manage_store') ? (
+              <div className="accounts-span-2">
+                <AssignFrameCard userId={user.id} />
+              </div>
+            ) : null}
 
             <Card title="Moderation">
               <div className="accounts-actions">
@@ -778,6 +833,66 @@ export function AccountsPage() {
           </Card>
         </div>
       )}
+
+      {diamondOpen && user ? (
+        <div
+          className="admin-modal-backdrop"
+          role="presentation"
+          onClick={() => setDiamondOpen(false)}
+        >
+          <div
+            className="admin-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="diamond-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="diamond-modal-title">Edit diamonds</h2>
+            <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
+              Current balance is {user.diamonds.toLocaleString()} diamonds. Raise to add, lower to remove.
+            </p>
+            <Field
+              label="Diamonds"
+              type="number"
+              min={0}
+              step={1}
+              value={editDiamonds}
+              onChange={(e) => setEditDiamonds(e.target.value)}
+              hint={
+                nextDiamonds === null
+                  ? 'Enter a whole number 0 or more.'
+                  : changeHint(nextDiamonds, user.diamonds, 'diamonds')
+              }
+              error={editDiamonds !== '' && nextDiamonds === null ? 'Invalid amount' : undefined}
+            />
+            <div className="admin-modal-actions">
+              <Button size="sm" variant="ghost" onClick={() => setDiamondOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                loading={busy}
+                disabled={nextDiamonds === null || diamondsDelta === 0}
+                onClick={() =>
+                  void act(
+                    () =>
+                      post(`/v1/admin/users/${user.id}/wallet`, {
+                        coins: 0,
+                        diamonds: diamondsDelta,
+                        beans: 0,
+                      }),
+                    'Diamonds updated.',
+                  ).then((saved) => {
+                    if (saved) setDiamondOpen(false)
+                  })
+                }
+              >
+                Save diamonds
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }
