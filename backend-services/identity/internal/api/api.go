@@ -474,6 +474,9 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/settings/push/fcm", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFCMGet)))
 	put("/v1/admin/settings/push/fcm", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFCMPut)))
 	del("/v1/admin/settings/push/fcm", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFCMDelete)))
+	get("/v1/admin/settings/firebase/web", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFirebaseWebGet)))
+	put("/v1/admin/settings/firebase/web", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFirebaseWebPut)))
+	del("/v1/admin/settings/firebase/web", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFirebaseWebDelete)))
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

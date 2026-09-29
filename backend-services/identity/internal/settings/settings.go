@@ -29,6 +29,9 @@ const (
 	// KeyFCMCredentials holds the Firebase service-account JSON (or a multi-
 	// account wrapper). Rotated from the admin API / dashboard — not a file.
 	KeyFCMCredentials = "push.fcm_credentials"
+	// KeyFirebaseWebConfig is the public Firebase web app config (apiKey,
+	// projectId, appId…). Safe to expose on /v1/config for mobile/web clients.
+	KeyFirebaseWebConfig = "push.firebase_web"
 	// KeyReferralCodeLength is how many characters each referral code has.
 	KeyReferralCodeLength = "referral.code_length"
 )
@@ -171,6 +174,19 @@ func (c *Cache) GoogleClientIDs() []string {
 // unset / null / empty object. Never logs the value.
 func (c *Cache) FCMCredentialsJSON() []byte {
 	v, ok := c.raw(KeyFCMCredentials)
+	if !ok || len(v) == 0 {
+		return nil
+	}
+	switch string(v) {
+	case "null", "{}", "[]":
+		return nil
+	}
+	return append([]byte(nil), v...)
+}
+
+// FirebaseWebConfigJSON returns the public Firebase web SDK config, or nil.
+func (c *Cache) FirebaseWebConfigJSON() []byte {
+	v, ok := c.raw(KeyFirebaseWebConfig)
 	if !ok || len(v) == 0 {
 		return nil
 	}

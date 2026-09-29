@@ -1236,7 +1236,50 @@ img {
   flex-direction: column;
   gap: 12px;
   min-height: 0;
-  height: calc(100vh - 88px);
+}
+
+.settings-hub {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.settings-hub-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  min-width: 0;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.settings-hub-card:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.settings-hub-card strong {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.settings-hub-card span {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.4;
+  flex: 1;
+}
+
+.settings-hub-card em {
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-hover);
 }
 
 .settings-scroll {

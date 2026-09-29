@@ -203,7 +203,7 @@ function AppRoutes() {
             }
           />
           <Route
-            path="settings"
+            path="settings/*"
             element={
               <RequirePerm perm="admin.manage_settings">
                 <SettingsPage />

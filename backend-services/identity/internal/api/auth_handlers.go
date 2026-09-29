@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -56,7 +57,21 @@ func (h *handlers) config(w http.ResponseWriter, r *http.Request) {
 		"chat_max_media_mb": h.chat.Limits().MaxMediaBytes >> 20,
 		"chat_max_image_mb": h.chat.Limits().MaxImageBytes >> 20,
 		"games_enabled":     h.games != nil && h.games.Catalog != nil,
+		// Public Firebase web SDK config (null when unset). Apps use this to
+		// init Analytics / Auth / Messaging without a hard-coded google-services.
+		"firebase_web": firebasePublicConfig(h.settings.FirebaseWebConfigJSON()),
 	})
+}
+
+func firebasePublicConfig(raw []byte) any {
+	if len(raw) == 0 {
+		return nil
+	}
+	var obj map[string]any
+	if json.Unmarshal(raw, &obj) != nil || len(obj) == 0 {
+		return nil
+	}
+	return obj
 }
 
 func (h *handlers) signupEmail(w http.ResponseWriter, r *http.Request) {

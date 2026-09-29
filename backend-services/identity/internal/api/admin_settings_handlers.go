@@ -19,14 +19,15 @@ const maxFCMBody = 64 << 10 // service-account JSON is a few KiB
 // Private keys are never returned — only whether FCM is configured.
 func (h *handlers) adminBrandingGet(w http.ResponseWriter, _ *http.Request, _ principal) {
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
-		"app_name":            h.settings.AppName(),
-		"web_url":             h.publicWeb(),
-		"favicon_key":         h.settings.FaviconKey(),
-		"default_avatar_key":  h.settings.DefaultAvatarKey(),
+		"app_name":              h.settings.AppName(),
+		"web_url":               h.publicWeb(),
+		"favicon_key":           h.settings.FaviconKey(),
+		"default_avatar_key":    h.settings.DefaultAvatarKey(),
 		"referral_code_length":  h.settings.ReferralCodeLength(),
 		"gift_receiver_bps":     h.settings.Int(broadcast.KeyReceiverBps, 9_000),
 		"gift_platform_user_id": h.settings.String(broadcast.KeyPlatformUserID, ""),
 		"fcm":                   push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
+		"firebase_web":          firebaseWebView(h.settings.FirebaseWebConfigJSON()),
 	})
 }
 
@@ -152,6 +153,7 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 		"gift_receiver_bps":     h.settings.Int(broadcast.KeyReceiverBps, 9_000),
 		"gift_platform_user_id": h.settings.String(broadcast.KeyPlatformUserID, ""),
 		"fcm":                   push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
+		"firebase_web":          firebaseWebView(h.settings.FirebaseWebConfigJSON()),
 	})
 }
 
@@ -244,5 +246,106 @@ func (h *handlers) adminFCMDelete(w http.ResponseWriter, r *http.Request, _ prin
 	h.settings.Put(settings.KeyFCMCredentials, json.RawMessage("null"))
 	httpx.WriteJSON(w, http.StatusOK, "FCM credentials cleared.", map[string]any{
 		"fcm": push.FCMStatus{Configured: false},
+	})
+}
+
+// firebaseWebView is the admin/public shape for the web SDK config.
+func firebaseWebView(raw []byte) map[string]any {
+	out := map[string]any{"configured": false}
+	if len(raw) == 0 {
+		return out
+	}
+	var obj map[string]any
+	if json.Unmarshal(raw, &obj) != nil || len(obj) == 0 {
+		return out
+	}
+	out["configured"] = true
+	out["config"] = obj
+	if pid, ok := obj["projectId"].(string); ok && pid != "" {
+		out["project_id"] = pid
+	} else if pid, ok := obj["project_id"].(string); ok && pid != "" {
+		out["project_id"] = pid
+	}
+	return out
+}
+
+// normalizeFirebaseWeb accepts the Firebase console "Web app" config object.
+func normalizeFirebaseWeb(raw []byte) (json.RawMessage, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "{}" || trimmed == "null" {
+		return nil, errFirebaseWebEmpty
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &obj); err != nil {
+		return nil, err
+	}
+	if len(obj) == 0 {
+		return nil, errFirebaseWebEmpty
+	}
+	// Enough to prove this is a web config, not a service account.
+	if _, hasType := obj["type"]; hasType {
+		if t, _ := obj["type"].(string); t == "service_account" {
+			return nil, errFirebaseWebWrong
+		}
+	}
+	b, err := json.Marshal(obj)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(b), nil
+}
+
+var (
+	errFirebaseWebEmpty = errString("empty firebase web config")
+	errFirebaseWebWrong = errString("service account is not web config")
+)
+
+type errString string
+
+func (e errString) Error() string { return string(e) }
+
+// adminFirebaseWebGet returns the stored web config (public by design).
+func (h *handlers) adminFirebaseWebGet(w http.ResponseWriter, _ *http.Request, _ principal) {
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
+		"firebase_web": firebaseWebView(h.settings.FirebaseWebConfigJSON()),
+	})
+}
+
+// adminFirebaseWebPut stores the Firebase web app config JSON for clients.
+func (h *handlers) adminFirebaseWebPut(w http.ResponseWriter, r *http.Request, _ principal) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxFCMBody))
+	if err != nil {
+		httpx.WriteError(w, httpx.E(http.StatusRequestEntityTooLarge, "body_too_large",
+			"Web config JSON is too large."))
+		return
+	}
+	normalized, err := normalizeFirebaseWeb(body)
+	if err != nil {
+		msg := "Paste the Firebase web app config JSON (apiKey, projectId, appId…)."
+		if err == errFirebaseWebWrong {
+			msg = "That looks like a service-account JSON. Paste the Web app config instead."
+		}
+		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_web_config", msg))
+		return
+	}
+	if err := h.store.UpsertSetting(r.Context(), settings.KeyFirebaseWebConfig, normalized); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	h.settings.Put(settings.KeyFirebaseWebConfig, normalized)
+	httpx.WriteJSON(w, http.StatusOK, "Firebase web config saved.", map[string]any{
+		"firebase_web": firebaseWebView(normalized),
+	})
+}
+
+// adminFirebaseWebDelete clears the public web config.
+func (h *handlers) adminFirebaseWebDelete(w http.ResponseWriter, r *http.Request, _ principal) {
+	if err := h.store.ClearSetting(r.Context(), settings.KeyFirebaseWebConfig); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	h.settings.Put(settings.KeyFirebaseWebConfig, json.RawMessage("null"))
+	httpx.WriteJSON(w, http.StatusOK, "Firebase web config cleared.", map[string]any{
+		"firebase_web": firebaseWebView(nil),
 	})
 }
