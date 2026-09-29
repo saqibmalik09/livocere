@@ -73,21 +73,23 @@ func runOneCampaign(ctx context.Context, st *store.Store, sender *Sender, id int
 		}
 		var sent, failed int
 		for _, p := range batch {
-			if sender == nil {
-				_ = st.SetAdminPushRecipientStatus(ctx, id, p.ID, store.PushRcptFailed)
+			fail := func(reason string) {
+				_ = st.SetAdminPushRecipientStatus(ctx, id, p.ID, store.PushRcptFailed, reason)
+				_ = st.SetAdminPushJobFailReason(ctx, id, reason)
 				failed++
 				ok = false
+			}
+			if sender == nil {
+				fail(ExplainFail(nil, "no_sender"))
 				continue
 			}
 			tokens, err := st.PushTokensForUsers(ctx, []int64{p.ID})
 			if err != nil {
-				_ = st.SetAdminPushRecipientStatus(ctx, id, p.ID, store.PushRcptFailed)
-				failed++
+				fail(ExplainFail(err, "tokens"))
 				continue
 			}
 			if len(tokens) == 0 {
-				_ = st.SetAdminPushRecipientStatus(ctx, id, p.ID, store.PushRcptFailed)
-				failed++
+				fail(ExplainFail(nil, "no_token"))
 				continue
 			}
 			delivered := false
@@ -109,14 +111,10 @@ func runOneCampaign(ctx context.Context, st *store.Store, sender *Sender, id int
 				delivered = true
 			}
 			if delivered {
-				_ = st.SetAdminPushRecipientStatus(ctx, id, p.ID, store.PushRcptSent)
+				_ = st.SetAdminPushRecipientStatus(ctx, id, p.ID, store.PushRcptSent, "")
 				sent++
 			} else {
-				_ = st.SetAdminPushRecipientStatus(ctx, id, p.ID, store.PushRcptFailed)
-				failed++
-				if lastErr != nil {
-					slog.Warn("push campaign: send", "job", id, "err", lastErr)
-				}
+				fail(ExplainFail(lastErr, ""))
 			}
 		}
 		_ = st.AddAdminPushJobCounts(ctx, id, sent, failed, 0)

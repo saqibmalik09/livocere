@@ -29,20 +29,20 @@ import (
 const maxBody = 64 << 10 // 64 KiB — auth payloads are tiny
 
 type handlers struct {
-	svc       *auth.Service
-	settings  *settings.Cache
-	profile   *profile.Service
-	media     *media.Service
-	chat      *chat.Service
-	games     *games.Service
-	calls     *call.Service
-	live      *broadcast.Service
-	stories   *stories.Service  // nil: story routes answer 503
-	covers    *media.LiveCovers // nil: cover upload answers 503
-	gifts     *media.GiftAssets // nil: gift uploads answer 503
-	levels    *levels.Resolver  // nil: level routes answer 503
-	store     *store.Store
-	ids       func() int64
+	svc      *auth.Service
+	settings *settings.Cache
+	profile  *profile.Service
+	media    *media.Service
+	chat     *chat.Service
+	games    *games.Service
+	calls    *call.Service
+	live     *broadcast.Service
+	stories  *stories.Service  // nil: story routes answer 503
+	covers   *media.LiveCovers // nil: cover upload answers 503
+	gifts    *media.GiftAssets // nil: gift uploads answer 503
+	levels   *levels.Resolver  // nil: level routes answer 503
+	store    *store.Store
+	ids      func() int64
 	// mediaBase is the public prefix clients put in front of relative media
 	// keys; reported in /v1/config, never stored in a row.
 	mediaBase string
@@ -420,6 +420,13 @@ func New(d Deps) http.Handler {
 	// Admin: frames — assign to a user, and the purchases/grants log
 	post("/v1/admin/users/{id}/frame", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.adminAssignFrame)))
 	get("/v1/admin/frame-purchases", readLimit, h.authed(h.requirePerm("finance.manage_store", h.adminFramePurchases)))
+
+	get("/v1/admin/reward-rules", readLimit, h.authed(h.requirePerm("finance.manage_store", h.rewardRulesList)))
+	post("/v1/admin/reward-rules", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.rewardRuleCreate)))
+	del("/v1/admin/reward-rules/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.rewardRuleDelete)))
+	get("/v1/admin/reward-rules/{id}/people", readLimit, h.authed(h.requirePerm("finance.manage_store", h.rewardPeople)))
+	post("/v1/admin/reward-rules/{id}/grant", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.rewardGrantEligible)))
+	get("/v1/admin/reward-grants", readLimit, h.authed(h.requirePerm("finance.manage_store", h.rewardGrantsList)))
 
 	// Admin: sticker catalog (categories + options)
 	get("/v1/admin/sticker-categories", readLimit, h.authed(h.requirePerm("finance.manage_stickers", h.stickerCategoriesList)))

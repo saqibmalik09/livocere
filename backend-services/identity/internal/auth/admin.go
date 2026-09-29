@@ -47,6 +47,7 @@ func (s *Service) AssignRole(ctx context.Context, in RoleGrantInput) error {
 	if err := s.store.AssignRole(ctx, in.UserID, role.ID, scopeType, scopeID, in.ActorID, in.ExpiresAt); err != nil {
 		return fmt.Errorf("assign role: %w", err)
 	}
+	s.applyRewards(ctx, in.UserID, "role", role.ID)
 	// Drop the cached grants so the change is visible on the next request
 	// rather than up to 15 seconds later.
 	s.grants.Invalidate(in.UserID)

@@ -17,6 +17,9 @@ const SettingsPage = lazy(() => import('./pages/Settings').then((m) => ({ defaul
 const NotificationsPage = lazy(() =>
   import('./pages/Notifications').then((m) => ({ default: m.NotificationsPage })),
 )
+const RewardsSignupPage = lazy(() =>
+  import('./pages/RewardsSignup').then((m) => ({ default: m.RewardsSignupPage })),
+)
 const NetworkPage = lazy(() => import('./pages/Network').then((m) => ({ default: m.NetworkPage })))
 const UsersPage = lazy(() => import('./pages/Users').then((m) => ({ default: m.UsersPage })))
 const UserDetailPage = lazy(() => import('./pages/UserDetail').then((m) => ({ default: m.UserDetailPage })))
@@ -218,6 +221,14 @@ function AppRoutes() {
             element={
               <RequirePerm perm="admin.send_push">
                 <NotificationsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="rewards/signup"
+            element={
+              <RequirePerm perm="finance.manage_store">
+                <RewardsSignupPage />
               </RequirePerm>
             }
           />

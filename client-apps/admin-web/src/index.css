@@ -2296,9 +2296,25 @@ img {
 
 .notify-people li {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   font-size: 13px;
+}
+
+.notify-people li span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.notify-fail-why {
+  display: block;
+  font-style: normal;
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--danger);
+  line-height: 1.35;
 }
 
 .notify-h2 {
@@ -2409,6 +2425,60 @@ img {
 .profile-pass button {
   grid-column: 1 / -1;
   justify-self: start;
+}
+
+.rewards-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 960px;
+}
+
+.rewards-block {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rewards-block h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.rewards-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rewards-hint {
+  font-size: 12px;
+}
+
+.rewards-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  color: inherit;
+  text-align: left;
+}
+
+.rewards-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
 }
 
 @media (max-width: 640px) {

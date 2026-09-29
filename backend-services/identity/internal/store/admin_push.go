@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -29,6 +30,7 @@ type AdminPushJob struct {
 	Sent       int        `json:"sent"`
 	Failed     int        `json:"failed"`
 	Skipped    int        `json:"skipped"`
+	FailReason string     `json:"fail_reason,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
@@ -38,8 +40,9 @@ type AdminPushPerson struct {
 	ID        int64  `json:"id,string"`
 	Username  string `json:"username"`
 	FullName  string `json:"full_name"`
-	AvatarURL string `json:"avatar_url"`
-	Status    int16  `json:"status,omitempty"`
+	AvatarURL  string `json:"avatar_url"`
+	Status     int16  `json:"status,omitempty"`
+	FailReason string `json:"fail_reason,omitempty"`
 }
 
 func (s *Store) CreateAdminPushJob(ctx context.Context, id, by int64, title, body, audience string) error {
@@ -57,10 +60,10 @@ func (s *Store) GetAdminPushJob(ctx context.Context, id int64) (AdminPushJob, er
 	var j AdminPushJob
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, created_by, title, body, audience, status, total, sent, failed, skipped,
-		       created_at, started_at, finished_at
+		       COALESCE(fail_reason, ''), created_at, started_at, finished_at
 		FROM admin_push_jobs WHERE id = $1`, id).Scan(
 		&j.ID, &j.CreatedBy, &j.Title, &j.Body, &j.Audience, &j.Status,
-		&j.Total, &j.Sent, &j.Failed, &j.Skipped, &j.CreatedAt, &j.StartedAt, &j.FinishedAt,
+		&j.Total, &j.Sent, &j.Failed, &j.Skipped, &j.FailReason, &j.CreatedAt, &j.StartedAt, &j.FinishedAt,
 	)
 	if err != nil {
 		return j, err
@@ -74,7 +77,7 @@ func (s *Store) ListAdminPushJobs(ctx context.Context, afterID int64, limit int)
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, created_by, title, body, audience, status, total, sent, failed, skipped,
-		       created_at, started_at, finished_at
+		       COALESCE(fail_reason, ''), created_at, started_at, finished_at
 		FROM admin_push_jobs
 		WHERE ($1 = 0 OR id < $1)
 		ORDER BY id DESC
@@ -88,7 +91,7 @@ func (s *Store) ListAdminPushJobs(ctx context.Context, afterID int64, limit int)
 		var j AdminPushJob
 		if err := rows.Scan(
 			&j.ID, &j.CreatedBy, &j.Title, &j.Body, &j.Audience, &j.Status,
-			&j.Total, &j.Sent, &j.Failed, &j.Skipped, &j.CreatedAt, &j.StartedAt, &j.FinishedAt,
+			&j.Total, &j.Sent, &j.Failed, &j.Skipped, &j.FailReason, &j.CreatedAt, &j.StartedAt, &j.FinishedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -312,7 +315,7 @@ func (s *Store) ListAdminPushRecipients(ctx context.Context, jobID int64, status
 		limit = 40
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT user_id, username, full_name, avatar_url, status
+		SELECT user_id, username, full_name, avatar_url, status, COALESCE(fail_reason, '')
 		FROM admin_push_recipients
 		WHERE job_id = $1 AND status = $2 AND ($3 = 0 OR user_id > $3)
 		ORDER BY user_id
@@ -324,7 +327,7 @@ func (s *Store) ListAdminPushRecipients(ctx context.Context, jobID int64, status
 	out := make([]AdminPushPerson, 0, limit)
 	for rows.Next() {
 		var p AdminPushPerson
-		if err := rows.Scan(&p.ID, &p.Username, &p.FullName, &p.AvatarURL, &p.Status); err != nil {
+		if err := rows.Scan(&p.ID, &p.Username, &p.FullName, &p.AvatarURL, &p.Status, &p.FailReason); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -349,11 +352,28 @@ func (s *Store) ClaimAdminPushRecipients(ctx context.Context, jobID int64, limit
 	return scanPushPeopleStatus(rows)
 }
 
-func (s *Store) SetAdminPushRecipientStatus(ctx context.Context, jobID, userID int64, status int16) error {
+func (s *Store) SetAdminPushRecipientStatus(ctx context.Context, jobID, userID int64, status int16, reason string) error {
+	if len(reason) > 200 {
+		reason = reason[:200]
+	}
 	_, err := s.pool.Exec(ctx, `
-		UPDATE admin_push_recipients SET status = $3
+		UPDATE admin_push_recipients SET status = $3, fail_reason = $5
 		WHERE job_id = $1 AND user_id = $2 AND status = $4`,
-		jobID, userID, status, PushRcptPending)
+		jobID, userID, status, PushRcptPending, reason)
+	return err
+}
+
+func (s *Store) SetAdminPushJobFailReason(ctx context.Context, id int64, reason string) error {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return nil
+	}
+	if len(reason) > 240 {
+		reason = reason[:240]
+	}
+	_, err := s.pool.Exec(ctx, `
+		UPDATE admin_push_jobs SET fail_reason = $2
+		WHERE id = $1 AND fail_reason = ''`, id, reason)
 	return err
 }
 

@@ -75,6 +75,7 @@ func loadRefreshSlide() bool {
 	// session actually ends at 10m even if the access token renews.
 	return RefreshTTL >= time.Hour
 }
+
 // GoogleClaims are the verified fields we consume from a Google ID token.
 type GoogleClaims struct {
 	UID           string
@@ -296,6 +297,8 @@ func (s *Service) SignupEmail(ctx context.Context, in SignupEmailInput) (Session
 	}
 
 	log(deviceID, userID, store.OutcomeOK, "account created")
+	s.applyRewards(ctx, userID, "signup", 0)
+	s.applyRewards(ctx, userID, "role", s.defaultRoleID())
 	// Email verification is issued but never gates login: users routinely fail
 	// to receive mail on mobile, and locking them out of an account they just
 	// created is the single most expensive onboarding bug there is. The flag
@@ -507,6 +510,8 @@ func (s *Service) Google(ctx context.Context, in GoogleInput) (Session, error) {
 		return Session{}, fmt.Errorf("create user: %w", err)
 	}
 	log(deviceID, newID, claims.Email, store.OutcomeOK, "google account created")
+	s.applyRewards(ctx, newID, "signup", 0)
+	s.applyRewards(ctx, newID, "role", s.defaultRoleID())
 	return s.issueSession(ctx, newID, deviceID, true)
 }
 
@@ -992,4 +997,11 @@ func duplicateError(constraint string) *httpx.Error {
 	default:
 		return httpx.E(http.StatusConflict, "duplicate", "That account already exists.")
 	}
+}
+
+func (s *Service) applyRewards(ctx context.Context, userID int64, trigger string, roleID int16) {
+	if s.store == nil || s.ids == nil || userID < 1 {
+		return
+	}
+	s.store.ApplyRewardRules(ctx, userID, trigger, roleID, s.ids.Next)
 }

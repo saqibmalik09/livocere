@@ -290,6 +290,37 @@ func (s *Sender) postMessage(ctx context.Context, ts oauth2.TokenSource, project
 	return fmt.Errorf("fcm %d: %s", res.StatusCode, truncate(respBody))
 }
 
+func ExplainFail(err error, kind string) string {
+	switch kind {
+	case "no_sender":
+		return "Firebase is not set up. Save a service account in Settings → Firebase."
+	case "no_token":
+		return "No device push token. Open the app once so it can register."
+	case "tokens":
+		return "Could not load this account’s push tokens."
+	}
+	if err == nil {
+		return "Send failed."
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "not configured"), strings.Contains(msg, "invalid fcm"), strings.Contains(msg, "invalid credentials"):
+		return "Firebase credentials are missing or invalid. Check Settings → Firebase."
+	case strings.Contains(msg, "dead token"), strings.Contains(msg, "unregistered"):
+		return "This device’s push token is no longer valid. Ask them to open the app again."
+	case strings.Contains(msg, "fcm token"):
+		return "Could not get an FCM access token from Google. Check the service account."
+	case strings.Contains(msg, "fcm 403"), strings.Contains(msg, "permission"):
+		return "Google refused FCM (permission). Check the Firebase project and service account."
+	case strings.Contains(msg, "fcm 404"):
+		return "FCM project was not found."
+	case strings.Contains(msg, "deadline"), strings.Contains(msg, "timeout"):
+		return "Google timed out. Try again."
+	default:
+		return "FCM did not accept the message."
+	}
+}
+
 func IsDeadToken(err error) bool {
 	if err == nil {
 		return false

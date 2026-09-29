@@ -24,6 +24,12 @@ const NAV: NavEntry[] = [
   { kind: 'link', to: '/notifications', label: 'Notifications', perm: 'admin.send_push' },
   {
     kind: 'group',
+    id: 'rewards',
+    label: 'Rewards',
+    children: [{ to: '/rewards/signup', label: 'New signup', perm: 'finance.manage_store' }],
+  },
+  {
+    kind: 'group',
     id: 'people',
     label: 'People',
     children: [

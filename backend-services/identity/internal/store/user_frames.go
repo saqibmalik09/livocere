@@ -70,9 +70,9 @@ func (s *Store) PricesByItems(ctx context.Context, itemIDs []int64) (map[int64][
 // UserFrame is one owned frame: bought or granted, active or parked, and —
 // once expires_at passes — expired. Item fields are joined for rendering.
 type UserFrame struct {
-	ID     int64  `json:"id,string"`
-	UserID int64  `json:"user_id,string"`
-	ItemID int64  `json:"item_id,string"`
+	ID     int64 `json:"id,string"`
+	UserID int64 `json:"user_id,string"`
+	ItemID int64 `json:"item_id,string"`
 	// Kind mirrors the item's kind (frame · badge · entrance): the active-slot
 	// rule is per kind, and every people query filters on it.
 	Kind      string     `json:"kind"`
@@ -241,12 +241,39 @@ func (s *Store) PurchaseFrame(ctx context.Context, in PurchaseFrameInput) (Purch
 	return PurchaseFrameResult{Frame: f, Balance: bal, Applied: true}, nil
 }
 
+// GrantFrameInput is a free My Bag grant (dashboard, signup pack, or role pack).
+type GrantFrameInput struct {
+	ID      int64
+	UserID  int64
+	ItemID  int64
+	Days    int
+	Source  string // admin · signup · role
+	IdemKey string
+}
+
 // GrantFrame is the dashboard assigning a frame: no money moves, the grant
 // takes the active slot so the user wears it at once.
 func (s *Store) GrantFrame(ctx context.Context, id, userID, itemID int64, days int) (UserFrame, error) {
+	return s.GrantFrameSourced(ctx, GrantFrameInput{
+		ID: id, UserID: userID, ItemID: itemID, Days: days, Source: "admin",
+	})
+}
+
+// GrantFrameSourced is GrantFrame with a source and optional idem_key. A
+// matching idem_key is a no-op that returns the existing row.
+func (s *Store) GrantFrameSourced(ctx context.Context, in GrantFrameInput) (UserFrame, error) {
+	if in.Days < 0 {
+		in.Days = 0
+	}
+	if in.Days > 3650 {
+		in.Days = 3650
+	}
+	src := strings.TrimSpace(in.Source)
+	if src == "" {
+		src = "admin"
+	}
 	var kind string
-	var status int16
-	err := s.pool.QueryRow(ctx, `SELECT kind, status FROM store_items WHERE id = $1`, itemID).Scan(&kind, &status)
+	err := s.pool.QueryRow(ctx, `SELECT kind FROM store_items WHERE id = $1`, in.ItemID).Scan(&kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return UserFrame{}, ErrFrameUnavailable
 	}
@@ -260,17 +287,20 @@ func (s *Store) GrantFrame(ctx context.Context, id, userID, itemID int64, days i
 	defer tx.Rollback(ctx) //nolint:errcheck
 	var frameID int64
 	if err = tx.QueryRow(ctx,
-		`INSERT INTO user_frames (id, user_id, item_id, kind, source, price_paid, days, active, expires_at)
-		 VALUES ($1, $2, $3, $4, 'admin', 0, $5, FALSE,
-		         CASE WHEN $5::int > 0 THEN now() + make_interval(days => $5::int) END)
+		`INSERT INTO user_frames (id, user_id, item_id, kind, source, price_paid, days, active, expires_at, idem_key)
+		 VALUES ($1, $2, $3, $4, $5, 0, $6, FALSE,
+		         CASE WHEN $6::int > 0 THEN now() + make_interval(days => $6::int) END, $7)
 		 RETURNING id`,
-		id, userID, itemID, kind, days,
+		in.ID, in.UserID, in.ItemID, kind, src, in.Days, in.IdemKey,
 	).Scan(&frameID); err != nil {
+		if _, ok := UniqueViolation(err); ok && in.IdemKey != "" {
+			return s.frameByIdem(ctx, in.IdemKey)
+		}
 		return UserFrame{}, err
 	}
 	if _, err = tx.Exec(ctx,
 		`UPDATE user_frames SET active = FALSE WHERE user_id = $1 AND kind = $2 AND active AND id <> $3`,
-		userID, kind, frameID); err != nil {
+		in.UserID, kind, frameID); err != nil {
 		return UserFrame{}, err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE user_frames SET active = TRUE WHERE id = $1`, frameID); err != nil {

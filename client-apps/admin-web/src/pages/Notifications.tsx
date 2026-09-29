@@ -16,6 +16,7 @@ type Person = {
   avatar_url: string
   email?: string
   status?: number
+  fail_reason?: string
 }
 
 type Job = {
@@ -28,6 +29,7 @@ type Job = {
   sent: number
   failed: number
   skipped: number
+  fail_reason?: string
   created_at: string
 }
 
@@ -287,7 +289,10 @@ function NotificationsHome() {
                 <tr key={j.id} className="is-click" onClick={() => navigate(`/notifications/${j.id}`)}>
                   <td>{j.title}</td>
                   <td>{audienceLabel(j.audience)}</td>
-                  <td>{jobStatus(j.status)}</td>
+                  <td>
+                    {jobStatus(j.status)}
+                    {j.fail_reason ? <div className="notify-fail-why">{j.fail_reason}</div> : null}
+                  </td>
                   <td className="num">
                     {j.sent.toLocaleString()} / {j.total.toLocaleString()}
                   </td>
@@ -357,6 +362,12 @@ function NotificationJobPage({ id }: { id: string }) {
   }, [loadJob, loadList])
 
   useEffect(() => {
+    if (job && job.failed > 0 && job.sent === 0 && job.status !== 1 && job.status !== 2) {
+      setTab('failed')
+    }
+  }, [job])
+
+  useEffect(() => {
     if (!job || (job.status !== 1 && job.status !== 2)) return
     const t = setInterval(() => {
       void loadJob()
@@ -394,6 +405,17 @@ function NotificationJobPage({ id }: { id: string }) {
         </p>
       </div>
       {error ? <div className="err-banner">{error}</div> : null}
+      {job.fail_reason ? (
+        <div className="err-banner">
+          {job.failed === job.total && job.sent === 0
+            ? job.fail_reason
+            : `${job.failed.toLocaleString()} failed — ${job.fail_reason}`}
+        </div>
+      ) : job.failed > 0 ? (
+        <div className="err-banner">
+          {job.failed.toLocaleString()} {job.failed === 1 ? 'person' : 'people'} failed. Open Failed for each reason.
+        </div>
+      ) : null}
 
       <div className="notify-progress">
         <span>
@@ -426,6 +448,7 @@ function NotificationJobPage({ id }: { id: string }) {
               <span>
                 <strong>@{p.username}</strong>
                 {p.full_name ? ` · ${p.full_name}` : ''}
+                {tab === 'failed' && p.fail_reason ? <em className="notify-fail-why">{p.fail_reason}</em> : null}
               </span>
             </li>
           ))
