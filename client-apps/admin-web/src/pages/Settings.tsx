@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, Route, Routes, useNavigate } from 'react-router-dom'
-import { del, get, put, putBytes } from '../lib/api'
+import { del, get, post, put, putBytes } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 import { Field, TextArea } from '../ui/Field'
@@ -14,7 +14,32 @@ type FcmStatus = {
 type FirebaseWeb = {
   configured: boolean
   project_id?: string
+  vapid?: boolean
   config?: Record<string, unknown>
+}
+
+type FirebaseProbe = {
+  ok: boolean
+  project_id?: string
+  detail?: string
+  api_key?: boolean
+  vapid?: boolean
+}
+
+function vapidFromConfig(cfg?: Record<string, unknown>): string {
+  if (!cfg) return ''
+  const v = cfg.vapidKey ?? cfg.vapid_key
+  return typeof v === 'string' ? v : ''
+}
+
+function formatConfigValue(v: unknown): string {
+  if (v == null) return '—'
+  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v)
+  try {
+    return JSON.stringify(v)
+  } catch {
+    return String(v)
+  }
 }
 
 type Branding = {
@@ -77,7 +102,7 @@ function SettingsHub() {
         </Link>
         <Link to="/settings/firebase" className="settings-hub-card">
           <strong>Firebase</strong>
-          <span>Service account JSON for push, and web app config for clients.</span>
+          <span>Service account, web SDK config, and Web Push certificate.</span>
           <em>
             {fcmOn ? 'Service account on' : 'Service account off'}
             {' · '}
@@ -270,12 +295,15 @@ function SettingsFirebase() {
   const navigate = useNavigate()
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [testBusy, setTestBusy] = useState(false)
   const [error, setError] = useState('')
   const [ok, setOk] = useState('')
   const [fcm, setFcm] = useState<FcmStatus>({ configured: false })
   const [web, setWeb] = useState<FirebaseWeb>({ configured: false })
   const [saJson, setSaJson] = useState('')
   const [webJson, setWebJson] = useState('')
+  const [vapid, setVapid] = useState('')
+  const [probe, setProbe] = useState<{ ok: boolean; fcm: FirebaseProbe; web: FirebaseProbe } | null>(null)
 
   const load = useCallback(async () => {
     const r = await get<Branding>('/v1/admin/settings')
@@ -287,7 +315,10 @@ function SettingsFirebase() {
     setFcm(r.data.fcm || { configured: false })
     const fw = r.data.firebase_web || { configured: false }
     setWeb(fw)
-    if (fw.config) setWebJson(JSON.stringify(fw.config, null, 2))
+    if (fw.config) {
+      setWebJson(JSON.stringify(fw.config, null, 2))
+      setVapid(vapidFromConfig(fw.config))
+    }
   }, [])
 
   useEffect(() => {
@@ -338,22 +369,38 @@ function SettingsFirebase() {
     setBusy(true)
     setError('')
     setOk('')
-    let body: string
-    try {
-      body = JSON.stringify(JSON.parse(webJson || '{}'))
-    } catch {
-      setBusy(false)
-      setError('Web app config JSON is not valid.')
-      return
+    setProbe(null)
+    const trimmedJson = webJson.trim()
+    const trimmedVapid = vapid.trim()
+    let payload: Record<string, unknown>
+    if (!trimmedJson) {
+      if (!web.configured) {
+        setBusy(false)
+        setError('Paste the web app config JSON first.')
+        return
+      }
+      payload = { vapidKey: trimmedVapid }
+    } else {
+      try {
+        payload = JSON.parse(trimmedJson) as Record<string, unknown>
+      } catch {
+        setBusy(false)
+        setError('Web app config JSON is not valid.')
+        return
+      }
+      payload.vapidKey = trimmedVapid
     }
-    const r = await put<{ firebase_web: FirebaseWeb }>('/v1/admin/settings/firebase/web', JSON.parse(body))
+    const r = await put<{ firebase_web: FirebaseWeb }>('/v1/admin/settings/firebase/web', payload)
     setBusy(false)
     if (!r.ok) {
       setError(r.message)
       return
     }
     setWeb(r.data.firebase_web)
-    if (r.data.firebase_web?.config) setWebJson(JSON.stringify(r.data.firebase_web.config, null, 2))
+    if (r.data.firebase_web?.config) {
+      setWebJson(JSON.stringify(r.data.firebase_web.config, null, 2))
+      setVapid(vapidFromConfig(r.data.firebase_web.config))
+    }
     setOk('Web app config saved. Apps read it from /v1/config as firebase_web.')
   }
 
@@ -362,6 +409,7 @@ function SettingsFirebase() {
     setBusy(true)
     setError('')
     setOk('')
+    setProbe(null)
     const r = await del<{ firebase_web: FirebaseWeb }>('/v1/admin/settings/firebase/web')
     setBusy(false)
     if (!r.ok) {
@@ -370,17 +418,34 @@ function SettingsFirebase() {
     }
     setWeb(r.data.firebase_web)
     setWebJson('')
+    setVapid('')
     setOk('Web app config cleared.')
   }
 
+  const testConnection = async () => {
+    setTestBusy(true)
+    setError('')
+    setOk('')
+    const r = await post<{ ok: boolean; fcm: FirebaseProbe; web: FirebaseProbe }>('/v1/admin/settings/firebase/test')
+    setTestBusy(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setProbe(r.data)
+    setOk(r.message || (r.data.ok ? 'Firebase connection looks good.' : 'Connection check finished.'))
+  }
+
   if (loading) return <PageLoader label="Loading Firebase…" />
+
+  const currentEntries = web.config ? Object.entries(web.config) : []
 
   return (
     <div className="settings-page">
       <div className="page-head">
         <BackLink />
         <h1>Firebase</h1>
-        <p>Paste service-account JSON for server push, and web app config for clients.</p>
+        <p>Service account for server push, public web SDK config, and the Web Push certificate.</p>
       </div>
       {error ? <div className="err-banner">{error}</div> : null}
       {ok ? <div className="ok-banner">{ok}</div> : null}
@@ -419,27 +484,61 @@ function SettingsFirebase() {
 
         <section className="settings-card settings-card-wide">
           <header>
-            <h2>Web app config JSON</h2>
+            <h2>Current web config</h2>
             <p>
-              From Firebase Console → Project settings → Your apps → Web. Public config (apiKey, projectId, appId…).
-              Apps load it from <code>/v1/config</code> as <code>firebase_web</code>.
-              {web.configured ? ` Project ${web.project_id || '—'}.` : ' Not configured.'}
+              Stored value served on <code>/v1/config</code> as <code>firebase_web</code>
+              {web.configured ? ` · project ${web.project_id || '—'}` : ' · not configured'}.
+            </p>
+          </header>
+          {currentEntries.length === 0 ? (
+            <p className="muted" style={{ margin: '12px 0 0', fontSize: 13 }}>
+              Nothing saved yet. Paste the web app config below.
+            </p>
+          ) : (
+            <dl className="fb-kv">
+              {currentEntries.map(([k, v]) => (
+                <div key={k} className="fb-kv-row">
+                  <dt>{k}</dt>
+                  <dd>{formatConfigValue(v)}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </section>
+
+        <section className="settings-card settings-card-wide">
+          <header>
+            <h2>Web app config</h2>
+            <p>
+              Firebase Console → Project settings → Your apps → Web. Then Cloud Messaging → Web Push certificates for the
+              key pair.
             </p>
           </header>
           <form className="settings-form" onSubmit={(e) => void saveWebConfig(e)}>
             <TextArea
-              label="Paste web app config JSON"
+              label="Web app config JSON"
               value={webJson}
               onChange={(e) => setWebJson(e.target.value)}
               spellCheck={false}
               placeholder='{ "apiKey": "…", "authDomain": "…", "projectId": "…", "appId": "…" }'
               style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12, minHeight: 140 }}
+              hint="Keep or edit the JSON as stored. Saving writes the same fields plus the Web Push certificate."
+            />
+            <Field
+              label="Web Push certificate"
+              value={vapid}
+              onChange={(e) => setVapid(e.target.value)}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="B… (VAPID public key)"
+              hint="Project settings → Cloud Messaging → Web Push certificates → Key pair."
+              style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12 }}
             />
             <div className="form-actions">
               <Button type="button" size="sm" variant="ghost" onClick={() => navigate('/settings')}>
                 Back
               </Button>
-              <Button type="submit" size="sm" loading={busy} disabled={!webJson.trim()}>
+              <Button type="submit" size="sm" loading={busy} disabled={!webJson.trim() && !vapid.trim()}>
                 Save web config
               </Button>
               {web.configured ? (
@@ -449,6 +548,32 @@ function SettingsFirebase() {
               ) : null}
             </div>
           </form>
+        </section>
+
+        <section className="settings-card settings-card-wide">
+          <header>
+            <h2>Test connection</h2>
+            <p>Checks the saved service account against FCM, and the saved web API key plus Web Push certificate against Google.</p>
+          </header>
+          <div className="form-actions" style={{ marginTop: 12 }}>
+            <Button type="button" size="sm" loading={testBusy} onClick={() => void testConnection()} disabled={busy}>
+              Test connection
+            </Button>
+          </div>
+          {probe ? (
+            <ul className="fb-probe">
+              <li className={probe.fcm.ok ? 'is-ok' : 'is-bad'}>
+                <strong>FCM</strong>
+                <span>{probe.fcm.detail || (probe.fcm.ok ? 'OK' : 'Failed')}</span>
+                {probe.fcm.project_id ? <em>{probe.fcm.project_id}</em> : null}
+              </li>
+              <li className={probe.web.ok ? 'is-ok' : 'is-bad'}>
+                <strong>Web</strong>
+                <span>{probe.web.detail || (probe.web.ok ? 'OK' : 'Failed')}</span>
+                {probe.web.project_id ? <em>{probe.web.project_id}</em> : null}
+              </li>
+            </ul>
+          ) : null}
         </section>
       </div>
     </div>

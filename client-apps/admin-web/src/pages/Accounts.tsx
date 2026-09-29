@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { get, patch, post } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
@@ -226,6 +226,7 @@ const stateLabel = (h: Hit) => {
 
 export function AccountsPage() {
   const { mediaBase, can } = useAuth()
+  const [params, setParams] = useSearchParams()
   const [q, setQ] = useState('')
   const [suggestions, setSuggestions] = useState<Hit[]>([])
   const [suggestOpen, setSuggestOpen] = useState(false)
@@ -327,6 +328,26 @@ export function AccountsPage() {
     setLoadingUser(false)
   }
 
+  useEffect(() => {
+    const id = params.get('id')
+    if (!id) return
+    let cancelled = false
+    void (async () => {
+      const r = await get<ListResp<Hit>>(`/v1/admin/users/search?q=${encodeURIComponent(id)}&limit=3`)
+      if (cancelled) return
+      const hit = r.ok ? r.data.items?.find((x) => x.id === id) : undefined
+      if (hit) void loadUser(hit)
+      const next = new URLSearchParams(params)
+      next.delete('id')
+      setParams(next, { replace: true })
+    })()
+    return () => {
+      cancelled = true
+    }
+    // Open once from Overview search (?id=).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const reloadUser = async () => {
     if (!user) return
     const r = await get<ListResp<Hit>>(`/v1/admin/users/search?q=${encodeURIComponent(user.id)}&limit=3`)
@@ -402,14 +423,14 @@ export function AccountsPage() {
   return (
     <div className="accounts-page">
       <div className="page-head">
-        <h1>Accounts</h1>
-        <p>Type a username, email, phone, or name — pick from suggestions to open the account.</p>
+        <h1>Search</h1>
+        <p>Find a person by username, email, phone, or name, then pick them from the list.</p>
       </div>
 
       <Card>
         <div className="accounts-search" ref={wrapRef}>
           <label className="field-label" style={{ width: '100%' }}>
-            Find account
+            Search
             <div className="accounts-search-row">
               <input
                 className="accounts-search-input"
@@ -479,7 +500,7 @@ export function AccountsPage() {
       {!user ? (
         <Card>
           <p className="muted" style={{ margin: 0, textAlign: 'center', padding: '28px 12px' }}>
-            Search and choose an account to see wallet, ban, devices, and screenshots.
+            Type above and pick a result to open wallet, ban, devices, and store grants.
           </p>
         </Card>
       ) : loadingUser && !user.id ? (
@@ -612,7 +633,7 @@ export function AccountsPage() {
                 <p className="muted" style={{ marginTop: 0, fontSize: 12 }}>
                   Fields open with the current totals. Raise a number to add, lower it to remove. Diamonds are edited from the wallet row above.
                 </p>
-                <div className="accounts-stack-fields">
+                <div className="accounts-wallet-edit">
                   <Field
                     label={`Coins — now ${user.coins.toLocaleString()}`}
                     type="number"

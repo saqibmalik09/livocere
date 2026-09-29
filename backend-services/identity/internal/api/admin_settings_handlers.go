@@ -1,11 +1,13 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"xani.dev/identity/internal/broadcast"
 	"xani.dev/identity/internal/push"
@@ -261,11 +263,8 @@ func firebaseWebView(raw []byte) map[string]any {
 	}
 	out["configured"] = true
 	out["config"] = obj
-	if pid, ok := obj["projectId"].(string); ok && pid != "" {
-		out["project_id"] = pid
-	} else if pid, ok := obj["project_id"].(string); ok && pid != "" {
-		out["project_id"] = pid
-	}
+	out["project_id"] = push.ConfigString(obj, "projectId", "project_id")
+	out["vapid"] = push.VAPIDFromConfig(obj) != ""
 	return out
 }
 
@@ -287,6 +286,14 @@ func normalizeFirebaseWeb(raw []byte) (json.RawMessage, error) {
 		if t, _ := obj["type"].(string); t == "service_account" {
 			return nil, errFirebaseWebWrong
 		}
+	}
+	if err := push.ApplyVAPID(obj, push.VAPIDFromConfig(obj)); err != nil {
+		return nil, err
+	}
+	if push.ConfigString(obj, "apiKey", "api_key") == "" ||
+		push.ConfigString(obj, "projectId", "project_id") == "" ||
+		push.ConfigString(obj, "appId", "app_id") == "" {
+		return nil, errFirebaseWebEmpty
 	}
 	b, err := json.Marshal(obj)
 	if err != nil {
@@ -319,11 +326,13 @@ func (h *handlers) adminFirebaseWebPut(w http.ResponseWriter, r *http.Request, _
 			"Web config JSON is too large."))
 		return
 	}
-	normalized, err := normalizeFirebaseWeb(body)
+	normalized, err := normalizeFirebaseWeb(mergeFirebaseWeb(h.settings.FirebaseWebConfigJSON(), body))
 	if err != nil {
 		msg := "Paste the Firebase web app config JSON (apiKey, projectId, appId…)."
 		if err == errFirebaseWebWrong {
 			msg = "That looks like a service-account JSON. Paste the Web app config instead."
+		} else if strings.Contains(err.Error(), "web push") || strings.Contains(err.Error(), "VAPID") || strings.Contains(err.Error(), "P-256") {
+			msg = "Web Push certificate is not a valid VAPID public key."
 		}
 		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_web_config", msg))
 		return
@@ -347,5 +356,71 @@ func (h *handlers) adminFirebaseWebDelete(w http.ResponseWriter, r *http.Request
 	h.settings.Put(settings.KeyFirebaseWebConfig, json.RawMessage("null"))
 	httpx.WriteJSON(w, http.StatusOK, "Firebase web config cleared.", map[string]any{
 		"firebase_web": firebaseWebView(nil),
+	})
+}
+
+// mergeFirebaseWeb lets a vapid-only PUT keep the stored web SDK fields.
+func mergeFirebaseWeb(stored, incoming []byte) []byte {
+	incoming = []byte(strings.TrimSpace(string(incoming)))
+	if len(incoming) == 0 {
+		return incoming
+	}
+	var obj map[string]any
+	if json.Unmarshal(incoming, &obj) != nil || len(obj) == 0 {
+		return incoming
+	}
+	onlyVapid := true
+	for k := range obj {
+		if k != "vapidKey" && k != "vapid_key" {
+			onlyVapid = false
+			break
+		}
+	}
+	if !onlyVapid {
+		return incoming
+	}
+	var base map[string]any
+	if json.Unmarshal(stored, &base) != nil || len(base) == 0 {
+		return incoming
+	}
+	if v, ok := obj["vapidKey"]; ok {
+		base["vapidKey"] = v
+	}
+	if v, ok := obj["vapid_key"]; ok {
+		base["vapid_key"] = v
+	}
+	out, err := json.Marshal(base)
+	if err != nil {
+		return incoming
+	}
+	return out
+}
+
+// adminFirebaseTest checks the saved service account (FCM token) and web config
+// (API key + Web Push certificate) against Google. It never sends a push.
+func (h *handlers) adminFirebaseTest(w http.ResponseWriter, r *http.Request, _ principal) {
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	fcmRaw := h.settings.FCMCredentialsJSON()
+	fcm := push.ProbeFCM(ctx, fcmRaw)
+	webRaw := h.settings.FirebaseWebConfigJSON()
+	web := push.WebProbe{Detail: "Web config is not configured."}
+	if len(webRaw) > 0 {
+		var obj map[string]any
+		if json.Unmarshal(webRaw, &obj) == nil {
+			web = push.ProbeWebConfig(ctx, obj)
+		}
+	}
+	fcmOn := len(fcmRaw) > 0
+	webOn := len(webRaw) > 0
+	ok := (fcmOn || webOn) && (!fcmOn || fcm.OK) && (!webOn || web.OK)
+	msg := "Connection check finished."
+	if ok {
+		msg = "Firebase connection looks good."
+	}
+	httpx.WriteJSON(w, http.StatusOK, msg, map[string]any{
+		"ok":  ok,
+		"fcm": fcm,
+		"web": web,
 	})
 }

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { get } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
-import { Card, Field } from '../ui/Field'
+import { Card } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
 import { LevelAsset, type LevelKind } from './Levels'
 
@@ -97,110 +97,129 @@ export function LevelUsersPage() {
   const sender = kind === 'sender'
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div className="page-head">
-        <h1>Level users</h1>
-        <p>Everyone on the {sender ? 'sender' : 'receiver'} ladder, highest total first. Open a person for their full gifting history.</p>
-      </div>
-      <div className="tabs">
-        <button type="button" className={`tab${sender ? ' is-active' : ''}`} onClick={() => setKind('sender')}>
-          Senders
-        </button>
-        <button type="button" className={`tab${!sender ? ' is-active' : ''}`} onClick={() => setKind('receiver')}>
-          Receivers
-        </button>
+    <div className="users-page">
+      <div className="page-head users-head">
+        <div>
+          <h1>Level users</h1>
+          <p>Highest totals first. Open a row for that person’s gifting history.</p>
+        </div>
       </div>
 
       <Card>
-        <form
-          className="filters filters-compact"
-          onSubmit={(e) => {
-            e.preventDefault()
-            setTerm(q.trim())
-          }}
-        >
-          <Field label="Search user" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Username or name prefix…" />
-          <Button type="submit" size="sm">
-            Search
-          </Button>
-          {term ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setQ('')
-                setTerm('')
-              }}
-            >
-              Clear
+        <div className="withdraw-toolbar">
+          <div className="tabs" style={{ marginBottom: 0 }}>
+            <button type="button" className={`tab${sender ? ' is-active' : ''}`} onClick={() => setKind('sender')}>
+              Senders
+            </button>
+            <button type="button" className={`tab${!sender ? ' is-active' : ''}`} onClick={() => setKind('receiver')}>
+              Receivers
+            </button>
+          </div>
+          <form
+            className="users-toolbar"
+            style={{ flex: 1, minWidth: 200 }}
+            onSubmit={(e) => {
+              e.preventDefault()
+              setTerm(q.trim())
+            }}
+          >
+            <label className="users-search">
+              Search
+              <input
+                className="accounts-search-input"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Username or name prefix…"
+              />
+            </label>
+            <Button type="submit" size="sm">
+              Search
             </Button>
-          ) : null}
-        </form>
+            {term ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setQ('')
+                  setTerm('')
+                }}
+              >
+                Clear
+              </Button>
+            ) : null}
+          </form>
+        </div>
 
         {error ? <div className="err-banner">{error}</div> : null}
 
         {loading && rows.length === 0 ? (
           <PageLoader label="Loading…" />
-        ) : rows.length === 0 ? (
-          <p className="muted" style={{ margin: 0 }}>
-            Nobody has {sender ? 'sent' : 'received'} a gift yet.
-          </p>
         ) : (
           <div className="table-wrap">
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>#</th>
+                  <th className="num">#</th>
                   <th>User</th>
-                  <th>{sender ? 'Coins sent' : 'Coins received'}</th>
-                  <th>Gifts</th>
-                  <th>Current level</th>
-                  <th>Next level at</th>
-                  <th>{sender ? 'Received' : 'Sent'}</th>
+                  <th className="num">{sender ? 'Sent' : 'Received'}</th>
+                  <th className="num">Gifts</th>
+                  <th>Level</th>
+                  <th className="num">Next at</th>
+                  <th className="num">{sender ? 'Received' : 'Sent'}</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((p, i) => {
-                  const level = sender ? p.sender_level : p.receiver_level
-                  const coins = sender ? p.sent_coins : p.received_coins
-                  const count = sender ? p.sent_count : p.received_count
-                  const nextAt = sender ? p.sender_next : p.receiver_next
-                  return (
-                    <tr key={p.id} style={{ cursor: 'pointer' }} onClick={() => navigate(`/level-users/${p.id}`)}>
-                      <td className="muted">{i + 1}</td>
-                      <td>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                          {p.avatar_url ? (
-                            <img
-                              src={mediaUrl(mediaBase, p.avatar_url)}
-                              alt=""
-                              style={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }}
-                              loading="lazy"
-                            />
-                          ) : (
-                            <span style={{ width: 28, height: 28, borderRadius: '50%', background: 'var(--line)' }} />
-                          )}
-                          <span>
-                            <strong>{p.full_name || `@${p.username}`}</strong>
-                            <div className="muted" style={{ fontSize: 11 }}>
-                              @{p.username} · {p.id}
-                            </div>
+                {rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="muted" style={{ padding: 20, textAlign: 'center' }}>
+                      Nobody has {sender ? 'sent' : 'received'} a gift yet{term ? ` matching “${term}”` : ''}.
+                    </td>
+                  </tr>
+                ) : (
+                  rows.map((p, i) => {
+                    const level = sender ? p.sender_level : p.receiver_level
+                    const coins = sender ? p.sent_coins : p.received_coins
+                    const count = sender ? p.sent_count : p.received_count
+                    const nextAt = sender ? p.sender_next : p.receiver_next
+                    const name = p.full_name || p.username
+                    return (
+                      <tr key={p.id} className="row-link" onClick={() => navigate(`/level-users/${p.id}`)}>
+                        <td className="num muted">{i + 1}</td>
+                        <td>
+                          <span className="users-cell">
+                            {p.avatar_url ? (
+                              <img className="users-av" src={mediaUrl(mediaBase, p.avatar_url)} alt="" loading="lazy" />
+                            ) : (
+                              <span className="users-av users-av--letter">{name.slice(0, 1).toUpperCase()}</span>
+                            )}
+                            <span className="users-cell-text">
+                              <strong>{p.full_name || '—'}</strong>
+                              <span className="muted">@{p.username}</span>
+                            </span>
                           </span>
-                        </span>
-                      </td>
-                      <td>
-                        <strong>{coins.toLocaleString()}</strong>
-                      </td>
-                      <td>{count.toLocaleString()}</td>
-                      <td>
-                        <LevelBadge level={level} />
-                      </td>
-                      <td className="muted">{nextAt > 0 ? `${nextAt.toLocaleString()} coins` : level ? 'Top level' : 'No ladder'}</td>
-                      <td className="muted">{(sender ? p.received_coins : p.sent_coins).toLocaleString()}</td>
-                    </tr>
-                  )
-                })}
+                        </td>
+                        <td className="num">
+                          <strong>{coins.toLocaleString()}</strong>
+                        </td>
+                        <td className="num">{count.toLocaleString()}</td>
+                        <td>
+                          <LevelBadge level={level} />
+                        </td>
+                        <td className="num nowrap muted">
+                          {nextAt > 0 ? nextAt.toLocaleString() : level ? 'Top' : '—'}
+                        </td>
+                        <td className="num muted">{(sender ? p.received_coins : p.sent_coins).toLocaleString()}</td>
+                        <td className="nowrap" onClick={(e) => e.stopPropagation()}>
+                          <Button size="sm" variant="secondary" onClick={() => navigate(`/level-users/${p.id}`)}>
+                            Open
+                          </Button>
+                        </td>
+                      </tr>
+                    )
+                  })
+                )}
               </tbody>
             </table>
           </div>
@@ -208,7 +227,7 @@ export function LevelUsersPage() {
 
         {next ? (
           <div style={{ display: 'flex', justifyContent: 'center', marginTop: 12 }}>
-            <Button size="sm" variant="ghost" loading={more} onClick={() => void load(next, true)}>
+            <Button size="sm" variant="secondary" loading={more} onClick={() => void load(next, true)}>
               Load more
             </Button>
           </div>

@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { get, post, putBytes } from '../lib/api'
 import { mediaUrl, useAuth, type User } from '../lib/auth'
 import { Button } from '../ui/Button'
-import { Card, Field, TextArea } from '../ui/Field'
+import { Field, TextArea } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
 
 type Profile = {
@@ -33,7 +33,7 @@ export function ProfilePage() {
 
   useEffect(() => {
     let cancelled = false
-    ;(async () => {
+    void (async () => {
       const r = await get<{ profile: Profile & User }>('/v1/profile/me')
       if (cancelled) return
       if (r.ok) {
@@ -90,9 +90,7 @@ export function ProfilePage() {
       return
     }
     setUserBusy(true)
-    const r = await post<{ profile?: Profile & User; user?: User }>('/v1/profile/username', {
-      username: nextUser,
-    })
+    const r = await post<{ profile?: Profile & User; user?: User }>('/v1/profile/username', { username: nextUser })
     setUserBusy(false)
     if (!r.ok) {
       setError(r.message)
@@ -156,147 +154,96 @@ export function ProfilePage() {
   const face = mediaUrl(mediaBase, avatar)
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 640 }}>
-      <div>
-        <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800 }}>Profile</h1>
-        <p style={{ margin: '6px 0 0', color: 'var(--muted)', fontSize: 14 }}>
-          Changes apply to the same account used in the mobile apps.
-        </p>
+    <div className="profile-page">
+      <div className="page-head">
+        <h1>Profile</h1>
+        <p>Your console account — same name and photo as the apps.</p>
       </div>
 
-      {notice ? (
-        <Banner kind="ok">{notice}</Banner>
-      ) : null}
-      {error ? <Banner kind="err">{error}</Banner> : null}
+      {notice ? <div className="ok-banner">{notice}</div> : null}
+      {error ? <div className="err-banner">{error}</div> : null}
 
-      <Card title="Photo">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-          <div
-            style={{
-              width: 72,
-              height: 72,
-              borderRadius: '50%',
-              background: 'var(--wash-deep)',
-              overflow: 'hidden',
-              flexShrink: 0,
-              display: 'grid',
-              placeItems: 'center',
-              fontWeight: 700,
-              color: 'var(--ink-soft)',
-            }}
-          >
+      <div className="profile-panel">
+        <div className="profile-photo">
+          <div className="profile-av">
             {face ? (
-              <img src={face} alt="" width={72} height={72} style={{ objectFit: 'cover', width: 72, height: 72 }} loading="lazy" />
+              <img src={face} alt="" />
             ) : (
               (fullName || username || '?').slice(0, 1).toUpperCase()
             )}
           </div>
-          <div>
-            <label>
-              <input
-                type="file"
-                accept="image/*"
-                hidden
-                disabled={avatarBusy}
-                onChange={(e) => onAvatar(e.target.files?.[0] || null)}
-              />
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                loading={avatarBusy}
-                onClick={(e) => {
-                  const input = (e.currentTarget.parentElement as HTMLElement)?.querySelector('input')
-                  input?.click()
-                }}
-              >
-                Choose photo
-              </Button>
-            </label>
-            <div style={{ marginTop: 6, fontSize: 12, color: 'var(--muted)' }}>
-              Square crop is applied on the server. Keep files small for a fast upload.
-            </div>
-          </div>
+          <label>
+            <input
+              type="file"
+              accept="image/*"
+              hidden
+              disabled={avatarBusy}
+              onChange={(e) => void onAvatar(e.target.files?.[0] || null)}
+            />
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              loading={avatarBusy}
+              onClick={(e) => {
+                const input = (e.currentTarget.parentElement as HTMLElement)?.querySelector('input')
+                input?.click()
+              }}
+            >
+              Change photo
+            </Button>
+          </label>
         </div>
-      </Card>
 
-      <Card title="Display">
-        <form onSubmit={saveProfile} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <Field label="Full name" value={fullName} onChange={(e) => setFullName(e.target.value)} maxLength={80} />
-          <TextArea label="Bio" value={bio} onChange={(e) => setBio(e.target.value)} maxLength={280} />
-          <div>
-            <Button type="submit" loading={saveBusy}>
+        <div className="profile-forms">
+          <form className="profile-form" onSubmit={(e) => void saveProfile(e)}>
+            <Field label="Full name" value={fullName} onChange={(e) => setFullName(e.target.value)} maxLength={80} />
+            <TextArea label="Bio" value={bio} onChange={(e) => setBio(e.target.value)} maxLength={280} />
+            <Button type="submit" size="sm" loading={saveBusy}>
               Save profile
             </Button>
-          </div>
-        </form>
-      </Card>
+          </form>
 
-      <Card title="Username">
-        <form onSubmit={saveUsername} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <Field
-            label="Username"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            hint={userHint || 'Letters, numbers, dots and underscores. 3–24 characters.'}
-          />
-          <div>
-            <Button type="submit" loading={userBusy}>
+          <form className="profile-form" onSubmit={(e) => void saveUsername(e)}>
+            <Field
+              label="Username"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              hint={userHint || 'Letters, numbers, dots, underscores · 3–24'}
+            />
+            <Button type="submit" size="sm" loading={userBusy}>
               Update username
             </Button>
-          </div>
-        </form>
-      </Card>
+          </form>
 
-      <Card title="Password">
-        <form onSubmit={changePassword} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <Field
-            label="Current password"
-            type="password"
-            autoComplete="current-password"
-            value={current}
-            onChange={(e) => setCurrent(e.target.value)}
-          />
-          <Field
-            label="New password"
-            type="password"
-            autoComplete="new-password"
-            value={next}
-            onChange={(e) => setNext(e.target.value)}
-            hint="At least 8 characters."
-          />
-          <Field
-            label="Confirm new password"
-            type="password"
-            autoComplete="new-password"
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-          />
-          <div>
-            <Button type="submit" loading={passBusy}>
+          <form className="profile-form profile-pass" onSubmit={(e) => void changePassword(e)}>
+            <Field
+              label="Current password"
+              type="password"
+              autoComplete="current-password"
+              value={current}
+              onChange={(e) => setCurrent(e.target.value)}
+            />
+            <Field
+              label="New password"
+              type="password"
+              autoComplete="new-password"
+              value={next}
+              onChange={(e) => setNext(e.target.value)}
+            />
+            <Field
+              label="Confirm"
+              type="password"
+              autoComplete="new-password"
+              value={confirm}
+              onChange={(e) => setConfirm(e.target.value)}
+            />
+            <Button type="submit" size="sm" loading={passBusy}>
               Change password
             </Button>
-          </div>
-        </form>
-      </Card>
-    </div>
-  )
-}
-
-function Banner({ kind, children }: { kind: 'ok' | 'err'; children: string }) {
-  return (
-    <div
-      role="status"
-      style={{
-        background: kind === 'ok' ? 'var(--accent-soft)' : 'var(--danger-soft)',
-        color: kind === 'ok' ? 'var(--ok)' : 'var(--danger)',
-        borderRadius: 'var(--radius-sm)',
-        padding: '10px 12px',
-        fontSize: 13,
-        fontWeight: 600,
-      }}
-    >
-      {children}
+          </form>
+        </div>
+      </div>
     </div>
   )
 }

@@ -27,14 +27,14 @@ const NAV: NavEntry[] = [
     label: 'People',
     children: [
       { to: '/users', label: 'Users', perm: 'admin.manage_users' },
-      { to: '/accounts', label: 'Accounts', perm: 'admin.manage_users' },
+      { to: '/accounts', label: 'Search', perm: 'admin.manage_users' },
     ],
   },
   { kind: 'link', to: '/live', label: 'Live', perm: 'admin.manage_live' },
   {
     kind: 'group',
     id: 'catalog',
-    label: 'Catalog',
+    label: 'My Bag',
     children: [
       { to: '/gifts', label: 'Gifts', perm: 'finance.manage_gifts' },
       { to: '/stickers', label: 'Stickers', perm: 'finance.manage_stickers' },
@@ -77,15 +77,15 @@ const NAV: NavEntry[] = [
 ]
 
 const COLLAPSE_KEY = 'xani.admin.sidebarCollapsed'
-const GROUPS_KEY = 'xani.admin.navGroups'
+const GROUPS_KEY = 'xani.admin.navGroups.v2'
 
 function loadOpenGroups(): Record<string, boolean> {
   try {
     const raw = localStorage.getItem(GROUPS_KEY)
-    if (!raw) return { people: true, payouts: true, access: true }
+    if (!raw) return {}
     return { ...JSON.parse(raw) }
   } catch {
-    return { people: true, payouts: true, access: true }
+    return {}
   }
 }
 
@@ -123,17 +123,6 @@ export function Shell() {
       document.body.style.overflow = prev
     }
   }, [open])
-
-  // Auto-open the group that owns the current route.
-  useEffect(() => {
-    const path = location.pathname
-    for (const entry of NAV) {
-      if (entry.kind !== 'group') continue
-      if (entry.children.some((c) => path === c.to || path.startsWith(c.to + '/'))) {
-        setOpenGroups((prev) => (prev[entry.id] ? prev : { ...prev, [entry.id]: true }))
-      }
-    }
-  }, [location.pathname])
 
   const entries = useMemo(() => {
     return NAV.map((entry) => {
