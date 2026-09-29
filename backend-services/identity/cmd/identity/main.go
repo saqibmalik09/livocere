@@ -251,6 +251,7 @@ func serve() error {
 		push.FileSource(os.Getenv("FCM_CREDENTIALS_FILE"), fcmProject),
 	))
 	callPush := &push.Bridge{Store: st, Sender: fcmSender}
+	go push.RunCampaigns(ctx, st, fcmSender)
 	callSvc := call.New(call.Deps{
 		Store: st, Hub: hub, IDs: ids.Next, Presence: chatSvc, Push: callPush,
 		Config: call.Config{

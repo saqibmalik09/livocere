@@ -14,6 +14,9 @@ const RoleApplicationsPage = lazy(() =>
 )
 const PermissionsPage = lazy(() => import('./pages/Permissions').then((m) => ({ default: m.PermissionsPage })))
 const SettingsPage = lazy(() => import('./pages/Settings').then((m) => ({ default: m.SettingsPage })))
+const NotificationsPage = lazy(() =>
+  import('./pages/Notifications').then((m) => ({ default: m.NotificationsPage })),
+)
 const NetworkPage = lazy(() => import('./pages/Network').then((m) => ({ default: m.NetworkPage })))
 const UsersPage = lazy(() => import('./pages/Users').then((m) => ({ default: m.UsersPage })))
 const UserDetailPage = lazy(() => import('./pages/UserDetail').then((m) => ({ default: m.UserDetailPage })))
@@ -207,6 +210,14 @@ function AppRoutes() {
             element={
               <RequirePerm perm="admin.manage_settings">
                 <SettingsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="notifications/:id?"
+            element={
+              <RequirePerm perm="admin.send_push">
+                <NotificationsPage />
               </RequirePerm>
             }
           />

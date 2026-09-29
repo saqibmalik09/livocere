@@ -208,6 +208,56 @@ func (s *Sender) SendCallInvite(ctx context.Context, inv CallInvite) error {
 			},
 		},
 	}
+	return s.postMessage(ctx, ts, project, body)
+}
+
+// SendNotice delivers a visible notification (title + body) to one FCM token.
+func (s *Sender) SendNotice(ctx context.Context, token, title, body string) error {
+	if s == nil || token == "" {
+		return nil
+	}
+	if err := s.ensure(ctx); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	ts, project := s.ts, s.project
+	s.mu.Unlock()
+	if ts == nil || project == "" {
+		return fmt.Errorf("fcm not configured")
+	}
+	payload := map[string]any{
+		"message": map[string]any{
+			"token": token,
+			"notification": map[string]string{
+				"title": title,
+				"body":  body,
+			},
+			"data": map[string]string{
+				"type":  "admin",
+				"title": title,
+				"body":  body,
+			},
+			"android": map[string]any{
+				"priority": "HIGH",
+			},
+			"apns": map[string]any{
+				"headers": map[string]string{
+					"apns-priority":  "10",
+					"apns-push-type": "alert",
+				},
+				"payload": map[string]any{
+					"aps": map[string]any{
+						"alert": map[string]string{"title": title, "body": body},
+						"sound": "default",
+					},
+				},
+			},
+		},
+	}
+	return s.postMessage(ctx, ts, project, payload)
+}
+
+func (s *Sender) postMessage(ctx context.Context, ts oauth2.TokenSource, project string, body map[string]any) error {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -232,13 +282,22 @@ func (s *Sender) SendCallInvite(ctx context.Context, inv CallInvite) error {
 	if res.StatusCode >= 200 && res.StatusCode < 300 {
 		return nil
 	}
-	// Unregistered / InvalidArgument → caller should delete the token.
 	if res.StatusCode == http.StatusNotFound ||
 		bytes.Contains(respBody, []byte("UNREGISTERED")) ||
 		bytes.Contains(respBody, []byte("INVALID_ARGUMENT")) {
 		return fmt.Errorf("fcm dead token: %s", truncate(respBody))
 	}
 	return fmt.Errorf("fcm %d: %s", res.StatusCode, truncate(respBody))
+}
+
+func IsDeadToken(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "dead token") ||
+		strings.Contains(msg, "UNREGISTERED") ||
+		strings.Contains(msg, "INVALID_ARGUMENT")
 }
 
 func callBody(kind string) string {

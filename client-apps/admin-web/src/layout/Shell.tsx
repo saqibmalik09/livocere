@@ -21,6 +21,7 @@ type NavEntry = ({ kind: 'link' } & NavLeaf) | ({ kind: 'group' } & NavGroup)
 /** Manager-oriented groups: related tools under one open/close parent. */
 const NAV: NavEntry[] = [
   { kind: 'link', to: '/', label: 'Overview', end: true },
+  { kind: 'link', to: '/notifications', label: 'Notifications', perm: 'admin.send_push' },
   {
     kind: 'group',
     id: 'people',

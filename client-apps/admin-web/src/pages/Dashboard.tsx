@@ -10,8 +10,6 @@ type Hit = {
   full_name: string
   avatar_url: string
   email?: string
-  banned?: boolean
-  state?: number
 }
 
 export function DashboardPage() {
@@ -107,21 +105,27 @@ export function DashboardPage() {
 
   return (
     <div className="overview-page">
-      <div className="page-head users-head">
-        <div>
-          <h1>Overview</h1>
-          <p>
-            {session?.user.full_name || session?.user.username} · {appName}
-            {users !== null ? ` · ${users.toLocaleString()} users` : ''}
-          </p>
+      <div className="page-head">
+        <h1>Overview</h1>
+        <p>Welcome back, {session?.user.full_name || session?.user.username}.</p>
+      </div>
+
+      <div className="overview-stats">
+        <div className="overview-stat">
+          <span>Console</span>
+          <strong>{appName}</strong>
+        </div>
+        <div className="overview-stat">
+          <span>Users</span>
+          <strong>{users === null ? '…' : users.toLocaleString()}</strong>
         </div>
       </div>
 
       {canSearch ? (
-        <div className="overview-search" ref={wrapRef}>
-          <label className="users-search" style={{ width: '100%' }}>
+        <div className="accounts-search overview-search" ref={wrapRef}>
+          <label className="field-label" style={{ width: '100%' }}>
             Search users
-            <div className="users-search-row">
+            <div className="accounts-search-row">
               <input
                 className="accounts-search-input"
                 value={q}
@@ -131,12 +135,12 @@ export function DashboardPage() {
                 }}
                 onFocus={() => hits.length > 0 && setOpen(true)}
                 onKeyDown={onKey}
-                placeholder="Username, email, phone, or name…"
+                placeholder="Start typing username, email, phone, or name…"
                 autoComplete="off"
               />
               {loading ? (
                 <span className="accounts-search-spin">
-                  <Loader size={14} />
+                  <Loader size={16} />
                 </span>
               ) : null}
             </div>
