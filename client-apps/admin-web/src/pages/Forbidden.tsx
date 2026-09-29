@@ -19,7 +19,7 @@ export function ForbiddenPage() {
       >
         <h1 style={{ margin: '0 0 8px', fontSize: 20 }}>No console access</h1>
         <p style={{ margin: '0 0 20px', color: 'var(--muted)', fontSize: 14, lineHeight: 1.5 }}>
-          This {appName} account does not have permission to open the dashboard. Ask a Super Admin
+          This {appName} account does not have permission to open the dashboard. Ask an Administrator
           to grant access, or sign in with a different account.
         </p>
         <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>

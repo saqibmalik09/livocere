@@ -1,8 +1,24 @@
+import { useEffect, useState } from 'react'
+import { get } from '../lib/api'
 import { Card } from '../ui/Field'
 import { useAuth } from '../lib/auth'
 
 export function DashboardPage() {
   const { session, appName } = useAuth()
+  const [users, setUsers] = useState<number | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      const r = await get<{ items: unknown[]; total?: number }>('/v1/admin/users?limit=1')
+      if (cancelled) return
+      if (r.ok && typeof r.data.total === 'number') setUsers(r.data.total)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       <div>
@@ -14,19 +30,17 @@ export function DashboardPage() {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-          gap: 14,
+          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+          gap: 12,
         }}
       >
         <Stat label="Console" value={appName} />
-        <Stat label="Your roles" value={(session?.roles || []).join(', ') || '—'} />
-        <Stat label="Permissions" value={String(session?.permissions?.length ?? 0)} />
+        <Stat label="Administrator" value={users === null ? '…' : `${users.toLocaleString()} users`} />
       </div>
       <Card title="Next">
         <p style={{ margin: 0, color: 'var(--muted)', fontSize: 14, lineHeight: 1.55 }}>
-          Use Roles to define titles, uplines, referral targets, and which console pages each role can open. Permissions
-          lets you add new abilities; Settings controls referral code length. Your sidebar only shows what your role is
-          allowed to see.
+          Use Roles to define titles, uplines, referral targets, and which console pages each role can open. Settings
+          controls referral code length. Your sidebar only shows what your role is allowed to see.
         </p>
       </Card>
     </div>
@@ -40,14 +54,31 @@ function Stat({ label, value }: { label: string; value: string }) {
         background: 'var(--surface)',
         border: '1px solid var(--line)',
         borderRadius: 'var(--radius)',
-        padding: '16px 18px',
+        padding: '12px 14px',
         boxShadow: 'var(--shadow)',
       }}
     >
-      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: 0.04 }}>
+      <div
+        style={{
+          fontSize: 11,
+          fontWeight: 600,
+          color: 'var(--muted)',
+          textTransform: 'uppercase',
+          letterSpacing: 0.04,
+        }}
+      >
         {label}
       </div>
-      <div style={{ marginTop: 8, fontSize: 18, fontWeight: 700, color: 'var(--ink)', wordBreak: 'break-word' }}>
+      <div
+        style={{
+          marginTop: 6,
+          fontSize: 16,
+          fontWeight: 700,
+          color: 'var(--ink)',
+          overflowWrap: 'anywhere',
+          lineHeight: 1.3,
+        }}
+      >
         {value}
       </div>
     </div>

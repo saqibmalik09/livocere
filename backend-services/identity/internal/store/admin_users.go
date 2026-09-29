@@ -105,6 +105,13 @@ func (s *Store) ListAdminUsers(ctx context.Context, q string, afterAt *time.Time
 	return out, rows.Err()
 }
 
+// CountUsers is the console overview total (every registered account).
+func (s *Store) CountUsers(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
+	return n, err
+}
+
 // GetAdminUserDetail loads one account for the console detail page.
 func (s *Store) GetAdminUserDetail(ctx context.Context, userID int64) (AdminUserDetail, error) {
 	p, err := s.GetProfile(ctx, userID)

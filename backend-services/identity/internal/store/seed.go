@@ -13,7 +13,7 @@ import (
 const (
 	SuperAdminEmail    = "superadministrator@gmail.com"
 	SuperAdminUsername = "superadmin"
-	SuperAdminName     = "Super Administrator"
+	SuperAdminName     = "Administrator"
 	superAdminPassword = "simple123password"
 )
 

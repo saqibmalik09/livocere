@@ -17,9 +17,9 @@
   --radius: 12px;
   --radius-sm: 8px;
   --font: "Segoe UI", "IBM Plex Sans", system-ui, -apple-system, sans-serif;
-  --btn-h: 44px;
-  --btn-h-sm: 36px;
-  --field-h: 44px;
+  --btn-h: 36px;
+  --btn-h-sm: 30px;
+  --field-h: 36px;
   --sidebar-w: 240px;
 }
 
@@ -124,6 +124,70 @@ img {
   background: var(--accent-soft);
 }
 
+.admin-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 4px;
+}
+
+.admin-nav-group-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  text-align: left;
+}
+
+.admin-nav-group-btn:hover {
+  color: var(--ink-soft);
+  background: var(--wash);
+}
+
+.admin-nav-group.has-active > .admin-nav-group-btn {
+  color: var(--accent-hover);
+}
+
+.admin-nav-chevron {
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 140ms ease;
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+.admin-nav-group-btn.is-open .admin-nav-chevron {
+  transform: rotate(45deg);
+}
+
+.admin-nav-children {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 0 4px 6px;
+  border-left: 2px solid var(--line);
+  margin-left: 12px;
+}
+
+.admin-nav-child {
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
 .admin-sidebar-foot {
   padding-top: 8px;
   border-top: 1px solid var(--line);
@@ -188,7 +252,7 @@ img {
 }
 
 .admin-desktop-menu {
-  display: inline-flex;
+  display: none;
 }
 
 .admin-shell[data-collapsed="1"] .admin-sidebar {
@@ -1872,4 +1936,86 @@ img {
 
 .withdraw-reject label {
   flex: 1 1 240px;
+}
+
+.users-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.users-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.users-toolbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.users-search {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 260px;
+  min-width: 200px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.users-search-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.users-search .accounts-search-input {
+  height: 36px;
+  font-size: 13px;
+}
+
+.users-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.users-cell-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.users-cell-text strong {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+}
+
+.users-av {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--wash-deep);
+}
+
+.users-av--letter {
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-soft);
 }

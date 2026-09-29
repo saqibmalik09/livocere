@@ -175,7 +175,7 @@ INSERT INTO roles (id, slug, name, scope, is_system, sort_order) VALUES
     (7, 'country_head', 'Country Head', 4, TRUE, 70),
     (8, 'finance',      'Finance',      1, TRUE, 80),
     (9, 'admin',        'Admin',        1, TRUE, 90),
-    (10,'superadmin',   'Super Admin',  1, TRUE, 100)
+    (10,'superadmin',   'Administrator',  1, TRUE, 100)
 ON CONFLICT (id) DO NOTHING;
 
 -- role → permissions

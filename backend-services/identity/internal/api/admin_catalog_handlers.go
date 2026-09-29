@@ -48,7 +48,17 @@ func (h *handlers) adminUsersList(w http.ResponseWriter, r *http.Request, _ prin
 		last := list[len(list)-1]
 		next = last.CreatedAt.UTC().Format(time.RFC3339Nano) + "|" + strconv.FormatInt(last.ID, 10)
 	}
-	httpx.WriteList(w, "OK", list, next)
+	payload := map[string]any{"items": list}
+	if next != "" {
+		payload["next_cursor"] = next
+	}
+	// First page of the directory also carries the platform user total for Overview.
+	if afterAt == nil && afterID == 0 && q == "" {
+		if total, err := h.store.CountUsers(r.Context()); err == nil {
+			payload["total"] = total
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", payload)
 }
 
 func (h *handlers) adminUserGet(w http.ResponseWriter, r *http.Request, _ principal) {

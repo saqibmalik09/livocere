@@ -33,7 +33,7 @@ type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
   children: ReactNode
 }
 
-/** Medium default (44px). Use size="sm" for dense admin forms (36px). */
+/** Compact default (36px). Use size="sm" for dense table actions (30px). */
 export function Button({
   variant = 'primary',
   loading,
@@ -54,11 +54,11 @@ export function Button({
         justifyContent: 'center',
         gap: 6,
         height: h,
-        minWidth: size === 'sm' ? 64 : 120,
-        padding: size === 'sm' ? '0 12px' : '0 18px',
+        minWidth: size === 'sm' ? 56 : 88,
+        padding: size === 'sm' ? '0 10px' : '0 14px',
         borderRadius: 'var(--radius-sm)',
         fontWeight: 600,
-        fontSize: size === 'sm' ? 13 : 14,
+        fontSize: size === 'sm' ? 12 : 13,
         letterSpacing: 0.01,
         cursor: disabled || loading ? 'not-allowed' : 'pointer',
         opacity: disabled && !loading ? 0.55 : 1,
@@ -68,7 +68,7 @@ export function Button({
       }}
       {...rest}
     >
-      {loading ? <Loader size={16} light={variant === 'primary' || variant === 'danger'} /> : null}
+      {loading ? <Loader size={14} light={variant === 'primary' || variant === 'danger'} /> : null}
       <span>{children}</span>
     </button>
   )

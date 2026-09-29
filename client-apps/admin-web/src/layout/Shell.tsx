@@ -1,49 +1,114 @@
-import { useEffect, useState } from 'react'
-import { NavLink, Outlet } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 
-type NavItem = {
+type NavLeaf = {
   to: string
   label: string
   end?: boolean
   perm?: string
 }
 
-const NAV: NavItem[] = [
-  { to: '/', label: 'Overview', end: true },
-  { to: '/users', label: 'Users', perm: 'admin.manage_users' },
-  { to: '/accounts', label: 'Accounts', perm: 'admin.manage_users' },
-  { to: '/live', label: 'Live', perm: 'admin.manage_live' },
-  { to: '/gifts', label: 'Gifts', perm: 'finance.manage_gifts' },
-  { to: '/stickers', label: 'Stickers', perm: 'finance.manage_stickers' },
-  { to: '/banners', label: 'Banners', perm: 'finance.manage_banners' },
-  { to: '/store', label: 'Store', perm: 'finance.manage_store' },
-  { to: '/frame-purchases', label: 'Store purchases', perm: 'finance.manage_store' },
-  { to: '/levels', label: 'Levels', perm: 'finance.manage_levels' },
-  { to: '/level-users', label: 'Level users', perm: 'finance.manage_levels' },
-  { to: '/withdrawals', label: 'Withdrawals', perm: 'finance.manage_withdrawals' },
-  { to: '/payment-methods', label: 'Payment methods', perm: 'finance.manage_withdrawals' },
-  { to: '/roles', label: 'Roles', perm: 'admin.manage_roles' },
-  { to: '/role-applications', label: 'Role apps', perm: 'admin.assign_roles' },
-  { to: '/permissions', label: 'Permissions', perm: 'admin.manage_permissions' },
-  { to: '/network', label: 'My network', perm: 'admin.view_network' },
-  { to: '/settings', label: 'Settings', perm: 'admin.manage_settings' },
-  { to: '/profile', label: 'Profile' },
+type NavGroup = {
+  id: string
+  label: string
+  children: NavLeaf[]
+}
+
+type NavEntry = ({ kind: 'link' } & NavLeaf) | ({ kind: 'group' } & NavGroup)
+
+/** Manager-oriented groups: related tools under one open/close parent. */
+const NAV: NavEntry[] = [
+  { kind: 'link', to: '/', label: 'Overview', end: true },
+  {
+    kind: 'group',
+    id: 'people',
+    label: 'People',
+    children: [
+      { to: '/users', label: 'Users', perm: 'admin.manage_users' },
+      { to: '/accounts', label: 'Accounts', perm: 'admin.manage_users' },
+    ],
+  },
+  { kind: 'link', to: '/live', label: 'Live', perm: 'admin.manage_live' },
+  {
+    kind: 'group',
+    id: 'catalog',
+    label: 'Catalog',
+    children: [
+      { to: '/gifts', label: 'Gifts', perm: 'finance.manage_gifts' },
+      { to: '/stickers', label: 'Stickers', perm: 'finance.manage_stickers' },
+      { to: '/banners', label: 'Banners', perm: 'finance.manage_banners' },
+      { to: '/store', label: 'Store', perm: 'finance.manage_store' },
+      { to: '/frame-purchases', label: 'Purchases', perm: 'finance.manage_store' },
+    ],
+  },
+  {
+    kind: 'group',
+    id: 'levels',
+    label: 'Levels',
+    children: [
+      { to: '/levels', label: 'Ladders', perm: 'finance.manage_levels' },
+      { to: '/level-users', label: 'Level users', perm: 'finance.manage_levels' },
+    ],
+  },
+  {
+    kind: 'group',
+    id: 'payouts',
+    label: 'Payouts',
+    children: [
+      { to: '/withdrawals', label: 'Withdrawals', perm: 'finance.manage_withdrawals' },
+      { to: '/payment-methods', label: 'Payment methods', perm: 'finance.manage_withdrawals' },
+    ],
+  },
+  {
+    kind: 'group',
+    id: 'access',
+    label: 'Access',
+    children: [
+      { to: '/roles', label: 'Roles', perm: 'admin.manage_roles' },
+      { to: '/role-applications', label: 'Role apps', perm: 'admin.assign_roles' },
+      { to: '/permissions', label: 'Permissions', perm: 'admin.manage_permissions' },
+    ],
+  },
+  { kind: 'link', to: '/network', label: 'My network', perm: 'admin.view_network' },
+  { kind: 'link', to: '/settings', label: 'Settings', perm: 'admin.manage_settings' },
+  { kind: 'link', to: '/profile', label: 'Profile' },
 ]
 
 const COLLAPSE_KEY = 'xani.admin.sidebarCollapsed'
+const GROUPS_KEY = 'xani.admin.navGroups'
+
+function loadOpenGroups(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(GROUPS_KEY)
+    if (!raw) return { people: true, payouts: true, access: true }
+    return { ...JSON.parse(raw) }
+  } catch {
+    return { people: true, payouts: true, access: true }
+  }
+}
+
+function leafVisible(leaf: NavLeaf, can: (p: string) => boolean) {
+  return !leaf.perm || can(leaf.perm)
+}
 
 export function Shell() {
   const { session, appName, logout, mediaBase, can } = useAuth()
+  const location = useLocation()
   const [open, setOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSE_KEY) === '1')
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(loadOpenGroups)
   const user = session?.user
   const face = mediaUrl(mediaBase, user?.avatar_url || '')
 
   useEffect(() => {
     localStorage.setItem(COLLAPSE_KEY, collapsed ? '1' : '0')
   }, [collapsed])
+
+  useEffect(() => {
+    localStorage.setItem(GROUPS_KEY, JSON.stringify(openGroups))
+  }, [openGroups])
 
   useEffect(() => {
     if (!open) return
@@ -59,13 +124,37 @@ export function Shell() {
     }
   }, [open])
 
-  const items = NAV.filter((item) => !item.perm || can(item.perm))
-  const toggleDesktop = () => setCollapsed((v) => !v)
-  const toggleMobile = () => setOpen((v) => !v)
+  // Auto-open the group that owns the current route.
+  useEffect(() => {
+    const path = location.pathname
+    for (const entry of NAV) {
+      if (entry.kind !== 'group') continue
+      if (entry.children.some((c) => path === c.to || path.startsWith(c.to + '/'))) {
+        setOpenGroups((prev) => (prev[entry.id] ? prev : { ...prev, [entry.id]: true }))
+      }
+    }
+  }, [location.pathname])
+
+  const entries = useMemo(() => {
+    return NAV.map((entry) => {
+      if (entry.kind === 'link') {
+        return leafVisible(entry, can) ? entry : null
+      }
+      const children = entry.children.filter((c) => leafVisible(c, can))
+      if (children.length === 0) return null
+      return { ...entry, children }
+    }).filter(Boolean) as NavEntry[]
+  }, [can])
+
+  const toggleGroup = (id: string) => {
+    setOpenGroups((prev) => ({ ...prev, [id]: !prev[id] }))
+  }
+
+  const closeMobile = () => setOpen(false)
 
   return (
     <div className="admin-shell" data-collapsed={collapsed ? '1' : '0'}>
-      {open ? <div className="admin-backdrop" onClick={() => setOpen(false)} aria-hidden /> : null}
+      {open ? <div className="admin-backdrop" onClick={closeMobile} aria-hidden /> : null}
 
       <aside className="admin-sidebar" data-open={open ? '1' : '0'} aria-label="Main navigation">
         <div className="admin-sidebar-top">
@@ -78,28 +167,85 @@ export function Shell() {
             className="admin-icon-btn admin-sidebar-toggle"
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             title={collapsed ? 'Expand' : 'Collapse'}
-            onClick={toggleDesktop}
+            onClick={() => setCollapsed((v) => !v)}
           >
             <span className="admin-burger" data-open={collapsed ? '0' : '1'} />
           </button>
-          <button type="button" className="admin-icon-btn admin-close" aria-label="Close menu" onClick={() => setOpen(false)}>
+          <button type="button" className="admin-icon-btn admin-close" aria-label="Close menu" onClick={closeMobile}>
             ✕
           </button>
         </div>
+
         <nav className="admin-nav">
-          {items.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              title={item.label}
-              onClick={() => setOpen(false)}
-              className={({ isActive }) => (isActive ? 'admin-nav-link is-active' : 'admin-nav-link')}
-            >
-              <span className="admin-nav-label">{item.label}</span>
-            </NavLink>
-          ))}
+          {entries.map((entry) => {
+            if (entry.kind === 'link') {
+              return (
+                <NavLink
+                  key={entry.to}
+                  to={entry.to}
+                  end={entry.end}
+                  title={entry.label}
+                  onClick={closeMobile}
+                  className={({ isActive }) => (isActive ? 'admin-nav-link is-active' : 'admin-nav-link')}
+                >
+                  <span className="admin-nav-label">{entry.label}</span>
+                </NavLink>
+              )
+            }
+
+            const expanded = !!openGroups[entry.id]
+            const childActive = entry.children.some(
+              (c) => location.pathname === c.to || location.pathname.startsWith(c.to + '/'),
+            )
+
+            // Rail mode: flatten children so icons/titles still work.
+            if (collapsed) {
+              return entry.children.map((child) => (
+                <NavLink
+                  key={child.to}
+                  to={child.to}
+                  title={child.label}
+                  onClick={closeMobile}
+                  className={({ isActive }) => (isActive ? 'admin-nav-link is-active' : 'admin-nav-link')}
+                >
+                  <span className="admin-nav-label">{child.label}</span>
+                </NavLink>
+              ))
+            }
+
+            return (
+              <div key={entry.id} className={`admin-nav-group${childActive ? ' has-active' : ''}`}>
+                <button
+                  type="button"
+                  className={`admin-nav-group-btn${expanded ? ' is-open' : ''}`}
+                  aria-expanded={expanded}
+                  onClick={() => toggleGroup(entry.id)}
+                >
+                  <span>{entry.label}</span>
+                  <span className="admin-nav-chevron" aria-hidden />
+                </button>
+                {expanded ? (
+                  <div className="admin-nav-children">
+                    {entry.children.map((child) => (
+                      <NavLink
+                        key={child.to}
+                        to={child.to}
+                        title={child.label}
+                        onClick={closeMobile}
+                        className={({ isActive }) =>
+                          isActive ? 'admin-nav-link admin-nav-child is-active' : 'admin-nav-link admin-nav-child'
+                        }
+                      >
+                        <span className="admin-nav-label">{child.label}</span>
+                      </NavLink>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            )
+          })}
         </nav>
+
         <div className="admin-sidebar-foot">
           <Button variant="ghost" size="sm" onClick={() => logout()} style={{ justifyContent: 'flex-start', width: '100%' }}>
             Sign out
@@ -114,17 +260,9 @@ export function Shell() {
             className="admin-icon-btn admin-menu"
             aria-label={open ? 'Close menu' : 'Open menu'}
             aria-expanded={open}
-            onClick={toggleMobile}
+            onClick={() => setOpen((v) => !v)}
           >
             <span className="admin-burger" data-open={open ? '1' : '0'} />
-          </button>
-          <button
-            type="button"
-            className="admin-icon-btn admin-desktop-menu"
-            aria-label={collapsed ? 'Show sidebar' : 'Hide sidebar'}
-            onClick={toggleDesktop}
-          >
-            <span className="admin-burger" data-open={collapsed ? '0' : '1'} />
           </button>
           <div style={{ flex: 1 }} />
           <div className="admin-userchip">
