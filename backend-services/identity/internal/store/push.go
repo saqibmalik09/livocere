@@ -57,9 +57,14 @@ func (s *Store) PushTokensForUsers(ctx context.Context, userIDs []int64) ([]Push
 		return nil, nil
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT device_id, user_id, token, platform
-		FROM device_push_tokens
-		WHERE user_id = ANY($1)`, userIDs)
+		SELECT t.device_id, t.user_id, t.token, t.platform
+		FROM device_push_tokens t
+		WHERE t.user_id = ANY($1)
+		UNION
+		SELECT t.device_id, t.user_id, t.token, t.platform
+		FROM device_push_tokens t
+		JOIN user_devices ud ON ud.device_id = t.device_id
+		WHERE ud.user_id = ANY($1)`, userIDs)
 	if err != nil {
 		return nil, fmt.Errorf("push tokens: %w", err)
 	}

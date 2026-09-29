@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -70,16 +71,14 @@ func runOneCampaign(ctx context.Context, st *store.Store, sender *Sender, id int
 		if len(batch) == 0 {
 			break
 		}
-		if sender == nil || !sender.Ready() {
-			for _, p := range batch {
-				_ = st.SetAdminPushRecipientStatus(ctx, id, p.ID, store.PushRcptFailed)
-			}
-			_ = st.AddAdminPushJobCounts(ctx, id, 0, len(batch), 0)
-			ok = false
-			continue
-		}
-		var sent, failed, skipped int
+		var sent, failed int
 		for _, p := range batch {
+			if sender == nil {
+				_ = st.SetAdminPushRecipientStatus(ctx, id, p.ID, store.PushRcptFailed)
+				failed++
+				ok = false
+				continue
+			}
 			tokens, err := st.PushTokensForUsers(ctx, []int64{p.ID})
 			if err != nil {
 				_ = st.SetAdminPushRecipientStatus(ctx, id, p.ID, store.PushRcptFailed)
@@ -87,16 +86,21 @@ func runOneCampaign(ctx context.Context, st *store.Store, sender *Sender, id int
 				continue
 			}
 			if len(tokens) == 0 {
-				_ = st.SetAdminPushRecipientStatus(ctx, id, p.ID, store.PushRcptSkipped)
-				skipped++
+				_ = st.SetAdminPushRecipientStatus(ctx, id, p.ID, store.PushRcptFailed)
+				failed++
 				continue
 			}
 			delivered := false
+			lastErr := error(nil)
 			for _, t := range tokens {
+				if strings.TrimSpace(t.Token) == "" {
+					continue
+				}
 				sendCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 				err := sender.SendNotice(sendCtx, t.Token, job.Title, job.Body)
 				cancel()
 				if err != nil {
+					lastErr = err
 					if IsDeadToken(err) {
 						_ = st.ClearPushToken(ctx, t.Token)
 					}
@@ -110,9 +114,12 @@ func runOneCampaign(ctx context.Context, st *store.Store, sender *Sender, id int
 			} else {
 				_ = st.SetAdminPushRecipientStatus(ctx, id, p.ID, store.PushRcptFailed)
 				failed++
+				if lastErr != nil {
+					slog.Warn("push campaign: send", "job", id, "err", lastErr)
+				}
 			}
 		}
-		_ = st.AddAdminPushJobCounts(ctx, id, sent, failed, skipped)
+		_ = st.AddAdminPushJobCounts(ctx, id, sent, failed, 0)
 	}
 	_ = st.FinishAdminPushJob(ctx, id, ok)
 }

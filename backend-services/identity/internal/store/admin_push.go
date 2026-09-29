@@ -201,10 +201,10 @@ func (s *Store) InsertAdminPushRecipientsRoles(ctx context.Context, jobID int64,
 func (s *Store) InsertAdminPushRecipientsAll(ctx context.Context, jobID int64) (int, error) {
 	tag, err := s.pool.Exec(ctx, `
 		INSERT INTO admin_push_recipients (job_id, user_id, username, full_name, avatar_url, status)
-		SELECT DISTINCT $1, u.id, u.username::text, COALESCE(p.full_name, ''), COALESCE(p.avatar_url, ''), 0
-		FROM device_push_tokens t
-		JOIN users u ON u.id = t.user_id AND u.state = 1
-		JOIN profiles p ON p.user_id = u.id
+		SELECT $1, u.id, u.username::text, COALESCE(p.full_name, ''), COALESCE(p.avatar_url, ''), 0
+		FROM users u
+		LEFT JOIN profiles p ON p.user_id = u.id
+		WHERE u.state = 1
 		ON CONFLICT DO NOTHING`, jobID)
 	if err != nil {
 		return 0, fmt.Errorf("insert push all recipients: %w", err)
@@ -215,11 +215,7 @@ func (s *Store) InsertAdminPushRecipientsAll(ctx context.Context, jobID int64) (
 func (s *Store) CountAdminPushPreviewAll(ctx context.Context) (int, error) {
 	var n int
 	err := s.pool.QueryRow(ctx, `
-		SELECT COUNT(*) FROM (
-			SELECT DISTINCT t.user_id
-			FROM device_push_tokens t
-			JOIN users u ON u.id = t.user_id AND u.state = 1
-		) x`).Scan(&n)
+		SELECT COUNT(*) FROM users WHERE state = 1`).Scan(&n)
 	return n, err
 }
 
@@ -229,10 +225,9 @@ func (s *Store) PreviewAdminPushAll(ctx context.Context, limit int) ([]AdminPush
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT u.id, u.username::text, COALESCE(p.full_name, ''), COALESCE(p.avatar_url, '')
-		FROM device_push_tokens t
-		JOIN users u ON u.id = t.user_id AND u.state = 1
-		JOIN profiles p ON p.user_id = u.id
-		GROUP BY u.id, u.username, p.full_name, p.avatar_url
+		FROM users u
+		LEFT JOIN profiles p ON p.user_id = u.id
+		WHERE u.state = 1
 		ORDER BY u.id
 		LIMIT $1`, limit)
 	if err != nil {

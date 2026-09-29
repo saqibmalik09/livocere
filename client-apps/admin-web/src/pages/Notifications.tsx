@@ -66,15 +66,12 @@ function NotificationsHome() {
   const [error, setError] = useState('')
   const [ok, setOk] = useState('')
   const [busy, setBusy] = useState(false)
-  const [step, setStep] = useState<1 | 2>(1)
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [audience, setAudience] = useState<Audience>('all')
   const [picked, setPicked] = useState<Person[]>([])
   const [roles, setRoles] = useState<Role[]>([])
   const [roleIds, setRoleIds] = useState<Set<number>>(new Set())
-  const [previewCount, setPreviewCount] = useState(0)
-  const [previewItems, setPreviewItems] = useState<Person[]>([])
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<Person[]>([])
   const [open, setOpen] = useState(false)
@@ -134,23 +131,8 @@ function NotificationsHome() {
     role_ids: audience === 'roles' ? [...roleIds] : [],
   })
 
-  const goNext = async (e: FormEvent) => {
+  const send = async (e: FormEvent) => {
     e.preventDefault()
-    setBusy(true)
-    setError('')
-    setOk('')
-    const r = await post<{ count: number; items: Person[] }>('/v1/admin/push/jobs/preview', payload())
-    setBusy(false)
-    if (!r.ok) {
-      setError(r.message)
-      return
-    }
-    setPreviewCount(r.data.count || 0)
-    setPreviewItems(r.data.items || [])
-    setStep(2)
-  }
-
-  const send = async () => {
     setBusy(true)
     setError('')
     setOk('')
@@ -181,8 +163,7 @@ function NotificationsHome() {
       {error ? <div className="err-banner">{error}</div> : null}
       {ok ? <div className="ok-banner">{ok}</div> : null}
 
-      {step === 1 ? (
-        <form className="notify-compose" onSubmit={(e) => void goNext(e)}>
+      <form className="notify-compose" onSubmit={(e) => void send(e)}>
           <Field label="Title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} required />
           <TextArea
             label="Message"
@@ -196,7 +177,6 @@ function NotificationsHome() {
             <legend>Send to</legend>
             <label>
               <input type="radio" name="aud" checked={audience === 'all'} onChange={() => setAudience('all')} /> All users
-              with a push token
             </label>
             <label>
               <input type="radio" name="aud" checked={audience === 'users'} onChange={() => setAudience('users')} /> Selected
@@ -279,45 +259,10 @@ function NotificationsHome() {
 
           <div className="form-actions">
             <Button type="submit" size="sm" loading={busy}>
-              Next
-            </Button>
-          </div>
-        </form>
-      ) : (
-        <div className="notify-compose">
-          <p className="notify-review">
-            <strong>{title}</strong>
-            <span>{body}</span>
-            <em>
-              {audienceLabel(audience)} · {previewCount.toLocaleString()} people
-            </em>
-          </p>
-          <ul className="notify-people">
-            {previewItems.map((p) => (
-              <li key={p.id}>
-                <Face url={p.avatar_url} name={p.full_name || p.username} />
-                <span>
-                  <strong>@{p.username}</strong>
-                  {p.full_name ? ` · ${p.full_name}` : ''}
-                </span>
-              </li>
-            ))}
-          </ul>
-          {previewCount > previewItems.length ? (
-            <p className="muted" style={{ fontSize: 12, margin: 0 }}>
-              Showing first {previewItems.length}. The rest send the same way.
-            </p>
-          ) : null}
-          <div className="form-actions">
-            <Button type="button" size="sm" variant="ghost" onClick={() => setStep(1)} disabled={busy}>
-              Back
-            </Button>
-            <Button type="button" size="sm" loading={busy} onClick={() => void send()} disabled={previewCount === 0}>
               Send
             </Button>
           </div>
-        </div>
-      )}
+        </form>
 
       <h2 className="notify-h2">Recent</h2>
       <div className="table-wrap">
@@ -361,11 +306,13 @@ function NotificationJobPage({ id }: { id: string }) {
   const [job, setJob] = useState<Job | null>(null)
   const [pending, setPending] = useState<Person[]>([])
   const [sent, setSent] = useState<Person[]>([])
+  const [failed, setFailed] = useState<Person[]>([])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [moreP, setMoreP] = useState('')
   const [moreS, setMoreS] = useState('')
-  const [tab, setTab] = useState<'pending' | 'sent'>('pending')
+  const [moreF, setMoreF] = useState('')
+  const [tab, setTab] = useState<'pending' | 'sent' | 'failed'>('pending')
 
   const loadJob = useCallback(async () => {
     const r = await get<Job>(`/v1/admin/push/jobs/${id}`)
@@ -379,7 +326,7 @@ function NotificationJobPage({ id }: { id: string }) {
   }, [id])
 
   const loadList = useCallback(
-    async (status: 'pending' | 'sent', after: string, append: boolean) => {
+    async (status: 'pending' | 'sent' | 'failed', after: string, append: boolean) => {
       const params = new URLSearchParams({ status, limit: '40' })
       if (after) params.set('after_id', after)
       const r = await get<{ items: Person[]; next_cursor?: string }>(
@@ -387,12 +334,16 @@ function NotificationJobPage({ id }: { id: string }) {
       )
       if (!r.ok) return
       const items = r.data.items || []
+      const next = items.length >= 40 ? r.data.next_cursor || '' : ''
       if (status === 'pending') {
         setPending((prev) => (append ? [...prev, ...items] : items))
-        setMoreP(items.length >= 40 ? r.data.next_cursor || '' : '')
-      } else {
+        setMoreP(next)
+      } else if (status === 'sent') {
         setSent((prev) => (append ? [...prev, ...items] : items))
-        setMoreS(items.length >= 40 ? r.data.next_cursor || '' : '')
+        setMoreS(next)
+      } else {
+        setFailed((prev) => (append ? [...prev, ...items] : items))
+        setMoreF(next)
       }
     },
     [id],
@@ -402,6 +353,7 @@ function NotificationJobPage({ id }: { id: string }) {
     void loadJob()
     void loadList('pending', '', false)
     void loadList('sent', '', false)
+    void loadList('failed', '', false)
   }, [loadJob, loadList])
 
   useEffect(() => {
@@ -410,6 +362,7 @@ function NotificationJobPage({ id }: { id: string }) {
       void loadJob()
       void loadList('pending', '', false)
       void loadList('sent', '', false)
+      void loadList('failed', '', false)
     }, 2000)
     return () => clearInterval(t)
   }, [job, loadJob, loadList])
@@ -426,8 +379,8 @@ function NotificationJobPage({ id }: { id: string }) {
     )
   }
 
-  const rows = tab === 'pending' ? pending : sent
-  const more = tab === 'pending' ? moreP : moreS
+  const rows = tab === 'pending' ? pending : tab === 'sent' ? sent : failed
+  const more = tab === 'pending' ? moreP : tab === 'sent' ? moreS : moreF
 
   return (
     <div className="notify-page">
@@ -445,7 +398,7 @@ function NotificationJobPage({ id }: { id: string }) {
       <div className="notify-progress">
         <span>
           Sent {job.sent.toLocaleString()} · pending {(job.total - job.sent - job.failed - job.skipped).toLocaleString()} ·
-          skipped {job.skipped.toLocaleString()} · failed {job.failed.toLocaleString()} · total {job.total.toLocaleString()}
+          failed {job.failed.toLocaleString()} · total {job.total.toLocaleString()}
         </span>
       </div>
 
@@ -456,11 +409,16 @@ function NotificationJobPage({ id }: { id: string }) {
         <button type="button" className={tab === 'sent' ? 'is-on' : ''} onClick={() => setTab('sent')}>
           Sent
         </button>
+        <button type="button" className={tab === 'failed' ? 'is-on' : ''} onClick={() => setTab('failed')}>
+          Failed
+        </button>
       </div>
 
       <ul className="notify-people">
         {rows.length === 0 ? (
-          <li className="muted">{tab === 'pending' ? 'Nobody waiting.' : 'Nobody sent yet.'}</li>
+          <li className="muted">
+            {tab === 'pending' ? 'Nobody waiting.' : tab === 'sent' ? 'Nobody sent yet.' : 'Nobody failed.'}
+          </li>
         ) : (
           rows.map((p) => (
             <li key={p.id}>

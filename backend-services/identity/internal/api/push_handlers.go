@@ -33,9 +33,10 @@ func (h *handlers) pushToken(w http.ResponseWriter, r *http.Request, p principal
 		platform = 1
 	case "ios", "2":
 		platform = 2
+	case "web", "3":
+		platform = 3
 	default:
-		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_platform", "Platform must be android or ios."))
-		return
+		platform = 1
 	}
 	if err := h.store.UpsertPushToken(r.Context(), p.DeviceID, p.UserID, token, platform); err != nil {
 		httpx.WriteError(w, err)
