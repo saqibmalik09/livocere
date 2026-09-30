@@ -142,6 +142,7 @@ struct ProfileApi {
         onChat: @escaping @Sendable (ChatEvent) -> Void = { _ in },
         onCall: @escaping @Sendable (CallEvent) -> Void = { _ in },
         onProfileViews: @escaping @Sendable (Int64) -> Void = { _ in },
+        onNotice: @escaping @Sendable (NoticeData) -> Void = { _ in },
         onOpen: @escaping @Sendable () -> Void = {},
         onResync: @escaping @Sendable () -> Void
     ) async {
@@ -189,6 +190,10 @@ struct ProfileApi {
                 }
             case "resync":
                 onResync()
+            case "notice":
+                if let frame = try? decoder.decode(Frame<NoticeData>.self, from: data) {
+                    onNotice(frame.data)
+                }
             default:
                 break
             }

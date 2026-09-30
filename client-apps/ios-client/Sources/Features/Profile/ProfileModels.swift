@@ -20,6 +20,7 @@ struct ProfilePost: Identifiable, Equatable {
     var state: String = "live" // processing | live | failed
     var caption: String = ""
     var isPrivate = false
+    var isRestricted = false
     var durationMs = 0
 }
 
@@ -143,6 +144,7 @@ final class MyPosts: ObservableObject {
             state: p.state,
             caption: p.caption,
             isPrivate: p.visibility == "private",
+            isRestricted: p.isRestricted,
             durationMs: p.durationMs
         )
     }

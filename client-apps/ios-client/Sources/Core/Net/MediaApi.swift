@@ -132,6 +132,7 @@ struct PostData: Decodable, Equatable {
     var error: String = ""
 
     var isLive: Bool { state == "live" }
+    var isRestricted: Bool { state == "restricted" || state == "hidden" }
     var isFailed: Bool { state == "failed" }
     var isVideo: Bool { kind == "video" }
     var isText: Bool { kind == "text" }
@@ -274,6 +275,29 @@ private struct CommentEnvelope: Decodable {
     let count: Int
 }
 
+struct NoticeData: Decodable, Equatable, Identifiable {
+    var id: Int64 = 0
+    var kind: String = ""
+    var title: String = ""
+    var body: String = ""
+    var refId: Int64 = 0
+    var createdMs: Int64 = 0
+
+    private enum CodingKeys: String, CodingKey { case id, kind, title, body, refId, createdMs }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let s = try? c.decode(String.self, forKey: .id) { id = Int64(s) ?? 0 }
+        else { id = (try? c.decode(Int64.self, forKey: .id)) ?? 0 }
+        kind = (try? c.decode(String.self, forKey: .kind)) ?? ""
+        title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        body = (try? c.decode(String.self, forKey: .body)) ?? ""
+        if let s = try? c.decode(String.self, forKey: .refId) { refId = Int64(s) ?? 0 }
+        else { refId = (try? c.decode(Int64.self, forKey: .refId)) ?? 0 }
+        createdMs = (try? c.decode(Int64.self, forKey: .createdMs)) ?? 0
+    }
+}
+
 /// Typed media endpoints. The upload protocol is: `open` → `putPart` for every
 /// part (parallel, any order, retried individually) → `complete`. `status` is the
 /// resume read after a relaunch.
@@ -324,6 +348,13 @@ struct MediaApi {
         if before > 0 { query["before"] = String(before) }
         return await api.get("/v1/posts/mine", query: query, authenticated: true,
                              as: ItemsResponse<PostData>.self).map { PostPage(items: $0.items, next: $0.nextCursor ?? "") }
+    }
+
+    func notices(before: String = "", limit: Int = 30) async -> ApiResponse<[NoticeData]> {
+        var query = ["limit": String(limit)]
+        if !before.isEmpty { query["before"] = before }
+        return await api.get("/v1/notices", query: query, authenticated: true,
+                             as: ItemsResponse<NoticeData>.self).map(\.items)
     }
 
     func byUser(_ userId: Int64, before: Int64 = 0, limit: Int = 24) async -> ApiResponse<PostPage> {

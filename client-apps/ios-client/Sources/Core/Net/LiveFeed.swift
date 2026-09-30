@@ -27,6 +27,7 @@ final class LiveFeed {
     private var onProfileViews: [Token: (Int64) -> Void] = [:]
     private var onConnected: [Token: () -> Void] = [:]
     private var onResync: [Token: () -> Void] = [:]
+    private var onNotice: [Token: (NoticeData) -> Void] = [:]
     private var nextToken = 0
 
     private var holders = 0
@@ -77,6 +78,9 @@ final class LiveFeed {
     @discardableResult
     func listenResync(_ f: @escaping () -> Void) -> Token { let t = token(); onResync[t] = f; return t }
 
+    @discardableResult
+    func listenNotices(_ f: @escaping (NoticeData) -> Void) -> Token { let t = token(); onNotice[t] = f; return t }
+
     /// A post state learned from a direct response (text post, complete call)
     /// rather than the stream, fanned out on the same bus so the feed, the grid
     /// and the posting strip update from one event whichever path it took.
@@ -100,6 +104,7 @@ final class LiveFeed {
         onProfileViews[t] = nil
         onConnected[t] = nil
         onResync[t] = nil
+        onNotice[t] = nil
     }
 
     // MARK: - Holding
@@ -135,6 +140,7 @@ final class LiveFeed {
                 onChat: { ev in Task { @MainActor in self?.onChat.values.forEach { $0(ev) } } },
                 onCall: { ev in Task { @MainActor in self?.onCall.values.forEach { $0(ev) } } },
                 onProfileViews: { v in Task { @MainActor in self?.onProfileViews.values.forEach { $0(v) } } },
+                onNotice: { n in Task { @MainActor in self?.onNotice.values.forEach { $0(n) } } },
                 onOpen: { Task { @MainActor in self?.onConnected.values.forEach { $0() } } },
                 onResync: { Task { @MainActor in self?.onResync.values.forEach { $0() } } }
             )

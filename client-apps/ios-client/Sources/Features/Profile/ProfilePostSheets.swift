@@ -14,6 +14,7 @@ struct ProfilePostActionsSheet: View {
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
     @State private var confirming = false
+    @State private var privacy = false
     @State private var working = false
     @State private var shown = false
 
@@ -43,11 +44,22 @@ struct ProfilePostActionsSheet: View {
                         }
                     }
                     action(Copy.t(.uploadCancel), Color(rgb: 0x111111)) { confirming = false }
+                } else if privacy {
+                    AppText(Copy.t(.uploadWhoCanSee), style: Type.caption,
+                            color: Color(rgb: 0x888888), alignment: .center, sizeOverride: 12)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 24 * scale)
+                        .padding(.vertical, 8 * scale)
+                    privacyPick(Copy.t(.uploadPublic), "public")
+                    privacyPick(Copy.t(.uploadFriends), "friends")
+                    privacyPick(Copy.t(.uploadPrivate), "private")
+                    action(Copy.t(.uploadCancel), Color(rgb: 0x111111)) { privacy = false }
                 } else {
                     action(Copy.t(.profilePostEdit), Color(rgb: 0x111111)) {
                         onEdit()
                         onClose()
                     }
+                    action(Copy.t(.profileChangePrivacy), Color(rgb: 0x111111)) { privacy = true }
                     action(Copy.t(.profilePostDelete), Color(rgb: 0xEF4444)) { confirming = true }
                 }
                 Spacer().frame(height: max(insets.bottom, 10 * scale))
@@ -70,6 +82,25 @@ struct ProfilePostActionsSheet: View {
         }
         .buttonStyle(PressScaleStyle(enabled: !working, pressedScale: 0.99))
         .disabled(working)
+    }
+
+    private func privacyPick(_ label: String, _ value: String) -> some View {
+        let on = post.visibility == value
+        return action(label, on ? Color(rgb: 0x7C3AED) : Color(rgb: 0x111111)) {
+            setVisibility(value)
+        }
+    }
+
+    private func setVisibility(_ visibility: String) {
+        if post.visibility == visibility {
+            onClose()
+            return
+        }
+        working = true
+        FeedRepo.shared.edit(post.id, visibility: visibility) { ok in
+            working = false
+            if ok { onClose() }
+        }
     }
 
     private func dismiss() {

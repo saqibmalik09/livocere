@@ -133,6 +133,7 @@ data class PostData(
     val error: String = "",
 ) {
     val isLive: Boolean get() = state == "live"
+    val isRestricted: Boolean get() = state == "restricted" || state == "hidden"
     val isFailed: Boolean get() = state == "failed"
     val isVideo: Boolean get() = kind == "video"
     val isText: Boolean get() = kind == "text"

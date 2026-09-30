@@ -101,6 +101,7 @@ data class ProfilePost(
     val state: String = "live", // processing | live | failed
     val caption: String = "",
     val isPrivate: Boolean = false,
+    val isRestricted: Boolean = false,
     val durationMs: Int = 0,
 )
 

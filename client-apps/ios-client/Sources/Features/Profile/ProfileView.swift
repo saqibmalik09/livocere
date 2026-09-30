@@ -525,6 +525,15 @@ struct ProfileView: View {
                     .padding(4 * scale)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
+            if post.isRestricted {
+                AppText(Copy.t(.profileRestricted), style: Type.labelBold, color: .white, sizeOverride: 8)
+                    .padding(.horizontal, 5 * scale)
+                    .padding(.vertical, 2 * scale)
+                    .background(Color.black.opacity(0.62))
+                    .clipShape(RoundedRectangle(cornerRadius: 6 * scale, style: .continuous))
+                    .padding(4 * scale)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
         }
         .clipped()
     }

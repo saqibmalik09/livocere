@@ -15,6 +15,7 @@ import app.xani.core.net.ChatMessageData
 import app.xani.core.net.ConversationData
 import app.xani.core.net.LiveFeed
 import app.xani.core.net.MediaConfig
+import app.xani.core.net.NoticeData
 import app.xani.core.net.PersonData
 import app.xani.core.net.Xani
 import app.xani.core.result.Envelope
@@ -63,7 +64,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
     val chats = mutableStateListOf<InboxChat>()
     val activity = seed.activity
     val followers = seed.followers
-    val system = seed.system
+    val system = mutableStateListOf<SystemNotice>()
 
     /** The people the user talks to most, for the story rail. */
     val stories: List<InboxChat> get() = chats.filter { !it.group }.take(4)
@@ -159,6 +160,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
                 // frame is the profile: take the id from it rather than leaving
                 // every "is this mine?" test answering no.
                 launch { LiveFeed.profile.collect { adoptAccount() } }
+                launch { LiveFeed.notices.collect { prependNotice(it) } }
                 launch { expiryLoop() }
             }
         }
@@ -227,7 +229,33 @@ class InboxController private constructor(seed: InboxSnapshot) {
             }
             sortChats()
             loading.value = false
+            loadNotices()
         }
+    }
+
+    private fun loadNotices() {
+        scope.launch {
+            val page = runFeature(null) { Xani.stories.notices() }?.value ?: return@launch
+            system.clear()
+            system.addAll(page.items.map { it.toRow() })
+        }
+    }
+
+    private fun prependNotice(n: NoticeData) {
+        val id = n.id.toString()
+        if (system.any { it.id == id }) return
+        system.add(0, n.toRow())
+    }
+
+    private fun NoticeData.toRow(): SystemNotice {
+        val whenMs = if (createdMs > 0L) createdMs else System.currentTimeMillis()
+        return SystemNotice(
+            id = id.toString(),
+            kind = kind,
+            title = title,
+            msg = body,
+            time = stamp.format(Date(whenMs)),
+        )
     }
 
     /** After a reconnect: refresh the list and pull what the open thread missed. */
@@ -1375,9 +1403,7 @@ private fun catalog(app: String): InboxSnapshot {
             ActivityItem(5, "system", app, official, "Welcome to $app! Your For You feed is ready.", "now", app.take(1).uppercase(Locale.US), 0xFF8B5CF6),
         ),
         followers = emptyList(),
-        system = listOf(
-            SystemNotice("$app Update", "Chat is live: messages, photos, voice notes and disappearing messages.", "now", "megaphone"),
-        ),
+        system = emptyList(),
         stories = emptyList(),
     )
 }

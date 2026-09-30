@@ -571,7 +571,7 @@ final class FeedRepo: ObservableObject {
     private func onPostEvent(_ p: PostData) {
         // An edit can also take a post out of For You: made private, or hidden.
         if p.isLive, p.visibility != "public" { onPostGone(p.id); return }
-        guard p.isLive else { return }
+        guard p.isLive else { onPostGone(p.id); return }
         let c = card(p)
         if let i = items.firstIndex(where: { $0.id == p.id }) {
             // Already on screen: this is an edit, so swap it in place. Replacing

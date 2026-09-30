@@ -786,6 +786,18 @@ private fun PostCell(
         if (post.isPrivate) {
             Box(Modifier.align(Alignment.TopEnd).padding(rdp(4))) { ProfileIco.LockTab(Color.White) }
         }
+        if (post.isRestricted) {
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(rdp(4))
+                    .clip(RoundedCornerShape(rdp(6)))
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .padding(horizontal = rdp(5), vertical = rdp(2)),
+            ) {
+                XaniText(copy.t(Copy.ProfileRestricted), Type.LabelBold, color = Color.White, fontSizeOverride = 8f)
+            }
+        }
     }
 }
 

@@ -149,3 +149,18 @@ func (h *handlers) activityList(w http.ResponseWriter, r *http.Request, p princi
 	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"items": items, "next_cursor": next})
 }
+
+// noticesList: GET /v1/notices?before=&limit= — inbox notifications tab.
+func (h *handlers) noticesList(w http.ResponseWriter, r *http.Request, p principal) {
+	if h.media == nil {
+		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "unavailable", "Notices are not available."))
+		return
+	}
+	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	items, next, err := h.media.Notices(r.Context(), p.UserID, before, queryLimit(r, 30, 50))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteList(w, "OK", items, next)
+}

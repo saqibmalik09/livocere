@@ -21,6 +21,13 @@ struct PostViewerView: View {
     @State private var comments = false
     @State private var heart: HeartSpawn?
     @State private var heartSeq = 0
+    @State private var ownerMenu = false
+    @State private var ownerEdit = false
+
+    private var mine: Bool {
+        let id = post?.authorId ?? initial.authorId
+        return id != 0 && id == Xani.currentUserId
+    }
 
     var body: some View {
         ZStack {
@@ -73,26 +80,51 @@ struct PostViewerView: View {
                 }
             }
 
-            // Close, top-left, above the card's own chrome.
+            // Close top-left; owner overflow top-right — small, over the card.
             VStack {
                 HStack {
                     Button(action: onClose) {
                         Image(systemName: "xmark")
                             .font(.system(size: 17 * scale, weight: .semibold))
                             .foregroundColor(.white)
-                            .frame(width: 44, height: 44)
+                            .frame(width: 36 * scale, height: 36 * scale)
                             .background(Color.black.opacity(0.35))
                             .clipShape(Circle())
                     }
                     .buttonStyle(PressScaleStyle())
                     Spacer()
+                    if mine {
+                        Button(action: { ownerMenu = true }) {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 14 * scale, weight: .semibold))
+                                .foregroundColor(.white)
+                                .frame(width: 32 * scale, height: 32 * scale)
+                                .background(Color.black.opacity(0.35))
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(PressScaleStyle())
+                    }
                 }
                 .padding(.horizontal, 12 * scale)
                 .padding(.top, insets.top + 6 * scale)
                 Spacer()
             }
-            .opacity(holding || comments ? 0 : 1)
-            .allowsHitTesting(!holding && !comments)
+            .opacity(holding || comments || ownerMenu || ownerEdit ? 0 : 1)
+            .allowsHitTesting(!holding && !comments && !ownerMenu && !ownerEdit)
+
+            if ownerMenu {
+                ProfilePostActionsSheet(
+                    post: initial,
+                    onEdit: { ownerEdit = true },
+                    onDeleted: onClose,
+                    onClose: { ownerMenu = false }
+                )
+                .zIndex(60)
+            }
+            if ownerEdit {
+                ProfilePostEditSheet(post: initial, onClose: { ownerEdit = false })
+                    .zIndex(61)
+            }
         }
         .onAppear { if post == nil { post = feed.card(initial) } }
         // Opened from the profile grid, this post is usually not in the feed

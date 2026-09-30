@@ -212,12 +212,14 @@ class ProfileApi internal constructor(private val api: ApiClient) {
         onChat: (name: String, data: JSONObject) -> Unit = { _, _ -> },
         onCall: (name: String, data: JSONObject) -> Unit = { _, _ -> },
         onActivity: (ActivityData) -> Unit = {},
+        onNotice: (NoticeData) -> Unit = {},
     ) = api.stream("/v1/profile/stream") { name, json ->
         val data = json.obj("data") ?: JSONObject()
         when (name) {
             "profile" -> onProfile(ProfileData.from(data))
             // Something happened to me ("x viewed your story"): one lane row.
             "activity" -> onActivity(ActivityData.from(data))
+            "notice" -> onNotice(NoticeData.from(data))
             "wallet" -> onBalance(Balance.from(data))
             "post" -> onPost(PostData.from(data))
             "post_gone" -> data.id("post_id").takeIf { it > 0 }?.let(onPostGone)

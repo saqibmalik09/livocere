@@ -79,6 +79,15 @@ object LiveFeed {
     /** My activity lane, live: "X viewed your story" the moment it happens. */
     val activity: SharedFlow<ActivityData> = _activity
 
+    private val _notices = MutableSharedFlow<NoticeData>(
+        replay = 0,
+        extraBufferCapacity = 32,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /** Inbox notifications tab: moderation and product notices. */
+    val notices: SharedFlow<NoticeData> = _notices
+
     /** Connection state, so the thread header can say "Connecting…" honestly. */
     private val _connected = kotlinx.coroutines.flow.MutableStateFlow(false)
     val connected: kotlinx.coroutines.flow.StateFlow<Boolean> = _connected
@@ -161,6 +170,7 @@ object LiveFeed {
                         onChat = { name, data -> ChatEvent.from(name, data)?.let { _chat.tryEmit(it) } },
                         onCall = { name, data -> CallEvent.from(name, data)?.let { _call.tryEmit(it) } },
                         onActivity = { _activity.tryEmit(it) },
+                        onNotice = { _notices.tryEmit(it) },
                     )
                 } finally {
                     _connected.value = false

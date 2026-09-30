@@ -422,7 +422,7 @@ func (s *Store) ListAuthorPosts(ctx context.Context, authorID, beforeID int64, l
 	states := []int16{PostLive}
 	visibilities := []int16{VisibilityPublic}
 	if includeProcessing {
-		states = append(states, PostProcessing, PostFailed)
+		states = append(states, PostProcessing, PostFailed, PostHidden)
 		visibilities = append(visibilities, VisibilityFriends, VisibilityPrivate)
 	}
 	args := []any{authorID, beforeID, states, visibilities}
@@ -478,6 +478,21 @@ func (s *Store) DeletePost(ctx context.Context, postID, authorID int64) (Post, e
 		 WHERE id = $1 AND author_id = $2 AND state <> $3
 		 RETURNING `+postCols,
 		postID, authorID, PostRemoved, VisibilityPrivate))
+}
+
+// AdminSetPostRestricted hides a post from everyone except the author
+// (state=hidden). Clearing it publishes again as live + public.
+func (s *Store) AdminSetPostRestricted(ctx context.Context, postID, authorID int64, restricted bool) (Post, error) {
+	if restricted {
+		return scanPost(s.pool.QueryRow(ctx,
+			`UPDATE posts SET state = $3 WHERE id = $1 AND author_id = $2 AND state <> $4
+			 RETURNING `+postCols,
+			postID, authorID, PostHidden, PostRemoved))
+	}
+	return scanPost(s.pool.QueryRow(ctx,
+		`UPDATE posts SET state = $3, visibility = $4 WHERE id = $1 AND author_id = $2 AND state <> $5
+		 RETURNING `+postCols,
+		postID, authorID, PostLive, VisibilityPublic, PostRemoved))
 }
 
 // ─── jobs (outbox) ───────────────────────────────────────────────────────────

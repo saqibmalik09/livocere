@@ -47,7 +47,7 @@ enum CopyKey: String {
     case profileBlocked, profileSafeMode, profileContentDisplay, profileDisplay, profileLanguage, profileTranslation
     case profileNotifications, profileSupportLegal, profileLocationContacts, profileVersion
     case inboxTitle, inboxBody
-    case profileCopy, profileVerified, profileFollowing, profileFollowers, profileLikes
+    case profileCopy, profileVerified, profileFollowing, profileFollowers, profileLikes, profileRestricted
     case profileCoins, profileDiamonds, profileEdit, profileShare
     case profileLatest, profilePopular, profileSearch, profileName, profileStatus, profileWhatsOnMind, profileStatusTitle, profileCopied, profileUsernameLocked, profileUsernameAgainIn, profileBio
     case profileUsernameAvailable, profileUsernameTaken, profileUsernameRule, profileUsernameChecking, profileSaveFailed
@@ -59,7 +59,7 @@ enum CopyKey: String {
     case uploadResolution, uploadTaken, uploadNot916, uploadReading
     case uploadErrTooLong, uploadErrTooLarge, uploadErrUnsupported, uploadErrUnreadable, uploadErrAspect
     case profileSave, featureUnavailable, youHandle, inboxChatOpenFail, inboxOk
-    case profilePostEdit, profilePostDelete, profilePostDeleteAsk, profilePostDeleteYes, profilePostSaving
+    case profilePostEdit, profileChangePrivacy, profilePostDelete, profilePostDeleteAsk, profilePostDeleteYes, profilePostSaving
     case inboxChats, inboxNotifications, inboxActivity, inboxSearch, inboxPinned, inboxAll
     case inboxArchived, inboxNewGroup, inboxNewChat, inboxGroupName, inboxInviteLink, inboxCreate, inboxCancel, inboxMyStory, inboxMessage
     case inboxOnline, inboxMembers, inboxVanish, inboxGallery, inboxCamera, inboxContact
@@ -69,7 +69,7 @@ enum CopyKey: String {
     case callRinging, callReconnecting, callIncomingAudio, callIncomingVideo, callAccept, callDecline
     case callBusy, callNoAnswer, callDeclined, callMissed, callLost, callFailed, callUnavailable, callEnded
     case callOngoing, callAddPerson, callNobodyToAdd, callInCall, callYou
-    case inboxVideo, inboxEncrypted, inboxFollow, inboxNewFollowers, inboxSystem
+    case inboxVideo, inboxEncrypted, inboxFollow, inboxNewFollowers, inboxSystem, inboxVideoRestrictedTitle, inboxVideoRestrictedBody
     case inboxTypeSearch, inboxNoResults, inboxSeen, inboxDelivered, inboxRecents, inboxSeeAll
     case inboxPause, inboxResume, inboxShare, inboxReadReceipts, inboxMedia, inboxMarkRead
     case inboxOnlineShort, inboxCreateStory, inboxShareStory, inboxSearchChat, inboxPinnedMessage
@@ -225,7 +225,7 @@ private let En: [CopyKey: String] = [
     .profileLocationContacts: "Location & Contacts", .profileVersion: "{app} v1.0.0",
     .inboxTitle: "Inbox", .inboxBody: "Chats, notifications, and activity arrive next.",
     .profileCopy: "Copy", .profileVerified: "Verified", .profileFollowing: "Following",
-    .profileFollowers: "Followers", .profileLikes: "Likes", .profileCoins: "Coins", .profileDiamonds: "Diamonds",
+    .profileFollowers: "Followers", .profileLikes: "Likes", .profileRestricted: "Restricted", .profileCoins: "Coins", .profileDiamonds: "Diamonds",
     .profileEdit: "Edit Profile", .profileShare: "Share", .profileLatest: "Latest", .profilePopular: "Popular",
     .profileSearch: "Search profile, posts, sounds…", .profileName: "Your Name",
     .profileStatus: "Living the moment", .profileWhatsOnMind: "What's on your mind?", .profileStatusTitle: "Status",
@@ -253,7 +253,7 @@ private let En: [CopyKey: String] = [
     .uploadErrAspect: "This aspect ratio isn't supported.",
     .profileBio: "Creator · Dancer · Dreamer",
     .profileSave: "Save", .featureUnavailable: "This section is temporarily unavailable.",
-    .profilePostEdit: "Edit post", .profilePostDelete: "Delete post",
+    .profilePostEdit: "Edit post", .profileChangePrivacy: "Change privacy", .profilePostDelete: "Delete post",
     .profilePostDeleteAsk: "This removes the post for everyone. It cannot be undone.",
     .profilePostDeleteYes: "Delete", .profilePostSaving: "Saving…",
     .inboxChatOpenFail: "Couldn't open this chat. Please try again.", .inboxOk: "OK",
@@ -277,6 +277,8 @@ private let En: [CopyKey: String] = [
     .callOngoing: "Ongoing call", .callAddPerson: "Add person", .callNobodyToAdd: "Nobody else to add right now",
     .callInCall: "{n} in call", .callYou: "You",
     .inboxFollow: "Follow", .inboxNewFollowers: "NEW FOLLOWERS", .inboxSystem: "SYSTEM",
+    .inboxVideoRestrictedTitle: "Video restricted",
+    .inboxVideoRestrictedBody: "Your video has been restricted for posting against guidelines. If you think this is a mistake you can appeal back for review.",
     .inboxTypeSearch: "Type to search messages", .inboxNoResults: "No results for \"{q}\"",
     .inboxSeen: "Seen", .inboxDelivered: "Delivered", .inboxRecents: "Recents", .inboxSeeAll: "See all",
     .inboxPause: "Pause", .inboxResume: "Resume", .inboxShare: "Share", .inboxReadReceipts: "Read Receipts",
@@ -423,8 +425,10 @@ private let Fr: [CopyKey: String] = [
     .gamesTitle: "Jeux", .gamesBody: "Les jeux tiers arrivent bientôt.", .comingSoon: "BIENTÔT",
     .createTitle: "Créer", .createBody: "Photo, texte et vidéo arrivent ensuite.",
     .inboxTitle: "Boîte", .inboxBody: "Chats, notifications et activité arrivent ensuite.",
+    .inboxVideoRestrictedTitle: "Vidéo restreinte",
+    .inboxVideoRestrictedBody: "Votre vidéo a été restreinte pour non-respect des règles. Si vous pensez qu’il s’agit d’une erreur, vous pouvez demander un nouvel examen.",
     .profileCopy: "Copier", .profileVerified: "Vérifié", .profileFollowing: "Abonnements",
-    .profileFollowers: "Abonnés", .profileLikes: "J’aime", .profileCoins: "Pièces", .profileDiamonds: "Diamants",
+    .profileFollowers: "Abonnés", .profileLikes: "J’aime", .profileRestricted: "Restreint", .profileCoins: "Pièces", .profileDiamonds: "Diamants",
     .profileEdit: "Modifier le profil", .profileShare: "Partager", .profileLatest: "Récents", .profilePopular: "Populaires",
     .profileSearch: "Rechercher profil, posts, sons…", .profileName: "Votre nom",
     .profileStatus: "Je vis l’instant", .profileBio: "Créateur · Danseur · Rêveur",

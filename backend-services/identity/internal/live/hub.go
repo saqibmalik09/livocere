@@ -38,6 +38,8 @@ const (
 	// KindPostGone is an author retiring a post, on the author's topic: every
 	// surface holding that id drops it (grid cell, feed card, open viewer).
 	KindPostGone = "post_gone"
+	// KindNotice is a system row for the inbox notifications tab.
+	KindNotice = "notice"
 	// KindProfileViews is "somebody opened your profile": the new visit count on
 	// the owner's topic, so the header moves while they are looking at it.
 	KindProfileViews = "profile_views"

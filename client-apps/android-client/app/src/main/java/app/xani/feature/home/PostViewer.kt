@@ -6,7 +6,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -32,7 +35,11 @@ import app.xani.core.device.DeviceClass
 import app.xani.core.device.rememberReduceMotion
 import app.xani.core.net.PostData
 import app.xani.core.net.Xani
+import app.xani.feature.inbox.ChatIco
 import app.xani.feature.main.LocalFeedBottomReserve
+import app.xani.feature.profile.ProfilePostActionsSheet
+import app.xani.feature.profile.ProfilePostEditSheet
+import app.xani.feature.profile.ProfileStore
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.PersonRouter
 import app.xani.i18n.Copy
@@ -60,6 +67,9 @@ fun PostViewer(
     var paused by remember { mutableStateOf(false) }
     var holding by remember { mutableStateOf(false) }
     var comments by remember { mutableStateOf(false) }
+    var ownerMenu by remember { mutableStateOf(false) }
+    var ownerEdit by remember { mutableStateOf(false) }
+    val mine = card.authorId == ProfileStore.currentUserId && ProfileStore.currentUserId != 0L
     val relations by FollowStore.relations.collectAsState()
     val following = relations[card.authorId]?.following ?: card.following
 
@@ -170,18 +180,50 @@ fun PostViewer(
             }
         }
 
-        // Close — top-left, over the card.
-        Box(
-            Modifier
-                .align(Alignment.TopStart)
-                .statusBarsPadding()
-                .padding(12.dp)
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(Color(0x66000000))
-                .pressable(onClick = onClose),
-            contentAlignment = Alignment.Center,
-        ) { BackChevron(Color.White) }
+        // Close top-left; owner overflow top-right — small, over the card.
+        if (!holding && !comments && !ownerMenu && !ownerEdit) {
+            Row(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x66000000))
+                        .pressable(onClick = onClose),
+                    contentAlignment = Alignment.Center,
+                ) { BackChevron(Color.White) }
+                Spacer(Modifier.weight(1f))
+                if (mine) {
+                    Box(
+                        Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x66000000))
+                            .pressable { ownerMenu = true },
+                        contentAlignment = Alignment.Center,
+                    ) { ChatIco.MoreH(Color.White, 16.dp) }
+                }
+            }
+        }
+
+        if (ownerMenu) {
+            ProfilePostActionsSheet(
+                copy = copy,
+                post = post,
+                onEdit = { ownerEdit = true },
+                onDeleted = onClose,
+                onClose = { ownerMenu = false },
+            )
+        }
+        if (ownerEdit) {
+            ProfilePostEditSheet(copy = copy, post = post, onClose = { ownerEdit = false })
+        }
 
         if (comments) {
             val allComments by FeedRepo.comments.collectAsState()

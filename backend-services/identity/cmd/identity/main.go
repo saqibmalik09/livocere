@@ -1,4 +1,4 @@
-﻿// identity â€” the Xani identity service.
+// identity â€” the Xani identity service.
 //
 //	identity serve    run the HTTP API (default)
 //	identity migrate  apply pending SQL migrations
@@ -190,8 +190,13 @@ func serve() error {
 	limits.MaxVideoSeconds = int32(cfg.Media.MaxVideoSeconds)
 	limits.MaxImageBytes = cfg.Media.MaxImageMB << 20
 	var worker *media.Worker
+	fcmProject := os.Getenv("FCM_PROJECT_ID")
+	fcmSender := push.New(push.ChainSource(
+		func() ([]byte, string) { return cache.FCMCredentialsJSON(), fcmProject },
+		push.FileSource(os.Getenv("FCM_CREDENTIALS_FILE"), fcmProject),
+	))
 	mediaSvc := media.New(media.Deps{
-		Store: st, Blob: objects, Hub: hub, IDs: ids.Next, Limits: limits,
+		Store: st, Blob: objects, Hub: hub, IDs: ids.Next, Limits: limits, Push: fcmSender,
 		Kick: func() {
 			if worker != nil {
 				worker.Kick()
@@ -244,12 +249,6 @@ func serve() error {
 	// Calls: signalling rides the same per-user stream; media is peer-to-peer
 	// or on the SFU we run. Live rooms share the SFU token minter.
 	rtc := cfg.RTC
-	// FCM: app_settings first (dashboard / admin API), optional file as bootstrap.
-	fcmProject := os.Getenv("FCM_PROJECT_ID")
-	fcmSender := push.New(push.ChainSource(
-		func() ([]byte, string) { return cache.FCMCredentialsJSON(), fcmProject },
-		push.FileSource(os.Getenv("FCM_CREDENTIALS_FILE"), fcmProject),
-	))
 	callPush := &push.Bridge{Store: st, Sender: fcmSender}
 	go push.RunCampaigns(ctx, st, fcmSender)
 	callSvc := call.New(call.Deps{

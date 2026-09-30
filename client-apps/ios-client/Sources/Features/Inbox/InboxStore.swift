@@ -98,7 +98,8 @@ struct FollowNotice: Identifiable {
 }
 
 struct SystemNotice: Identifiable {
-    var id: String { title }
+    let id: String
+    let kind: String
     let title: String
     let msg: String
     let time: String
@@ -158,6 +159,7 @@ final class InboxController: ObservableObject {
     @Published var mediaVisibility = true
     @Published var readReceipts = true
     @Published var followingBack: Set<String> = []
+    @Published var system: [SystemNotice] = []
     @Published var myStory: String?
     @Published var pollMine: [Int64: Set<Int>] = [:]
     @Published var pollTally: [Int64: [Int]] = [:]
@@ -172,7 +174,6 @@ final class InboxController: ObservableObject {
 
     let activity: [ActivityItem]
     let followers: [FollowNotice]
-    let system: [SystemNotice]
     let stories: [InboxChat]
 
     private var convOf: [Int: Int64] = [:]
@@ -213,7 +214,6 @@ final class InboxController: ObservableObject {
         let seed = InboxCatalog.load(appName)
         activity = seed.activity
         followers = seed.followers
-        system = seed.system
         stories = []
     }
 
@@ -233,6 +233,7 @@ final class InboxController: ObservableObject {
                 // stream's first frame is the profile: take the id from it
                 // rather than leaving every "is this mine?" test answering no.
                 live.listenProfile { [weak self] _ in self?.adoptAccount() },
+                live.listenNotices { [weak self] n in self?.prependNotice(n) },
             ]
             expiryTask = Task { [weak self] in await self?.expiryLoop() }
         }
@@ -298,7 +299,25 @@ final class InboxController: ObservableObject {
             }
             sortChats()
             loading = false
+            await loadNotices()
         }
+    }
+
+    private func loadNotices() async {
+        let r = await Xani.media.notices()
+        guard let items = r.value else { return }
+        let fmt = stamp
+        system = items.map { n in
+            let t = n.createdMs > 0 ? Date(timeIntervalSince1970: TimeInterval(n.createdMs) / 1000) : Date()
+            return SystemNotice(id: String(n.id), kind: n.kind, title: n.title, msg: n.body, time: fmt.string(from: t))
+        }
+    }
+
+    private func prependNotice(_ n: NoticeData) {
+        let id = String(n.id)
+        guard !system.contains(where: { $0.id == id }) else { return }
+        let t = n.createdMs > 0 ? Date(timeIntervalSince1970: TimeInterval(n.createdMs) / 1000) : Date()
+        system.insert(SystemNotice(id: id, kind: n.kind, title: n.title, msg: n.body, time: stamp.string(from: t)), at: 0)
     }
 
     /// After a reconnect: refresh the list and pull what the open thread missed.
@@ -1389,9 +1408,7 @@ enum InboxCatalog {
                 ActivityItem(id: 5, type: "system", user: app, handle: official, msg: "Welcome to \(app)! Your For You feed is ready.", time: "now", initials: String(app.prefix(1)).uppercased(), color: 0x8B5CF6),
             ],
             followers: [],
-            system: [
-                SystemNotice(title: "\(app) Update", msg: "Chat is live: messages, photos, voice notes and disappearing messages.", time: "now"),
-            ]
+            system: [],
         )
     }
 }

@@ -150,10 +150,12 @@ data class FollowNotice(
 
 @Immutable
 data class SystemNotice(
+    val id: String,
+    val kind: String,
     val title: String,
     val msg: String,
     val time: String,
-    val glyph: String,
+    val glyph: String = "megaphone",
 )
 
 @Immutable

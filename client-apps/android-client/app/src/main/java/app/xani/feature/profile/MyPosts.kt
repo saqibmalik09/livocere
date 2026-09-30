@@ -162,6 +162,7 @@ object MyPosts {
         state = p.state,
         caption = p.caption,
         isPrivate = p.visibility == "private",
+        isRestricted = p.isRestricted,
         durationMs = p.durationMs,
     )
 }

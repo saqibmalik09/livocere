@@ -687,7 +687,9 @@ private fun NotifyList(inbox: InboxController, copy: Copy, bottom: androidx.comp
         item {
             XaniText(copy.t(Copy.InboxSystem), Type.Micro, color = Colors.Muted, modifier = Modifier.padding(start = rdp(20), top = rdp(12), bottom = rdp(8)), fontSizeOverride = 11f)
         }
-        items(inbox.system, key = { it.title }) { n ->
+        items(inbox.system, key = { it.id }) { n ->
+            val title = if (n.kind == "post_restricted") copy.t(Copy.InboxVideoRestrictedTitle) else n.title
+            val msg = if (n.kind == "post_restricted") copy.t(Copy.InboxVideoRestrictedBody) else n.msg
             Row(Modifier.fillMaxWidth().padding(horizontal = rdp(20), vertical = rdp(10))) {
                 Box(
                     Modifier
@@ -700,8 +702,8 @@ private fun NotifyList(inbox: InboxController, copy: Copy, bottom: androidx.comp
                 }
                 Spacer(Modifier.width(rdp(12)))
                 Column(Modifier.weight(1f)) {
-                    XaniText(n.title, Type.LabelStrong, color = Colors.Text, fontSizeOverride = 15f)
-                    XaniText(n.msg, Type.Caption, color = Colors.Sub)
+                    XaniText(title, Type.LabelStrong, color = Colors.Text, fontSizeOverride = 15f)
+                    XaniText(msg, Type.Caption, color = Colors.Sub)
                 }
                 XaniText(n.time, Type.Micro, color = Colors.Muted, fontSizeOverride = 11f)
             }

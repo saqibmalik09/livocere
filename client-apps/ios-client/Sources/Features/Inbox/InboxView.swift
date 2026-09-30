@@ -387,8 +387,8 @@ struct InboxView: View {
                         Circle().fill(Dark.primary.opacity(0.08)).frame(width: 40 * scale, height: 40 * scale)
                             .overlay(Circle().fill(Dark.primary).frame(width: 10 * scale, height: 10 * scale))
                         VStack(alignment: .leading) {
-                            AppText(n.title, style: Type.labelStrong, color: Light.text, sizeOverride: 13)
-                            AppText(n.msg, style: Type.caption, color: Light.sub)
+                            AppText(n.kind == "post_restricted" ? Copy.t(.inboxVideoRestrictedTitle) : n.title, style: Type.labelStrong, color: Light.text, sizeOverride: 13)
+                            AppText(n.kind == "post_restricted" ? Copy.t(.inboxVideoRestrictedBody) : n.msg, style: Type.caption, color: Light.sub)
                         }
                         Spacer()
                         AppText(n.time, style: Type.micro, color: Light.muted, sizeOverride: 11)

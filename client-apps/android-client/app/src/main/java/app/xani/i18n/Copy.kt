@@ -437,6 +437,7 @@ class Copy(private val lang: String) {
         const val ProfileFollowing = "profile.following"
         const val ProfileFollowers = "profile.followers"
         const val ProfileLikes = "profile.likes"
+        const val ProfileRestricted = "profile.restricted"
         const val ProfileCoins = "profile.coins"
         const val ProfileDiamonds = "profile.diamonds"
         const val ProfileEdit = "profile.edit"
@@ -469,6 +470,7 @@ class Copy(private val lang: String) {
         const val ProfileNoPostsYet = "profile.no_posts_yet"
         const val ProfileEditTitle = "profile.edit_title"
         const val ProfilePostEdit = "profile.post_edit"
+        const val ProfileChangePrivacy = "profile.change_privacy"
         const val ProfilePostDelete = "profile.post_delete"
         const val ProfilePostDeleteAsk = "profile.post_delete_ask"
         const val ProfilePostDeleteYes = "profile.post_delete_yes"
@@ -640,6 +642,8 @@ class Copy(private val lang: String) {
         const val InboxFollow = "inbox.follow"
         const val InboxNewFollowers = "inbox.new_followers"
         const val InboxSystem = "inbox.system"
+        const val InboxVideoRestrictedTitle = "inbox.video_restricted_title"
+        const val InboxVideoRestrictedBody = "inbox.video_restricted_body"
         const val InboxTypeSearch = "inbox.type_search"
         const val InboxNoResults = "inbox.no_results"
         const val InboxPeople = "inbox.people"
@@ -1206,6 +1210,7 @@ private val En = mapOf(
     Copy.ProfileFollowing to "Following",
     Copy.ProfileFollowers to "Followers",
     Copy.ProfileLikes to "Likes",
+    Copy.ProfileRestricted to "Restricted",
     Copy.ProfileCoins to "Coins",
     Copy.ProfileDiamonds to "Diamonds",
     Copy.ProfileEdit to "Edit Profile",
@@ -1238,6 +1243,7 @@ private val En = mapOf(
     Copy.ProfileNoPostsYet to "No posts yet",
     Copy.ProfileEditTitle to "Edit profile",
     Copy.ProfilePostEdit to "Edit post",
+    Copy.ProfileChangePrivacy to "Change privacy",
     Copy.ProfilePostDelete to "Delete post",
     Copy.ProfilePostDeleteAsk to "This removes the post for everyone. It cannot be undone.",
     Copy.ProfilePostDeleteYes to "Delete",
@@ -1378,6 +1384,8 @@ private val En = mapOf(
     Copy.InboxFollow to "Follow",
     Copy.InboxNewFollowers to "NEW FOLLOWERS",
     Copy.InboxSystem to "SYSTEM",
+    Copy.InboxVideoRestrictedTitle to "Video restricted",
+    Copy.InboxVideoRestrictedBody to "Your video has been restricted for posting against guidelines. If you think this is a mistake you can appeal back for review.",
     Copy.InboxTypeSearch to "Type to search messages",
     Copy.InboxNoResults to "No results for \"{q}\"",
     Copy.InboxPeople to "People",
@@ -1748,6 +1756,9 @@ private val Fr = mapOf(
     Copy.CreateTitle to "Créer",
     Copy.CreateBody to "Photo, texte et vidéo arrivent ensuite.",
     Copy.InboxTitle to "Boîte",
+    Copy.InboxSystem to "SYSTÈME",
+    Copy.InboxVideoRestrictedTitle to "Vidéo restreinte",
+    Copy.InboxVideoRestrictedBody to "Votre vidéo a été restreinte pour non-respect des règles. Si vous pensez qu’il s’agit d’une erreur, vous pouvez demander un nouvel examen.",
     Copy.InboxBody to "Chats, notifications et activité arrivent ensuite.",
     Copy.ProfileCopy to "Copier",
     Copy.ProfileVerified to "Vérifié",

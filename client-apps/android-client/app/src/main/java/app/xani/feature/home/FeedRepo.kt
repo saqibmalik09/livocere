@@ -624,7 +624,10 @@ object FeedRepo {
             onPostGone(post.id)
             return
         }
-        if (!post.isLive) return
+        if (!post.isLive) {
+            onPostGone(post.id)
+            return
+        }
         val card = toCard(post)
         _state.update { s ->
             val i = s.items.indexOfFirst { it.id == post.id }

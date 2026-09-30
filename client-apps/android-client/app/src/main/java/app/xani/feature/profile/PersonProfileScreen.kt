@@ -547,5 +547,6 @@ private fun personCell(p: PostData) = ProfilePost(
     state = p.state,
     caption = p.caption,
     isPrivate = p.visibility == "private",
+    isRestricted = p.isRestricted,
     durationMs = p.durationMs,
 )

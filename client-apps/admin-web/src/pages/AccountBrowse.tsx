@@ -12,6 +12,7 @@ type PostItem = {
   kind: string
   caption: string
   visibility?: string
+  state?: string
   created_at: string
   media?: {
     kind: string
@@ -91,9 +92,19 @@ function AccountPostsPage({ title, kind }: { title: string; kind: string }) {
     void load('', false)
   }, [load])
 
-  const patchRow = (postId: string, vis: string) => {
-    setRows((old) => old.map((r) => (r.id === postId ? { ...r, visibility: vis } : r)))
-    setPlay((p) => (p?.id === postId ? { ...p, visibility: vis } : p))
+  const patchRow = (postId: string, restricted: boolean) => {
+    setRows((old) =>
+      old.map((r) =>
+        r.id === postId
+          ? { ...r, state: restricted ? 'restricted' : 'live', visibility: restricted ? r.visibility : 'public' }
+          : r,
+      ),
+    )
+    setPlay((p) =>
+      p?.id === postId
+        ? { ...p, state: restricted ? 'restricted' : 'live', visibility: restricted ? p.visibility : 'public' }
+        : p,
+    )
   }
 
   const restrict = async (p: PostItem, restricted: boolean) => {
@@ -106,7 +117,7 @@ function AccountPostsPage({ title, kind }: { title: string; kind: string }) {
       setError(r.message)
       return
     }
-    patchRow(p.id, restricted ? 'private' : 'public')
+    patchRow(p.id, restricted)
     setOk(restricted ? 'Restricted — only the author can see it.' : 'Unrestricted — it can show in feed again.')
   }
 
@@ -157,7 +168,7 @@ function AccountPostsPage({ title, kind }: { title: string; kind: string }) {
           {rows.map((p) => {
             const poster = posterOf(p, mediaBase)
             const vid = videoOf(p, mediaBase)
-            const restricted = p.visibility === 'private'
+            const restricted = p.state === 'restricted' || p.visibility === 'private'
             return (
               <article key={p.id} className="account-media-cell">
                 <button type="button" className="account-media-open" onClick={() => setPlay(p)}>
@@ -213,9 +224,14 @@ function AccountPostsPage({ title, kind }: { title: string; kind: string }) {
                     size="sm"
                     variant="secondary"
                     loading={busyId === play.id}
-                    onClick={() => void restrict(play, play.visibility !== 'private')}
+                    onClick={() =>
+                      void restrict(
+                        play,
+                        !(play.state === 'restricted' || play.visibility === 'private'),
+                      )
+                    }
                   >
-                    {play.visibility === 'private' ? 'Unrestrict' : 'Restrict'}
+                    {play.state === 'restricted' || play.visibility === 'private' ? 'Unrestrict' : 'Restrict'}
                   </Button>
                   <Button size="sm" variant="danger" loading={busyId === play.id} onClick={() => void remove(play)}>
                     Delete

@@ -52,7 +52,7 @@ import app.xani.ui.theme.rdp
 import kotlinx.coroutines.launch
 
 /**
- * What the author can do to their own post, from a long press on its grid tile.
+ * What the author can do to their own post, from a long press or the viewer menu.
  *
  * Delete asks once — it is the one action here that cannot be undone — and both
  * actions answer through the post bus, so the tile, the feed card and any open
@@ -67,6 +67,7 @@ internal fun ProfilePostActionsSheet(
     onClose: () -> Unit,
 ) {
     var confirming by remember { mutableStateOf(false) }
+    var privacy by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
     val slide = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
@@ -108,32 +109,68 @@ internal fun ProfilePostActionsSheet(
                     .background(ProfileTokens.BorderStrong),
             )
 
-            if (!confirming) {
-                SheetAction(copy.t(Copy.ProfilePostEdit), ProfileTokens.Text) {
-                    onEdit()
-                    onClose()
-                }
-                SheetAction(copy.t(Copy.ProfilePostDelete), ProfileTokens.Danger) { confirming = true }
-            } else {
-                XaniText(
-                    copy.t(Copy.ProfilePostDeleteAsk),
-                    Type.Caption,
-                    color = ProfileTokens.Sub,
-                    fontSizeOverride = 13f,
-                    align = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = rdp(24), vertical = rdp(12)),
-                )
-                SheetAction(copy.t(Copy.ProfilePostDeleteYes), ProfileTokens.Danger, enabled = !working) {
-                    working = true
-                    FeedRepo.delete(post.id) { ok ->
-                        working = false
-                        if (ok) onDeleted() else onClose()
+            when {
+                confirming -> {
+                    XaniText(
+                        copy.t(Copy.ProfilePostDeleteAsk),
+                        Type.Caption,
+                        color = ProfileTokens.Sub,
+                        fontSizeOverride = 13f,
+                        align = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = rdp(24), vertical = rdp(12)),
+                    )
+                    SheetAction(copy.t(Copy.ProfilePostDeleteYes), ProfileTokens.Danger, enabled = !working) {
+                        working = true
+                        FeedRepo.delete(post.id) { ok ->
+                            working = false
+                            if (ok) onDeleted() else onClose()
+                        }
                     }
+                    SheetAction(copy.t(Copy.UploadCancel), ProfileTokens.Text, enabled = !working) { confirming = false }
                 }
-                SheetAction(copy.t(Copy.UploadCancel), ProfileTokens.Text, enabled = !working) { confirming = false }
+                privacy -> {
+                    XaniText(
+                        copy.t(Copy.UploadWhoCanSee),
+                        Type.Caption,
+                        color = ProfileTokens.Sub,
+                        fontSizeOverride = 12f,
+                        align = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = rdp(24), vertical = rdp(8)),
+                    )
+                    PrivacyPick(copy.t(Copy.UploadPublic), post.visibility == "public", !working) {
+                        setVisibility(post, "public", onWorking = { working = it }, onClose = onClose)
+                    }
+                    PrivacyPick(copy.t(Copy.UploadFriends), post.visibility == "friends", !working) {
+                        setVisibility(post, "friends", onWorking = { working = it }, onClose = onClose)
+                    }
+                    PrivacyPick(copy.t(Copy.UploadPrivate), post.visibility == "private", !working) {
+                        setVisibility(post, "private", onWorking = { working = it }, onClose = onClose)
+                    }
+                    SheetAction(copy.t(Copy.UploadCancel), ProfileTokens.Text, enabled = !working) { privacy = false }
+                }
+                else -> {
+                    SheetAction(copy.t(Copy.ProfilePostEdit), ProfileTokens.Text) {
+                        onEdit()
+                        onClose()
+                    }
+                    SheetAction(copy.t(Copy.ProfileChangePrivacy), ProfileTokens.Text) { privacy = true }
+                    SheetAction(copy.t(Copy.ProfilePostDelete), ProfileTokens.Danger) { confirming = true }
+                }
             }
             Spacer(Modifier.height(rdp(6)))
         }
+    }
+}
+
+private fun setVisibility(post: PostData, visibility: String, onWorking: (Boolean) -> Unit, onClose: () -> Unit) {
+    if (post.visibility == visibility) {
+        onClose()
+        return
+    }
+    onWorking(true)
+    FeedRepo.edit(postId = post.id, visibility = visibility) { ok ->
+        onWorking(false)
+        if (ok) onClose()
     }
 }
 
@@ -149,6 +186,25 @@ private fun SheetAction(label: String, tint: Color, enabled: Boolean = true, onC
             .fillMaxWidth()
             .pressable(enabled = enabled, pressedScale = 0.99f, onClick = onClick)
             .padding(vertical = rdp(15)),
+    )
+}
+
+@Composable
+private fun PrivacyPick(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    XaniText(
+        label,
+        Type.LabelBold,
+        color = when {
+            !enabled -> ProfileTokens.Muted
+            selected -> ProfileTokens.AccentDeep
+            else -> ProfileTokens.Text
+        },
+        fontSizeOverride = 15f,
+        align = TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .pressable(enabled = enabled, pressedScale = 0.99f, onClick = onClick)
+            .padding(vertical = rdp(13)),
     )
 }
 

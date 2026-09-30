@@ -116,6 +116,30 @@ data class ActivityData(
 @Immutable
 data class ActivityPageData(val items: List<ActivityData>, val nextCursor: Long)
 
+@Immutable
+data class NoticeData(
+    val id: Long,
+    val kind: String,
+    val title: String,
+    val body: String,
+    val refId: Long,
+    val createdMs: Long,
+) {
+    companion object {
+        fun from(json: JSONObject) = NoticeData(
+            id = json.id("id"),
+            kind = json.str("kind"),
+            title = json.str("title"),
+            body = json.str("body"),
+            refId = json.id("ref_id"),
+            createdMs = json.long("created_ms"),
+        )
+    }
+}
+
+@Immutable
+data class NoticePageData(val items: List<NoticeData>, val nextCursor: String)
+
 /** Stories (24-hour status) and the activity lane. */
 class StoryApi internal constructor(private val api: ApiClient) {
 
@@ -157,4 +181,13 @@ class StoryApi internal constructor(private val api: ApiClient) {
         },
         authenticated = true,
     ) { data -> ActivityPageData(data.objects("items").map(ActivityData::from), data.id("next_cursor")) }
+
+    suspend fun notices(before: String = "", limit: Int = 30): ApiResponse<NoticePageData> = api.get(
+        "/v1/notices",
+        buildMap {
+            if (before.isNotEmpty()) put("before", before)
+            put("limit", limit.toString())
+        },
+        authenticated = true,
+    ) { data -> NoticePageData(data.objects("items").map(NoticeData::from), data.str("next_cursor")) }
 }

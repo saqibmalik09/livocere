@@ -25,6 +25,7 @@ import (
 
 	"xani.dev/identity/internal/blob"
 	"xani.dev/identity/internal/live"
+	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
 )
@@ -57,6 +58,8 @@ type Deps struct {
 	Limits Limits
 	// Kick wakes the worker after a complete; nil when no worker runs here.
 	Kick func()
+	// Push delivers visible device notifications (FCM). Nil when unset.
+	Push *push.Sender
 }
 
 // Service owns upload sessions, post reads and the feed.
@@ -68,6 +71,7 @@ type Service struct {
 	limits Limits
 	kick   func()
 	feed   *headCache
+	push   *push.Sender
 }
 
 // New builds the service.
@@ -78,7 +82,7 @@ func New(d Deps) *Service {
 	if d.Kick == nil {
 		d.Kick = func() {}
 	}
-	return &Service{st: d.Store, blob: d.Blob, hub: d.Hub, ids: d.IDs, limits: d.Limits, kick: d.Kick, feed: newHeadCache(feedHeadTTL)}
+	return &Service{st: d.Store, blob: d.Blob, hub: d.Hub, ids: d.IDs, limits: d.Limits, kick: d.Kick, feed: newHeadCache(feedHeadTTL), push: d.Push}
 }
 
 // Limits exposes the active rules (reported in /v1/config so the app can
@@ -491,8 +495,8 @@ func (s *Service) UserPosts(ctx context.Context, viewerID, authorID, beforeID in
 }
 
 // AdminSetRestricted hides a live post from everyone except the author
-// (visibility private — feed, other profiles, and search-style listings skip
-// it). Clearing the flag publishes it again as public.
+// (state=restricted). The owner's profile still lists it. Clearing the flag
+// publishes it again as public. The author is told in-app and on the device.
 func (s *Service) AdminSetRestricted(ctx context.Context, authorID, postID int64, restricted bool) (PostView, error) {
 	p, err := s.st.GetPost(ctx, postID)
 	if err != nil {
@@ -501,11 +505,25 @@ func (s *Service) AdminSetRestricted(ctx context.Context, authorID, postID int64
 	if p.AuthorID != authorID {
 		return PostView{}, httpx.E(http.StatusNotFound, "not_found", "That post is not available.")
 	}
-	vis := "public"
-	if restricted {
-		vis = "private"
+	already := p.State == store.PostHidden || p.Visibility == store.VisibilityPrivate
+	p, err = s.st.AdminSetPostRestricted(ctx, postID, authorID, restricted)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return PostView{}, httpx.E(http.StatusNotFound, "not_found", "That post is not available.")
+		}
+		return PostView{}, err
 	}
-	return s.Update(ctx, authorID, postID, EditInput{Visibility: &vis})
+	s.feed.invalidate()
+	view, err := s.load(ctx, authorID, p)
+	if err != nil {
+		return PostView{}, err
+	}
+	s.hub.Publish(authorID, live.Event{Kind: live.KindPost, Rev: p.ID, Data: view})
+	s.hub.Publish(live.PostTopic(p.ID), live.Event{Kind: live.KindPost, Rev: p.ID, Data: view})
+	if restricted && !already {
+		s.notifyPostRestricted(ctx, authorID, postID)
+	}
+	return view, nil
 }
 
 // AdminDelete retires a post the same way the author would, so feed and
@@ -697,7 +715,7 @@ func postState(s int16) string {
 	case store.PostFailed:
 		return "failed"
 	case store.PostHidden:
-		return "hidden"
+		return "restricted"
 	case store.PostRemoved:
 		return "removed"
 	}

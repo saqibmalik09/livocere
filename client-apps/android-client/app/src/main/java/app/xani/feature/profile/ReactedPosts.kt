@@ -157,6 +157,7 @@ class ReactedPosts private constructor(private val like: Boolean) {
         state = p.state,
         caption = p.caption,
         isPrivate = p.visibility == "private",
+        isRestricted = p.isRestricted,
         durationMs = p.durationMs,
     )
 
