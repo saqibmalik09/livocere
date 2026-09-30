@@ -8,6 +8,7 @@ struct LiveBrowsePane: View {
     var onOpen: (LiveTile) -> Void
     @Environment(\.uiScale) private var scale
     @Environment(\.feedBottomReserve) private var reserve
+    @ObservedObject private var bannerStore = BannerStore.shared
     @State private var category: LiveCategory = .explore
     @State private var media: LiveMedia = .all
     @State private var country = "ALL"
@@ -29,6 +30,8 @@ struct LiveBrowsePane: View {
     private var selectedCountry: LiveCountry {
         FeedStore.countries.first { $0.code == country } ?? FeedStore.countries[0]
     }
+
+    private var banners: [BannerData] { bannerStore.items }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -73,9 +76,11 @@ struct LiveBrowsePane: View {
                 .padding(.vertical, 9 * scale)
 
                 ScrollView {
-                    banner
-                        .padding(.horizontal, 12 * scale)
-                        .padding(.top, 4 * scale)
+                    if !banners.isEmpty {
+                        banner
+                            .padding(.horizontal, 12 * scale)
+                            .padding(.top, 4 * scale)
+                    }
 
                     HStack {
                         AppText(
@@ -111,9 +116,15 @@ struct LiveBrowsePane: View {
             }
         }
         .task {
+            await bannerStore.load()
+        }
+        .task(id: banners.count) {
+            guard !banners.isEmpty else { return }
+            if bannerIdx >= banners.count { bannerIdx = 0 }
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 3_200_000_000)
-                bannerIdx = (bannerIdx + 1) % max(1, FeedStore.banners.count)
+                guard !banners.isEmpty else { return }
+                bannerIdx = (bannerIdx + 1) % banners.count
             }
         }
     }
@@ -150,42 +161,24 @@ struct LiveBrowsePane: View {
     }
 
     private var banner: some View {
-        ZStack(alignment: .bottom) {
-            ForEach(Array(FeedStore.banners.enumerated()), id: \.offset) { i, b in
-                LinearGradient(
-                    colors: [Color(rgb: b.a), Color(rgb: 0x1A0A2E), Color(rgb: b.b)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .opacity(i == bannerIdx ? 1 : 0)
-                .animation(.easeInOut(duration: 0.7), value: bannerIdx)
+        ZStack(alignment: .bottomTrailing) {
+            Color(rgb: 0x110C22)
+            ForEach(Array(banners.enumerated()), id: \.element.id) { i, b in
+                RemoteImage(url: bannerStore.imageURL(b.imageKey), contentMode: .fill, fallback: Color(rgb: 0x110C22))
+                    .opacity(i == bannerIdx ? 1 : 0)
+                    .animation(.easeInOut(duration: 0.7), value: bannerIdx)
             }
-            LinearGradient(colors: [Color.black.opacity(0.1), Color.black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
-            HStack(alignment: .bottom) {
-                VStack(alignment: .leading, spacing: 2 * scale) {
-                    HStack(spacing: 5 * scale) {
-                        Circle().fill(Color.white).frame(width: 5 * scale, height: 5 * scale)
-                        AppText(Copy.t(.liveEvent), style: Type.labelBold, color: .white, sizeOverride: 10)
-                    }
-                    .padding(.horizontal, 9 * scale)
-                    .padding(.vertical, 3 * scale)
-                    .background(Color(rgb: 0xEC4899).opacity(0.9))
-                    .clipShape(RoundedRectangle(cornerRadius: 6 * scale, style: .continuous))
-                    AppText(Copy.t(.liveFeatured), style: Type.labelBold, color: .white, sizeOverride: 14)
-                        .padding(.top, 6 * scale)
-                    AppText(Copy.t(.liveFeaturedSub), style: Type.caption, color: Color.white.opacity(0.7), sizeOverride: 11)
-                }
-                Spacer()
+            if banners.count > 1 {
                 HStack(spacing: 5 * scale) {
-                    ForEach(0..<FeedStore.banners.count, id: \.self) { i in
+                    ForEach(0..<banners.count, id: \.self) { i in
                         Capsule()
                             .fill(i == bannerIdx ? Color.white : Color.white.opacity(0.38))
                             .frame(width: (i == bannerIdx ? 18 : 6) * scale, height: 6 * scale)
                             .onTapGesture { bannerIdx = i }
                     }
                 }
+                .padding(14 * scale)
             }
-            .padding(14 * scale)
         }
         .frame(height: 150 * scale)
         .clipShape(RoundedRectangle(cornerRadius: 18 * scale, style: .continuous))

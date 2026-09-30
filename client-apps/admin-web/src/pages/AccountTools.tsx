@@ -65,9 +65,9 @@ function parseWhole(raw: string): number | null {
 
 function changeHint(next: number, current: number, unit: string) {
   const d = next - current
-  if (d === 0) return `No change â€” stays at ${current.toLocaleString()} ${unit}`
-  if (d > 0) return `Will add ${d.toLocaleString()} ${unit} â†’ ${next.toLocaleString()}`
-  return `Will remove ${Math.abs(d).toLocaleString()} ${unit} â†’ ${next.toLocaleString()}`
+  if (d === 0) return `No change - stays at ${current.toLocaleString()} ${unit}`
+  if (d > 0) return `Will add ${d.toLocaleString()} ${unit} -> ${next.toLocaleString()}`
+  return `Will remove ${Math.abs(d).toLocaleString()} ${unit} -> ${next.toLocaleString()}`
 }
 
 function useAccountHit() {
@@ -137,7 +137,7 @@ export function AccountBalancePage() {
     setDiamonds(String(user.diamonds))
   }, [user])
 
-  if (loading) return <PageLoader label="Loading balanceâ€¦" />
+  if (loading) return <PageLoader label="Loading balance..." />
   if (!user) {
     return (
       <ToolShell title="Edit balance">
@@ -178,11 +178,11 @@ export function AccountBalancePage() {
       {ok ? <div className="ok-banner">{ok}</div> : null}
       <Card>
         <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
-          @{user.username} â€” raise a number to add, lower it to remove.
+          @{user.username} - raise a number to add, lower it to remove.
         </p>
         <div className="accounts-wallet-edit">
           <Field
-            label={`Coins â€” now ${user.coins.toLocaleString()}`}
+            label={`Coins - now ${user.coins.toLocaleString()}`}
             type="number"
             min={0}
             value={coins}
@@ -190,7 +190,7 @@ export function AccountBalancePage() {
             hint={nextCoins === null ? 'Whole number 0 or more.' : changeHint(nextCoins, user.coins, 'coins')}
           />
           <Field
-            label={`Beans â€” now ${user.beans.toLocaleString()}`}
+            label={`Beans - now ${user.beans.toLocaleString()}`}
             type="number"
             min={0}
             value={beans}
@@ -198,7 +198,7 @@ export function AccountBalancePage() {
             hint={nextBeans === null ? 'Whole number 0 or more.' : changeHint(nextBeans, user.beans, 'beans')}
           />
           <Field
-            label={`Diamonds â€” now ${user.diamonds.toLocaleString()}`}
+            label={`Diamonds - now ${user.diamonds.toLocaleString()}`}
             type="number"
             min={0}
             value={diamonds}
@@ -245,7 +245,7 @@ export function AccountStorePage() {
     })()
   }, [])
 
-  if (loading) return <PageLoader label="Loading storeâ€¦" />
+  if (loading) return <PageLoader label="Loading store..." />
 
   const inCat = rows.filter((r) => !catId || r.item.category_id === catId)
   const picked = rows.find((r) => r.item.id === itemId)
@@ -263,7 +263,7 @@ export function AccountStorePage() {
       setErr(r.message)
       return
     }
-    setMsg(`Assigned â€œ${picked.item.title}â€ for ${frameDayLabel(effectiveDays)}.`)
+    setMsg(`Assigned "${picked.item.title}" for ${frameDayLabel(effectiveDays)}.`)
   }
 
   return (
@@ -272,7 +272,7 @@ export function AccountStorePage() {
       {err ? <div className="err-banner">{err}</div> : null}
       {msg ? <div className="ok-banner">{msg}</div> : null}
       <Card>
-        {user ? <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>Grant a bag item to @{user.username}. Free â€” no coins move.</p> : null}
+        {user ? <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>Grant a bag item to @{user.username}. Free - no coins move.</p> : null}
         <div className="accounts-stack-fields">
           <label className="field-label">
             Category
@@ -286,10 +286,10 @@ export function AccountStorePage() {
           <label className="field-label">
             Item
             <select className="accounts-select" value={itemId} onChange={(e) => { setItemId(e.target.value); setDays('') }}>
-              <option value="">Choose an itemâ€¦</option>
+              <option value="">Choose an item...</option>
               {inCat.map((r) => (
                 <option key={r.item.id} value={r.item.id}>
-                  {itemKindLabel(r.item.kind)} â€” {r.item.title}
+                  {itemKindLabel(r.item.kind)} - {r.item.title}
                 </option>
               ))}
             </select>
@@ -297,11 +297,11 @@ export function AccountStorePage() {
           <label className="field-label">
             Duration
             <select className="accounts-select" value={days} onChange={(e) => setDays(e.target.value)} disabled={!picked}>
-              <option value="">Choose durationâ€¦</option>
+              <option value="">Choose duration...</option>
               {(picked?.prices || []).map((p) => (
                 <option key={p.days} value={String(p.days)}>{frameDayLabel(p.days)}</option>
               ))}
-              <option value="custom">Custom daysâ€¦</option>
+              <option value="custom">Custom days...</option>
             </select>
           </label>
           {days === 'custom' ? (

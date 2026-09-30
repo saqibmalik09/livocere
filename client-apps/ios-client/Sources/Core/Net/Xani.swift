@@ -68,6 +68,9 @@ enum Xani {
     /// Typed live gift endpoints (catalog, send, room stream).
     static var gifts: GiftApi { GiftApi(api: api) }
 
+    /// Public promotional banners by placement.
+    static var banners: BannerApi { BannerApi(api: api) }
+
     /// The signed-in account's id; 0 when signed out.
     static var currentUserId: Int64 {
         if case .signedIn(let user, _) = session.state { return Int64(user.id) ?? 0 }

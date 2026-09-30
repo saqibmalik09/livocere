@@ -1,9 +1,9 @@
 package app.xani.feature.home
 
 /**
- * Live-lane reference data: the country filter and the banner palette. The
- * rooms themselves come from [LiveDirectory]; the For You feed lives in
- * [FeedRepo]: cache-then-network, cursor paged.
+ * Live-lane reference data: the country filter. Rooms come from [LiveDirectory];
+ * promo banners under the media/country filters come from [BannerStore]; the For
+ * You feed lives in [FeedRepo].
  */
 object FeedStore {
 
@@ -33,12 +33,5 @@ object FeedStore {
         LiveCountry("ES", "🇪🇸", "Spain"),
         LiveCountry("RU", "🇷🇺", "Russia"),
         LiveCountry("ZA", "🇿🇦", "S. Africa"),
-    )
-
-    val banners: List<LiveBanner> = listOf(
-        LiveBanner(0, 0xFF7C3AED, 0xFFEC4899),
-        LiveBanner(1, 0xFF0EA5E9, 0xFF8B5CF6),
-        LiveBanner(2, 0xFFF59E0B, 0xFFEC4899),
-        LiveBanner(3, 0xFF10B981, 0xFF0EA5E9),
     )
 }

@@ -108,9 +108,6 @@ data class LiveTile(
 data class LiveCountry(val code: String, val flag: String, val label: String)
 
 @Immutable
-data class LiveBanner(val id: Int, val a: Long, val b: Long)
-
-@Immutable
 data class LiveChatLine(val id: Int, val user: String, val text: String, val tint: Long)
 
 @Immutable

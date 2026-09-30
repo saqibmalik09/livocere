@@ -129,13 +129,6 @@ enum FeedStore {
         LiveCountry(code: "IT", flag: "🇮🇹", label: "Italy"),
         LiveCountry(code: "ES", flag: "🇪🇸", label: "Spain"),
     ]
-
-    static let banners: [(a: UInt32, b: UInt32)] = [
-        (0x7C3AED, 0xEC4899),
-        (0x0EA5E9, 0x8B5CF6),
-        (0xF59E0B, 0xEC4899),
-        (0x10B981, 0x0EA5E9),
-    ]
 }
 
 /// The For You feed as the app sees it.

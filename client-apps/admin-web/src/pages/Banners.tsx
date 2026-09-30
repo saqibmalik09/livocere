@@ -28,13 +28,21 @@ const selectStyle: CSSProperties = {
   fontSize: 13,
 }
 
+/** Where the banner appears in the app. `live_browse` = Live tab, under All/Video/Audio + Country. */
 const PLACEMENTS = [
-  { value: 'splash', label: 'Splash screen' },
-  { value: 'home', label: 'Home' },
-  { value: 'promo', label: 'Promo' },
-  { value: 'onboarding', label: 'Onboarding' },
-  { value: 'other', label: 'Other' },
+  {
+    value: 'live_browse',
+    label: 'Live browse',
+    hint: 'Under All / Video / Audio + Country on the Live tab — image carousel only (no event copy).',
+  },
+  { value: 'splash', label: 'Splash screen', hint: 'Launch / splash surface.' },
+  { value: 'home', label: 'Home', hint: 'For You / home surfaces.' },
+  { value: 'promo', label: 'Promo', hint: 'General promo slots.' },
+  { value: 'onboarding', label: 'Onboarding', hint: 'First-run / onboarding.' },
+  { value: 'other', label: 'Other', hint: 'Unspecified surface.' },
 ]
+
+const DEFAULT_PLACEMENT = 'live_browse'
 
 type TreeNode = BannerCat & { children: TreeNode[]; depth: number }
 
@@ -90,9 +98,12 @@ export function BannersPage() {
   const [description, setDescription] = useState('')
   const [status, setStatus] = useState(1)
   const [parentId, setParentId] = useState('')
-  const [placement, setPlacement] = useState('splash')
+  const [placement, setPlacement] = useState(DEFAULT_PLACEMENT)
+  const [sortOrder, setSortOrder] = useState(1)
   const [imageKey, setImageKey] = useState('')
   const imageRef = useRef<HTMLInputElement>(null)
+
+  const placementMeta = PLACEMENTS.find((p) => p.value === placement) ?? PLACEMENTS[0]
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -115,6 +126,12 @@ export function BannersPage() {
   const tree = useMemo(() => buildTree(items), [items])
   const flat = useMemo(() => flattenTree(tree), [tree])
 
+  const nextOrderFor = (place: string) => {
+    const same = items.filter((i) => i.placement === place)
+    if (same.length === 0) return 1
+    return Math.max(...same.map((i) => i.sort_order || 0)) + 1
+  }
+
   const startCreateRoot = () => {
     setCreating(true)
     setEditing(null)
@@ -122,20 +139,23 @@ export function BannersPage() {
     setDescription('')
     setStatus(1)
     setParentId('')
-    setPlacement('splash')
+    setPlacement(DEFAULT_PLACEMENT)
+    setSortOrder(nextOrderFor(DEFAULT_PLACEMENT))
     setImageKey('')
     setError('')
     setOk('')
   }
 
   const startCreateChild = (parent: BannerCat) => {
+    const place = parent.placement || DEFAULT_PLACEMENT
     setCreating(true)
     setEditing(null)
     setTitle('')
     setDescription('')
     setStatus(1)
     setParentId(parent.id)
-    setPlacement(parent.placement || 'splash')
+    setPlacement(place)
+    setSortOrder(nextOrderFor(place))
     setImageKey('')
     setError('')
     setOk('')
@@ -148,7 +168,8 @@ export function BannersPage() {
     setDescription(c.description)
     setStatus(c.status)
     setParentId(c.parent_id || '')
-    setPlacement(c.placement || 'splash')
+    setPlacement(c.placement || DEFAULT_PLACEMENT)
+    setSortOrder(c.sort_order > 0 ? c.sort_order : 1)
     setImageKey(c.image_key || '')
     setError('')
     setOk('')
@@ -178,11 +199,12 @@ export function BannersPage() {
     setBusy(true)
     setError('')
     setOk('')
+    const order = Math.max(1, Math.min(999, Number(sortOrder) || 1))
     const body = {
       title: title.trim(),
       description,
       status,
-      sort_order: editing?.sort_order ?? 0,
+      sort_order: order,
       parent_id: parentId || undefined,
       clear_parent: !parentId && !!editing,
       placement,
@@ -209,6 +231,8 @@ export function BannersPage() {
     setCreating(false)
     setEditing(r.data)
     setParentId(r.data.parent_id || '')
+    setPlacement(r.data.placement || DEFAULT_PLACEMENT)
+    setSortOrder(r.data.sort_order > 0 ? r.data.sort_order : 1)
     setImageKey(r.data.image_key || '')
     await load()
   }
@@ -244,8 +268,9 @@ export function BannersPage() {
       <div className="page-head">
         <h1>Banners</h1>
         <p>
-          Nested banner categories with images — use placement “splash” for the launch screen, or home / promo for
-          other surfaces.
+          Promo images by placement. Use <strong>Live browse</strong> for the carousel under All / Video / Audio +
+          Country on the Live tab. Set order 1, 2, 3… — the app loops them. Update or delete anytime; apps refresh
+          within about a minute and keep images cached until the file changes.
         </p>
       </div>
 
@@ -299,7 +324,7 @@ export function BannersPage() {
                   <span style={{ flex: 1, minWidth: 0 }}>
                     <strong style={{ fontSize: 14 }}>{n.title}</strong>
                     <span className="muted" style={{ marginLeft: 8, fontSize: 12 }}>
-                      {n.placement || '—'}
+                      #{n.sort_order || 0} · {n.placement || '—'}
                       {n.child_count ? ` · ${n.child_count} sub` : ''}
                     </span>
                   </span>
@@ -346,8 +371,16 @@ export function BannersPage() {
               <TextArea label="Description" value={description} onChange={(e) => setDescription(e.target.value)} />
 
               <label className="field-label">
-                Placement
-                <select value={placement} onChange={(e) => setPlacement(e.target.value)} style={selectStyle}>
+                Placement (where in app)
+                <select
+                  value={placement}
+                  onChange={(e) => {
+                    const next = e.target.value
+                    setPlacement(next)
+                    if (creating) setSortOrder(nextOrderFor(next))
+                  }}
+                  style={selectStyle}
+                >
                   {PLACEMENTS.map((p) => (
                     <option key={p.value} value={p.value}>
                       {p.label}
@@ -355,9 +388,20 @@ export function BannersPage() {
                   ))}
                 </select>
                 <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>
-                  Apps load these via /v1/banners?placement=splash (etc.).
+                  {placementMeta.hint} Apps load via /v1/banners?placement={placement}.
                 </span>
               </label>
+
+              <Field
+                label="Order *"
+                type="number"
+                min={1}
+                max={999}
+                value={String(sortOrder)}
+                onChange={(e) => setSortOrder(Math.max(1, Math.min(999, Number(e.target.value) || 1)))}
+                hint="Carousel order: 1 plays first, then 2, 3… then repeats from 1."
+                required
+              />
 
               <label className="field-label">
                 Parent category

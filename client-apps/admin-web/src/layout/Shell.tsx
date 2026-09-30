@@ -20,7 +20,6 @@ type NavEntry = ({ kind: 'link' } & NavLeaf) | ({ kind: 'group' } & NavGroup)
 /** Manager-oriented groups: related tools under one open/close parent. */
 const NAV: NavEntry[] = [
   { kind: 'link', to: '/', label: 'Overview', end: true },
-  { kind: 'link', to: '/notifications', label: 'Notifications', perm: 'admin.send_push' },
   {
     kind: 'group',
     id: 'rewards',
@@ -45,7 +44,6 @@ const NAV: NavEntry[] = [
     children: [
       { to: '/gifts', label: 'Gifts', perm: 'finance.manage_gifts' },
       { to: '/stickers', label: 'Stickers', perm: 'finance.manage_stickers' },
-      { to: '/banners', label: 'Banners', perm: 'finance.manage_banners' },
       { to: '/store', label: 'Store', perm: 'finance.manage_store' },
       { to: '/frame-purchases', label: 'Purchases', perm: 'finance.manage_store' },
     ],
@@ -80,6 +78,8 @@ const NAV: NavEntry[] = [
     ],
   },
   { kind: 'link', to: '/network', label: 'My network', perm: 'admin.view_network' },
+  { kind: 'link', to: '/banners', label: 'Banners', perm: 'finance.manage_banners' },
+  { kind: 'link', to: '/notifications', label: 'Notifications', perm: 'admin.send_push' },
   { kind: 'link', to: '/settings', label: 'Settings', perm: 'admin.manage_settings' },
 ]
 

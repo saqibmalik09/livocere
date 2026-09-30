@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,11 +43,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import app.xani.core.media.RemoteImage
+import app.xani.core.net.BannerData
 import app.xani.core.net.MediaConfig
 import app.xani.feature.main.LocalFeedBottomReserve
 import app.xani.feature.social.PersonAvatar
@@ -82,12 +85,17 @@ internal fun LiveBrowsePane(
     var countryOpen by remember { mutableStateOf(false) }
     var countryQuery by remember { mutableStateOf("") }
     var bannerIdx by remember { mutableIntStateOf(0) }
+    val banners by BannerStore.items.collectAsState()
 
-    // Banner auto-advance — 3.2s, cheap crossfade, no image decode.
-    LaunchedEffect(Unit) {
+    LaunchedEffect(Unit) { BannerStore.load() }
+
+    // Banner auto-advance — 3.2s loop; images already cached / prefetching.
+    LaunchedEffect(banners.size) {
+        if (banners.isEmpty()) return@LaunchedEffect
+        if (bannerIdx >= banners.size) bannerIdx = 0
         while (true) {
             delay(3200)
-            bannerIdx = (bannerIdx + 1) % FeedStore.banners.size
+            bannerIdx = (bannerIdx + 1) % banners.size
         }
     }
 
@@ -182,8 +190,10 @@ internal fun LiveBrowsePane(
                 horizontalArrangement = Arrangement.spacedBy(rdp(10)),
                 verticalArrangement = Arrangement.spacedBy(rdp(10)),
             ) {
-                item(span = { GridItemSpan(2) }, key = "banner") {
-                    BannerCarousel(bannerIdx, copy, onDot = { bannerIdx = it })
+                if (banners.isNotEmpty()) {
+                    item(span = { GridItemSpan(2) }, key = "banner") {
+                        BannerCarousel(banners, bannerIdx, onDot = { bannerIdx = it })
+                    }
                 }
                 item(span = { GridItemSpan(2) }, key = "header") {
                     Row(
@@ -412,78 +422,35 @@ private fun MediaPill(label: String, on: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun BannerCarousel(index: Int, copy: Copy, onDot: (Int) -> Unit) {
-    val banners = FeedStore.banners
+private fun BannerCarousel(banners: List<BannerData>, index: Int, onDot: (Int) -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = rdp(2))
             .height(rdp(150))
-            .clip(RoundedCornerShape(rdp(18))),
+            .clip(RoundedCornerShape(rdp(18)))
+            .background(Color(0xFF110C22)),
     ) {
         banners.forEachIndexed { i, b ->
             val alpha by animateFloatAsState(if (i == index) 1f else 0f, tween(700), label = "banner$i")
             if (alpha > 0.01f) {
-                Box(
-                    Modifier
+                val url = remember(b.imageKey) { BannerStore.imageUrl(b.imageKey) }
+                RemoteImage(
+                    url = url,
+                    modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { this.alpha = alpha }
-            .drawWithCache {
-                val brush = Brush.linearGradient(
-                                colors = listOf(Color(b.a), Color(0xFF1A0A2E), Color(b.b)),
-                    start = Offset.Zero,
-                    end = Offset(size.width, size.height),
-                )
-                onDrawBehind { drawRect(brush) }
-                        },
+                        .graphicsLayer { this.alpha = alpha },
+                    contentScale = ContentScale.Crop,
+                    maxEdge = 960,
+                    fallback = Color(0xFF110C22),
                 )
             }
         }
-        Box(
-            Modifier
-                .fillMaxSize()
-                .drawWithCache {
-                    val brush = Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = 0.1f), Color.Black.copy(alpha = 0.5f)),
-                    )
-                    onDrawBehind { drawRect(brush) }
-                },
-        )
-        Row(
-            Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(horizontal = rdp(16), vertical = rdp(14)),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(rdp(6)))
-                        .background(Color(0xE6EC4899))
-                        .padding(horizontal = rdp(9), vertical = rdp(3)),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(rdp(5)),
-                ) {
-                    Box(Modifier.size(rdp(5)).clip(CircleShape).background(Color.White))
-                    XaniText(copy.t(Copy.LiveEvent), Type.LabelBold, color = Color.White, fontSizeOverride = 10f)
-                }
-                XaniText(
-                    copy.t(Copy.LiveFeatured),
-                    Type.LabelBold,
-                    color = Color.White,
-                    fontSizeOverride = 14f,
-                    modifier = Modifier.padding(top = rdp(6)),
-                )
-                XaniText(
-                    copy.t(Copy.LiveFeaturedSub),
-                    Type.Caption,
-                    color = Color.White.copy(alpha = 0.7f),
-                    fontSizeOverride = 11f,
-                    modifier = Modifier.padding(top = rdp(2)),
-                )
-            }
+        if (banners.size > 1) {
             Row(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(horizontal = rdp(14), vertical = rdp(12)),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(rdp(5)),
             ) {
