@@ -236,13 +236,14 @@ function AppRoutes() {
             }
           />
           <Route
-            path="rewards/rates"
+            path="dollar-rates"
             element={
               <RequirePerm perm="finance.manage_coin_rates">
                 <CountryRatesPage />
               </RequirePerm>
             }
           />
+          <Route path="rewards/rates" element={<Navigate to="/dollar-rates" replace />} />
           <Route
             path="network"
             element={

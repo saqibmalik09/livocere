@@ -26,10 +26,7 @@ const NAV: NavEntry[] = [
     kind: 'group',
     id: 'rewards',
     label: 'Rewards',
-    children: [
-      { to: '/rewards/signup', label: 'New signup', perm: 'finance.manage_store' },
-      { to: '/rewards/rates', label: 'Dollar rates', perm: 'finance.manage_coin_rates' },
-    ],
+    children: [{ to: '/rewards/signup', label: 'New signup', perm: 'finance.manage_store' }],
   },
   {
     kind: 'group',
@@ -69,6 +66,7 @@ const NAV: NavEntry[] = [
     children: [
       { to: '/withdrawals', label: 'Withdrawals', perm: 'finance.manage_withdrawals' },
       { to: '/payment-methods', label: 'Payment methods', perm: 'finance.manage_withdrawals' },
+      { to: '/dollar-rates', label: 'Dollar rates', perm: 'finance.manage_coin_rates' },
     ],
   },
   {
