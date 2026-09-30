@@ -44,7 +44,6 @@ internal fun ProfileDrawer(
     snapshot: ProfileSnapshot,
     visible: Boolean,
     onClose: () -> Unit,
-    onEdit: () -> Unit,
     onSettings: () -> Unit,
     onAction: (String) -> Unit,
 ) {
@@ -104,13 +103,6 @@ internal fun ProfileDrawer(
                 ) { ProfileIco.Close(Color(0xFF999999), rdp(20)) }
             }
             Box(Modifier.fillMaxWidth().height(rdp(1)).background(ProfileTokens.Hairline))
-
-            DrawerRow(
-                label = copy.t(Copy.ProfileEdit),
-                iconTint = ProfileTokens.Accent,
-                iconBg = ProfileTokens.AccentSoft,
-                onClick = onEdit,
-            ) { ProfileIco.Edit(ProfileTokens.Accent, rdp(18)) }
 
             Column(
                 Modifier

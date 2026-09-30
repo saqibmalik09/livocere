@@ -104,6 +104,9 @@ object Xani {
     /** Public promotional banners by placement. */
     val banners: BannerApi get() = BannerApi(api)
 
+    /** Help centre articles + support tickets. */
+    val support: SupportApi get() = SupportApi(api)
+
     /** Typed stories (24-hour status) and activity-lane endpoints. */
     val stories: StoryApi get() = StoryApi(api)
 

@@ -71,6 +71,9 @@ enum Xani {
     /// Public promotional banners by placement.
     static var banners: BannerApi { BannerApi(api: api) }
 
+    /// Help Centre articles and Report-a-problem tickets.
+    static var support: SupportApi { SupportApi(api: api) }
+
     /// The signed-in account's id; 0 when signed out.
     static var currentUserId: Int64 {
         if case .signedIn(let user, _) = session.state { return Int64(user.id) ?? 0 }

@@ -299,10 +299,6 @@ fun ProfileScreen(
             snapshot = snapshot,
             visible = drawer,
             onClose = { drawer = false },
-            onEdit = {
-                drawer = false
-                route = ProfileRoute.Edit
-            },
             onSettings = {
                 drawer = false
                 route = ProfileRoute.Settings
@@ -315,6 +311,8 @@ fun ProfileScreen(
                     "gifting" -> route = ProfileRoute.GiftRecord
                     "txn" -> route = ProfileRoute.Transactions
                     "diamonds", "wallet" -> route = ProfileRoute.Withdraw
+                    "help" -> route = ProfileRoute.Help
+                    "report" -> route = ProfileRoute.Report
                 }
             },
         )
@@ -338,6 +336,7 @@ fun ProfileScreen(
                         "withdraw" -> route = ProfileRoute.Withdraw
                         "notifications" -> route = ProfileRoute.Notifications
                         "blocked" -> route = ProfileRoute.Blocked
+                        "help" -> route = ProfileRoute.Help
                     }
                 },
             )
@@ -384,6 +383,15 @@ fun ProfileScreen(
                 snapshot = snapshot,
                 onBack = { route = ProfileRoute.Home },
                 onToast = { toast = it },
+            )
+            ProfileRoute.Help -> HelpCentreScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
+            )
+            ProfileRoute.Report -> HelpCentreScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
+                startReport = true,
             )
             ProfileRoute.Home -> Unit
         }

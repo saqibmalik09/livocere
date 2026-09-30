@@ -129,6 +129,16 @@ func New(d Deps) http.Handler {
 	get("/v1/countries", readLimit, h.countries)
 	get("/v1/countries/resolve", readLimit, h.resolveCountry)
 
+	// Help centre articles + support tickets (report a problem).
+	get("/v1/help/articles", readLimit, h.authed(h.helpArticlesList))
+	get("/v1/help/articles/{id}", readLimit, h.authed(h.helpArticleGet))
+	post("/v1/help/articles/{id}/vote", loginLimit, h.authed(h.helpArticleVote))
+	put("/v1/support/tickets/media", partLimit, h.authed(h.supportTicketMedia))
+	post("/v1/support/tickets", loginLimit, h.authed(h.supportTicketCreate))
+	get("/v1/support/tickets", readLimit, h.authed(h.supportTicketsMine))
+	get("/v1/support/tickets/{id}", readLimit, h.authed(h.supportTicketGet))
+	post("/v1/support/tickets/{id}/replies", loginLimit, h.authed(h.supportTicketReply))
+
 	// ─── public: authentication ────────────────────────────────────────────
 	post("/v1/auth/signup", signupLimit, h.signupEmail)
 	post("/v1/auth/google", signupLimit, h.google)
@@ -502,6 +512,16 @@ func New(d Deps) http.Handler {
 	patch("/v1/admin/banner-categories/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_banners", h.bannerCategoryUpdate)))
 	del("/v1/admin/banner-categories/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_banners", h.bannerCategoryDelete)))
 	put("/v1/admin/banners/upload", partLimit, h.authed(h.requirePerm("finance.manage_banners", h.bannerUpload)))
+
+	// Admin: help centre (articles + support tickets).
+	get("/v1/admin/help/articles", readLimit, h.authed(h.requirePerm("admin.manage_help", h.adminHelpArticlesList)))
+	post("/v1/admin/help/articles", loginLimit, h.authed(h.requirePerm("admin.manage_help", h.adminHelpArticleCreate)))
+	patch("/v1/admin/help/articles/{id}", loginLimit, h.authed(h.requirePerm("admin.manage_help", h.adminHelpArticleUpdate)))
+	del("/v1/admin/help/articles/{id}", loginLimit, h.authed(h.requirePerm("admin.manage_help", h.adminHelpArticleDelete)))
+	get("/v1/admin/support/tickets", readLimit, h.authed(h.requirePerm("admin.manage_help", h.adminSupportTicketsList)))
+	get("/v1/admin/support/tickets/{id}", readLimit, h.authed(h.requirePerm("admin.manage_help", h.supportTicketGet)))
+	patch("/v1/admin/support/tickets/{id}/status", loginLimit, h.authed(h.requirePerm("admin.manage_help", h.adminSupportTicketStatus)))
+	post("/v1/admin/support/tickets/{id}/replies", loginLimit, h.authed(h.requirePerm("admin.manage_help", h.adminSupportTicketReply)))
 
 	// App settings: branding + FCM service-account JSON (dashboard-editable).
 	get("/v1/admin/settings", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminBrandingGet)))

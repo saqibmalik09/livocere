@@ -88,6 +88,8 @@ enum class ProfileRoute {
     Share,
     Notifications,
     Blocked,
+    Help,
+    Report,
 }
 
 /** One grid cell. [views] doubles as the searchable label; [likes] is the count shown. */

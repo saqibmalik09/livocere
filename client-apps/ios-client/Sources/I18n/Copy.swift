@@ -38,6 +38,7 @@ enum CopyKey: String {
     case profileDrawerAccount, profileDrawerCreator, profileDrawerSettings, profileDrawerSupport, profileDrawerLegal
     case profileBalance, profileWallet, profileTxnHistory, profileCreatorTools, profileAnalytics, profileLiveCenter
     case profileSettings, profileHelpCentre, profileReportProblem, profileTerms, profileLogOut
+    case helpSubject, helpSubmit, helpMyReports
     case profileTopSenders, profileGifts, profileDaily, profileWeekly, profileMonthly, profileMutual
     case profileUnfollow, profileFollowBack, profileFollow, profileFollowingBtn
     case profileSwitchAccounts, profileAccountSettings, profileActivatePassword, profileChangePassword
@@ -203,6 +204,7 @@ private let En: [CopyKey: String] = [
     .profileCreatorTools: "Creator Tools", .profileAnalytics: "Analytics", .profileLiveCenter: "LIVE Center",
     .profileSettings: "Settings", .profileHelpCentre: "Help Centre", .profileReportProblem: "Report a Problem",
     .profileTerms: "Terms & Policies", .profileLogOut: "Log Out",
+    .helpSubject: "Subject", .helpSubmit: "Submit", .helpMyReports: "My reports",
     .profileTopSenders: "Top Senders", .profileGifts: "Gifts",
     .profileDaily: "Daily", .profileWeekly: "Weekly", .profileMonthly: "Monthly", .profileMutual: "Mutual",
     .profileUnfollow: "Unfollow", .profileFollowBack: "Follow Back", .profileFollow: "Follow",
