@@ -1,5 +1,6 @@
 package app.xani
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
@@ -16,7 +17,10 @@ import app.xani.core.net.CredentialGoogleSignIn
 import app.xani.core.net.Xani
 import app.xani.feature.auth.AuthFlow
 import app.xani.feature.auth.SessionExpiredGate
+import app.xani.feature.call.CallController
+import app.xani.feature.call.IncomingCallNotifier
 import app.xani.feature.call.PushRegistrar
+import app.xani.feature.notify.PushRouter
 import app.xani.feature.social.FrameStore
 import app.xani.feature.upload.UploadManager
 import app.xani.ui.brand.Brand
@@ -54,6 +58,9 @@ class MainActivity : ComponentActivity() {
         // "it crashes when I post" into a stack trace without a crash SDK.
         CrashLog.consume()?.let { Log.e("XaniCrash", "previous death:\n$it") }
 
+        // A tapped notification that started (or re-created) the activity.
+        routeIntent(intent)
+
         setContent {
             CompositionLocalProvider(LocalBrand provides brand) {
                 XaniTheme {
@@ -76,6 +83,24 @@ class MainActivity : ComponentActivity() {
      * window must still re-apply insets — otherwise gesture ↔ 3-button switches
      * (and fold/unfold) leave the previous bottom inset on screen.
      */
+    /** singleTask: a notification tap while running arrives here, not in onCreate. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        routeIntent(intent)
+    }
+
+    private fun routeIntent(intent: Intent?) {
+        val callId = intent?.getLongExtra(IncomingCallNotifier.EXTRA_CALL_ID, 0L) ?: 0L
+        if (callId != 0L) {
+            val action = intent?.getStringExtra(IncomingCallNotifier.EXTRA_ACTION) ?: IncomingCallNotifier.ACTION_OPEN
+            intent?.removeExtra(IncomingCallNotifier.EXTRA_CALL_ID)
+            CallController.openFromNotification(callId, action)
+            return
+        }
+        PushRouter.handle(intent)
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         ViewCompat.requestApplyInsets(window.decorView)

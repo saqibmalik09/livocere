@@ -336,8 +336,13 @@ fun ProfileScreen(
                         "password" -> route = ProfileRoute.Password
                         "txn" -> route = ProfileRoute.Transactions
                         "withdraw" -> route = ProfileRoute.Withdraw
+                        "notifications" -> route = ProfileRoute.Notifications
                     }
                 },
+            )
+            ProfileRoute.Notifications -> NotificationSettingsScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Settings },
             )
             ProfileRoute.Password -> ProfilePasswordScreen(
                 copy = copy,

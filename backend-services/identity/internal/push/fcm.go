@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -215,11 +216,22 @@ func (s *Sender) SendCallInvite(ctx context.Context, inv CallInvite) error {
 	return s.postMessage(ctx, ts, project, body)
 }
 
-// SendNotice delivers a visible notification (title + body) to one FCM token.
-// imageURL is an optional absolute favicon/brand image for the large icon.
+// SendNotice delivers an account notice (title + body) that opens the notices
+// tab. Kept for callers that address one token directly.
 func (s *Sender) SendNotice(ctx context.Context, token, title, body string) error {
+	return s.Send(ctx, token, 0, Note{Category: CatAnnouncements, Title: title, Body: body, Dest: "notices"})
+}
+
+// Send delivers one typed note to one FCM token. The payload carries both a
+// notification block (the OS draws it when the app is closed) and data with
+// the typed route, so a tap from any state opens the same screen.
+func (s *Sender) Send(ctx context.Context, token string, eventID int64, n Note) error {
 	if s == nil || token == "" {
 		return nil
+	}
+	spec, ok := Lookup(n.Category)
+	if !ok {
+		return fmt.Errorf("push: unknown category %q", n.Category)
 	}
 	if err := s.ensure(ctx); err != nil {
 		return err
@@ -230,58 +242,167 @@ func (s *Sender) SendNotice(ctx context.Context, token, title, body string) erro
 	if ts == nil || project == "" {
 		return fmt.Errorf("fcm not configured")
 	}
-	imageURL := ""
+	return s.postMessage(ctx, ts, project, s.payload(token, eventID, spec, n))
+}
+
+func (s *Sender) payload(token string, eventID int64, spec Spec, n Note) map[string]any {
+	brand := ""
 	if s.BrandImageURL != nil {
-		imageURL = strings.TrimSpace(s.BrandImageURL())
+		brand = strings.TrimSpace(s.BrandImageURL())
 	}
+	data := map[string]string{
+		"type":     "notify",
+		"category": string(spec.Category),
+		"dest":     n.Dest,
+		"title":    n.Title,
+		"body":     n.Body,
+		"tag":      n.Tag,
+		"brand":    brand,
+	}
+	if eventID != 0 {
+		data["event_id"] = fmt.Sprint(eventID)
+	}
+	if n.To != 0 {
+		data["uid"] = fmt.Sprint(n.To)
+	}
+	for k, v := range n.Params {
+		data[k] = v
+	}
+	notif := map[string]string{"title": n.Title, "body": n.Body}
 	androidNotif := map[string]any{
-		"channel_id": "xani_notices",
+		"channel_id": spec.Channel,
 		"sound":      "default",
-		// Drawable in the Android APK (white silhouette). Must match
-		// res/drawable/ic_stat_brand.xml — FCM cannot ship a remote small icon.
-		"icon": "ic_stat_brand",
+		// Drawable in the APK (white silhouette): FCM cannot ship a remote
+		// small icon. Must match res/drawable/ic_stat_brand.xml.
+		"icon":  "ic_stat_brand",
 		"color": "#7C3AED",
 	}
-	if imageURL != "" {
-		androidNotif["image"] = imageURL
+	if n.Tag != "" {
+		androidNotif["tag"] = n.Tag
 	}
-	notif := map[string]string{
-		"title": title,
-		"body":  body,
+	if n.Image != "" {
+		notif["image"] = n.Image
+		androidNotif["image"] = n.Image
 	}
-	if imageURL != "" {
-		notif["image"] = imageURL
+	priority, apnsPriority := "NORMAL", "5"
+	if spec.High {
+		priority, apnsPriority = "HIGH", "10"
 	}
-	payload := map[string]any{
+	aps := map[string]any{
+		"alert":           map[string]string{"title": n.Title, "body": n.Body},
+		"sound":           "default",
+		"mutable-content": 1,
+	}
+	if n.Tag != "" {
+		aps["thread-id"] = n.Tag
+	}
+	android := map[string]any{
+		"priority":     priority,
+		"ttl":          fmt.Sprintf("%ds", spec.TTLSec),
+		"notification": androidNotif,
+	}
+	if n.Tag != "" {
+		android["collapse_key"] = n.Tag
+	}
+	return map[string]any{
 		"message": map[string]any{
 			"token":        token,
 			"notification": notif,
-			"data": map[string]string{
-				"type":  "notice",
-				"title": title,
-				"body":  body,
-				"image": imageURL,
-			},
-			"android": map[string]any{
-				"priority":     "HIGH",
-				"notification": androidNotif,
-			},
+			"data":         data,
+			"android":      android,
 			"apns": map[string]any{
 				"headers": map[string]string{
-					"apns-priority":  "10",
+					"apns-priority":  apnsPriority,
 					"apns-push-type": "alert",
 				},
-				"payload": map[string]any{
-					"aps": map[string]any{
-						"alert": map[string]string{"title": title, "body": body},
-						"sound": "default",
-						"mutable-content": 1,
-					},
-				},
+				"payload": map[string]any{"aps": aps},
 			},
 		},
 	}
-	return s.postMessage(ctx, ts, project, payload)
+}
+
+// FCMError is a provider rejection with enough shape to decide what to do.
+type FCMError struct {
+	Status  int
+	Code    string // FCM errorCode (UNREGISTERED, QUOTA_EXCEEDED, …)
+	Message string
+}
+
+func (e *FCMError) Error() string {
+	return fmt.Sprintf("fcm %d %s: %s", e.Status, e.Code, e.Message)
+}
+
+// Outcome is what a failed send means for the delivery.
+type Outcome int
+
+const (
+	OutcomeRetry  Outcome = iota // transient: back off and try again
+	OutcomeDead                  // token is gone: delete it, never retry
+	OutcomeConfig                // our credentials/project are wrong
+	OutcomeReject                // this message cannot be sent as built
+)
+
+// Classify maps a send error to an outcome. Only UNREGISTERED, a malformed
+// token, or a token from another project kill a token — a bad payload never
+// wipes a user's devices.
+func Classify(err error) Outcome {
+	var fe *FCMError
+	if !errors.As(err, &fe) {
+		msg := strings.ToLower(fmt.Sprint(err))
+		if strings.Contains(msg, "not configured") || strings.Contains(msg, "fcm token") ||
+			strings.Contains(msg, "credentials") || strings.Contains(msg, "project_id") {
+			return OutcomeConfig
+		}
+		return OutcomeRetry
+	}
+	switch fe.Code {
+	case "UNREGISTERED", "SENDER_ID_MISMATCH":
+		return OutcomeDead
+	case "QUOTA_EXCEEDED", "UNAVAILABLE", "INTERNAL":
+		return OutcomeRetry
+	case "THIRD_PARTY_AUTH_ERROR":
+		return OutcomeConfig
+	case "INVALID_ARGUMENT":
+		if strings.Contains(strings.ToLower(fe.Message), "registration token") {
+			return OutcomeDead
+		}
+		return OutcomeReject
+	}
+	switch {
+	case fe.Status == http.StatusNotFound:
+		return OutcomeDead
+	case fe.Status == http.StatusUnauthorized || fe.Status == http.StatusForbidden:
+		return OutcomeConfig
+	case fe.Status == http.StatusTooManyRequests || fe.Status >= 500:
+		return OutcomeRetry
+	case fe.Status == http.StatusBadRequest:
+		return OutcomeReject
+	}
+	return OutcomeRetry
+}
+
+func parseFCMError(status int, body []byte) *FCMError {
+	var doc struct {
+		Error struct {
+			Message string `json:"message"`
+			Status  string `json:"status"`
+			Details []struct {
+				ErrorCode string `json:"errorCode"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(body, &doc)
+	fe := &FCMError{Status: status, Code: doc.Error.Status, Message: doc.Error.Message}
+	for _, d := range doc.Error.Details {
+		if d.ErrorCode != "" {
+			fe.Code = d.ErrorCode
+			break
+		}
+	}
+	if fe.Message == "" {
+		fe.Message = truncate(body)
+	}
+	return fe
 }
 
 func (s *Sender) postMessage(ctx context.Context, ts oauth2.TokenSource, project string, body map[string]any) error {
@@ -309,12 +430,7 @@ func (s *Sender) postMessage(ctx context.Context, ts oauth2.TokenSource, project
 	if res.StatusCode >= 200 && res.StatusCode < 300 {
 		return nil
 	}
-	if res.StatusCode == http.StatusNotFound ||
-		bytes.Contains(respBody, []byte("UNREGISTERED")) ||
-		bytes.Contains(respBody, []byte("INVALID_ARGUMENT")) {
-		return fmt.Errorf("fcm dead token: %s", truncate(respBody))
-	}
-	return fmt.Errorf("fcm %d: %s", res.StatusCode, truncate(respBody))
+	return parseFCMError(res.StatusCode, respBody)
 }
 
 func ExplainFail(err error, kind string) string {
@@ -330,32 +446,26 @@ func ExplainFail(err error, kind string) string {
 		return "Send failed."
 	}
 	msg := strings.ToLower(err.Error())
-	switch {
-	case strings.Contains(msg, "not configured"), strings.Contains(msg, "invalid fcm"), strings.Contains(msg, "invalid credentials"):
-		return "Firebase credentials are missing or invalid. Check Settings → Firebase."
-	case strings.Contains(msg, "dead token"), strings.Contains(msg, "unregistered"):
+	switch Classify(err) {
+	case OutcomeDead:
 		return "This device’s push token is no longer valid. Ask them to open the app again."
-	case strings.Contains(msg, "fcm token"):
-		return "Could not get an FCM access token from Google. Check the service account."
-	case strings.Contains(msg, "fcm 403"), strings.Contains(msg, "permission"):
-		return "Google refused FCM (permission). Check the Firebase project and service account."
-	case strings.Contains(msg, "fcm 404"):
-		return "FCM project was not found."
-	case strings.Contains(msg, "deadline"), strings.Contains(msg, "timeout"):
-		return "Google timed out. Try again."
-	default:
-		return "FCM did not accept the message."
+	case OutcomeConfig:
+		if strings.Contains(msg, "fcm token") {
+			return "Could not get an FCM access token from Google. Check the service account."
+		}
+		return "Firebase credentials or project are wrong. Check Settings → Firebase."
+	case OutcomeReject:
+		return "FCM rejected the message format."
 	}
+	if strings.Contains(msg, "deadline") || strings.Contains(msg, "timeout") {
+		return "Google timed out. Try again."
+	}
+	return "FCM is temporarily unavailable."
 }
 
+// IsDeadToken is true only when the provider said the token itself is gone.
 func IsDeadToken(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "dead token") ||
-		strings.Contains(msg, "UNREGISTERED") ||
-		strings.Contains(msg, "INVALID_ARGUMENT")
+	return err != nil && Classify(err) == OutcomeDead
 }
 
 func callBody(kind string) string {

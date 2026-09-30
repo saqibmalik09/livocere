@@ -125,6 +125,12 @@ class InboxController private constructor(seed: InboxSnapshot) {
      */
     val openRequest = mutableStateOf<Int?>(null)
 
+    /** A notification tap for a post (comment / reply / mention): the inbox shows it. */
+    val postRequest = mutableStateOf<Long?>(null)
+
+    /** A notification tap for an account notice: the inbox opens the notices lane. */
+    val noticesRequest = mutableStateOf(false)
+
     /** Set while the inbox has never been read from the server this session. */
     val loading = mutableStateOf(true)
 
@@ -213,6 +219,42 @@ class InboxController private constructor(seed: InboxSnapshot) {
         openRequest.value = null
         loading.value = true
         opened = null
+        openConvId = 0L
+        pendingConv = 0L
+    }
+
+    /**
+     * Server id of the thread on screen, read by the push service (another
+     * thread) to skip a banner for the chat the user is already reading.
+     */
+    @Volatile var openConvId: Long = 0L
+        private set
+
+    private var pendingConv = 0L
+
+    /**
+     * A notification tap for a server conversation. Opens it now if the inbox
+     * knows it; otherwise after the next inbox read lands.
+     */
+    fun requestConversation(convId: Long) {
+        if (convId <= 0L) return
+        val local = localOf[convId]
+        if (local != null) {
+            pendingConv = 0L
+            openRequest.value = local
+            return
+        }
+        pendingConv = convId
+        refresh()
+    }
+
+    private fun flushPendingConversation() {
+        val want = pendingConv
+        if (want == 0L) return
+        localOf[want]?.let {
+            pendingConv = 0L
+            openRequest.value = it
+        }
     }
 
     /** Re-reads the inbox page. Cheap: one indexed read per 50 chats. */
@@ -229,6 +271,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
             }
             sortChats()
             loading.value = false
+            flushPendingConversation()
             loadNotices()
         }
     }
@@ -333,6 +376,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
     /** The screen tells us which thread is on screen so reads are acked as they land. */
     fun opened(chatId: Int?) {
         opened = chatId
+        openConvId = chatId?.let { convOf[it] } ?: 0L
         if (chatId != null) {
             vanishState.paint(vanishOf(convs[chatId]?.vanishSeconds ?: 0))
             markRead(chatId)
@@ -1273,6 +1317,9 @@ class InboxController private constructor(seed: InboxSnapshot) {
             get() = instance ?: synchronized(this) {
                 instance ?: InboxController(catalog("App")).also { instance = it }
             }
+
+        /** Server id of the chat on screen, without creating the inbox. */
+        fun openConversation(): Long = instance?.openConvId ?: 0L
 
         fun seed(appName: String): Envelope<InboxSnapshot> = Envelope.ok(catalog(appName), cursor = "inbox:v1")
 

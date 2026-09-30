@@ -30,6 +30,8 @@ import app.xani.feature.games.GamesScreen
 import app.xani.feature.home.HomeScreen
 import app.xani.feature.inbox.InboxController
 import app.xani.feature.inbox.InboxScreen
+import app.xani.feature.notify.PushRoute
+import app.xani.feature.notify.PushRouter
 import app.xani.feature.profile.PersonProfileScreen
 import app.xani.feature.profile.ProfileScreen
 import app.xani.feature.profile.ProfileStore
@@ -104,6 +106,38 @@ fun MainShell() {
         if (chatRequest != null) {
             PersonRouter.clear()
             go(MainTab.Inbox)
+        }
+    }
+
+    // A tapped notification, from any app state: the router parsed and
+    // validated it; the shell only decides which tab owns the screen.
+    val pushRoute by PushRouter.pending.collectAsState()
+    LaunchedEffect(pushRoute) {
+        val route = PushRouter.consume() ?: return@LaunchedEffect
+        val inbox = InboxController.shared
+        when (route) {
+            is PushRoute.Conversation -> {
+                PersonRouter.clear()
+                go(MainTab.Inbox)
+                inbox.requestConversation(route.convId)
+            }
+            is PushRoute.Post -> {
+                PersonRouter.clear()
+                go(MainTab.Inbox)
+                inbox.postRequest.value = route.postId
+            }
+            PushRoute.Notices -> {
+                PersonRouter.clear()
+                go(MainTab.Inbox)
+                inbox.noticesRequest.value = true
+            }
+            is PushRoute.Profile -> PersonRouter.open(route.userId)
+            is PushRoute.Live -> {
+                PersonRouter.clear()
+                go(MainTab.Home)
+                PushRouter.liveRequest.value = route.roomId
+            }
+            PushRoute.Home -> go(MainTab.Home)
         }
     }
 

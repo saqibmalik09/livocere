@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -99,7 +100,10 @@ func runOneCampaign(ctx context.Context, st *store.Store, sender *Sender, id int
 					continue
 				}
 				sendCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-				err := sender.SendNotice(sendCtx, t.Token, job.Title, job.Body)
+				err := sender.Send(sendCtx, t.Token, id, Note{
+					Category: CatAnnouncements, Title: job.Title, Body: job.Body,
+					Dest: "home", Tag: "campaign" + strconv.FormatInt(id, 10), To: p.ID,
+				})
 				cancel()
 				if err != nil {
 					lastErr = err

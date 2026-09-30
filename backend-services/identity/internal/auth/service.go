@@ -742,6 +742,12 @@ func (s *Service) Logout(ctx context.Context, rawToken, ip string) error {
 	if err := s.store.RevokeFamily(ctx, tok.FamilyID); err != nil {
 		return fmt.Errorf("revoke: %w", err)
 	}
+	// A signed-out device must stop receiving this account's notifications.
+	if tok.DeviceID != 0 {
+		if err := s.store.ClearDevicePushToken(ctx, tok.DeviceID); err != nil {
+			slog.Warn("logout: clear push token", "err", err)
+		}
+	}
 	s.attempts.Log(store.Attempt{Kind: store.KindLogout, UserID: tok.UserID, DeviceID: tok.DeviceID, IP: ip, Outcome: store.OutcomeOK, Message: "logout"})
 	return nil
 }

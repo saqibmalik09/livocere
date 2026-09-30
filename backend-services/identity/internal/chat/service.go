@@ -27,6 +27,7 @@ import (
 	"xani.dev/identity/internal/blob"
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/media"
+	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
 )
@@ -73,6 +74,7 @@ type Deps struct {
 	Tools  media.Tools // for picture re-encoding; may be unavailable
 	Work   string
 	Limits Limits
+	Push   *push.Dispatcher // optional
 }
 
 // Service is the chat use-case layer.
@@ -84,6 +86,7 @@ type Service struct {
 	limits   Limits
 	media    *attachments
 	presence *presence
+	push     *push.Dispatcher
 }
 
 // New builds the service.
@@ -91,7 +94,7 @@ func New(d Deps) *Service {
 	if d.Limits.MaxBody == 0 {
 		d.Limits = DefaultLimits
 	}
-	s := &Service{st: d.Store, blob: d.Blob, hub: d.Hub, ids: d.IDs, limits: d.Limits}
+	s := &Service{st: d.Store, blob: d.Blob, hub: d.Hub, ids: d.IDs, limits: d.Limits, push: d.Push}
 	s.media = newAttachments(d.Blob, d.Tools, d.Work, d.Limits)
 	s.presence = newPresence(s)
 	return s
@@ -532,8 +535,74 @@ func (s *Service) Send(ctx context.Context, userID, convID int64, in SendInput) 
 	}
 	if !dup {
 		s.fanout(ctx, convID, live.Event{Kind: KindMessage, Rev: m.Seq, Data: mv})
+		go s.pushMessage(m)
 	}
 	return SendResult{Message: mv, Conversation: views[0]}, nil
+}
+
+// pushMessage wakes the other members' devices. Off the request path; the
+// conversation tag makes a burst collapse into one row per chat.
+func (s *Service) pushMessage(m store.Message) {
+	if s.push == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	members, err := s.st.MemberIDs(ctx, m.ConversationID)
+	if err != nil {
+		slog.Warn("chat push: members", "err", err)
+		return
+	}
+	to := make([]int64, 0, len(members))
+	for _, id := range members {
+		if id != m.SenderID {
+			to = append(to, id)
+		}
+	}
+	if len(to) == 0 {
+		return
+	}
+	title := "New message"
+	if authors, err := s.st.AuthorsByIDs(ctx, []int64{m.SenderID}); err == nil {
+		if a, ok := authors[m.SenderID]; ok {
+			if a.FullName != "" {
+				title = a.FullName
+			} else if a.Username != "" {
+				title = "@" + a.Username
+			}
+		}
+	}
+	conv := strconv.FormatInt(m.ConversationID, 10)
+	s.push.Notify(ctx, to, push.Note{
+		Category: push.CatMessages, Title: title, Body: messagePreview(m), Dest: "conversation",
+		Params: map[string]string{"conv_id": conv, "peer_id": strconv.FormatInt(m.SenderID, 10)},
+		Tag:    "c" + conv,
+	})
+}
+
+func messagePreview(m store.Message) string {
+	switch m.Kind {
+	case store.MsgImage:
+		return "📷 Photo"
+	case store.MsgVideo:
+		return "🎥 Video"
+	case store.MsgVoice:
+		return "🎤 Voice message"
+	case store.MsgDocument:
+		return "📄 Document"
+	case store.MsgContact:
+		return "Contact"
+	case store.MsgLocation:
+		return "📍 Location"
+	case store.MsgPoll:
+		return "📊 Poll"
+	case store.MsgEvent:
+		return "Event"
+	}
+	if m.Body == "" {
+		return "New message"
+	}
+	return push.Clip(m.Body, 120)
 }
 
 // Messages pages a chat. before_seq walks back through history; after_seq

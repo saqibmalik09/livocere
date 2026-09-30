@@ -12,6 +12,9 @@ import app.xani.core.net.MediaConfig
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/** Accent tint for every tray entry's small icon; matches the server's FCM `color`. */
+val BRAND_COLOR: Int = 0xFF7C3AED.toInt()
+
 /**
  * Large notification icon: dashboard favicon when configured, otherwise the
  * launcher foreground mark. Status-bar small icons stay [R.drawable.ic_stat_brand]

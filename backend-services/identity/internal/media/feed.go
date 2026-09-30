@@ -15,6 +15,7 @@ import (
 
 	"xani.dev/identity/internal/blob"
 	"xani.dev/identity/internal/live"
+	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
 )
@@ -318,11 +319,14 @@ func (s *Service) Comment(ctx context.Context, userID, postID, parentID int64, b
 	// Activity lane: the post's owner hears about the comment; a reply also
 	// tells the parent comment's writer. When they are the same person the
 	// reply notice alone carries it — one lane row per thing that happened.
+	pc := commentPush{actor: views[0].Author.displayName(), postID: postID, commentID: c.ID, body: body}
 	if c.ParentID != 0 && refs.ParentAuthor != 0 && refs.ParentAuthor != userID {
 		s.notify(ctx, refs.ParentAuthor, ActivityReply, userID, postID)
+		pc.send(ctx, s.push, refs.ParentAuthor, push.CatReplies)
 	}
 	if refs.PostAuthor != userID && !(c.ParentID != 0 && refs.ParentAuthor == refs.PostAuthor) {
 		s.notify(ctx, refs.PostAuthor, ActivityPostComment, userID, postID)
+		pc.send(ctx, s.push, refs.PostAuthor, push.CatComments)
 	}
 	// @handles in the body: each named person hears about it once, unless
 	// the comment already reached them as the post's or parent's author.
@@ -336,9 +340,41 @@ func (s *Service) Comment(ctx context.Context, userID, postID, parentID int64, b
 				continue
 			}
 			s.notify(ctx, id, ActivityMention, userID, postID)
+			pc.send(ctx, s.push, id, push.CatMentions)
 		}
 	}
 	return views[0], cv.Comments, nil
+}
+
+// commentPush is the push side of a comment's activity rows.
+type commentPush struct {
+	actor     string
+	postID    int64
+	commentID int64
+	body      string
+}
+
+func (p commentPush) send(ctx context.Context, d *push.Dispatcher, to int64, cat push.Category) {
+	var body string
+	switch cat {
+	case push.CatReplies:
+		body = p.actor + " replied to your comment"
+	case push.CatMentions:
+		body = p.actor + " mentioned you in a comment"
+	default:
+		body = p.actor + " commented on your video"
+	}
+	if p.body != "" {
+		body += ": " + push.Clip(p.body, 100)
+	}
+	d.Notify(ctx, []int64{to}, push.Note{
+		Category: cat, Title: p.actor, Body: body, Dest: "post",
+		Params: map[string]string{
+			"post_id":    strconv.FormatInt(p.postID, 10),
+			"comment_id": strconv.FormatInt(p.commentID, 10),
+		},
+		Tag: "post" + strconv.FormatInt(p.postID, 10),
+	})
 }
 
 // mentions pulls up to max distinct lowercase @handles out of text. A handle

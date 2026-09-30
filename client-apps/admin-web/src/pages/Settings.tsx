@@ -15,6 +15,7 @@ type FirebaseWeb = {
   configured: boolean
   project_id?: string
   vapid?: boolean
+  android?: boolean
   config?: Record<string, unknown>
 }
 
@@ -303,6 +304,7 @@ function SettingsFirebase() {
   const [saJson, setSaJson] = useState('')
   const [webJson, setWebJson] = useState('')
   const [vapid, setVapid] = useState('')
+  const [androidId, setAndroidId] = useState('')
   const [probe, setProbe] = useState<{ ok: boolean; fcm: FirebaseProbe; web: FirebaseProbe } | null>(null)
 
   const load = useCallback(async () => {
@@ -318,8 +320,30 @@ function SettingsFirebase() {
     if (fw.config) {
       setWebJson(JSON.stringify(fw.config, null, 2))
       setVapid(vapidFromConfig(fw.config))
+      setAndroidId(String(fw.config.androidAppId ?? ''))
     }
   }, [])
+
+  const saveAndroidId = async (e: FormEvent) => {
+    e.preventDefault()
+    const id = androidId.trim()
+    if (!web.configured) {
+      setError('Save the web app config first; the Android app shares its project and API key.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    setOk('')
+    const r = await put<{ firebase_web: FirebaseWeb }>('/v1/admin/settings/firebase/web', { androidAppId: id })
+    setBusy(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setWeb(r.data.firebase_web)
+    if (r.data.firebase_web?.config) setWebJson(JSON.stringify(r.data.firebase_web.config, null, 2))
+    setOk('Android app ID saved. Phones pick it up on their next launch.')
+  }
 
   useEffect(() => {
     void load()
@@ -546,6 +570,33 @@ function SettingsFirebase() {
                   Clear
                 </Button>
               ) : null}
+            </div>
+          </form>
+        </section>
+
+        <section className="settings-card settings-card-wide">
+          <header>
+            <h2>Android app</h2>
+            <p>
+              Required for Android push. Firebase Console → Project settings → Your apps → Android (package{' '}
+              <code>app.xani</code>; add <code>app.xani.debug</code> for debug builds) → App ID.
+              {web.android ? ' Configured.' : ' Not configured — Android devices cannot get a push token.'}
+            </p>
+          </header>
+          <form className="settings-form" onSubmit={(e) => void saveAndroidId(e)}>
+            <Field
+              label="Android app ID"
+              value={androidId}
+              onChange={(e) => setAndroidId(e.target.value)}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="1:1234567890:android:abc123def456"
+              style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12 }}
+            />
+            <div className="form-actions">
+              <Button type="submit" size="sm" loading={busy} disabled={!androidId.trim()}>
+                Save Android app ID
+              </Button>
             </div>
           </form>
         </section>

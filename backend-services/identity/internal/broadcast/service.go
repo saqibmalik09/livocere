@@ -41,6 +41,7 @@ import (
 	"xani.dev/identity/internal/levels"
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/media"
+	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
 )
@@ -125,6 +126,8 @@ type Deps struct {
 	// Levels places lifetime gifting on the sender / receiver ladders (nil:
 	// nobody wears a level picture).
 	Levels *levels.Resolver
+	// Push tells followers a host went live (nil: no push).
+	Push *push.Dispatcher
 }
 
 // Service is the live use-case layer.
@@ -159,6 +162,7 @@ type Service struct {
 	policy    Policy
 	mediaBase string
 	levels    *levels.Resolver
+	push      *push.Dispatcher
 	// pk: open battles and pending invites (see pk.go).
 	pk *pkState
 
@@ -264,6 +268,7 @@ func New(d Deps) *Service {
 		policy:    d.Policy,
 		mediaBase: strings.TrimRight(d.MediaBase, "/"),
 		levels:    d.Levels,
+		push:      d.Push,
 		pk:        newPkState(),
 		stop:      make(chan struct{}), stopped: make(chan struct{}),
 	}
@@ -581,6 +586,21 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 
 	view := s.view(r)
 	s.directory("upsert", view)
+	if replaced == "" && audience == AudiencePublic {
+		name := brief.FullName
+		if name == "" {
+			name = "@" + brief.Username
+		}
+		body := "Tap to watch now"
+		if title != "" {
+			body = title
+		}
+		s.push.NotifyFollowersLive(host, push.Note{
+			Title: name + " is live", Body: body, Dest: "live",
+			Params: map[string]string{"room_id": id64(r.id), "host_id": id64(host)},
+			Tag:    "live" + id64(host),
+		})
+	}
 	return StartResult{
 		Room: StartRoom{RoomView: view, Replaced: replaced},
 		SFU:  call.RoomJoin{URL: url, Token: token, Room: r.name},

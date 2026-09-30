@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -265,6 +266,7 @@ func firebaseWebView(raw []byte) map[string]any {
 	out["config"] = obj
 	out["project_id"] = push.ConfigString(obj, "projectId", "project_id")
 	out["vapid"] = push.VAPIDFromConfig(obj) != ""
+	out["android"] = push.ConfigString(obj, "androidAppId", "android_app_id") != ""
 	return out
 }
 
@@ -295,6 +297,10 @@ func normalizeFirebaseWeb(raw []byte) (json.RawMessage, error) {
 		push.ConfigString(obj, "appId", "app_id") == "" {
 		return nil, errFirebaseWebEmpty
 	}
+	// Android FCM registers against the Android app, not the web one.
+	if a := push.ConfigString(obj, "androidAppId", "android_app_id"); a != "" && !androidAppID.MatchString(a) {
+		return nil, errFirebaseAndroidID
+	}
 	b, err := json.Marshal(obj)
 	if err != nil {
 		return nil, err
@@ -303,8 +309,10 @@ func normalizeFirebaseWeb(raw []byte) (json.RawMessage, error) {
 }
 
 var (
-	errFirebaseWebEmpty = errString("empty firebase web config")
-	errFirebaseWebWrong = errString("service account is not web config")
+	errFirebaseWebEmpty  = errString("empty firebase web config")
+	errFirebaseWebWrong  = errString("service account is not web config")
+	errFirebaseAndroidID = errString("androidAppId must look like 1:1234567890:android:abc123")
+	androidAppID         = regexp.MustCompile(`^\d+:\d+:android:[0-9a-f]+$`)
 )
 
 type errString string
@@ -331,6 +339,8 @@ func (h *handlers) adminFirebaseWebPut(w http.ResponseWriter, r *http.Request, _
 		msg := "Paste the Firebase web app config JSON (apiKey, projectId, appId…)."
 		if err == errFirebaseWebWrong {
 			msg = "That looks like a service-account JSON. Paste the Web app config instead."
+		} else if err == errFirebaseAndroidID {
+			msg = "Android app ID must look like 1:1234567890:android:abc123 (Firebase → Project settings → Your apps → Android)."
 		} else if strings.Contains(err.Error(), "web push") || strings.Contains(err.Error(), "VAPID") || strings.Contains(err.Error(), "P-256") {
 			msg = "Web Push certificate is not a valid VAPID public key."
 		}

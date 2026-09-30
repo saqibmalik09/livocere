@@ -203,8 +203,10 @@ func serve() error {
 		}
 		return mediaPublic + "/" + strings.TrimLeft(key, "/")
 	}
+	pushes := push.NewDispatcher(st, fcmSender, ids.Next)
+	go pushes.Run(ctx)
 	mediaSvc := media.New(media.Deps{
-		Store: st, Blob: objects, Hub: hub, IDs: ids.Next, Limits: limits, Push: fcmSender,
+		Store: st, Blob: objects, Hub: hub, IDs: ids.Next, Limits: limits, Push: pushes,
 		Kick: func() {
 			if worker != nil {
 				worker.Kick()
@@ -250,7 +252,7 @@ func serve() error {
 	// device); attachments land under their own prefix in the object store; the
 	// disappearing-message sweeper runs here until a scheduler owns it.
 	chatSvc := chat.New(chat.Deps{
-		Store: st, Blob: objects, Hub: hub, IDs: ids.Next, Tools: tools, Work: cfg.Media.WorkDir,
+		Store: st, Blob: objects, Hub: hub, IDs: ids.Next, Tools: tools, Work: cfg.Media.WorkDir, Push: pushes,
 	})
 	chatSvc.Start(ctx)
 
@@ -274,7 +276,7 @@ func serve() error {
 	callSvc.Run(ctx)
 	liveSvc := broadcast.New(broadcast.Deps{
 		Store: st, Hub: hub, IDs: ids.Next, Rooms: callSvc.Rooms(),
-		Wallets: profiles, Policy: cache, MediaBase: cfg.Media.PublicBase, Levels: levelSvc,
+		Wallets: profiles, Policy: cache, MediaBase: cfg.Media.PublicBase, Levels: levelSvc, Push: pushes,
 		Config: broadcast.Config{
 			HLSBase: rtc.LiveHLSBase, SFUViewers: rtc.LiveSFUSeats, MaxGuests: rtc.LiveMaxGuests,
 		},

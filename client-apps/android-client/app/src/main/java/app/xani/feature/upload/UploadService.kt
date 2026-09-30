@@ -12,7 +12,9 @@ import android.os.Build
 import android.os.IBinder
 import app.xani.BuildConfig
 import app.xani.MainActivity
+import app.xani.R
 import app.xani.core.isolate.runFeature
+import app.xani.feature.call.BRAND_COLOR
 import app.xani.i18n.Copy
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
@@ -104,8 +106,8 @@ class UploadService : Service() {
         val title = if (active) copy.t(Copy.UploadPostingPct, "pct" to pct.toString()) else copy.t(Copy.UploadProcessing)
         val text = if (count > 1) copy.t(Copy.UploadCount, "n" to count.toString()) else BuildConfig.APP_NAME
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(app.xani.R.drawable.ic_stat_brand)
-            .setColor(android.graphics.Color.parseColor("#7C3AED"))
+            .setSmallIcon(R.drawable.ic_stat_brand)
+            .setColor(BRAND_COLOR)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(open)

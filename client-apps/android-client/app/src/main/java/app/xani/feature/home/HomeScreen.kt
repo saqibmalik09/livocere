@@ -36,6 +36,7 @@ import app.xani.core.device.DeviceClass
 import app.xani.core.device.rememberReduceMotion
 import app.xani.core.net.AuthState
 import app.xani.core.net.Xani
+import app.xani.feature.notify.PushRouter
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.PersonRouter
 import app.xani.i18n.Copy
@@ -157,6 +158,21 @@ fun HomeScreen(
         if (active && lane == HomeLane.Live && signedIn) LiveDirectory.watch()
     }
     val liveTiles: List<LiveTile> = remember(directory.rooms) { directory.rooms.map { it.toTile() } }
+    // "X is live" tapped: open that room once the directory lists it; a room
+    // that already ended never appears, so the request lapses.
+    val liveRequest by PushRouter.liveRequest.collectAsState()
+    LaunchedEffect(liveRequest, liveTiles) {
+        val want = liveRequest ?: return@LaunchedEffect
+        liveTiles.firstOrNull { it.roomId == want }?.let {
+            PushRouter.liveRequest.value = null
+            openLive(it)
+        }
+    }
+    LaunchedEffect(liveRequest) {
+        if (liveRequest == null) return@LaunchedEffect
+        kotlinx.coroutines.delay(10_000)
+        PushRouter.liveRequest.value = null
+    }
     // A viewer keeps following the room it opened even as the card moves or leaves the list.
     LaunchedEffect(liveTiles) {
         viewing?.let { v -> liveTiles.firstOrNull { it.id == v.id }?.let { if (it != v) viewing = it } }

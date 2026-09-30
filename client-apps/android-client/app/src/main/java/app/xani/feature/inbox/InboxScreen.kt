@@ -136,6 +136,18 @@ fun InboxScreen(
             inbox.openRequestHandled()
         }
     }
+    LaunchedEffect(inbox.postRequest.value) {
+        val postId = inbox.postRequest.value ?: return@LaunchedEffect
+        inbox.postRequest.value = null
+        lane = InboxLane.Activity
+        runFeature(null) { Xani.media.post(postId) }?.value?.let { viewingPost = it }
+    }
+    LaunchedEffect(inbox.noticesRequest.value) {
+        if (!inbox.noticesRequest.value) return@LaunchedEffect
+        inbox.noticesRequest.value = false
+        openId = null
+        lane = InboxLane.Notifications
+    }
     LaunchedEffect(inbox.unreadTotal, inbox.chats.size, inbox.muted.value) { onUnread(inbox.unreadTotal) }
     DisposableEffect(Unit) { onDispose { onImmersive(false) } }
 

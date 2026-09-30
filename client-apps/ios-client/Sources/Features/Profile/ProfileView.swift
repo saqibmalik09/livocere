@@ -459,7 +459,7 @@ struct ProfileView: View {
                     VectorCanvas(
                         [.data("M6 3h12v18l-6-4-6 4V3z", .stroke(filter == .saved ? ProfileTokens.accent : ProfileTokens.muted, 1.6))],
                         viewport: 24,
-                        side: 28 * scale
+                        side: 22 * scale
                     )
                 }
                 filterTab(.liked) {

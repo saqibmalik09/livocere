@@ -141,6 +141,9 @@ func New(d Deps) http.Handler {
 	// ─── authenticated: self service ───────────────────────────────────────
 	get("/v1/auth/me", readLimit, h.authed(h.me))
 	post("/v1/devices/push-token", loginLimit, h.authed(h.pushToken))
+	del("/v1/devices/push-token", loginLimit, h.authed(h.pushTokenDelete))
+	get("/v1/notifications/prefs", readLimit, h.authed(h.notificationPrefs))
+	post("/v1/notifications/prefs", loginLimit, h.authed(h.notificationPrefsSet))
 	post("/v1/auth/password/activate", loginLimit, h.authed(h.activatePassword))
 	post("/v1/auth/password/change", loginLimit, h.authed(h.changePassword))
 	post("/v1/auth/profile/complete", loginLimit, h.authed(h.completeSocialProfile))
@@ -498,6 +501,8 @@ func New(d Deps) http.Handler {
 	del("/v1/admin/settings/firebase/web", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFirebaseWebDelete)))
 	post("/v1/admin/settings/firebase/test", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFirebaseTest)))
 	get("/v1/admin/push/jobs", readLimit, h.authed(h.requirePerm("admin.send_push", h.adminPushJobsList)))
+	get("/v1/admin/push/types", readLimit, h.authed(h.requirePerm("admin.send_push", h.adminPushTypes)))
+	get("/v1/admin/push/stats", readLimit, h.authed(h.requirePerm("admin.send_push", h.adminPushStats)))
 	post("/v1/admin/push/jobs/preview", loginLimit, h.authed(h.requirePerm("admin.send_push", h.adminPushPreview)))
 	post("/v1/admin/push/jobs", loginLimit, h.authed(h.requirePerm("admin.send_push", h.adminPushCreate)))
 	get("/v1/admin/push/jobs/{id}", readLimit, h.authed(h.requirePerm("admin.send_push", h.adminPushJobGet)))

@@ -532,6 +532,19 @@ class Copy(private val lang: String) {
         const val ProfileLanguage = "profile.language"
         const val ProfileTranslation = "profile.translation"
         const val ProfileNotifications = "profile.notifications"
+        const val NotifyMessages = "notify.messages"
+        const val NotifyAudioCalls = "notify.audio_calls"
+        const val NotifyVideoCalls = "notify.video_calls"
+        const val NotifyLive = "notify.live"
+        const val NotifyComments = "notify.comments"
+        const val NotifyReplies = "notify.replies"
+        const val NotifyMentions = "notify.mentions"
+        const val NotifyPushOn = "notify.push_on"
+        const val NotifyOsOff = "notify.os_off"
+        const val NotifyNotReady = "notify.not_ready"
+        const val NotifyOpenSystem = "notify.open_system"
+        const val NotifyLoadFailed = "notify.load_failed"
+        const val NotifyRetry = "notify.retry"
         const val ProfileSupportLegal = "profile.support_legal"
         const val ProfileLocationContacts = "profile.location_contacts"
         const val ProfileVersion = "profile.version"
@@ -1305,6 +1318,19 @@ private val En = mapOf(
     Copy.ProfileLanguage to "Language",
     Copy.ProfileTranslation to "Translation",
     Copy.ProfileNotifications to "Notifications",
+    Copy.NotifyMessages to "Messages",
+    Copy.NotifyAudioCalls to "Audio calls",
+    Copy.NotifyVideoCalls to "Video calls",
+    Copy.NotifyLive to "Live",
+    Copy.NotifyComments to "Video comments",
+    Copy.NotifyReplies to "Comment replies",
+    Copy.NotifyMentions to "Mentions",
+    Copy.NotifyPushOn to "Push notifications are on for this device.",
+    Copy.NotifyOsOff to "Notifications are turned off for this app in system settings.",
+    Copy.NotifyNotReady to "This device is not registered for push yet. It retries automatically.",
+    Copy.NotifyOpenSystem to "Open settings",
+    Copy.NotifyLoadFailed to "Could not load your notification settings.",
+    Copy.NotifyRetry to "Retry",
     Copy.ProfileSupportLegal to "Support & Legal",
     Copy.ProfileLocationContacts to "Location & Contacts",
     Copy.ProfileVersion to "{app} v1.0.0",

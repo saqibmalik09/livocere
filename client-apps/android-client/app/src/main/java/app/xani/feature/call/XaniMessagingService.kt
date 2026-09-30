@@ -1,16 +1,15 @@
 package app.xani.feature.call
 
+import app.xani.feature.notify.PushNotifier
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 
 /**
- * FCM entry point. Call invites are data-only (see identity `SendCallInvite`)
- * so the tray is ours via [IncomingCallNotifier]. Account notices may arrive as
- * notification+data; when the process is already up, [onMessageReceived] still
- * runs and we mirror a tray entry so restrict / campaign pushes are visible
- * without waiting for the inbox poll.
- *
- * Without `google-services.json` this class is never instantiated.
+ * FCM entry point. Call invites are data-only (the ring is ours via
+ * [IncomingCallNotifier]). Typed notes (`type = notify`) carry both a
+ * notification block — drawn by the OS when the app is closed — and data with
+ * the route; while the process is alive FCM hands them here and
+ * [PushNotifier] draws the same entry into the same channel.
  */
 class XaniMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
@@ -26,20 +25,11 @@ class XaniMessagingService : FirebaseMessagingService() {
                 val video = data["kind"] == "video"
                 CallController.ringFromPush(callId, name, video)
             }
-            "notice", "admin" -> {
-                val title = data["title"]
-                    ?: message.notification?.title
-                    ?: return
-                val body = data["body"]
-                    ?: message.notification?.body
-                    ?: return
-                NoticeNotifier.show(this, title, body)
-            }
+            "notify" -> PushNotifier.show(this, data)
             else -> {
-                // Notification-only payloads (no type) — still surface title/body.
-                val title = message.notification?.title ?: return
-                val body = message.notification?.body ?: return
-                NoticeNotifier.show(this, title, body)
+                val title = data["title"] ?: message.notification?.title ?: return
+                val body = data["body"] ?: message.notification?.body.orEmpty()
+                PushNotifier.showNotice(this, title, body)
             }
         }
     }

@@ -4,10 +4,10 @@ import (
 	"context"
 	"log/slog"
 	"strconv"
-	"strings"
 	"time"
 
 	"xani.dev/identity/internal/live"
+	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/store"
 )
 
@@ -51,34 +51,10 @@ func (s *Service) notifyPostRestricted(ctx context.Context, userID, postID int64
 	if s.hub != nil {
 		s.hub.Publish(userID, live.Event{Kind: live.KindNotice, Rev: n.ID, Data: noticeView(n)})
 	}
-	go s.pushNotice(userID, n.Title, n.Body)
-}
-
-func (s *Service) pushNotice(userID int64, title, body string) {
-	if s.push == nil || !s.push.Ready() {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-	defer cancel()
-	tokens, err := s.st.PushTokensForUsers(ctx, []int64{userID})
-	if err != nil {
-		slog.Warn("media: notice tokens", "err", err)
-		return
-	}
-	if len(tokens) == 0 {
-		slog.Info("media: notice push skipped", "user", userID, "reason", "no_token")
-		return
-	}
-	for _, t := range tokens {
-		if err := s.push.SendNotice(ctx, t.Token, title, body); err != nil {
-			slog.Warn("media: notice push", "user", userID, "err", err)
-			if strings.Contains(err.Error(), "dead token") ||
-				strings.Contains(err.Error(), "UNREGISTERED") ||
-				strings.Contains(err.Error(), "INVALID_ARGUMENT") {
-				_ = s.st.ClearPushToken(ctx, t.Token)
-			}
-		}
-	}
+	s.push.Notify(ctx, []int64{userID}, push.Note{
+		Category: push.CatAccount, Title: n.Title, Body: n.Body, Dest: "notices",
+		Tag: "notice" + strconv.FormatInt(n.ID, 10),
+	})
 }
 
 // Notices pages the caller's inbox notifications tab.

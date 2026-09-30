@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"strconv"
-	"strings"
 	"time"
 
 	"xani.dev/identity/internal/call"
@@ -30,6 +29,16 @@ func (b *Bridge) PushCallInvite(ctx context.Context, userID int64, view call.Cal
 func (b *Bridge) send(userID int64, view call.CallView) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
+	cat := CatAudioCalls
+	if view.Kind == "video" {
+		cat = CatVideoCalls
+	}
+	muted, err := b.Store.NotificationMuted(ctx, userID)
+	if err != nil {
+		slog.Warn("push: call prefs", "user", userID, "err", err)
+	} else if !Allowed(cat, muted) {
+		return
+	}
 	tokens, err := b.Store.PushTokensForUsers(ctx, []int64{userID})
 	if err != nil {
 		slog.Warn("push: list tokens", "user", userID, "err", err)
@@ -48,15 +57,18 @@ func (b *Bridge) send(userID int64, view call.CallView) {
 	if inv.Name == "" {
 		inv.Name = view.Caller.Username
 	}
+	var okDev, badDev []int64
 	for _, t := range tokens {
 		inv.Token = t.Token
 		if err := b.Sender.SendCallInvite(ctx, inv); err != nil {
-			slog.Warn("push: send failed", "device", strconv.FormatInt(t.DeviceID, 10), "err", err)
-			if strings.Contains(err.Error(), "dead token") ||
-				strings.Contains(err.Error(), "UNREGISTERED") ||
-				strings.Contains(err.Error(), "INVALID_ARGUMENT") {
+			badDev = append(badDev, t.DeviceID)
+			slog.Warn("push: call send failed", "device", strconv.FormatInt(t.DeviceID, 10), "err", err)
+			if IsDeadToken(err) {
 				_ = b.Store.ClearPushToken(ctx, t.Token)
 			}
+			continue
 		}
+		okDev = append(okDev, t.DeviceID)
 	}
+	_ = b.Store.MarkPushTokens(ctx, okDev, badDev)
 }

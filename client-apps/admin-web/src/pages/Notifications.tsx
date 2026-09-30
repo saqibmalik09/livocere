@@ -55,6 +55,100 @@ function Face({ url, name }: { url: string; name: string }) {
   )
 }
 
+type PushType = { category: string; label: string; toggle: boolean; channel: string; high_priority: boolean }
+type PushStat = { category: string; state: number; reason: string; count: number }
+
+const reasonText: Record<string, string> = {
+  no_token: 'No registered device',
+  muted: 'Turned off by user',
+  dead_token: 'Device token expired',
+  expired: 'Too old to deliver',
+  provider_not_configured: 'Firebase not configured',
+  provider_config: 'Firebase credentials rejected',
+  provider_unavailable: 'FCM unavailable',
+}
+
+/** Last 24 h of automatic + campaign deliveries, by notification type. */
+function DeliveryStats() {
+  const [types, setTypes] = useState<PushType[]>([])
+  const [stats, setStats] = useState<PushStat[]>([])
+  const [failed, setFailed] = useState('')
+
+  useEffect(() => {
+    let live = true
+    const load = async () => {
+      const [t, s] = await Promise.all([
+        get<{ items: PushType[] }>('/v1/admin/push/types'),
+        get<{ items: PushStat[] }>('/v1/admin/push/stats'),
+      ])
+      if (!live) return
+      if (!t.ok || !s.ok) {
+        setFailed((t.ok ? s : t).message)
+        return
+      }
+      setFailed('')
+      setTypes(t.data.items || [])
+      setStats(s.data.items || [])
+    }
+    void load()
+    const id = setInterval(() => void load(), 60_000)
+    return () => {
+      live = false
+      clearInterval(id)
+    }
+  }, [])
+
+  const sum = (cat: string, state: number) =>
+    stats.filter((r) => r.category === cat && r.state === state).reduce((n, r) => n + r.count, 0)
+  const topReason = (cat: string) => {
+    const r = stats.filter((x) => x.category === cat && (x.state === 2 || x.state === 3) && x.reason)
+    if (r.length === 0) return ''
+    const best = r.reduce((a, b) => (b.count > a.count ? b : a))
+    return reasonText[best.reason] || best.reason
+  }
+
+  if (failed) return <div className="err-banner">Delivery stats: {failed}</div>
+  if (types.length === 0) return null
+
+  return (
+    <section className="settings-card settings-card-wide" style={{ marginBottom: 16 }}>
+      <header>
+        <h2>Delivery · last 24 h</h2>
+        <p>Automatic notifications (campaigns are tracked per job below). Users can turn off the types marked “user setting”.</p>
+      </header>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, marginTop: 8 }}>
+        <thead>
+          <tr style={{ textAlign: 'left', color: 'var(--muted, #888)' }}>
+            <th style={{ padding: '6px 4px' }}>Type</th>
+            <th>Sent</th>
+            <th>Skipped</th>
+            <th>Failed</th>
+            <th>Queued</th>
+            <th>Main reason</th>
+          </tr>
+        </thead>
+        <tbody>
+          {types.map((t) => (
+            <tr key={t.category} style={{ borderTop: '1px solid var(--line, #eee)' }}>
+              <td style={{ padding: '6px 4px' }}>
+                {t.label}
+                <span className="muted" style={{ fontSize: 11, marginLeft: 6 }}>
+                  {t.toggle ? 'user setting' : 'always on'}
+                </span>
+              </td>
+              <td>{sum(t.category, 1)}</td>
+              <td>{sum(t.category, 2)}</td>
+              <td>{sum(t.category, 3)}</td>
+              <td>{sum(t.category, 0)}</td>
+              <td className="muted">{topReason(t.category)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  )
+}
+
 export function NotificationsPage() {
   const { id } = useParams()
   if (id) return <NotificationJobPage id={id} />
@@ -164,6 +258,8 @@ function NotificationsHome() {
       </div>
       {error ? <div className="err-banner">{error}</div> : null}
       {ok ? <div className="ok-banner">{ok}</div> : null}
+
+      <DeliveryStats />
 
       <form className="notify-compose" onSubmit={(e) => void send(e)}>
           <Field label="Title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} required />

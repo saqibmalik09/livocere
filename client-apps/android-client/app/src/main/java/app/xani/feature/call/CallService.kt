@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import app.xani.MainActivity
+import app.xani.R
 import app.xani.core.isolate.runFeature
 import app.xani.i18n.Copy
 import kotlinx.coroutines.CoroutineScope
@@ -103,8 +104,8 @@ class CallService : Service() {
             else -> copy.t(Copy.InboxConnecting)
         }
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(app.xani.R.drawable.ic_stat_brand)
-            .setColor(android.graphics.Color.parseColor("#7C3AED"))
+            .setSmallIcon(R.drawable.ic_stat_brand)
+            .setColor(BRAND_COLOR)
             .setContentTitle(title)
             .setContentText(ui.peer.name)
             .setContentIntent(open)

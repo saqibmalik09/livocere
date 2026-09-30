@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import app.xani.MainActivity
+import app.xani.R
 import app.xani.core.isolate.runFeature
 import app.xani.i18n.Copy
 import java.util.Locale
@@ -46,8 +47,8 @@ object IncomingCallNotifier {
         val decline = pending(app, callId, ACTION_DECLINE, 2)
 
         val b = Notification.Builder(app, CHANNEL)
-            .setSmallIcon(app.xani.R.drawable.ic_stat_brand)
-            .setColor(android.graphics.Color.parseColor("#7C3AED"))
+            .setSmallIcon(R.drawable.ic_stat_brand)
+            .setColor(BRAND_COLOR)
             .setContentTitle(name)
             .setContentText(title)
             .setCategory(Notification.CATEGORY_CALL)

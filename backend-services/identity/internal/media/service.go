@@ -59,7 +59,7 @@ type Deps struct {
 	// Kick wakes the worker after a complete; nil when no worker runs here.
 	Kick func()
 	// Push delivers visible device notifications (FCM). Nil when unset.
-	Push *push.Sender
+	Push *push.Dispatcher
 }
 
 // Service owns upload sessions, post reads and the feed.
@@ -71,7 +71,7 @@ type Service struct {
 	limits Limits
 	kick   func()
 	feed   *headCache
-	push   *push.Sender
+	push   *push.Dispatcher
 }
 
 // New builds the service.
@@ -422,6 +422,18 @@ type AuthorView struct {
 	FullName  string `json:"full_name"`
 	AvatarURL string `json:"avatar_url,omitempty"`
 	Verified  bool   `json:"verified"`
+}
+
+func (a *AuthorView) displayName() string {
+	switch {
+	case a == nil:
+		return "Someone"
+	case a.FullName != "":
+		return a.FullName
+	case a.Username != "":
+		return "@" + a.Username
+	}
+	return "Someone"
 }
 
 // CountsView are the display counters; they come off the post row.
