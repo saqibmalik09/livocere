@@ -27,6 +27,16 @@ const NetworkPage = lazy(() => import('./pages/Network').then((m) => ({ default:
 const UsersPage = lazy(() => import('./pages/Users').then((m) => ({ default: m.UsersPage })))
 const UserDetailPage = lazy(() => import('./pages/UserDetail').then((m) => ({ default: m.UserDetailPage })))
 const AccountsPage = lazy(() => import('./pages/Accounts').then((m) => ({ default: m.AccountsPage })))
+const AccountVideosPage = lazy(() => import('./pages/AccountBrowse').then((m) => ({ default: m.AccountVideosPage })))
+const AccountPostsPageAll = lazy(() =>
+  import('./pages/AccountBrowse').then((m) => ({ default: m.AccountPostsPageAll })),
+)
+const AccountFollowersPage = lazy(() =>
+  import('./pages/AccountBrowse').then((m) => ({ default: m.AccountFollowersPage })),
+)
+const AccountFollowingPage = lazy(() =>
+  import('./pages/AccountBrowse').then((m) => ({ default: m.AccountFollowingPage })),
+)
 const GiftsPage = lazy(() => import('./pages/Gifts').then((m) => ({ default: m.GiftsPage })))
 const StickersPage = lazy(() => import('./pages/Stickers').then((m) => ({ default: m.StickersPage })))
 const BannersPage = lazy(() => import('./pages/Banners').then((m) => ({ default: m.BannersPage })))
@@ -96,6 +106,38 @@ function AppRoutes() {
             element={
               <RequirePerm perm="admin.manage_users">
                 <AccountsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="accounts/:id/videos"
+            element={
+              <RequirePerm perm="admin.manage_users">
+                <AccountVideosPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="accounts/:id/posts"
+            element={
+              <RequirePerm perm="admin.manage_users">
+                <AccountPostsPageAll />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="accounts/:id/followers"
+            element={
+              <RequirePerm perm="admin.manage_users">
+                <AccountFollowersPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="accounts/:id/following"
+            element={
+              <RequirePerm perm="admin.manage_users">
+                <AccountFollowingPage />
               </RequirePerm>
             }
           />

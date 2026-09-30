@@ -470,16 +470,16 @@ func (s *Service) Post(ctx context.Context, viewerID, postID int64) (PostView, e
 
 // Mine lists the caller's posts, newest first, including ones still processing.
 func (s *Service) Mine(ctx context.Context, userID, beforeID int64, limit int) ([]PostView, string, error) {
-	return s.UserPosts(ctx, userID, userID, beforeID, limit)
+	return s.UserPosts(ctx, userID, userID, beforeID, limit, 0)
 }
 
 // UserPosts is a profile grid. The owner sees every state and audience;
-// anyone else sees live public posts only.
-func (s *Service) UserPosts(ctx context.Context, viewerID, authorID, beforeID int64, limit int) ([]PostView, string, error) {
+// anyone else sees live public posts only. kind 0 = every post kind.
+func (s *Service) UserPosts(ctx context.Context, viewerID, authorID, beforeID int64, limit int, kind int16) ([]PostView, string, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 24
 	}
-	posts, err := s.st.ListAuthorPosts(ctx, authorID, beforeID, limit, viewerID == authorID)
+	posts, err := s.st.ListAuthorPosts(ctx, authorID, beforeID, limit, viewerID == authorID, kind)
 	if err != nil {
 		return nil, "", err
 	}

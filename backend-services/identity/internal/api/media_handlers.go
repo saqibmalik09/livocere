@@ -1,4 +1,4 @@
-﻿package api
+package api
 
 import (
 	"net/http"
@@ -204,7 +204,7 @@ func (h *handlers) postsByUser(w http.ResponseWriter, r *http.Request, p princip
 		return
 	}
 	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
-	items, next, err := h.media.UserPosts(r.Context(), p.UserID, id, before, queryLimit(r, 24, 50))
+	items, next, err := h.media.UserPosts(r.Context(), p.UserID, id, before, queryLimit(r, 24, 50), 0)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
@@ -417,4 +417,3 @@ func queryLimit(r *http.Request, def, max int) int {
 	}
 	return n
 }
-

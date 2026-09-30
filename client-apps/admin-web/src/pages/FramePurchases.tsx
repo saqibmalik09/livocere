@@ -277,7 +277,7 @@ export function FramePurchasesPage() {
                   <td className="muted nowrap">{new Date(r.created_at).toLocaleString()}</td>
                   <td className="muted nowrap">{r.expires_at ? new Date(r.expires_at).toLocaleString() : 'Keep'}</td>
                   <td className="nowrap num">
-                    <Button size="sm" variant="ghost" disabled={r.expired} onClick={() => setExpireRow(r)}>
+                    <Button size="sm" variant="secondary" disabled={r.expired} onClick={() => setExpireRow(r)}>
                       Expire
                     </Button>
                     <Button size="sm" variant="danger" onClick={() => setRevokeRow(r)}>

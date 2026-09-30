@@ -190,10 +190,10 @@ export function Shell() {
               )
             }
 
-            const expanded = !!openGroups[entry.id]
             const childActive = entry.children.some(
               (c) => location.pathname === c.to || location.pathname.startsWith(c.to + '/'),
             )
+            const expanded = childActive || !!openGroups[entry.id]
 
             // Rail mode: flatten children so icons/titles still work.
             if (collapsed) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -411,7 +412,7 @@ func (s *Store) ListRenditions(ctx context.Context, assetID int64) ([]Rendition,
 }
 
 // ListAuthorPosts is the profile grid: newest first, keyset on id, bounded.
-func (s *Store) ListAuthorPosts(ctx context.Context, authorID, beforeID int64, limit int, includeProcessing bool) ([]Post, error) {
+func (s *Store) ListAuthorPosts(ctx context.Context, authorID, beforeID int64, limit int, includeProcessing bool, kind int16) ([]Post, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 24
 	}
@@ -421,14 +422,19 @@ func (s *Store) ListAuthorPosts(ctx context.Context, authorID, beforeID int64, l
 	states := []int16{PostLive}
 	visibilities := []int16{VisibilityPublic}
 	if includeProcessing {
-		// The owner: every state, every audience.
 		states = append(states, PostProcessing, PostFailed)
 		visibilities = append(visibilities, VisibilityFriends, VisibilityPrivate)
 	}
-	rows, err := s.pool.Query(ctx,
-		`SELECT `+postCols+` FROM posts
-		 WHERE author_id = $1 AND id < $2 AND state = ANY($3) AND visibility = ANY($4)
-		 ORDER BY id DESC LIMIT $5`, authorID, beforeID, states, visibilities, limit)
+	args := []any{authorID, beforeID, states, visibilities}
+	q := `SELECT ` + postCols + ` FROM posts
+	      WHERE author_id = $1 AND id < $2 AND state = ANY($3) AND visibility = ANY($4)`
+	if kind == PostVideo || kind == PostPhoto || kind == PostText {
+		args = append(args, kind)
+		q += ` AND kind = $` + strconv.Itoa(len(args))
+	}
+	args = append(args, limit)
+	q += ` ORDER BY id DESC LIMIT $` + strconv.Itoa(len(args))
+	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

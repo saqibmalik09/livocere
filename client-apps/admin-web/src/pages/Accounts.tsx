@@ -570,22 +570,22 @@ export function AccountsPage() {
             </div>
 
             <div className="accounts-stats">
-              <div>
+              <Link className="accounts-stat-link" to={`/accounts/${user.id}/followers`}>
                 <span className="muted">Followers</span>
                 <strong>{user.follower_count}</strong>
-              </div>
-              <div>
+              </Link>
+              <Link className="accounts-stat-link" to={`/accounts/${user.id}/following`}>
                 <span className="muted">Following</span>
                 <strong>{user.following_count}</strong>
-              </div>
-              <div>
+              </Link>
+              <Link className="accounts-stat-link" to={`/accounts/${user.id}/videos`}>
                 <span className="muted">Videos</span>
                 <strong>{user.video_count}</strong>
-              </div>
-              <div>
+              </Link>
+              <Link className="accounts-stat-link" to={`/accounts/${user.id}/posts`}>
                 <span className="muted">Posts</span>
                 <strong>{user.post_count}</strong>
-              </div>
+              </Link>
               <div>
                 <span className="muted">Devices</span>
                 <strong>{user.device_count}</strong>
