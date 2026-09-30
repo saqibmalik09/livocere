@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 struct ProfileView: View {
     let device: DeviceClass
@@ -20,8 +19,9 @@ struct ProfileView: View {
     @State private var photoSheet = false
     @State private var pictureOpen = false
     @State private var toast = ""
-    @State private var handleFlash = false
     @State private var drawer = false
+    @State private var accountSheet = false
+    @State private var boundUserId = ""
     @State private var route: ProfileRoute = .home
     @State private var statsKind: ProfileStatsKind = .following
     /// A grid cell opened full-screen.
@@ -34,7 +34,8 @@ struct ProfileView: View {
     private var handle: String { "@\(store.snapshot.username)" }
 
     private var immersive: Bool {
-        drawer || route != .home || statusSheet || photoSheet || pictureOpen || viewing != nil || acting != nil || editing != nil
+        drawer || route != .home || statusSheet || photoSheet || pictureOpen || accountSheet
+            || viewing != nil || acting != nil || editing != nil
     }
 
     private var signedInID: String {
@@ -110,6 +111,7 @@ struct ProfileView: View {
                     onBack: { route = .home },
                     onLogout: { Xani.session.signOut() },
                     onPassword: { route = .password },
+                    onSwitchAccounts: { accountSheet = true },
                     passwordLoginActive: Xani.session.lastKnownUser?.passwordLoginActive == true
                 )
                     .transition(.move(edge: .trailing))
@@ -187,6 +189,18 @@ struct ProfileView: View {
                     .zIndex(47)
             }
 
+            if accountSheet {
+                AccountSwitcherSheet(
+                    onClose: { accountSheet = false },
+                    onAddAccount: {
+                        accountSheet = false
+                        Xani.session.beginAddAccount()
+                    }
+                )
+                .transition(.opacity)
+                .zIndex(48)
+            }
+
             if !toast.isEmpty {
                 AppText(toast, style: Type.labelBold, color: .white, sizeOverride: 13)
                     .padding(.horizontal, 16 * scale)
@@ -219,6 +233,7 @@ struct ProfileView: View {
         .onChange(of: viewing?.id) { _ in onImmersive(immersive) }
         .onChange(of: acting?.id) { _ in onImmersive(immersive) }
         .onChange(of: editing?.id) { _ in onImmersive(immersive) }
+        .onChange(of: accountSheet) { _ in onImmersive(immersive) }
         // A post can go away while the app is showing it — deleted here, or on
         // the user's other device. Close whatever is pointing at it rather than
         // leave a viewer playing a post that no longer exists.
@@ -244,18 +259,31 @@ struct ProfileView: View {
             }
             store.notice = nil
         }
-        .onChange(of: handleFlash) { flash in
-            guard flash else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { handleFlash = false }
+        .onChange(of: session.switchError) { err in
+            guard !err.isEmpty else { return }
+            toast = err
+            session.clearSwitchError()
         }
     }
 
     private func syncAccount() {
         switch session.state {
         case .signedIn(let user, _):
+            // Account switch: clear the previous account's surfaces before binding
+            // the new one so coins, grid and avatar never flash the wrong person.
+            if !boundUserId.isEmpty && boundUserId != user.id {
+                AvatarStore.shared.signedOut()
+                InboxController.shared.signedOut()
+                PersonRouter.shared.clear()
+                store.signedOut()
+            }
+            boundUserId = user.id
             store.signedIn(user: user)
             mine.bind(Int64(user.id) ?? 0)
+            // Rebind inbox after a switch (attach is otherwise scene-phase only).
+            InboxController.shared.attach()
         case .signedOut:
+            boundUserId = ""
             store.signedOut()
             mine.signedOut()
             PersonRouter.shared.clear()
@@ -288,7 +316,12 @@ struct ProfileView: View {
                 }
                 .buttonStyle(PressScaleStyle())
                 Spacer()
-                AppText(handle, style: Type.labelBold, color: ProfileTokens.text, sizeOverride: 16)
+                Button(action: { accountSheet = true }) {
+                    AppText(handle, style: Type.labelBold, color: ProfileTokens.text, sizeOverride: 16)
+                        .padding(.horizontal, 6 * scale)
+                        .padding(.vertical, 4 * scale)
+                }
+                .buttonStyle(PressScaleStyle())
                 Spacer()
                 Button(action: {}) {
                     VectorCanvas(
@@ -371,20 +404,14 @@ struct ProfileView: View {
                     }
                 }
 
-                Button(action: {
-                    UIPasteboard.general.string = handle
-                    handleFlash = true
-                    toast = Copy.t(.profileCopied)
-                }) {
+                Button(action: { accountSheet = true }) {
                     AppText(
                         handle,
                         style: Type.caption,
-                        color: handleFlash ? ProfileTokens.copyFlash : ProfileTokens.sub
+                        color: ProfileTokens.sub
                     )
                     .padding(.horizontal, 8 * scale)
                     .padding(.vertical, 2 * scale)
-                    .background(handleFlash ? ProfileTokens.copyFlash.opacity(0.22) : Color.clear)
-                    .clipShape(RoundedRectangle(cornerRadius: 8 * scale, style: .continuous))
                 }
                 .buttonStyle(PressScaleStyle())
 

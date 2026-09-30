@@ -503,6 +503,7 @@ class Copy(private val lang: String) {
         const val HelpMessage = "help.message"
         const val HelpSubmit = "help.submit"
         const val HelpMyReports = "help.my_reports"
+        const val HelpAddAccount = "help.add_account"
         const val ProfileTerms = "profile.terms"
         const val ProfileLogOut = "profile.log_out"
         const val ProfileTopSenders = "profile.top_senders"
@@ -1298,6 +1299,7 @@ private val En = mapOf(
     Copy.HelpMessage to "Message",
     Copy.HelpSubmit to "Submit",
     Copy.HelpMyReports to "My reports",
+    Copy.HelpAddAccount to "Log in to another account",
     Copy.ProfileTerms to "Terms & Policies",
     Copy.ProfileLogOut to "Log Out",
     Copy.ProfileTopSenders to "Top Senders",

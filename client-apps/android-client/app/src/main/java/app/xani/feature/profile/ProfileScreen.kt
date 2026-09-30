@@ -1,7 +1,5 @@
 ﻿package app.xani.feature.profile
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -49,7 +47,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -133,9 +130,17 @@ fun ProfileScreen(
     var pictureOpen by rememberSaveable { mutableStateOf(false) }
 
     var drawer by rememberSaveable { mutableStateOf(false) }
+    var accountSheet by rememberSaveable { mutableStateOf(false) }
     var route by rememberSaveable { mutableStateOf(ProfileRoute.Home) }
     var statsKind by rememberSaveable { mutableStateOf(ProfileStatsKind.Following) }
     var toast by remember { mutableStateOf("") }
+    val switchError by Xani.session.switchError.collectAsState()
+    LaunchedEffect(switchError) {
+        if (switchError.isNotEmpty()) {
+            toast = switchError
+            Xani.session.clearSwitchError()
+        }
+    }
     /** A grid cell opened full-screen. */
     var viewing by remember { mutableStateOf<PostData?>(null) }
     /** Long-pressed cell: the author's own edit / delete actions. */
@@ -239,6 +244,7 @@ fun ProfileScreen(
                     onDrawer = { drawer = true },
                     onEdit = { route = ProfileRoute.Edit },
                     onShare = { route = ProfileRoute.Share },
+                    onSwitchAccounts = { accountSheet = true },
                     onCopied = { toast = copy.t(Copy.ProfileCopied) },
                     onStats = {
                         statsKind = it
@@ -337,6 +343,10 @@ fun ProfileScreen(
                         "notifications" -> route = ProfileRoute.Notifications
                         "blocked" -> route = ProfileRoute.Blocked
                         "help" -> route = ProfileRoute.Help
+                        "switch" -> {
+                            route = ProfileRoute.Home
+                            accountSheet = true
+                        }
                     }
                 },
             )
@@ -432,6 +442,17 @@ fun ProfileScreen(
             AvatarPickerSheet(copy = copy, onClose = { photoSheet = false })
         }
 
+        if (accountSheet) {
+            AccountSwitcherSheet(
+                copy = copy,
+                onClose = { accountSheet = false },
+                onAddAccount = {
+                    accountSheet = false
+                    Xani.session.beginAddAccount()
+                },
+            )
+        }
+
         if (pictureOpen) {
             MyPicturePane(handle = handle, onClose = { pictureOpen = false })
         }
@@ -506,10 +527,10 @@ private fun ProfileHeader(
     onDrawer: () -> Unit,
     onEdit: () -> Unit,
     onShare: () -> Unit,
+    onSwitchAccounts: () -> Unit,
     onCopied: () -> Unit,
     onStats: (ProfileStatsKind) -> Unit,
 ) {
-    val context = LocalContext.current
     Column(Modifier.fillMaxWidth()) {
         // Figma: foot Â· @handle Â· share + hamburger
         Row(
@@ -540,7 +561,14 @@ private fun ProfileHeader(
                 )
             }
             Spacer(Modifier.weight(1f))
-            XaniText(handle, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 16f)
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(rdp(8)))
+                    .pressable(onClick = onSwitchAccounts)
+                    .padding(horizontal = rdp(6), vertical = rdp(4)),
+            ) {
+                XaniText(handle, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 16f)
+            }
             Spacer(Modifier.weight(1f))
             Box(
                 modifier = Modifier
@@ -619,20 +647,11 @@ private fun ProfileHeader(
                 modifier = Modifier
                     .padding(top = rdp(4))
                     .clip(RoundedCornerShape(rdp(8)))
-                    .background(if (handleFlash) ProfileTokens.CopyFlash.copy(alpha = 0.22f) else Color.Transparent)
-                    .pressable(onClick = {
-                        val cm = context.getSystemService(ClipboardManager::class.java)
-                        cm?.setPrimaryClip(ClipData.newPlainText("handle", handle))
-                        handleFlash = true
-                        onCopied()
-                    })
+                    .background(Color.Transparent)
+                    .pressable(onClick = onSwitchAccounts)
                     .padding(horizontal = rdp(8), vertical = rdp(2)),
             ) {
-                XaniText(
-                    handle,
-                    Type.Caption,
-                    color = if (handleFlash) ProfileTokens.CopyFlash else ProfileTokens.Sub,
-                )
+                XaniText(handle, Type.Caption, color = ProfileTokens.Sub)
             }
 
             Row(

@@ -32,6 +32,9 @@ struct AuthFlow: View {
         .onChange(of: session.sessionExpired) { expired in
             if !expired { handleAuthChange(session.state) }
         }
+        .onChange(of: session.addingAccount) { adding in
+            if !adding { controller.clearMessages() }
+        }
     }
 
     @ViewBuilder
@@ -136,7 +139,21 @@ struct AuthFlow: View {
             )
 
         case .authenticated:
-            MainShell()
+            ZStack {
+                MainShell()
+                if session.addingAccount {
+                    AddAccountGate(
+                        controller: controller,
+                        onCancel: {
+                            session.cancelAddAccount()
+                            controller.clearMessages()
+                        }
+                    )
+                    .transition(.opacity)
+                    .zIndex(100)
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: session.addingAccount)
         }
     }
 
@@ -155,12 +172,14 @@ struct AuthFlow: View {
     }
 
     private func handleAuthChange(_ state: AuthState) {
+        // Adding another account must not treat adopt as "leave login" mid-overlay,
+        // and must not bounce Authenticated → Choice while the overlay is open.
         switch state {
-        case .signedIn where route == .onboarding:
+        case .signedIn where route == .onboarding && !session.addingAccount:
             enterApp()
-        case .signedIn where route == .choice || route == .logIn:
+        case .signedIn where (route == .choice || route == .logIn) && !session.addingAccount:
             enterApp()
-        case .signedOut where route == .authenticated && !session.sessionExpired:
+        case .signedOut where route == .authenticated && !session.sessionExpired && !session.addingAccount:
             go(.choice)
         default:
             break
@@ -175,5 +194,84 @@ struct AuthFlow: View {
     private func go(_ next: AuthRoute) {
         controller.clearMessages()
         storedRoute = next.rawValue
+    }
+}
+
+/// Full-screen login over the app so the user can add another account without
+/// signing out of the current one. Back cancels and returns to the previous account.
+private struct AddAccountGate: View {
+    @ObservedObject var controller: AuthController
+    var onCancel: () -> Void
+
+    @State private var step = "login"
+
+    var body: some View {
+        Group {
+            switch step {
+            case "signup":
+                SignUpView(
+                    busy: controller.busy,
+                    error: controller.error,
+                    onBack: { step = "login" },
+                    onHelp: {},
+                    onSubmit: { form in
+                        controller.signUp(form) { _ in
+                            // New account is adopted; addingAccount clears in adopt().
+                            controller.clearMessages()
+                        }
+                    }
+                )
+            case "reset":
+                PasswordResetView(
+                    busy: controller.busy,
+                    error: controller.error,
+                    destination: controller.codeDestination,
+                    onBack: { step = "login" },
+                    onRequestCode: { identifier in
+                        controller.requestPasswordReset(identifier: identifier) {}
+                    },
+                    onSubmit: { identifier, code, password, confirm in
+                        controller.resetPassword(
+                            identifier: identifier,
+                            code: code,
+                            newPassword: password,
+                            confirmPassword: confirm
+                        ) {
+                            controller.clearMessages()
+                        }
+                    }
+                )
+            default:
+                LogInView(
+                    busy: controller.busy,
+                    error: controller.error,
+                    onBack: onCancel,
+                    onSignUp: {
+                        controller.clearMessages()
+                        step = "signup"
+                    },
+                    onHelp: {},
+                    onRecover: {
+                        controller.clearMessages()
+                        step = "reset"
+                    },
+                    onProvider: { provider in
+                        guard provider == "google" else {
+                            controller.reportUnsupportedProvider(provider)
+                            return
+                        }
+                        controller.signInWithGoogle { _ in
+                            controller.clearMessages()
+                        }
+                    },
+                    onSubmit: { identifier, password in
+                        controller.logIn(identifier: identifier, password: password) {
+                            controller.clearMessages()
+                        }
+                    }
+                )
+            }
+        }
+        .background(Light.background.ignoresSafeArea())
     }
 }

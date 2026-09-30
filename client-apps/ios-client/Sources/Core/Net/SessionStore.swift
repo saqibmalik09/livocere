@@ -78,9 +78,32 @@ enum Keychain {
     }
 }
 
-/// Persists the session across launches so a cold start does not look like a logout.
+/// One saved login on this device. Tokens stay local so switching accounts is a
+/// cache swap + server check, not a full password form.
+struct SavedAccount: Equatable, Identifiable {
+    var id: String { userId }
+    let userId: String
+    let username: String
+    let fullName: String
+    let avatarURL: String
+    let email: String
+    let passwordLoginActive: Bool
+    let tokens: Tokens
+    let access: Access
+    let lastUsedAt: Date
+}
+
+/// Persists the active session and every other account saved on this device.
+///
+/// Layout: `accounts` is a JSON array of slots in the keychain; `active_user_id`
+/// points at the one [SessionManager] is using. Cold-start migration keeps a
+/// single legacy session as the first (and only) slot.
 struct SessionStore {
     private enum Key {
+        static let accounts = "accounts_v1"
+        static let activeId = "active_user_id"
+        // Legacy single-session keys — mirrored for the active slot and used once
+        // to migrate installs that predate multi-account.
         static let access = "token.access"
         static let refresh = "token.refresh"
         static let accessExpires = "token.access.expires"
@@ -90,7 +113,143 @@ struct SessionStore {
 
     private let defaults = UserDefaults.standard
 
-    func loadTokens() -> Tokens? {
+    func loadAccounts() -> [SavedAccount] {
+        migrateLegacyIfNeeded()
+        guard let raw = Keychain.string(for: Key.accounts),
+              let data = raw.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+        else { return [] }
+        return arr.compactMap(Self.fromDict)
+    }
+
+    func activeUserId() -> String {
+        defaults.string(forKey: Key.activeId) ?? ""
+    }
+
+    func saveAccounts(_ accounts: [SavedAccount], activeUserId: String) {
+        let encoded = accounts.map { $0.toDict() }
+        if let data = try? JSONSerialization.data(withJSONObject: encoded),
+           let raw = String(data: data, encoding: .utf8) {
+            Keychain.set(raw, for: Key.accounts)
+        }
+        defaults.set(activeUserId, forKey: Key.activeId)
+        if let active = accounts.first(where: { $0.userId == activeUserId }) {
+            mirrorActive(active)
+        } else {
+            clearLegacy()
+        }
+    }
+
+    func loadActiveTokens() -> Tokens? {
+        loadAccounts().first(where: { $0.userId == activeUserId() })?.tokens
+    }
+
+    func loadActiveUser() -> (AccountUser, Access)? {
+        guard let a = loadAccounts().first(where: { $0.userId == activeUserId() }) else { return nil }
+        let user = AccountUser(
+            id: a.userId,
+            username: a.username,
+            fullName: a.fullName,
+            email: a.email,
+            emailVerified: false,
+            avatarURL: a.avatarURL,
+            passwordLoginActive: a.passwordLoginActive
+        )
+        return (user, a.access)
+    }
+
+    func clearAll() {
+        Keychain.remove(Key.accounts)
+        Keychain.remove(Key.access)
+        Keychain.remove(Key.refresh)
+        defaults.removeObject(forKey: Key.activeId)
+        defaults.removeObject(forKey: Key.accessExpires)
+        defaults.removeObject(forKey: Key.refreshExpires)
+        defaults.removeObject(forKey: Key.user)
+    }
+
+    // MARK: - Legacy API (active slot only)
+
+    func loadTokens() -> Tokens? { loadActiveTokens() }
+
+    func save(_ tokens: Tokens) {
+        guard var accounts = Optional(loadAccounts()), !accounts.isEmpty else {
+            // No slots yet — only possible mid-migration; write legacy keys so the
+            // next adopt can pick them up.
+            Keychain.set(tokens.accessToken, for: Key.access)
+            Keychain.set(tokens.refreshToken, for: Key.refresh)
+            defaults.set(tokens.accessExpiresAt.timeIntervalSince1970, forKey: Key.accessExpires)
+            defaults.set(tokens.refreshExpiresAt.timeIntervalSince1970, forKey: Key.refreshExpires)
+            return
+        }
+        let activeId = activeUserId()
+        guard let idx = accounts.firstIndex(where: { $0.userId == activeId }) else { return }
+        let old = accounts[idx]
+        accounts[idx] = SavedAccount(
+            userId: old.userId,
+            username: old.username,
+            fullName: old.fullName,
+            avatarURL: old.avatarURL,
+            email: old.email,
+            passwordLoginActive: old.passwordLoginActive,
+            tokens: tokens,
+            access: old.access,
+            lastUsedAt: old.lastUsedAt
+        )
+        saveAccounts(accounts, activeUserId: activeId)
+    }
+
+    func save(user: AccountUser, access: Access) {
+        var accounts = loadAccounts()
+        let activeId = user.id.isEmpty ? activeUserId() : user.id
+        let tok = accounts.first(where: { $0.userId == activeId })?.tokens
+            ?? loadLegacyTokens()
+            ?? .empty
+        let slot = SavedAccount(
+            userId: user.id,
+            username: user.username,
+            fullName: user.fullName,
+            avatarURL: user.avatarURL,
+            email: user.email,
+            passwordLoginActive: user.passwordLoginActive,
+            tokens: tok,
+            access: access,
+            lastUsedAt: Date()
+        )
+        accounts = accounts.filter { $0.userId != user.id } + [slot]
+        saveAccounts(accounts, activeUserId: user.id)
+    }
+
+    func loadUser() -> (AccountUser, Access)? { loadActiveUser() }
+
+    func clear() { clearAll() }
+
+    // MARK: - Private
+
+    private func migrateLegacyIfNeeded() {
+        if Keychain.string(for: Key.accounts) != nil { return }
+        guard let tokens = loadLegacyTokens(),
+              let raw = defaults.dictionary(forKey: Key.user),
+              let id = raw["id"] as? String, !id.isEmpty
+        else { return }
+        let slot = SavedAccount(
+            userId: id,
+            username: raw["username"] as? String ?? "",
+            fullName: raw["full_name"] as? String ?? "",
+            avatarURL: raw["avatar_url"] as? String ?? "",
+            email: raw["email"] as? String ?? "",
+            passwordLoginActive: raw["password_login_active"] as? Bool ?? false,
+            tokens: tokens,
+            access: Access(
+                roles: raw["roles"] as? [String] ?? [],
+                permissions: raw["permissions"] as? [String] ?? []
+            ),
+            lastUsedAt: Date()
+        )
+        saveAccounts([slot], activeUserId: id)
+    }
+
+    private func loadLegacyTokens() -> Tokens? {
         guard let access = Keychain.string(for: Key.access),
               let refresh = Keychain.string(for: Key.refresh),
               !access.isEmpty, !refresh.isEmpty
@@ -103,60 +262,90 @@ struct SessionStore {
         )
     }
 
-    func save(_ tokens: Tokens) {
-        Keychain.set(tokens.accessToken, for: Key.access)
-        Keychain.set(tokens.refreshToken, for: Key.refresh)
-        defaults.set(tokens.accessExpiresAt.timeIntervalSince1970, forKey: Key.accessExpires)
-        defaults.set(tokens.refreshExpiresAt.timeIntervalSince1970, forKey: Key.refreshExpires)
-    }
-
-    /// Cached identity, so the first frame after a cold start has a name to show.
-    /// Not secret, and not in the keychain — a keychain read per launch for a display
-    /// name is wasted work.
-    func save(user: AccountUser, access: Access) {
+    private func mirrorActive(_ a: SavedAccount) {
+        Keychain.set(a.tokens.accessToken, for: Key.access)
+        Keychain.set(a.tokens.refreshToken, for: Key.refresh)
+        defaults.set(a.tokens.accessExpiresAt.timeIntervalSince1970, forKey: Key.accessExpires)
+        defaults.set(a.tokens.refreshExpiresAt.timeIntervalSince1970, forKey: Key.refreshExpires)
         defaults.set(
             [
-                "id": user.id,
-                "username": user.username,
-                "full_name": user.fullName,
-                "email": user.email,
-                "email_verified": user.emailVerified,
-                "avatar_url": user.avatarURL,
-                "password_login_active": user.passwordLoginActive,
-                "roles": access.roles,
-                "permissions": access.permissions,
+                "id": a.userId,
+                "username": a.username,
+                "full_name": a.fullName,
+                "email": a.email,
+                "email_verified": false,
+                "avatar_url": a.avatarURL,
+                "password_login_active": a.passwordLoginActive,
+                "roles": a.access.roles,
+                "permissions": a.access.permissions,
             ],
             forKey: Key.user
         )
     }
 
-    func loadUser() -> (AccountUser, Access)? {
-        guard let raw = defaults.dictionary(forKey: Key.user),
-              let id = raw["id"] as? String, !id.isEmpty
-        else { return nil }
-
-        let user = AccountUser(
-            id: id,
-            username: raw["username"] as? String ?? "",
-            fullName: raw["full_name"] as? String ?? "",
-            email: raw["email"] as? String ?? "",
-            emailVerified: raw["email_verified"] as? Bool ?? false,
-            avatarURL: raw["avatar_url"] as? String ?? "",
-            passwordLoginActive: raw["password_login_active"] as? Bool ?? false
-        )
-        let access = Access(
-            roles: raw["roles"] as? [String] ?? [],
-            permissions: raw["permissions"] as? [String] ?? []
-        )
-        return (user, access)
-    }
-
-    func clear() {
+    private func clearLegacy() {
         Keychain.remove(Key.access)
         Keychain.remove(Key.refresh)
         defaults.removeObject(forKey: Key.accessExpires)
         defaults.removeObject(forKey: Key.refreshExpires)
         defaults.removeObject(forKey: Key.user)
+    }
+
+    private static func fromDict(_ o: [String: Any]) -> SavedAccount? {
+        let id = (o["user_id"] as? String)
+            ?? (o["user_id"] as? NSNumber).map(String.init(describing:))
+            ?? ""
+        guard !id.isEmpty else { return nil }
+        let accessTok = o["access_token"] as? String ?? ""
+        let refreshTok = o["refresh_token"] as? String ?? ""
+        guard !accessTok.isEmpty, !refreshTok.isEmpty else { return nil }
+        let accessExp = (o["access_expires_at"] as? Double)
+            ?? (o["access_expires_at"] as? NSNumber)?.doubleValue
+            ?? 0
+        let refreshExp = (o["refresh_expires_at"] as? Double)
+            ?? (o["refresh_expires_at"] as? NSNumber)?.doubleValue
+            ?? 0
+        let roles = o["roles"] as? [String] ?? []
+        let perms = o["permissions"] as? [String] ?? []
+        let lastUsed = (o["last_used_at"] as? Double)
+            ?? (o["last_used_at"] as? NSNumber)?.doubleValue
+            ?? 0
+        return SavedAccount(
+            userId: id,
+            username: o["username"] as? String ?? "",
+            fullName: o["full_name"] as? String ?? "",
+            avatarURL: o["avatar_url"] as? String ?? "",
+            email: o["email"] as? String ?? "",
+            passwordLoginActive: o["password_login_active"] as? Bool ?? false,
+            tokens: Tokens(
+                accessToken: accessTok,
+                refreshToken: refreshTok,
+                accessExpiresAt: Date(timeIntervalSince1970: accessExp),
+                refreshExpiresAt: Date(timeIntervalSince1970: refreshExp)
+            ),
+            access: Access(roles: roles, permissions: perms),
+            lastUsedAt: Date(timeIntervalSince1970: lastUsed)
+        )
+    }
+}
+
+private extension SavedAccount {
+    func toDict() -> [String: Any] {
+        [
+            "user_id": userId,
+            "username": username,
+            "full_name": fullName,
+            "avatar_url": avatarURL,
+            "email": email,
+            "password_login_active": passwordLoginActive,
+            "access_token": tokens.accessToken,
+            "refresh_token": tokens.refreshToken,
+            "access_expires_at": tokens.accessExpiresAt.timeIntervalSince1970,
+            "refresh_expires_at": tokens.refreshExpiresAt.timeIntervalSince1970,
+            "roles": access.roles,
+            "permissions": access.permissions,
+            "last_used_at": lastUsedAt.timeIntervalSince1970,
+        ]
     }
 }
 

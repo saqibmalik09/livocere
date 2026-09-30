@@ -1,6 +1,7 @@
 package app.xani.feature.auth
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -75,15 +76,18 @@ fun AuthFlow(
     // Sign-out from Profile/Settings flips to SignedOut while we are still on
     // Authenticated — send the user back to the auth wall without losing the flow.
     // Keep Authenticated under the expiry card; only leave for a deliberate sign-out.
-    LaunchedEffect(authState, route, sessionExpired) {
+    // Adding another account must not treat adopt as "leave login" mid-overlay.
+    val addingAccount by Xani.session.addingAccount.collectAsState()
+
+    LaunchedEffect(authState, route, sessionExpired, addingAccount) {
         when {
-            route == AuthRoute.Onboarding && authState is AuthState.SignedIn -> enterApp()
-            route == AuthRoute.Authenticated && authState is AuthState.SignedOut && !sessionExpired -> {
+            route == AuthRoute.Onboarding && authState is AuthState.SignedIn && !addingAccount -> enterApp()
+            route == AuthRoute.Authenticated && authState is AuthState.SignedOut && !sessionExpired && !addingAccount -> {
                 controller.clearMessages()
                 route = AuthRoute.Choice
             }
-            route == AuthRoute.Choice && authState is AuthState.SignedIn -> enterApp()
-            route == AuthRoute.LogIn && authState is AuthState.SignedIn -> enterApp()
+            route == AuthRoute.Choice && authState is AuthState.SignedIn && !addingAccount -> enterApp()
+            route == AuthRoute.LogIn && authState is AuthState.SignedIn && !addingAccount -> enterApp()
         }
     }
 
@@ -222,6 +226,100 @@ fun AuthFlow(
             )
         }
 
-        AuthRoute.Authenticated -> MainShell()
+        AuthRoute.Authenticated -> {
+            Box {
+                MainShell()
+                if (addingAccount) {
+                    BackHandler { Xani.session.cancelAddAccount(); controller.clearMessages() }
+                    AddAccountGate(
+                        controller = controller,
+                        context = context,
+                        brandName = brand.name,
+                        onCancel = {
+                            Xani.session.cancelAddAccount()
+                            controller.clearMessages()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Full-screen login over the app so the user can add another account without
+ * signing out of the current one. Back cancels and returns to the previous account.
+ */
+@Composable
+private fun AddAccountGate(
+    controller: AuthController,
+    context: android.content.Context,
+    brandName: String,
+    onCancel: () -> Unit,
+) {
+    // Local step so signup/recovery stays inside the overlay.
+    var step by rememberSaveable { mutableStateOf("login") }
+    var resetCodeSent by rememberSaveable { mutableStateOf(false) }
+
+    when (step) {
+        "signup" -> SignUpScreen(
+            appName = brandName,
+            busy = controller.busy,
+            error = controller.error,
+            onBack = { step = "login" },
+            onHelp = { },
+            onSubmit = { form ->
+                controller.signUp(context, form) {
+                    // New account is adopted; addingAccount clears in adopt().
+                    controller.clearMessages()
+                }
+            },
+        )
+        "reset" -> PasswordResetScreen(
+            busy = controller.busy,
+            error = controller.error,
+            maskedDestination = controller.codeDestination,
+            codeSent = resetCodeSent,
+            onBack = { step = "login" },
+            onRequestCode = { identifier ->
+                controller.requestPasswordReset(identifier) { resetCodeSent = true }
+            },
+            onSubmit = { identifier, code, password, confirm ->
+                controller.resetPassword(identifier, code, password, confirm) {
+                    resetCodeSent = false
+                    controller.clearMessages()
+                }
+            },
+        )
+        else -> LogInScreen(
+            appName = brandName,
+            busy = controller.busy,
+            error = controller.error,
+            onBack = onCancel,
+            onSignUp = {
+                controller.clearMessages()
+                step = "signup"
+            },
+            onHelp = { },
+            onRecover = {
+                controller.clearMessages()
+                resetCodeSent = false
+                step = "reset"
+            },
+            onProvider = { provider ->
+                if (provider == "google") {
+                    controller.signInWithGoogle(context) { _ ->
+                        controller.clearMessages()
+                    }
+                } else {
+                    controller.reportUnsupportedProvider(provider)
+                }
+            },
+            onSubmit = { identifier, password ->
+                controller.logIn(identifier, password) {
+                    controller.clearMessages()
+                }
+            },
+        )
     }
 }

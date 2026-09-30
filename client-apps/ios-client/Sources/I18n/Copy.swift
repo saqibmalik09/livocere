@@ -41,7 +41,7 @@ enum CopyKey: String {
     case helpSubject, helpSubmit, helpMyReports
     case profileTopSenders, profileGifts, profileDaily, profileWeekly, profileMonthly, profileMutual
     case profileUnfollow, profileFollowBack, profileFollow, profileFollowingBtn
-    case profileSwitchAccounts, profileAccountSettings, profileActivatePassword, profileChangePassword
+    case profileSwitchAccounts, profileAddAccount, profileAccountSettings, profileActivatePassword, profileChangePassword
     case profileActivatePasswordHint, profileChangePasswordHint
     case profileCurrentPassword, profileNewPassword, profileConfirmPassword, profilePasswordMismatch, profileUpdatePassword
     case profilePrivacySafety, profilePrivacy, profileDms
@@ -209,7 +209,9 @@ private let En: [CopyKey: String] = [
     .profileDaily: "Daily", .profileWeekly: "Weekly", .profileMonthly: "Monthly", .profileMutual: "Mutual",
     .profileUnfollow: "Unfollow", .profileFollowBack: "Follow Back", .profileFollow: "Follow",
     .profileFollowingBtn: "Following",
-    .profileSwitchAccounts: "Switch accounts", .profileAccountSettings: "Account settings",
+    .profileSwitchAccounts: "Switch accounts",
+    .profileAddAccount: "Log in to another account",
+    .profileAccountSettings: "Account settings",
     .profileActivatePassword: "Activate password login",
     .profileChangePassword: "Change password",
     .profileActivatePasswordHint: "Add a password so you can also sign in with your email or username.",

@@ -465,6 +465,7 @@ struct ProfileSettingsView: View {
     var onBack: () -> Void
     var onLogout: () -> Void = {}
     var onPassword: () -> Void = {}
+    var onSwitchAccounts: () -> Void = {}
     var passwordLoginActive: Bool = false
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
@@ -526,7 +527,11 @@ struct ProfileSettingsView: View {
                         VStack(spacing: 0) {
                             ForEach(Array(group.1.enumerated()), id: \.offset) { i, item in
                                 Button {
-                                    if item.1 == "password" { onPassword() }
+                                    switch item.1 {
+                                    case "password": onPassword()
+                                    case "switch": onSwitchAccounts()
+                                    default: break
+                                    }
                                 } label: {
                                     HStack {
                                         AppText(item.0, style: Type.label, color: ProfileTokens.text, sizeOverride: 15)

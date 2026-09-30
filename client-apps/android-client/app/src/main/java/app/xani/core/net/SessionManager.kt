@@ -26,20 +26,11 @@ sealed interface AuthState {
 }
 
 /**
- * Owns the session: tokens, identity, permissions, and the rules for renewing and
- * ending it.
+ * Owns sessions for every account saved on this device.
  *
- * Two behaviours are the whole point of this class:
- *
- *  1. **Silent renewal.** The access token lives ~10 minutes and is renewed in the
- *     background. [renew] holds a mutex, so twenty screens that all 401 at once
- *     produce exactly one refresh call and then replay — not twenty, which would
- *     trip the server's reuse detection and revoke the family.
- *
- *  2. **Hard stop at 72 hours.** Once the refresh token is past its window there is
- *     no credential left to recover with. [sessionExpired] flips to true and the UI
- *     puts a sign-in sheet over the app that cannot be dismissed, because every
- *     authenticated request from that moment on would fail anyway.
+ * Switching is a local token swap + [resync]; adding an account never clears the
+ * others. A ban / dead refresh on the active slot drops that slot and falls back
+ * to another saved account when one exists.
  */
 class SessionManager internal constructor(
     context: Context,
@@ -49,15 +40,28 @@ class SessionManager internal constructor(
     private val store = SessionStore(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val refreshLock = Mutex()
+    private val switchLock = Mutex()
     private var expiryWatch: Job? = null
 
     private val _state = MutableStateFlow<AuthState>(AuthState.Unknown)
     val state: StateFlow<AuthState> = _state.asStateFlow()
 
+    private val _accounts = MutableStateFlow<List<SavedAccount>>(emptyList())
+    /** Saved logins on this device, newest-used first. */
+    val accounts: StateFlow<List<SavedAccount>> = _accounts.asStateFlow()
+
+    private val _addingAccount = MutableStateFlow(false)
+    /** True while the login sheet is open to add another account without signing out. */
+    val addingAccount: StateFlow<Boolean> = _addingAccount.asStateFlow()
+
     private val _sessionExpired = MutableStateFlow(false)
 
     /** True while the forced, non-cancellable sign-in sheet must be shown. */
     val sessionExpired: StateFlow<Boolean> = _sessionExpired.asStateFlow()
+
+    private val _switchError = MutableStateFlow("")
+    /** One-shot message when a switch fails (banned / expired slot). */
+    val switchError: StateFlow<String> = _switchError.asStateFlow()
 
     @Volatile
     private var tokens: Tokens? = null
@@ -69,62 +73,72 @@ class SessionManager internal constructor(
 
     val isSignedIn: Boolean get() = _state.value is AuthState.SignedIn
 
+    val currentUserId: Long
+        get() = (_state.value as? AuthState.SignedIn)?.user?.id ?: 0L
+
     val currentAccess: Access
         get() = (_state.value as? AuthState.SignedIn)?.access ?: Access.None
 
-    /** Convenience for UI gating: `if (session.can("live.go_live")) { … }`. */
     fun can(permission: String): Boolean = currentAccess.can(permission)
 
     fun can(permission: String, scopeType: Int, scopeId: Long): Boolean =
         currentAccess.can(permission, scopeType, scopeId)
 
-    /**
-     * Restores a persisted session. Called once at startup, off the main thread.
-     *
-     * The cached identity is published immediately so the first frame is the real app
-     * rather than a login screen that flashes and disappears; the server is then
-     * asked for the current permissions, because a role may have been granted or
-     * revoked while the app was closed.
-     */
+    fun clearSwitchError() {
+        _switchError.value = ""
+    }
+
     fun restore() {
         scope.launch {
-            val saved = store.load()
-            if (saved == null || saved.isRefreshExpired(System.currentTimeMillis())) {
-                val remembered = store.loadUser()
-                if (saved != null) store.clear()
-                if (remembered != null) {
-                    // Hard stop while the app was closed — raise the re-sign-in sheet.
-                    lastKnownUser = remembered
+            val all = store.loadAccounts().sortedByDescending { it.lastUsedAt }
+            _accounts.value = all
+            val activeId = store.activeUserId()
+            val active = all.firstOrNull { it.userId == activeId } ?: all.firstOrNull()
+            if (active == null || active.tokens.isRefreshExpired(System.currentTimeMillis())) {
+                if (active != null) {
+                    // Drop only the dead slot; try another.
+                    val rest = all.filterNot { it.userId == active.userId }
+                    if (rest.isNotEmpty()) {
+                        persist(rest, rest.first().userId)
+                        activateLocal(rest.first())
+                        armExpiryWatch()
+                        resync()
+                        return@launch
+                    }
+                    lastKnownUser = AccountUser.Empty.copy(
+                        id = active.userId,
+                        username = active.username,
+                        fullName = active.fullName,
+                        email = active.email,
+                        avatarUrl = active.avatarUrl,
+                        passwordLoginActive = active.passwordLoginActive,
+                    )
+                    store.clearAll()
+                    _accounts.value = emptyList()
                     _sessionExpired.value = true
                 }
+                tokens = null
                 _state.value = AuthState.SignedOut
                 return@launch
             }
-            tokens = saved
-            val cachedUser = store.loadUser()
-            if (cachedUser != null) {
-                lastKnownUser = cachedUser
-                _state.value = AuthState.SignedIn(cachedUser, store.loadAccess())
-            }
+            activateLocal(active)
             armExpiryWatch()
             resync()
         }
     }
 
-    /** Re-reads identity and permissions from the server. Safe to call any time. */
     suspend fun resync() {
         val response = AuthApi(api).me()
         when {
             response.ok && response.data != null -> {
                 val (user, access) = response.data
                 lastKnownUser = user
-                store.saveUser(user, access)
+                upsertActive(user, access, tokens ?: return)
                 _state.value = AuthState.SignedIn(user, access)
             }
-            response.isSessionExpired -> expire()
-            // A transport failure is not a logout: keep the cached session and let
-            // the next screen retry. Signing users out because a train went into a
-            // tunnel is the worst possible reading of an offline state.
+            response.isSessionExpired || response.code == "blocked" -> dropActiveAndFallback(
+                message = response.message.ifBlank { "This account can’t be used right now." },
+            )
             response.isTransport -> Log.i(TAG, "resync skipped: offline")
             else -> {
                 if (_state.value is AuthState.Unknown) _state.value = AuthState.SignedOut
@@ -134,61 +148,231 @@ class SessionManager internal constructor(
 
     /** Adopts a freshly issued session from signup, login or Google. */
     fun adopt(session: Session) {
+        val now = System.currentTimeMillis()
+        val slot = SavedAccount(
+            userId = session.user.id,
+            username = session.user.username,
+            fullName = session.user.fullName,
+            avatarUrl = session.user.avatarUrl,
+            email = session.user.email,
+            passwordLoginActive = session.user.passwordLoginActive,
+            tokens = session.tokens,
+            access = session.access,
+            lastUsedAt = now,
+        )
+        val others = _accounts.value.filterNot { it.userId == slot.userId }
+        persist(others + slot, slot.userId)
         tokens = session.tokens
         lastKnownUser = session.user
-        store.save(session.tokens)
-        store.saveUser(session.user, session.access)
         _sessionExpired.value = false
+        _addingAccount.value = false
         _state.value = AuthState.SignedIn(session.user, session.access)
         armExpiryWatch()
     }
 
-    /** Updates cached identity after profile completion without rotating tokens. */
     fun updateUser(user: AccountUser) {
         val access = currentAccess
+        val tok = tokens ?: return
         lastKnownUser = user
-        store.saveUser(user, access)
+        upsertActive(user, access, tok)
         _state.value = AuthState.SignedIn(user, access)
     }
 
-    /** User-initiated sign out. Revokes the family server-side, best effort. */
-    fun signOut() {
-        val refresh = tokens?.refreshToken
-        clearLocal()
-        _state.value = AuthState.SignedOut
-        _sessionExpired.value = false
-        if (!refresh.isNullOrBlank()) {
-            scope.launch { AuthApi(api).logout(refresh) }
+    /**
+     * Switches to a saved account. Validates with the server; banned / dead slots
+     * are removed and an error is published.
+     */
+    fun switchTo(userId: Long) {
+        if (userId == currentUserId) return
+        scope.launch {
+            switchLock.withLock {
+                val slot = _accounts.value.firstOrNull { it.userId == userId }
+                if (slot == null) {
+                    _switchError.value = "That account isn’t saved on this device."
+                    return@withLock
+                }
+                if (slot.tokens.isRefreshExpired(System.currentTimeMillis())) {
+                    removeSlot(userId)
+                    _switchError.value = "That account’s session expired. Sign in again."
+                    return@withLock
+                }
+                activateLocal(slot.copy(lastUsedAt = System.currentTimeMillis()))
+                persist(_accounts.value.map {
+                    if (it.userId == slot.userId) it.copy(lastUsedAt = System.currentTimeMillis()) else it
+                }.sortedByDescending { it.lastUsedAt }, slot.userId)
+                armExpiryWatch()
+                val response = AuthApi(api).me()
+                when {
+                    response.ok && response.data != null -> {
+                        val (user, access) = response.data
+                        lastKnownUser = user
+                        upsertActive(user, access, tokens ?: slot.tokens)
+                        _state.value = AuthState.SignedIn(user, access)
+                        _switchError.value = ""
+                    }
+                    response.isTransport -> {
+                        // Offline: keep the cached swap; user can use the app.
+                        _switchError.value = ""
+                    }
+                    else -> {
+                        val msg = when (response.code) {
+                            "blocked" -> response.message.ifBlank {
+                                "This account is blocked or restricted."
+                            }
+                            else -> response.message.ifBlank {
+                                "Couldn’t switch to that account."
+                            }
+                        }
+                        dropActiveAndFallback(msg)
+                    }
+                }
+            }
         }
     }
 
-    /**
-     * Ends the session because the credentials are gone. Unlike [signOut] this keeps
-     * the remembered identity and raises [sessionExpired], which is what puts the
-     * blocking sign-in sheet on screen.
-     */
-    fun expire() {
-        clearLocal()
-        _sessionExpired.value = true
-        _state.value = AuthState.SignedOut
+    /** Opens the login flow to add another account without signing out. */
+    fun beginAddAccount() {
+        _addingAccount.value = true
     }
 
-    /** Called once the user signs back in through the forced sheet. */
+    /** Closes add-account login and keeps the current session. */
+    fun cancelAddAccount() {
+        _addingAccount.value = false
+    }
+
+    /** Removes one saved account. If it was active, falls back to another or signs out. */
+    fun removeAccount(userId: Long) {
+        scope.launch {
+            switchLock.withLock {
+                val wasActive = userId == currentUserId
+                val rest = _accounts.value.filterNot { it.userId == userId }
+                if (wasActive) {
+                    val refresh = tokens?.refreshToken
+                    if (!refresh.isNullOrBlank()) {
+                        scope.launch { AuthApi(api).logout(refresh) }
+                    }
+                    if (rest.isNotEmpty()) {
+                        persist(rest, rest.first().userId)
+                        activateLocal(rest.first())
+                        armExpiryWatch()
+                        resync()
+                    } else {
+                        clearActiveLocal()
+                        persist(emptyList(), 0L)
+                        _state.value = AuthState.SignedOut
+                        _sessionExpired.value = false
+                    }
+                } else {
+                    persist(rest, currentUserId)
+                }
+            }
+        }
+    }
+
+    /** Signs out the active account only; another saved account becomes active if any. */
+    fun signOut() {
+        val id = currentUserId
+        if (id == 0L) {
+            clearActiveLocal()
+            store.clearAll()
+            _accounts.value = emptyList()
+            _state.value = AuthState.SignedOut
+            _sessionExpired.value = false
+            _addingAccount.value = false
+            return
+        }
+        removeAccount(id)
+    }
+
+    fun expire() {
+        scope.launch {
+            switchLock.withLock {
+                dropActiveAndFallback(
+                    message = "",
+                    raiseExpiryIfEmpty = true,
+                )
+            }
+        }
+    }
+
     fun dismissExpiryAfterSignIn() {
         _sessionExpired.value = false
     }
 
-    private fun clearLocal() {
+    private fun activateLocal(slot: SavedAccount) {
+        tokens = slot.tokens
+        val user = AccountUser.Empty.copy(
+            id = slot.userId,
+            username = slot.username,
+            fullName = slot.fullName,
+            email = slot.email,
+            avatarUrl = slot.avatarUrl,
+            passwordLoginActive = slot.passwordLoginActive,
+        )
+        lastKnownUser = user
+        _state.value = AuthState.SignedIn(user, slot.access)
+    }
+
+    private fun upsertActive(user: AccountUser, access: Access, tok: Tokens) {
+        val now = System.currentTimeMillis()
+        val slot = SavedAccount(
+            userId = user.id,
+            username = user.username,
+            fullName = user.fullName,
+            avatarUrl = user.avatarUrl,
+            email = user.email,
+            passwordLoginActive = user.passwordLoginActive,
+            tokens = tok,
+            access = access,
+            lastUsedAt = now,
+        )
+        val others = _accounts.value.filterNot { it.userId == user.id }
+        persist(others + slot, user.id)
+    }
+
+    private fun persist(accounts: List<SavedAccount>, activeId: Long) {
+        val ordered = accounts.sortedByDescending { it.lastUsedAt }
+        store.saveAccounts(ordered, activeId)
+        _accounts.value = ordered
+    }
+
+    private fun removeSlot(userId: Long) {
+        val rest = _accounts.value.filterNot { it.userId == userId }
+        persist(rest, if (rest.any { it.userId == currentUserId }) currentUserId else rest.firstOrNull()?.userId ?: 0L)
+    }
+
+    private suspend fun dropActiveAndFallback(message: String, raiseExpiryIfEmpty: Boolean = false) {
+        val deadId = currentUserId
+        val remembered = lastKnownUser
+        val refresh = tokens?.refreshToken
+        val rest = _accounts.value.filterNot { it.userId == deadId }
+        clearActiveLocal()
+        if (rest.isNotEmpty()) {
+            persist(rest, rest.first().userId)
+            activateLocal(rest.first())
+            armExpiryWatch()
+            if (message.isNotEmpty()) _switchError.value = message
+            resync()
+            return
+        }
+        persist(emptyList(), 0L)
+        if (!refresh.isNullOrBlank()) {
+            scope.launch { AuthApi(api).logout(refresh) }
+        }
+        if (raiseExpiryIfEmpty || message.isNotEmpty()) {
+            lastKnownUser = remembered
+            _sessionExpired.value = raiseExpiryIfEmpty
+            if (message.isNotEmpty()) _switchError.value = message
+        }
+        _state.value = AuthState.SignedOut
+    }
+
+    private fun clearActiveLocal() {
         expiryWatch?.cancel()
         expiryWatch = null
         tokens = null
-        store.clear()
     }
 
-    /**
-     * Fires [expire] when the refresh deadline is reached, even if no API call is
-     * in flight — otherwise an idle app sits signed-in forever past the TTL.
-     */
     private fun armExpiryWatch() {
         expiryWatch?.cancel()
         val deadline = tokens?.refreshExpiresAtMillis ?: return
@@ -202,17 +386,13 @@ class SessionManager internal constructor(
         }
     }
 
-    // ─── TokenSource ─────────────────────────────────────────────────────────
-
     override suspend fun accessToken(): String? {
         val current = tokens ?: return null
         if (!current.isAccessExpired(System.currentTimeMillis())) return current.accessToken
-        // Expiring soon: renew before spending a request on a token we know is dead.
         return renew(current.accessToken)
     }
 
     override suspend fun renew(staleToken: String?): String? = refreshLock.withLock {
-        // Another coroutine may have renewed while we waited for the lock.
         val current = tokens
         if (current != null && current.accessToken != staleToken &&
             !current.isAccessExpired(System.currentTimeMillis())
@@ -232,9 +412,6 @@ class SessionManager internal constructor(
                 adopt(response.data)
                 response.data.tokens.accessToken
             }
-            // Offline: keep the refresh token. The window is 72 hours, so there is
-            // plenty of room to succeed later; discarding it here would sign out
-            // every user who opened the app on a bad connection.
             response.isTransport -> null
             else -> {
                 expire()
