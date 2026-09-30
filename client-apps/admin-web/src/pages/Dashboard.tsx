@@ -16,6 +16,8 @@ export function DashboardPage() {
   const { session, appName, mediaBase, can } = useAuth()
   const navigate = useNavigate()
   const [users, setUsers] = useState<number | null>(null)
+  const [reports, setReports] = useState<number | null>(null)
+  const [reportsNew, setReportsNew] = useState<number | null>(null)
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<Hit[]>([])
   const [open, setOpen] = useState(false)
@@ -25,6 +27,7 @@ export function DashboardPage() {
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const canSearch = can('admin.manage_users')
+  const canHelp = can('admin.manage_help')
 
   useEffect(() => {
     let cancelled = false
@@ -37,6 +40,22 @@ export function DashboardPage() {
       cancelled = true
     }
   }, [])
+
+  useEffect(() => {
+    if (!canHelp) return
+    let cancelled = false
+    void (async () => {
+      const r = await get<{ items: unknown[]; total?: number; pending?: number }>('/v1/admin/support/tickets')
+      if (cancelled) return
+      if (!r.ok) return
+      if (typeof r.data.total === 'number') setReports(r.data.total)
+      else setReports((r.data.items || []).length)
+      if (typeof r.data.pending === 'number') setReportsNew(r.data.pending)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [canHelp])
 
   const search = useCallback(async (term: string) => {
     abortRef.current?.abort()
@@ -119,6 +138,21 @@ export function DashboardPage() {
           <span>Users</span>
           <strong>{users === null ? '…' : users.toLocaleString()}</strong>
         </div>
+        {canHelp ? (
+          <button
+            type="button"
+            className="overview-stat overview-stat--link"
+            onClick={() => navigate('/help')}
+          >
+            <span>Reported problems</span>
+            <strong>
+              {reports === null ? '…' : reports.toLocaleString()}
+              {reportsNew != null && reportsNew > 0 ? (
+                <em className="overview-stat-new"> · {reportsNew.toLocaleString()} new</em>
+              ) : null}
+            </strong>
+          </button>
+        ) : null}
       </div>
 
       {canSearch ? (

@@ -163,6 +163,22 @@ func (s *Store) ListSupportTicketsAdmin(ctx context.Context, status string, limi
 	return scanTickets(rows)
 }
 
+// CountSupportTickets returns how many tickets match status (empty = all).
+func (s *Store) CountSupportTickets(ctx context.Context, status string) (int64, error) {
+	status = strings.ToLower(strings.TrimSpace(status))
+	var n int64
+	var err error
+	if status == "" {
+		err = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM support_tickets`).Scan(&n)
+	} else {
+		if _, err := normalizeTicketStatus(status); err != nil {
+			return 0, err
+		}
+		err = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM support_tickets WHERE status = $1`, status).Scan(&n)
+	}
+	return n, err
+}
+
 func scanTickets(rows pgx.Rows) ([]SupportTicket, error) {
 	out := make([]SupportTicket, 0, 32)
 	for rows.Next() {

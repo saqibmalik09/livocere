@@ -2373,6 +2373,28 @@ button.chip.is-on {
   padding: 10px 12px;
 }
 
+button.overview-stat--link {
+  display: block;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+button.overview-stat--link:hover {
+  border-color: var(--accent, #6366f1);
+  background: var(--accent-soft, #eef2ff);
+}
+
+.overview-stat-new {
+  font-style: normal;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--accent, #6366f1);
+}
+
 .overview-stat span {
   display: block;
   font-size: 11px;

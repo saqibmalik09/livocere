@@ -304,7 +304,16 @@ func (h *handlers) adminSupportTicketsList(w http.ResponseWriter, r *http.Reques
 		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_status", err.Error()))
 		return
 	}
-	httpx.WriteList(w, "OK", list, "")
+	payload := map[string]any{"items": list}
+	if total, err := h.store.CountSupportTickets(r.Context(), status); err == nil {
+		payload["total"] = total
+	}
+	if status == "" {
+		if pending, err := h.store.CountSupportTickets(r.Context(), store.TicketPending); err == nil {
+			payload["pending"] = pending
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", payload)
 }
 
 func (h *handlers) adminSupportTicketStatus(w http.ResponseWriter, r *http.Request, _ principal) {
