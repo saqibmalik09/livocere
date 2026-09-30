@@ -420,6 +420,8 @@ func New(d Deps) http.Handler {
 	// Admin: frames — assign to a user, and the purchases/grants log
 	post("/v1/admin/users/{id}/frame", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.adminAssignFrame)))
 	get("/v1/admin/frame-purchases", readLimit, h.authed(h.requirePerm("finance.manage_store", h.adminFramePurchases)))
+	post("/v1/admin/frame-purchases/{id}/expire", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.adminFramePurchaseExpire)))
+	del("/v1/admin/frame-purchases/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.adminFramePurchaseRevoke)))
 
 	get("/v1/admin/reward-rules", readLimit, h.authed(h.requirePerm("finance.manage_store", h.rewardRulesList)))
 	post("/v1/admin/reward-rules", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.rewardRuleCreate)))

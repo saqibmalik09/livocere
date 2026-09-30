@@ -133,6 +133,10 @@ func frameView(f store.UserFrame, now time.Time) map[string]any {
 		v["username"] = f.Username
 		v["full_name"] = f.FullName
 	}
+	if f.CategoryTitle != "" {
+		v["category_id"] = strconv.FormatInt(f.CategoryID, 10)
+		v["category_title"] = f.CategoryTitle
+	}
 	return v
 }
 
@@ -220,8 +224,9 @@ func (h *handlers) adminAssignFrame(w http.ResponseWriter, r *http.Request, _ pr
 func (h *handlers) adminFramePurchases(w http.ResponseWriter, r *http.Request, _ principal) {
 	q := r.URL.Query()
 	before, _ := strconv.ParseInt(q.Get("before_id"), 10, 64)
+	catID, _ := strconv.ParseInt(strings.TrimSpace(q.Get("category_id")), 10, 64)
 	list, err := h.store.ListFramePurchases(r.Context(), store.FramePurchaseFilter{
-		Q: q.Get("q"), BeforeID: before, Limit: atoi(q.Get("limit")),
+		Q: q.Get("q"), Kind: q.Get("kind"), CategoryID: catID, BeforeID: before, Limit: atoi(q.Get("limit")),
 	})
 	if err != nil {
 		httpx.WriteError(w, err)
@@ -237,4 +242,43 @@ func (h *handlers) adminFramePurchases(w http.ResponseWriter, r *http.Request, _
 		next = strconv.FormatInt(list[len(list)-1].ID, 10)
 	}
 	httpx.WriteList(w, "OK", out, next)
+}
+
+func (h *handlers) adminFramePurchaseExpire(w http.ResponseWriter, r *http.Request, _ principal) {
+	id, err := pathBigID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	f, err := h.store.ExpireUserFrameNow(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			httpx.WriteError(w, httpx.E(http.StatusNotFound, "not_found", "That purchase is gone."))
+			return
+		}
+		if errors.Is(err, store.ErrFrameUnavailable) {
+			httpx.WriteError(w, httpx.E(http.StatusConflict, "already_expired", "That item is already expired."))
+			return
+		}
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Expired.", frameView(f, time.Now()))
+}
+
+func (h *handlers) adminFramePurchaseRevoke(w http.ResponseWriter, r *http.Request, _ principal) {
+	id, err := pathBigID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if err := h.store.RevokeUserFrame(r.Context(), id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			httpx.WriteError(w, httpx.E(http.StatusNotFound, "not_found", "That purchase is gone."))
+			return
+		}
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Revoked.", map[string]any{})
 }

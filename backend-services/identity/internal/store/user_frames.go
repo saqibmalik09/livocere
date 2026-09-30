@@ -88,8 +88,10 @@ type UserFrame struct {
 	AssetKey   string `json:"asset_key"`
 	AssetMime  string `json:"asset_mime"`
 	// Joined for the admin log.
-	Username string `json:"username,omitempty"`
-	FullName string `json:"full_name,omitempty"`
+	Username      string `json:"username,omitempty"`
+	FullName      string `json:"full_name,omitempty"`
+	CategoryID    int64  `json:"category_id,string,omitempty"`
+	CategoryTitle string `json:"category_title,omitempty"`
 }
 
 // Expired is a read-time judgement; nothing runs a clock over the table.
@@ -444,11 +446,14 @@ func (s *Store) ActiveItems(ctx context.Context, ids []int64) (map[int64]map[str
 	return out, rows.Err()
 }
 
-// FramePurchaseFilter pages the dashboard log. Newest first.
+// FramePurchaseFilter pages the dashboard log. Newest first; category/kind
+// narrow the shop mix so frames are not dumped in with badges.
 type FramePurchaseFilter struct {
-	Q        string // username / full name prefix
-	BeforeID int64
-	Limit    int
+	Q          string // username / full name prefix
+	Kind       string
+	CategoryID int64
+	BeforeID   int64
+	Limit      int
 }
 
 // ListFramePurchases is the dashboard's log: who holds what, since when, for
@@ -457,20 +462,35 @@ func (s *Store) ListFramePurchases(ctx context.Context, f FramePurchaseFilter) (
 	if f.Limit <= 0 || f.Limit > 100 {
 		f.Limit = 50
 	}
-	args := make([]any, 0, 3)
-	where := make([]string, 0, 2)
+	args := make([]any, 0, 6)
+	where := make([]string, 0, 4)
 	if q := strings.TrimSpace(f.Q); q != "" {
 		args = append(args, strings.ToLower(q)+"%")
 		n := strconv.Itoa(len(args))
 		where = append(where, "(lower(u.username) LIKE $"+n+" OR lower(coalesce(p.full_name,'')) LIKE $"+n+")")
 	}
+	if k := strings.ToLower(strings.TrimSpace(f.Kind)); k != "" {
+		args = append(args, k)
+		where = append(where, "f.kind = $"+strconv.Itoa(len(args)))
+	}
+	if f.CategoryID > 0 {
+		args = append(args, f.CategoryID)
+		n := strconv.Itoa(len(args))
+		where = append(where, `(i.category_id = $`+n+` OR i.category_id IN (
+			SELECT id FROM store_categories WHERE parent_id = $`+n+`))`)
+	}
 	if f.BeforeID > 0 {
 		args = append(args, f.BeforeID)
 		where = append(where, "f.id < $"+strconv.Itoa(len(args)))
 	}
-	sql := `SELECT ` + userFrameCols + `, u.username, coalesce(p.full_name,'')
+	sql := `SELECT ` + userFrameCols + `, u.username, coalesce(p.full_name,''),
+	               i.category_id,
+	               CASE WHEN parent.title IS NULL OR parent.title = '' THEN c.title
+	                    ELSE parent.title || ' / ' || c.title END
 	        FROM user_frames f
 	        JOIN store_items i ON i.id = f.item_id
+	        JOIN store_categories c ON c.id = i.category_id
+	        LEFT JOIN store_categories parent ON parent.id = c.parent_id
 	        JOIN users u ON u.id = f.user_id
 	        LEFT JOIN profiles p ON p.user_id = u.id`
 	if len(where) > 0 {
@@ -485,14 +505,54 @@ func (s *Store) ListFramePurchases(ctx context.Context, f FramePurchaseFilter) (
 	defer rows.Close()
 	out := make([]UserFrame, 0, f.Limit)
 	for rows.Next() {
-		var f UserFrame
-		if err := rows.Scan(&f.ID, &f.UserID, &f.ItemID, &f.Kind, &f.Source, &f.PricePaid, &f.Days, &f.Active, &f.ExpiresAt, &f.CreatedAt,
-			&f.ItemTitle, &f.PreviewKey, &f.AssetKey, &f.AssetMime, &f.Username, &f.FullName); err != nil {
+		var row UserFrame
+		if err := rows.Scan(&row.ID, &row.UserID, &row.ItemID, &row.Kind, &row.Source, &row.PricePaid, &row.Days, &row.Active, &row.ExpiresAt, &row.CreatedAt,
+			&row.ItemTitle, &row.PreviewKey, &row.AssetKey, &row.AssetMime, &row.Username, &row.FullName,
+			&row.CategoryID, &row.CategoryTitle); err != nil {
 			return nil, err
 		}
-		out = append(out, f)
+		out = append(out, row)
 	}
 	return out, rows.Err()
+}
+
+// ExpireUserFrameNow ends a grant immediately: it stays on the log as expired
+// and is taken off the wear slot.
+func (s *Store) ExpireUserFrameNow(ctx context.Context, id int64) (UserFrame, error) {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE user_frames
+		 SET expires_at = now(), active = FALSE
+		 WHERE id = $1 AND (expires_at IS NULL OR expires_at > now())`, id)
+	if err != nil {
+		return UserFrame{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		if _, err := s.GetUserFrame(ctx, id); err != nil {
+			return UserFrame{}, err
+		}
+		return UserFrame{}, ErrFrameUnavailable
+	}
+	return s.GetUserFrame(ctx, id)
+}
+
+// RevokeUserFrame removes the grant entirely. Coins already paid stay paid.
+func (s *Store) RevokeUserFrame(ctx context.Context, id int64) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	tag, err := tx.Exec(ctx, `UPDATE user_frames SET active = FALSE WHERE id = $1`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM user_frames WHERE id = $1`, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 var _ = pgx.ErrNoRows
