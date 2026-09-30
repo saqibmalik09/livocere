@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { get, patch, post } from '../lib/api'
+import { get } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
-import { Card, Field } from '../ui/Field'
+import { Card } from '../ui/Field'
 import { Loader } from '../ui/Loader'
 
 type Hit = {
@@ -37,191 +37,21 @@ type Hit = {
   created_at: string
 }
 
-type Device = {
-  device_id: string
-  platform: number
-  model: string
-  key_hash_prefix: string
-  account_count: number
-  banned: boolean
-  last_seen: string
-}
-
-type DeviceUser = {
-  id: string
-  username: string
-  full_name: string
-  avatar_url: string
-  state: number
-}
-
 type ListResp<T> = { items: T[] }
 
-type FrameCat = { id: string; title: string; status: number }
-
-type FrameItemRow = {
-  item: { id: string; category_id: string; kind: string; title: string; preview_key: string; status: number }
-  prices: Array<{ days: number; coin_price: number }>
-}
-
-const frameDayLabel = (d: number) =>
-  d === 0 ? 'Permanent' : d === 1 ? '1 day' : d === 7 ? '1 week' : d === 30 ? '1 month' : d === 90 ? '3 months' : `${d} days`
-
-const itemKindLabel = (k: string) =>
-  k === 'frame' ? 'Frame' : k === 'vip' ? 'VIP' : k === 'entrance' ? 'Entrance' : k === 'bubble' ? 'Bubble' : k === 'badge' ? 'Badge' : k || 'Frame'
-
-function parseWhole(raw: string): number | null {
-  const t = raw.trim()
-  if (!/^\d+$/.test(t)) return null
-  const n = Number(t)
-  if (!Number.isSafeInteger(n) || n < 0) return null
-  return n
-}
-
-function changeHint(next: number, current: number, unit: string) {
-  const d = next - current
-  if (d === 0) return `No change — stays at ${current.toLocaleString()} ${unit}`
-  if (d > 0) return `Will add ${d.toLocaleString()} ${unit} → ${next.toLocaleString()}`
-  return `Will remove ${Math.abs(d).toLocaleString()} ${unit} → ${next.toLocaleString()}`
-}
-
-/**
- * Grant a store item (frame, badge, entrance…) from the dashboard:
- * category → item → duration → assign. The grant is free (source=admin), the
- * user wears it at once, and it shows up both in their own listing and on the
- * Store purchases log.
- */
-function AssignFrameCard({ userId }: { userId: string }) {
-  const { mediaBase } = useAuth()
-  const [cats, setCats] = useState<FrameCat[]>([])
-  const [rows, setRows] = useState<FrameItemRow[]>([])
-  const [catId, setCatId] = useState('')
-  const [itemId, setItemId] = useState('')
-  const [days, setDays] = useState<string>('')
-  const [customDays, setCustomDays] = useState('7')
-  const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState('')
-  const [err, setErr] = useState('')
-
-  useEffect(() => {
-    void (async () => {
-      const [c, i] = await Promise.all([
-        get<ListResp<FrameCat>>('/v1/admin/store-categories?status=1'),
-        get<ListResp<FrameItemRow>>('/v1/admin/store-items?status=1'),
-      ])
-      if (c.ok) setCats(c.data.items || [])
-      if (i.ok) setRows(i.data.items || [])
-    })()
-  }, [])
-
-  const inCat = rows.filter((r) => !catId || r.item.category_id === catId)
-  const picked = rows.find((r) => r.item.id === itemId)
-  const previewUrl = picked?.item.preview_key ? mediaUrl(mediaBase, picked.item.preview_key) : ''
-  const effectiveDays = days === 'custom' ? Math.max(0, Number(customDays) || 0) : Number(days)
-
-  const assign = async () => {
-    if (!picked || days === '') return
-    setBusy(true)
-    setErr('')
-    setMsg('')
-    const r = await post(`/v1/admin/users/${userId}/frame`, { item_id: picked.item.id, days: effectiveDays })
-    setBusy(false)
-    if (!r.ok) {
-      setErr(r.message)
-      return
-    }
-    setMsg(`Assigned “${picked.item.title}” for ${frameDayLabel(effectiveDays)}.`)
-  }
-
-  return (
-    <Card title="Assign store item">
-      {err ? <div className="err-banner">{err}</div> : null}
-      {msg ? <div className="ok-banner">{msg}</div> : null}
-      <div className="accounts-stack-fields">
-        <label className="field-label">
-          Category
-          <select
-            className="accounts-select"
-            value={catId}
-            onChange={(e) => {
-              setCatId(e.target.value)
-              setItemId('')
-            }}
-          >
-            <option value="">All categories</option>
-            {cats.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.title}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field-label">
-          Item
-          <select
-            className="accounts-select"
-            value={itemId}
-            onChange={(e) => {
-              setItemId(e.target.value)
-              setDays('')
-            }}
-          >
-            <option value="">Choose an item…</option>
-            {inCat.map((r) => (
-              <option key={r.item.id} value={r.item.id}>
-                {itemKindLabel(r.item.kind)} — {r.item.title}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field-label">
-          Duration
-          <select
-            className="accounts-select"
-            value={days}
-            onChange={(e) => setDays(e.target.value)}
-            disabled={!picked}
-          >
-            <option value="">Choose duration…</option>
-            {(picked?.prices || []).map((p) => (
-              <option key={p.days} value={String(p.days)}>
-                {frameDayLabel(p.days)}
-              </option>
-            ))}
-            <option value="custom">Custom days…</option>
-          </select>
-        </label>
-        {days === 'custom' ? (
-          <Field
-            label="Days (0 = permanent)"
-            type="number"
-            min={0}
-            value={customDays}
-            onChange={(e) => setCustomDays(e.target.value)}
-          />
-        ) : null}
-      </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 10, flexWrap: 'wrap' }}>
-        {previewUrl ? (
-          <img src={previewUrl} alt="" style={{ width: 44, height: 44, borderRadius: '50%', objectFit: 'cover' }} />
-        ) : null}
-        <Button size="sm" loading={busy} disabled={!picked || days === ''} onClick={() => void assign()}>
-          Assign frame
-        </Button>
-      </div>
-      <p className="muted" style={{ fontSize: 12, marginBottom: 0 }}>
-        Free grant — no coins move. The user wears it at once and it is logged under Store purchases.
-      </p>
-    </Card>
-  )
-}
-
 const genderLabel = (g: number) => (['—', 'Male', 'Female', 'Prefer not'][g] ?? '—')
-const platformLabel = (p: number) => (['?', 'Android', 'iOS', 'Web'][p] ?? '?')
 const stateLabel = (h: Hit) => {
   if (h.banned || h.state === 2) return 'Banned'
   if (h.state === 3) return 'Deleted'
   return 'Active'
+}
+
+function ToolIcon({ d }: { d: string }) {
+  return (
+    <svg className="accounts-tool-svg" viewBox="0 0 24 24" aria-hidden>
+      <path fill="currentColor" d={d} />
+    </svg>
+  )
 }
 
 export function AccountsPage() {
@@ -234,20 +64,8 @@ export function AccountsPage() {
   const [highlight, setHighlight] = useState(0)
 
   const [user, setUser] = useState<Hit | null>(null)
-  const [devices, setDevices] = useState<Device[]>([])
-  const [deviceUsers, setDeviceUsers] = useState<DeviceUser[] | null>(null)
-  const [deviceTitle, setDeviceTitle] = useState('')
-
   const [error, setError] = useState('')
-  const [ok, setOk] = useState('')
-  const [busy, setBusy] = useState(false)
   const [loadingUser, setLoadingUser] = useState(false)
-
-  const [editCoins, setEditCoins] = useState('')
-  const [editBeans, setEditBeans] = useState('')
-  const [diamondOpen, setDiamondOpen] = useState(false)
-  const [editDiamonds, setEditDiamonds] = useState('')
-  const [banReason, setBanReason] = useState('')
 
   const wrapRef = useRef<HTMLDivElement>(null)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -295,36 +113,16 @@ export function AccountsPage() {
     return () => document.removeEventListener('mousedown', onDoc)
   }, [])
 
-  useEffect(() => {
-    if (!diamondOpen) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDiamondOpen(false)
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [diamondOpen])
-
   const loadUser = async (h: Hit) => {
     setSuggestOpen(false)
     setQ(`@${h.username}`)
     setSuggestions([])
     setUser(h)
-    setOk('')
     setError('')
-    setDeviceUsers(null)
-    setEditCoins(String(h.coins))
-    setEditBeans(String(h.beans))
-    setDiamondOpen(false)
-    setBanReason('')
     setLoadingUser(true)
-    // Re-fetch by id for freshest data
     const r = await get<ListResp<Hit>>(`/v1/admin/users/search?q=${encodeURIComponent(h.id)}&limit=3`)
     const fresh = r.ok ? r.data.items?.find((x) => x.id === h.id) || h : h
     setUser(fresh)
-    setEditCoins(String(fresh.coins))
-    setEditBeans(String(fresh.beans))
-    const d = await get<ListResp<Device>>(`/v1/admin/users/${fresh.id}/devices`)
-    setDevices(d.ok ? d.data.items || [] : [])
     setLoadingUser(false)
   }
 
@@ -344,40 +142,8 @@ export function AccountsPage() {
     return () => {
       cancelled = true
     }
-    // Open once from Overview search (?id=).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-
-  const reloadUser = async () => {
-    if (!user) return
-    const r = await get<ListResp<Hit>>(`/v1/admin/users/search?q=${encodeURIComponent(user.id)}&limit=3`)
-    if (r.ok) {
-      const fresh = r.data.items?.find((x) => x.id === user.id)
-      if (fresh) {
-        setUser(fresh)
-        setEditCoins(String(fresh.coins))
-        setEditBeans(String(fresh.beans))
-        if (diamondOpen) setEditDiamonds(String(fresh.diamonds))
-      }
-    }
-    const d = await get<ListResp<Device>>(`/v1/admin/users/${user.id}/devices`)
-    if (d.ok) setDevices(d.data.items || [])
-  }
-
-  const act = async (fn: () => Promise<{ ok: boolean; message: string }>, success: string) => {
-    setBusy(true)
-    setError('')
-    setOk('')
-    const r = await fn()
-    setBusy(false)
-    if (!r.ok) {
-      setError(r.message)
-      return false
-    }
-    setOk(success)
-    await reloadUser()
-    return true
-  }
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (!suggestOpen || suggestions.length === 0) {
@@ -402,23 +168,7 @@ export function AccountsPage() {
     }
   }
 
-  const openDeviceUsers = async (d: Device) => {
-    setDeviceTitle(`${platformLabel(d.platform)} ${d.model || ''} · ${d.account_count} accounts`)
-    const r = await get<ListResp<DeviceUser>>(`/v1/admin/devices/${d.device_id}/users`)
-    if (!r.ok) {
-      setError(r.message)
-      return
-    }
-    setDeviceUsers(r.data.items || [])
-  }
-
   const face = user ? mediaUrl(mediaBase, user.avatar_url) : ''
-  const nextCoins = parseWhole(editCoins)
-  const nextBeans = parseWhole(editBeans)
-  const nextDiamonds = parseWhole(editDiamonds)
-  const coinsDelta = user && nextCoins !== null ? nextCoins - user.coins : 0
-  const beansDelta = user && nextBeans !== null ? nextBeans - user.beans : 0
-  const diamondsDelta = user && nextDiamonds !== null ? nextDiamonds - user.diamonds : 0
 
   return (
     <div className="accounts-page">
@@ -494,13 +244,12 @@ export function AccountsPage() {
           ) : null}
         </div>
         {error ? <div className="err-banner" style={{ marginTop: 12 }}>{error}</div> : null}
-        {ok ? <div className="ok-banner" style={{ marginTop: 12 }}>{ok}</div> : null}
       </Card>
 
       {!user ? (
         <Card>
           <p className="muted" style={{ margin: 0, textAlign: 'center', padding: '28px 12px' }}>
-            Type above and pick a result to open wallet, ban, devices, and store grants.
+            Type above and pick a result to open the account.
           </p>
         </Card>
       ) : loadingUser && !user.id ? (
@@ -509,7 +258,6 @@ export function AccountsPage() {
         </div>
       ) : (
         <div className="accounts-detail">
-          {/* Header */}
           <Card>
             <div className="accounts-hero">
               {face ? (
@@ -542,7 +290,30 @@ export function AccountsPage() {
               </Button>
             </div>
 
-            <div className="accounts-wallet-row">
+            <div className="accounts-tool-row" role="navigation" aria-label="Account tools">
+              {can('finance.adjust_wallet') ? (
+                <Link className="accounts-tool" to={`/accounts/${user.id}/balance`} title="Edit balance">
+                  <ToolIcon d="M3 6.75A2.75 2.75 0 0 1 5.75 4h12.5A2.75 2.75 0 0 1 21 6.75v10.5A2.75 2.75 0 0 1 18.25 20H5.75A2.75 2.75 0 0 1 3 17.25V6.75Zm2.75-.25a.25.25 0 0 0-.25.25v1.5h13v-1.5a.25.25 0 0 0-.25-.25H5.75ZM4.5 10v7.25c0 .138.112.25.25.25h14.5a.25.25 0 0 0 .25-.25V10H4.5Zm8.25 4.25a.75.75 0 0 1 .75-.75h3.5a.75.75 0 0 1 0 1.5h-3.5a.75.75 0 0 1-.75-.75Z" />
+                  <span>Balance</span>
+                </Link>
+              ) : null}
+              {can('finance.manage_store') ? (
+                <Link className="accounts-tool" to={`/accounts/${user.id}/store`} title="Assign store">
+                  <ToolIcon d="M4.5 6.75A2.25 2.25 0 0 1 6.75 4.5h10.5A2.25 2.25 0 0 1 19.5 6.75v1.5h-15v-1.5ZM4.5 9.75h15v8.75A2.25 2.25 0 0 1 17.25 20.75H6.75A2.25 2.25 0 0 1 4.5 18.5V9.75Zm4.5 2.5a.75.75 0 0 0 0 1.5h6a.75.75 0 0 0 0-1.5h-6Z" />
+                  <span>Store</span>
+                </Link>
+              ) : null}
+              <Link className="accounts-tool" to={`/accounts/${user.id}/moderation`} title="Moderation">
+                <ToolIcon d="M12 2.25 4.5 5.25v5.4c0 4.72 3.16 9.08 7.5 10.35 4.34-1.27 7.5-5.63 7.5-10.35V5.25L12 2.25Zm0 3.1 5.25 2.1v3.2c0 3.62-2.33 6.95-5.25 8.05-2.92-1.1-5.25-4.43-5.25-8.05v-3.2L12 5.35Z" />
+                <span>Moderation</span>
+              </Link>
+              <Link className="accounts-tool" to={`/accounts/${user.id}/devices`} title="Devices">
+                <ToolIcon d="M7.5 3.75A1.75 1.75 0 0 0 5.75 5.5v13c0 .97.78 1.75 1.75 1.75h9A1.75 1.75 0 0 0 18.25 18.5v-13A1.75 1.75 0 0 0 16.5 3.75h-9ZM7.25 5.5c0-.138.112-.25.25-.25h9c.138 0 .25.112.25.25v13a.25.25 0 0 1-.25.25h-9a.25.25 0 0 1-.25-.25v-13Zm4 12.25a.75.75 0 0 0 0 1.5h1.5a.75.75 0 0 0 0-1.5h-1.5Z" />
+                <span>Devices</span>
+              </Link>
+            </div>
+
+            <div className="accounts-wallet-row accounts-wallet-row--compact">
               <div className="accounts-wallet-stat">
                 <span className="muted">Coins</span>
                 <strong>{user.coins.toLocaleString()}</strong>
@@ -551,21 +322,9 @@ export function AccountsPage() {
                 <span className="muted">Beans</span>
                 <strong>{user.beans.toLocaleString()}</strong>
               </div>
-              <div className="accounts-wallet-stat accounts-wallet-stat--wide">
+              <div className="accounts-wallet-stat">
                 <span className="muted">Diamonds</span>
                 <strong>{user.diamonds.toLocaleString()}</strong>
-                {can('finance.adjust_wallet') ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      setEditDiamonds(String(user.diamonds))
-                      setDiamondOpen(true)
-                    }}
-                  >
-                    Edit diamonds
-                  </Button>
-                ) : null}
               </div>
             </div>
 
@@ -586,334 +345,46 @@ export function AccountsPage() {
                 <span className="muted">Posts</span>
                 <strong>{user.post_count}</strong>
               </Link>
-              <div>
+              <Link className="accounts-stat-link" to={`/accounts/${user.id}/devices`}>
                 <span className="muted">Devices</span>
                 <strong>{user.device_count}</strong>
-              </div>
+              </Link>
             </div>
           </Card>
 
-          {/* Profile facts */}
-          <div className="accounts-grid">
-            <Card title="Profile">
-              <dl className="accounts-dl">
-                <dt>Email</dt>
-                <dd>{user.email || '—'}</dd>
-                <dt>Phone</dt>
-                <dd>{user.phone || '—'}</dd>
-                <dt>Gender</dt>
-                <dd>{genderLabel(user.gender)}</dd>
-                <dt>Joined</dt>
-                <dd>{new Date(user.created_at).toLocaleString()}</dd>
-                <dt>Screenshots</dt>
-                <dd>{user.allow_screenshots ? 'Allowed' : 'Blocked'}</dd>
-                <dt>Referral codes</dt>
-                <dd>{user.referral_codes?.length ? user.referral_codes.join(', ') : '—'}</dd>
-                <dt>Referred by</dt>
-                <dd>
-                  {user.referred_by_username ? (
-                    <>
-                      @{user.referred_by_username}
-                      {user.referred_by_name ? ` (${user.referred_by_name})` : ''}
-                      {user.code_used ? ` · code ${user.code_used}` : ''}
-                    </>
-                  ) : (
-                    '—'
-                  )}
-                </dd>
-              </dl>
-              <Link to={`/users/${user.id}`} className="accounts-link">
-                Open classic profile page →
-              </Link>
-            </Card>
-
-            {can('finance.adjust_wallet') ? (
-              <div className="accounts-span-2">
-              <Card title="Edit balance">
-                <p className="muted" style={{ marginTop: 0, fontSize: 12 }}>
-                  Fields open with the current totals. Raise a number to add, lower it to remove. Diamonds are edited from the wallet row above.
-                </p>
-                <div className="accounts-wallet-edit">
-                  <Field
-                    label={`Coins — now ${user.coins.toLocaleString()}`}
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={editCoins}
-                    onChange={(e) => setEditCoins(e.target.value)}
-                    hint={nextCoins === null ? 'Enter a whole number 0 or more.' : changeHint(nextCoins, user.coins, 'coins')}
-                    error={editCoins !== '' && nextCoins === null ? 'Invalid amount' : undefined}
-                  />
-                  <Field
-                    label={`Beans — now ${user.beans.toLocaleString()}`}
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={editBeans}
-                    onChange={(e) => setEditBeans(e.target.value)}
-                    hint={nextBeans === null ? 'Enter a whole number 0 or more.' : changeHint(nextBeans, user.beans, 'beans')}
-                    error={editBeans !== '' && nextBeans === null ? 'Invalid amount' : undefined}
-                  />
-                </div>
-                <Button
-                  size="sm"
-                  loading={busy}
-                  style={{ marginTop: 10 }}
-                  disabled={nextCoins === null || nextBeans === null || (coinsDelta === 0 && beansDelta === 0)}
-                  onClick={() =>
-                    void act(
-                      () =>
-                        post(`/v1/admin/users/${user.id}/wallet`, {
-                          coins: coinsDelta,
-                          diamonds: 0,
-                          beans: beansDelta,
-                        }),
-                      'Balance updated.',
-                    )
-                  }
-                >
-                  Save coins & beans
-                </Button>
-              </Card>
-              </div>
-            ) : null}
-
-            {can('finance.manage_store') ? (
-              <div className="accounts-span-2">
-                <AssignFrameCard userId={user.id} />
-              </div>
-            ) : null}
-
-            <Card title="Moderation">
-              <div className="accounts-actions">
-                {can('mod.ban_user') ? (
-                  user.banned || user.state === 2 ? (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      loading={busy}
-                      onClick={() => void act(() => post(`/v1/admin/users/${user.id}/unban`, {}), 'User unbanned.')}
-                    >
-                      Unban account
-                    </Button>
-                  ) : (
-                    <>
-                      <Field
-                        label="Ban reason"
-                        value={banReason}
-                        onChange={(e) => setBanReason(e.target.value)}
-                        placeholder="Optional"
-                      />
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        loading={busy}
-                        onClick={() =>
-                          void act(
-                            () => post(`/v1/admin/users/${user.id}/ban`, { reason: banReason || 'Banned by admin' }),
-                            'User banned.',
-                          )
-                        }
-                      >
-                        Ban account
-                      </Button>
-                    </>
-                  )
-                ) : null}
-
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  loading={busy}
-                  onClick={() =>
-                    void act(
-                      () => patch(`/v1/admin/users/${user.id}/screenshots`, { allow: !user.allow_screenshots }),
-                      user.allow_screenshots ? 'Screenshots disallowed.' : 'Screenshots allowed.',
-                    )
-                  }
-                >
-                  {user.allow_screenshots ? 'Disallow screenshots' : 'Allow screenshots'}
-                </Button>
-              </div>
-              {user.ban_reason ? <p className="muted" style={{ fontSize: 12, marginBottom: 0 }}>Ban note: {user.ban_reason}</p> : null}
-            </Card>
-          </div>
-
-          <Card title={`Devices (${devices.length})`}>
-            {devices.length === 0 ? (
-              <p className="muted" style={{ margin: 0 }}>
-                No devices linked.
-              </p>
-            ) : (
-              <div className="accounts-devices">
-                {devices.map((d) => (
-                  <div key={d.device_id} className="accounts-device">
-                    <div>
-                      <strong>
-                        {platformLabel(d.platform)}
-                        {d.model ? ` · ${d.model}` : ''}
-                      </strong>
-                      <div className="muted">
-                        {d.key_hash_prefix}… · {d.account_count} accounts on this device
-                        {d.banned ? ' · banned' : ''}
-                      </div>
-                    </div>
-                    <div className="accounts-device-btns">
-                      <Button size="sm" variant="ghost" onClick={() => void openDeviceUsers(d)}>
-                        View accounts
-                      </Button>
-                      {can('mod.ban_device') ? (
-                        d.banned ? (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            loading={busy}
-                            onClick={() =>
-                              void act(() => post(`/v1/admin/devices/${d.device_id}/unban`, {}), 'Device unbanned.')
-                            }
-                          >
-                            Unban device
-                          </Button>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            loading={busy}
-                            onClick={() =>
-                              void act(
-                                () => post(`/v1/admin/devices/${d.device_id}/ban`, { reason: 'Banned from admin' }),
-                                'Device banned.',
-                              )
-                            }
-                          >
-                            Ban device
-                          </Button>
-                        )
-                      ) : null}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {deviceUsers ? (
-              <div className="accounts-device-users">
-                <div className="accounts-device-users-head">
-                  <strong>{deviceTitle}</strong>
-                  <Button size="sm" variant="ghost" onClick={() => setDeviceUsers(null)}>
-                    Close
-                  </Button>
-                </div>
-                <ul className="accounts-device-user-list">
-                  {deviceUsers.map((u) => (
-                    <li key={u.id}>
-                      <button
-                        type="button"
-                        className="accounts-device-user"
-                        onClick={() =>
-                          void loadUser({
-                            id: u.id,
-                            username: u.username,
-                            full_name: u.full_name,
-                            avatar_url: u.avatar_url,
-                            email: '',
-                            phone: '',
-                            gender: 0,
-                            state: u.state,
-                            banned: u.state === 2,
-                            follower_count: 0,
-                            following_count: 0,
-                            coins: 0,
-                            diamonds: 0,
-                            beans: 0,
-                            allow_screenshots: true,
-                            video_count: 0,
-                            post_count: 0,
-                            role_slugs: [],
-                            role_names: [],
-                            referral_codes: [],
-                            device_count: 0,
-                            max_device_accounts: 0,
-                            created_at: new Date().toISOString(),
-                          })
-                        }
-                      >
-                        <span>
-                          <strong>@{u.username}</strong>
-                          <span className="muted"> {u.full_name}</span>
-                        </span>
-                        <span className={`status-pill ${u.state === 2 ? 'off' : 'on'}`}>
-                          {u.state === 2 ? 'Banned' : u.state === 3 ? 'Deleted' : 'Active'}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
+          <Card title="Profile">
+            <dl className="accounts-dl">
+              <dt>Email</dt>
+              <dd>{user.email || '—'}</dd>
+              <dt>Phone</dt>
+              <dd>{user.phone || '—'}</dd>
+              <dt>Gender</dt>
+              <dd>{genderLabel(user.gender)}</dd>
+              <dt>Joined</dt>
+              <dd>{new Date(user.created_at).toLocaleString()}</dd>
+              <dt>Screenshots</dt>
+              <dd>{user.allow_screenshots ? 'Allowed' : 'Blocked'}</dd>
+              <dt>Referral codes</dt>
+              <dd>{user.referral_codes?.length ? user.referral_codes.join(', ') : '—'}</dd>
+              <dt>Referred by</dt>
+              <dd>
+                {user.referred_by_username ? (
+                  <>
+                    @{user.referred_by_username}
+                    {user.referred_by_name ? ` (${user.referred_by_name})` : ''}
+                    {user.code_used ? ` · code ${user.code_used}` : ''}
+                  </>
+                ) : (
+                  '—'
+                )}
+              </dd>
+            </dl>
+            <Link to={`/users/${user.id}`} className="accounts-link">
+              Open classic profile page →
+            </Link>
           </Card>
         </div>
       )}
-
-      {diamondOpen && user ? (
-        <div
-          className="admin-modal-backdrop"
-          role="presentation"
-          onClick={() => setDiamondOpen(false)}
-        >
-          <div
-            className="admin-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="diamond-modal-title"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2 id="diamond-modal-title">Edit diamonds</h2>
-            <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
-              Current balance is {user.diamonds.toLocaleString()} diamonds. Raise to add, lower to remove.
-            </p>
-            <Field
-              label="Diamonds"
-              type="number"
-              min={0}
-              step={1}
-              value={editDiamonds}
-              onChange={(e) => setEditDiamonds(e.target.value)}
-              hint={
-                nextDiamonds === null
-                  ? 'Enter a whole number 0 or more.'
-                  : changeHint(nextDiamonds, user.diamonds, 'diamonds')
-              }
-              error={editDiamonds !== '' && nextDiamonds === null ? 'Invalid amount' : undefined}
-            />
-            <div className="admin-modal-actions">
-              <Button size="sm" variant="ghost" onClick={() => setDiamondOpen(false)}>
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                loading={busy}
-                disabled={nextDiamonds === null || diamondsDelta === 0}
-                onClick={() =>
-                  void act(
-                    () =>
-                      post(`/v1/admin/users/${user.id}/wallet`, {
-                        coins: 0,
-                        diamonds: diamondsDelta,
-                        beans: 0,
-                      }),
-                    'Diamonds updated.',
-                  ).then((saved) => {
-                    if (saved) setDiamondOpen(false)
-                  })
-                }
-              >
-                Save diamonds
-              </Button>
-            </div>
-          </div>
-        </div>
-      ) : null}
     </div>
   )
 }

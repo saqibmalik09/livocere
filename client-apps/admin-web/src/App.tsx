@@ -37,6 +37,16 @@ const AccountFollowersPage = lazy(() =>
 const AccountFollowingPage = lazy(() =>
   import('./pages/AccountBrowse').then((m) => ({ default: m.AccountFollowingPage })),
 )
+const AccountBalancePage = lazy(() =>
+  import('./pages/AccountTools').then((m) => ({ default: m.AccountBalancePage })),
+)
+const AccountStorePage = lazy(() => import('./pages/AccountTools').then((m) => ({ default: m.AccountStorePage })))
+const AccountModerationPage = lazy(() =>
+  import('./pages/AccountTools').then((m) => ({ default: m.AccountModerationPage })),
+)
+const AccountDevicesPage = lazy(() =>
+  import('./pages/AccountTools').then((m) => ({ default: m.AccountDevicesPage })),
+)
 const GiftsPage = lazy(() => import('./pages/Gifts').then((m) => ({ default: m.GiftsPage })))
 const StickersPage = lazy(() => import('./pages/Stickers').then((m) => ({ default: m.StickersPage })))
 const BannersPage = lazy(() => import('./pages/Banners').then((m) => ({ default: m.BannersPage })))
@@ -138,6 +148,38 @@ function AppRoutes() {
             element={
               <RequirePerm perm="admin.manage_users">
                 <AccountFollowingPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="accounts/:id/balance"
+            element={
+              <RequirePerm perm="admin.manage_users">
+                <AccountBalancePage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="accounts/:id/store"
+            element={
+              <RequirePerm perm="admin.manage_users">
+                <AccountStorePage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="accounts/:id/moderation"
+            element={
+              <RequirePerm perm="admin.manage_users">
+                <AccountModerationPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="accounts/:id/devices"
+            element={
+              <RequirePerm perm="admin.manage_users">
+                <AccountDevicesPage />
               </RequirePerm>
             }
           />

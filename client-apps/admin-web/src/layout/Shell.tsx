@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
-import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { mediaUrl, useAuth } from '../lib/auth'
-import { Button } from '../ui/Button'
 
 type NavLeaf = {
   to: string
@@ -81,7 +80,6 @@ const NAV: NavEntry[] = [
   },
   { kind: 'link', to: '/network', label: 'My network', perm: 'admin.view_network' },
   { kind: 'link', to: '/settings', label: 'Settings', perm: 'admin.manage_settings' },
-  { kind: 'link', to: '/profile', label: 'Profile' },
 ]
 
 const COLLAPSE_KEY = 'xani.admin.sidebarCollapsed'
@@ -107,6 +105,8 @@ export function Shell() {
   const [open, setOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSE_KEY) === '1')
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(loadOpenGroups)
+  const [accountOpen, setAccountOpen] = useState(false)
+  const accountRef = useRef<HTMLDivElement>(null)
   const user = session?.user
   const face = mediaUrl(mediaBase, user?.avatar_url || '')
 
@@ -131,6 +131,22 @@ export function Shell() {
       document.body.style.overflow = prev
     }
   }, [open])
+
+  useEffect(() => {
+    if (!accountOpen) return
+    const onDoc = (e: MouseEvent) => {
+      if (!accountRef.current?.contains(e.target as Node)) setAccountOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAccountOpen(false)
+    }
+    document.addEventListener('mousedown', onDoc)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDoc)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [accountOpen])
 
   const entries = useMemo(() => {
     return NAV.map((entry) => {
@@ -242,12 +258,6 @@ export function Shell() {
             )
           })}
         </nav>
-
-        <div className="admin-sidebar-foot">
-          <Button variant="ghost" size="sm" onClick={() => logout()} style={{ justifyContent: 'flex-start', width: '100%' }}>
-            Sign out
-          </Button>
-        </div>
       </aside>
 
       <div className="admin-main">
@@ -262,18 +272,49 @@ export function Shell() {
             <span className="admin-burger" data-open={open ? '1' : '0'} />
           </button>
           <div style={{ flex: 1 }} />
-          <div className="admin-userchip">
-            <div className="admin-userchip-text">
-              <div className="admin-userchip-name">{user?.full_name || user?.username}</div>
-              <div className="admin-userchip-handle">@{user?.username}</div>
-            </div>
-            <div className="admin-avatar">
-              {face ? (
-                <img src={face} alt="" width={36} height={36} style={{ objectFit: 'cover' }} loading="lazy" />
-              ) : (
-                (user?.full_name || user?.username || '?').slice(0, 1).toUpperCase()
-              )}
-            </div>
+          <div className="admin-account" ref={accountRef}>
+            <button
+              type="button"
+              className="admin-userchip"
+              aria-haspopup="menu"
+              aria-expanded={accountOpen}
+              onClick={() => setAccountOpen((v) => !v)}
+            >
+              <div className="admin-userchip-text">
+                <div className="admin-userchip-name">{user?.full_name || user?.username}</div>
+                <div className="admin-userchip-handle">@{user?.username}</div>
+              </div>
+              <div className="admin-avatar">
+                {face ? (
+                  <img src={face} alt="" width={36} height={36} style={{ objectFit: 'cover' }} loading="lazy" />
+                ) : (
+                  (user?.full_name || user?.username || '?').slice(0, 1).toUpperCase()
+                )}
+              </div>
+            </button>
+            {accountOpen ? (
+              <div className="admin-account-menu" role="menu">
+                <Link
+                  role="menuitem"
+                  to="/profile"
+                  className="admin-account-item"
+                  onClick={() => setAccountOpen(false)}
+                >
+                  Profile
+                </Link>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="admin-account-item admin-account-item--danger"
+                  onClick={() => {
+                    setAccountOpen(false)
+                    void logout()
+                  }}
+                >
+                  Sign out
+                </button>
+              </div>
+            ) : null}
           </div>
         </header>
         <main className="admin-content">
