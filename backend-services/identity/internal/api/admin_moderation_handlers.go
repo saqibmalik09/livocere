@@ -72,10 +72,22 @@ func (h *handlers) adminUserBan(w http.ResponseWriter, r *http.Request, p princi
 		httpx.WriteError(w, err)
 		return
 	}
-	if err := h.store.CreateBan(r.Context(), h.ids(), banType, store.UserBanKey(id), req.Reason, until, p.UserID); err != nil {
-		slog.Error("admin user ban", "user_id", id, "kind", kind, "err", err)
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		banID := h.ids()
+		lastErr = h.store.CreateBan(r.Context(), banID, banType, store.UserBanKey(id), req.Reason, until, p.UserID)
+		if lastErr == nil {
+			break
+		}
+		// Primary-key collision on ban id (rare under clock skew) — try a fresh id.
+		if _, dup := store.UniqueViolation(lastErr); !dup {
+			break
+		}
+	}
+	if lastErr != nil {
+		slog.Error("admin user ban", "user_id", id, "kind", kind, "err", lastErr)
 		httpx.WriteError(w, httpx.E(http.StatusInternalServerError, "ban_failed",
-			"Could not apply this restriction. Check server logs and try again."))
+			"Could not apply this restriction: "+lastErr.Error()))
 		return
 	}
 	switch banType {
@@ -306,7 +318,8 @@ func (h *handlers) adminDeviceBan(w http.ResponseWriter, r *http.Request, p prin
 	}
 	if err := h.store.CreateBan(r.Context(), h.ids(), store.BanDevice, key, req.Reason, until, p.UserID); err != nil {
 		slog.Error("admin device ban", "device_id", id, "err", err)
-		httpx.WriteError(w, httpx.E(http.StatusInternalServerError, "ban_failed", "Could not ban this device. Try again."))
+		httpx.WriteError(w, httpx.E(http.StatusInternalServerError, "ban_failed",
+			"Could not ban this device: "+err.Error()))
 		return
 	}
 	// Kick every account currently signed in on this device.

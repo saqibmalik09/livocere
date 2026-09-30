@@ -284,7 +284,7 @@ func (s *Store) LoadAdminSearchHits(ctx context.Context, ids []int64) ([]AdminSe
 	// Active user bans
 	brows, err := s.pool.Query(ctx,
 		`SELECT subject_key, reason FROM bans
-		 WHERE subject_type = $1 AND lifted_at IS NULL AND (until IS NULL OR until > now())
+		 WHERE subject_type = $1 AND lifted_at IS NULL AND ("until" IS NULL OR "until" > now())
 		   AND subject_key = ANY($2)`,
 		BanUser, int64Keys(ids),
 	)
@@ -381,9 +381,10 @@ func int64Keys(ids []int64) []string {
 	return out
 }
 
-// CreateBan inserts an active ban. Any previous active ban (including an
-// expired one that was never lifted) is cleared first so the unique active
-// index never blocks the insert.
+// CreateBan writes an active ban for subjectType+subjectKey.
+// If one is already active it is updated in place (avoids the partial unique
+// index on (subject_type, subject_key) WHERE lifted_at IS NULL). Otherwise a
+// new row is inserted. Expired-but-unlifted rows are cleared first.
 func (s *Store) CreateBan(ctx context.Context, id int64, subjectType int16, subjectKey, reason string, until *time.Time, createdBy int64) error {
 	if id == 0 {
 		return fmt.Errorf("create ban: empty id")
@@ -398,11 +399,22 @@ func (s *Store) CreateBan(ctx context.Context, id int64, subjectType int16, subj
 	if len(reason) > 500 {
 		reason = reason[:500]
 	}
+
+	var untilArg any
+	if until != nil && !until.IsZero() {
+		untilArg = until.UTC()
+	}
+	var createdByArg any
+	if createdBy != 0 {
+		createdByArg = createdBy
+	}
+
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("begin ban tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
+
 	// Drop expired-but-unlifted rows so they cannot occupy the active unique index.
 	if _, err := tx.Exec(ctx,
 		`DELETE FROM bans
@@ -410,28 +422,49 @@ func (s *Store) CreateBan(ctx context.Context, id int64, subjectType int16, subj
 		   AND "until" IS NOT NULL AND "until" <= now()`,
 		subjectType, subjectKey,
 	); err != nil {
-		return err
+		return fmt.Errorf("clear expired ban: %w", err)
 	}
+
+	// Prefer updating the active row — no unique-index collision possible.
+	tag, err := tx.Exec(ctx,
+		`UPDATE bans
+		    SET reason = $3,
+		        "until" = $4,
+		        created_by = $5,
+		        created_at = now(),
+		        lifted_at = NULL
+		  WHERE subject_type = $1 AND subject_key = $2 AND lifted_at IS NULL`,
+		subjectType, subjectKey, reason, untilArg, createdByArg,
+	)
+	if err != nil {
+		return fmt.Errorf("update ban: %w", err)
+	}
+	if tag.RowsAffected() > 0 {
+		if err := tx.Commit(ctx); err != nil {
+			return fmt.Errorf("commit ban update: %w", err)
+		}
+		return nil
+	}
+
+	// No active row: lift any stale unlifted rows (defensive) then insert.
 	if _, err := tx.Exec(ctx,
 		`UPDATE bans SET lifted_at = now()
 		 WHERE subject_type = $1 AND subject_key = $2 AND lifted_at IS NULL`,
 		subjectType, subjectKey,
 	); err != nil {
-		return err
-	}
-	// Quote "until" — column name and a SQL keyword in some statements.
-	var untilArg any
-	if until != nil && !until.IsZero() {
-		untilArg = until.UTC()
+		return fmt.Errorf("lift prior ban: %w", err)
 	}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO bans (id, subject_type, subject_key, reason, "until", created_by)
-		 VALUES ($1, $2, $3, $4, $5, nullif($6, 0))`,
-		id, subjectType, subjectKey, reason, untilArg, createdBy,
+		 VALUES ($1, $2, $3, $4, $5, $6)`,
+		id, subjectType, subjectKey, reason, untilArg, createdByArg,
 	); err != nil {
 		return fmt.Errorf("insert ban: %w", err)
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit ban insert: %w", err)
+	}
+	return nil
 }
 
 // LiftBan marks the active ban lifted.
@@ -518,7 +551,7 @@ func (s *Store) ListUserDevices(ctx context.Context, userID int64) ([]AdminDevic
 	}
 	brows, err := s.pool.Query(ctx,
 		`SELECT subject_key FROM bans
-		 WHERE subject_type = $1 AND lifted_at IS NULL AND (until IS NULL OR until > now())
+		 WHERE subject_type = $1 AND lifted_at IS NULL AND ("until" IS NULL OR "until" > now())
 		   AND subject_key = ANY($2)`,
 		BanDevice, keys,
 	)

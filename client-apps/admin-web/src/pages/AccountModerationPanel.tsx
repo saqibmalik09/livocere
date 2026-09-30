@@ -83,7 +83,7 @@ type Props = {
   onChanged: () => void
 }
 
-/** Search page: account ban + streaming restrictions only. Devices stay under Devices. */
+/** Three separate actions: account ban, streaming block, device ban (Devices tool). */
 export function AccountModerationPanel({ userId, username, banned, state, onChanged }: Props) {
   const { can } = useAuth()
   const [data, setData] = useState<RestrictionsResp | null>(null)
@@ -137,151 +137,157 @@ export function AccountModerationPanel({ userId, username, banned, state, onChan
 
   const accountBanned = !!(data?.account_ban || banned || state === 2)
 
+  if (loading) {
+    return (
+      <Card>
+        <div style={{ display: 'flex', justifyContent: 'center', padding: 24 }}><Loader /></div>
+      </Card>
+    )
+  }
+
   return (
-    <Card>
-      <header style={{ marginBottom: 12 }}>
-        <h2 style={{ margin: 0, fontSize: 16 }}>Account &amp; streaming</h2>
-        <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
-          Account ban signs them out now. Streaming blocks stop go-live and/or joining rooms. Device bans are only under the Devices tool.
-        </p>
-      </header>
+    <div style={{ display: 'grid', gap: 16 }}>
       {error ? <div className="err-banner">{error}</div> : null}
       {ok ? <div className="ok-banner">{ok}</div> : null}
-      {loading ? (
-        <div style={{ display: 'flex', justifyContent: 'center', padding: 20 }}><Loader /></div>
-      ) : (
-        <>
-          <section style={{ marginBottom: 22, paddingBottom: 18, borderBottom: '1px solid var(--line)' }}>
-            <h3 style={{ margin: '0 0 8px', fontSize: 14 }}>1. Account ban</h3>
-            <p className="muted" style={{ margin: '0 0 10px', fontSize: 12 }}>
-              Blocks login for @{username}. Active sessions are ended immediately.
-            </p>
-            {data?.account_ban ? (
-              <ActivePill ban={data.account_ban} />
-            ) : (
-              <p className="muted" style={{ margin: '0 0 10px', fontSize: 13 }}>Not account-banned.</p>
-            )}
-            {can('mod.ban_user') ? (
-              accountBanned ? (
-                <Button size="sm" variant="secondary" loading={busy} onClick={() => void act(() => post(`/v1/admin/users/${userId}/unban`, { kind: 'account' }), 'Account unbanned.')}>
-                  Unban account
-                </Button>
-              ) : (
-                <BanForm
-                  reasonPick={acctReason} setReasonPick={setAcctReason}
-                  reasonOther={acctOther} setReasonOther={setAcctOther}
-                  duration={acctDur} setDuration={setAcctDur}
-                  custom={acctCustom} setCustom={setAcctCustom}
-                  busy={busy}
-                  label="Ban account"
-                  onSubmit={() => {
-                    const minutes = minutesOf(acctDur, acctCustom)
-                    if (minutes == null) { setError('Enter a valid account ban duration.'); return }
-                    void act(
-                      () => post(`/v1/admin/users/${userId}/ban`, {
-                        kind: 'account',
-                        reason: reasonText(acctReason, acctOther),
-                        duration_minutes: minutes,
-                        permanent: minutes === 0,
-                      }),
-                      minutes === 0 ? 'Account permanently banned.' : `Account banned for ${minutes} minutes.`,
-                    )
-                  }}
-                />
-              )
-            ) : null}
-          </section>
 
-          <section style={{ marginBottom: 12 }}>
-            <h3 style={{ margin: '0 0 8px', fontSize: 14 }}>2. Streaming block</h3>
-            <p className="muted" style={{ margin: '0 0 10px', fontSize: 12 }}>
-              Separate from account ban. Choose go-live, joining rooms, or both.
-            </p>
-            <div style={{ display: 'grid', gap: 8, marginBottom: 12 }}>
-              <LiveStatus
-                title="Go live"
-                ban={data?.go_live_ban || null}
-                canClear={can('mod.ban_user')}
-                busy={busy}
-                onClear={() => void act(() => post(`/v1/admin/users/${userId}/unban`, { kind: 'go_live' }), 'Go-live restriction removed.')}
-              />
-              <LiveStatus
-                title="Join lives"
-                ban={data?.join_live_ban || null}
-                canClear={can('mod.ban_user')}
-                busy={busy}
-                onClear={() => void act(() => post(`/v1/admin/users/${userId}/unban`, { kind: 'join_live' }), 'Join-live restriction removed.')}
-              />
-            </div>
-            {can('mod.ban_user') ? (
-              <div className="form-grid" style={{ maxWidth: 440 }}>
-                <label className="field-label" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <input type="checkbox" checked={blockGoLive} onChange={(e) => setBlockGoLive(e.target.checked)} />
-                  Block going live
-                </label>
-                <label className="field-label" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <input type="checkbox" checked={blockJoin} onChange={(e) => setBlockJoin(e.target.checked)} />
-                  Block joining other lives
-                </label>
-                <BanForm
-                  reasonPick={liveReason} setReasonPick={setLiveReason}
-                  reasonOther={liveOther} setReasonOther={setLiveOther}
-                  duration={liveDur} setDuration={setLiveDur}
-                  custom={liveCustom} setCustom={setLiveCustom}
-                  busy={busy}
-                  label="Apply streaming block"
-                  disabled={!blockGoLive && !blockJoin}
-                  onSubmit={() => {
-                    if (!blockGoLive && !blockJoin) { setError('Pick go-live and/or join.'); return }
-                    const minutes = minutesOf(liveDur, liveCustom)
-                    if (minutes == null) { setError('Enter a valid streaming block duration.'); return }
-                    const body = {
-                      reason: reasonText(liveReason, liveOther),
-                      duration_minutes: minutes,
-                      permanent: minutes === 0,
-                    }
-                    void (async () => {
-                      setBusy(true)
-                      setError('')
-                      setOk('')
-                      const jobs: Array<Promise<{ ok: boolean; message: string }>> = []
-                      if (blockGoLive) jobs.push(post(`/v1/admin/users/${userId}/ban`, { ...body, kind: 'go_live' }))
-                      if (blockJoin) jobs.push(post(`/v1/admin/users/${userId}/ban`, { ...body, kind: 'join_live' }))
-                      const results = await Promise.all(jobs)
-                      setBusy(false)
-                      const fail = results.find((x) => !x.ok)
-                      if (fail) {
-                        setError(fail.message)
-                        return
-                      }
-                      setOk('Streaming block applied.')
-                      await reload()
-                      onChanged()
-                    })()
-                  }}
-                />
-              </div>
-            ) : null}
-          </section>
+      <Card>
+        <header style={{ marginBottom: 12 }}>
+          <h2 style={{ margin: 0, fontSize: 16 }}>1 · Account ban</h2>
+          <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
+            Blocks @{username} from signing in. Active sessions are signed out immediately.
+          </p>
+        </header>
+        {data?.account_ban ? <ActivePill ban={data.account_ban} /> : (
+          <p className="muted" style={{ margin: '0 0 12px', fontSize: 13 }}>Not account-banned.</p>
+        )}
+        {can('mod.ban_user') ? (
+          accountBanned ? (
+            <Button size="sm" variant="secondary" loading={busy} onClick={() => void act(() => post(`/v1/admin/users/${userId}/unban`, { kind: 'account' }), 'Account unbanned.')}>
+              Unban account
+            </Button>
+          ) : (
+            <BanForm
+              reasonPick={acctReason} setReasonPick={setAcctReason}
+              reasonOther={acctOther} setReasonOther={setAcctOther}
+              duration={acctDur} setDuration={setAcctDur}
+              custom={acctCustom} setCustom={setAcctCustom}
+              busy={busy}
+              label="Ban account"
+              onSubmit={() => {
+                const minutes = minutesOf(acctDur, acctCustom)
+                if (minutes == null) { setError('Enter a valid account ban duration.'); return }
+                void act(
+                  () => post(`/v1/admin/users/${userId}/ban`, {
+                    kind: 'account',
+                    reason: reasonText(acctReason, acctOther),
+                    duration_minutes: minutes,
+                    permanent: minutes === 0,
+                  }),
+                  minutes === 0 ? 'Account permanently banned.' : `Account banned for ${minutes} minutes.`,
+                )
+              }}
+            />
+          )
+        ) : null}
+      </Card>
 
-          <div style={{ marginTop: 8 }}>
-            <Link to={`/accounts/${userId}/devices`}>
-              <Button size="sm" variant="ghost">Open Devices for device bans →</Button>
-            </Link>
-            {' '}
-            <Link to="/restrictions">
-              <Button size="sm" variant="ghost">All restrictions</Button>
-            </Link>
+      <Card>
+        <header style={{ marginBottom: 12 }}>
+          <h2 style={{ margin: 0, fontSize: 16 }}>2 · Streaming block</h2>
+          <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
+            Separate from account ban. Stops going live and/or joining other rooms. Does not sign them out.
+          </p>
+        </header>
+        <div style={{ display: 'grid', gap: 8, marginBottom: 14 }}>
+          <LiveStatus
+            title="Go live"
+            ban={data?.go_live_ban || null}
+            canClear={can('mod.ban_user')}
+            busy={busy}
+            onClear={() => void act(() => post(`/v1/admin/users/${userId}/unban`, { kind: 'go_live' }), 'Go-live restriction removed.')}
+          />
+          <LiveStatus
+            title="Join lives"
+            ban={data?.join_live_ban || null}
+            canClear={can('mod.ban_user')}
+            busy={busy}
+            onClear={() => void act(() => post(`/v1/admin/users/${userId}/unban`, { kind: 'join_live' }), 'Join-live restriction removed.')}
+          />
+        </div>
+        {can('mod.ban_user') ? (
+          <div className="form-grid" style={{ maxWidth: 440 }}>
+            <label className="field-label" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <input type="checkbox" checked={blockGoLive} onChange={(e) => setBlockGoLive(e.target.checked)} />
+              Block going live
+            </label>
+            <label className="field-label" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <input type="checkbox" checked={blockJoin} onChange={(e) => setBlockJoin(e.target.checked)} />
+              Block joining other lives
+            </label>
+            <BanForm
+              reasonPick={liveReason} setReasonPick={setLiveReason}
+              reasonOther={liveOther} setReasonOther={setLiveOther}
+              duration={liveDur} setDuration={setLiveDur}
+              custom={liveCustom} setCustom={setLiveCustom}
+              busy={busy}
+              label="Apply streaming block"
+              disabled={!blockGoLive && !blockJoin}
+              onSubmit={() => {
+                if (!blockGoLive && !blockJoin) { setError('Pick go-live and/or join.'); return }
+                const minutes = minutesOf(liveDur, liveCustom)
+                if (minutes == null) { setError('Enter a valid streaming block duration.'); return }
+                const body = {
+                  reason: reasonText(liveReason, liveOther),
+                  duration_minutes: minutes,
+                  permanent: minutes === 0,
+                }
+                void (async () => {
+                  setBusy(true)
+                  setError('')
+                  setOk('')
+                  const jobs: Array<Promise<{ ok: boolean; message: string }>> = []
+                  if (blockGoLive) jobs.push(post(`/v1/admin/users/${userId}/ban`, { ...body, kind: 'go_live' }))
+                  if (blockJoin) jobs.push(post(`/v1/admin/users/${userId}/ban`, { ...body, kind: 'join_live' }))
+                  const results = await Promise.all(jobs)
+                  setBusy(false)
+                  const fail = results.find((x) => !x.ok)
+                  if (fail) {
+                    setError(fail.message)
+                    await reload()
+                    return
+                  }
+                  setOk('Streaming block applied.')
+                  await reload()
+                  onChanged()
+                })()
+              }}
+            />
           </div>
-        </>
-      )}
-    </Card>
+        ) : null}
+      </Card>
+
+      <Card>
+        <header style={{ marginBottom: 12 }}>
+          <h2 style={{ margin: 0, fontSize: 16 }}>3 · Device ban</h2>
+          <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
+            Separate from account and streaming. Ban the phone/hardware under Devices — kicks everyone on that device until unbanned.
+          </p>
+        </header>
+        <Link to={`/accounts/${userId}/devices`}>
+          <Button size="sm" variant="secondary">Open Devices →</Button>
+        </Link>
+        {' '}
+        <Link to="/restrictions">
+          <Button size="sm" variant="ghost">All restrictions</Button>
+        </Link>
+      </Card>
+    </div>
   )
 }
 
 function ActivePill({ ban }: { ban: BanInfo }) {
   return (
-    <div style={{ marginBottom: 10, padding: '10px 12px', borderRadius: 10, background: 'var(--surface)', border: '1px solid var(--line)' }}>
+    <div style={{ marginBottom: 12, padding: '10px 12px', borderRadius: 10, background: 'var(--surface)', border: '1px solid var(--line)' }}>
       <strong>
         Active{' '}
         <span className={`status-pill ${ban.permanent ? 'off' : 'warn'}`}>{remaining(ban.until, ban.permanent)}</span>
