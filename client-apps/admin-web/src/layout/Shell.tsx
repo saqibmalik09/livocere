@@ -34,6 +34,7 @@ const NAV: NavEntry[] = [
     children: [
       { to: '/users', label: 'Users', perm: 'admin.manage_users' },
       { to: '/accounts', label: 'Search', perm: 'admin.manage_users' },
+      { to: '/restrictions', label: 'Restrictions', perm: 'admin.manage_users' },
     ],
   },
   { kind: 'link', to: '/live', label: 'Live', perm: 'admin.manage_live' },

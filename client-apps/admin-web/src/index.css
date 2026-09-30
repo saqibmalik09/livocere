@@ -815,6 +815,17 @@ img {
   color: var(--ink-soft);
 }
 
+button.chip {
+  cursor: pointer;
+  font: inherit;
+}
+
+button.chip.is-on {
+  background: var(--brand, #7c3aed);
+  border-color: transparent;
+  color: #fff;
+}
+
 .form-grid {
   display: grid;
   gap: 14px;

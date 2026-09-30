@@ -27,6 +27,7 @@ const NetworkPage = lazy(() => import('./pages/Network').then((m) => ({ default:
 const UsersPage = lazy(() => import('./pages/Users').then((m) => ({ default: m.UsersPage })))
 const UserDetailPage = lazy(() => import('./pages/UserDetail').then((m) => ({ default: m.UserDetailPage })))
 const AccountsPage = lazy(() => import('./pages/Accounts').then((m) => ({ default: m.AccountsPage })))
+const RestrictionsPage = lazy(() => import('./pages/Restrictions').then((m) => ({ default: m.RestrictionsPage })))
 const AccountVideosPage = lazy(() => import('./pages/AccountBrowse').then((m) => ({ default: m.AccountVideosPage })))
 const AccountPostsPageAll = lazy(() =>
   import('./pages/AccountBrowse').then((m) => ({ default: m.AccountPostsPageAll })),
@@ -116,6 +117,14 @@ function AppRoutes() {
             element={
               <RequirePerm perm="admin.manage_users">
                 <AccountsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="restrictions"
+            element={
+              <RequirePerm perm="admin.manage_users">
+                <RestrictionsPage />
               </RequirePerm>
             }
           />

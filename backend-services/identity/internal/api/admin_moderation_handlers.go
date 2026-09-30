@@ -39,23 +39,38 @@ func (h *handlers) adminUserBan(w http.ResponseWriter, r *http.Request, p princi
 		return
 	}
 	var req struct {
-		Reason string `json:"reason"`
+		Reason          string `json:"reason"`
+		DurationMinutes int    `json:"duration_minutes"` // 0 = permanent
+		Permanent       *bool  `json:"permanent"`
 	}
 	_ = httpx.ReadJSON(w, r, &req, maxBody)
 	if strings.TrimSpace(req.Reason) == "" {
 		req.Reason = "Banned by admin"
 	}
+	until, err := banUntil(req.DurationMinutes, req.Permanent)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
 	if h.ids == nil {
 		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "unavailable", "Service not ready."))
 		return
 	}
-	if err := h.store.CreateBan(r.Context(), h.ids(), store.BanUser, store.UserBanKey(id), req.Reason, nil, p.UserID); err != nil {
+	if err := h.store.CreateBan(r.Context(), h.ids(), store.BanUser, store.UserBanKey(id), req.Reason, until, p.UserID); err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	_ = h.store.SetUserState(r.Context(), id, store.UserBanned)
+	// Permanent bans flip account state; timed bans rely on ActiveBan so they
+	// expire automatically without leaving state=banned stuck.
+	if until == nil {
+		_ = h.store.SetUserState(r.Context(), id, store.UserBanned)
+	}
 	_ = h.store.RevokeAllSessions(r.Context(), id)
-	httpx.WriteJSON(w, http.StatusOK, "User banned.", map[string]any{"banned": true, "user_id": strconv.FormatInt(id, 10)})
+	out := map[string]any{"banned": true, "user_id": strconv.FormatInt(id, 10), "permanent": until == nil}
+	if until != nil {
+		out["until"] = until.UTC().Format(time.RFC3339)
+	}
+	httpx.WriteJSON(w, http.StatusOK, "User banned.", out)
 }
 
 func (h *handlers) adminUserUnban(w http.ResponseWriter, r *http.Request, _ principal) {
@@ -190,11 +205,18 @@ func (h *handlers) adminDeviceBan(w http.ResponseWriter, r *http.Request, p prin
 		return
 	}
 	var req struct {
-		Reason string `json:"reason"`
+		Reason          string `json:"reason"`
+		DurationMinutes int    `json:"duration_minutes"`
+		Permanent       *bool  `json:"permanent"`
 	}
 	_ = httpx.ReadJSON(w, r, &req, maxBody)
 	if strings.TrimSpace(req.Reason) == "" {
 		req.Reason = "Device banned by admin"
+	}
+	until, err := banUntil(req.DurationMinutes, req.Permanent)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
 	}
 	key, err := h.store.GetDeviceKey(r.Context(), id)
 	if err != nil {
@@ -209,11 +231,15 @@ func (h *handlers) adminDeviceBan(w http.ResponseWriter, r *http.Request, p prin
 		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "unavailable", "Service not ready."))
 		return
 	}
-	if err := h.store.CreateBan(r.Context(), h.ids(), store.BanDevice, key, req.Reason, nil, p.UserID); err != nil {
+	if err := h.store.CreateBan(r.Context(), h.ids(), store.BanDevice, key, req.Reason, until, p.UserID); err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, "Device banned.", map[string]any{"banned": true, "device_id": strconv.FormatInt(id, 10)})
+	out := map[string]any{"banned": true, "device_id": strconv.FormatInt(id, 10), "permanent": until == nil}
+	if until != nil {
+		out["until"] = until.UTC().Format(time.RFC3339)
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Device banned.", out)
 }
 
 func (h *handlers) adminDeviceUnban(w http.ResponseWriter, r *http.Request, _ principal) {
@@ -233,4 +259,188 @@ func (h *handlers) adminDeviceUnban(w http.ResponseWriter, r *http.Request, _ pr
 	}
 	_ = h.store.LiftBan(r.Context(), store.BanDevice, key)
 	httpx.WriteJSON(w, http.StatusOK, "Device unbanned.", map[string]any{"banned": false, "device_id": strconv.FormatInt(id, 10)})
+}
+
+// banUntil turns duration_minutes into an expiry. Permanent when minutes≤0 or
+// permanent=true. Caps at one year so a typo cannot lock someone out forever
+// under a "temporary" label.
+func banUntil(minutes int, permanent *bool) (*time.Time, error) {
+	if permanent != nil && *permanent {
+		return nil, nil
+	}
+	if minutes <= 0 {
+		return nil, nil
+	}
+	const maxMin = 365 * 24 * 60
+	if minutes > maxMin {
+		return nil, httpx.E(http.StatusBadRequest, "duration_too_long", "Temporary bans cannot exceed 365 days.")
+	}
+	t := time.Now().UTC().Add(time.Duration(minutes) * time.Minute)
+	return &t, nil
+}
+
+func banRowJSON(r store.AdminBanRow) map[string]any {
+	out := map[string]any{
+		"id":               strconv.FormatInt(r.ID, 10),
+		"subject_type":     r.SubjectType,
+		"reason":           r.Reason,
+		"permanent":        r.Until == nil,
+		"created_at":       r.CreatedAt.UTC().Format(time.RFC3339),
+		"created_by":       strconv.FormatInt(r.CreatedBy, 10),
+		"creator_username": r.CreatorUsername,
+	}
+	if r.Until != nil {
+		out["until"] = r.Until.UTC().Format(time.RFC3339)
+	}
+	if r.UserID != 0 {
+		out["user_id"] = strconv.FormatInt(r.UserID, 10)
+		out["username"] = r.Username
+		out["full_name"] = r.FullName
+		out["avatar_url"] = r.AvatarURL
+	}
+	if r.DeviceID != 0 || r.SubjectType == store.BanDevice {
+		out["device_id"] = strconv.FormatInt(r.DeviceID, 10)
+		out["platform"] = r.Platform
+		out["model"] = r.DeviceModel
+		out["key_hash_prefix"] = r.KeyHashPref
+		out["account_count"] = r.AccountCount
+	}
+	return out
+}
+
+func hostBlockJSON(r store.AdminHostBlockRow) map[string]any {
+	return map[string]any{
+		"host_id":       strconv.FormatInt(r.HostID, 10),
+		"host_username": r.HostUsername,
+		"host_name":     r.HostName,
+		"user_id":       strconv.FormatInt(r.UserID, 10),
+		"username":      r.Username,
+		"full_name":     r.FullName,
+		"avatar_url":    r.AvatarURL,
+		"by_user_id":    strconv.FormatInt(r.ByUserID, 10),
+		"by_username":   r.ByUsername,
+		"until":         r.UntilAt.UTC().Format(time.RFC3339),
+		"created_at":    r.CreatedAt.UTC().Format(time.RFC3339),
+	}
+}
+
+func (h *handlers) adminAccountBansList(w http.ResponseWriter, r *http.Request, _ principal) {
+	items, next, err := h.store.ListActiveUserBans(r.Context(), r.URL.Query().Get("cursor"), queryLimit(r, 30, 50))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_cursor", "That cursor is not valid."))
+			return
+		}
+		httpx.WriteError(w, err)
+		return
+	}
+	out := make([]map[string]any, 0, len(items))
+	for _, it := range items {
+		out = append(out, banRowJSON(it))
+	}
+	httpx.WriteList(w, "OK", out, next)
+}
+
+func (h *handlers) adminDeviceBansList(w http.ResponseWriter, r *http.Request, _ principal) {
+	items, next, err := h.store.ListActiveDeviceBans(r.Context(), r.URL.Query().Get("cursor"), queryLimit(r, 30, 50))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_cursor", "That cursor is not valid."))
+			return
+		}
+		httpx.WriteError(w, err)
+		return
+	}
+	out := make([]map[string]any, 0, len(items))
+	for _, it := range items {
+		out = append(out, banRowJSON(it))
+	}
+	httpx.WriteList(w, "OK", out, next)
+}
+
+func (h *handlers) adminHostBlocksList(w http.ResponseWriter, r *http.Request, _ principal) {
+	hostID, _ := strconv.ParseInt(r.URL.Query().Get("host_id"), 10, 64)
+	userID, _ := strconv.ParseInt(r.URL.Query().Get("user_id"), 10, 64)
+	items, next, err := h.store.ListActiveHostBlocks(r.Context(), hostID, userID, r.URL.Query().Get("cursor"), queryLimit(r, 30, 50))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_cursor", "That cursor is not valid."))
+			return
+		}
+		httpx.WriteError(w, err)
+		return
+	}
+	out := make([]map[string]any, 0, len(items))
+	for _, it := range items {
+		out = append(out, hostBlockJSON(it))
+	}
+	httpx.WriteList(w, "OK", out, next)
+}
+
+// adminHostBlockClear lets an admin lift a host/moderator live block.
+func (h *handlers) adminHostBlockClear(w http.ResponseWriter, r *http.Request, _ principal) {
+	var req struct {
+		HostID string `json:"host_id"`
+		UserID string `json:"user_id"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	hostID, err1 := strconv.ParseInt(strings.TrimSpace(req.HostID), 10, 64)
+	userID, err2 := strconv.ParseInt(strings.TrimSpace(req.UserID), 10, 64)
+	if err1 != nil || err2 != nil || hostID <= 0 || userID <= 0 {
+		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_ids", "host_id and user_id are required."))
+		return
+	}
+	if err := h.store.ClearLiveBan(r.Context(), hostID, userID); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Host block removed.", map[string]any{
+		"host_id": req.HostID, "user_id": req.UserID, "blocked": false,
+	})
+}
+
+// adminUserRestrictions is the per-account panel: active account ban plus
+// host blocks involving this user (as target or as host).
+func (h *handlers) adminUserRestrictions(w http.ResponseWriter, r *http.Request, _ principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	ban, hasBan, err := h.store.ActiveUserBan(r.Context(), id)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	asTarget, _, err := h.store.ListActiveHostBlocks(r.Context(), 0, id, "", 50)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	asHost, _, err := h.store.ListActiveHostBlocks(r.Context(), id, 0, "", 50)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var banJSON any
+	if hasBan {
+		ban.UserID = id
+		banJSON = banRowJSON(ban)
+	}
+	targets := make([]map[string]any, 0, len(asTarget))
+	for _, it := range asTarget {
+		targets = append(targets, hostBlockJSON(it))
+	}
+	hosted := make([]map[string]any, 0, len(asHost))
+	for _, it := range asHost {
+		hosted = append(hosted, hostBlockJSON(it))
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
+		"account_ban":           banJSON,
+		"blocked_from_lives":    targets,
+		"host_blocks_by_user":   hosted,
+	})
 }

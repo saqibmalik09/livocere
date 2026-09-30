@@ -318,12 +318,78 @@ export function AccountStorePage() {
   )
 }
 
+const BAN_DURATIONS: Array<{ label: string; minutes: number }> = [
+  { label: '5 minutes', minutes: 5 },
+  { label: '15 minutes', minutes: 15 },
+  { label: '30 minutes', minutes: 30 },
+  { label: '1 hour', minutes: 60 },
+  { label: '6 hours', minutes: 360 },
+  { label: '12 hours', minutes: 720 },
+  { label: '24 hours', minutes: 1440 },
+  { label: '7 days', minutes: 10080 },
+  { label: '30 days', minutes: 43200 },
+  { label: 'Permanent', minutes: 0 },
+]
+
+type BanInfo = {
+  reason: string
+  permanent: boolean
+  until?: string
+  creator_username?: string
+  created_at: string
+}
+
+type HostBlock = {
+  host_id: string
+  host_username: string
+  user_id: string
+  username: string
+  by_username: string
+  until: string
+}
+
+type RestrictionsResp = {
+  account_ban: BanInfo | null
+  blocked_from_lives: HostBlock[]
+  host_blocks_by_user: HostBlock[]
+}
+
+function fmtWhen(iso?: string) {
+  if (!iso) return '—'
+  return new Date(iso).toLocaleString(undefined, {
+    day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  })
+}
+
+function remaining(until?: string, permanent?: boolean) {
+  if (permanent || !until) return 'Permanent'
+  const ms = new Date(until).getTime() - Date.now()
+  if (ms <= 0) return 'Expired'
+  const m = Math.ceil(ms / 60_000)
+  if (m < 60) return `${m}m left`
+  const h = Math.floor(m / 60)
+  if (h < 48) return `${h}h left`
+  return `${Math.floor(h / 24)}d left`
+}
+
 export function AccountModerationPage() {
   const { can } = useAuth()
-  const { user, error, setError, loading, reload } = useAccountHit()
+  const { id, user, error, setError, loading, reload } = useAccountHit()
   const [banReason, setBanReason] = useState('')
+  const [duration, setDuration] = useState('0')
+  const [customMin, setCustomMin] = useState('')
   const [busy, setBusy] = useState(false)
   const [ok, setOk] = useState('')
+  const [restrictions, setRestrictions] = useState<RestrictionsResp | null>(null)
+
+  const loadRestrictions = useCallback(async () => {
+    const r = await get<RestrictionsResp>(`/v1/admin/users/${id}/restrictions`)
+    if (r.ok) setRestrictions(r.data)
+  }, [id])
+
+  useEffect(() => {
+    void loadRestrictions()
+  }, [loadRestrictions])
 
   if (loading) return <PageLoader label="Loading moderation…" />
   if (!user) {
@@ -346,31 +412,92 @@ export function AccountModerationPage() {
     }
     setOk(success)
     await reload()
+    await loadRestrictions()
   }
+
+  const resolveMinutes = (): number | null => {
+    if (duration === 'custom') {
+      const n = parseWhole(customMin)
+      if (n == null || n < 1) return null
+      return n
+    }
+    return Number(duration)
+  }
+
+  const accountBanned = !!(restrictions?.account_ban || user.banned || user.state === 2)
 
   return (
     <ToolShell title="Moderation">
       {error ? <div className="err-banner">{error}</div> : null}
       {ok ? <div className="ok-banner">{ok}</div> : null}
+
       <Card>
         <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
           @{user.username}
-          {user.ban_reason ? ` · Ban note: ${user.ban_reason}` : ''}
+          {restrictions?.account_ban?.reason ? ` · ${restrictions.account_ban.reason}` : user.ban_reason ? ` · Ban note: ${user.ban_reason}` : ''}
         </p>
+
+        {restrictions?.account_ban ? (
+          <div style={{ marginBottom: 14, padding: '10px 12px', borderRadius: 10, background: 'var(--surface)', border: '1px solid var(--line)' }}>
+            <strong>
+              Account ban{' '}
+              <span className={`status-pill ${restrictions.account_ban.permanent ? 'off' : 'warn'}`}>
+                {remaining(restrictions.account_ban.until, restrictions.account_ban.permanent)}
+              </span>
+            </strong>
+            <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+              {restrictions.account_ban.reason || 'No reason'}
+              {restrictions.account_ban.creator_username ? ` · by @${restrictions.account_ban.creator_username}` : ''}
+              {' · '}
+              {fmtWhen(restrictions.account_ban.created_at)}
+              {!restrictions.account_ban.permanent && restrictions.account_ban.until
+                ? ` · ends ${fmtWhen(restrictions.account_ban.until)}`
+                : ''}
+            </div>
+          </div>
+        ) : null}
+
         <div className="accounts-actions">
           {can('mod.ban_user') ? (
-            user.banned || user.state === 2 ? (
+            accountBanned ? (
               <Button size="sm" variant="secondary" loading={busy} onClick={() => void act(() => post(`/v1/admin/users/${user.id}/unban`, {}), 'User unbanned.')}>
                 Unban account
               </Button>
             ) : (
               <>
                 <Field label="Ban reason" value={banReason} onChange={(e) => setBanReason(e.target.value)} placeholder="Optional" />
+                <label className="field-label" style={{ display: 'block' }}>
+                  Duration
+                  <select className="accounts-search-input" value={duration} onChange={(e) => setDuration(e.target.value)} style={{ marginTop: 6 }}>
+                    {BAN_DURATIONS.map((d) => (
+                      <option key={d.label} value={String(d.minutes)}>{d.label}</option>
+                    ))}
+                    <option value="custom">Custom minutes…</option>
+                  </select>
+                </label>
+                {duration === 'custom' ? (
+                  <Field label="Minutes" type="number" min={1} value={customMin} onChange={(e) => setCustomMin(e.target.value)} />
+                ) : null}
                 <Button
                   size="sm"
                   variant="danger"
                   loading={busy}
-                  onClick={() => void act(() => post(`/v1/admin/users/${user.id}/ban`, { reason: banReason || 'Banned by admin' }), 'User banned.')}
+                  onClick={() => {
+                    const minutes = resolveMinutes()
+                    if (minutes == null) {
+                      setError('Enter a valid duration in minutes.')
+                      return
+                    }
+                    void act(
+                      () =>
+                        post(`/v1/admin/users/${user.id}/ban`, {
+                          reason: banReason || 'Banned by admin',
+                          duration_minutes: minutes,
+                          permanent: minutes === 0,
+                        }),
+                      minutes === 0 ? 'User permanently banned.' : `User banned for ${minutes} minutes.`,
+                    )
+                  }}
                 >
                   Ban account
                 </Button>
@@ -390,7 +517,103 @@ export function AccountModerationPage() {
           >
             {user.allow_screenshots ? 'Disallow screenshots' : 'Allow screenshots'}
           </Button>
+          <Link to="/restrictions?tab=accounts">
+            <Button size="sm" variant="ghost">All account bans</Button>
+          </Link>
         </div>
+      </Card>
+
+      <Card>
+        <header style={{ marginBottom: 10 }}>
+          <h2 style={{ margin: 0, fontSize: 15 }}>Blocked from other hosts' lives</h2>
+          <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>
+            Host or moderator blocks keeping this user out of someone else's broadcast.
+          </p>
+        </header>
+        {(restrictions?.blocked_from_lives || []).length === 0 ? (
+          <p className="muted" style={{ margin: 0 }}>None active.</p>
+        ) : (
+          <div className="accounts-devices">
+            {(restrictions?.blocked_from_lives || []).map((b) => (
+              <div key={`${b.host_id}:${b.user_id}`} className="accounts-device">
+                <div>
+                  <strong>@{b.host_username}'s lives · {remaining(b.until, false)}</strong>
+                  <div className="muted">
+                    {b.by_username ? `by @${b.by_username} · ` : ''}ends {fmtWhen(b.until)}
+                  </div>
+                </div>
+                {can('mod.ban_user') ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={busy}
+                    onClick={() =>
+                      void act(
+                        () => post('/v1/admin/restrictions/host-blocks/clear', { host_id: b.host_id, user_id: b.user_id }),
+                        'Host block cleared.',
+                      )
+                    }
+                  >
+                    Clear
+                  </Button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )}
+        <div style={{ marginTop: 10 }}>
+          <Link to="/restrictions?tab=hosts">
+            <Button size="sm" variant="ghost">All host blocks</Button>
+          </Link>
+        </div>
+      </Card>
+
+      <Card>
+        <header style={{ marginBottom: 10 }}>
+          <h2 style={{ margin: 0, fontSize: 15 }}>People this host blocked from their lives</h2>
+          <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>
+            Viewers this account (as host) or their moderators kept out.
+          </p>
+        </header>
+        {(restrictions?.host_blocks_by_user || []).length === 0 ? (
+          <p className="muted" style={{ margin: 0 }}>None active.</p>
+        ) : (
+          <div className="accounts-devices">
+            {(restrictions?.host_blocks_by_user || []).map((b) => (
+              <div key={`${b.host_id}:${b.user_id}`} className="accounts-device">
+                <div>
+                  <strong>
+                    @{b.username}{' '}
+                    <span className="status-pill warn">{remaining(b.until, false)}</span>
+                  </strong>
+                  <div className="muted">
+                    {b.by_username ? `by @${b.by_username} · ` : ''}ends {fmtWhen(b.until)}
+                  </div>
+                </div>
+                <div className="accounts-device-btns">
+                  <Link to={`/accounts?id=${b.user_id}`}>
+                    <Button size="sm" variant="ghost">Open</Button>
+                  </Link>
+                  {can('mod.ban_user') ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={busy}
+                      onClick={() =>
+                        void act(
+                          () => post('/v1/admin/restrictions/host-blocks/clear', { host_id: b.host_id, user_id: b.user_id }),
+                          'Host block cleared.',
+                        )
+                      }
+                    >
+                      Clear
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
     </ToolShell>
   )
@@ -405,6 +628,8 @@ export function AccountDevicesPage() {
   const [deviceTitle, setDeviceTitle] = useState('')
   const [busy, setBusy] = useState(false)
   const [ok, setOk] = useState('')
+  const [banDeviceId, setBanDeviceId] = useState('')
+  const [deviceDuration, setDeviceDuration] = useState('0')
 
   const loadDevices = useCallback(async () => {
     const d = await get<ListResp<Device>>(`/v1/admin/users/${id}/devices`)
@@ -428,6 +653,7 @@ export function AccountDevicesPage() {
       return
     }
     setOk(success)
+    setBanDeviceId('')
     await reload()
     await loadDevices()
   }
@@ -438,6 +664,11 @@ export function AccountDevicesPage() {
       {ok ? <div className="ok-banner">{ok}</div> : null}
       <Card>
         {user ? <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>@{user.username}</p> : null}
+        <div style={{ marginBottom: 12 }}>
+          <Link to="/restrictions?tab=devices">
+            <Button size="sm" variant="ghost">All device bans</Button>
+          </Link>
+        </div>
         {devices.length === 0 ? (
           <p className="muted" style={{ margin: 0 }}>No devices linked.</p>
         ) : (
@@ -453,6 +684,21 @@ export function AccountDevicesPage() {
                     {d.key_hash_prefix}… · {d.account_count} accounts
                     {d.banned ? ' · banned' : ''}
                   </div>
+                  {banDeviceId === d.device_id && !d.banned ? (
+                    <label className="field-label" style={{ display: 'block', marginTop: 8 }}>
+                      Ban duration
+                      <select
+                        className="accounts-search-input"
+                        value={deviceDuration}
+                        onChange={(e) => setDeviceDuration(e.target.value)}
+                        style={{ marginTop: 6 }}
+                      >
+                        {BAN_DURATIONS.map((x) => (
+                          <option key={x.label} value={String(x.minutes)}>{x.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : null}
                 </div>
                 <div className="accounts-device-btns">
                   <Button
@@ -477,8 +723,31 @@ export function AccountDevicesPage() {
                       <Button size="sm" variant="secondary" loading={busy} onClick={() => void act(() => post(`/v1/admin/devices/${d.device_id}/unban`, {}), 'Device unbanned.')}>
                         Unban
                       </Button>
+                    ) : banDeviceId === d.device_id ? (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          loading={busy}
+                          onClick={() => {
+                            const minutes = Number(deviceDuration)
+                            void act(
+                              () =>
+                                post(`/v1/admin/devices/${d.device_id}/ban`, {
+                                  reason: 'Banned from admin',
+                                  duration_minutes: minutes,
+                                  permanent: minutes === 0,
+                                }),
+                              minutes === 0 ? 'Device permanently banned.' : `Device banned for ${minutes} minutes.`,
+                            )
+                          }}
+                        >
+                          Confirm ban
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setBanDeviceId('')}>Cancel</Button>
+                      </>
                     ) : (
-                      <Button size="sm" variant="danger" loading={busy} onClick={() => void act(() => post(`/v1/admin/devices/${d.device_id}/ban`, { reason: 'Banned from admin' }), 'Device banned.')}>
+                      <Button size="sm" variant="danger" onClick={() => { setBanDeviceId(d.device_id); setDeviceDuration('0') }}>
                         Ban device
                       </Button>
                     )
