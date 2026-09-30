@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -283,7 +284,7 @@ func (s *Store) LoadAdminSearchHits(ctx context.Context, ids []int64) ([]AdminSe
 	// Active user bans
 	brows, err := s.pool.Query(ctx,
 		`SELECT subject_key, reason FROM bans
-		 WHERE subject_type = $1 AND lifted_at IS NULL AND (until IS NULL OR until > now())
+		 WHERE subject_type = $1 AND lifted_at IS NULL AND ("until" IS NULL OR "until" > now())
 		   AND subject_key = ANY($2)`,
 		BanUser, int64Keys(ids),
 	)
@@ -382,6 +383,19 @@ func int64Keys(ids []int64) []string {
 
 // CreateBan inserts an active ban. Any previous active ban is lifted first.
 func (s *Store) CreateBan(ctx context.Context, id int64, subjectType int16, subjectKey, reason string, until *time.Time, createdBy int64) error {
+	if id == 0 {
+		return fmt.Errorf("create ban: empty id")
+	}
+	if subjectKey == "" {
+		return fmt.Errorf("create ban: empty subject")
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "Banned by admin"
+	}
+	if len(reason) > 500 {
+		reason = reason[:500]
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -394,10 +408,15 @@ func (s *Store) CreateBan(ctx context.Context, id int64, subjectType int16, subj
 	); err != nil {
 		return err
 	}
+	// Quote "until" — it is a column name and a SQL keyword in some statements.
+	var untilArg any
+	if until != nil {
+		untilArg = *until
+	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO bans (id, subject_type, subject_key, reason, until, created_by)
-		 VALUES ($1, $2, $3, $4, $5, nullif($6,0))`,
-		id, subjectType, subjectKey, reason, until, createdBy,
+		`INSERT INTO bans (id, subject_type, subject_key, reason, "until", created_by)
+		 VALUES ($1, $2, $3, $4, $5, nullif($6, 0))`,
+		id, subjectType, subjectKey, reason, untilArg, createdBy,
 	); err != nil {
 		return err
 	}
@@ -488,7 +507,7 @@ func (s *Store) ListUserDevices(ctx context.Context, userID int64) ([]AdminDevic
 	}
 	brows, err := s.pool.Query(ctx,
 		`SELECT subject_key FROM bans
-		 WHERE subject_type = $1 AND lifted_at IS NULL AND (until IS NULL OR until > now())
+		 WHERE subject_type = $1 AND lifted_at IS NULL AND ("until" IS NULL OR "until" > now())
 		   AND subject_key = ANY($2)`,
 		BanDevice, keys,
 	)

@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -57,7 +58,8 @@ func (h *handlers) adminUserBan(w http.ResponseWriter, r *http.Request, p princi
 		return
 	}
 	if err := h.store.CreateBan(r.Context(), h.ids(), store.BanUser, store.UserBanKey(id), req.Reason, until, p.UserID); err != nil {
-		httpx.WriteError(w, err)
+		slog.Error("admin user ban", "user_id", id, "err", err)
+		httpx.WriteError(w, httpx.E(http.StatusInternalServerError, "ban_failed", "Could not ban this account. Try again."))
 		return
 	}
 	// Permanent bans flip account state; timed bans rely on ActiveBan so they
@@ -232,7 +234,8 @@ func (h *handlers) adminDeviceBan(w http.ResponseWriter, r *http.Request, p prin
 		return
 	}
 	if err := h.store.CreateBan(r.Context(), h.ids(), store.BanDevice, key, req.Reason, until, p.UserID); err != nil {
-		httpx.WriteError(w, err)
+		slog.Error("admin device ban", "device_id", id, "err", err)
+		httpx.WriteError(w, httpx.E(http.StatusInternalServerError, "ban_failed", "Could not ban this device. Try again."))
 		return
 	}
 	out := map[string]any{"banned": true, "device_id": strconv.FormatInt(id, 10), "permanent": until == nil}

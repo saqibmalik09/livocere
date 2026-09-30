@@ -75,7 +75,7 @@ func (s *Store) ListActiveUserBans(ctx context.Context, cursor string, limit int
 		return nil, "", ErrNotFound
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT b.id, b.subject_key, b.reason, b.until, b.created_at, coalesce(b.created_by,0),
+		`SELECT b.id, b.subject_key, b.reason, b."until", b.created_at, coalesce(b.created_by,0),
 		        coalesce(cu.username,''),
 		        u.id, u.username, coalesce(p.full_name,''), coalesce(p.avatar_url,'')
 		 FROM bans b
@@ -83,7 +83,7 @@ func (s *Store) ListActiveUserBans(ctx context.Context, cursor string, limit int
 		 LEFT JOIN profiles p ON p.user_id = u.id
 		 LEFT JOIN users cu ON cu.id = b.created_by
 		 WHERE b.subject_type = $1 AND b.lifted_at IS NULL
-		   AND (b.until IS NULL OR b.until > now())
+		   AND (b."until" IS NULL OR b."until" > now())
 		   AND (b.created_at, b.id) < ($2, $3)
 		 ORDER BY b.created_at DESC, b.id DESC
 		 LIMIT $4`,
@@ -125,7 +125,7 @@ func (s *Store) ListActiveDeviceBans(ctx context.Context, cursor string, limit i
 		return nil, "", ErrNotFound
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT b.id, b.subject_key, b.reason, b.until, b.created_at, coalesce(b.created_by,0),
+		`SELECT b.id, b.subject_key, b.reason, b."until", b.created_at, coalesce(b.created_by,0),
 		        coalesce(cu.username,''),
 		        coalesce(d.id,0), coalesce(d.platform,0), coalesce(d.model,''),
 		        (SELECT count(*)::int FROM user_devices x WHERE x.device_id = d.id)
@@ -133,7 +133,7 @@ func (s *Store) ListActiveDeviceBans(ctx context.Context, cursor string, limit i
 		 LEFT JOIN devices d ON d.device_key = b.subject_key
 		 LEFT JOIN users cu ON cu.id = b.created_by
 		 WHERE b.subject_type = $1 AND b.lifted_at IS NULL
-		   AND (b.until IS NULL OR b.until > now())
+		   AND (b."until" IS NULL OR b."until" > now())
 		   AND (b.created_at, b.id) < ($2, $3)
 		 ORDER BY b.created_at DESC, b.id DESC
 		 LIMIT $4`,
@@ -252,11 +252,11 @@ func (s *Store) ActiveUserBan(ctx context.Context, userID int64) (AdminBanRow, b
 	var r AdminBanRow
 	var until *time.Time
 	err := s.pool.QueryRow(ctx,
-		`SELECT b.id, b.reason, b.until, b.created_at, coalesce(b.created_by,0), coalesce(cu.username,'')
+		`SELECT b.id, b.reason, b."until", b.created_at, coalesce(b.created_by,0), coalesce(cu.username,'')
 		 FROM bans b
 		 LEFT JOIN users cu ON cu.id = b.created_by
 		 WHERE b.subject_type = $1 AND b.subject_key = $2 AND b.lifted_at IS NULL
-		   AND (b.until IS NULL OR b.until > now())
+		   AND (b."until" IS NULL OR b."until" > now())
 		 LIMIT 1`,
 		BanUser, UserBanKey(userID),
 	).Scan(&r.ID, &r.Reason, &until, &r.CreatedAt, &r.CreatedBy, &r.CreatorUsername)

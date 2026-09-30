@@ -5,6 +5,7 @@ import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 import { Card } from '../ui/Field'
 import { Loader } from '../ui/Loader'
+import { AccountModerationPanel } from './AccountModerationPanel'
 
 type Hit = {
   id: string
@@ -351,6 +352,14 @@ export function AccountsPage() {
               </Link>
             </div>
           </Card>
+
+          <AccountModerationPanel
+            userId={user.id}
+            username={user.username}
+            banned={user.banned}
+            state={user.state}
+            onChanged={() => void loadUser(user)}
+          />
 
           <Card title="Profile">
             <dl className="accounts-dl">
