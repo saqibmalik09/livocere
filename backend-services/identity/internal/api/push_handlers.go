@@ -27,6 +27,11 @@ func (h *handlers) pushToken(w http.ResponseWriter, r *http.Request, p principal
 		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_token", "A push token is required."))
 		return
 	}
+	if p.DeviceID == 0 {
+		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "no_device",
+			"This session has no device. Sign out and sign in again so the app can register push."))
+		return
+	}
 	var platform int16
 	switch strings.ToLower(strings.TrimSpace(req.Platform)) {
 	case "android", "1":

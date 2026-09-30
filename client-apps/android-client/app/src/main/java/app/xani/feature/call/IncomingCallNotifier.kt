@@ -46,7 +46,8 @@ object IncomingCallNotifier {
         val decline = pending(app, callId, ACTION_DECLINE, 2)
 
         val b = Notification.Builder(app, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_phone_call)
+            .setSmallIcon(app.xani.R.drawable.ic_stat_brand)
+            .setColor(android.graphics.Color.parseColor("#7C3AED"))
             .setContentTitle(name)
             .setContentText(title)
             .setCategory(Notification.CATEGORY_CALL)

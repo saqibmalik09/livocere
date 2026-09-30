@@ -43,6 +43,10 @@ type Sender struct {
 	source Source
 	client *http.Client
 
+	// BrandImageURL returns an absolute HTTPS URL for the product favicon
+	// (large notification icon). Empty when unset — FCM still sends without it.
+	BrandImageURL func() string
+
 	mu          sync.Mutex
 	project     string
 	ts          oauth2.TokenSource
@@ -212,6 +216,7 @@ func (s *Sender) SendCallInvite(ctx context.Context, inv CallInvite) error {
 }
 
 // SendNotice delivers a visible notification (title + body) to one FCM token.
+// imageURL is an optional absolute favicon/brand image for the large icon.
 func (s *Sender) SendNotice(ctx context.Context, token, title, body string) error {
 	if s == nil || token == "" {
 		return nil
@@ -225,24 +230,41 @@ func (s *Sender) SendNotice(ctx context.Context, token, title, body string) erro
 	if ts == nil || project == "" {
 		return fmt.Errorf("fcm not configured")
 	}
+	imageURL := ""
+	if s.BrandImageURL != nil {
+		imageURL = strings.TrimSpace(s.BrandImageURL())
+	}
+	androidNotif := map[string]any{
+		"channel_id": "xani_notices",
+		"sound":      "default",
+		// Drawable in the Android APK (white silhouette). Must match
+		// res/drawable/ic_stat_brand.xml — FCM cannot ship a remote small icon.
+		"icon": "ic_stat_brand",
+		"color": "#7C3AED",
+	}
+	if imageURL != "" {
+		androidNotif["image"] = imageURL
+	}
+	notif := map[string]string{
+		"title": title,
+		"body":  body,
+	}
+	if imageURL != "" {
+		notif["image"] = imageURL
+	}
 	payload := map[string]any{
 		"message": map[string]any{
-			"token": token,
-			"notification": map[string]string{
-				"title": title,
-				"body":  body,
-			},
+			"token":        token,
+			"notification": notif,
 			"data": map[string]string{
 				"type":  "notice",
 				"title": title,
 				"body":  body,
+				"image": imageURL,
 			},
 			"android": map[string]any{
-				"priority": "HIGH",
-				"notification": map[string]any{
-					"channel_id": "xani_notices",
-					"sound":      "default",
-				},
+				"priority":     "HIGH",
+				"notification": androidNotif,
 			},
 			"apns": map[string]any{
 				"headers": map[string]string{
@@ -253,6 +275,7 @@ func (s *Sender) SendNotice(ctx context.Context, token, title, body string) erro
 					"aps": map[string]any{
 						"alert": map[string]string{"title": title, "body": body},
 						"sound": "default",
+						"mutable-content": 1,
 					},
 				},
 			},

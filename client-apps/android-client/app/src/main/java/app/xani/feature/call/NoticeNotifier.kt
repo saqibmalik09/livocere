@@ -5,27 +5,32 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import app.xani.MainActivity
+import app.xani.R
 import app.xani.core.isolate.runFeature
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
- * Tray notification for account notices (e.g. video restricted). Used when the
- * process is alive and FCM delivers a data/notice message to
- * [XaniMessagingService]; the system tray also shows FCM `notification`
- * payloads when the app is backgrounded and the user has allowed notices.
+ * Tray notification for account notices (e.g. video restricted). Uses the
+ * monochrome [R.drawable.ic_stat_brand] status icon and the dashboard favicon
+ * (or launcher mark) as the large icon so branding stays dynamic.
  *
- * Creating the channel and posting do not require a prior permission prompt on
- * API &lt; 33; on 33+ the OS simply suppresses the tray entry until the user
- * grants [android.permission.POST_NOTIFICATIONS] — the FCM token itself is
- * still registered without that grant.
+ * Creating the channel needs no runtime permission; on API 33+ the OS may
+ * suppress the tray until [android.permission.POST_NOTIFICATIONS] is granted.
  */
 object NoticeNotifier {
     private const val NOTIFICATION_BASE = 5100
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun show(context: Context, title: String, body: String) = runFeature(Unit) {
         val app = context.applicationContext
         val nm = app.getSystemService(NotificationManager::class.java) ?: return@runFeature
         PushRegistrar.ensureNoticeChannel(app)
+        val id = NOTIFICATION_BASE + (title.hashCode() and 0xFF)
         val open = PendingIntent.getActivity(
             app,
             0,
@@ -33,15 +38,23 @@ object NoticeNotifier {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val n = Notification.Builder(app, PushRegistrar.NOTICE_CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setContentTitle(title.ifBlank { "Notice" })
-            .setContentText(body)
-            .setStyle(Notification.BigTextStyle().bigText(body))
-            .setAutoCancel(true)
-            .setContentIntent(open)
-            .setCategory(Notification.CATEGORY_STATUS)
-            .build()
-        nm.notify(NOTIFICATION_BASE + (title.hashCode() and 0xFF), n)
+        fun build(large: android.graphics.Bitmap?): Notification {
+            val b = Notification.Builder(app, PushRegistrar.NOTICE_CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_brand)
+                .setColor(Color.parseColor("#7C3AED"))
+                .setContentTitle(title.ifBlank { "Notice" })
+                .setContentText(body)
+                .setStyle(Notification.BigTextStyle().bigText(body))
+                .setAutoCancel(true)
+                .setContentIntent(open)
+                .setCategory(Notification.CATEGORY_STATUS)
+            if (large != null) b.setLargeIcon(large)
+            return b.build()
+        }
+        nm.notify(id, build(null))
+        scope.launch {
+            val large = BrandNotifyIcon.large(app) ?: return@launch
+            nm.notify(id, build(large))
+        }
     }
 }

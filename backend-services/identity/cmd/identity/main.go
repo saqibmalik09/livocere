@@ -195,6 +195,14 @@ func serve() error {
 		func() ([]byte, string) { return cache.FCMCredentialsJSON(), fcmProject },
 		push.FileSource(os.Getenv("FCM_CREDENTIALS_FILE"), fcmProject),
 	))
+	mediaPublic := strings.TrimRight(cfg.Media.PublicBase, "/")
+	fcmSender.BrandImageURL = func() string {
+		key := strings.TrimSpace(cache.FaviconKey())
+		if key == "" || mediaPublic == "" {
+			return ""
+		}
+		return mediaPublic + "/" + strings.TrimLeft(key, "/")
+	}
 	mediaSvc := media.New(media.Deps{
 		Store: st, Blob: objects, Hub: hub, IDs: ids.Next, Limits: limits, Push: fcmSender,
 		Kick: func() {

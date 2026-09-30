@@ -198,6 +198,13 @@ data class AppConfig(
     val maxVideoMb: Int = 2048,
     val maxImageMb: Int = 25,
     val maxCaption: Int = 2200,
+    /** Relative media key for the product favicon (Settings → Branding). */
+    val faviconKey: String = "",
+    /**
+     * Public Firebase web SDK config from Settings → Firebase. Apps use it to
+     * initialise Messaging without shipping `google-services.json`.
+     */
+    val firebaseWeb: FirebaseWebConfig? = null,
 ) {
     companion object {
         fun from(json: JSONObject) = AppConfig(
@@ -212,7 +219,54 @@ data class AppConfig(
             maxVideoMb = json.int("media_max_video_mb", 2048),
             maxImageMb = json.int("media_max_image_mb", 25),
             maxCaption = json.int("media_max_caption", 2200),
+            faviconKey = json.str("favicon_key"),
+            firebaseWeb = json.obj("firebase_web")?.let(FirebaseWebConfig::from),
         )
+    }
+}
+
+/**
+ * Subset of the Firebase console "Web app" config needed to start FCM on a
+ * phone that does not embed `google-services.json`.
+ */
+@Immutable
+data class FirebaseWebConfig(
+    val apiKey: String,
+    val appId: String,
+    val projectId: String,
+    val messagingSenderId: String,
+    val storageBucket: String = "",
+    /** Optional Android mobilesdk app id when different from [appId]. */
+    val androidAppId: String = "",
+) {
+    companion object {
+        fun from(json: JSONObject): FirebaseWebConfig? {
+            val apiKey = json.str("apiKey").ifBlank { json.str("api_key") }
+            val projectId = json.str("projectId").ifBlank { json.str("project_id") }
+            val appId = json.str("appId").ifBlank { json.str("app_id") }
+            if (apiKey.isBlank() || projectId.isBlank() || appId.isBlank()) return null
+            val sender = json.str("messagingSenderId")
+                .ifBlank { json.str("messaging_sender_id") }
+                .ifBlank { json.str("gcmSenderId") }
+                .ifBlank { json.str("gcm_sender_id") }
+                .ifBlank { senderFromAppId(appId) }
+            val androidId = json.str("androidAppId")
+                .ifBlank { json.str("android_app_id") }
+            return FirebaseWebConfig(
+                apiKey = apiKey,
+                appId = appId,
+                projectId = projectId,
+                messagingSenderId = sender,
+                storageBucket = json.str("storageBucket").ifBlank { json.str("storage_bucket") },
+                androidAppId = androidId,
+            )
+        }
+
+        /** `1:123456789012:web:…` → `123456789012`. */
+        private fun senderFromAppId(appId: String): String {
+            val parts = appId.split(':')
+            return if (parts.size >= 2) parts[1] else ""
+        }
     }
 }
 

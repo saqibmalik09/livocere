@@ -103,7 +103,8 @@ class CallService : Service() {
             else -> copy.t(Copy.InboxConnecting)
         }
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_phone_call)
+            .setSmallIcon(app.xani.R.drawable.ic_stat_brand)
+            .setColor(android.graphics.Color.parseColor("#7C3AED"))
             .setContentTitle(title)
             .setContentText(ui.peer.name)
             .setContentIntent(open)

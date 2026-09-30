@@ -452,21 +452,21 @@ struct ProfileView: View {
                             .data("M9.2 11V8.4C9.2 6.9 10.4 5.6 12 5.6C13.6 5.6 14.8 6.9 14.8 8.4V11", .stroke(filter == .locked ? ProfileTokens.accent : ProfileTokens.muted, 1.6)),
                         ],
                         viewport: 24,
-                        side: 18 * scale
+                        side: 22 * scale
                     )
                 }
                 filterTab(.saved) {
                     VectorCanvas(
                         [.data("M6 3h12v18l-6-4-6 4V3z", .stroke(filter == .saved ? ProfileTokens.accent : ProfileTokens.muted, 1.6))],
                         viewport: 24,
-                        side: 18 * scale
+                        side: 28 * scale
                     )
                 }
                 filterTab(.liked) {
                     VectorCanvas(
                         [.data("M12 20.2C6.4 15.6 3.8 12.9 3.8 9.4C3.8 6.9 5.7 5.1 8.1 5.1C9.6 5.1 11 5.9 12 7.3C13 5.9 14.4 5.1 15.9 5.1C18.3 5.1 20.2 6.9 20.2 9.4C20.2 12.9 17.6 15.6 12 20.2Z", .stroke(filter == .liked ? ProfileTokens.accent : ProfileTokens.muted, 1.6))],
                         viewport: 24,
-                        side: 18 * scale
+                        side: 22 * scale
                     )
                 }
             }

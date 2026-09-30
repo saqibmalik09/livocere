@@ -233,7 +233,7 @@ internal object ProfileIco {
     )
 
     @Composable
-    fun LockTab(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+    fun LockTab(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
         shapes = listOf(
             VShape.Box(7f, 11f, 10f, 9f, 1.8f, stroke(tint, 1.6f)),
             VShape.D("M9.2 11V8.4C9.2 6.9 10.4 5.6 12 5.6C13.6 5.6 14.8 6.9 14.8 8.4V11", stroke(tint, 1.6f)),
@@ -246,14 +246,14 @@ internal object ProfileIco {
     fun SaveTab(tint: Color) = VectorCanvas(
         shapes = listOf(VShape.D("M6 3h12v18l-6-4-6 4V3z", stroke(tint, 1.6f))),
         viewport = 24f,
-        modifier = Modifier.size(rdp(18)),
+        modifier = Modifier.size(rdp(22)),
     )
 
     @Composable
     fun HeartTab(tint: Color) = VectorCanvas(
         shapes = listOf(VShape.D(HeartPath, stroke(tint, 1.6f))),
         viewport = 24f,
-        modifier = Modifier.size(rdp(18)),
+        modifier = Modifier.size(rdp(22)),
     )
 }
 

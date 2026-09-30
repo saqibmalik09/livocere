@@ -102,9 +102,11 @@ class MainActivity : ComponentActivity() {
         // stream takes over again.
         UploadManager.resume()
         // FCM token registration needs no notification permission — only a
-        // signed-in session. Re-POST on every resume so a wiped server row or
-        // rotated token cannot leave restrict/call pushes with "no device".
+        // signed-in session + Firebase (from google-services or /v1/config).
+        // Re-POST so already-registered users without a device_push_tokens row
+        // recover as soon as they open the app.
         PushRegistrar.sync()
+        PushRegistrar.maybeAskNoticePermission(this)
     }
 
     /**

@@ -104,7 +104,8 @@ class UploadService : Service() {
         val title = if (active) copy.t(Copy.UploadPostingPct, "pct" to pct.toString()) else copy.t(Copy.UploadProcessing)
         val text = if (count > 1) copy.t(Copy.UploadCount, "n" to count.toString()) else BuildConfig.APP_NAME
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setSmallIcon(app.xani.R.drawable.ic_stat_brand)
+            .setColor(android.graphics.Color.parseColor("#7C3AED"))
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(open)
