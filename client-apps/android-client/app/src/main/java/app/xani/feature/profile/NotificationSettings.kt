@@ -82,18 +82,11 @@ internal fun NotificationSettingsScreen(copy: Copy, onBack: () -> Unit) {
 
     LaunchedEffect(reload) {
         failed = false
-        val r = runFeature(null) {
+        val map = runFeature(null as Map<String, Boolean>?) {
             Xani.api.get("/v1/notifications/prefs", authenticated = true) { json ->
-                val items = json.optJSONArray("items")
-                buildMap {
-                    if (items != null) for (i in 0 until items.length()) {
-                        val o = items.optJSONObject(i) ?: continue
-                        put(o.optString("category"), o.optBoolean("enabled", true))
-                    }
-                }
-            }
+                parseNotifyPrefs(json)
+            }.value
         }
-        val map = r?.value
         if (map == null) {
             failed = true
         } else {
@@ -213,6 +206,16 @@ internal fun NotificationSettingsScreen(copy: Copy, onBack: () -> Unit) {
             }
         }
     }
+}
+
+private fun parseNotifyPrefs(json: JSONObject): Map<String, Boolean> {
+    val items = json.optJSONArray("items") ?: return emptyMap()
+    val out = LinkedHashMap<String, Boolean>(items.length())
+    for (i in 0 until items.length()) {
+        val o = items.optJSONObject(i) ?: continue
+        out[o.optString("category")] = o.optBoolean("enabled", true)
+    }
+    return out
 }
 
 @Composable
