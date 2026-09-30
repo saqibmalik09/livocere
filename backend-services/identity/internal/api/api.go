@@ -388,6 +388,8 @@ func New(d Deps) http.Handler {
 	post("/v1/admin/users/{id}/wallet", loginLimit, h.authed(h.requirePerm("finance.adjust_wallet", h.adminUserWallet)))
 	get("/v1/admin/users/{id}/devices", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserDevices)))
 	get("/v1/admin/users/{id}/posts", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserPosts)))
+	post("/v1/admin/users/{id}/posts/{pid}/restrict", loginLimit, h.authed(h.requirePerm("mod.remove_content", h.adminUserPostRestrict)))
+	del("/v1/admin/users/{id}/posts/{pid}", loginLimit, h.authed(h.requirePerm("mod.remove_content", h.adminUserPostDelete)))
 	get("/v1/admin/users/{id}/followers", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserFollowers)))
 	get("/v1/admin/users/{id}/following", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserFollowing)))
 	get("/v1/admin/devices/{id}/users", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminDeviceUsers)))

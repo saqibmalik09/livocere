@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { get } from '../lib/api'
+import { get, post, del } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 import { PageLoader } from '../ui/Loader'
@@ -11,6 +11,7 @@ type PostItem = {
   id: string
   kind: string
   caption: string
+  visibility?: string
   created_at: string
   media?: {
     kind: string
@@ -56,13 +57,16 @@ export function AccountPostsPageAll() {
 
 function AccountPostsPage({ title, kind }: { title: string; kind: string }) {
   const { id = '' } = useParams()
-  const { mediaBase } = useAuth()
+  const { mediaBase, can } = useAuth()
+  const moderate = can('mod.remove_content')
   const [rows, setRows] = useState<PostItem[]>([])
   const [next, setNext] = useState('')
   const [loading, setLoading] = useState(true)
   const [more, setMore] = useState(false)
   const [error, setError] = useState('')
+  const [ok, setOk] = useState('')
   const [play, setPlay] = useState<PostItem | null>(null)
+  const [busyId, setBusyId] = useState('')
 
   const load = useCallback(
     async (before: string, append: boolean) => {
@@ -87,6 +91,41 @@ function AccountPostsPage({ title, kind }: { title: string; kind: string }) {
     void load('', false)
   }, [load])
 
+  const patchRow = (postId: string, vis: string) => {
+    setRows((old) => old.map((r) => (r.id === postId ? { ...r, visibility: vis } : r)))
+    setPlay((p) => (p?.id === postId ? { ...p, visibility: vis } : p))
+  }
+
+  const restrict = async (p: PostItem, restricted: boolean) => {
+    setBusyId(p.id)
+    setError('')
+    setOk('')
+    const r = await post<{ post: PostItem }>(`/v1/admin/users/${id}/posts/${p.id}/restrict`, { restricted })
+    setBusyId('')
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    patchRow(p.id, restricted ? 'private' : 'public')
+    setOk(restricted ? 'Restricted — only the author can see it.' : 'Unrestricted — it can show in feed again.')
+  }
+
+  const remove = async (p: PostItem) => {
+    if (!window.confirm('Delete this post? It will disappear for everyone, including the author.')) return
+    setBusyId(p.id)
+    setError('')
+    setOk('')
+    const r = await del(`/v1/admin/users/${id}/posts/${p.id}`)
+    setBusyId('')
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setRows((old) => old.filter((x) => x.id !== p.id))
+    if (play?.id === p.id) setPlay(null)
+    setOk('Post deleted.')
+  }
+
   if (loading && rows.length === 0) return <PageLoader label={`Loading ${title.toLowerCase()}…`} />
 
   const playSrc = play ? videoOf(play, mediaBase) : ''
@@ -97,7 +136,11 @@ function AccountPostsPage({ title, kind }: { title: string; kind: string }) {
       <div className="rates-toolbar">
         <div className="page-head" style={{ marginBottom: 0 }}>
           <h1>{title}</h1>
-          <p>Everything this account published{kind === 'video' ? ' as video' : ''}.</p>
+          <p>
+            {kind === 'video'
+              ? 'Videos this account posted. Restrict keeps it on the author only — not in feed or other listings.'
+              : 'Everything this account published. Restrict keeps it on the author only — not in feed or other listings.'}
+          </p>
         </div>
         <Link to={`/accounts?id=${id}`}>
           <Button size="sm" variant="secondary">
@@ -106,6 +149,7 @@ function AccountPostsPage({ title, kind }: { title: string; kind: string }) {
         </Link>
       </div>
       {error ? <div className="err-banner">{error}</div> : null}
+      {ok ? <div className="ok-banner">{ok}</div> : null}
       {rows.length === 0 ? (
         <p className="muted">No {title.toLowerCase()} yet.</p>
       ) : (
@@ -113,17 +157,31 @@ function AccountPostsPage({ title, kind }: { title: string; kind: string }) {
           {rows.map((p) => {
             const poster = posterOf(p, mediaBase)
             const vid = videoOf(p, mediaBase)
+            const restricted = p.visibility === 'private'
             return (
-              <button
-                key={p.id}
-                type="button"
-                className="account-media-cell"
-                onClick={() => setPlay(p)}
-              >
-                {poster ? <img src={poster} alt="" /> : <span className="account-media-empty">{p.kind === 'text' ? 'Text' : p.kind}</span>}
-                {vid ? <span className="account-media-play">Play</span> : null}
-                {p.caption ? <span className="account-media-cap">{p.caption}</span> : null}
-              </button>
+              <article key={p.id} className="account-media-cell">
+                <button type="button" className="account-media-open" onClick={() => setPlay(p)}>
+                  {poster ? <img src={poster} alt="" /> : <span className="account-media-empty">{p.kind === 'text' ? 'Text' : p.kind}</span>}
+                  {vid ? <span className="account-media-play">Play</span> : null}
+                  {p.caption ? <span className="account-media-cap">{p.caption}</span> : null}
+                </button>
+                {restricted ? <span className="account-media-badge">Restricted</span> : null}
+                {moderate ? (
+                  <div className="account-media-acts">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={busyId === p.id}
+                      onClick={() => void restrict(p, !restricted)}
+                    >
+                      {restricted ? 'Unrestrict' : 'Restrict'}
+                    </Button>
+                    <Button size="sm" variant="danger" loading={busyId === p.id} onClick={() => void remove(p)}>
+                      Delete
+                    </Button>
+                  </div>
+                ) : null}
+              </article>
             )
           })}
         </div>
@@ -149,6 +207,21 @@ function AccountPostsPage({ title, kind }: { title: string; kind: string }) {
             )}
             {play.caption ? <p className="muted" style={{ marginBottom: 0 }}>{play.caption}</p> : null}
             <div className="admin-modal-actions">
+              {moderate ? (
+                <>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={busyId === play.id}
+                    onClick={() => void restrict(play, play.visibility !== 'private')}
+                  >
+                    {play.visibility === 'private' ? 'Unrestrict' : 'Restrict'}
+                  </Button>
+                  <Button size="sm" variant="danger" loading={busyId === play.id} onClick={() => void remove(play)}>
+                    Delete
+                  </Button>
+                </>
+              ) : null}
               <Button size="sm" variant="secondary" onClick={() => setPlay(null)}>
                 Close
               </Button>

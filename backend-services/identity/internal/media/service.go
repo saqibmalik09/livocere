@@ -490,6 +490,37 @@ func (s *Service) UserPosts(ctx context.Context, viewerID, authorID, beforeID in
 	return out, nextCursor(posts, limit), nil
 }
 
+// AdminSetRestricted hides a live post from everyone except the author
+// (visibility private — feed, other profiles, and search-style listings skip
+// it). Clearing the flag publishes it again as public.
+func (s *Service) AdminSetRestricted(ctx context.Context, authorID, postID int64, restricted bool) (PostView, error) {
+	p, err := s.st.GetPost(ctx, postID)
+	if err != nil {
+		return PostView{}, mapErr(err)
+	}
+	if p.AuthorID != authorID {
+		return PostView{}, httpx.E(http.StatusNotFound, "not_found", "That post is not available.")
+	}
+	vis := "public"
+	if restricted {
+		vis = "private"
+	}
+	return s.Update(ctx, authorID, postID, EditInput{Visibility: &vis})
+}
+
+// AdminDelete retires a post the same way the author would, so feed and
+// profile caches drop it together.
+func (s *Service) AdminDelete(ctx context.Context, authorID, postID int64) error {
+	p, err := s.st.GetPost(ctx, postID)
+	if err != nil {
+		return mapErr(err)
+	}
+	if p.AuthorID != authorID {
+		return httpx.E(http.StatusNotFound, "not_found", "That post is not available.")
+	}
+	return s.Delete(ctx, authorID, postID)
+}
+
 // Reacted is the caller's "liked" or "saved" tab: [table] is "like" or
 // "save". Same hydration as any other grid, so a cell opens with no re-read.
 func (s *Service) Reacted(ctx context.Context, table string, viewerID, beforeID int64, limit int) ([]PostView, string, error) {

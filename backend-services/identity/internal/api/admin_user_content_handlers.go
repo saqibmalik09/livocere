@@ -38,6 +38,77 @@ func (h *handlers) adminUserPosts(w http.ResponseWriter, r *http.Request, _ prin
 	httpx.WriteList(w, "OK", items, next)
 }
 
+func pathPostID(r *http.Request) (int64, error) {
+	raw := r.PathValue("pid")
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		return 0, httpx.E(http.StatusBadRequest, "invalid_id", "That post id is not valid.")
+	}
+	return id, nil
+}
+
+func (h *handlers) adminUserPostRestrict(w http.ResponseWriter, r *http.Request, _ principal) {
+	if h.media == nil {
+		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "unavailable", "Posts are not available."))
+		return
+	}
+	authorID, err := pathBigID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	postID, err := pathPostID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		Restricted *bool `json:"restricted"`
+	}
+	if r.ContentLength > 0 {
+		if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+	}
+	restricted := true
+	if req.Restricted != nil {
+		restricted = *req.Restricted
+	}
+	view, err := h.media.AdminSetRestricted(r.Context(), authorID, postID, restricted)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	msg := "Restricted. Only the author can see this."
+	if !restricted {
+		msg = "Unrestricted. Others can see this again."
+	}
+	httpx.WriteJSON(w, http.StatusOK, msg, map[string]any{"post": view})
+}
+
+func (h *handlers) adminUserPostDelete(w http.ResponseWriter, r *http.Request, _ principal) {
+	if h.media == nil {
+		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "unavailable", "Posts are not available."))
+		return
+	}
+	authorID, err := pathBigID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	postID, err := pathPostID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if err := h.media.AdminDelete(r.Context(), authorID, postID); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Deleted.", map[string]any{"post_id": strconv.FormatInt(postID, 10)})
+}
+
 func (h *handlers) adminUserFollowers(w http.ResponseWriter, r *http.Request, p principal) {
 	h.adminUserFollowList(w, r, p, true)
 }
