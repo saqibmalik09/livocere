@@ -36,6 +36,7 @@ import app.xani.feature.profile.PersonProfileScreen
 import app.xani.feature.profile.ProfileScreen
 import app.xani.feature.profile.ProfileStore
 import app.xani.feature.social.PersonRouter
+import app.xani.feature.support.SupportRouter
 import app.xani.feature.upload.PostingStrip
 import app.xani.i18n.rememberCopy
 import app.xani.ui.theme.Colors
@@ -132,12 +133,26 @@ fun MainShell() {
                 inbox.noticesRequest.value = true
             }
             is PushRoute.Profile -> PersonRouter.open(route.userId)
+            is PushRoute.SupportTicket -> {
+                PersonRouter.clear()
+                go(MainTab.Profile)
+                SupportRouter.openTicket(route.ticketId)
+            }
             is PushRoute.Live -> {
                 PersonRouter.clear()
                 go(MainTab.Home)
                 PushRouter.liveRequest.value = route.roomId
             }
             PushRoute.Home -> go(MainTab.Home)
+        }
+    }
+
+    // Inbox notice tap (and any other SupportRouter.openTicket): land on Profile.
+    val supportTicket by SupportRouter.pending.collectAsState()
+    LaunchedEffect(supportTicket) {
+        if ((supportTicket ?: 0L) > 0L) {
+            PersonRouter.clear()
+            go(MainTab.Profile)
         }
     }
 

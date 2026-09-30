@@ -110,12 +110,13 @@ func ApplyPrefs(muted int64, in map[string]bool) (int64, bool) {
 // Destinations the app knows how to open, with the only params each accepts.
 // Pushes never carry free-form links: the client maps dest → screen.
 var destParams = map[string][]string{
-	"conversation": {"conv_id", "peer_id"},
-	"live":         {"room_id", "host_id"},
-	"post":         {"post_id", "comment_id"},
-	"profile":      {"user_id"},
-	"notices":      {},
-	"home":         {},
+	"conversation":   {"conv_id", "peer_id"},
+	"live":           {"room_id", "host_id"},
+	"post":           {"post_id", "comment_id"},
+	"profile":        {"user_id"},
+	"support_ticket": {"ticket_id"},
+	"notices":        {},
+	"home":           {},
 }
 
 // ValidRoute reports whether dest is known and every param is an allowed key

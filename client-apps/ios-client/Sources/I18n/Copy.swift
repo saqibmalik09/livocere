@@ -70,7 +70,7 @@ enum CopyKey: String {
     case callRinging, callReconnecting, callIncomingAudio, callIncomingVideo, callAccept, callDecline
     case callBusy, callNoAnswer, callDeclined, callMissed, callLost, callFailed, callUnavailable, callEnded
     case callOngoing, callAddPerson, callNobodyToAdd, callInCall, callYou
-    case inboxVideo, inboxEncrypted, inboxFollow, inboxNewFollowers, inboxSystem, inboxVideoRestrictedTitle, inboxVideoRestrictedBody
+    case inboxVideo, inboxEncrypted, inboxFollow, inboxNewFollowers, inboxSystem, inboxVideoRestrictedTitle, inboxVideoRestrictedBody, inboxSupportRepliedTitle
     case inboxTypeSearch, inboxNoResults, inboxSeen, inboxDelivered, inboxRecents, inboxSeeAll
     case inboxPause, inboxResume, inboxShare, inboxReadReceipts, inboxMedia, inboxMarkRead
     case inboxOnlineShort, inboxCreateStory, inboxShareStory, inboxSearchChat, inboxPinnedMessage
@@ -284,6 +284,7 @@ private let En: [CopyKey: String] = [
     .inboxFollow: "Follow", .inboxNewFollowers: "NEW FOLLOWERS", .inboxSystem: "SYSTEM",
     .inboxVideoRestrictedTitle: "Video restricted",
     .inboxVideoRestrictedBody: "Your video has been restricted for posting against guidelines. If you think this is a mistake you can appeal back for review.",
+    .inboxSupportRepliedTitle: "Support replied",
     .inboxTypeSearch: "Type to search messages", .inboxNoResults: "No results for \"{q}\"",
     .inboxSeen: "Seen", .inboxDelivered: "Delivered", .inboxRecents: "Recents", .inboxSeeAll: "See all",
     .inboxPause: "Pause", .inboxResume: "Resume", .inboxShare: "Share", .inboxReadReceipts: "Read Receipts",

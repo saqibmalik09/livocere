@@ -103,6 +103,7 @@ struct SystemNotice: Identifiable {
     let title: String
     let msg: String
     let time: String
+    var refId: Int64 = 0
 }
 
 struct PendingAttach: Equatable {
@@ -309,7 +310,7 @@ final class InboxController: ObservableObject {
         let fmt = stamp
         system = items.map { n in
             let t = n.createdMs > 0 ? Date(timeIntervalSince1970: TimeInterval(n.createdMs) / 1000) : Date()
-            return SystemNotice(id: String(n.id), kind: n.kind, title: n.title, msg: n.body, time: fmt.string(from: t))
+            return SystemNotice(id: String(n.id), kind: n.kind, title: n.title, msg: n.body, time: fmt.string(from: t), refId: n.refId)
         }
     }
 
@@ -317,7 +318,7 @@ final class InboxController: ObservableObject {
         let id = String(n.id)
         guard !system.contains(where: { $0.id == id }) else { return }
         let t = n.createdMs > 0 ? Date(timeIntervalSince1970: TimeInterval(n.createdMs) / 1000) : Date()
-        system.insert(SystemNotice(id: id, kind: n.kind, title: n.title, msg: n.body, time: stamp.string(from: t)), at: 0)
+        system.insert(SystemNotice(id: id, kind: n.kind, title: n.title, msg: n.body, time: stamp.string(from: t), refId: n.refId), at: 0)
     }
 
     /// After a reconnect: refresh the list and pull what the open thread missed.

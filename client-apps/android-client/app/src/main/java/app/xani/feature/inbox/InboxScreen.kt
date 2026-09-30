@@ -700,9 +700,25 @@ private fun NotifyList(inbox: InboxController, copy: Copy, bottom: androidx.comp
             XaniText(copy.t(Copy.InboxSystem), Type.Micro, color = Colors.Muted, modifier = Modifier.padding(start = rdp(20), top = rdp(12), bottom = rdp(8)), fontSizeOverride = 11f)
         }
         items(inbox.system, key = { it.id }) { n ->
-            val title = if (n.kind == "post_restricted") copy.t(Copy.InboxVideoRestrictedTitle) else n.title
-            val msg = if (n.kind == "post_restricted") copy.t(Copy.InboxVideoRestrictedBody) else n.msg
-            Row(Modifier.fillMaxWidth().padding(horizontal = rdp(20), vertical = rdp(10))) {
+            val title = when (n.kind) {
+                "post_restricted" -> copy.t(Copy.InboxVideoRestrictedTitle)
+                "support_reply" -> copy.t(Copy.InboxSupportRepliedTitle)
+                else -> n.title
+            }
+            val msg = when (n.kind) {
+                "post_restricted" -> copy.t(Copy.InboxVideoRestrictedBody)
+                else -> n.msg
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .pressable(onClick = {
+                        if (n.kind == "support_reply" && n.refId > 0L) {
+                            app.xani.feature.support.SupportRouter.openTicket(n.refId)
+                        }
+                    })
+                    .padding(horizontal = rdp(20), vertical = rdp(10)),
+            ) {
                 Box(
                     Modifier
                         .size(rdp(40))

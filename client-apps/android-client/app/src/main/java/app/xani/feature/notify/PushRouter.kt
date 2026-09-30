@@ -12,6 +12,7 @@ sealed interface PushRoute {
     data class Live(val roomId: Long) : PushRoute
     data class Post(val postId: Long, val commentId: Long) : PushRoute
     data class Profile(val userId: Long) : PushRoute
+    data class SupportTicket(val ticketId: Long) : PushRoute
     data object Notices : PushRoute
     data object Home : PushRoute
 }
@@ -40,6 +41,7 @@ object PushRouter {
             "live" -> id("room_id")?.let { PushRoute.Live(it) }
             "post" -> id("post_id")?.let { PushRoute.Post(it, id("comment_id") ?: 0L) }
             "profile" -> id("user_id")?.let { PushRoute.Profile(it) }
+            "support_ticket" -> id("ticket_id")?.let { PushRoute.SupportTicket(it) }
             "notices" -> PushRoute.Notices
             "home" -> PushRoute.Home
             else -> null

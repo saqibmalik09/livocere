@@ -133,8 +133,18 @@ fun ProfileScreen(
     var accountSheet by rememberSaveable { mutableStateOf(false) }
     var route by rememberSaveable { mutableStateOf(ProfileRoute.Home) }
     var statsKind by rememberSaveable { mutableStateOf(ProfileStatsKind.Following) }
+    var helpTicketId by rememberSaveable { mutableStateOf(0L) }
     var toast by remember { mutableStateOf("") }
     val switchError by Xani.session.switchError.collectAsState()
+    val supportTicket by app.xani.feature.support.SupportRouter.pending.collectAsState()
+    LaunchedEffect(supportTicket) {
+        val id = app.xani.feature.support.SupportRouter.consume() ?: return@LaunchedEffect
+        if (id <= 0L) return@LaunchedEffect
+        drawer = false
+        accountSheet = false
+        helpTicketId = id
+        route = ProfileRoute.Help
+    }
     LaunchedEffect(switchError) {
         if (switchError.isNotEmpty()) {
             toast = switchError
@@ -317,7 +327,10 @@ fun ProfileScreen(
                     "gifting" -> route = ProfileRoute.GiftRecord
                     "txn" -> route = ProfileRoute.Transactions
                     "diamonds", "wallet" -> route = ProfileRoute.Withdraw
-                    "help" -> route = ProfileRoute.Help
+                    "help" -> {
+                        helpTicketId = 0L
+                        route = ProfileRoute.Help
+                    }
                     "report" -> route = ProfileRoute.Report
                     "terms" -> route = ProfileRoute.Terms
                 }
@@ -343,7 +356,10 @@ fun ProfileScreen(
                         "withdraw" -> route = ProfileRoute.Withdraw
                         "notifications" -> route = ProfileRoute.Notifications
                         "blocked" -> route = ProfileRoute.Blocked
-                        "help" -> route = ProfileRoute.Help
+                        "help" -> {
+                            helpTicketId = 0L
+                            route = ProfileRoute.Help
+                        }
                         "terms" -> route = ProfileRoute.Terms
                         "switch" -> {
                             route = ProfileRoute.Home
@@ -398,7 +414,11 @@ fun ProfileScreen(
             )
             ProfileRoute.Help -> HelpCentreScreen(
                 copy = copy,
-                onBack = { route = ProfileRoute.Home },
+                onBack = {
+                    helpTicketId = 0L
+                    route = ProfileRoute.Home
+                },
+                startTicketId = helpTicketId,
             )
             ProfileRoute.Report -> HelpCentreScreen(
                 copy = copy,

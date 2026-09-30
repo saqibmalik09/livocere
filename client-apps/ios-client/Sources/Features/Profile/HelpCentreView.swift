@@ -7,7 +7,11 @@ struct HelpCentreView: View {
     var onBack: () -> Void
     var start: Start = .home
 
-    enum Start { case home, report }
+    enum Start: Equatable {
+        case home
+        case report
+        case ticket(Int64)
+    }
 
     private enum Page: Equatable {
         case article(Int64)
@@ -59,7 +63,13 @@ struct HelpCentreView: View {
         .background(ProfileTokens.bg.ignoresSafeArea())
         .animation(.easeInOut(duration: 0.28), value: stack.count)
         .onAppear {
-            if start == .report, stack.isEmpty { stack = [.report] }
+            if stack.isEmpty {
+                switch start {
+                case .report: stack = [.report]
+                case .ticket(let id) where id > 0: stack = [.ticket(id)]
+                case .home, .ticket: break
+                }
+            }
         }
         .task { await loadArticles() }
     }
@@ -610,7 +620,10 @@ private struct HelpTicketDetailView: View {
                 }
                 .padding(20 * scale)
             }
-
+        }
+        .background(ProfileTokens.bg.ignoresSafeArea())
+        .padding(.top, insets.top)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack(spacing: 10 * scale) {
                 TextField(Copy.t(.inboxTypeMessage), text: $replyText)
                     .font(.system(size: 15 * scale))
@@ -629,11 +642,8 @@ private struct HelpTicketDetailView: View {
             }
             .padding(.horizontal, 16 * scale)
             .padding(.vertical, 10 * scale)
-            .padding(.bottom, max(insets.bottom, 8 * scale))
             .background(Color.white)
         }
-        .background(ProfileTokens.bg.ignoresSafeArea())
-        .padding(.top, insets.top)
         .task { await load() }
     }
 

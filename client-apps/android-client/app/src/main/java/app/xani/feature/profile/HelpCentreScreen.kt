@@ -18,11 +18,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -69,16 +73,25 @@ internal fun HelpCentreScreen(
     copy: Copy,
     onBack: () -> Unit,
     startReport: Boolean = false,
+    startTicketId: Long = 0L,
 ) {
-    var pane by remember { mutableStateOf(if (startReport) HelpPane.Report else HelpPane.Home) }
+    var pane by remember {
+        mutableStateOf(
+            when {
+                startTicketId > 0L -> HelpPane.Ticket
+                startReport -> HelpPane.Report
+                else -> HelpPane.Home
+            },
+        )
+    }
     var articleId by remember { mutableStateOf(0L) }
-    var ticketId by remember { mutableStateOf(0L) }
+    var ticketId by remember { mutableStateOf(startTicketId) }
 
     BackHandler {
         when (pane) {
             HelpPane.Home -> onBack()
             HelpPane.Report, HelpPane.Tickets, HelpPane.Article -> pane = HelpPane.Home
-            HelpPane.Ticket -> pane = HelpPane.Tickets
+            HelpPane.Ticket -> if (startTicketId > 0L) onBack() else pane = HelpPane.Tickets
         }
     }
 
@@ -108,7 +121,7 @@ internal fun HelpCentreScreen(
         HelpPane.Ticket -> TicketDetailPane(
             copy = copy,
             id = ticketId,
-            onBack = { pane = HelpPane.Tickets },
+            onBack = { if (startTicketId > 0L) onBack() else pane = HelpPane.Tickets },
         )
     }
 }
@@ -124,7 +137,7 @@ private fun HelpChrome(
             .fillMaxSize()
             .background(ProfileTokens.Bg2)
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
     ) {
         Row(
             Modifier
@@ -505,7 +518,7 @@ private fun TicketDetailPane(copy: Copy, id: Long, onBack: () -> Unit) {
                 Modifier
                     .fillMaxWidth()
                     .background(Color.White)
-                    .padding(rdp(12)),
+                    .padding(horizontal = rdp(12), vertical = rdp(10)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BasicTextField(

@@ -155,6 +155,7 @@ data class SystemNotice(
     val title: String,
     val msg: String,
     val time: String,
+    val refId: Long = 0L,
     val glyph: String = "megaphone",
 )
 

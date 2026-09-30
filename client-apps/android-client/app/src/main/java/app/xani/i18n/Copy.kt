@@ -668,6 +668,7 @@ class Copy(private val lang: String) {
         const val InboxSystem = "inbox.system"
         const val InboxVideoRestrictedTitle = "inbox.video_restricted_title"
         const val InboxVideoRestrictedBody = "inbox.video_restricted_body"
+        const val InboxSupportRepliedTitle = "inbox.support_replied_title"
         const val InboxTypeSearch = "inbox.type_search"
         const val InboxNoResults = "inbox.no_results"
         const val InboxPeople = "inbox.people"
@@ -1434,6 +1435,7 @@ private val En = mapOf(
     Copy.InboxSystem to "SYSTEM",
     Copy.InboxVideoRestrictedTitle to "Video restricted",
     Copy.InboxVideoRestrictedBody to "Your video has been restricted for posting against guidelines. If you think this is a mistake you can appeal back for review.",
+    Copy.InboxSupportRepliedTitle to "Support replied",
     Copy.InboxTypeSearch to "Type to search messages",
     Copy.InboxNoResults to "No results for \"{q}\"",
     Copy.InboxPeople to "People",

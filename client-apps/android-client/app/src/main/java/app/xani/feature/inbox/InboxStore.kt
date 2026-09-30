@@ -298,6 +298,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
             title = title,
             msg = body,
             time = stamp.format(Date(whenMs)),
+            refId = refId,
         )
     }
 

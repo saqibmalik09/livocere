@@ -367,5 +367,8 @@ func (h *handlers) adminSupportTicketReply(w http.ResponseWriter, r *http.Reques
 		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_reply", err.Error()))
 		return
 	}
+	if ticket, terr := h.store.GetSupportTicket(r.Context(), id); terr == nil && h.media != nil {
+		h.media.NotifySupportReply(r.Context(), ticket.UserID, ticket.ID, ticket.Subject, req.Body)
+	}
 	httpx.WriteJSON(w, http.StatusCreated, "Reply sent.", reply)
 }

@@ -24,6 +24,8 @@ struct ProfileView: View {
     @State private var boundUserId = ""
     @State private var route: ProfileRoute = .home
     @State private var statsKind: ProfileStatsKind = .following
+    @State private var helpTicketId: Int64 = 0
+    @ObservedObject private var supportRouter = SupportRouter.shared
     /// A grid cell opened full-screen.
     @State private var viewing: PostData?
     /// Long-pressed cell: the author's own edit / delete actions.
@@ -90,7 +92,7 @@ struct ProfileView: View {
                     store: store,
                     onClose: { drawer = false },
                     onSettings: { drawer = false; route = .settings },
-                    onHelp: { drawer = false; route = .help },
+                    onHelp: { drawer = false; helpTicketId = 0; route = .help },
                     onReport: { drawer = false; route = .report },
                     onTerms: { drawer = false; route = .terms },
                     onLogout: {
@@ -113,7 +115,7 @@ struct ProfileView: View {
                     onLogout: { Xani.session.signOut() },
                     onPassword: { route = .password },
                     onSwitchAccounts: { accountSheet = true },
-                    onHelp: { route = .help },
+                    onHelp: { helpTicketId = 0; route = .help },
                     onTerms: { route = .terms },
                     passwordLoginActive: Xani.session.lastKnownUser?.passwordLoginActive == true
                 )
@@ -132,7 +134,10 @@ struct ProfileView: View {
                     .transition(.move(edge: .trailing))
                     .zIndex(30)
             case .help:
-                HelpCentreView(onBack: { route = .home }, start: .home)
+                HelpCentreView(
+                    onBack: { route = .home; helpTicketId = 0 },
+                    start: helpTicketId > 0 ? .ticket(helpTicketId) : .home
+                )
                     .transition(.move(edge: .trailing))
                     .zIndex(30)
             case .report:
@@ -245,6 +250,15 @@ struct ProfileView: View {
         .onChange(of: acting?.id) { _ in onImmersive(immersive) }
         .onChange(of: editing?.id) { _ in onImmersive(immersive) }
         .onChange(of: accountSheet) { _ in onImmersive(immersive) }
+        .onChange(of: supportRouter.pendingTicketId) { id in
+            guard id > 0 else { return }
+            let ticket = supportRouter.consume()
+            guard ticket > 0 else { return }
+            drawer = false
+            accountSheet = false
+            helpTicketId = ticket
+            route = .help
+        }
         // A post can go away while the app is showing it — deleted here, or on
         // the user's other device. Close whatever is pointing at it rather than
         // leave a viewer playing a post that no longer exists.

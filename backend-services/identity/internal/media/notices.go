@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"xani.dev/identity/internal/live"
@@ -15,6 +16,9 @@ const (
 	noticePostRestricted = "post_restricted"
 	noticeRestrictTitle  = "Video restricted"
 	noticeRestrictBody   = "Your video has been restricted for posting against guidelines. If you think this is a mistake you can appeal back for review."
+
+	noticeSupportReply = "support_reply"
+	noticeSupportTitle = "Support replied"
 )
 
 // NoticeView is one inbox-notifications row.
@@ -55,6 +59,50 @@ func (s *Service) notifyPostRestricted(ctx context.Context, userID, postID int64
 		Category: push.CatAccount, Title: n.Title, Body: n.Body, Dest: "notices",
 		Tag: "notice" + strconv.FormatInt(n.ID, 10),
 	})
+}
+
+// NotifySupportReply writes an inbox notice and device push when staff answer a report.
+func (s *Service) NotifySupportReply(ctx context.Context, userID, ticketID int64, subject, replyBody string) {
+	if s == nil || userID <= 0 || ticketID <= 0 {
+		return
+	}
+	body := strings.TrimSpace(subject)
+	preview := strings.TrimSpace(replyBody)
+	if preview != "" {
+		if body != "" {
+			body = body + " — " + preview
+		} else {
+			body = preview
+		}
+	}
+	if body == "" {
+		body = "You have a new reply on your report."
+	}
+	if len(body) > 180 {
+		body = body[:177] + "…"
+	}
+	n := store.UserNotice{
+		ID: s.ids(), UserID: userID, Kind: noticeSupportReply,
+		Title: noticeSupportTitle, Body: body, RefID: ticketID,
+		CreatedAt: time.Now(),
+	}
+	if err := s.st.InsertUserNotice(ctx, n); err != nil {
+		slog.Warn("media: support notice", "err", err)
+		return
+	}
+	if s.hub != nil {
+		s.hub.Publish(userID, live.Event{Kind: live.KindNotice, Rev: n.ID, Data: noticeView(n)})
+	}
+	if s.push != nil {
+		s.push.Notify(ctx, []int64{userID}, push.Note{
+			Category: push.CatAccount,
+			Title:    n.Title,
+			Body:     n.Body,
+			Dest:     "support_ticket",
+			Params:   map[string]string{"ticket_id": strconv.FormatInt(ticketID, 10)},
+			Tag:      "support" + strconv.FormatInt(ticketID, 10),
+		})
+	}
 }
 
 // Notices pages the caller's inbox notifications tab.
