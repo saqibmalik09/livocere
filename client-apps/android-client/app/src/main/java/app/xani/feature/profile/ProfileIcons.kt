@@ -188,8 +188,8 @@ internal object ProfileIco {
 
     @Composable
     fun HeartSmall(tint: Color, size: Dp = rdp(10)) = VectorCanvas(
-        shapes = listOf(VShape.D("M9 15s-7-4.5-7-9A4 4 0 019 4.6 4 4 0 0116 6c0 4.5-7 9-7 9z", fill(tint))),
-        viewport = 18f,
+        shapes = listOf(VShape.D(HeartPath, fill(tint))),
+        viewport = 24f,
         modifier = Modifier.size(size),
     )
 
@@ -233,26 +233,29 @@ internal object ProfileIco {
     )
 
     @Composable
-    fun LockTab(tint: Color) = VectorCanvas(
+    fun LockTab(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
         shapes = listOf(
-            VShape.Box(5f, 8f, 8f, 8f, 2f, stroke(tint, 1.4f)),
-            VShape.D("M7 8V6a2 2 0 014 0v2", stroke(tint, 1.4f)),
+            VShape.Box(7f, 11f, 10f, 9f, 1.8f, stroke(tint, 1.6f)),
+            VShape.D("M9.2 11V8.4C9.2 6.9 10.4 5.6 12 5.6C13.6 5.6 14.8 6.9 14.8 8.4V11", stroke(tint, 1.6f)),
         ),
-        viewport = 18f,
-        modifier = Modifier.size(rdp(18)),
+        viewport = 24f,
+        modifier = Modifier.size(size),
     )
 
     @Composable
     fun SaveTab(tint: Color) = VectorCanvas(
-        shapes = listOf(VShape.D("M2 2h12v14l-6-4-6 4V2z", stroke(tint, 1.4f))),
-        viewport = 16f,
-        modifier = Modifier.size(rdp(16), rdp(18)),
+        shapes = listOf(VShape.D("M6 3h12v18l-6-4-6 4V3z", stroke(tint, 1.6f))),
+        viewport = 24f,
+        modifier = Modifier.size(rdp(18)),
     )
 
     @Composable
     fun HeartTab(tint: Color) = VectorCanvas(
-        shapes = listOf(VShape.D("M9 15s-7-4.5-7-9A4 4 0 019 4.6 4 4 0 0116 6c0 4.5-7 9-7 9z", stroke(tint, 1.4f))),
-        viewport = 18f,
+        shapes = listOf(VShape.D(HeartPath, stroke(tint, 1.6f))),
+        viewport = 24f,
         modifier = Modifier.size(rdp(18)),
     )
 }
+
+private const val HeartPath =
+    "M12 20.2C6.4 15.6 3.8 12.9 3.8 9.4C3.8 6.9 5.7 5.1 8.1 5.1C9.6 5.1 11 5.9 12 7.3C13 5.9 14.4 5.1 15.9 5.1C18.3 5.1 20.2 6.9 20.2 9.4C20.2 12.9 17.6 15.6 12 20.2Z"

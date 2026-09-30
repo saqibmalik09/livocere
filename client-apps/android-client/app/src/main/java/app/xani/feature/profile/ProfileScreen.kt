@@ -784,7 +784,7 @@ private fun PostCell(
             )
         }
         if (post.isPrivate) {
-            Box(Modifier.align(Alignment.TopEnd).padding(rdp(4))) { ProfileIco.LockTab(Color.White) }
+            Box(Modifier.align(Alignment.TopEnd).padding(rdp(4))) { ProfileIco.LockTab(Color.White, rdp(12)) }
         }
         if (post.isRestricted) {
             Box(

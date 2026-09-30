@@ -65,8 +65,13 @@ func (s *Service) pushNotice(userID int64, title, body string) {
 		slog.Warn("media: notice tokens", "err", err)
 		return
 	}
+	if len(tokens) == 0 {
+		slog.Info("media: notice push skipped", "user", userID, "reason", "no_token")
+		return
+	}
 	for _, t := range tokens {
 		if err := s.push.SendNotice(ctx, t.Token, title, body); err != nil {
+			slog.Warn("media: notice push", "user", userID, "err", err)
 			if strings.Contains(err.Error(), "dead token") ||
 				strings.Contains(err.Error(), "UNREGISTERED") ||
 				strings.Contains(err.Error(), "INVALID_ARGUMENT") {

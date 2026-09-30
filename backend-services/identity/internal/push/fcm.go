@@ -233,12 +233,16 @@ func (s *Sender) SendNotice(ctx context.Context, token, title, body string) erro
 				"body":  body,
 			},
 			"data": map[string]string{
-				"type":  "admin",
+				"type":  "notice",
 				"title": title,
 				"body":  body,
 			},
 			"android": map[string]any{
 				"priority": "HIGH",
+				"notification": map[string]any{
+					"channel_id": "xani_notices",
+					"sound":      "default",
+				},
 			},
 			"apns": map[string]any{
 				"headers": map[string]string{

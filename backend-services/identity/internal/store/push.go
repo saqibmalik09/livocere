@@ -14,9 +14,23 @@ type PushToken struct {
 }
 
 // UpsertPushToken replaces the token for this device. A reinstall that gets a
-// new FCM token must not leave the old one delivering to a ghost.
+// new FCM token must not leave the old one delivering to a ghost. The same FCM
+// string can also move between device rows (account switch / reinstall before
+// the old row dies): clear the UNIQUE(token) holder first so the upsert cannot
+// fail and leave the account with no live token.
 func (s *Store) UpsertPushToken(ctx context.Context, deviceID, userID int64, token string, platform int16) error {
-	_, err := s.pool.Exec(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("upsert push token begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM device_push_tokens
+		WHERE token = $1 AND device_id <> $2`, token, deviceID); err != nil {
+		return fmt.Errorf("upsert push token clear: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
 		INSERT INTO device_push_tokens (device_id, user_id, token, platform, updated_at)
 		VALUES ($1, $2, $3, $4, now())
 		ON CONFLICT (device_id) DO UPDATE
@@ -25,9 +39,11 @@ func (s *Store) UpsertPushToken(ctx context.Context, deviceID, userID int64, tok
 		    platform = EXCLUDED.platform,
 		    updated_at = now()`,
 		deviceID, userID, token, platform,
-	)
-	if err != nil {
+	); err != nil {
 		return fmt.Errorf("upsert push token: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("upsert push token commit: %w", err)
 	}
 	return nil
 }

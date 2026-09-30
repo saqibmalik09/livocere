@@ -448,24 +448,24 @@ struct ProfileView: View {
                 filterTab(.locked) {
                     VectorCanvas(
                         [
-                            .box(5, 8, 8, 8, 2, .stroke(filter == .locked ? ProfileTokens.accent : ProfileTokens.muted, 1.4)),
-                            .data("M7 8V6a2 2 0 014 0v2", .stroke(filter == .locked ? ProfileTokens.accent : ProfileTokens.muted, 1.4)),
+                            .box(7, 11, 10, 9, 1.8, .stroke(filter == .locked ? ProfileTokens.accent : ProfileTokens.muted, 1.6)),
+                            .data("M9.2 11V8.4C9.2 6.9 10.4 5.6 12 5.6C13.6 5.6 14.8 6.9 14.8 8.4V11", .stroke(filter == .locked ? ProfileTokens.accent : ProfileTokens.muted, 1.6)),
                         ],
-                        viewport: 18,
+                        viewport: 24,
                         side: 18 * scale
                     )
                 }
                 filterTab(.saved) {
                     VectorCanvas(
-                        [.data("M2 2h12v14l-6-4-6 4V2z", .stroke(filter == .saved ? ProfileTokens.accent : ProfileTokens.muted, 1.4))],
-                        viewport: 16,
-                        side: 16 * scale
+                        [.data("M6 3h12v18l-6-4-6 4V3z", .stroke(filter == .saved ? ProfileTokens.accent : ProfileTokens.muted, 1.6))],
+                        viewport: 24,
+                        side: 18 * scale
                     )
                 }
                 filterTab(.liked) {
                     VectorCanvas(
-                        [.data("M9 15s-7-4.5-7-9A4 4 0 019 4.6 4 4 0 0116 6c0 4.5-7 9-7 9z", .stroke(filter == .liked ? ProfileTokens.accent : ProfileTokens.muted, 1.4))],
-                        viewport: 18,
+                        [.data("M12 20.2C6.4 15.6 3.8 12.9 3.8 9.4C3.8 6.9 5.7 5.1 8.1 5.1C9.6 5.1 11 5.9 12 7.3C13 5.9 14.4 5.1 15.9 5.1C18.3 5.1 20.2 6.9 20.2 9.4C20.2 12.9 17.6 15.6 12 20.2Z", .stroke(filter == .liked ? ProfileTokens.accent : ProfileTokens.muted, 1.6))],
+                        viewport: 24,
                         side: 18 * scale
                     )
                 }
@@ -506,8 +506,8 @@ struct ProfileView: View {
             }
             HStack(spacing: 3 * scale) {
                 VectorCanvas(
-                    [.data("M9 15s-7-4.5-7-9A4 4 0 019 4.6 4 4 0 0116 6c0 4.5-7 9-7 9z", .fill(.white))],
-                    viewport: 18,
+                    [.data("M12 20.2C6.4 15.6 3.8 12.9 3.8 9.4C3.8 6.9 5.7 5.1 8.1 5.1C9.6 5.1 11 5.9 12 7.3C13 5.9 14.4 5.1 15.9 5.1C18.3 5.1 20.2 6.9 20.2 9.4C20.2 12.9 17.6 15.6 12 20.2Z", .fill(.white))],
+                    viewport: 24,
                     side: 10 * scale
                 )
                 AppText(post.likes, style: Type.labelBold, color: .white, sizeOverride: 10)
@@ -519,11 +519,16 @@ struct ProfileView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
             if post.isPrivate {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 10 * scale))
-                    .foregroundColor(.white)
-                    .padding(4 * scale)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                VectorCanvas(
+                    [
+                        .box(7, 11, 10, 9, 1.8, .stroke(.white, 1.6)),
+                        .data("M9.2 11V8.4C9.2 6.9 10.4 5.6 12 5.6C13.6 5.6 14.8 6.9 14.8 8.4V11", .stroke(.white, 1.6)),
+                    ],
+                    viewport: 24,
+                    side: 12 * scale
+                )
+                .padding(4 * scale)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
             if post.isRestricted {
                 AppText(Copy.t(.profileRestricted), style: Type.labelBold, color: .white, sizeOverride: 8)

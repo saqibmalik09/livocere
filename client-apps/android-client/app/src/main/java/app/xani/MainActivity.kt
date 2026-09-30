@@ -16,6 +16,7 @@ import app.xani.core.net.CredentialGoogleSignIn
 import app.xani.core.net.Xani
 import app.xani.feature.auth.AuthFlow
 import app.xani.feature.auth.SessionExpiredGate
+import app.xani.feature.call.PushRegistrar
 import app.xani.feature.social.FrameStore
 import app.xani.feature.upload.UploadManager
 import app.xani.ui.brand.Brand
@@ -100,6 +101,10 @@ class MainActivity : ComponentActivity() {
         // A post that was processing while we were away: one read, then the
         // stream takes over again.
         UploadManager.resume()
+        // FCM token registration needs no notification permission — only a
+        // signed-in session. Re-POST on every resume so a wiped server row or
+        // rotated token cannot leave restrict/call pushes with "no device".
+        PushRegistrar.sync()
     }
 
     /**

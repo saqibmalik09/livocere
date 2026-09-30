@@ -4,13 +4,13 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 
 /**
- * Data-only FCM for incoming calls. The server never puts a notification
- * payload on Android call invites (see identity `SendCallInvite`), so the
- * system tray is ours: [IncomingCallNotifier] with Answer / Decline, then
- * [CallController.ringFromPush] hydrates the call once the process is up.
+ * FCM entry point. Call invites are data-only (see identity `SendCallInvite`)
+ * so the tray is ours via [IncomingCallNotifier]. Account notices may arrive as
+ * notification+data; when the process is already up, [onMessageReceived] still
+ * runs and we mirror a tray entry so restrict / campaign pushes are visible
+ * without waiting for the inbox poll.
  *
- * Without `google-services.json` this class is never instantiated; the
- * background ring still works over the SSE stream while the app is alive.
+ * Without `google-services.json` this class is never instantiated.
  */
 class XaniMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
@@ -19,10 +19,28 @@ class XaniMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val data = message.data
-        if (data["type"] != "call_invite") return
-        val callId = data["call_id"]?.toLongOrNull() ?: return
-        val name = data["name"].orEmpty()
-        val video = data["kind"] == "video"
-        CallController.ringFromPush(callId, name, video)
+        when (data["type"]) {
+            "call_invite" -> {
+                val callId = data["call_id"]?.toLongOrNull() ?: return
+                val name = data["name"].orEmpty()
+                val video = data["kind"] == "video"
+                CallController.ringFromPush(callId, name, video)
+            }
+            "notice", "admin" -> {
+                val title = data["title"]
+                    ?: message.notification?.title
+                    ?: return
+                val body = data["body"]
+                    ?: message.notification?.body
+                    ?: return
+                NoticeNotifier.show(this, title, body)
+            }
+            else -> {
+                // Notification-only payloads (no type) — still surface title/body.
+                val title = message.notification?.title ?: return
+                val body = message.notification?.body ?: return
+                NoticeNotifier.show(this, title, body)
+            }
+        }
     }
 }
