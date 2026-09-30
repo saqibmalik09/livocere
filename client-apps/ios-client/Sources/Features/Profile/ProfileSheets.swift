@@ -7,6 +7,7 @@ struct ProfileDrawer: View {
     var onSettings: () -> Void
     var onHelp: () -> Void = {}
     var onReport: () -> Void = {}
+    var onTerms: () -> Void = {}
     var onLogout: () -> Void = {}
     @Environment(\.uiScale) private var scale
     @Environment(\.brand) private var brand
@@ -88,7 +89,7 @@ struct ProfileDrawer: View {
 
                         divider
                         section(Copy.t(.profileDrawerLegal))
-                        drawerRow(Copy.t(.profileTerms)) {
+                        drawerRow(Copy.t(.profileTerms), action: onTerms) {
                             VectorCanvas([.data("M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z", .stroke(Color(rgb: 0x555555), 1.7))], viewport: 24, side: 18 * scale)
                         }
 
@@ -466,6 +467,8 @@ struct ProfileSettingsView: View {
     var onLogout: () -> Void = {}
     var onPassword: () -> Void = {}
     var onSwitchAccounts: () -> Void = {}
+    var onHelp: () -> Void = {}
+    var onTerms: () -> Void = {}
     var passwordLoginActive: Bool = false
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
@@ -530,6 +533,8 @@ struct ProfileSettingsView: View {
                                     switch item.1 {
                                     case "password": onPassword()
                                     case "switch": onSwitchAccounts()
+                                    case "help": onHelp()
+                                    case "terms": onTerms()
                                     default: break
                                     }
                                 } label: {

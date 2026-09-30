@@ -173,4 +173,22 @@ struct SupportApi {
             as: SupportReplyData.self
         )
     }
+
+    func legalArticles() async -> ApiResponse<[HelpArticleData]> {
+        await api.get("/v1/legal/articles", authenticated: true, as: ItemsResponse<HelpArticleData>.self)
+            .map(\.items)
+    }
+
+    func legalArticle(_ id: Int64) async -> ApiResponse<HelpArticleData> {
+        await api.get("/v1/legal/articles/\(id)", authenticated: true, as: HelpArticleData.self)
+    }
+
+    func legalVote(_ id: Int64, vote: Int) async -> ApiResponse<HelpArticleData> {
+        await api.post(
+            "/v1/legal/articles/\(id)/vote",
+            body: ["vote": vote],
+            authenticated: true,
+            as: HelpArticleData.self
+        )
+    }
 }

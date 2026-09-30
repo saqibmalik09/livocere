@@ -319,6 +319,7 @@ fun ProfileScreen(
                     "diamonds", "wallet" -> route = ProfileRoute.Withdraw
                     "help" -> route = ProfileRoute.Help
                     "report" -> route = ProfileRoute.Report
+                    "terms" -> route = ProfileRoute.Terms
                 }
             },
         )
@@ -343,6 +344,7 @@ fun ProfileScreen(
                         "notifications" -> route = ProfileRoute.Notifications
                         "blocked" -> route = ProfileRoute.Blocked
                         "help" -> route = ProfileRoute.Help
+                        "terms" -> route = ProfileRoute.Terms
                         "switch" -> {
                             route = ProfileRoute.Home
                             accountSheet = true
@@ -403,6 +405,10 @@ fun ProfileScreen(
                 onBack = { route = ProfileRoute.Home },
                 startReport = true,
             )
+            ProfileRoute.Terms -> TermsPoliciesScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
+            )
             ProfileRoute.Home -> Unit
         }
 
@@ -446,9 +452,13 @@ fun ProfileScreen(
             AccountSwitcherSheet(
                 copy = copy,
                 onClose = { accountSheet = false },
+                onCreateAccount = {
+                    accountSheet = false
+                    Xani.session.beginAddAccount(startSignup = true)
+                },
                 onAddAccount = {
                     accountSheet = false
-                    Xani.session.beginAddAccount()
+                    Xani.session.beginAddAccount(startSignup = false)
                 },
             )
         }

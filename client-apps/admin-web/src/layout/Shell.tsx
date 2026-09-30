@@ -78,7 +78,15 @@ const NAV: NavEntry[] = [
     ],
   },
   { kind: 'link', to: '/network', label: 'My network', perm: 'admin.view_network' },
-  { kind: 'link', to: '/help', label: 'Help Center', perm: 'admin.manage_help' },
+  {
+    kind: 'group',
+    id: 'support',
+    label: 'Support',
+    children: [
+      { to: '/help', label: 'Help Center', perm: 'admin.manage_help' },
+      { to: '/legal', label: 'Terms & Policies', perm: 'admin.manage_help' },
+    ],
+  },
   { kind: 'link', to: '/banners', label: 'Banners', perm: 'finance.manage_banners' },
   { kind: 'link', to: '/notifications', label: 'Notifications', perm: 'admin.send_push' },
   { kind: 'link', to: '/settings', label: 'Settings', perm: 'admin.manage_settings' },

@@ -29,6 +29,8 @@ final class SessionManager: ObservableObject {
 
     /// True while the login overlay is open to add another account without signing out.
     @Published private(set) var addingAccount = false
+    /// When true, the add-account overlay opens on Sign up instead of Log in.
+    @Published private(set) var addAccountStartSignup = false
 
     /// True while the forced, non-cancellable sign-in sheet must be shown.
     @Published private(set) var sessionExpired = false
@@ -159,14 +161,16 @@ final class SessionManager: ObservableObject {
         Task { await performSwitch(to: userId) }
     }
 
-    /// Opens the login flow to add another account without signing out.
-    func beginAddAccount() {
+    /// Opens login/signup to add another account without signing out.
+    func beginAddAccount(startSignup: Bool = false) {
+        addAccountStartSignup = startSignup
         addingAccount = true
     }
 
     /// Closes add-account login and keeps the current session.
     func cancelAddAccount() {
         addingAccount = false
+        addAccountStartSignup = false
     }
 
     /// Removes one saved account. If it was active, falls back to another or signs out.
@@ -184,6 +188,7 @@ final class SessionManager: ObservableObject {
             state = .signedOut
             sessionExpired = false
             addingAccount = false
+            addAccountStartSignup = false
             return
         }
         removeAccount(id)
@@ -221,7 +226,10 @@ final class SessionManager: ObservableObject {
         tokens = session.tokens
         lastKnownUser = session.user
         sessionExpired = false
-        if clearAdding { addingAccount = false }
+        if clearAdding {
+            addingAccount = false
+            addAccountStartSignup = false
+        }
         state = .signedIn(session.user, session.access)
         armExpiryWatch()
     }

@@ -52,6 +52,7 @@ const GiftsPage = lazy(() => import('./pages/Gifts').then((m) => ({ default: m.G
 const StickersPage = lazy(() => import('./pages/Stickers').then((m) => ({ default: m.StickersPage })))
 const BannersPage = lazy(() => import('./pages/Banners').then((m) => ({ default: m.BannersPage })))
 const HelpCenterPage = lazy(() => import('./pages/HelpCenter').then((m) => ({ default: m.HelpCenterPage })))
+const TermsPoliciesPage = lazy(() => import('./pages/TermsPolicies').then((m) => ({ default: m.TermsPoliciesPage })))
 const StorePage = lazy(() => import('./pages/Store').then((m) => ({ default: m.StorePage })))
 const FramePurchasesPage = lazy(() =>
   import('./pages/FramePurchases').then((m) => ({ default: m.FramePurchasesPage })),
@@ -222,6 +223,14 @@ function AppRoutes() {
             element={
               <RequirePerm perm="admin.manage_help">
                 <HelpCenterPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="legal"
+            element={
+              <RequirePerm perm="admin.manage_help">
+                <TermsPoliciesPage />
               </RequirePerm>
             }
           />

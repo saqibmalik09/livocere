@@ -1,9 +1,10 @@
 import SwiftUI
 
 /// TikTok-style account picker: saved accounts on this device, tap to switch,
-/// or open login to add another without signing out of the current one.
+/// or create / log in to another without signing out of the current one.
 struct AccountSwitcherSheet: View {
     var onClose: () -> Void
+    var onCreateAccount: () -> Void
     var onAddAccount: () -> Void
 
     @EnvironmentObject private var session: SessionManager
@@ -58,26 +59,19 @@ struct AccountSwitcherSheet: View {
                     }
                     .padding(.horizontal, 16 * scale)
                 }
-                .frame(maxHeight: 280 * scale)
+                .frame(maxHeight: 240 * scale)
 
-                Button(action: {
+                actionButton(Copy.t(.profileCreateAccount), filled: false) {
+                    onClose()
+                    onCreateAccount()
+                }
+                .padding(.top, 10 * scale)
+
+                actionButton(Copy.t(.profileAddAccount), filled: true) {
                     onClose()
                     onAddAccount()
-                }) {
-                    AppText(
-                        Copy.t(.profileAddAccount),
-                        style: Type.labelBold,
-                        color: ProfileTokens.accent,
-                        sizeOverride: 14
-                    )
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14 * scale)
-                    .background(ProfileTokens.accentSoft)
-                    .clipShape(RoundedRectangle(cornerRadius: 12 * scale, style: .continuous))
                 }
-                .buttonStyle(PressScaleStyle(pressedScale: 0.97))
-                .padding(.horizontal, 16 * scale)
-                .padding(.top, 10 * scale)
+                .padding(.top, 8 * scale)
                 .padding(.bottom, insets.bottom + 20 * scale)
             }
             .frame(maxWidth: .infinity)
@@ -91,6 +85,27 @@ struct AccountSwitcherSheet: View {
             .clipShape(RoundedRectangle(cornerRadius: 20 * scale, style: .continuous))
         }
         .onAppear { session.clearSwitchError() }
+    }
+
+    private func actionButton(_ label: String, filled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            AppText(
+                label,
+                style: Type.labelBold,
+                color: ProfileTokens.accent,
+                sizeOverride: 14
+            )
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14 * scale)
+            .background(filled ? ProfileTokens.accentSoft : Color.white)
+            .overlay(
+                RoundedRectangle(cornerRadius: 12 * scale, style: .continuous)
+                    .stroke(filled ? Color.clear : ProfileTokens.hairline, lineWidth: 1 * scale)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 12 * scale, style: .continuous))
+        }
+        .buttonStyle(PressScaleStyle(pressedScale: 0.97))
+        .padding(.horizontal, 16 * scale)
     }
 
     private func accountRow(_ account: SavedAccount) -> some View {

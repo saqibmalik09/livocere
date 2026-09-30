@@ -114,6 +114,18 @@ internal object ProfileIco {
         modifier = Modifier.size(size),
     )
 
+    /** Store / My Bag: shopping bag with simple geometry (no nested arcs). */
+    @Composable
+    fun Store(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Box(5f, 9f, 14f, 11f, 2f, stroke(tint, 1.6f)),
+            VShape.D("M9 9V7.2C9 5.5 10.3 4.2 12 4.2S15 5.5 15 7.2V9", stroke(tint, 1.6f)),
+            VShape.D("M5 12.5h14", stroke(tint, 1.4f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
     @Composable
     fun Back(tint: Color, size: Dp = rdp(22)) = VectorCanvas(
         shapes = listOf(VShape.D("M14 4L7 11l7 7", stroke(tint, 2f))),

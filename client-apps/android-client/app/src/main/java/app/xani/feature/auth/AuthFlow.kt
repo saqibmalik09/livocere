@@ -7,6 +7,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -231,10 +232,12 @@ fun AuthFlow(
                 MainShell()
                 if (addingAccount) {
                     BackHandler { Xani.session.cancelAddAccount(); controller.clearMessages() }
+                    val startSignup by Xani.session.addAccountStartSignup.collectAsState()
                     AddAccountGate(
                         controller = controller,
                         context = context,
                         brandName = brand.name,
+                        initialStep = if (startSignup) "signup" else "login",
                         onCancel = {
                             Xani.session.cancelAddAccount()
                             controller.clearMessages()
@@ -255,10 +258,11 @@ private fun AddAccountGate(
     controller: AuthController,
     context: android.content.Context,
     brandName: String,
+    initialStep: String = "login",
     onCancel: () -> Unit,
 ) {
     // Local step so signup/recovery stays inside the overlay.
-    var step by rememberSaveable { mutableStateOf("login") }
+    var step by remember(initialStep) { mutableStateOf(initialStep) }
     var resetCodeSent by rememberSaveable { mutableStateOf(false) }
 
     when (step) {

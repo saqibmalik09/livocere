@@ -42,12 +42,13 @@ import app.xani.ui.theme.rdp
 
 /**
  * TikTok-style account picker: saved accounts on this device, tap to switch,
- * or open login to add another without signing out of the current one.
+ * or create / log in to another without signing out of the current one.
  */
 @Composable
 internal fun AccountSwitcherSheet(
     copy: Copy,
     onClose: () -> Unit,
+    onCreateAccount: () -> Unit,
     onAddAccount: () -> Unit,
 ) {
     val accounts by Xani.session.accounts.collectAsState()
@@ -64,7 +65,7 @@ internal fun AccountSwitcherSheet(
         Column(
             Modifier
                 .fillMaxWidth()
-                .heightIn(max = rdp(420))
+                .heightIn(max = rdp(460))
                 .padding(horizontal = rdp(16))
                 .padding(bottom = rdp(20)),
         ) {
@@ -87,7 +88,7 @@ internal fun AccountSwitcherSheet(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(max = rdp(280))
+                    .heightIn(max = rdp(260))
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
@@ -109,26 +110,53 @@ internal fun AccountSwitcherSheet(
                 }
             }
             Spacer(Modifier.height(rdp(10)))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(rdp(12)))
-                    .background(ProfileTokens.AccentSoft)
-                    .pressable(onClick = {
-                        close()
-                        onAddAccount()
-                    })
-                    .padding(vertical = rdp(14)),
-                contentAlignment = Alignment.Center,
-            ) {
-                XaniText(
-                    copy.t(Copy.HelpAddAccount),
-                    Type.LabelBold,
-                    color = ProfileTokens.Accent,
-                    fontSizeOverride = 14f,
-                )
-            }
+            SwitcherAction(
+                label = copy.t(Copy.HelpCreateAccount),
+                filled = false,
+                onClick = {
+                    close()
+                    onCreateAccount()
+                },
+            )
+            Spacer(Modifier.height(rdp(8)))
+            SwitcherAction(
+                label = copy.t(Copy.HelpAddAccount),
+                filled = true,
+                onClick = {
+                    close()
+                    onAddAccount()
+                },
+            )
         }
+    }
+}
+
+@Composable
+private fun SwitcherAction(
+    label: String,
+    filled: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(rdp(12)))
+            .background(if (filled) ProfileTokens.AccentSoft else Color.White)
+            .border(
+                1.dp,
+                if (filled) Color.Transparent else ProfileTokens.Hairline,
+                RoundedCornerShape(rdp(12)),
+            )
+            .pressable(onClick = onClick)
+            .padding(vertical = rdp(14)),
+        contentAlignment = Alignment.Center,
+    ) {
+        XaniText(
+            label,
+            Type.LabelBold,
+            color = ProfileTokens.Accent,
+            fontSizeOverride = 14f,
+        )
     }
 }
 

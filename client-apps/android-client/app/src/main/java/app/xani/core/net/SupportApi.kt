@@ -136,4 +136,19 @@ class SupportApi(private val api: ApiClient) {
             body = jsonOf("body" to body),
             authenticated = true,
         ) { SupportReplyData.from(it) }
+
+    suspend fun legalArticles(): ApiResponse<List<HelpArticleData>> =
+        api.get("/v1/legal/articles", authenticated = true) { d ->
+            d.objects("items").map(HelpArticleData::from)
+        }
+
+    suspend fun legalArticle(id: Long): ApiResponse<HelpArticleData> =
+        api.get("/v1/legal/articles/$id", authenticated = true) { HelpArticleData.from(it) }
+
+    suspend fun legalVote(id: Long, vote: Int): ApiResponse<HelpArticleData> =
+        api.post(
+            "/v1/legal/articles/$id/vote",
+            body = jsonOf("vote" to vote),
+            authenticated = true,
+        ) { HelpArticleData.from(it) }
 }

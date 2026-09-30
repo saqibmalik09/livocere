@@ -121,8 +121,7 @@ internal fun ProfileDrawer(
                     ProfileIco.Diamond(Color(0xFF555555), rdp(18))
                 }
                 DrawerRow(copy.t(Copy.StoreTitle), onClick = { onAction("frames") }) {
-                    // A ring with a face inside: the avatar-frame glyph.
-                    ProfileIco.Path("M12 3a9 9 0 100 18 9 9 0 000-18zm0 3a6 6 0 110 12 6 6 0 010-12zm0 2.5a2 2 0 110 4 2 2 0 010-4zM8.5 15.5c.9-1.1 2.1-1.7 3.5-1.7s2.6.6 3.5 1.7", Color(0xFF555555))
+                    ProfileIco.Store(Color(0xFF555555), rdp(18))
                 }
                 DrawerRow(copy.t(Copy.GiftRecordTitle), onClick = { onAction("gifting") }) {
                     // A wrapped gift box: lid, ribbon, body.

@@ -92,6 +92,7 @@ struct ProfileView: View {
                     onSettings: { drawer = false; route = .settings },
                     onHelp: { drawer = false; route = .help },
                     onReport: { drawer = false; route = .report },
+                    onTerms: { drawer = false; route = .terms },
                     onLogout: {
                         drawer = false
                         Xani.session.signOut()
@@ -112,6 +113,8 @@ struct ProfileView: View {
                     onLogout: { Xani.session.signOut() },
                     onPassword: { route = .password },
                     onSwitchAccounts: { accountSheet = true },
+                    onHelp: { route = .help },
+                    onTerms: { route = .terms },
                     passwordLoginActive: Xani.session.lastKnownUser?.passwordLoginActive == true
                 )
                     .transition(.move(edge: .trailing))
@@ -134,6 +137,10 @@ struct ProfileView: View {
                     .zIndex(30)
             case .report:
                 HelpCentreView(onBack: { route = .home }, start: .report)
+                    .transition(.move(edge: .trailing))
+                    .zIndex(30)
+            case .terms:
+                TermsPoliciesView(onBack: { route = .home })
                     .transition(.move(edge: .trailing))
                     .zIndex(30)
             case .home:
@@ -192,9 +199,13 @@ struct ProfileView: View {
             if accountSheet {
                 AccountSwitcherSheet(
                     onClose: { accountSheet = false },
+                    onCreateAccount: {
+                        accountSheet = false
+                        Xani.session.beginAddAccount(startSignup: true)
+                    },
                     onAddAccount: {
                         accountSheet = false
-                        Xani.session.beginAddAccount()
+                        Xani.session.beginAddAccount(startSignup: false)
                     }
                 )
                 .transition(.opacity)

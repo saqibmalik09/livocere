@@ -144,6 +144,7 @@ struct AuthFlow: View {
                 if session.addingAccount {
                     AddAccountGate(
                         controller: controller,
+                        startSignup: session.addAccountStartSignup,
                         onCancel: {
                             session.cancelAddAccount()
                             controller.clearMessages()
@@ -201,9 +202,17 @@ struct AuthFlow: View {
 /// signing out of the current one. Back cancels and returns to the previous account.
 private struct AddAccountGate: View {
     @ObservedObject var controller: AuthController
+    var startSignup: Bool = false
     var onCancel: () -> Void
 
-    @State private var step = "login"
+    @State private var step: String
+
+    init(controller: AuthController, startSignup: Bool = false, onCancel: @escaping () -> Void) {
+        self.controller = controller
+        self.startSignup = startSignup
+        self.onCancel = onCancel
+        _step = State(initialValue: startSignup ? "signup" : "login")
+    }
 
     var body: some View {
         Group {

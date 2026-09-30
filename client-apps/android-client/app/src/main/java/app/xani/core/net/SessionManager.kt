@@ -166,6 +166,7 @@ class SessionManager internal constructor(
         lastKnownUser = session.user
         _sessionExpired.value = false
         _addingAccount.value = false
+        _addAccountStartSignup.value = false
         _state.value = AuthState.SignedIn(session.user, session.access)
         armExpiryWatch()
     }
@@ -230,14 +231,20 @@ class SessionManager internal constructor(
         }
     }
 
-    /** Opens the login flow to add another account without signing out. */
-    fun beginAddAccount() {
+    private val _addAccountStartSignup = MutableStateFlow(false)
+    /** When true, the add-account overlay opens on Sign up instead of Log in. */
+    val addAccountStartSignup: StateFlow<Boolean> = _addAccountStartSignup.asStateFlow()
+
+    /** Opens login/signup to add another account without signing out. */
+    fun beginAddAccount(startSignup: Boolean = false) {
+        _addAccountStartSignup.value = startSignup
         _addingAccount.value = true
     }
 
     /** Closes add-account login and keeps the current session. */
     fun cancelAddAccount() {
         _addingAccount.value = false
+        _addAccountStartSignup.value = false
     }
 
     /** Removes one saved account. If it was active, falls back to another or signs out. */
@@ -279,6 +286,7 @@ class SessionManager internal constructor(
             _state.value = AuthState.SignedOut
             _sessionExpired.value = false
             _addingAccount.value = false
+            _addAccountStartSignup.value = false
             return
         }
         removeAccount(id)

@@ -139,6 +139,11 @@ func New(d Deps) http.Handler {
 	get("/v1/support/tickets/{id}", readLimit, h.authed(h.supportTicketGet))
 	post("/v1/support/tickets/{id}/replies", loginLimit, h.authed(h.supportTicketReply))
 
+	// Terms & Policies articles.
+	get("/v1/legal/articles", readLimit, h.authed(h.legalArticlesList))
+	get("/v1/legal/articles/{id}", readLimit, h.authed(h.legalArticleGet))
+	post("/v1/legal/articles/{id}/vote", loginLimit, h.authed(h.legalArticleVote))
+
 	// ─── public: authentication ────────────────────────────────────────────
 	post("/v1/auth/signup", signupLimit, h.signupEmail)
 	post("/v1/auth/google", signupLimit, h.google)
@@ -522,6 +527,11 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/support/tickets/{id}", readLimit, h.authed(h.requirePerm("admin.manage_help", h.supportTicketGet)))
 	patch("/v1/admin/support/tickets/{id}/status", loginLimit, h.authed(h.requirePerm("admin.manage_help", h.adminSupportTicketStatus)))
 	post("/v1/admin/support/tickets/{id}/replies", loginLimit, h.authed(h.requirePerm("admin.manage_help", h.adminSupportTicketReply)))
+
+	get("/v1/admin/legal/articles", readLimit, h.authed(h.requirePerm("admin.manage_help", h.adminLegalArticlesList)))
+	post("/v1/admin/legal/articles", loginLimit, h.authed(h.requirePerm("admin.manage_help", h.adminLegalArticleCreate)))
+	patch("/v1/admin/legal/articles/{id}", loginLimit, h.authed(h.requirePerm("admin.manage_help", h.adminLegalArticleUpdate)))
+	del("/v1/admin/legal/articles/{id}", loginLimit, h.authed(h.requirePerm("admin.manage_help", h.adminLegalArticleDelete)))
 
 	// App settings: branding + FCM service-account JSON (dashboard-editable).
 	get("/v1/admin/settings", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminBrandingGet)))

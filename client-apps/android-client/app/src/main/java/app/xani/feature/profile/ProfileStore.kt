@@ -90,6 +90,7 @@ enum class ProfileRoute {
     Blocked,
     Help,
     Report,
+    Terms,
 }
 
 /** One grid cell. [views] doubles as the searchable label; [likes] is the count shown. */
