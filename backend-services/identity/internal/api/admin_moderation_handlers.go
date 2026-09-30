@@ -498,73 +498,68 @@ func (h *handlers) adminHostBlockClear(w http.ResponseWriter, r *http.Request, _
 
 // adminUserRestrictions is the per-account panel: active account ban plus
 // host blocks involving this user (as target or as host).
+// Always answers 200 with best-effort fields so a single missing table/column
+// cannot blank the whole moderation UI.
 func (h *handlers) adminUserRestrictions(w http.ResponseWriter, r *http.Request, _ principal) {
 	id, err := pathID(r)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	ban, hasBan, err := h.store.ActiveUserBan(r.Context(), id)
-	if err != nil {
-		httpx.WriteError(w, err)
-		return
+
+	out := map[string]any{
+		"account_ban":         nil,
+		"go_live_ban":         nil,
+		"join_live_ban":       nil,
+		"blocked_from_lives":  []map[string]any{},
+		"host_blocks_by_user": []map[string]any{},
 	}
-	goLiveReason, goLiveUntil, hasGoLive, err := h.store.ActiveBanOfType(r.Context(), store.BanGoLive, id)
-	if err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	joinReason, joinUntil, hasJoin, err := h.store.ActiveBanOfType(r.Context(), store.BanJoinLive, id)
-	if err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	asTarget, _, err := h.store.ListActiveHostBlocks(r.Context(), 0, id, "", 50)
-	if err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	asHost, _, err := h.store.ListActiveHostBlocks(r.Context(), id, 0, "", 50)
-	if err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	var banJSON any
-	if hasBan {
+
+	if ban, hasBan, err := h.store.ActiveUserBan(r.Context(), id); err != nil {
+		slog.Error("admin restrictions account_ban", "user_id", id, "err", err)
+	} else if hasBan {
 		ban.UserID = id
-		banJSON = banRowJSON(ban)
+		out["account_ban"] = banRowJSON(ban)
 	}
-	var goLiveJSON any
-	if hasGoLive {
-		goLiveJSON = map[string]any{
-			"reason": goLiveReason, "permanent": goLiveUntil == nil,
+
+	if reason, until, ok, err := h.store.ActiveBanOfType(r.Context(), store.BanGoLive, id); err != nil {
+		slog.Error("admin restrictions go_live", "user_id", id, "err", err)
+	} else if ok {
+		out["go_live_ban"] = banStatusJSON(reason, until)
+	}
+
+	if reason, until, ok, err := h.store.ActiveBanOfType(r.Context(), store.BanJoinLive, id); err != nil {
+		slog.Error("admin restrictions join_live", "user_id", id, "err", err)
+	} else if ok {
+		out["join_live_ban"] = banStatusJSON(reason, until)
+	}
+
+	if asTarget, _, err := h.store.ListActiveHostBlocks(r.Context(), 0, id, "", 50); err != nil {
+		slog.Warn("admin restrictions host blocks as target", "user_id", id, "err", err)
+	} else {
+		targets := make([]map[string]any, 0, len(asTarget))
+		for _, it := range asTarget {
+			targets = append(targets, hostBlockJSON(it))
 		}
-		if goLiveUntil != nil {
-			goLiveJSON.(map[string]any)["until"] = goLiveUntil.UTC().Format(time.RFC3339)
+		out["blocked_from_lives"] = targets
+	}
+	if asHost, _, err := h.store.ListActiveHostBlocks(r.Context(), id, 0, "", 50); err != nil {
+		slog.Warn("admin restrictions host blocks as host", "user_id", id, "err", err)
+	} else {
+		hosted := make([]map[string]any, 0, len(asHost))
+		for _, it := range asHost {
+			hosted = append(hosted, hostBlockJSON(it))
 		}
+		out["host_blocks_by_user"] = hosted
 	}
-	var joinJSON any
-	if hasJoin {
-		joinJSON = map[string]any{
-			"reason": joinReason, "permanent": joinUntil == nil,
-		}
-		if joinUntil != nil {
-			joinJSON.(map[string]any)["until"] = joinUntil.UTC().Format(time.RFC3339)
-		}
+
+	httpx.WriteJSON(w, http.StatusOK, "OK", out)
+}
+
+func banStatusJSON(reason string, until *time.Time) map[string]any {
+	m := map[string]any{"reason": reason, "permanent": until == nil}
+	if until != nil {
+		m["until"] = until.UTC().Format(time.RFC3339)
 	}
-	targets := make([]map[string]any, 0, len(asTarget))
-	for _, it := range asTarget {
-		targets = append(targets, hostBlockJSON(it))
-	}
-	hosted := make([]map[string]any, 0, len(asHost))
-	for _, it := range asHost {
-		hosted = append(hosted, hostBlockJSON(it))
-	}
-	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
-		"account_ban":         banJSON,
-		"go_live_ban":         goLiveJSON,
-		"join_live_ban":       joinJSON,
-		"blocked_from_lives":  targets,
-		"host_blocks_by_user": hosted,
-	})
+	return m
 }

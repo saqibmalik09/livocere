@@ -4,7 +4,6 @@ import { get, post } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 import { Card, Field } from '../ui/Field'
-import { Loader } from '../ui/Loader'
 
 export const BAN_DURATIONS: Array<{ label: string; minutes: number }> = [
   { label: '5 minutes', minutes: 5 },
@@ -19,7 +18,7 @@ export const BAN_DURATIONS: Array<{ label: string; minutes: number }> = [
   { label: 'Permanent', minutes: 0 },
 ]
 
-const BAN_REASONS = [
+const REASONS = [
   'Spam',
   'Harassment',
   'Threats or abusive behavior',
@@ -35,7 +34,6 @@ type BanInfo = {
   permanent: boolean
   until?: string
   creator_username?: string
-  created_at?: string
 }
 
 type RestrictionsResp = {
@@ -44,22 +42,12 @@ type RestrictionsResp = {
   join_live_ban: BanInfo | null
 }
 
-function fmtWhen(iso?: string) {
-  if (!iso) return '—'
-  return new Date(iso).toLocaleString(undefined, {
-    day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
-  })
-}
-
-function remaining(until?: string, permanent?: boolean) {
-  if (permanent || !until) return 'Permanent'
-  const ms = new Date(until).getTime() - Date.now()
-  if (ms <= 0) return 'Expired'
-  const m = Math.ceil(ms / 60_000)
-  if (m < 60) return `${m}m left`
-  const h = Math.floor(m / 60)
-  if (h < 48) return `${h}h left`
-  return `${Math.floor(h / 24)}d left`
+type Props = {
+  userId: string
+  username: string
+  banned: boolean
+  state: number
+  onChanged: () => void
 }
 
 function minutesOf(value: string, custom: string): number | null {
@@ -71,63 +59,57 @@ function minutesOf(value: string, custom: string): number | null {
   return Number(value)
 }
 
-function reasonText(pick: string, other: string) {
+function reasonOf(pick: string, other: string) {
   return pick === 'Other' ? other.trim() || 'Other' : pick
 }
 
-type Props = {
-  userId: string
-  username: string
-  banned: boolean
-  state: number
-  onChanged: () => void
+function statusLabel(ban: BanInfo | null | undefined, fallbackBanned?: boolean) {
+  if (ban) {
+    if (ban.permanent || !ban.until) return 'Banned · permanent'
+    const ms = new Date(ban.until).getTime() - Date.now()
+    if (ms <= 0) return 'Expired'
+    const m = Math.ceil(ms / 60_000)
+    if (m < 60) return `Banned · ${m}m left`
+    const h = Math.floor(m / 60)
+    if (h < 48) return `Banned · ${h}h left`
+    return `Banned · ${Math.floor(h / 24)}d left`
+  }
+  if (fallbackBanned) return 'Banned'
+  return 'Not banned'
 }
 
-/** Three separate actions: account ban, streaming block, device ban (Devices tool). */
+/** Compact moderation actions: account, streaming, devices. */
 export function AccountModerationPanel({ userId, username, banned, state, onChanged }: Props) {
   const { can } = useAuth()
-  const [data, setData] = useState<RestrictionsResp | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [busy, setBusy] = useState(false)
+  const [info, setInfo] = useState<RestrictionsResp | null>(null)
+  const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [ok, setOk] = useState('')
 
-  const [acctReason, setAcctReason] = useState(BAN_REASONS[0])
-  const [acctOther, setAcctOther] = useState('')
-  const [acctDur, setAcctDur] = useState('1440')
-  const [acctCustom, setAcctCustom] = useState('')
-
-  const [liveReason, setLiveReason] = useState(BAN_REASONS[5])
-  const [liveOther, setLiveOther] = useState('')
-  const [liveDur, setLiveDur] = useState('1440')
-  const [liveCustom, setLiveCustom] = useState('')
-  const [blockGoLive, setBlockGoLive] = useState(true)
-  const [blockJoin, setBlockJoin] = useState(true)
+  const [reason, setReason] = useState(REASONS[0])
+  const [other, setOther] = useState('')
+  const [duration, setDuration] = useState('1440')
+  const [custom, setCustom] = useState('')
+  const [goLive, setGoLive] = useState(true)
+  const [joinLive, setJoinLive] = useState(true)
 
   const reload = useCallback(async () => {
-    setLoading(true)
-    setError('')
     const r = await get<RestrictionsResp>(`/v1/admin/users/${userId}/restrictions`)
-    setLoading(false)
-    if (!r.ok) {
-      setError(r.message)
-      return
-    }
-    setData(r.data)
+    if (r.ok) setInfo(r.data)
   }, [userId])
 
   useEffect(() => {
     void reload()
   }, [reload])
 
-  const act = async (fn: () => Promise<{ ok: boolean; message: string }>, success: string) => {
-    setBusy(true)
+  const run = async (key: string, fn: () => Promise<{ ok: boolean; message: string }>, success: string) => {
+    setBusy(key)
     setError('')
     setOk('')
     const r = await fn()
-    setBusy(false)
+    setBusy('')
     if (!r.ok) {
-      setError(r.message || 'Could not complete that action.')
+      setError(r.message || 'Action failed.')
       return
     }
     setOk(success)
@@ -135,55 +117,56 @@ export function AccountModerationPanel({ userId, username, banned, state, onChan
     onChanged()
   }
 
-  const accountBanned = !!(data?.account_ban || banned || state === 2)
-
-  if (loading) {
-    return (
-      <Card>
-        <div style={{ display: 'flex', justifyContent: 'center', padding: 24 }}><Loader /></div>
-      </Card>
-    )
-  }
+  const accountOn = !!(info?.account_ban || banned || state === 2)
+  const canBan = can('mod.ban_user')
 
   return (
-    <div style={{ display: 'grid', gap: 16 }}>
+    <div style={{ display: 'grid', gap: 14 }}>
       {error ? <div className="err-banner">{error}</div> : null}
       {ok ? <div className="ok-banner">{ok}</div> : null}
 
       <Card>
-        <header style={{ marginBottom: 12 }}>
-          <h2 style={{ margin: 0, fontSize: 16 }}>1 · Account ban</h2>
-          <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
-            Blocks @{username} from signing in. Active sessions are signed out immediately.
-          </p>
-        </header>
-        {data?.account_ban ? <ActivePill ban={data.account_ban} /> : (
-          <p className="muted" style={{ margin: '0 0 12px', fontSize: 13 }}>Not account-banned.</p>
-        )}
-        {can('mod.ban_user') ? (
-          accountBanned ? (
-            <Button size="sm" variant="secondary" loading={busy} onClick={() => void act(() => post(`/v1/admin/users/${userId}/unban`, { kind: 'account' }), 'Account unbanned.')}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start', marginBottom: 12 }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: 15 }}>Account ban</h2>
+            <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>
+              Signs @{username} out now. Blocks login until unbanned.
+            </p>
+          </div>
+          <span className={`status-pill ${accountOn ? 'off' : 'on'}`}>
+            {statusLabel(info?.account_ban, accountOn)}
+          </span>
+        </div>
+        {canBan ? (
+          accountOn ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={busy === 'unban-account'}
+              onClick={() => void run('unban-account', () => post(`/v1/admin/users/${userId}/unban`, { kind: 'account' }), 'Account unbanned.')}
+            >
               Unban account
             </Button>
           ) : (
-            <BanForm
-              reasonPick={acctReason} setReasonPick={setAcctReason}
-              reasonOther={acctOther} setReasonOther={setAcctOther}
-              duration={acctDur} setDuration={setAcctDur}
-              custom={acctCustom} setCustom={setAcctCustom}
-              busy={busy}
+            <ActionForm
+              reason={reason} setReason={setReason}
+              other={other} setOther={setOther}
+              duration={duration} setDuration={setDuration}
+              custom={custom} setCustom={setCustom}
+              busy={busy === 'ban-account'}
               label="Ban account"
               onSubmit={() => {
-                const minutes = minutesOf(acctDur, acctCustom)
-                if (minutes == null) { setError('Enter a valid account ban duration.'); return }
-                void act(
+                const minutes = minutesOf(duration, custom)
+                if (minutes == null) { setError('Enter a valid duration.'); return }
+                void run(
+                  'ban-account',
                   () => post(`/v1/admin/users/${userId}/ban`, {
                     kind: 'account',
-                    reason: reasonText(acctReason, acctOther),
+                    reason: reasonOf(reason, other),
                     duration_minutes: minutes,
                     permanent: minutes === 0,
                   }),
-                  minutes === 0 ? 'Account permanently banned.' : `Account banned for ${minutes} minutes.`,
+                  minutes === 0 ? 'Account banned permanently.' : `Account banned for ${minutes} minutes.`,
                 )
               }}
             />
@@ -192,64 +175,66 @@ export function AccountModerationPanel({ userId, username, banned, state, onChan
       </Card>
 
       <Card>
-        <header style={{ marginBottom: 12 }}>
-          <h2 style={{ margin: 0, fontSize: 16 }}>2 · Streaming block</h2>
-          <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
-            Separate from account ban. Stops going live and/or joining other rooms. Does not sign them out.
+        <div style={{ marginBottom: 12 }}>
+          <h2 style={{ margin: 0, fontSize: 15 }}>Streaming block</h2>
+          <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>
+            Does not sign them out. Stops go-live and/or joining rooms.
           </p>
-        </header>
-        <div style={{ display: 'grid', gap: 8, marginBottom: 14 }}>
-          <LiveStatus
+        </div>
+        <div style={{ display: 'grid', gap: 8, marginBottom: 12 }}>
+          <Row
             title="Go live"
-            ban={data?.go_live_ban || null}
-            canClear={can('mod.ban_user')}
-            busy={busy}
-            onClear={() => void act(() => post(`/v1/admin/users/${userId}/unban`, { kind: 'go_live' }), 'Go-live restriction removed.')}
+            ban={info?.go_live_ban}
+            canClear={canBan}
+            busy={busy === 'clear-golive'}
+            onClear={() => void run('clear-golive', () => post(`/v1/admin/users/${userId}/unban`, { kind: 'go_live' }), 'Go-live allowed again.')}
           />
-          <LiveStatus
+          <Row
             title="Join lives"
-            ban={data?.join_live_ban || null}
-            canClear={can('mod.ban_user')}
-            busy={busy}
-            onClear={() => void act(() => post(`/v1/admin/users/${userId}/unban`, { kind: 'join_live' }), 'Join-live restriction removed.')}
+            ban={info?.join_live_ban}
+            canClear={canBan}
+            busy={busy === 'clear-join'}
+            onClear={() => void run('clear-join', () => post(`/v1/admin/users/${userId}/unban`, { kind: 'join_live' }), 'Joining lives allowed again.')}
           />
         </div>
-        {can('mod.ban_user') ? (
-          <div className="form-grid" style={{ maxWidth: 440 }}>
-            <label className="field-label" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <input type="checkbox" checked={blockGoLive} onChange={(e) => setBlockGoLive(e.target.checked)} />
-              Block going live
-            </label>
-            <label className="field-label" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <input type="checkbox" checked={blockJoin} onChange={(e) => setBlockJoin(e.target.checked)} />
-              Block joining other lives
-            </label>
-            <BanForm
-              reasonPick={liveReason} setReasonPick={setLiveReason}
-              reasonOther={liveOther} setReasonOther={setLiveOther}
-              duration={liveDur} setDuration={setLiveDur}
-              custom={liveCustom} setCustom={setLiveCustom}
-              busy={busy}
+        {canBan ? (
+          <>
+            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 10 }}>
+              <label className="field-label" style={{ display: 'flex', gap: 8, alignItems: 'center', margin: 0 }}>
+                <input type="checkbox" checked={goLive} onChange={(e) => setGoLive(e.target.checked)} />
+                Block go live
+              </label>
+              <label className="field-label" style={{ display: 'flex', gap: 8, alignItems: 'center', margin: 0 }}>
+                <input type="checkbox" checked={joinLive} onChange={(e) => setJoinLive(e.target.checked)} />
+                Block join lives
+              </label>
+            </div>
+            <ActionForm
+              reason={reason} setReason={setReason}
+              other={other} setOther={setOther}
+              duration={duration} setDuration={setDuration}
+              custom={custom} setCustom={setCustom}
+              busy={busy === 'ban-stream'}
               label="Apply streaming block"
-              disabled={!blockGoLive && !blockJoin}
+              disabled={!goLive && !joinLive}
               onSubmit={() => {
-                if (!blockGoLive && !blockJoin) { setError('Pick go-live and/or join.'); return }
-                const minutes = minutesOf(liveDur, liveCustom)
-                if (minutes == null) { setError('Enter a valid streaming block duration.'); return }
+                if (!goLive && !joinLive) { setError('Pick at least one streaming option.'); return }
+                const minutes = minutesOf(duration, custom)
+                if (minutes == null) { setError('Enter a valid duration.'); return }
                 const body = {
-                  reason: reasonText(liveReason, liveOther),
+                  reason: reasonOf(reason, other),
                   duration_minutes: minutes,
                   permanent: minutes === 0,
                 }
                 void (async () => {
-                  setBusy(true)
+                  setBusy('ban-stream')
                   setError('')
                   setOk('')
                   const jobs: Array<Promise<{ ok: boolean; message: string }>> = []
-                  if (blockGoLive) jobs.push(post(`/v1/admin/users/${userId}/ban`, { ...body, kind: 'go_live' }))
-                  if (blockJoin) jobs.push(post(`/v1/admin/users/${userId}/ban`, { ...body, kind: 'join_live' }))
+                  if (goLive) jobs.push(post(`/v1/admin/users/${userId}/ban`, { ...body, kind: 'go_live' }))
+                  if (joinLive) jobs.push(post(`/v1/admin/users/${userId}/ban`, { ...body, kind: 'join_live' }))
                   const results = await Promise.all(jobs)
-                  setBusy(false)
+                  setBusy('')
                   const fail = results.find((x) => !x.ok)
                   if (fail) {
                     setError(fail.message)
@@ -262,76 +247,57 @@ export function AccountModerationPanel({ userId, username, banned, state, onChan
                 })()
               }}
             />
-          </div>
+          </>
         ) : null}
       </Card>
 
       <Card>
-        <header style={{ marginBottom: 12 }}>
-          <h2 style={{ margin: 0, fontSize: 16 }}>3 · Device ban</h2>
-          <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
-            Separate from account and streaming. Ban the phone/hardware under Devices — kicks everyone on that device until unbanned.
-          </p>
-        </header>
-        <Link to={`/accounts/${userId}/devices`}>
-          <Button size="sm" variant="secondary">Open Devices →</Button>
-        </Link>
-        {' '}
-        <Link to="/restrictions">
-          <Button size="sm" variant="ghost">All restrictions</Button>
-        </Link>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: 15 }}>Device ban</h2>
+            <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>
+              Ban the phone/hardware. Separate from account ban.
+            </p>
+          </div>
+          <Link to={`/accounts/${userId}/devices`}>
+            <Button size="sm" variant="secondary">Open Devices</Button>
+          </Link>
+        </div>
       </Card>
     </div>
   )
 }
 
-function ActivePill({ ban }: { ban: BanInfo }) {
-  return (
-    <div style={{ marginBottom: 12, padding: '10px 12px', borderRadius: 10, background: 'var(--surface)', border: '1px solid var(--line)' }}>
-      <strong>
-        Active{' '}
-        <span className={`status-pill ${ban.permanent ? 'off' : 'warn'}`}>{remaining(ban.until, ban.permanent)}</span>
-      </strong>
-      <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-        {ban.reason || 'No reason'}
-        {ban.creator_username ? ` · by @${ban.creator_username}` : ''}
-        {!ban.permanent && ban.until ? ` · ends ${fmtWhen(ban.until)}` : ''}
-      </div>
-    </div>
-  )
-}
-
-function LiveStatus({
+function Row({
   title, ban, canClear, busy, onClear,
 }: {
   title: string
-  ban: BanInfo | null
+  ban: BanInfo | null | undefined
   canClear: boolean
   busy: boolean
   onClear: () => void
 }) {
+  const on = !!ban
   return (
     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', padding: '8px 10px', borderRadius: 10, border: '1px solid var(--line)' }}>
       <div>
-        <strong>{title}</strong>
-        <div className="muted" style={{ fontSize: 12 }}>
-          {ban ? `${ban.reason || 'Restricted'} · ${remaining(ban.until, ban.permanent)}` : 'Allowed'}
-        </div>
+        <strong style={{ fontSize: 13 }}>{title}</strong>
+        <div className="muted" style={{ fontSize: 12 }}>{statusLabel(ban || null)}</div>
       </div>
-      {ban && canClear ? (
+      {on && canClear ? (
         <Button size="sm" variant="secondary" loading={busy} onClick={onClear}>Clear</Button>
       ) : (
-        <span className={`status-pill ${ban ? 'warn' : 'on'}`}>{ban ? 'Blocked' : 'OK'}</span>
+        <span className={`status-pill ${on ? 'warn' : 'on'}`}>{on ? 'Blocked' : 'OK'}</span>
       )}
     </div>
   )
 }
 
-function BanForm(props: {
-  reasonPick: string
-  setReasonPick: (v: string) => void
-  reasonOther: string
-  setReasonOther: (v: string) => void
+function ActionForm(props: {
+  reason: string
+  setReason: (v: string) => void
+  other: string
+  setOther: (v: string) => void
   duration: string
   setDuration: (v: string) => void
   custom: string
@@ -345,12 +311,12 @@ function BanForm(props: {
     <div className="form-grid" style={{ maxWidth: 420 }}>
       <label className="field-label">
         Reason
-        <select className="accounts-search-input" value={props.reasonPick} onChange={(e) => props.setReasonPick(e.target.value)} style={{ marginTop: 6 }}>
-          {BAN_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
+        <select className="accounts-search-input" value={props.reason} onChange={(e) => props.setReason(e.target.value)} style={{ marginTop: 6 }}>
+          {REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
         </select>
       </label>
-      {props.reasonPick === 'Other' ? (
-        <Field label="Explain" value={props.reasonOther} onChange={(e) => props.setReasonOther(e.target.value)} />
+      {props.reason === 'Other' ? (
+        <Field label="Explain" value={props.other} onChange={(e) => props.setOther(e.target.value)} />
       ) : null}
       <label className="field-label">
         Duration

@@ -251,15 +251,17 @@ func (s *Store) ListActiveHostBlocks(ctx context.Context, hostID, userID int64, 
 func (s *Store) ActiveUserBan(ctx context.Context, userID int64) (AdminBanRow, bool, error) {
 	var r AdminBanRow
 	var until *time.Time
+	var createdBy *int64
+	var creator *string
 	err := s.pool.QueryRow(ctx,
-		`SELECT b.id, b.reason, b."until", b.created_at, coalesce(b.created_by,0), coalesce(cu.username,'')
+		`SELECT b.id, b.reason, b."until", b.created_at, b.created_by, cu.username
 		 FROM bans b
 		 LEFT JOIN users cu ON cu.id = b.created_by
 		 WHERE b.subject_type = $1 AND b.subject_key = $2 AND b.lifted_at IS NULL
 		   AND (b."until" IS NULL OR b."until" > now())
 		 LIMIT 1`,
 		BanUser, UserBanKey(userID),
-	).Scan(&r.ID, &r.Reason, &until, &r.CreatedAt, &r.CreatedBy, &r.CreatorUsername)
+	).Scan(&r.ID, &r.Reason, &until, &r.CreatedAt, &createdBy, &creator)
 	if noRows(err) {
 		return AdminBanRow{}, false, nil
 	}
@@ -269,5 +271,11 @@ func (s *Store) ActiveUserBan(ctx context.Context, userID int64) (AdminBanRow, b
 	r.SubjectType = BanUser
 	r.UserID = userID
 	r.Until = until
+	if createdBy != nil {
+		r.CreatedBy = *createdBy
+	}
+	if creator != nil {
+		r.CreatorUsername = *creator
+	}
 	return r, true, nil
 }
