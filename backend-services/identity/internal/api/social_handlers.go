@@ -97,6 +97,41 @@ func (h *handlers) userFollowing(w http.ResponseWriter, r *http.Request, p princ
 	httpx.WriteList(w, "OK", items, next)
 }
 
+// myBlocked pages the caller's blocked accounts, newest first.
+func (h *handlers) myBlocked(w http.ResponseWriter, r *http.Request, p principal) {
+	items, next, err := h.profile.Blocked(r.Context(), p.UserID, r.URL.Query().Get("cursor"), queryLimit(r, 30, 50))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteList(w, "OK", items, next)
+}
+
+// myLiveBlocked pages who the caller keeps out of their own lives.
+func (h *handlers) myLiveBlocked(w http.ResponseWriter, r *http.Request, p principal) {
+	items, next, err := h.profile.LiveBlocked(r.Context(), p.UserID, r.URL.Query().Get("cursor"), queryLimit(r, 30, 50))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteList(w, "OK", items, next)
+}
+
+// myLiveUnblock lifts the caller's own live block on {id}. The host is the
+// caller, so nobody can lift another host's block through this route.
+func (h *handlers) myLiveUnblock(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if err := h.store.ClearLiveBan(r.Context(), p.UserID, id); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Unblocked.", map[string]any{"blocked": false})
+}
+
 // userSearch answers ?q= with people matching by @username, email or name.
 func (h *handlers) userSearch(w http.ResponseWriter, r *http.Request, p principal) {
 	items, err := h.profile.Search(r.Context(), p.UserID, r.URL.Query().Get("q"), queryLimit(r, 20, 30))

@@ -218,6 +218,9 @@ func New(d Deps) http.Handler {
 	get("/v1/users/{id}/followers", readLimit, h.authed(h.userFollowers))
 	get("/v1/users/{id}/following", readLimit, h.authed(h.userFollowing))
 	post("/v1/users/{id}/block", loginLimit, h.authed(h.userBlock))
+	get("/v1/me/blocked", readLimit, h.authed(h.myBlocked))
+	get("/v1/me/live-blocked", readLimit, h.authed(h.myLiveBlocked))
+	post("/v1/me/live-blocked/{id}/unblock", loginLimit, h.authed(h.myLiveUnblock))
 	post("/v1/users/{id}/report", loginLimit, h.authed(h.userReport))
 
 	// ─── authenticated: chat ───────────────────────────────────────────────

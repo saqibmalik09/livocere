@@ -1042,7 +1042,11 @@ private fun ChatContextMenu(
                 (if (pinned) copy.t(Copy.InboxUnpin) else copy.t(Copy.InboxPin)) to { inbox.pin(chat.id); onDismiss() },
                 (if (muted) copy.t(Copy.InboxUnmute) else copy.t(Copy.InboxMute)) to { inbox.mute(chat.id); onDismiss() },
                 (if (archived) copy.t(Copy.InboxUnarchive) else copy.t(Copy.InboxArchive)) to { inbox.archive(chat.id); onDismiss() },
-            )
+            ) + if (!chat.group && chat.peerId != 0L) {
+                listOf((if (chat.blocked) copy.t(Copy.InboxUnblock) else copy.t(Copy.InboxBlock)) to { inbox.block(chat.id, on = !chat.blocked); onDismiss() })
+            } else {
+                emptyList()
+            }
             rows.forEach { (label, action) ->
                 XaniText(
                     label,

@@ -168,15 +168,26 @@ func parseFollowCursor(c string) (time.Time, int64, bool) {
 
 // ListFollowers pages who follows userID, newest first.
 func (s *Store) ListFollowers(ctx context.Context, userID int64, cursor string, limit int) ([]FollowEdge, string, error) {
-	return s.listEdges(ctx, `f.followee_id = $1`, `f.follower_id`, userID, cursor, limit)
+	return s.listEdges(ctx, `follows`, `f.followee_id = $1`, `f.follower_id`, userID, cursor, limit)
 }
 
 // ListFollowing pages who userID follows, newest first.
 func (s *Store) ListFollowing(ctx context.Context, userID int64, cursor string, limit int) ([]FollowEdge, string, error) {
-	return s.listEdges(ctx, `f.follower_id = $1`, `f.followee_id`, userID, cursor, limit)
+	return s.listEdges(ctx, `follows`, `f.follower_id = $1`, `f.followee_id`, userID, cursor, limit)
 }
 
-func (s *Store) listEdges(ctx context.Context, where, other string, userID int64, cursor string, limit int) ([]FollowEdge, string, error) {
+// ListBlocked pages who userID has blocked, newest first (PK range scan).
+func (s *Store) ListBlocked(ctx context.Context, userID int64, cursor string, limit int) ([]FollowEdge, string, error) {
+	return s.listEdges(ctx, `user_blocks`, `f.blocker_id = $1`, `f.blocked_id`, userID, cursor, limit)
+}
+
+// ListLiveBans pages who hostID keeps out of their lives right now, newest
+// first; expired rows are skipped without being read past the PK prefix.
+func (s *Store) ListLiveBans(ctx context.Context, hostID int64, cursor string, limit int) ([]FollowEdge, string, error) {
+	return s.listEdges(ctx, `live_bans`, `f.host_id = $1 AND f.until_at > now()`, `f.user_id`, hostID, cursor, limit)
+}
+
+func (s *Store) listEdges(ctx context.Context, table, where, other string, userID int64, cursor string, limit int) ([]FollowEdge, string, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 30
 	}
@@ -190,7 +201,7 @@ func (s *Store) listEdges(ctx context.Context, where, other string, userID int64
 	}
 	rows, err := s.pool.Query(ctx,
 		`SELECT `+authorCols+`, f.created_at
-		 FROM follows f
+		 FROM `+table+` f
 		 JOIN users u ON u.id = `+other+`
 		 LEFT JOIN profiles p ON p.user_id = u.id
 		 WHERE `+where+` AND (f.created_at, `+other+`) < ($2, $3)

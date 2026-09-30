@@ -545,6 +545,11 @@ class Copy(private val lang: String) {
         const val NotifyOpenSystem = "notify.open_system"
         const val NotifyLoadFailed = "notify.load_failed"
         const val NotifyRetry = "notify.retry"
+        const val BlockedChats = "blocked.chats"
+        const val BlockedLive = "blocked.live"
+        const val BlockedChatsHint = "blocked.chats_hint"
+        const val BlockedLiveHint = "blocked.live_hint"
+        const val BlockedEmpty = "blocked.empty"
         const val ProfileSupportLegal = "profile.support_legal"
         const val ProfileLocationContacts = "profile.location_contacts"
         const val ProfileVersion = "profile.version"
@@ -1331,6 +1336,11 @@ private val En = mapOf(
     Copy.NotifyOpenSystem to "Open settings",
     Copy.NotifyLoadFailed to "Could not load your notification settings.",
     Copy.NotifyRetry to "Retry",
+    Copy.BlockedChats to "Accounts",
+    Copy.BlockedLive to "My lives",
+    Copy.BlockedChatsHint to "You can't message or call each other.",
+    Copy.BlockedLiveHint to "They can't join your live broadcasts.",
+    Copy.BlockedEmpty to "No blocked accounts",
     Copy.ProfileSupportLegal to "Support & Legal",
     Copy.ProfileLocationContacts to "Location & Contacts",
     Copy.ProfileVersion to "{app} v1.0.0",

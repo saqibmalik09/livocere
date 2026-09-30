@@ -141,6 +141,17 @@ class PeopleApi internal constructor(private val api: ApiClient) {
     suspend fun following(id: Long, cursor: String = "", limit: Int = 30): ApiResponse<PeoplePage> =
         page("/v1/users/$id/following", cursor, limit)
 
+    /** Accounts the signed-in user has blocked, newest first. */
+    suspend fun blocked(cursor: String = "", limit: Int = 30): ApiResponse<PeoplePage> =
+        page("/v1/me/blocked", cursor, limit)
+
+    /** Accounts the signed-in user, as a host, keeps out of their lives. */
+    suspend fun liveBlocked(cursor: String = "", limit: Int = 30): ApiResponse<PeoplePage> =
+        page("/v1/me/live-blocked", cursor, limit)
+
+    suspend fun liveUnblock(id: Long): ApiResponse<Unit> =
+        api.post("/v1/me/live-blocked/$id/unblock", JSONObject(), authenticated = true)
+
     private suspend fun page(path: String, cursor: String, limit: Int): ApiResponse<PeoplePage> = api.get(
         path,
         buildMap {

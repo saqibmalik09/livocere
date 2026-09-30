@@ -599,7 +599,24 @@ fun ChatThread(
             )
         }
 
-        ChatComposer(
+        if (chat.blocked && !chat.group) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = navPad)
+                    .padding(horizontal = rdp(16), vertical = rdp(12)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                XaniText(copy.t(Copy.InboxBlocked), Type.Label, color = Colors.Sub, fontSizeOverride = 13f, modifier = Modifier.weight(1f))
+                XaniText(
+                    copy.t(Copy.InboxUnblock),
+                    Type.LabelBold,
+                    color = Dark.Primary,
+                    fontSizeOverride = 14f,
+                    modifier = Modifier.pressable { inbox.block(chat.id, on = false) }.padding(rdp(6)),
+                )
+            }
+        } else ChatComposer(
             copy = copy,
             vanish = vanishOn,
             reply = reply,

@@ -337,8 +337,13 @@ fun ProfileScreen(
                         "txn" -> route = ProfileRoute.Transactions
                         "withdraw" -> route = ProfileRoute.Withdraw
                         "notifications" -> route = ProfileRoute.Notifications
+                        "blocked" -> route = ProfileRoute.Blocked
                     }
                 },
+            )
+            ProfileRoute.Blocked -> BlockedAccountsScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Settings },
             )
             ProfileRoute.Notifications -> NotificationSettingsScreen(
                 copy = copy,

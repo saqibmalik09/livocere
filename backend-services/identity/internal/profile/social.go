@@ -145,6 +145,18 @@ func (s *Service) Following(ctx context.Context, viewerID, userID int64, cursor 
 	return s.edges(ctx, viewerID, edges, next, err)
 }
 
+// Blocked is the caller's own blocked list; nobody else can read it.
+func (s *Service) Blocked(ctx context.Context, userID int64, cursor string, limit int) ([]PersonView, string, error) {
+	edges, next, err := s.store.ListBlocked(ctx, userID, cursor, limit)
+	return s.edges(ctx, userID, edges, next, err)
+}
+
+// LiveBlocked is who the caller, as a host, keeps out of their lives.
+func (s *Service) LiveBlocked(ctx context.Context, hostID int64, cursor string, limit int) ([]PersonView, string, error) {
+	edges, next, err := s.store.ListLiveBans(ctx, hostID, cursor, limit)
+	return s.edges(ctx, hostID, edges, next, err)
+}
+
 func (s *Service) edges(ctx context.Context, viewerID int64, edges []store.FollowEdge, next string, err error) ([]PersonView, string, error) {
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {

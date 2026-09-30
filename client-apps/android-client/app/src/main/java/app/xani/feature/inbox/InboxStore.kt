@@ -485,6 +485,12 @@ class InboxController private constructor(seed: InboxSnapshot) {
         }
     }
 
+    /** Mirrors a block changed elsewhere (the Blocked accounts screen) onto the list. */
+    fun peerBlocked(peerId: Long, on: Boolean) {
+        val i = chats.indexOfFirst { !it.group && it.peerId == peerId }
+        if (i >= 0 && chats[i].blocked != on) chats[i] = chats[i].copy(blocked = on)
+    }
+
     /** Files a report on the other person, optionally about one message. */
     fun report(chatId: Int, msgId: Long = 0, reason: String = "") {
         val peer = chat(chatId)?.peerId ?: return
@@ -1320,6 +1326,11 @@ class InboxController private constructor(seed: InboxSnapshot) {
 
         /** Server id of the chat on screen, without creating the inbox. */
         fun openConversation(): Long = instance?.openConvId ?: 0L
+
+        /** Main thread only: the chat list is snapshot state. */
+        fun syncPeerBlocked(peerId: Long, on: Boolean) {
+            instance?.peerBlocked(peerId, on)
+        }
 
         fun seed(appName: String): Envelope<InboxSnapshot> = Envelope.ok(catalog(appName), cursor = "inbox:v1")
 
