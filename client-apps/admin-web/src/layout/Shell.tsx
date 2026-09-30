@@ -26,7 +26,10 @@ const NAV: NavEntry[] = [
     kind: 'group',
     id: 'rewards',
     label: 'Rewards',
-    children: [{ to: '/rewards/signup', label: 'New signup', perm: 'finance.manage_store' }],
+    children: [
+      { to: '/rewards/signup', label: 'New signup', perm: 'finance.manage_store' },
+      { to: '/rewards/rates', label: 'Dollar rates', perm: 'finance.manage_coin_rates' },
+    ],
   },
   {
     kind: 'group',

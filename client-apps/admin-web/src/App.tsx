@@ -20,6 +20,9 @@ const NotificationsPage = lazy(() =>
 const RewardsSignupPage = lazy(() =>
   import('./pages/RewardsSignup').then((m) => ({ default: m.RewardsSignupPage })),
 )
+const CountryRatesPage = lazy(() =>
+  import('./pages/CountryRates').then((m) => ({ default: m.CountryRatesPage })),
+)
 const NetworkPage = lazy(() => import('./pages/Network').then((m) => ({ default: m.NetworkPage })))
 const UsersPage = lazy(() => import('./pages/Users').then((m) => ({ default: m.UsersPage })))
 const UserDetailPage = lazy(() => import('./pages/UserDetail').then((m) => ({ default: m.UserDetailPage })))
@@ -229,6 +232,14 @@ function AppRoutes() {
             element={
               <RequirePerm perm="finance.manage_store">
                 <RewardsSignupPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="rewards/rates"
+            element={
+              <RequirePerm perm="finance.manage_coin_rates">
+                <CountryRatesPage />
               </RequirePerm>
             }
           />

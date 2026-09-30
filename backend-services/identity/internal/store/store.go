@@ -57,4 +57,10 @@ func UniqueViolation(err error) (constraint string, ok bool) {
 	return "", false
 }
 
+// ForeignKey reports a missing referenced row (e.g. unknown country).
+func ForeignKey(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23503"
+}
+
 func noRows(err error) bool { return errors.Is(err, pgx.ErrNoRows) }

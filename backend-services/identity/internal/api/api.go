@@ -428,6 +428,10 @@ func New(d Deps) http.Handler {
 	post("/v1/admin/reward-rules/{id}/grant", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.rewardGrantEligible)))
 	get("/v1/admin/reward-grants", readLimit, h.authed(h.requirePerm("finance.manage_store", h.rewardGrantsList)))
 
+	get("/v1/admin/country-rates", readLimit, h.authed(h.requirePerm("finance.manage_coin_rates", h.countryRatesList)))
+	put("/v1/admin/country-rates", loginLimit, h.authed(h.requirePerm("finance.manage_coin_rates", h.countryRatePut)))
+	del("/v1/admin/country-rates/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_coin_rates", h.countryRateDelete)))
+
 	// Admin: sticker catalog (categories + options)
 	get("/v1/admin/sticker-categories", readLimit, h.authed(h.requirePerm("finance.manage_stickers", h.stickerCategoriesList)))
 	post("/v1/admin/sticker-categories", loginLimit, h.authed(h.requirePerm("finance.manage_stickers", h.stickerCategoryCreate)))
