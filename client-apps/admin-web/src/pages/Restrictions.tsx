@@ -6,7 +6,7 @@ import { Button } from '../ui/Button'
 import { Card, Field } from '../ui/Field'
 import { Loader, PageLoader } from '../ui/Loader'
 
-type Tab = 'accounts' | 'devices' | 'hosts'
+type Tab = 'accounts' | 'go_live' | 'join_live' | 'posts' | 'devices' | 'hosts'
 
 type BanRow = {
   id: string
@@ -49,7 +49,7 @@ function fmtWhen(iso?: string) {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
-    hour: '2-digit',
+    hour: 'numeric',
     minute: '2-digit',
   })
 }
@@ -76,12 +76,20 @@ function Face({ url, name }: { url?: string; name: string }) {
   )
 }
 
+const TABS: Array<{ id: Tab; label: string; need: 'accounts' | 'devices' | 'hosts' }> = [
+  { id: 'accounts', label: 'Account', need: 'accounts' },
+  { id: 'go_live', label: 'Go live', need: 'accounts' },
+  { id: 'join_live', label: 'Join lives', need: 'accounts' },
+  { id: 'posts', label: 'Posting', need: 'accounts' },
+  { id: 'devices', label: 'Devices', need: 'devices' },
+  { id: 'hosts', label: 'Host blocks', need: 'hosts' },
+]
+
 export function RestrictionsPage() {
   const { can } = useAuth()
   const [params, setParams] = useSearchParams()
-  const tabParam = params.get('tab')
-  const tab: Tab =
-    tabParam === 'devices' ? 'devices' : tabParam === 'hosts' ? 'hosts' : 'accounts'
+  const raw = params.get('tab') || 'accounts'
+  const tab = (TABS.some((t) => t.id === raw) ? raw : 'accounts') as Tab
 
   const setTab = (t: Tab) => {
     const next = new URLSearchParams(params)
@@ -92,11 +100,15 @@ export function RestrictionsPage() {
   const canAccounts = can('mod.ban_user')
   const canDevices = can('mod.ban_device')
   const canHosts = can('admin.manage_users')
+  const allowed = (need: 'accounts' | 'devices' | 'hosts') =>
+    need === 'accounts' ? canAccounts : need === 'devices' ? canDevices : canHosts
 
   useEffect(() => {
-    if (tab === 'accounts' && !canAccounts && canDevices) setTab('devices')
-    else if (tab === 'devices' && !canDevices && canHosts) setTab('hosts')
-    else if (tab === 'hosts' && !canHosts && canAccounts) setTab('accounts')
+    const cur = TABS.find((t) => t.id === tab)
+    if (cur && !allowed(cur.need)) {
+      const first = TABS.find((t) => allowed(t.need))
+      if (first) setTab(first.id)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, canAccounts, canDevices, canHosts])
 
@@ -104,28 +116,58 @@ export function RestrictionsPage() {
     <div className="accounts-page">
       <div className="page-head">
         <h1>Restrictions</h1>
-        <p>Active account bans, device bans, and host live blocks. Unban or clear from here.</p>
+        <p>Active account, streaming, posting, device, and host blocks.</p>
       </div>
 
       <div className="chip-row" style={{ marginBottom: 16 }}>
-        {canAccounts ? (
-          <button type="button" className={`chip${tab === 'accounts' ? ' is-on' : ''}`} onClick={() => setTab('accounts')}>
-            Account bans
+        {TABS.filter((t) => allowed(t.need)).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            className={`chip${tab === t.id ? ' is-on' : ''}`}
+            onClick={() => setTab(t.id)}
+          >
+            {t.label}
           </button>
-        ) : null}
-        {canDevices ? (
-          <button type="button" className={`chip${tab === 'devices' ? ' is-on' : ''}`} onClick={() => setTab('devices')}>
-            Device bans
-          </button>
-        ) : null}
-        {canHosts ? (
-          <button type="button" className={`chip${tab === 'hosts' ? ' is-on' : ''}`} onClick={() => setTab('hosts')}>
-            Host blocks
-          </button>
-        ) : null}
+        ))}
       </div>
 
-      {tab === 'accounts' && canAccounts ? <AccountBansList /> : null}
+      {tab === 'accounts' && canAccounts ? (
+        <UserBanList
+          path="/v1/admin/restrictions/account-bans"
+          empty="No active account bans."
+          unbanKind="account"
+          confirm="Unban this account now?"
+          okMsg="Account unbanned."
+        />
+      ) : null}
+      {tab === 'go_live' && canAccounts ? (
+        <UserBanList
+          path="/v1/admin/restrictions/go-live-bans"
+          empty="No active go-live blocks."
+          unbanKind="go_live"
+          confirm="Allow this user to go live again?"
+          okMsg="Go-live block cleared."
+        />
+      ) : null}
+      {tab === 'join_live' && canAccounts ? (
+        <UserBanList
+          path="/v1/admin/restrictions/join-live-bans"
+          empty="No active join-live blocks."
+          unbanKind="join_live"
+          confirm="Allow this user to join lives again?"
+          okMsg="Join-live block cleared."
+        />
+      ) : null}
+      {tab === 'posts' && canAccounts ? (
+        <UserBanList
+          path="/v1/admin/restrictions/post-bans"
+          empty="No active posting blocks."
+          unbanKind="post"
+          confirm="Allow this user to post again?"
+          okMsg="Posting block cleared."
+        />
+      ) : null}
       {tab === 'devices' && canDevices ? <DeviceBansList /> : null}
       {tab === 'hosts' && canHosts ? <HostBlocksList /> : null}
       {!canAccounts && !canDevices && !canHosts ? (
@@ -137,7 +179,13 @@ export function RestrictionsPage() {
   )
 }
 
-function AccountBansList() {
+function UserBanList(props: {
+  path: string
+  empty: string
+  unbanKind: string
+  confirm: string
+  okMsg: string
+}) {
   const [rows, setRows] = useState<BanRow[]>([])
   const [cursor, setCursor] = useState('')
   const [loading, setLoading] = useState(true)
@@ -150,7 +198,7 @@ function AccountBansList() {
     reset ? setLoading(true) : setMore(true)
     setError('')
     const q = after ? `?cursor=${encodeURIComponent(after)}` : ''
-    const r = await get<ListResp<BanRow>>(`/v1/admin/restrictions/account-bans${q}`)
+    const r = await get<ListResp<BanRow>>(`${props.path}${q}`)
     reset ? setLoading(false) : setMore(false)
     if (!r.ok) {
       setError(r.message)
@@ -159,28 +207,28 @@ function AccountBansList() {
     const items = r.data.items || []
     setRows((prev) => (reset ? items : [...prev, ...items]))
     setCursor(r.data.next_cursor || '')
-  }, [])
+  }, [props.path])
 
   useEffect(() => {
     void load(true)
   }, [load])
 
   const unban = async (userId: string) => {
-    if (!window.confirm('Unban this account now?')) return
+    if (!window.confirm(props.confirm)) return
     setBusy(userId)
     setOk('')
     setError('')
-    const r = await post(`/v1/admin/users/${userId}/unban`, {})
+    const r = await post(`/v1/admin/users/${userId}/unban`, { kind: props.unbanKind })
     setBusy('')
     if (!r.ok) {
       setError(r.message)
       return
     }
-    setOk('Account unbanned.')
+    setOk(props.okMsg)
     setRows((prev) => prev.filter((x) => x.user_id !== userId))
   }
 
-  if (loading) return <PageLoader label="Loading account bans…" />
+  if (loading) return <PageLoader label="Loading…" />
 
   return (
     <>
@@ -188,7 +236,7 @@ function AccountBansList() {
       {ok ? <div className="ok-banner">{ok}</div> : null}
       <Card>
         {rows.length === 0 ? (
-          <p className="muted" style={{ margin: 0 }}>No active account bans.</p>
+          <p className="muted" style={{ margin: 0 }}>{props.empty}</p>
         ) : (
           <div className="accounts-devices">
             {rows.map((b) => (
@@ -203,11 +251,9 @@ function AccountBansList() {
                       </span>
                     </strong>
                     <div className="muted">
-                      {b.full_name || '—'} · {b.reason || 'No reason'}
+                      {b.reason || 'No reason'}
                       {b.creator_username ? ` · by @${b.creator_username}` : ''}
-                      {' · '}
-                      {fmtWhen(b.created_at)}
-                      {!b.permanent && b.until ? ` · ends ${fmtWhen(b.until)}` : ''}
+                      {!b.permanent && b.until ? ` · until ${fmtWhen(b.until)}` : ''}
                     </div>
                   </div>
                 </div>
@@ -218,7 +264,7 @@ function AccountBansList() {
                         <Button size="sm" variant="ghost">Open</Button>
                       </Link>
                       <Button size="sm" variant="secondary" loading={busy === b.user_id} onClick={() => void unban(b.user_id!)}>
-                        Unban
+                        Clear
                       </Button>
                     </>
                   ) : null}
@@ -310,8 +356,7 @@ function DeviceBansList() {
                   <div className="muted">
                     {b.key_hash_prefix || '—'}… · {b.account_count ?? 0} accounts · {b.reason || 'No reason'}
                     {b.creator_username ? ` · by @${b.creator_username}` : ''}
-                    {' · '}
-                    {fmtWhen(b.created_at)}
+                    {!b.permanent && b.until ? ` · until ${fmtWhen(b.until)}` : ''}
                   </div>
                 </div>
                 <div className="accounts-device-btns">
@@ -359,8 +404,8 @@ function HostBlocksList() {
     reset ? setLoading(true) : setMore(true)
     setError('')
     const params = new URLSearchParams()
-    if (filterHost.trim()) params.set('host_id', filterHost.trim())
-    if (filterUser.trim()) params.set('user_id', filterUser.trim())
+    if (filterHost.trim()) params.set('host', filterHost.trim().replace(/^@/, ''))
+    if (filterUser.trim()) params.set('user', filterUser.trim().replace(/^@/, ''))
     if (after) params.set('cursor', after)
     const q = params.toString() ? `?${params}` : ''
     const r = await get<ListResp<HostBlock>>(`/v1/admin/restrictions/host-blocks${q}`)
@@ -398,8 +443,8 @@ function HostBlocksList() {
     <>
       <Card>
         <div className="settings-form" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 12, alignItems: 'end' }}>
-          <Field label="Host user ID" value={hostQ} onChange={(e) => setHostQ(e.target.value)} placeholder="Optional" />
-          <Field label="Blocked user ID" value={userQ} onChange={(e) => setUserQ(e.target.value)} placeholder="Optional" />
+          <Field label="Host username" value={hostQ} onChange={(e) => setHostQ(e.target.value)} placeholder="@username" />
+          <Field label="Blocked username" value={userQ} onChange={(e) => setUserQ(e.target.value)} placeholder="@username" />
           <Button
             size="sm"
             onClick={() => {
@@ -435,9 +480,9 @@ function HostBlocksList() {
                           <span className="status-pill warn">{remaining(b.until, false)}</span>
                         </strong>
                         <div className="muted">
-                          Blocked from @{b.host_username}'s lives
+                          Blocked from @{b.host_username}&apos;s lives
                           {b.by_username ? ` · by @${b.by_username}` : ''}
-                          {' · ends '}
+                          {' · until '}
                           {fmtWhen(b.until)}
                         </div>
                       </div>

@@ -674,6 +674,9 @@ func (s *Service) commentViews(ctx context.Context, list []store.Comment) ([]Com
 
 // CreateText publishes a text post. Live at once — nothing to process.
 func (s *Service) CreateText(ctx context.Context, userID int64, in CompleteInput) (PostView, error) {
+	if err := s.checkPostAllowed(ctx, userID); err != nil {
+		return PostView{}, err
+	}
 	caption := strings.TrimSpace(in.Caption)
 	if caption == "" {
 		return PostView{}, httpx.E(http.StatusUnprocessableEntity, "empty_post", "Write something first.")
@@ -702,6 +705,18 @@ func (s *Service) CreateText(ctx context.Context, userID int64, in CompleteInput
 	}
 	s.hub.Publish(userID, live.Event{Kind: live.KindPost, Rev: p.ID, Data: view})
 	return view, nil
+}
+
+func (s *Service) checkPostAllowed(ctx context.Context, userID int64) error {
+	reason, until, banned, err := s.st.ActiveBanOfType(ctx, store.BanPost, userID)
+	if err != nil {
+		return err
+	}
+	if banned {
+		return httpx.E(http.StatusForbidden, "post_restricted",
+			store.RestrictionMessage("posting", reason, until))
+	}
+	return nil
 }
 
 func parseVisibility(v string) (int16, error) {

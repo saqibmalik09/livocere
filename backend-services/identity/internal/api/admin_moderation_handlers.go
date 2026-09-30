@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -124,9 +125,11 @@ func banKindType(kind string) (int16, string, error) {
 		return store.BanGoLive, "Go-live restriction", nil
 	case "join_live":
 		return store.BanJoinLive, "Join-live restriction", nil
+	case "post":
+		return store.BanPost, "Posting restriction", nil
 	default:
 		return 0, "", httpx.E(http.StatusBadRequest, "invalid_kind",
-			"kind must be account, go_live, or join_live.")
+			"kind must be account, go_live, join_live, or post.")
 	}
 }
 
@@ -419,7 +422,23 @@ func hostBlockJSON(r store.AdminHostBlockRow) map[string]any {
 }
 
 func (h *handlers) adminAccountBansList(w http.ResponseWriter, r *http.Request, _ principal) {
-	items, next, err := h.store.ListActiveUserBans(r.Context(), r.URL.Query().Get("cursor"), queryLimit(r, 30, 50))
+	h.writeTypedBanList(w, r, store.BanUser)
+}
+
+func (h *handlers) adminGoLiveBansList(w http.ResponseWriter, r *http.Request, _ principal) {
+	h.writeTypedBanList(w, r, store.BanGoLive)
+}
+
+func (h *handlers) adminJoinLiveBansList(w http.ResponseWriter, r *http.Request, _ principal) {
+	h.writeTypedBanList(w, r, store.BanJoinLive)
+}
+
+func (h *handlers) adminPostBansList(w http.ResponseWriter, r *http.Request, _ principal) {
+	h.writeTypedBanList(w, r, store.BanPost)
+}
+
+func (h *handlers) writeTypedBanList(w http.ResponseWriter, r *http.Request, subjectType int16) {
+	items, next, err := h.store.ListActiveTypedBans(r.Context(), subjectType, r.URL.Query().Get("cursor"), queryLimit(r, 30, 50))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_cursor", "That cursor is not valid."))
@@ -453,8 +472,16 @@ func (h *handlers) adminDeviceBansList(w http.ResponseWriter, r *http.Request, _
 }
 
 func (h *handlers) adminHostBlocksList(w http.ResponseWriter, r *http.Request, _ principal) {
-	hostID, _ := strconv.ParseInt(r.URL.Query().Get("host_id"), 10, 64)
-	userID, _ := strconv.ParseInt(r.URL.Query().Get("user_id"), 10, 64)
+	hostID, err := h.resolveUserFilter(r.Context(), r.URL.Query().Get("host"), r.URL.Query().Get("host_id"))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	userID, err := h.resolveUserFilter(r.Context(), r.URL.Query().Get("user"), r.URL.Query().Get("user_id"))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
 	items, next, err := h.store.ListActiveHostBlocks(r.Context(), hostID, userID, r.URL.Query().Get("cursor"), queryLimit(r, 30, 50))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -469,6 +496,32 @@ func (h *handlers) adminHostBlocksList(w http.ResponseWriter, r *http.Request, _
 		out = append(out, hostBlockJSON(it))
 	}
 	httpx.WriteList(w, "OK", out, next)
+}
+
+// resolveUserFilter prefers username (?host= / ?user=). Numeric id params stay
+// as a fallback for deep links, but the dashboard only sends usernames.
+func (h *handlers) resolveUserFilter(ctx context.Context, username, rawID string) (int64, error) {
+	username = strings.TrimSpace(username)
+	if username != "" {
+		id, err := h.store.UserIDByUsername(ctx, username)
+		if err != nil {
+			return 0, err
+		}
+		if id == 0 {
+			return 0, httpx.E(http.StatusBadRequest, "user_not_found",
+				"No account matches @"+strings.TrimPrefix(strings.ToLower(username), "@")+".")
+		}
+		return id, nil
+	}
+	rawID = strings.TrimSpace(rawID)
+	if rawID == "" {
+		return 0, nil
+	}
+	id, err := strconv.ParseInt(rawID, 10, 64)
+	if err != nil || id < 0 {
+		return 0, httpx.E(http.StatusBadRequest, "invalid_id", "That user filter is not valid.")
+	}
+	return id, nil
 }
 
 // adminHostBlockClear lets an admin lift a host/moderator live block.
@@ -511,6 +564,7 @@ func (h *handlers) adminUserRestrictions(w http.ResponseWriter, r *http.Request,
 		"account_ban":         nil,
 		"go_live_ban":         nil,
 		"join_live_ban":       nil,
+		"post_ban":            nil,
 		"blocked_from_lives":  []map[string]any{},
 		"host_blocks_by_user": []map[string]any{},
 	}
@@ -532,6 +586,12 @@ func (h *handlers) adminUserRestrictions(w http.ResponseWriter, r *http.Request,
 		slog.Error("admin restrictions join_live", "user_id", id, "err", err)
 	} else if ok {
 		out["join_live_ban"] = banStatusJSON(reason, until)
+	}
+
+	if reason, until, ok, err := h.store.ActiveBanOfType(r.Context(), store.BanPost, id); err != nil {
+		slog.Error("admin restrictions post", "user_id", id, "err", err)
+	} else if ok {
+		out["post_ban"] = banStatusJSON(reason, until)
 	}
 
 	if asTarget, _, err := h.store.ListActiveHostBlocks(r.Context(), 0, id, "", 50); err != nil {

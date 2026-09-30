@@ -324,6 +324,9 @@ type CompleteInput struct {
 // Complete closes the session and creates the post in `processing`. It is
 // idempotent: a retried call returns the same post.
 func (s *Service) Complete(ctx context.Context, userID, id int64, in CompleteInput) (PostView, error) {
+	if err := s.checkPostAllowed(ctx, userID); err != nil {
+		return PostView{}, err
+	}
 	u, err := s.st.GetUpload(ctx, userID, id)
 	if err != nil {
 		return PostView{}, mapErr(err)

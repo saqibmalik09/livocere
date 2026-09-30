@@ -307,9 +307,20 @@ private fun PostStudio(
             onClose = { textPost = false },
             onPost = { body ->
                 CreateSession.remember(CreateDraft(kind = CreateDraftKind.Text, text = body))
-                TextPoster.post(body)
-                textPost = false
-                onClose()
+                TextPoster.post(body) { ok, message ->
+                    Handler(Looper.getMainLooper()).post {
+                        if (ok) {
+                            textPost = false
+                            onClose()
+                        } else {
+                            android.widget.Toast.makeText(
+                                context,
+                                message.ifBlank { "Couldn't post right now." },
+                                android.widget.Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                    }
+                }
             },
         )
         return

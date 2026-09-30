@@ -495,13 +495,8 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 	if reason, until, banned, err := s.st.ActiveBanOfType(ctx, store.BanGoLive, host); err != nil {
 		return StartResult{}, mapErr(err)
 	} else if banned {
-		msg := "You cannot go live right now."
-		if until != nil {
-			msg = "You cannot go live until " + until.UTC().Format(time.RFC3339) + "."
-		} else if reason != "" {
-			msg = reason
-		}
-		return StartResult{}, httpx.E(http.StatusForbidden, "live_go_restricted", msg)
+		return StartResult{}, httpx.E(http.StatusForbidden, "live_go_restricted",
+			store.RestrictionMessage("going live", reason, until))
 	}
 	if in.Kind != "audio" && in.Kind != "video" {
 		return StartResult{}, httpx.E(http.StatusBadRequest, "invalid_kind", "Live kind must be audio or video.")
@@ -732,13 +727,8 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, password strin
 		if reason, until, banned, err := s.st.ActiveBanOfType(ctx, store.BanJoinLive, viewer); err != nil {
 			return JoinResult{}, mapErr(err)
 		} else if banned {
-			msg := "You cannot join live rooms right now."
-			if until != nil {
-				msg = "You cannot join lives until " + until.UTC().Format(time.RFC3339) + "."
-			} else if reason != "" {
-				msg = reason
-			}
-			return JoinResult{}, httpx.E(http.StatusForbidden, "live_join_restricted", msg)
+			return JoinResult{}, httpx.E(http.StatusForbidden, "live_join_restricted",
+				store.RestrictionMessage("joining lives", reason, until))
 		}
 		// Shown the door by the host or a moderator: the ban outlives the
 		// room, so the next broadcast is closed too until it lapses.

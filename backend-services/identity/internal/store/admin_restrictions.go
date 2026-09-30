@@ -67,6 +67,11 @@ func parseBanCursor(c string) (time.Time, int64, bool) {
 
 // ListActiveUserBans pages admin account bans that are still in force.
 func (s *Store) ListActiveUserBans(ctx context.Context, cursor string, limit int) ([]AdminBanRow, string, error) {
+	return s.ListActiveTypedBans(ctx, BanUser, cursor, limit)
+}
+
+// ListActiveTypedBans pages active bans of one subject type (account / go-live / join / post).
+func (s *Store) ListActiveTypedBans(ctx context.Context, subjectType int16, cursor string, limit int) ([]AdminBanRow, string, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 30
 	}
@@ -87,7 +92,7 @@ func (s *Store) ListActiveUserBans(ctx context.Context, cursor string, limit int
 		   AND (b.created_at, b.id) < ($2, $3)
 		 ORDER BY b.created_at DESC, b.id DESC
 		 LIMIT $4`,
-		BanUser, at, id, limit,
+		subjectType, at, id, limit,
 	)
 	if err != nil {
 		return nil, "", err
@@ -101,7 +106,7 @@ func (s *Store) ListActiveUserBans(ctx context.Context, cursor string, limit int
 			&r.CreatorUsername, &r.UserID, &r.Username, &r.FullName, &r.AvatarURL); err != nil {
 			return nil, "", err
 		}
-		r.SubjectType = BanUser
+		r.SubjectType = subjectType
 		r.Until = until
 		out = append(out, r)
 	}
