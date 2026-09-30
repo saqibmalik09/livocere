@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/profile"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
@@ -43,8 +44,13 @@ func (h *handlers) adminUserBan(w http.ResponseWriter, r *http.Request, p princi
 		Reason          string `json:"reason"`
 		DurationMinutes int    `json:"duration_minutes"` // 0 = permanent
 		Permanent       *bool  `json:"permanent"`
+		// kind: account (default) | go_live | join_live
+		Kind string `json:"kind"`
 	}
-	_ = httpx.ReadJSON(w, r, &req, maxBody)
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
 	if strings.TrimSpace(req.Reason) == "" {
 		req.Reason = "Banned by admin"
 	}
@@ -57,22 +63,70 @@ func (h *handlers) adminUserBan(w http.ResponseWriter, r *http.Request, p princi
 		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "unavailable", "Service not ready."))
 		return
 	}
-	if err := h.store.CreateBan(r.Context(), h.ids(), store.BanUser, store.UserBanKey(id), req.Reason, until, p.UserID); err != nil {
-		slog.Error("admin user ban", "user_id", id, "err", err)
-		httpx.WriteError(w, httpx.E(http.StatusInternalServerError, "ban_failed", "Could not ban this account. Try again."))
+	kind := strings.ToLower(strings.TrimSpace(req.Kind))
+	if kind == "" {
+		kind = "account"
+	}
+	banType, label, err := banKindType(kind)
+	if err != nil {
+		httpx.WriteError(w, err)
 		return
 	}
-	// Permanent bans flip account state; timed bans rely on ActiveBan so they
-	// expire automatically without leaving state=banned stuck.
-	if until == nil {
-		_ = h.store.SetUserState(r.Context(), id, store.UserBanned)
+	if err := h.store.CreateBan(r.Context(), h.ids(), banType, store.UserBanKey(id), req.Reason, until, p.UserID); err != nil {
+		slog.Error("admin user ban", "user_id", id, "kind", kind, "err", err)
+		httpx.WriteError(w, httpx.E(http.StatusInternalServerError, "ban_failed",
+			"Could not apply this restriction. Check server logs and try again."))
+		return
 	}
-	_ = h.store.RevokeAllSessions(r.Context(), id)
-	out := map[string]any{"banned": true, "user_id": strconv.FormatInt(id, 10), "permanent": until == nil}
+	switch banType {
+	case store.BanUser:
+		if until == nil {
+			_ = h.store.SetUserState(r.Context(), id, store.UserBanned)
+		}
+		_ = h.store.RevokeAllSessions(r.Context(), id)
+		h.kickSession(id, "account_banned", req.Reason)
+	case store.BanGoLive:
+		if h.live != nil {
+			h.live.EndByHost(r.Context(), id, "live_restricted")
+		}
+	case store.BanJoinLive:
+		if h.live != nil {
+			h.live.EvictViewerEverywhere(id, "live_join_restricted")
+		}
+	}
+	out := map[string]any{
+		"banned": true, "kind": kind, "label": label,
+		"user_id": strconv.FormatInt(id, 10), "permanent": until == nil,
+	}
 	if until != nil {
 		out["until"] = until.UTC().Format(time.RFC3339)
 	}
-	httpx.WriteJSON(w, http.StatusOK, "User banned.", out)
+	httpx.WriteJSON(w, http.StatusOK, label+" applied.", out)
+}
+
+func banKindType(kind string) (int16, string, error) {
+	switch kind {
+	case "account":
+		return store.BanUser, "Account ban", nil
+	case "go_live":
+		return store.BanGoLive, "Go-live restriction", nil
+	case "join_live":
+		return store.BanJoinLive, "Join-live restriction", nil
+	default:
+		return 0, "", httpx.E(http.StatusBadRequest, "invalid_kind",
+			"kind must be account, go_live, or join_live.")
+	}
+}
+
+func (h *handlers) kickSession(userID int64, reason, message string) {
+	if h.hub == nil || userID == 0 {
+		return
+	}
+	h.hub.Publish(userID, live.Event{
+		Kind: live.KindSessionEnd,
+		Rev:  time.Now().UnixMilli(),
+		Data: map[string]any{"reason": reason, "message": message},
+	})
 }
 
 func (h *handlers) adminUserUnban(w http.ResponseWriter, r *http.Request, _ principal) {
@@ -81,16 +135,33 @@ func (h *handlers) adminUserUnban(w http.ResponseWriter, r *http.Request, _ prin
 		httpx.WriteError(w, err)
 		return
 	}
-	_ = h.store.LiftBan(r.Context(), store.BanUser, store.UserBanKey(id))
-	if err := h.store.SetUserState(r.Context(), id, store.UserActive); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			httpx.WriteError(w, httpx.E(http.StatusNotFound, "user_not_found", "No such account."))
-			return
-		}
+	var req struct {
+		Kind string `json:"kind"` // account (default) | go_live | join_live
+	}
+	_ = httpx.ReadJSON(w, r, &req, maxBody)
+	kind := strings.ToLower(strings.TrimSpace(req.Kind))
+	if kind == "" {
+		kind = "account"
+	}
+	banType, label, err := banKindType(kind)
+	if err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, "User unbanned.", map[string]any{"banned": false, "user_id": strconv.FormatInt(id, 10)})
+	_ = h.store.LiftBan(r.Context(), banType, store.UserBanKey(id))
+	if banType == store.BanUser {
+		if err := h.store.SetUserState(r.Context(), id, store.UserActive); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				httpx.WriteError(w, httpx.E(http.StatusNotFound, "user_not_found", "No such account."))
+				return
+			}
+			httpx.WriteError(w, err)
+			return
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, label+" removed.", map[string]any{
+		"banned": false, "kind": kind, "user_id": strconv.FormatInt(id, 10),
+	})
 }
 
 func (h *handlers) adminUserScreenshots(w http.ResponseWriter, r *http.Request, _ principal) {
@@ -237,6 +308,13 @@ func (h *handlers) adminDeviceBan(w http.ResponseWriter, r *http.Request, p prin
 		slog.Error("admin device ban", "device_id", id, "err", err)
 		httpx.WriteError(w, httpx.E(http.StatusInternalServerError, "ban_failed", "Could not ban this device. Try again."))
 		return
+	}
+	// Kick every account currently signed in on this device.
+	if users, err := h.store.ListDeviceUsers(r.Context(), id); err == nil {
+		for _, u := range users {
+			_ = h.store.RevokeAllSessions(r.Context(), u.ID)
+			h.kickSession(u.ID, "device_banned", req.Reason)
+		}
 	}
 	out := map[string]any{"banned": true, "device_id": strconv.FormatInt(id, 10), "permanent": until == nil}
 	if until != nil {
@@ -418,6 +496,16 @@ func (h *handlers) adminUserRestrictions(w http.ResponseWriter, r *http.Request,
 		httpx.WriteError(w, err)
 		return
 	}
+	goLiveReason, goLiveUntil, hasGoLive, err := h.store.ActiveBanOfType(r.Context(), store.BanGoLive, id)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	joinReason, joinUntil, hasJoin, err := h.store.ActiveBanOfType(r.Context(), store.BanJoinLive, id)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
 	asTarget, _, err := h.store.ListActiveHostBlocks(r.Context(), 0, id, "", 50)
 	if err != nil {
 		httpx.WriteError(w, err)
@@ -433,6 +521,24 @@ func (h *handlers) adminUserRestrictions(w http.ResponseWriter, r *http.Request,
 		ban.UserID = id
 		banJSON = banRowJSON(ban)
 	}
+	var goLiveJSON any
+	if hasGoLive {
+		goLiveJSON = map[string]any{
+			"reason": goLiveReason, "permanent": goLiveUntil == nil,
+		}
+		if goLiveUntil != nil {
+			goLiveJSON.(map[string]any)["until"] = goLiveUntil.UTC().Format(time.RFC3339)
+		}
+	}
+	var joinJSON any
+	if hasJoin {
+		joinJSON = map[string]any{
+			"reason": joinReason, "permanent": joinUntil == nil,
+		}
+		if joinUntil != nil {
+			joinJSON.(map[string]any)["until"] = joinUntil.UTC().Format(time.RFC3339)
+		}
+	}
 	targets := make([]map[string]any, 0, len(asTarget))
 	for _, it := range asTarget {
 		targets = append(targets, hostBlockJSON(it))
@@ -442,8 +548,10 @@ func (h *handlers) adminUserRestrictions(w http.ResponseWriter, r *http.Request,
 		hosted = append(hosted, hostBlockJSON(it))
 	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
-		"account_ban":           banJSON,
-		"blocked_from_lives":    targets,
-		"host_blocks_by_user":   hosted,
+		"account_ban":         banJSON,
+		"go_live_ban":         goLiveJSON,
+		"join_live_ban":       joinJSON,
+		"blocked_from_lives":  targets,
+		"host_blocks_by_user": hosted,
 	})
 }

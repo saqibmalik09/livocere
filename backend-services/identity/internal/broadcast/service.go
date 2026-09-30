@@ -492,6 +492,17 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 		return StartResult{}, httpx.E(http.StatusServiceUnavailable, "live_unavailable",
 			"Live streaming is not enabled on this server yet.")
 	}
+	if reason, until, banned, err := s.st.ActiveBanOfType(ctx, store.BanGoLive, host); err != nil {
+		return StartResult{}, mapErr(err)
+	} else if banned {
+		msg := "You cannot go live right now."
+		if until != nil {
+			msg = "You cannot go live until " + until.UTC().Format(time.RFC3339) + "."
+		} else if reason != "" {
+			msg = reason
+		}
+		return StartResult{}, httpx.E(http.StatusForbidden, "live_go_restricted", msg)
+	}
 	if in.Kind != "audio" && in.Kind != "video" {
 		return StartResult{}, httpx.E(http.StatusBadRequest, "invalid_kind", "Live kind must be audio or video.")
 	}
@@ -630,6 +641,31 @@ func (s *Service) End(ctx context.Context, host, roomID int64, reason string) (S
 	return sum, nil
 }
 
+// EndByHost closes whatever room this host is currently running (admin restrict).
+func (s *Service) EndByHost(_ context.Context, host int64, reason string) {
+	r := s.roomByHost(host)
+	if r == nil {
+		return
+	}
+	s.close(r, firstNonEmpty(reason, "live_restricted"))
+}
+
+// EvictViewerEverywhere kicks a viewer out of every open room (join restriction).
+func (s *Service) EvictViewerEverywhere(user int64, reason string) {
+	s.mu.RLock()
+	rooms := make([]*room, 0, len(s.open))
+	for _, r := range s.open {
+		rooms = append(rooms, r)
+	}
+	s.mu.RUnlock()
+	for _, r := range rooms {
+		if r.host == user {
+			continue
+		}
+		s.evict(r, user, reason, 0)
+	}
+}
+
 // Heartbeat is the host's or a viewer's keepalive. It answers with the live
 // room state, so the viewer count and "still live?" ride on a request the
 // client must make anyway — no separate polling.
@@ -692,6 +728,17 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, password strin
 		}
 		if blocked {
 			return JoinResult{}, httpx.E(http.StatusForbidden, "blocked", "You cannot watch this live.")
+		}
+		if reason, until, banned, err := s.st.ActiveBanOfType(ctx, store.BanJoinLive, viewer); err != nil {
+			return JoinResult{}, mapErr(err)
+		} else if banned {
+			msg := "You cannot join live rooms right now."
+			if until != nil {
+				msg = "You cannot join lives until " + until.UTC().Format(time.RFC3339) + "."
+			} else if reason != "" {
+				msg = reason
+			}
+			return JoinResult{}, httpx.E(http.StatusForbidden, "live_join_restricted", msg)
 		}
 		// Shown the door by the host or a moderator: the ban outlives the
 		// room, so the next broadcast is closed too until it lapses.

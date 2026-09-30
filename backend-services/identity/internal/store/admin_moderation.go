@@ -284,7 +284,7 @@ func (s *Store) LoadAdminSearchHits(ctx context.Context, ids []int64) ([]AdminSe
 	// Active user bans
 	brows, err := s.pool.Query(ctx,
 		`SELECT subject_key, reason FROM bans
-		 WHERE subject_type = $1 AND lifted_at IS NULL AND ("until" IS NULL OR "until" > now())
+		 WHERE subject_type = $1 AND lifted_at IS NULL AND (until IS NULL OR until > now())
 		   AND subject_key = ANY($2)`,
 		BanUser, int64Keys(ids),
 	)
@@ -381,7 +381,9 @@ func int64Keys(ids []int64) []string {
 	return out
 }
 
-// CreateBan inserts an active ban. Any previous active ban is lifted first.
+// CreateBan inserts an active ban. Any previous active ban (including an
+// expired one that was never lifted) is cleared first so the unique active
+// index never blocks the insert.
 func (s *Store) CreateBan(ctx context.Context, id int64, subjectType int16, subjectKey, reason string, until *time.Time, createdBy int64) error {
 	if id == 0 {
 		return fmt.Errorf("create ban: empty id")
@@ -401,6 +403,15 @@ func (s *Store) CreateBan(ctx context.Context, id int64, subjectType int16, subj
 		return err
 	}
 	defer tx.Rollback(ctx)
+	// Drop expired-but-unlifted rows so they cannot occupy the active unique index.
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM bans
+		 WHERE subject_type = $1 AND subject_key = $2 AND lifted_at IS NULL
+		   AND "until" IS NOT NULL AND "until" <= now()`,
+		subjectType, subjectKey,
+	); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE bans SET lifted_at = now()
 		 WHERE subject_type = $1 AND subject_key = $2 AND lifted_at IS NULL`,
@@ -408,17 +419,17 @@ func (s *Store) CreateBan(ctx context.Context, id int64, subjectType int16, subj
 	); err != nil {
 		return err
 	}
-	// Quote "until" — it is a column name and a SQL keyword in some statements.
+	// Quote "until" — column name and a SQL keyword in some statements.
 	var untilArg any
-	if until != nil {
-		untilArg = *until
+	if until != nil && !until.IsZero() {
+		untilArg = until.UTC()
 	}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO bans (id, subject_type, subject_key, reason, "until", created_by)
 		 VALUES ($1, $2, $3, $4, $5, nullif($6, 0))`,
 		id, subjectType, subjectKey, reason, untilArg, createdBy,
 	); err != nil {
-		return err
+		return fmt.Errorf("insert ban: %w", err)
 	}
 	return tx.Commit(ctx)
 }
@@ -507,7 +518,7 @@ func (s *Store) ListUserDevices(ctx context.Context, userID int64) ([]AdminDevic
 	}
 	brows, err := s.pool.Query(ctx,
 		`SELECT subject_key FROM bans
-		 WHERE subject_type = $1 AND lifted_at IS NULL AND ("until" IS NULL OR "until" > now())
+		 WHERE subject_type = $1 AND lifted_at IS NULL AND (until IS NULL OR until > now())
 		   AND subject_key = ANY($2)`,
 		BanDevice, keys,
 	)

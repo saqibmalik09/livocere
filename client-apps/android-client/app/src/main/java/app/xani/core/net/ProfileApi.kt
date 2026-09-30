@@ -209,6 +209,7 @@ class ProfileApi internal constructor(private val api: ApiClient) {
         onCounts: (JSONObject) -> Unit,
         onProfileViews: (Long) -> Unit,
         onResync: () -> Unit,
+        onSessionEnd: (message: String) -> Unit = {},
         onChat: (name: String, data: JSONObject) -> Unit = { _, _ -> },
         onCall: (name: String, data: JSONObject) -> Unit = { _, _ -> },
         onActivity: (ActivityData) -> Unit = {},
@@ -230,6 +231,7 @@ class ProfileApi internal constructor(private val api: ApiClient) {
             // Somebody opened my profile: the header's visit count, nothing else.
             "profile_views" -> onProfileViews(data.long("profile_views"))
             "resync" -> onResync()
+            "session_end" -> onSessionEnd(data.str("message").ifBlank { data.str("reason") })
             // Chat rides the same connection: one socket per device.
             else -> when {
                 name.startsWith("chat_") -> onChat(name, data)

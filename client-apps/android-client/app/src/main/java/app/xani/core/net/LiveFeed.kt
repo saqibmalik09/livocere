@@ -48,6 +48,7 @@ object LiveFeed {
     private val _profileViews = bus<Long>()
     private val _reactions = bus<PostReaction>()
     private val _resync = bus<Unit>()
+    private val _sessionEnd = bus<String>()
     private val _chat = MutableSharedFlow<ChatEvent>(
         replay = 0,
         // Chat bursts (a reconnect replays receipts and typing) must not shed
@@ -120,6 +121,9 @@ object LiveFeed {
     /** Fired when the server says the client fell behind: re-read, do not patch. */
     val resync: SharedFlow<Unit> = _resync
 
+    /** Admin ban kicked this device; SessionManager already expired the session. */
+    val sessionEnd: SharedFlow<String> = _sessionEnd
+
     /**
      * A post state the app learned from a direct response (text post, complete
      * call) rather than the stream. Fanned out on the same bus so the feed, the
@@ -167,6 +171,10 @@ object LiveFeed {
                         onCounts = { json -> PostCountsEvent.from(json)?.let { _counts.tryEmit(it) } },
                         onProfileViews = { _profileViews.tryEmit(it) },
                         onResync = { _resync.tryEmit(Unit); _chat.tryEmit(ChatEvent.Resync) },
+                        onSessionEnd = { msg ->
+                            _sessionEnd.tryEmit(msg)
+                            Xani.session.expire()
+                        },
                         onChat = { name, data -> ChatEvent.from(name, data)?.let { _chat.tryEmit(it) } },
                         onCall = { name, data -> CallEvent.from(name, data)?.let { _call.tryEmit(it) } },
                         onActivity = { _activity.tryEmit(it) },

@@ -18,6 +18,7 @@ import (
 	"xani.dev/identity/internal/chat"
 	"xani.dev/identity/internal/games"
 	"xani.dev/identity/internal/levels"
+	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/profile"
 	"xani.dev/identity/internal/settings"
@@ -42,6 +43,7 @@ type handlers struct {
 	gifts    *media.GiftAssets // nil: gift uploads answer 503
 	levels   *levels.Resolver  // nil: level routes answer 503
 	store    *store.Store
+	hub      *live.Hub
 	ids      func() int64
 	// mediaBase is the public prefix clients put in front of relative media
 	// keys; reported in /v1/config, never stored in a row.
@@ -69,6 +71,7 @@ type Deps struct {
 	GiftAssets     *media.GiftAssets
 	Levels         *levels.Resolver
 	Store          *store.Store
+	Hub            *live.Hub
 	IDs            func() int64
 	MediaBase      string
 	WebBase        string
@@ -81,7 +84,7 @@ func New(d Deps) http.Handler {
 	h := &handlers{
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
 		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, stories: d.Stories, covers: d.LiveCovers,
-		gifts: d.GiftAssets, levels: d.Levels, store: d.Store, ids: d.IDs,
+		gifts: d.GiftAssets, levels: d.Levels, store: d.Store, hub: d.Hub, ids: d.IDs,
 		mediaBase: d.MediaBase, webBase: strings.TrimRight(d.WebBase, "/"),
 		reconnectGrace: d.ReconnectGrace,
 	}
@@ -391,7 +394,7 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/users/{id}", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserGet)))
 	post("/v1/admin/users/{id}/ban", loginLimit, h.authed(h.requirePerm("mod.ban_user", h.adminUserBan)))
 	post("/v1/admin/users/{id}/unban", loginLimit, h.authed(h.requirePerm("mod.ban_user", h.adminUserUnban)))
-	get("/v1/admin/users/{id}/restrictions", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserRestrictions)))
+	get("/v1/admin/users/{id}/restrictions", readLimit, h.authed(h.requireAnyPerm([]string{"admin.manage_users", "mod.ban_user"}, h.adminUserRestrictions)))
 	get("/v1/admin/restrictions/account-bans", readLimit, h.authed(h.requirePerm("mod.ban_user", h.adminAccountBansList)))
 	get("/v1/admin/restrictions/device-bans", readLimit, h.authed(h.requirePerm("mod.ban_device", h.adminDeviceBansList)))
 	get("/v1/admin/restrictions/host-blocks", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminHostBlocksList)))
@@ -588,6 +591,20 @@ func (h *handlers) requirePerm(slug string, next authedHandler) authedHandler {
 			return
 		}
 		next(w, r, p)
+	}
+}
+
+// requireAnyPerm allows the request when the principal has at least one slug.
+func (h *handlers) requireAnyPerm(slugs []string, next authedHandler) authedHandler {
+	return func(w http.ResponseWriter, r *http.Request, p principal) {
+		for _, slug := range slugs {
+			if p.Grants.CanSlug(slug, store.ScopeGlobal, 0) {
+				next(w, r, p)
+				return
+			}
+		}
+		httpx.WriteError(w, httpx.E(http.StatusForbidden, "forbidden",
+			"You do not have permission to do that."))
 	}
 }
 
