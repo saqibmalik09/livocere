@@ -24,6 +24,7 @@ func (h *handlers) countryRatePut(w http.ResponseWriter, r *http.Request, _ prin
 	var req struct {
 		CountryID int16  `json:"country_id"`
 		Dollars   string `json:"dollars"`
+		Amount    int64  `json:"amount"`
 		Coins     int64  `json:"coins"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
@@ -43,14 +44,18 @@ func (h *handlers) countryRatePut(w http.ResponseWriter, r *http.Request, _ prin
 		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_dollars", "Enter dollars as 1 or 1.50."))
 		return
 	}
-	if req.Coins < 1 {
-		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_coins", "Coins must be at least 1."))
+	amount := req.Amount
+	if amount < 1 {
+		amount = req.Coins
+	}
+	if amount < 1 {
+		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_amount", "Amount must be at least 1."))
 		return
 	}
-	out, err := h.store.UpsertCountryCoinRate(r.Context(), req.CountryID, cents, req.Coins)
+	out, err := h.store.UpsertCountryCoinRate(r.Context(), req.CountryID, cents, amount)
 	if err != nil {
 		if errors.Is(err, store.ErrBadCoinRate) {
-			httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_rate", "That dollar or coin amount is out of range."))
+			httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_rate", "That dollar or amount is out of range."))
 			return
 		}
 		if errors.Is(err, store.ErrNotFound) {
@@ -136,7 +141,7 @@ func rateView(r store.CountryCoinRate) map[string]any {
 		"name":       r.Name,
 		"usd_cents":  r.USDCents,
 		"dollars":    formatDollars(r.USDCents),
-		"coins":      r.Coins,
+		"amount":     r.Coins,
 		"updated_at": r.UpdatedAt,
 	}
 }

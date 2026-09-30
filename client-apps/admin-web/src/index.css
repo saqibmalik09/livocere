@@ -616,6 +616,59 @@ img {
   gap: 12px;
 }
 
+.rates-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+}
+
+.rates-toolbar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.rates-toolbar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.rates-search {
+  height: var(--field-h);
+  width: 260px;
+  max-width: 100%;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.rates-table-wrap {
+  margin-top: 0;
+}
+
+.rates-table {
+  table-layout: auto;
+}
+
+.rates-table th,
+.rates-table td {
+  max-width: none;
+}
+
+.rates-table th:first-child,
+.rates-table td:first-child {
+  width: 32%;
+}
+
 .page-head h1 {
   margin: 0;
   font-size: 22px;
