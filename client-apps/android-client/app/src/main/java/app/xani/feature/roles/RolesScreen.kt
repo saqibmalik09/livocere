@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,6 +45,7 @@ import app.xani.core.isolate.runFeature
 import app.xani.core.net.ApiResponse
 import app.xani.core.net.AuthState
 import app.xani.core.net.CodeInfoData
+import app.xani.core.net.FormFieldData
 import app.xani.core.net.MembershipData
 import app.xani.core.net.MembershipStatus
 import app.xani.core.net.ReferralCodeData
@@ -51,6 +53,8 @@ import app.xani.core.net.RoleRequestData
 import app.xani.core.net.RoleRequestKind
 import app.xani.core.net.RoleRequestPage
 import app.xani.core.net.RoleRequestStatus
+import app.xani.core.net.WorkspaceData
+import app.xani.core.net.WorkspaceMembershipData
 import app.xani.core.net.Xani
 import app.xani.feature.profile.ProfileIco
 import app.xani.feature.profile.ProfileTokens
@@ -82,7 +86,7 @@ fun RolesScreen(copy: Copy, onBack: () -> Unit, startRequestId: Long = 0L) {
     val canApprove = access?.holdsAnywhere("requests.approve") == true || access?.holdsAnywhere("requests.view") == true
 
     var tab by rememberSaveable { mutableStateOf(RolesTab.Mine) }
-    var openMembership by remember { mutableStateOf<MembershipData?>(null) }
+    var openMembership by remember { mutableStateOf<WorkspaceMembershipData?>(null) }
     var openRequestId by rememberSaveable { mutableStateOf(startRequestId) }
     var toast by remember { mutableStateOf("") }
     var pendingCount by remember { mutableStateOf(0) }
@@ -147,7 +151,7 @@ fun RolesScreen(copy: Copy, onBack: () -> Unit, startRequestId: Long = 0L) {
         }
 
         openMembership?.let { m ->
-            MembershipDetail(copy, m, onBack = { openMembership = null })
+            MembershipDetail(copy, m, onBack = { openMembership = null }, onToast = { toast = it })
         }
         if (openRequestId > 0L) {
             RequestDetail(
@@ -180,21 +184,23 @@ fun RolesScreen(copy: Copy, onBack: () -> Unit, startRequestId: Long = 0L) {
 // ─── my roles ────────────────────────────────────────────────────────────────
 
 @Composable
-private fun MineTab(copy: Copy, onOpen: (MembershipData) -> Unit, onToast: (String) -> Unit) {
-    var memberships by remember { mutableStateOf<List<MembershipData>?>(null) }
+private fun MineTab(copy: Copy, onOpen: (WorkspaceMembershipData) -> Unit, onToast: (String) -> Unit) {
+    var memberships by remember { mutableStateOf<List<WorkspaceMembershipData>?>(null) }
     var codes by remember { mutableStateOf<List<ReferralCodeData>>(emptyList()) }
     var failed by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(reloadKey) {
-        val m = runFeature(null as List<MembershipData>?) { Xani.roles.myMemberships().value }
-        if (m == null) {
+        // One call: seats held, what each may recruit, and which actions the
+        // server will honour. The UI below is drawn from it, never guessed.
+        val ws = runFeature(null as WorkspaceData?) { Xani.roles.workspace().value }
+        if (ws == null) {
             failed = memberships == null
             return@LaunchedEffect
         }
         failed = false
-        memberships = m
+        memberships = ws.memberships
         codes = runFeature(emptyList()) { Xani.roles.myCodes().value ?: emptyList() }
     }
 
@@ -213,7 +219,7 @@ private fun MineTab(copy: Copy, onOpen: (MembershipData) -> Unit, onToast: (Stri
                 )
             }
         }
-        itemsIndexed(memberships.orEmpty(), key = { _, m -> m.id }) { _, m ->
+        itemsIndexed(memberships.orEmpty(), key = { _, m -> m.membership.id }) { _, m ->
             MembershipRow(copy, m, onClick = { onOpen(m) })
         }
         if (codes.isNotEmpty()) {
@@ -230,7 +236,8 @@ private fun MineTab(copy: Copy, onOpen: (MembershipData) -> Unit, onToast: (Stri
 }
 
 @Composable
-private fun MembershipRow(copy: Copy, m: MembershipData, onClick: () -> Unit) {
+private fun MembershipRow(copy: Copy, wm: WorkspaceMembershipData, onClick: () -> Unit) {
+    val m = wm.membership
     Row(
         Modifier
             .fillMaxWidth()
@@ -244,12 +251,24 @@ private fun MembershipRow(copy: Copy, m: MembershipData, onClick: () -> Unit) {
                 XaniText(m.role.title, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 15f)
                 StatusPill(memberStatusLabel(copy, m.status), memberStatusColor(m.status))
             }
+            val code = if (m.referralCode.isNotBlank()) "${copy.t(Copy.RolesYourCode)} ${m.referralCode} · " else ""
             XaniText(
-                "${m.code} · ${copy.t(Copy.RolesDirectCount, "n" to m.directChildren.toString())}",
+                code + copy.t(Copy.RolesDirectCount, "n" to m.directChildren.toString()),
                 Type.Caption,
                 color = ProfileTokens.Sub,
                 fontSizeOverride = 12f,
             )
+            val recruitable = wm.recruit.filter { it.canAssign }
+            if (recruitable.isNotEmpty()) {
+                XaniText(
+                    copy.t(Copy.RolesCanRecruit, "roles" to recruitable.joinToString { it.role.title }),
+                    Type.Caption,
+                    color = ProfileTokens.Accent,
+                    fontSizeOverride = 12f,
+                    maxLines = 1,
+                    modifier = Modifier.padding(top = rdp(2)),
+                )
+            }
         }
         ProfileIco.Chevron(Color(0xFFCCCCCC), rdp(15))
     }
@@ -297,6 +316,9 @@ private fun JoinWithCode(copy: Copy, onDone: (String) -> Unit) {
     var roleSlug by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var form by remember { mutableStateOf<List<FormFieldData>?>(null) }
+    val answers = remember { mutableStateMapOf<String, String>() }
+    var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(code) {
@@ -313,6 +335,14 @@ private fun JoinWithCode(copy: Copy, onDone: (String) -> Unit) {
         } else {
             error = r.message
         }
+    }
+    // The role's own questions; the server rejects an application missing them.
+    LaunchedEffect(roleSlug) {
+        form = null
+        answers.clear()
+        fieldErrors = emptyMap()
+        if (roleSlug.isEmpty()) return@LaunchedEffect
+        form = runFeature(emptyList()) { Xani.roles.applicationForm(roleSlug).value?.fields ?: emptyList() }
     }
 
     Column(Modifier.fillMaxWidth().padding(rdp(18)).padding(top = rdp(6))) {
@@ -345,6 +375,18 @@ private fun JoinWithCode(copy: Copy, onDone: (String) -> Unit) {
                     }
                 }
             }
+            val fields = form
+            if (roleSlug.isNotEmpty()) {
+                Spacer(Modifier.height(rdp(12)))
+                when {
+                    fields == null -> Loading()
+                    fields.isEmpty() -> Unit
+                    else -> DynamicForm(copy, fields, answers, fieldErrors) { k, v ->
+                        answers[k] = v
+                        if (fieldErrors.containsKey(k)) fieldErrors = fieldErrors - k
+                    }
+                }
+            }
             Spacer(Modifier.height(rdp(10)))
             LightField(
                 value = note,
@@ -357,17 +399,26 @@ private fun JoinWithCode(copy: Copy, onDone: (String) -> Unit) {
             Spacer(Modifier.height(rdp(12)))
             PrimaryCta(
                 text = copy.t(Copy.RolesApply),
-                enabled = !busy && (i.targetRoles.size <= 1 || roleSlug.isNotEmpty()),
+                enabled = !busy && roleSlug.isNotEmpty() && fields != null,
                 loading = busy,
                 onClick = {
+                    val local = validateAnswers(copy, fields.orEmpty(), answers)
+                    if (local.isNotEmpty()) {
+                        fieldErrors = local
+                        error = copy.t(Copy.RolesFormFix)
+                        return@PrimaryCta
+                    }
                     busy = true
+                    error = ""
                     scope.launch {
+                        val snapshot = answers.toMap()
                         val r = runFeature(null as ApiResponse<RoleRequestData>?) {
-                            if (i.targetRoles.size > 1) Xani.roles.apply(code, roleSlug, note) else Xani.roles.redeem(code, note)
+                            if (i.targetRoles.size > 1) Xani.roles.apply(code, roleSlug, note, snapshot) else Xani.roles.redeem(code, note, snapshot)
                         }
                         busy = false
                         if (r == null || !r.ok) {
                             error = r?.message ?: copy.t(Copy.RolesLoadFailed)
+                            if (r != null && r.fields.isNotEmpty()) fieldErrors = r.fields
                             return@launch
                         }
                         code = ""
@@ -384,8 +435,12 @@ private fun JoinWithCode(copy: Copy, onDone: (String) -> Unit) {
 // ─── membership detail: upline + downline ────────────────────────────────────
 
 @Composable
-private fun MembershipDetail(copy: Copy, m: MembershipData, onBack: () -> Unit) {
+private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: () -> Unit, onToast: (String) -> Unit) {
     BackHandler(onBack = onBack)
+    val m = wm.membership
+    val canAdd = m.isActive && wm.recruit.any { it.canAssign }
+    var adding by rememberSaveable(m.id) { mutableStateOf(false) }
+    var managing by remember(m.id) { mutableStateOf<MembershipData?>(null) }
     var upline by remember(m.id) { mutableStateOf<List<MembershipData>?>(null) }
     var whole by rememberSaveable(m.id) { mutableStateOf(false) }
     val items = remember(m.id, whole) { mutableStateListOf<MembershipData>() }
@@ -424,10 +479,13 @@ private fun MembershipDetail(copy: Copy, m: MembershipData, onBack: () -> Unit) 
             Box(Modifier.size(rdp(40)).pressable(onClick = onBack), contentAlignment = Alignment.Center) {
                 ProfileIco.Back(ProfileTokens.Text)
             }
-            Column {
+            Column(Modifier.weight(1f)) {
                 XaniText(m.role.title, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 17f)
-                XaniText(m.code, Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f)
+                if (m.referralCode.isNotBlank()) {
+                    XaniText("${copy.t(Copy.RolesYourCode)} ${m.referralCode}", Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f)
+                }
             }
+            if (canAdd) SmallButton("+ " + copy.t(Copy.RolesAddMember)) { adding = true }
         }
         LazyColumn(Modifier.fillMaxSize()) {
             item(key = "upline-title") { SectionTitle(copy.t(Copy.RolesUpline)) }
@@ -445,7 +503,7 @@ private fun MembershipDetail(copy: Copy, m: MembershipData, onBack: () -> Unit) 
                     else -> Column {
                         // Server returns nearest-first; show root → nearest, indented by level.
                         chain.asReversed().forEachIndexed { level, u ->
-                            PersonRow(u, copy, indent = level, sub = "${u.role.title} · ${u.code}")
+                            PersonRow(u, copy, indent = level, sub = "${u.role.title} · @${u.username}")
                         }
                     }
                 }
@@ -476,12 +534,16 @@ private fun MembershipDetail(copy: Copy, m: MembershipData, onBack: () -> Unit) 
                 }
             }
             itemsIndexed(items, key = { _, d -> d.id }) { i, d ->
+                // Direct reports are manageable; deeper rows are read-only here
+                // (the server scopes suspend/block/revoke/transfer to Direct reach).
+                val manageable = wm.actions.anyMemberAction && d.parentId == m.id && d.status != MembershipStatus.REVOKED
                 PersonRow(
                     d,
                     copy,
                     indent = if (whole) (d.treeDepth - 1).coerceAtLeast(0) else 0,
                     sub = "${d.role.title} · ${copy.t(Copy.RolesDirectCount, "n" to d.directChildren.toString())}",
                     status = d.status,
+                    onClick = if (manageable) ({ managing = d }) else null,
                 )
                 if (i == items.lastIndex && cursor.isNotEmpty() && !loading) {
                     LaunchedEffect(d.id) { fetch(cursor) }
@@ -489,14 +551,41 @@ private fun MembershipDetail(copy: Copy, m: MembershipData, onBack: () -> Unit) 
             }
         }
     }
+
+    if (adding) {
+        AddMemberFlow(
+            copy = copy,
+            owner = wm,
+            onClose = { adding = false },
+            onDone = { msg ->
+                adding = false
+                onToast(msg)
+                scope.launch { fetch("") }
+            },
+        )
+    }
+    managing?.let { target ->
+        MemberActionsSheet(
+            copy = copy,
+            owner = wm,
+            target = target,
+            onClose = { managing = null },
+            onChanged = { msg ->
+                managing = null
+                onToast(msg)
+                scope.launch { fetch("") }
+            },
+        )
+    }
 }
 
 @Composable
-private fun PersonRow(p: MembershipData, copy: Copy, indent: Int, sub: String, status: Int = 0) {
+private fun PersonRow(p: MembershipData, copy: Copy, indent: Int, sub: String, status: Int = 0, onClick: (() -> Unit)? = null) {
     Row(
         Modifier
             .fillMaxWidth()
             .background(Color.White)
+            .then(if (onClick != null) Modifier.pressable(onClick = onClick) else Modifier)
             .padding(start = rdp(18 + (indent.coerceAtMost(6) * 14)), end = rdp(18), top = rdp(10), bottom = rdp(10)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -511,6 +600,7 @@ private fun PersonRow(p: MembershipData, copy: Copy, indent: Int, sub: String, s
             }
             XaniText(sub, Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f, maxLines = 1)
         }
+        if (onClick != null) ProfileIco.Chevron(Color(0xFFCCCCCC), rdp(15))
     }
     Box(Modifier.fillMaxWidth().height(rdp(1)).background(ProfileTokens.RowLine))
 }
@@ -676,8 +766,20 @@ private fun RequestDetail(copy: Copy, requestId: Long, onBack: () -> Unit, onDec
                     if (v.note.isNotBlank()) KeyValue("“${v.note}”", "")
                     v.decidedBy?.let { KeyValue(copy.t(Copy.RolesDecided, "name" to it.displayName), relative(v.decidedAt)) }
                     if (v.reason.isNotBlank()) KeyValue(v.reason, "")
+                    if (v.referralCode.isNotBlank()) KeyValue(copy.t(Copy.RolesJoinedWith, "code" to v.referralCode), "")
                     if (v.isPending && v.expiresAt.isNotBlank()) {
                         KeyValue(copy.t(Copy.RolesExpires, "when" to relative(v.expiresAt)), "")
+                    }
+                }
+            }
+            if (v.answers.isNotEmpty()) {
+                item(key = "answers") {
+                    Column(Modifier.fillMaxWidth().padding(top = rdp(8)).background(Color.White).padding(rdp(18))) {
+                        XaniText(copy.t(Copy.RolesAnswers), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f)
+                        for (a in v.answers) {
+                            XaniText(a.label, Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 11f, modifier = Modifier.padding(top = rdp(10)))
+                            XaniText(a.value, Type.Label, color = ProfileTokens.Text, fontSizeOverride = 14f)
+                        }
                     }
                 }
             }
@@ -719,7 +821,7 @@ private fun RequestDetail(copy: Copy, requestId: Long, onBack: () -> Unit, onDec
 // ─── small pieces ────────────────────────────────────────────────────────────
 
 @Composable
-private fun TabChip(modifier: Modifier, label: String, on: Boolean, onClick: () -> Unit) {
+internal fun TabChip(modifier: Modifier, label: String, on: Boolean, onClick: () -> Unit) {
     Box(
         modifier
             .height(rdp(32))
@@ -734,7 +836,7 @@ private fun TabChip(modifier: Modifier, label: String, on: Boolean, onClick: () 
 }
 
 @Composable
-private fun SmallButton(label: String, onClick: () -> Unit) {
+internal fun SmallButton(label: String, onClick: () -> Unit) {
     val shape = RoundedCornerShape(rdp(18))
     Box(
         Modifier
@@ -749,7 +851,7 @@ private fun SmallButton(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun OutlineCta(label: String, tint: Color, loading: Boolean, enabled: Boolean, onClick: () -> Unit) {
+internal fun OutlineCta(label: String, tint: Color, loading: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(rdp(6))
     Box(
         Modifier
@@ -765,7 +867,7 @@ private fun OutlineCta(label: String, tint: Color, loading: Boolean, enabled: Bo
 }
 
 @Composable
-private fun StatusPill(label: String, tint: Color) {
+internal fun StatusPill(label: String, tint: Color) {
     Box(
         Modifier
             .clip(RoundedCornerShape(rdp(8)))
@@ -777,7 +879,7 @@ private fun StatusPill(label: String, tint: Color) {
 }
 
 @Composable
-private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+internal fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     XaniText(
         text.uppercase(),
         Type.Micro,
@@ -788,7 +890,7 @@ private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun KeyValue(k: String, v: String) {
+internal fun KeyValue(k: String, v: String) {
     Row(Modifier.fillMaxWidth().padding(top = rdp(6)), verticalAlignment = Alignment.CenterVertically) {
         XaniText(k, Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f, modifier = Modifier.weight(1f))
         if (v.isNotEmpty()) XaniText(v, Type.Micro, color = ProfileTokens.Muted, fontSizeOverride = 11f)
@@ -796,14 +898,14 @@ private fun KeyValue(k: String, v: String) {
 }
 
 @Composable
-private fun Loading() {
+internal fun Loading() {
     Box(Modifier.fillMaxWidth().padding(rdp(24)), contentAlignment = Alignment.Center) {
         Spinner(rdp(20), ProfileTokens.Accent)
     }
 }
 
 @Composable
-private fun Failed(copy: Copy, retry: () -> Unit) {
+internal fun Failed(copy: Copy, retry: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(rdp(24)), horizontalAlignment = Alignment.CenterHorizontally) {
         XaniText(copy.t(Copy.RolesLoadFailed), Type.Label, color = ProfileTokens.Text, fontSizeOverride = 14f)
         XaniText(
@@ -826,7 +928,7 @@ private fun describe(copy: Copy, r: RoleRequestData): String {
     }
 }
 
-private fun kindLabel(copy: Copy, kind: Int): String = copy.t(
+internal fun kindLabel(copy: Copy, kind: Int): String = copy.t(
     when (kind) {
         RoleRequestKind.ASSIGN -> Copy.RolesKindAssign
         RoleRequestKind.APPLY -> Copy.RolesKindApply
@@ -836,7 +938,7 @@ private fun kindLabel(copy: Copy, kind: Int): String = copy.t(
     },
 )
 
-private fun requestStatusLabel(copy: Copy, s: Int): String = copy.t(
+internal fun requestStatusLabel(copy: Copy, s: Int): String = copy.t(
     when (s) {
         RoleRequestStatus.APPROVED -> Copy.RolesReqApproved
         RoleRequestStatus.REJECTED -> Copy.RolesReqRejected
@@ -846,14 +948,14 @@ private fun requestStatusLabel(copy: Copy, s: Int): String = copy.t(
     },
 )
 
-private fun requestStatusColor(s: Int): Color = when (s) {
+internal fun requestStatusColor(s: Int): Color = when (s) {
     RoleRequestStatus.APPROVED -> ProfileTokens.Ok
     RoleRequestStatus.REJECTED -> ProfileTokens.Danger
     RoleRequestStatus.PENDING -> Color(0xFFB45309)
     else -> ProfileTokens.Sub
 }
 
-private fun memberStatusLabel(copy: Copy, s: Int): String = copy.t(
+internal fun memberStatusLabel(copy: Copy, s: Int): String = copy.t(
     when (s) {
         MembershipStatus.ACTIVE -> Copy.RolesStatusActive
         MembershipStatus.SUSPENDED -> Copy.RolesStatusSuspended
@@ -862,7 +964,7 @@ private fun memberStatusLabel(copy: Copy, s: Int): String = copy.t(
     },
 )
 
-private fun memberStatusColor(s: Int): Color = when (s) {
+internal fun memberStatusColor(s: Int): Color = when (s) {
     MembershipStatus.ACTIVE -> ProfileTokens.Ok
     MembershipStatus.SUSPENDED -> Color(0xFFB45309)
     MembershipStatus.BLOCKED -> ProfileTokens.Danger

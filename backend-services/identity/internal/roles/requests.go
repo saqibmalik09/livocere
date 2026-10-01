@@ -152,6 +152,7 @@ type AssignInput struct {
 	ReferralCode   string // upline's code; wins over ParentID when set
 	ApproveNow     bool
 	Note           string
+	Form           map[string]any // role's application form, filled in on the member's behalf
 	IdempotencyKey string
 }
 
@@ -189,9 +190,18 @@ func (s *Service) Assign(ctx context.Context, a Actor, in AssignInput) (RequestV
 	if err := s.requireCreate(ctx, a, parentID); err != nil {
 		return RequestView{}, err
 	}
+	// The dashboard may skip the form (admins placing someone directly); the
+	// app always sends it. Answers, when present, must satisfy the role's form.
+	var formData json.RawMessage
+	if len(in.Form) > 0 || !a.Grants.Platform("memberships.create") {
+		var err error
+		if formData, err = validateForm(role, in.Form); err != nil {
+			return RequestView{}, err
+		}
+	}
 	return s.openPlacement(ctx, a, placement{
 		kind: store.RequestAssign, subjectID: in.SubjectUserID, role: role, parentID: parentID, codeID: codeID,
-		note: in.Note, idem: in.IdempotencyKey, tryInline: in.ApproveNow,
+		note: in.Note, form: formData, idem: in.IdempotencyKey, tryInline: in.ApproveNow,
 	})
 }
 
@@ -342,7 +352,7 @@ func (s *Service) openPlacement(ctx context.Context, a Actor, p placement) (Requ
 	if err != nil {
 		return RequestView{}, err
 	}
-	if err := placementAllowed(role, parentRole); err != nil {
+	if err := placementAllowed(role, parentRole, s.roleTitle); err != nil {
 		return RequestView{}, err
 	}
 	if p.parentID != 0 && parent.UserID == p.subjectID {
@@ -534,7 +544,7 @@ func (s *Service) PreviewTransfer(ctx context.Context, a Actor, in TransferInput
 			if !ok {
 				continue
 			}
-			if perr := placementAllowed(cr, newParentRole); perr != nil {
+			if perr := placementAllowed(cr, newParentRole, s.roleTitle); perr != nil {
 				var he *httpx.Error
 				if errors.As(perr, &he) {
 					prev.Blockers = append(prev.Blockers, he.Message)
@@ -548,7 +558,7 @@ func (s *Service) PreviewTransfer(ctx context.Context, a Actor, in TransferInput
 		}
 		prev.Moving = total + 1
 		role, _ := s.ref.RoleByID(m.RoleID)
-		if perr := placementAllowed(role, newParentRole); perr != nil {
+		if perr := placementAllowed(role, newParentRole, s.roleTitle); perr != nil {
 			var he *httpx.Error
 			if errors.As(perr, &he) {
 				prev.Blockers = append(prev.Blockers, he.Message)
@@ -737,7 +747,7 @@ func (s *Service) executeApproval(ctx context.Context, tx pgx.Tx, a Actor, req s
 		if err != nil {
 			return store.RoleRequest{}, err
 		}
-		if err := placementAllowed(role, parentRole); err != nil {
+		if err := placementAllowed(role, parentRole, s.roleTitle); err != nil {
 			return store.RoleRequest{}, err
 		}
 		if req.ParentID != 0 && parent.UserID == req.SubjectUserID {
@@ -796,7 +806,7 @@ func (s *Service) executeApproval(ctx context.Context, tx pgx.Tx, a Actor, req s
 					continue
 				}
 				cr, _ := s.ref.RoleByID(c.RoleID)
-				if err := placementAllowed(cr, newParentRole); err != nil {
+				if err := placementAllowed(cr, newParentRole, s.roleTitle); err != nil {
 					return store.RoleRequest{}, err
 				}
 				if err := s.st.MoveSubtreeTx(ctx, tx, cid, req.ParentID); err != nil {
@@ -808,7 +818,7 @@ func (s *Service) executeApproval(ctx context.Context, tx pgx.Tx, a Actor, req s
 				}
 			}
 		} else {
-			if err := placementAllowed(role, newParentRole); err != nil {
+			if err := placementAllowed(role, newParentRole, s.roleTitle); err != nil {
 				return store.RoleRequest{}, err
 			}
 			if err := s.st.MoveSubtreeTx(ctx, tx, m.ID, req.ParentID); err != nil {

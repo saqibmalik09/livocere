@@ -610,6 +610,51 @@ class Copy(private val lang: String) {
         const val RolesNoticeDecision = "roles.notice_decision"
         const val RolesNoticeChange = "roles.notice_change"
         const val RolesLoadFailed = "roles.load_failed"
+        const val RolesYourCode = "roles.your_code"
+        const val RolesJoinedWith = "roles.joined_with"
+        const val RolesAddMember = "roles.add_member"
+        const val RolesAddMemberAs = "roles.add_member_as"
+        const val RolesCanRecruit = "roles.can_recruit"
+        const val RolesRecruitViaCode = "roles.recruit_via_code"
+        const val RolesPickPerson = "roles.pick_person"
+        const val RolesSearchPeople = "roles.search_people"
+        const val RolesNoPeople = "roles.no_people"
+        const val RolesFormTitle = "roles.form_title"
+        const val RolesFormNone = "roles.form_none"
+        const val RolesFormOptional = "roles.form_optional"
+        const val RolesFormRequired = "roles.form_required"
+        const val RolesFormChoose = "roles.form_choose"
+        const val RolesFormChooseCountry = "roles.form_choose_country"
+        const val RolesFormPhoneHint = "roles.form_phone_hint"
+        const val RolesFormNumber = "roles.form_number"
+        const val RolesFormMinLen = "roles.form_min_len"
+        const val RolesFormMaxLen = "roles.form_max_len"
+        const val RolesFormMin = "roles.form_min"
+        const val RolesFormMax = "roles.form_max"
+        const val RolesFormFix = "roles.form_fix"
+        const val RolesApproveNow = "roles.approve_now"
+        const val RolesApproveNowHint = "roles.approve_now_hint"
+        const val RolesSendForApproval = "roles.send_for_approval"
+        const val RolesAssignNow = "roles.assign_now"
+        const val RolesAssigned = "roles.assigned"
+        const val RolesAssignSent = "roles.assign_sent"
+        const val RolesAnswers = "roles.answers"
+        const val RolesManage = "roles.manage"
+        const val RolesActSuspend = "roles.act_suspend"
+        const val RolesActReactivate = "roles.act_reactivate"
+        const val RolesActBlock = "roles.act_block"
+        const val RolesActUnblock = "roles.act_unblock"
+        const val RolesActRemove = "roles.act_remove"
+        const val RolesActTransfer = "roles.act_transfer"
+        const val RolesActDone = "roles.act_done"
+        const val RolesTransferTo = "roles.transfer_to"
+        const val RolesTransferChildrenOnly = "roles.transfer_children_only"
+        const val RolesTransferHint = "roles.transfer_hint"
+        const val RolesRemoveKeep = "roles.remove_keep"
+        const val RolesRemoveMoveUp = "roles.remove_move_up"
+        const val RolesRemoveSuspend = "roles.remove_suspend"
+        const val RolesQuestions = "roles.questions"
+        const val RolesActions = "roles.actions"
         const val ProfileSupportLegal = "profile.support_legal"
         const val ProfileLocationContacts = "profile.location_contacts"
         const val ProfileVersion = "profile.version"
@@ -1462,6 +1507,51 @@ private val En = mapOf(
     Copy.RolesNoticeDecision to "Role request decided",
     Copy.RolesNoticeChange to "Your role changed",
     Copy.RolesLoadFailed to "Could not load. Check your connection.",
+    Copy.RolesYourCode to "Your code",
+    Copy.RolesJoinedWith to "Joined with code {code}",
+    Copy.RolesAddMember to "Add a member",
+    Copy.RolesAddMemberAs to "Add as",
+    Copy.RolesCanRecruit to "You can add: {roles}",
+    Copy.RolesRecruitViaCode to "Share your code — they apply, you approve",
+    Copy.RolesPickPerson to "Who are you adding?",
+    Copy.RolesSearchPeople to "Search by name or @username",
+    Copy.RolesNoPeople to "No one found",
+    Copy.RolesFormTitle to "Application for {role}",
+    Copy.RolesFormNone to "No questions for this role — just confirm.",
+    Copy.RolesFormOptional to "optional",
+    Copy.RolesFormRequired to "Required",
+    Copy.RolesFormChoose to "Choose…",
+    Copy.RolesFormChooseCountry to "Choose a country",
+    Copy.RolesFormPhoneHint to "Phone with country code, e.g. +92 300 1234567",
+    Copy.RolesFormNumber to "Enter a number",
+    Copy.RolesFormMinLen to "At least {n} characters",
+    Copy.RolesFormMaxLen to "At most {n} characters",
+    Copy.RolesFormMin to "Minimum {n}",
+    Copy.RolesFormMax to "Maximum {n}",
+    Copy.RolesFormFix to "Check the highlighted answers.",
+    Copy.RolesApproveNow to "Approve now",
+    Copy.RolesApproveNowHint to "Activate immediately instead of sending for approval.",
+    Copy.RolesSendForApproval to "Send for approval",
+    Copy.RolesAssignNow to "Add now",
+    Copy.RolesAssigned to "{name} is now {role}.",
+    Copy.RolesAssignSent to "Request sent for approval.",
+    Copy.RolesAnswers to "Application answers",
+    Copy.RolesManage to "Manage {name}",
+    Copy.RolesActSuspend to "Suspend",
+    Copy.RolesActReactivate to "Reactivate",
+    Copy.RolesActBlock to "Block",
+    Copy.RolesActUnblock to "Unblock",
+    Copy.RolesActRemove to "Remove from role",
+    Copy.RolesActTransfer to "Move to another upline",
+    Copy.RolesActDone to "Done.",
+    Copy.RolesTransferTo to "New upline",
+    Copy.RolesTransferChildrenOnly to "Move only their downline (they stay)",
+    Copy.RolesTransferHint to "Search members of your role to move them under.",
+    Copy.RolesRemoveKeep to "Keep their downline in place",
+    Copy.RolesRemoveMoveUp to "Move their downline up to you",
+    Copy.RolesRemoveSuspend to "Suspend everyone below them",
+    Copy.RolesQuestions to "{n} questions",
+    Copy.RolesActions to "Actions",
     Copy.ProfileSupportLegal to "Support & Legal",
     Copy.ProfileLocationContacts to "Location & Contacts",
     Copy.ProfileVersion to "{app} v1.0.0",

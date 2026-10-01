@@ -104,6 +104,9 @@ export type RoleView = {
   child_role_ids: number[]
   child_roles: RoleBrief[]
   parent_role?: RoleBrief
+  /** Every role a member may report to (declared parent first). */
+  upline_role_ids: number[]
+  upline_roles: RoleBrief[]
   aliases: string[]
   member_count: number
   permission_slugs: string[]
@@ -255,7 +258,8 @@ export type CreateRoleBody = {
   slug: string
   description: string
   scope: number
-  parent_role: string
+  parent_role?: string
+  upline_roles?: string[]
   allow_same_role_child: boolean
   policy: Policy
   permissions: PermReachInput[]
@@ -294,6 +298,7 @@ export const rolesApi = {
   setPermissions: (ref: string | number, permissions: PermReachInput[]) =>
     put<RoleView>(`/v1/roles/${enc(ref)}/permissions`, { permissions }),
   setChildren: (ref: string | number, child_roles: string[]) => put<RoleView>(`/v1/roles/${enc(ref)}/children`, { child_roles }),
+  setUplines: (ref: string | number, upline_roles: string[]) => put<RoleView>(`/v1/roles/${enc(ref)}/uplines`, { upline_roles }),
   setForm: (ref: string | number, fields: FormField[]) => put<RoleView>(`/v1/roles/${enc(ref)}/form`, { fields }),
   applicationForm: (ref: string | number) => get<ApplicationForm>(`/v1/roles/${enc(ref)}/application-form`),
   setStatus: (ref: string | number, status: number) => post<RoleView>(`/v1/roles/${enc(ref)}/status`, { status }),
@@ -317,8 +322,15 @@ export const rolesApi = {
   approve: (id: string, note: string) => post<RequestView>(`/v1/requests/${id}/approve`, { note }),
   reject: (id: string, reason: string) => post<RequestView>(`/v1/requests/${id}/reject`, { reason }),
   cancel: (id: string, reason: string) => post<RequestView>(`/v1/requests/${id}/cancel`, { reason }),
-  assign: (body: { user_id: string; role: string; parent_id?: string; referral_code?: string; approve_now?: boolean; note?: string }) =>
-    post<RequestView>('/v1/requests/assign', body),
+  assign: (body: {
+    user_id: string
+    role: string
+    parent_id?: string
+    referral_code?: string
+    approve_now?: boolean
+    note?: string
+    form?: Record<string, string>
+  }) => post<RequestView>('/v1/requests/assign', body),
   memberships: (params: { role?: string; status?: number; q?: string; cursor?: string }) =>
     get<Page<Membership>>(`/v1/memberships${qs({ ...params, limit: 50 })}`),
   membership: (id: string) => get<Membership>(`/v1/memberships/${id}`),

@@ -30,7 +30,10 @@ type RoleView struct {
 	ChildRoleIDs []int16          `json:"child_role_ids"`
 	ChildRoles   []RoleBrief      `json:"child_roles"`
 	ParentRole   *RoleBrief       `json:"parent_role,omitempty"`
-	Aliases      []string         `json:"aliases"`
+	// UplineRoles are every role a member may report to (declared parent first).
+	UplineRoleIDs []int16     `json:"upline_role_ids"`
+	UplineRoles   []RoleBrief `json:"upline_roles"`
+	Aliases       []string    `json:"aliases"`
 	MemberCount  int64            `json:"member_count"`
 	// PermissionSlugs keeps older dashboard code working.
 	PermissionSlugs []string `json:"permission_slugs"`
@@ -60,6 +63,11 @@ func (s *Service) roleView(ctx context.Context, r store.Role, withCount bool) Ro
 	if r.ParentRoleID != nil {
 		b := s.roleBrief(*r.ParentRoleID)
 		v.ParentRole = &b
+	}
+	v.UplineRoleIDs = append([]int16{}, r.UplineRoleIDs...)
+	v.UplineRoles = make([]RoleBrief, 0, len(r.UplineRoleIDs))
+	for _, id := range r.UplineRoleIDs {
+		v.UplineRoles = append(v.UplineRoles, s.roleBrief(id))
 	}
 	if v.Aliases == nil {
 		v.Aliases = []string{}
@@ -115,7 +123,8 @@ type CreateRoleInput struct {
 	Slug               string           `json:"slug"`
 	Description        string           `json:"description"`
 	Scope              int16            `json:"scope"`
-	ParentRoleRef      string           `json:"parent_role"`
+	ParentRoleRef      string           `json:"parent_role"`  // legacy single upline
+	UplineRoleRefs     []string         `json:"upline_roles"` // every role a member may report to
 	AllowSameRoleChild bool             `json:"allow_same_role_child"`
 	Policy             *store.RolePolicy `json:"policy"`
 	Permissions        []PermReachInput `json:"permissions"`
@@ -140,6 +149,10 @@ func (s *Service) CreateRole(ctx context.Context, a Actor, in CreateRoleInput) (
 	if _, exists := s.ref.RoleBySlug(slug); exists {
 		return RoleView{}, httpx.E(http.StatusConflict, "slug_taken", "That role slug (or a past alias of another role) is already in use.")
 	}
+	uplines, err := s.resolveRoleRefs(in.UplineRoleRefs)
+	if err != nil {
+		return RoleView{}, httpx.E(http.StatusBadRequest, "unknown_parent", "One of the upline roles does not exist.")
+	}
 	var parentID *int16
 	if strings.TrimSpace(in.ParentRoleRef) != "" {
 		p, err := s.roleByRef(in.ParentRoleRef)
@@ -147,6 +160,9 @@ func (s *Service) CreateRole(ctx context.Context, a Actor, in CreateRoleInput) (
 			return RoleView{}, httpx.E(http.StatusBadRequest, "unknown_parent", "The upline role does not exist.")
 		}
 		parentID = &p.ID
+		uplines = appendUnique(uplines, p.ID)
+	} else if len(uplines) > 0 {
+		parentID = &uplines[0]
 	}
 	perms, err := s.resolvePerms(in.Permissions)
 	if err != nil {
@@ -178,6 +194,12 @@ func (s *Service) CreateRole(ctx context.Context, a Actor, in CreateRoleInput) (
 		}
 		return RoleView{}, wrap("create role", err)
 	}
+	if len(uplines) > 0 {
+		// Reverse edges (upline → this role) so members may be placed under any of them.
+		if err := s.st.UpdateRole(ctx, store.UpdateRoleInput{ID: id, UplineRoleIDs: uplines, SetUplines: true, ActorID: a.UserID}); err != nil {
+			return RoleView{}, wrap("set uplines", err)
+		}
+	}
 	s.reload(ctx)
 	r, ok := s.ref.RoleByID(id)
 	if !ok {
@@ -187,7 +209,17 @@ func (s *Service) CreateRole(ctx context.Context, a Actor, in CreateRoleInput) (
 		ID: s.ids(), ActorUserID: a.UserID, Action: "role.create", EntityType: store.AuditRole, EntityID: int64(id),
 		After: mustJSON(s.roleView(ctx, r, false)),
 	})
+	s.grants.InvalidateAll()
 	return s.roleView(ctx, r, true), nil
+}
+
+func appendUnique(ids []int16, id int16) []int16 {
+	for _, x := range ids {
+		if x == id {
+			return ids
+		}
+	}
+	return append(ids, id)
 }
 
 // UpdateRoleInput patches title / slug / description / hierarchy / policy.
@@ -339,6 +371,37 @@ func (s *Service) SetRoleChildren(ctx context.Context, a Actor, ref string, chil
 		return RoleView{}, wrap("set children", err)
 	}
 	return s.afterRoleWrite(ctx, a, r.ID, "role.children", before)
+}
+
+// SetRoleUplines replaces the set of roles a member of this one may report
+// to ("Reports to" on the dashboard). Several uplines are allowed, so the
+// same role can be recruited by, say, both a Country Head and an Admin.
+func (s *Service) SetRoleUplines(ctx context.Context, a Actor, ref string, uplineRefs []string) (RoleView, error) {
+	if !a.Grants.Platform("roles.manage_hierarchy") && !a.Grants.Platform("admin.manage_roles") {
+		return RoleView{}, errForbidden
+	}
+	r, err := s.roleByRef(ref)
+	if err != nil {
+		return RoleView{}, err
+	}
+	if r.Status == store.RoleRetired {
+		return RoleView{}, httpx.E(http.StatusConflict, "role_retired", "A retired role cannot be edited.")
+	}
+	uplines, err := s.resolveRoleRefs(uplineRefs)
+	if err != nil {
+		return RoleView{}, err
+	}
+	for _, id := range uplines {
+		if id == r.ID {
+			return RoleView{}, httpx.E(http.StatusBadRequest, "invalid_parent",
+				"A role cannot report to itself. Use “members may recruit the same role” for multi-level structures.")
+		}
+	}
+	before := s.roleView(ctx, r, false)
+	if err := s.st.UpdateRole(ctx, store.UpdateRoleInput{ID: r.ID, UplineRoleIDs: uplines, SetUplines: true, ActorID: a.UserID}); err != nil {
+		return RoleView{}, wrap("set uplines", err)
+	}
+	return s.afterRoleWrite(ctx, a, r.ID, "role.uplines", before)
 }
 
 // SetRoleForm replaces the application form candidates fill in for this

@@ -58,7 +58,10 @@ data class MembershipData(
     val username: String,
     val fullName: String,
     val avatarUrl: String,
+    /** This member's own code — what others enter to join under them. */
     val referralCode: String,
+    /** The upline's code this member joined with (blank when placed directly). */
+    val joinedCode: String,
     val approvedAt: String,
     val createdAt: String,
     val endedReason: String,
@@ -82,6 +85,7 @@ data class MembershipData(
             fullName = json.str("full_name"),
             avatarUrl = json.str("avatar_url"),
             referralCode = json.str("referral_code"),
+            joinedCode = json.str("joined_code"),
             approvedAt = json.str("approved_at"),
             createdAt = json.str("created_at"),
             endedReason = json.str("ended_reason"),
@@ -126,6 +130,7 @@ data class MembershipBriefData(
     val fullName: String,
     val status: Int,
     val role: RoleBrief,
+    val referralCode: String = "",
 ) {
     val displayName: String get() = fullName.ifBlank { "@$username" }
 
@@ -142,8 +147,148 @@ data class MembershipBriefData(
                 fullName = json.str("full_name"),
                 status = json.int("status"),
                 role = RoleBrief.from(json.obj("role")),
+                referralCode = json.str("referral_code"),
             )
         }
+    }
+}
+
+/** Field types the server's role forms use (`store.Field*`). */
+object FormFieldType {
+    const val TEXT = "text"
+    const val TEXTAREA = "textarea"
+    const val NUMBER = "number"
+    const val DROPDOWN = "dropdown"
+    const val COUNTRY = "country"
+    const val PHONE = "phone"
+}
+
+/**
+ * One question on a role's application form. The dashboard defines these;
+ * the app renders whatever arrives, so new roles and questions never need
+ * an app release. [min]/[max] are length for text, value for numbers.
+ */
+@Immutable
+data class FormFieldData(
+    val key: String,
+    val label: String,
+    val type: String,
+    val required: Boolean,
+    val hint: String,
+    val min: Double?,
+    val max: Double?,
+    val options: List<String>,
+) {
+    companion object {
+        fun from(json: JSONObject) = FormFieldData(
+            key = json.str("key"),
+            label = json.str("label"),
+            type = json.str("type").ifEmpty { FormFieldType.TEXT },
+            required = json.bool("required"),
+            hint = json.str("hint"),
+            min = if (json.isNull("min")) null else json.optDouble("min"),
+            max = if (json.isNull("max")) null else json.optDouble("max"),
+            options = json.strings("options"),
+        )
+    }
+}
+
+@Immutable
+data class ApplicationFormData(val role: RoleBrief, val fields: List<FormFieldData>) {
+    companion object {
+        fun from(json: JSONObject) = ApplicationFormData(
+            role = RoleBrief.from(json.obj("role")),
+            fields = json.objects("fields").map(FormFieldData::from),
+        )
+    }
+}
+
+/** A labelled answer from a submitted application (approver's view). */
+@Immutable
+data class FormAnswerData(val key: String, val label: String, val value: String)
+
+/** One role a seat may bring people into, and how the caller can do it. */
+@Immutable
+data class RecruitOptionData(
+    val role: RoleBrief,
+    val formFields: Int,
+    val canAssign: Boolean,
+    val approveNow: Boolean,
+    val viaCode: Boolean,
+) {
+    companion object {
+        fun from(json: JSONObject) = RecruitOptionData(
+            role = RoleBrief.from(json.obj("role")),
+            formFields = json.int("form_fields"),
+            canAssign = json.bool("can_assign"),
+            approveNow = json.bool("approve_now"),
+            viaCode = json.bool("via_code"),
+        )
+    }
+}
+
+/** What the caller may do to members under one of their seats (server re-checks on use). */
+@Immutable
+data class WorkspaceActionsData(
+    val assign: Boolean,
+    val approve: Boolean,
+    val suspend: Boolean,
+    val block: Boolean,
+    val revoke: Boolean,
+    val transfer: Boolean,
+    val viewDownline: Boolean,
+    val viewUpline: Boolean,
+) {
+    val anyMemberAction: Boolean get() = suspend || block || revoke || transfer
+
+    companion object {
+        val None = WorkspaceActionsData(false, false, false, false, false, false, false, false)
+        fun from(json: JSONObject?) = if (json == null) None else WorkspaceActionsData(
+            assign = json.bool("assign"),
+            approve = json.bool("approve"),
+            suspend = json.bool("suspend"),
+            block = json.bool("block"),
+            revoke = json.bool("revoke"),
+            transfer = json.bool("transfer"),
+            viewDownline = json.bool("view_downline"),
+            viewUpline = json.bool("view_upline"),
+        )
+    }
+}
+
+/** One of the caller's seats with everything its management screen needs. */
+@Immutable
+data class WorkspaceMembershipData(
+    val membership: MembershipData,
+    val upline: MembershipBriefData?,
+    val recruit: List<RecruitOptionData>,
+    val actions: WorkspaceActionsData,
+) {
+    companion object {
+        fun from(json: JSONObject) = WorkspaceMembershipData(
+            membership = MembershipData.from(json),
+            upline = MembershipBriefData.from(json.obj("upline")),
+            recruit = json.objects("recruit").map(RecruitOptionData::from),
+            actions = WorkspaceActionsData.from(json.obj("actions")),
+        )
+    }
+}
+
+/** The organisation home: one call, everything the Roles screen renders. */
+@Immutable
+data class WorkspaceData(
+    val user: UserBriefData,
+    val memberships: List<WorkspaceMembershipData>,
+    val pendingApprovals: Int,
+    val permissions: Set<String>,
+) {
+    companion object {
+        fun from(json: JSONObject) = WorkspaceData(
+            user = UserBriefData.from(json.obj("user")),
+            memberships = json.objects("memberships").map(WorkspaceMembershipData::from),
+            pendingApprovals = json.int("pending_approvals"),
+            permissions = json.strings("permissions").toSet(),
+        )
     }
 }
 
@@ -177,10 +322,27 @@ data class RoleRequestData(
     val canCancel: Boolean,
     val kindLabel: String,
     val statusLabel: String,
+    /** The upline's code the placement was requested with, if any. */
+    val referralCode: String = "",
+    /** Application answers, labelled from the role's form (empty when none). */
+    val answers: List<FormAnswerData> = emptyList(),
 ) {
     val isPending: Boolean get() = status == RoleRequestStatus.PENDING
 
     companion object {
+        private fun answersOf(json: JSONObject): List<FormAnswerData> {
+            val data = json.obj("form_data") ?: return emptyList()
+            val fields = json.objects("form").map(FormFieldData::from)
+            val labels = fields.associate { it.key to it.label }
+            val order = fields.mapIndexed { i, f -> f.key to i }.toMap()
+            val out = ArrayList<FormAnswerData>(data.length())
+            for (key in data.keys()) {
+                if (data.isNull(key)) continue
+                out.add(FormAnswerData(key, labels[key] ?: key, data.opt(key).toString()))
+            }
+            return out.sortedBy { order[it.key] ?: Int.MAX_VALUE }
+        }
+
         fun from(json: JSONObject) = RoleRequestData(
             id = json.id("id"),
             code = json.str("code"),
@@ -205,6 +367,8 @@ data class RoleRequestData(
             canCancel = json.bool("can_cancel"),
             kindLabel = json.str("kind_label"),
             statusLabel = json.str("status_label"),
+            referralCode = json.str("referral_code"),
+            answers = answersOf(json),
         )
     }
 }
@@ -267,6 +431,71 @@ class RolesApi internal constructor(private val api: ApiClient) {
     suspend fun myMemberships(): ApiResponse<List<MembershipData>> =
         api.get("/v1/me/memberships", authenticated = true) { it.objects("items").map(MembershipData::from) }
 
+    /** One call: seats, uplines, roles each may recruit, and the actions the caller holds. */
+    suspend fun workspace(): ApiResponse<WorkspaceData> =
+        api.get("/v1/me/workspace", authenticated = true, map = WorkspaceData::from)
+
+    /** The questions to render before applying for / assigning [roleRef]. */
+    suspend fun applicationForm(roleRef: String): ApiResponse<ApplicationFormData> =
+        api.get("/v1/roles/${roleRef.trim()}/application-form", authenticated = true, map = ApplicationFormData::from)
+
+    /**
+     * Upline adds a member under their own seat. Pending unless [approveNow]
+     * and the caller may approve it, in which case the response is APPROVED.
+     */
+    suspend fun assign(
+        userId: Long,
+        roleSlug: String,
+        parentMembershipId: Long,
+        form: Map<String, String>,
+        approveNow: Boolean,
+        note: String,
+    ): ApiResponse<RoleRequestData> =
+        api.post(
+            "/v1/requests/assign",
+            jsonOf(
+                "user_id" to userId.toString(),
+                "role" to roleSlug,
+                "parent_id" to parentMembershipId.toString(),
+                "form" to answersJson(form),
+                "approve_now" to approveNow,
+                "note" to note.trim(),
+            ),
+            authenticated = true,
+            map = RoleRequestData::from,
+        )
+
+    /** [kind] is suspend / reactivate / block / unblock; immediate, audited. */
+    suspend fun transition(id: Long, kind: String, reason: String): ApiResponse<MembershipData> =
+        api.post("/v1/memberships/$id/$kind", jsonOf("reason" to reason.trim()), authenticated = true, map = MembershipData::from)
+
+    /** Remove from the role. [disposition] 1 keep downline in place · 2 move up · 3 suspend below. */
+    suspend fun revoke(id: Long, reason: String, disposition: Int = 1): ApiResponse<RoleRequestData> =
+        api.post(
+            "/v1/memberships/$id/revoke",
+            jsonOf("reason" to reason.trim(), "disposition" to disposition),
+            authenticated = true,
+            map = RoleRequestData::from,
+        )
+
+    /** Move a member (or only their downline) under another upline. */
+    suspend fun transfer(id: Long, newParentId: Long, childrenOnly: Boolean, note: String): ApiResponse<RoleRequestData> =
+        api.post(
+            "/v1/memberships/$id/transfer",
+            jsonOf("new_parent_id" to newParentId.toString(), "children_only" to childrenOnly, "note" to note.trim()),
+            authenticated = true,
+            map = RoleRequestData::from,
+        )
+
+    /** Active members of [roleSlug] the caller may see — candidates for a transfer destination. */
+    suspend fun members(roleSlug: String, query: String, cursor: String): ApiResponse<MembershipPage> {
+        val q = HashMap(page(cursor))
+        q["role"] = roleSlug
+        q["status"] = MembershipStatus.ACTIVE.toString()
+        if (query.isNotBlank()) q["q"] = query.trim()
+        return api.get("/v1/memberships", q, authenticated = true, map = MembershipPage::from)
+    }
+
     suspend fun myCodes(): ApiResponse<List<ReferralCodeData>> =
         api.get("/v1/me/referral-codes", authenticated = true) { it.objects("items").map(ReferralCodeData::from) }
 
@@ -276,18 +505,29 @@ class RolesApi internal constructor(private val api: ApiClient) {
     suspend fun lookupCode(code: String): ApiResponse<CodeInfoData> =
         api.get("/v1/referral/codes/${code.trim()}", authenticated = true, map = CodeInfoData::from)
 
-    /** "I have a code": the code fixes both the role and the upline. */
-    suspend fun redeem(code: String, note: String): ApiResponse<RoleRequestData> =
-        api.post("/v1/referral/redeem", jsonOf("code" to code.trim(), "note" to note), authenticated = true, map = RoleRequestData::from)
-
-    /** Apply for one specific role a code opens (codes that onboard several roles). */
-    suspend fun apply(code: String, roleSlug: String, note: String): ApiResponse<RoleRequestData> =
+    /** "I have a code": the code fixes both the role and the upline. [form] = the role's application answers. */
+    suspend fun redeem(code: String, note: String, form: Map<String, String> = emptyMap()): ApiResponse<RoleRequestData> =
         api.post(
-            "/v1/requests/apply",
-            jsonOf("referral_code" to code.trim(), "role" to roleSlug, "note" to note),
+            "/v1/referral/redeem",
+            jsonOf("code" to code.trim(), "note" to note, "form" to answersJson(form)),
             authenticated = true,
             map = RoleRequestData::from,
         )
+
+    /** Apply for one specific role a code opens (codes that onboard several roles). */
+    suspend fun apply(code: String, roleSlug: String, note: String, form: Map<String, String> = emptyMap()): ApiResponse<RoleRequestData> =
+        api.post(
+            "/v1/requests/apply",
+            jsonOf("referral_code" to code.trim(), "role" to roleSlug, "note" to note, "form" to answersJson(form)),
+            authenticated = true,
+            map = RoleRequestData::from,
+        )
+
+    private fun answersJson(form: Map<String, String>): JSONObject {
+        val answers = JSONObject()
+        for ((k, v) in form) if (v.isNotBlank()) answers.put(k, v.trim())
+        return answers
+    }
 
     suspend fun membership(id: Long): ApiResponse<MembershipData> =
         api.get("/v1/memberships/$id", authenticated = true, map = MembershipData::from)

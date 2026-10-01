@@ -174,6 +174,22 @@ func (h *handlers) roleChildrenPut(w http.ResponseWriter, r *http.Request, p pri
 	httpx.WriteJSON(w, http.StatusOK, "Hierarchy saved.", out)
 }
 
+func (h *handlers) roleUplinesPut(w http.ResponseWriter, r *http.Request, p principal) {
+	var req struct {
+		Uplines []string `json:"upline_roles"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	out, err := h.roles.SetRoleUplines(r.Context(), h.actor(p), pathRef(r), req.Uplines)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Upline roles saved.", out)
+}
+
 func (h *handlers) roleFormPut(w http.ResponseWriter, r *http.Request, p principal) {
 	var req struct {
 		Fields store.FormFields `json:"fields"`
@@ -540,9 +556,10 @@ func (h *handlers) requestAssign(w http.ResponseWriter, r *http.Request, p princ
 		UserID       any    `json:"user_id"`
 		Role         string `json:"role"`
 		ParentID     any    `json:"parent_id"`
-		ReferralCode string `json:"referral_code"`
-		ApproveNow   bool   `json:"approve_now"`
-		Note         string `json:"note"`
+		ReferralCode string         `json:"referral_code"`
+		ApproveNow   bool           `json:"approve_now"`
+		Note         string         `json:"note"`
+		Form         map[string]any `json:"form"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
@@ -560,7 +577,7 @@ func (h *handlers) requestAssign(w http.ResponseWriter, r *http.Request, p princ
 	}
 	out, err := h.roles.Assign(r.Context(), h.actor(p), roles.AssignInput{
 		SubjectUserID: userID, RoleRef: req.Role, ParentID: parent, ReferralCode: req.ReferralCode,
-		ApproveNow: req.ApproveNow, Note: req.Note, IdempotencyKey: idem(r),
+		ApproveNow: req.ApproveNow, Note: req.Note, Form: req.Form, IdempotencyKey: idem(r),
 	})
 	if err != nil {
 		httpx.WriteError(w, err)
@@ -716,6 +733,19 @@ func (h *handlers) myMemberships(w http.ResponseWriter, r *http.Request, p princ
 		return
 	}
 	writePage(w, out, "")
+}
+
+// myWorkspace is the app's single call for "what can I do in the
+// organisation": memberships held, who each reports to, which roles each
+// may recruit (with form size), and the actions the caller may take on their
+// downline. The server re-checks every action when it is attempted.
+func (h *handlers) myWorkspace(w http.ResponseWriter, r *http.Request, p principal) {
+	out, err := h.roles.Workspace(r.Context(), h.actor(p))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", out)
 }
 
 func (h *handlers) myRoleRequests(w http.ResponseWriter, r *http.Request, p principal) {

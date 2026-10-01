@@ -411,10 +411,16 @@ class ApiClient internal constructor(
         val statusCode = json.int("statusCode", raw.status)
         if (isError) {
             val code = json.str("code").ifEmpty { "error" }
+            val fieldErrors = json.obj("data")?.obj("fields")?.let { f ->
+                val out = HashMap<String, String>()
+                for (k in f.keys()) if (!f.isNull(k)) out[k] = f.opt(k).toString()
+                out
+            } ?: emptyMap()
             return ApiResponse.failure(
                 statusCode,
                 code,
                 message.ifEmpty { "Something went wrong. Try again." },
+                fieldErrors,
             )
         }
         val data = json.obj("data") ?: JSONObject()

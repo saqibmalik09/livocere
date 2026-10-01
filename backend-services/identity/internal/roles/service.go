@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"xani.dev/identity/internal/authz"
@@ -276,12 +277,33 @@ func (s *Service) requestTTL(role store.Role) *time.Time {
 }
 
 // placementAllowed is the parent–child policy: may a `role` membership sit
-// directly under a `parentRole` membership (nil = top of the tree)?
-func placementAllowed(role store.Role, parentRole *store.Role) error {
+// directly under a `parentRole` membership (nil = top of the tree)? A role
+// may report to any of its upline roles (declared parent + every role that
+// lists it as a child), so one role can live in several lines of the tree.
+// titleOf names roles for the message; nil falls back to ids.
+func placementAllowed(role store.Role, parentRole *store.Role, titleOf func(int16) string) error {
+	name := func(id int16) string {
+		if titleOf != nil {
+			if t := titleOf(id); t != "" {
+				return t
+			}
+		}
+		return fmt.Sprintf("role #%d", id)
+	}
+	uplines := func() string {
+		names := make([]string, 0, len(role.UplineRoleIDs))
+		for _, id := range role.UplineRoleIDs {
+			names = append(names, name(id))
+		}
+		if role.ParentRoleID != nil && len(names) == 0 {
+			names = append(names, name(*role.ParentRoleID))
+		}
+		return strings.Join(names, ", ")
+	}
 	if parentRole == nil {
 		if role.ParentRoleID != nil {
 			return httpx.E(http.StatusUnprocessableEntity, "upline_required",
-				fmt.Sprintf("A %s must be placed under an upline.", role.Title))
+				fmt.Sprintf("A %s must be placed under an upline (%s).", role.Title, uplines()))
 		}
 		return nil
 	}
@@ -290,18 +312,36 @@ func placementAllowed(role store.Role, parentRole *store.Role) error {
 			return nil
 		}
 		return httpx.E(http.StatusUnprocessableEntity, "same_role_child_forbidden",
-			fmt.Sprintf("A %s cannot report to another %s.", role.Title, role.Title))
+			fmt.Sprintf("A %s cannot report to another %s. Turn on “members may recruit the same role” on the %s role to allow it.",
+				role.Title, role.Title, role.Title))
 	}
 	if role.ParentRoleID != nil && *role.ParentRoleID == parentRole.ID {
 		return nil
+	}
+	for _, id := range role.UplineRoleIDs {
+		if id == parentRole.ID {
+			return nil
+		}
 	}
 	for _, id := range parentRole.ReferralTargets {
 		if id == role.ID {
 			return nil
 		}
 	}
-	return httpx.E(http.StatusUnprocessableEntity, "placement_forbidden",
-		fmt.Sprintf("A %s cannot be placed under a %s.", role.Title, parentRole.Title))
+	msg := fmt.Sprintf("A %s cannot be placed under a %s.", role.Title, parentRole.Title)
+	if allowed := uplines(); allowed != "" {
+		msg += fmt.Sprintf(" A %s can report to: %s.", role.Title, allowed)
+	}
+	msg += fmt.Sprintf(" To allow this, add %s under “Reports to” on the %s role.", parentRole.Title, role.Title)
+	return httpx.E(http.StatusUnprocessableEntity, "placement_forbidden", msg)
+}
+
+// roleTitle names a role for messages ("" when unknown).
+func (s *Service) roleTitle(id int16) string {
+	if r, ok := s.ref.RoleByID(id); ok {
+		return r.Title
+	}
+	return ""
 }
 
 func (s *Service) parentRoleOf(ctx context.Context, parentID int64) (*store.Role, store.Membership, error) {

@@ -141,7 +141,9 @@ export function RolesPage() {
                   <div className="role-row-meta">
                     <span className="org-code">{role.slug}</span>
                     {role.is_system ? ' · built-in' : ''}
-                    {role.parent_role_id ? ` · under ${byId.get(role.parent_role_id)?.title || role.parent_role_id}` : ''}
+                    {role.upline_roles?.length
+                      ? ` · under ${role.upline_roles.map((u) => byId.get(u.id)?.title || u.title).join(' / ')}`
+                      : ''}
                     {' · '}
                     {role.member_count} member{role.member_count === 1 ? '' : 's'}
                   </div>
@@ -202,7 +204,7 @@ function CreateRole({
   const [slug, setSlug] = useState('')
   const [description, setDescription] = useState('')
   const [scope, setScope] = useState(1)
-  const [parent, setParent] = useState('')
+  const [uplines, setUplines] = useState<Set<string>>(new Set())
   const [allowSame, setAllowSame] = useState(false)
   const [policy, setPolicy] = useState<Policy>(defaultPolicy())
   const [reach, setReach] = useState<Record<string, number>>({})
@@ -218,7 +220,7 @@ function CreateRole({
       slug: slug.trim().toLowerCase(),
       description: description.trim(),
       scope,
-      parent_role: parent,
+      upline_roles: [...uplines],
       allow_same_role_child: allowSame,
       policy,
       permissions: Object.entries(reach)
@@ -264,7 +266,7 @@ function CreateRole({
             </option>
           ))}
         </Select>
-        <ParentPicker roles={roles} value={parent} onChange={setParent} exclude={0} />
+        <UplinePicker roles={roles} value={uplines} onChange={setUplines} exclude={0} />
         <label className="perm-check">
           <input type="checkbox" checked={allowSame} onChange={(e) => setAllowSame(e.target.checked)} />
           <span>
@@ -402,10 +404,14 @@ function RoleDetail({
         <dd>{catalog.scopes.find((s) => s.id === role.scope)?.name || role.scope}</dd>
         <dt>Reports to</dt>
         <dd>
-          {role.parent_role ? (
-            <Link to={`/roles/${role.parent_role.slug}`}>
-              {role.parent_role.title} <span className="muted">· {role.parent_role.slug}</span>
-            </Link>
+          {role.upline_roles?.length ? (
+            <span className="chip-row" style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 6 }}>
+              {role.upline_roles.map((u) => (
+                <Link key={u.id} to={`/roles/${u.slug}`} className="chip">
+                  {u.title}
+                </Link>
+              ))}
+            </span>
           ) : (
             <span className="muted">Top of the tree</span>
           )}
@@ -423,7 +429,7 @@ function RoleDetail({
       </div>
 
       {tab === 'details' ? (
-        <DetailsForm role={role} roles={roles} readOnly={retired || !canUpdate} onChanged={onChanged} onError={onError} />
+        <DetailsForm role={role} readOnly={retired || !canUpdate} onChanged={onChanged} onError={onError} />
       ) : null}
       {tab === 'permissions' ? (
         <PermissionsForm role={role} catalog={catalog} readOnly={retired || !canPerms} onChanged={onChanged} onError={onError} />
@@ -500,13 +506,11 @@ function ApplicationFormTab({
 
 function DetailsForm({
   role,
-  roles,
   readOnly,
   onChanged,
   onError,
 }: {
   role: RoleView
-  roles: RoleView[]
   readOnly: boolean
   onChanged: (r: RoleView, msg: string) => void
   onError: (m: string) => void
@@ -514,7 +518,6 @@ function DetailsForm({
   const [title, setTitle] = useState(role.title)
   const [slug, setSlug] = useState(role.slug)
   const [description, setDescription] = useState(role.description || '')
-  const [parent, setParent] = useState(role.parent_role_id ? String(role.parent_role_id) : '')
   const [allowSame, setAllowSame] = useState(role.allow_same_role_child)
   const [policy, setPolicy] = useState<Policy>(role.policy || defaultPolicy())
   const [busy, setBusy] = useState(false)
@@ -526,8 +529,6 @@ function DetailsForm({
     if (title.trim() !== role.title) body.title = title.trim()
     if (slug.trim().toLowerCase() !== role.slug) body.slug = slug.trim().toLowerCase()
     if (description.trim() !== (role.description || '')) body.description = description.trim()
-    const curParent = role.parent_role_id ? String(role.parent_role_id) : ''
-    if (parent !== curParent) body.parent_role = parent
     if (allowSame !== role.allow_same_role_child) body.allow_same_role_child = allowSame
     if (JSON.stringify(policy) !== JSON.stringify(role.policy)) body.policy = policy
     if (Object.keys(body).length === 0) {
@@ -556,7 +557,9 @@ function DetailsForm({
         hint={role.is_system ? 'Built-in slugs are fixed.' : 'Renaming keeps the old slug as an alias so nothing breaks.'}
       />
       <TextArea label="Description" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} disabled={readOnly} />
-      <ParentPicker roles={roles} value={parent} onChange={setParent} exclude={role.id} disabled={readOnly} />
+      <p className="muted" style={{ margin: 0 }}>
+        Who this role reports to is set on the <strong>Hierarchy</strong> tab.
+      </p>
       <label className="perm-check">
         <input type="checkbox" checked={allowSame} onChange={(e) => setAllowSame(e.target.checked)} disabled={readOnly} />
         <span>
@@ -647,30 +650,49 @@ function HierarchyForm({
   onChanged: (r: RoleView, msg: string) => void
   onError: (m: string) => void
 }) {
-  const initial = useMemo(() => new Set(role.child_roles.map((c) => c.slug)), [role])
-  const [children, setChildren] = useState<Set<string>>(initial)
+  const initialChildren = useMemo(() => new Set(role.child_roles.map((c) => c.slug)), [role])
+  const initialUplines = useMemo(() => new Set((role.upline_roles || []).map((c) => c.slug)), [role])
+  const [children, setChildren] = useState<Set<string>>(initialChildren)
+  const [uplines, setUplines] = useState<Set<string>>(initialUplines)
   const [busy, setBusy] = useState(false)
-  const dirty = [...children].sort().join() !== [...initial].sort().join()
-  const reportsHere = roles.filter((r) => r.parent_role_id === role.id)
+  const same = (a: Set<string>, b: Set<string>) => [...a].sort().join() === [...b].sort().join()
+  const childrenDirty = !same(children, initialChildren)
+  const uplinesDirty = !same(uplines, initialUplines)
+  const reportsHere = roles.filter((r) => r.id !== role.id && (r.upline_role_ids || []).includes(role.id))
 
   const save = async () => {
     setBusy(true)
-    const r = await rolesApi.setChildren(role.id, [...children])
-    setBusy(false)
-    if (!r.ok) {
-      onError(r.message)
-      return
+    let latest = role
+    if (uplinesDirty) {
+      const r = await rolesApi.setUplines(role.id, [...uplines])
+      if (!r.ok) {
+        setBusy(false)
+        onError(r.message)
+        return
+      }
+      latest = r.data
     }
-    onChanged(r.data, 'Hierarchy saved.')
+    if (childrenDirty) {
+      const r = await rolesApi.setChildren(role.id, [...children])
+      if (!r.ok) {
+        setBusy(false)
+        onError(r.message)
+        return
+      }
+      latest = r.data
+    }
+    setBusy(false)
+    onChanged(latest, 'Hierarchy saved. Members can now be placed under any of the upline roles.')
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <UplinePicker roles={roles} value={uplines} onChange={setUplines} exclude={role.id} disabled={readOnly} />
       <div>
         <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Roles that report to {role.title}</div>
         {reportsHere.length === 0 ? (
           <p className="muted" style={{ margin: 0 }}>
-            None yet. Set “Reports to” on another role to place it under this one.
+            None yet. Tick {role.title} under “Reports to” on another role, or tick that role below.
           </p>
         ) : (
           <div className="chip-row">
@@ -685,9 +707,20 @@ function HierarchyForm({
       <ChildrenPicker roles={roles} value={children} onChange={setChildren} exclude={role.id} disabled={readOnly} />
       {!readOnly ? (
         <div className="form-actions">
-          <Button loading={busy} disabled={!dirty} onClick={() => void save()}>
+          <Button loading={busy} disabled={!childrenDirty && !uplinesDirty} onClick={() => void save()}>
             Save hierarchy
           </Button>
+          {childrenDirty || uplinesDirty ? (
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setChildren(initialChildren)
+                setUplines(initialUplines)
+              }}
+            >
+              Reset
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -818,7 +851,7 @@ function HistoryTab({ role }: { role: RoleView }) {
 
 // ─── shared editors ──────────────────────────────────────────────────────────
 
-function ParentPicker({
+function UplinePicker({
   roles,
   value,
   onChange,
@@ -826,28 +859,40 @@ function ParentPicker({
   disabled,
 }: {
   roles: RoleView[]
-  value: string
-  onChange: (v: string) => void
+  value: Set<string>
+  onChange: (v: Set<string>) => void
   exclude: number
   disabled?: boolean
 }) {
+  const toggle = (slug: string) => {
+    const next = new Set(value)
+    if (next.has(slug)) next.delete(slug)
+    else next.add(slug)
+    onChange(next)
+  }
   return (
-    <Select
-      label="Reports to (upline role)"
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      disabled={disabled}
-      hint="Members of this role must sit under someone holding the upline role. Example: Host reports to Agency; Agency reports to Admin."
-    >
-      <option value="">No upline — top of the tree</option>
-      {roles
-        .filter((r) => r.id !== exclude && r.status !== ROLE_STATUS.retired)
-        .map((r) => (
-          <option key={r.id} value={r.id}>
-            {r.title} ({r.slug})
-          </option>
-        ))}
-    </Select>
+    <div>
+      <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Reports to (upline roles)</div>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Tick every role a member of this one may sit under. Tick several to run the same role in different lines —
+        e.g. a Moderator under a Country Head <em>or</em> under an Administrator. Holders of each ticked role can
+        recruit this role with their referral code. Leave all unticked for a top-level role.
+      </p>
+      <div className="perm-grid">
+        {roles
+          .filter((r) => r.id !== exclude && r.status !== ROLE_STATUS.retired)
+          .map((r) => (
+            <label key={r.id} className="perm-check">
+              <input type="checkbox" checked={value.has(r.slug)} onChange={() => toggle(r.slug)} disabled={disabled} />
+              <span>
+                <strong>{r.title}</strong>
+                <div className="muted">{r.slug}</div>
+              </span>
+            </label>
+          ))}
+      </div>
+      {value.size === 0 ? <p className="muted" style={{ margin: '6px 0 0' }}>No upline — members sit at the top of the tree.</p> : null}
+    </div>
   )
 }
 

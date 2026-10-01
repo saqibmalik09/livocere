@@ -25,6 +25,8 @@ data class ApiResponse<out T>(
     val message: String,
     val code: String,
     val data: T?,
+    /** Validation failures name the offending input (`data.fields` on the wire): key → message. */
+    val fields: Map<String, String> = emptyMap(),
 ) {
     val ok: Boolean get() = !error
 
@@ -32,7 +34,7 @@ data class ApiResponse<out T>(
     val value: T? get() = if (error) null else data
 
     inline fun <R> map(transform: (T) -> R): ApiResponse<R> =
-        ApiResponse(statusCode, error, message, code, data?.let(transform))
+        ApiResponse(statusCode, error, message, code, data?.let(transform), fields)
 
     /** True when the caller should surface a "check your connection" affordance. */
     val isTransport: Boolean get() = code == CODE_NETWORK || code == CODE_TIMEOUT
@@ -52,8 +54,8 @@ data class ApiResponse<out T>(
         fun <T> success(statusCode: Int, message: String, data: T?): ApiResponse<T> =
             ApiResponse(statusCode, error = false, message = message, code = CODE_OK, data = data)
 
-        fun <T> failure(statusCode: Int, code: String, message: String): ApiResponse<T> =
-            ApiResponse(statusCode, error = true, message = message, code = code, data = null)
+        fun <T> failure(statusCode: Int, code: String, message: String, fields: Map<String, String> = emptyMap()): ApiResponse<T> =
+            ApiResponse(statusCode, error = true, message = message, code = code, data = null, fields = fields)
 
         fun <T> offline(): ApiResponse<T> =
             failure(0, CODE_NETWORK, "No connection. Check your internet and try again.")

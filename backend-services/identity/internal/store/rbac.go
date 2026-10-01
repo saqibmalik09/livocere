@@ -90,7 +90,11 @@ type Role struct {
 	Perms              []int16    `json:"-"`
 	PermReach          map[int16]int16 `json:"-"`
 	ReferralTargets    []int16    `json:"-"` // roles that may be placed directly under this one
-	Aliases            []string   `json:"-"`
+	// UplineRoleIDs are the roles a member of this one may report to: the
+	// declared parent plus every role that lists this one as a child. A role
+	// can therefore sit under several different uplines (multi-line trees).
+	UplineRoleIDs []int16  `json:"-"`
+	Aliases       []string `json:"-"`
 }
 
 // Grant is one role a user holds, with its scope and (when it is a
@@ -213,10 +217,30 @@ func (s *Store) LoadRoles(ctx context.Context) ([]Role, error) {
 		if i, ok := index[roleID]; ok {
 			roles[i].ReferralTargets = append(roles[i].ReferralTargets, targetID)
 		}
+		if j, ok := index[targetID]; ok {
+			roles[j].UplineRoleIDs = append(roles[j].UplineRoleIDs, roleID)
+		}
 	}
 	targetRows.Close()
 	if err := targetRows.Err(); err != nil {
 		return nil, err
+	}
+	// The declared parent is always an upline, listed first.
+	for i := range roles {
+		p := roles[i].ParentRoleID
+		if p == nil {
+			continue
+		}
+		seen := false
+		for _, id := range roles[i].UplineRoleIDs {
+			if id == *p {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			roles[i].UplineRoleIDs = append([]int16{*p}, roles[i].UplineRoleIDs...)
+		}
 	}
 
 	aliasRows, err := s.pool.Query(ctx, `SELECT role_id, slug FROM role_aliases ORDER BY role_id, created_at`)
@@ -424,8 +448,13 @@ type UpdateRoleInput struct {
 	SetPermissions     bool
 	ChildRoleIDs       []int16
 	SetChildren        bool
-	Status             *int16
-	ActorID            int64
+	// UplineRoleIDs replaces the set of roles this one may report to. The
+	// first entry (or the current parent, if still listed) becomes the
+	// declared parent; an empty set makes the role top-level.
+	UplineRoleIDs []int16
+	SetUplines    bool
+	Status        *int16
+	ActorID       int64
 }
 
 // UpdateRole applies a patch, bumps version, and appends a snapshot.
@@ -523,6 +552,11 @@ func (s *Store) UpdateRole(ctx context.Context, in UpdateRoleInput) error {
 	}
 	if in.SetChildren {
 		if err := replaceReferralTargetsTx(ctx, tx, in.ID, in.ChildRoleIDs); err != nil {
+			return err
+		}
+	}
+	if in.SetUplines {
+		if err := replaceUplinesTx(ctx, tx, in.ID, in.UplineRoleIDs); err != nil {
 			return err
 		}
 	}
@@ -689,6 +723,40 @@ func replaceReferralTargetsTx(ctx context.Context, tx pgx.Tx, roleID int16, targ
 		`INSERT INTO role_referral_targets (role_id, target_role_id)
 		 SELECT $1, t FROM unnest($2::smallint[]) AS t ON CONFLICT DO NOTHING`,
 		roleID, clean)
+	return err
+}
+
+// replaceUplinesTx rewrites the reverse edges (upline → this role) so the
+// role may be placed under any of uplineIDs, and keeps parent_role_id
+// pointing at one of them (the current parent if still allowed, else the
+// first). No uplines = top-level role.
+func replaceUplinesTx(ctx context.Context, tx pgx.Tx, roleID int16, uplineIDs []int16) error {
+	clean := make([]int16, 0, len(uplineIDs))
+	for _, id := range uplineIDs {
+		if id != roleID {
+			clean = append(clean, id)
+		}
+	}
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM role_referral_targets WHERE target_role_id = $1 AND NOT (role_id = ANY($2::smallint[]))`,
+		roleID, clean); err != nil {
+		return err
+	}
+	if len(clean) == 0 {
+		_, err := tx.Exec(ctx, `UPDATE roles SET parent_role_id = NULL WHERE id = $1`, roleID)
+		return err
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO role_referral_targets (role_id, target_role_id)
+		 SELECT u, $1 FROM unnest($2::smallint[]) AS u ON CONFLICT DO NOTHING`,
+		roleID, clean); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx,
+		`UPDATE roles
+		    SET parent_role_id = CASE WHEN parent_role_id = ANY($2::smallint[]) THEN parent_role_id ELSE $3::smallint END
+		  WHERE id = $1`,
+		roleID, clean, clean[0])
 	return err
 }
 

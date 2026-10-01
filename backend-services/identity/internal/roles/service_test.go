@@ -27,6 +27,10 @@ func TestPlacementAllowed(t *testing.T) {
 	host := store.Role{ID: 2, Title: "Host", ParentRoleID: &hostParent}
 	sameOK := store.Role{ID: 20, Title: "Team lead", AllowSameRoleChild: true}
 	freelancer := store.Role{ID: 21, Title: "Freelancer"}
+	countryHead := store.Role{ID: 7, Title: "Country Head"}
+	// Moderator reports to Country Head (declared) and Admin (second upline).
+	modParent := int16(7)
+	moderator := store.Role{ID: 30, Title: "Moderator", ParentRoleID: &modParent, UplineRoleIDs: []int16{7, 9}}
 
 	cases := []struct {
 		name   string
@@ -42,10 +46,13 @@ func TestPlacementAllowed(t *testing.T) {
 		{"host directly under admin is not allowed", host, &admin, "placement_forbidden"},
 		{"same role child forbidden by default", agency, &agency, "same_role_child_forbidden"},
 		{"same role child allowed by flag", sameOK, &sameOK, ""},
+		{"multi-upline: declared parent", moderator, &countryHead, ""},
+		{"multi-upline: second upline role", moderator, &admin, ""},
+		{"multi-upline: unrelated role still forbidden", moderator, &agency, "placement_forbidden"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := code(placementAllowed(tc.role, tc.parent)); got != tc.want {
+			if got := code(placementAllowed(tc.role, tc.parent, nil)); got != tc.want {
 				t.Fatalf("got %q want %q", got, tc.want)
 			}
 		})

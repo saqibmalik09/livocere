@@ -147,6 +147,31 @@ func (s *Store) BlockedMembership(ctx context.Context, userID int64, roleID int1
 	return err == nil, err
 }
 
+// GetMembershipRows loads several nodes (with person + role + codes) in one
+// query, for embedding uplines without an N+1.
+func (s *Store) GetMembershipRows(ctx context.Context, ids []int64) ([]MembershipRow, error) {
+	if len(ids) == 0 {
+		return []MembershipRow{}, nil
+	}
+	if len(ids) > 100 {
+		ids = ids[:100]
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+membershipRowCols+membershipRowJoins+` WHERE m.id = ANY($1::bigint[])`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]MembershipRow, 0, len(ids))
+	for rows.Next() {
+		r, err := scanMembershipRow(rows, false)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // ListUserMemberships returns every membership a person has (live and ended),
 // newest first, bounded.
 func (s *Store) ListUserMemberships(ctx context.Context, userID int64, liveOnly bool) ([]MembershipRow, error) {

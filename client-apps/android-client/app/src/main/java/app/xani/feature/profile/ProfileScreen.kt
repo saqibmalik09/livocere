@@ -253,6 +253,14 @@ fun ProfileScreen(
                 ProfileHeader(
                     copy = copy,
                     handle = handle,
+                    // Live memberships from the session: the role title(s) this
+                    // account holds, refreshed with the access token.
+                    roleTitles = signedIn?.access?.memberships
+                        ?.map { it.roleTitle.trim() }
+                        ?.filter { it.isNotEmpty() }
+                        ?.distinct()
+                        .orEmpty(),
+                    onRoles = { route = ProfileRoute.Roles },
                     snapshot = snapshot,
                     onVisits = { route = ProfileRoute.Visits },
                     status = snapshot.status,
@@ -568,6 +576,8 @@ private fun MyPicturePane(handle: String, onClose: () -> Unit) {
 private fun ProfileHeader(
     copy: Copy,
     handle: String,
+    roleTitles: List<String>,
+    onRoles: () -> Unit,
     snapshot: ProfileSnapshot,
     onVisits: () -> Unit,
     status: String,
@@ -707,6 +717,25 @@ private fun ProfileHeader(
                     .padding(horizontal = rdp(8), vertical = rdp(2)),
             ) {
                 XaniText(handle, Type.Caption, color = ProfileTokens.Sub)
+            }
+            if (roleTitles.isNotEmpty()) {
+                // Current role title(s); tap opens the roles workspace.
+                Box(
+                    modifier = Modifier
+                        .padding(top = rdp(6))
+                        .clip(RoundedCornerShape(rdp(12)))
+                        .background(ProfileTokens.AccentSoft)
+                        .pressable(onClick = onRoles)
+                        .padding(horizontal = rdp(10), vertical = rdp(4)),
+                ) {
+                    XaniText(
+                        roleTitles.joinToString(" · "),
+                        Type.LabelBold,
+                        color = ProfileTokens.AccentDeep,
+                        fontSizeOverride = 12f,
+                        maxLines = 1,
+                    )
+                }
             }
 
             Row(

@@ -7,6 +7,8 @@ export type ApiErr = {
   code: string
   message: string
   isTransport: boolean
+  /** Per-field validation messages (server `data.fields`), keyed by field. */
+  fields?: Record<string, string>
 }
 export type ApiResult<T> = ApiOk<T> | ApiErr
 
@@ -161,12 +163,18 @@ export async function api<T>(
   }
 
   if (!res.ok || body.error) {
+    const raw = (body.data as { fields?: Record<string, unknown> } | undefined)?.fields
+    const fields =
+      raw && typeof raw === 'object'
+        ? Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, typeof v === 'string' ? v : String(v)]))
+        : undefined
     return {
       ok: false,
       status: res.status,
       code: body.code || 'error',
       message: body.message || 'Something went wrong.',
       isTransport: false,
+      fields,
     }
   }
 

@@ -19,7 +19,7 @@ import { Button } from '../ui/Button'
 import { Card, Field, TextArea } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
 import { Drawer, MembershipPicker, Select, StatusPill, UserPicker } from '../ui/Org'
-import { FormAnswers } from '../ui/RoleForm'
+import { DynamicForm, FormAnswers, validateAnswers } from '../ui/RoleForm'
 
 export function ApprovalsPage() {
   const { id } = useParams()
@@ -544,10 +544,10 @@ function AssignDrawer({ roles, onClose, onDone }: { roles: RoleView[]; onClose: 
 
   const role = useMemo(() => roles.find((r) => r.slug === roleSlug) || null, [roles, roleSlug])
   const parentRole = useMemo(() => (role?.parent_role_id ? roles.find((r) => r.id === role.parent_role_id) || null : null), [roles, role])
-  /** Roles whose members may be the upline: declared parent, anyone recruiting this role, and itself when same-role chains are allowed. */
+  /** Roles whose members may be the upline: every "Reports to" role, anyone recruiting this role, and itself when same-role chains are allowed. */
   const uplineRoles = useMemo(() => {
     if (!role) return [] as RoleView[]
-    const ids = new Set<number>()
+    const ids = new Set<number>(role.upline_role_ids || [])
     if (parentRole) ids.add(parentRole.id)
     for (const r of roles) {
       if (r.id === role.id) continue
@@ -558,6 +558,9 @@ function AssignDrawer({ roles, onClose, onDone }: { roles: RoleView[]; onClose: 
     return roles.filter((r) => r.status === 2 && ids.has(r.id))
   }, [roles, role, parentRole])
   const uplineRequired = Boolean(parentRole)
+  const formFields = role?.form || []
+  const [answers, setAnswers] = useState<Record<string, string>>({})
+  const [answerErrors, setAnswerErrors] = useState<Record<string, string>>({})
 
   useEffect(() => {
     setParent(null)
@@ -565,6 +568,8 @@ function AssignDrawer({ roles, onClose, onDone }: { roles: RoleView[]; onClose: 
     setCodeInput('')
     setCodeState('idle')
     setCodeMsg('')
+    setAnswers({})
+    setAnswerErrors({})
     setUplineRoleSlug(parentRole?.slug || uplineRoles[0]?.slug || '')
   }, [roleSlug, parentRole, uplineRoles])
 
@@ -614,6 +619,16 @@ function AssignDrawer({ roles, onClose, onDone }: { roles: RoleView[]; onClose: 
       setError(codeMsg || 'That referral code could not be verified.')
       return
     }
+    const filled = Object.fromEntries(Object.entries(answers).filter(([, v]) => v.trim() !== ''))
+    if (Object.keys(filled).length > 0) {
+      const errs = validateAnswers(formFields, filled)
+      if (Object.keys(errs).length > 0) {
+        setAnswerErrors(errs)
+        setError('Check the application answers.')
+        return
+      }
+    }
+    setAnswerErrors({})
     setBusy(true)
     setError('')
     const r = await rolesApi.assign({
@@ -623,10 +638,12 @@ function AssignDrawer({ roles, onClose, onDone }: { roles: RoleView[]; onClose: 
       referral_code: mode === 'code' && code ? code.code : undefined,
       approve_now: approveNow,
       note: note.trim(),
+      form: Object.keys(filled).length > 0 ? filled : undefined,
     })
     setBusy(false)
     if (!r.ok) {
       setError(r.message)
+      if (r.fields) setAnswerErrors(r.fields)
       return
     }
     setResult(r.data)
@@ -719,6 +736,16 @@ function AssignDrawer({ roles, onClose, onDone }: { roles: RoleView[]; onClose: 
                 />
               )}
             </>
+          ) : null}
+          {role && formFields.length > 0 ? (
+            <section>
+              <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 4 }}>Application form · {role.title}</div>
+              <p className="muted" style={{ marginTop: 0 }}>
+                The questions a candidate answers in the app. Fill them in on their behalf, or leave blank if you are
+                placing them directly as a platform admin.
+              </p>
+              <DynamicForm fields={formFields} value={answers} onChange={setAnswers} errors={answerErrors} />
+            </section>
           ) : null}
           <TextArea label="Note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Why this person, for the approver and the audit trail." />
           <label className="perm-check">
