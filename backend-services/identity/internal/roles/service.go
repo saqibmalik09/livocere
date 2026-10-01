@@ -76,6 +76,24 @@ func wrap(op string, err error) error {
 	if errors.As(err, &he) {
 		return err
 	}
+	if store.SchemaMissing(err) {
+		return httpx.E(http.StatusServiceUnavailable, "schema_outdated",
+			"Role engine tables are missing. Apply identity migrations (00046+) and retry.")
+	}
+	if store.ForeignKey(err) {
+		return httpx.E(http.StatusUnprocessableEntity, "invalid_reference",
+			"A referenced account, role or membership no longer exists.")
+	}
+	if c, ok := store.UniqueViolation(err); ok {
+		switch c {
+		case "memberships_live_key":
+			return httpx.E(http.StatusConflict, "already_member", "This account already holds that role.")
+		case "role_requests_open_key":
+			return httpx.E(http.StatusConflict, "request_open", "There is already a pending request for this person and role.")
+		case "memberships_code_key", "role_requests_code_key":
+			return httpx.E(http.StatusConflict, "code_collision", "Could not allocate a unique code. Retry.")
+		}
+	}
 	return fmt.Errorf("%s: %w", op, err)
 }
 

@@ -52,12 +52,24 @@ func (s *Service) ListMemberships(ctx context.Context, a Actor, in MembershipLis
 	if !platform {
 		q.AncestorIDs = roots
 	}
-	if strings.TrimSpace(in.RoleRef) != "" {
-		r, err := s.roleByRef(in.RoleRef)
-		if err != nil {
-			return nil, "", err
+	if refs := strings.TrimSpace(in.RoleRef); refs != "" {
+		ids := make([]int16, 0, 4)
+		for _, part := range strings.Split(refs, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			r, err := s.roleByRef(part)
+			if err != nil {
+				return nil, "", err
+			}
+			ids = append(ids, r.ID)
 		}
-		q.RoleID = r.ID
+		if len(ids) == 1 {
+			q.RoleID = ids[0]
+		} else if len(ids) > 1 {
+			q.RoleIDs = ids
+		}
 	}
 	rows, err := s.st.ListMemberships(ctx, q)
 	if err != nil {

@@ -510,21 +510,21 @@ func (h *handlers) delegationRevoke(w http.ResponseWriter, r *http.Request, p pr
 
 func (h *handlers) requestAssign(w http.ResponseWriter, r *http.Request, p principal) {
 	var req struct {
-		UserID   string `json:"user_id"`
+		UserID   any    `json:"user_id"`
 		Role     string `json:"role"`
-		ParentID string `json:"parent_id"`
+		ParentID any    `json:"parent_id"`
 		Note     string `json:"note"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	userID, err := parseOptionalID(req.UserID)
+	userID, err := coerceID(req.UserID)
 	if err != nil || userID == 0 {
 		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_user", "Pick a valid account."))
 		return
 	}
-	parent, err := parseOptionalID(req.ParentID)
+	parent, err := coerceID(req.ParentID)
 	if err != nil {
 		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_parent", "parent_id is not valid."))
 		return

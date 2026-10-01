@@ -1,6 +1,8 @@
 package api
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -205,6 +207,26 @@ func parseOptionalID(raw string) (int64, error) {
 		return 0, httpx.E(http.StatusBadRequest, "invalid_scope_id", "That scope id is not valid.")
 	}
 	return id, nil
+}
+
+// coerceID accepts a JSON string or number id (clients occasionally send either).
+func coerceID(v any) (int64, error) {
+	if v == nil {
+		return 0, nil
+	}
+	switch t := v.(type) {
+	case string:
+		return parseOptionalID(t)
+	case float64:
+		if t < 0 || t != float64(int64(t)) {
+			return 0, httpx.E(http.StatusBadRequest, "invalid_id", "That id is not valid.")
+		}
+		return int64(t), nil
+	case json.Number:
+		return parseOptionalID(t.String())
+	default:
+		return parseOptionalID(fmt.Sprint(t))
+	}
 }
 
 func parseOptionalTime(raw string) (*time.Time, error) {

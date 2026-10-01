@@ -22,11 +22,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.AuthState
@@ -41,8 +45,8 @@ import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 
 /**
- * TikTok-style account picker: saved accounts on this device, tap to switch,
- * or create / log in to another without signing out of the current one.
+ * Account picker: switch between saved accounts, or add another via a one-tap
+ * "Log in to another account" that then offers Create vs Log in.
  */
 @Composable
 internal fun AccountSwitcherSheet(
@@ -55,8 +59,13 @@ internal fun AccountSwitcherSheet(
     val auth by Xani.session.state.collectAsState()
     val activeId = (auth as? AuthState.SignedIn)?.user?.id ?: 0L
     val switchError by Xani.session.switchError.collectAsState()
+    var choosing by remember { mutableStateOf(false) }
+    val maxSheet = (LocalConfiguration.current.screenHeightDp * 0.72f).dp
 
-    LaunchedEffect(Unit) { Xani.session.clearSwitchError() }
+    LaunchedEffect(Unit) {
+        choosing = false
+        Xani.session.clearSwitchError()
+    }
 
     LiveSheet(
         onClose = onClose,
@@ -65,70 +74,135 @@ internal fun AccountSwitcherSheet(
         Column(
             Modifier
                 .fillMaxWidth()
-                .heightIn(max = rdp(460))
+                .heightIn(max = maxSheet)
                 .padding(horizontal = rdp(16))
-                .padding(bottom = rdp(20)),
+                .padding(bottom = rdp(16)),
         ) {
-            XaniText(
-                copy.t(Copy.ProfileSwitchAccounts),
-                Type.LabelBold,
-                color = ProfileTokens.Text,
-                fontSizeOverride = 17f,
-                modifier = Modifier.padding(bottom = rdp(12)),
-            )
-            if (switchError.isNotEmpty()) {
-                XaniText(
-                    switchError,
-                    Type.Caption,
-                    color = ProfileTokens.Danger,
-                    fontSizeOverride = 12f,
-                    modifier = Modifier.padding(bottom = rdp(8)),
+            if (choosing) {
+                ChoosePane(
+                    copy = copy,
+                    onBack = { choosing = false },
+                    onCreate = {
+                        close()
+                        onCreateAccount()
+                    },
+                    onLogin = {
+                        close()
+                        onAddAccount()
+                    },
+                )
+            } else {
+                AccountsPane(
+                    copy = copy,
+                    accounts = accounts,
+                    activeId = activeId,
+                    switchError = switchError,
+                    onSwitch = { id ->
+                        if (id != activeId) Xani.session.switchTo(id)
+                        close()
+                    },
+                    onRemove = { id ->
+                        Xani.session.removeAccount(id)
+                        if (accounts.size <= 1) close()
+                    },
+                    onAdd = { choosing = true },
                 )
             }
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = rdp(260))
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(rdp(6)),
-            ) {
-                accounts.forEach { account ->
-                    AccountRow(
-                        account = account,
-                        active = account.userId == activeId,
-                        onClick = {
-                            if (account.userId != activeId) {
-                                Xani.session.switchTo(account.userId)
-                            }
-                            close()
-                        },
-                        onRemove = {
-                            Xani.session.removeAccount(account.userId)
-                            if (accounts.size <= 1) close()
-                        },
-                    )
-                }
-            }
-            Spacer(Modifier.height(rdp(10)))
-            SwitcherAction(
-                label = copy.t(Copy.HelpCreateAccount),
-                filled = false,
-                onClick = {
-                    close()
-                    onCreateAccount()
-                },
-            )
-            Spacer(Modifier.height(rdp(8)))
-            SwitcherAction(
-                label = copy.t(Copy.HelpAddAccount),
-                filled = true,
-                onClick = {
-                    close()
-                    onAddAccount()
-                },
+        }
+    }
+}
+
+@Composable
+private fun AccountsPane(
+    copy: Copy,
+    accounts: List<SavedAccount>,
+    activeId: Long,
+    switchError: String,
+    onSwitch: (Long) -> Unit,
+    onRemove: (Long) -> Unit,
+    onAdd: () -> Unit,
+) {
+    XaniText(
+        copy.t(Copy.ProfileSwitchAccounts),
+        Type.LabelBold,
+        color = ProfileTokens.Text,
+        fontSizeOverride = 17f,
+        modifier = Modifier.padding(bottom = rdp(10)),
+    )
+    if (switchError.isNotEmpty()) {
+        XaniText(
+            switchError,
+            Type.Caption,
+            color = ProfileTokens.Danger,
+            fontSizeOverride = 12f,
+            modifier = Modifier.padding(bottom = rdp(8)),
+        )
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = rdp(360))
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(rdp(6)),
+    ) {
+        accounts.forEach { account ->
+            AccountRow(
+                account = account,
+                active = account.userId == activeId,
+                onClick = { onSwitch(account.userId) },
+                onRemove = { onRemove(account.userId) },
             )
         }
     }
+    Spacer(Modifier.height(rdp(12)))
+    SwitcherAction(
+        label = copy.t(Copy.HelpAddAccount),
+        filled = true,
+        onClick = onAdd,
+    )
+}
+
+@Composable
+private fun ChoosePane(
+    copy: Copy,
+    onBack: () -> Unit,
+    onCreate: () -> Unit,
+    onLogin: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(bottom = rdp(16)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(rdp(36))
+                .clip(RoundedCornerShape(rdp(10)))
+                .pressable(onClick = onBack),
+            contentAlignment = Alignment.Center,
+        ) {
+            XaniText("‹", Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 22f)
+        }
+        Spacer(Modifier.width(rdp(8)))
+        XaniText(
+            copy.t(Copy.HelpAddAccount),
+            Type.LabelBold,
+            color = ProfileTokens.Text,
+            fontSizeOverride = 17f,
+        )
+    }
+    SwitcherAction(
+        label = copy.t(Copy.HelpCreateAccount),
+        filled = false,
+        onClick = onCreate,
+    )
+    Spacer(Modifier.height(rdp(8)))
+    SwitcherAction(
+        label = copy.t(Copy.HelpUseExisting),
+        filled = true,
+        onClick = onLogin,
+    )
 }
 
 @Composable

@@ -63,4 +63,20 @@ func ForeignKey(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23503"
 }
 
+// SchemaMissing reports a missing table, column, or sequence — usually an
+// unapplied migration for the role engine.
+func SchemaMissing(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return false
+	}
+	switch pgErr.Code {
+	case "42P01", // undefined_table
+		"42703", // undefined_column
+		"42704": // undefined_object (sequence, etc.)
+		return true
+	}
+	return false
+}
+
 func noRows(err error) bool { return errors.Is(err, pgx.ErrNoRows) }

@@ -151,11 +151,11 @@ func (s *Store) LockRequestTx(ctx context.Context, tx pgx.Tx, id int64) (RoleReq
 // caller then re-reads and reports the existing decision (idempotent approve).
 func (s *Store) DecideRequestTx(ctx context.Context, tx pgx.Tx, id int64, version int, to int16, decidedBy int64, reason string) (RoleRequest, error) {
 	return scanRequest(tx.QueryRow(ctx,
-		`UPDATE role_requests q SET status = $3, decided_by = NULLIF($4, 0), decided_at = now(),
+		`UPDATE role_requests SET status = $3, decided_by = NULLIF($4, 0), decided_at = now(),
 		        reason = CASE WHEN $5 <> '' THEN $5 ELSE reason END,
 		        version = version + 1, updated_at = now()
-		 WHERE q.id = $1 AND q.status = $6 AND q.version = $2
-		 RETURNING `+requestCols,
+		 WHERE id = $1 AND status = $6 AND version = $2
+		 RETURNING `+requestColsBare,
 		id, version, to, decidedBy, reason, RequestPending))
 }
 

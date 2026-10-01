@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// TikTok-style account picker: saved accounts on this device, tap to switch,
-/// or create / log in to another without signing out of the current one.
+/// Account picker: switch between saved accounts, or add another via a one-tap
+/// "Log in to another account" that then offers Create vs Log in.
 struct AccountSwitcherSheet: View {
     var onClose: () -> Void
     var onCreateAccount: () -> Void
@@ -10,6 +10,8 @@ struct AccountSwitcherSheet: View {
     @EnvironmentObject private var session: SessionManager
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
+
+    @State private var choosing = false
 
     private var activeId: String {
         if case let .signedIn(user, _) = session.state { return user.id }
@@ -27,54 +29,16 @@ struct AccountSwitcherSheet: View {
                     .fill(Color(rgb: 0xE0E0E0))
                     .frame(width: 36 * scale, height: 4 * scale)
                     .padding(.top, 12 * scale)
-                    .padding(.bottom, 16 * scale)
+                    .padding(.bottom, 14 * scale)
 
-                AppText(
-                    Copy.t(.profileSwitchAccounts),
-                    style: Type.labelBold,
-                    color: ProfileTokens.text,
-                    sizeOverride: 17
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16 * scale)
-                .padding(.bottom, 12 * scale)
-
-                if !session.switchError.isEmpty {
-                    AppText(
-                        session.switchError,
-                        style: Type.caption,
-                        color: ProfileTokens.danger,
-                        sizeOverride: 12
-                    )
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16 * scale)
-                    .padding(.bottom, 8 * scale)
+                if choosing {
+                    choosePane
+                } else {
+                    accountsPane
                 }
-
-                ScrollView {
-                    VStack(spacing: 6 * scale) {
-                        ForEach(session.accounts) { account in
-                            accountRow(account)
-                        }
-                    }
-                    .padding(.horizontal, 16 * scale)
-                }
-                .frame(maxHeight: 240 * scale)
-
-                actionButton(Copy.t(.profileCreateAccount), filled: false) {
-                    onClose()
-                    onCreateAccount()
-                }
-                .padding(.top, 10 * scale)
-
-                actionButton(Copy.t(.profileAddAccount), filled: true) {
-                    onClose()
-                    onAddAccount()
-                }
-                .padding(.top, 8 * scale)
-                .padding(.bottom, insets.bottom + 20 * scale)
             }
             .frame(maxWidth: .infinity)
+            .frame(maxHeight: UIScreen.main.bounds.height * 0.72, alignment: .bottom)
             .background(
                 LinearGradient(
                     colors: [Color.white, Color(rgb: 0xF7F7F8)],
@@ -84,7 +48,90 @@ struct AccountSwitcherSheet: View {
             )
             .clipShape(RoundedRectangle(cornerRadius: 20 * scale, style: .continuous))
         }
-        .onAppear { session.clearSwitchError() }
+        .onAppear {
+            choosing = false
+            session.clearSwitchError()
+        }
+    }
+
+    private var accountsPane: some View {
+        VStack(spacing: 0) {
+            AppText(
+                Copy.t(.profileSwitchAccounts),
+                style: Type.labelBold,
+                color: ProfileTokens.text,
+                sizeOverride: 17
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16 * scale)
+            .padding(.bottom, 10 * scale)
+
+            if !session.switchError.isEmpty {
+                AppText(
+                    session.switchError,
+                    style: Type.caption,
+                    color: ProfileTokens.danger,
+                    sizeOverride: 12
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16 * scale)
+                .padding(.bottom, 8 * scale)
+            }
+
+            ScrollView {
+                LazyVStack(spacing: 6 * scale) {
+                    ForEach(session.accounts) { account in
+                        accountRow(account)
+                    }
+                }
+                .padding(.horizontal, 16 * scale)
+            }
+            .frame(maxHeight: 360 * scale)
+
+            actionButton(Copy.t(.profileAddAccount), filled: true) {
+                withAnimation(.easeInOut(duration: 0.2)) { choosing = true }
+            }
+            .padding(.top, 12 * scale)
+            .padding(.bottom, insets.bottom + 16 * scale)
+        }
+    }
+
+    private var choosePane: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10 * scale) {
+                Button(action: {
+                    withAnimation(.easeInOut(duration: 0.2)) { choosing = false }
+                }) {
+                    VectorCanvas(
+                        [.data("M14 4L7 11l7 7", .stroke(ProfileTokens.text, 2))],
+                        viewport: 22,
+                        side: 20 * scale
+                    )
+                    .frame(width: 36 * scale, height: 36 * scale)
+                }
+                .buttonStyle(.plain)
+                AppText(
+                    Copy.t(.profileAddAccount),
+                    style: Type.labelBold,
+                    color: ProfileTokens.text,
+                    sizeOverride: 17
+                )
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12 * scale)
+            .padding(.bottom, 16 * scale)
+
+            actionButton(Copy.t(.profileCreateAccount), filled: false) {
+                onClose()
+                onCreateAccount()
+            }
+            actionButton(Copy.t(.profileUseExisting), filled: true) {
+                onClose()
+                onAddAccount()
+            }
+            .padding(.top, 8 * scale)
+            .padding(.bottom, insets.bottom + 16 * scale)
+        }
     }
 
     private func actionButton(_ label: String, filled: Bool, action: @escaping () -> Void) -> some View {

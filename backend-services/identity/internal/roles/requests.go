@@ -138,10 +138,25 @@ func (s *Service) Assign(ctx context.Context, a Actor, in AssignInput) (RequestV
 	if err != nil {
 		return RequestView{}, err
 	}
-	if err := s.require(ctx, a, "memberships.create", in.ParentID); err != nil {
+	if err := s.requireCreate(ctx, a, in.ParentID); err != nil {
 		return RequestView{}, err
 	}
 	return s.openPlacement(ctx, a, store.RequestAssign, in.SubjectUserID, role, in.ParentID, 0, in.Note, in.IdempotencyKey)
+}
+
+// requireCreate gates memberships.create (or the legacy admin.assign_roles
+// platform grant) against the destination upline node.
+func (s *Service) requireCreate(ctx context.Context, a Actor, parentID int64) error {
+	if err := s.require(ctx, a, "memberships.create", parentID); err == nil {
+		return nil
+	} else if !errors.Is(err, errForbidden) {
+		return err
+	}
+	// Legacy dashboard permission: treat as platform-wide create.
+	if a.Grants != nil && a.Grants.Platform("admin.assign_roles") {
+		return nil
+	}
+	return errForbidden
 }
 
 // ApplyInput is the user's own application, optionally through a referral code.

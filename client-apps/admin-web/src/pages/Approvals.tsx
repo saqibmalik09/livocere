@@ -450,7 +450,19 @@ function AssignDrawer({ roles, onClose, onDone }: { roles: RoleView[]; onClose: 
 
   const role = useMemo(() => roles.find((r) => r.slug === roleSlug) || null, [roles, roleSlug])
   const parentRole = useMemo(() => (role?.parent_role_id ? roles.find((r) => r.id === role.parent_role_id) || null : null), [roles, role])
-  const parentRoleFilter = parentRole && !role?.allow_same_role_child ? parentRole.slug : undefined
+  /** Roles that may sit as upline: declared parent + anyone listing this role as a recruit target. */
+  const uplineRoleSlugs = useMemo(() => {
+    if (!role) return undefined as string | undefined
+    if (role.allow_same_role_child) return undefined
+    const slugs = new Set<string>()
+    if (parentRole) slugs.add(parentRole.slug)
+    for (const r of roles) {
+      if (r.id === role.id) continue
+      if (r.child_role_ids?.includes(role.id)) slugs.add(r.slug)
+      if (r.child_roles?.some((c) => c.id === role.id)) slugs.add(r.slug)
+    }
+    return slugs.size ? [...slugs].join(',') : parentRole?.slug
+  }, [roles, role, parentRole])
   const uplineRequired = Boolean(parentRole)
 
   useEffect(() => setParent(null), [roleSlug])
@@ -496,13 +508,13 @@ function AssignDrawer({ roles, onClose, onDone }: { roles: RoleView[]; onClose: 
           </Select>
           {role ? (
             <MembershipPicker
-              label={uplineRequired ? `Upline (${parentRole?.title})` : 'Upline (optional)'}
+              label={uplineRequired ? `Upline${parentRole ? ` (${parentRole.title})` : ''}` : 'Upline (optional)'}
               value={parent}
               onChange={setParent}
-              role={parentRoleFilter}
+              role={uplineRoleSlugs}
               hint={
                 uplineRequired
-                  ? `Every ${role.title} reports to a ${parentRole?.title}. Their upline approves unless you can approve yourself.`
+                  ? `Every ${role.title} reports to an upline. Their upline approves unless you can approve yourself.`
                   : 'Leave empty to place them at the top of the tree.'
               }
             />

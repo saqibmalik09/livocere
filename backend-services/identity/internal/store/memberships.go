@@ -530,8 +530,9 @@ func (s *Store) DownlineSummary(ctx context.Context, ancestorID int64, maxDepth 
 // MembershipQuery is the platform-wide (or ancestor-bounded) members list.
 type MembershipQuery struct {
 	AncestorIDs []int64 // empty = platform; otherwise only inside these subtrees
-	RoleID      int16
-	Status      int16 // 0 = live
+	RoleID      int16   // single role filter (legacy)
+	RoleIDs     []int16 // OR filter; wins over RoleID when non-empty
+	Status      int16   // 0 = live
 	Q           string
 	BeforeID    int64
 	Limit       int
@@ -553,7 +554,10 @@ func (s *Store) ListMemberships(ctx context.Context, q MembershipQuery) ([]Membe
 		args = append(args, q.BeforeID)
 		sql += ` AND m.id < $` + strconv.Itoa(len(args))
 	}
-	if q.RoleID > 0 {
+	if len(q.RoleIDs) > 0 {
+		args = append(args, q.RoleIDs)
+		sql += ` AND m.role_id = ANY($` + strconv.Itoa(len(args)) + `)`
+	} else if q.RoleID > 0 {
 		args = append(args, q.RoleID)
 		sql += ` AND m.role_id = $` + strconv.Itoa(len(args))
 	}
