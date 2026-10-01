@@ -60,7 +60,11 @@ internal fun AccountSwitcherSheet(
     val activeId = (auth as? AuthState.SignedIn)?.user?.id ?: 0L
     val switchError by Xani.session.switchError.collectAsState()
     var choosing by remember { mutableStateOf(false) }
-    val maxSheet = (LocalConfiguration.current.screenHeightDp * 0.72f).dp
+    // Tall enough for a few accounts + the add CTA. LiveSheet already pads
+    // system nav bars; the app tab bar overlays this full-screen pane, so
+    // reserve that strip so "Log in to another account" sits above it.
+    val maxSheet = (LocalConfiguration.current.screenHeightDp * 0.88f).dp
+    val tabBarClearance = rdp(70)
 
     LaunchedEffect(Unit) {
         choosing = false
@@ -76,7 +80,7 @@ internal fun AccountSwitcherSheet(
                 .fillMaxWidth()
                 .heightIn(max = maxSheet)
                 .padding(horizontal = rdp(16))
-                .padding(bottom = rdp(16)),
+                .padding(bottom = rdp(16) + tabBarClearance),
         ) {
             if (choosing) {
                 ChoosePane(
@@ -141,7 +145,7 @@ private fun AccountsPane(
     Column(
         Modifier
             .fillMaxWidth()
-            .heightIn(max = rdp(360))
+            .heightIn(max = rdp(420))
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(rdp(6)),
     ) {
