@@ -78,6 +78,95 @@ struct ScopedPermissions: Decodable, Equatable {
     let permissions: [String]
 }
 
+/// One role the account holds inside the organisation tree, with the permissions
+/// that role grants and how far down the tree each reaches (1 self, 2 direct
+/// downline, 3 whole downline, 4 whole platform).
+struct MembershipContext: Decodable, Equatable {
+    let membershipId: String
+    let parentId: String
+    let rootId: String
+    let roleId: Int
+    let roleSlug: String
+    let roleTitle: String
+    let roleCode: String
+    /// permission slug → reach
+    let permissions: [String: Int]
+
+    private struct Perm: Decodable {
+        let slug: String
+        let reach: Int
+        private enum CodingKeys: String, CodingKey { case slug, reach }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            slug = (try? c.decode(String.self, forKey: .slug)) ?? ""
+            reach = (try? c.decode(Int.self, forKey: .reach)) ?? 0
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case membershipId, parentId, rootId, roleId, roleSlug, roleTitle, roleCode, permissions
+    }
+
+    init(membershipId: String, parentId: String = "", rootId: String = "", roleId: Int = 0,
+         roleSlug: String = "", roleTitle: String = "", roleCode: String = "", permissions: [String: Int] = [:]) {
+        self.membershipId = membershipId
+        self.parentId = parentId
+        self.rootId = rootId
+        self.roleId = roleId
+        self.roleSlug = roleSlug
+        self.roleTitle = roleTitle
+        self.roleCode = roleCode
+        self.permissions = permissions
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        membershipId = (try? c.decode(String.self, forKey: .membershipId)) ?? ""
+        parentId = (try? c.decode(String.self, forKey: .parentId)) ?? ""
+        rootId = (try? c.decode(String.self, forKey: .rootId)) ?? ""
+        roleId = (try? c.decode(Int.self, forKey: .roleId)) ?? 0
+        roleSlug = (try? c.decode(String.self, forKey: .roleSlug)) ?? ""
+        roleTitle = (try? c.decode(String.self, forKey: .roleTitle)) ?? ""
+        roleCode = (try? c.decode(String.self, forKey: .roleCode)) ?? ""
+        var map: [String: Int] = [:]
+        for p in (try? c.decode([Perm].self, forKey: .permissions)) ?? [] where !p.slug.isEmpty {
+            map[p.slug] = p.reach
+        }
+        permissions = map
+    }
+
+    func holds(_ permission: String) -> Bool { permissions[permission] != nil }
+
+    /// Plist-safe form for the account cache.
+    func toDict() -> [String: Any] {
+        [
+            "membership_id": membershipId, "parent_id": parentId, "root_id": rootId,
+            "role_id": roleId, "role_slug": roleSlug, "role_title": roleTitle, "role_code": roleCode,
+            "permissions": permissions.map { ["slug": $0.key, "reach": $0.value] as [String: Any] },
+        ]
+    }
+
+    static func fromDict(_ o: [String: Any]) -> MembershipContext? {
+        guard let id = o["membership_id"] as? String, !id.isEmpty else { return nil }
+        var perms: [String: Int] = [:]
+        for p in o["permissions"] as? [[String: Any]] ?? [] {
+            if let slug = p["slug"] as? String, !slug.isEmpty {
+                perms[slug] = (p["reach"] as? Int) ?? (p["reach"] as? NSNumber)?.intValue ?? 0
+            }
+        }
+        return MembershipContext(
+            membershipId: id,
+            parentId: o["parent_id"] as? String ?? "",
+            rootId: o["root_id"] as? String ?? "",
+            roleId: (o["role_id"] as? Int) ?? (o["role_id"] as? NSNumber)?.intValue ?? 0,
+            roleSlug: o["role_slug"] as? String ?? "",
+            roleTitle: o["role_title"] as? String ?? "",
+            roleCode: o["role_code"] as? String ?? "",
+            permissions: perms
+        )
+    }
+}
+
 /// What the signed-in account may do.
 ///
 /// Roles are labels for display ("Host", "Agency Admin"); every gate in the UI checks
@@ -86,17 +175,20 @@ struct Access: Decodable, Equatable {
     let roles: [String]
     let permissions: [String]
     let scopedPermissions: [ScopedPermissions]
+    let memberships: [MembershipContext]
 
     // Declared explicitly: providing `init(from:)` stops the compiler synthesising
     // `CodingKeys`, and these keys are read against the *parent* container.
     private enum CodingKeys: String, CodingKey {
-        case roles, permissions, scopedPermissions
+        case roles, permissions, scopedPermissions, memberships
     }
 
-    init(roles: [String] = [], permissions: [String] = [], scopedPermissions: [ScopedPermissions] = []) {
+    init(roles: [String] = [], permissions: [String] = [], scopedPermissions: [ScopedPermissions] = [],
+         memberships: [MembershipContext] = []) {
         self.roles = roles
         self.permissions = permissions
         self.scopedPermissions = scopedPermissions
+        self.memberships = memberships
     }
 
     init(from decoder: Decoder) throws {
@@ -104,12 +196,22 @@ struct Access: Decodable, Equatable {
         roles = (try? container.decode([String].self, forKey: .roles)) ?? []
         permissions = (try? container.decode([String].self, forKey: .permissions)) ?? []
         scopedPermissions = (try? container.decode([ScopedPermissions].self, forKey: .scopedPermissions)) ?? []
+        memberships = (try? container.decode([MembershipContext].self, forKey: .memberships)) ?? []
     }
 
     static let none = Access()
 
     /// Platform-wide check.
     func can(_ permission: String) -> Bool { permissions.contains(permission) }
+
+    /// Held anywhere: platform-wide or through any membership at any reach. Use it to
+    /// decide whether to *show* an organisation surface; the server decides per row.
+    func holdsAnywhere(_ permission: String) -> Bool {
+        permissions.contains(permission) || memberships.contains { $0.holds(permission) }
+    }
+
+    /// True when the account sits somewhere in the organisation tree.
+    var hasMembership: Bool { !memberships.isEmpty }
 
     /// Scoped check. A permission held globally wins everywhere, which is what makes a
     /// platform moderator able to act inside a room they were never assigned to.

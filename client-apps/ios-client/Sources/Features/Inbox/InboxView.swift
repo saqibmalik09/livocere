@@ -388,9 +388,7 @@ struct InboxView: View {
                             .overlay(Circle().fill(Dark.primary).frame(width: 10 * scale, height: 10 * scale))
                         VStack(alignment: .leading) {
                             AppText(
-                                n.kind == "post_restricted" ? Copy.t(.inboxVideoRestrictedTitle)
-                                    : n.kind == "support_reply" ? Copy.t(.inboxSupportRepliedTitle)
-                                    : n.title,
+                                noticeTitle(n),
                                 style: Type.labelStrong,
                                 color: Light.text,
                                 sizeOverride: 13
@@ -408,13 +406,31 @@ struct InboxView: View {
                     .padding(.vertical, 10 * scale)
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        if n.kind == "support_reply", n.refId > 0 {
-                            SupportRouter.shared.openTicket(n.refId)
+                        switch n.kind {
+                        case "support_reply":
+                            if n.refId > 0 { SupportRouter.shared.openTicket(n.refId) }
+                        case "role_request", "role_decision":
+                            RolesRouter.shared.openRequest(n.refId)
+                        case "role_change":
+                            RolesRouter.shared.openHome()
+                        default:
+                            break
                         }
                     }
                 }
                 Color.clear.frame(height: reserve)
             }
+        }
+    }
+
+    private func noticeTitle(_ n: SystemNotice) -> String {
+        switch n.kind {
+        case "post_restricted": return Copy.t(.inboxVideoRestrictedTitle)
+        case "support_reply": return Copy.t(.inboxSupportRepliedTitle)
+        case "role_request": return n.title.isEmpty ? Copy.t(.rolesNoticeRequest) : n.title
+        case "role_decision": return n.title.isEmpty ? Copy.t(.rolesNoticeDecision) : n.title
+        case "role_change": return n.title.isEmpty ? Copy.t(.rolesNoticeChange) : n.title
+        default: return n.title
         }
     }
 

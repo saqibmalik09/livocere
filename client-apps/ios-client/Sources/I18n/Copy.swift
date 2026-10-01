@@ -95,6 +95,16 @@ enum CopyKey: String {
     case inboxDeleteMsg, inboxRemove, inboxFromYou, inboxCreatePoll, inboxAskQuestion, inboxLeavePoll, inboxMultiple
     case inboxCreateEvent, inboxEventName, inboxEventDesc, inboxEventWhen, inboxReminder
     case inboxHourBefore, inboxMinBefore, inboxDayBefore, inboxNever, inboxAddCalendar, inboxEditEvent, inboxLeaveEvent, inboxEventSoon
+    case rolesTitle, rolesTabMine, rolesTabRequests, rolesTabApprovals, rolesMineEmpty
+    case rolesJoinTitle, rolesJoinHint, rolesCodePlaceholder, rolesCodeOwner, rolesPickRole, rolesNotePlaceholder
+    case rolesApply, rolesApplied, rolesMyCodes, rolesCodeOpens, rolesCopied, rolesShareCode
+    case rolesUpline, rolesTopOfTree, rolesDownline, rolesDirect, rolesWhole, rolesDownlineEmpty, rolesDirectCount
+    case rolesRequestsEmpty, rolesApprovalsEmpty, rolesApprove, rolesReject, rolesCancel
+    case rolesReasonPlaceholder, rolesReasonRequired, rolesDecided, rolesRequestedBy, rolesWaiting, rolesExpires
+    case rolesStatusActive, rolesStatusSuspended, rolesStatusRevoked, rolesStatusBlocked
+    case rolesReqPending, rolesReqApproved, rolesReqRejected, rolesReqCancelled, rolesReqExpired
+    case rolesKindAssign, rolesKindApply, rolesKindTransfer, rolesKindRevoke, rolesKindReactivate
+    case rolesNoticeRequest, rolesNoticeDecision, rolesNoticeChange, rolesLoadFailed
 }
 
 enum Copy {
@@ -342,6 +352,28 @@ private let En: [CopyKey: String] = [
     .inboxNever: "Never", .inboxAddCalendar: "Add to calendar",
     .inboxEditEvent: "Edit event", .inboxLeaveEvent: "Leave event",
     .inboxEventSoon: "Pick a time at least 15 minutes from now",
+    .rolesTitle: "My roles", .rolesTabMine: "Roles", .rolesTabRequests: "Requests", .rolesTabApprovals: "Approvals",
+    .rolesMineEmpty: "You don't hold a role yet. Got a referral code? Enter it below.",
+    .rolesJoinTitle: "Join with a referral code",
+    .rolesJoinHint: "The person who gave you the code becomes your upline and approves your application.",
+    .rolesCodePlaceholder: "Referral code", .rolesCodeOwner: "Code from {name} ({role})", .rolesPickRole: "Apply as",
+    .rolesNotePlaceholder: "Note to your upline (optional)", .rolesApply: "Apply",
+    .rolesApplied: "Application sent. You'll be notified once it's reviewed.",
+    .rolesMyCodes: "My referral codes", .rolesCodeOpens: "Onboards: {roles}", .rolesCopied: "Code copied", .rolesShareCode: "Share",
+    .rolesUpline: "Upline", .rolesTopOfTree: "Top of the tree", .rolesDownline: "Downline",
+    .rolesDirect: "Direct", .rolesWhole: "Everyone", .rolesDownlineEmpty: "Nobody under you yet. Share your referral code.",
+    .rolesDirectCount: "{n} direct", .rolesRequestsEmpty: "No requests yet.", .rolesApprovalsEmpty: "Nothing waiting for you.",
+    .rolesApprove: "Approve", .rolesReject: "Reject", .rolesCancel: "Cancel request",
+    .rolesReasonPlaceholder: "Reason (shown to the person)", .rolesReasonRequired: "Add a short reason.",
+    .rolesDecided: "Decided by {name}", .rolesRequestedBy: "Requested by {name}", .rolesWaiting: "Waiting for approval",
+    .rolesExpires: "Expires {when}",
+    .rolesStatusActive: "Active", .rolesStatusSuspended: "Suspended", .rolesStatusRevoked: "Removed", .rolesStatusBlocked: "Blocked",
+    .rolesReqPending: "Pending", .rolesReqApproved: "Approved", .rolesReqRejected: "Rejected",
+    .rolesReqCancelled: "Cancelled", .rolesReqExpired: "Expired",
+    .rolesKindAssign: "Assignment", .rolesKindApply: "Application", .rolesKindTransfer: "Transfer",
+    .rolesKindRevoke: "Removal", .rolesKindReactivate: "Reactivation",
+    .rolesNoticeRequest: "Role request", .rolesNoticeDecision: "Role request decided", .rolesNoticeChange: "Your role changed",
+    .rolesLoadFailed: "Could not load. Check your connection.",
 ]
 
 private let Zh: [CopyKey: String] = [

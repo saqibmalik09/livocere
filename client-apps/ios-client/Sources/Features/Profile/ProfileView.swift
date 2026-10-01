@@ -26,6 +26,9 @@ struct ProfileView: View {
     @State private var statsKind: ProfileStatsKind = .following
     @State private var helpTicketId: Int64 = 0
     @ObservedObject private var supportRouter = SupportRouter.shared
+    /// Role request to land on inside the Roles surface; 0 = roles home.
+    @State private var roleRequestId: Int64 = 0
+    @ObservedObject private var rolesRouter = RolesRouter.shared
     /// A grid cell opened full-screen.
     @State private var viewing: PostData?
     /// Long-pressed cell: the author's own edit / delete actions.
@@ -95,6 +98,7 @@ struct ProfileView: View {
                     onHelp: { drawer = false; helpTicketId = 0; route = .help },
                     onReport: { drawer = false; route = .report },
                     onTerms: { drawer = false; route = .terms },
+                    onRoles: { drawer = false; roleRequestId = 0; route = .roles },
                     onLogout: {
                         drawer = false
                         Xani.session.signOut()
@@ -146,6 +150,10 @@ struct ProfileView: View {
                     .zIndex(30)
             case .terms:
                 TermsPoliciesView(onBack: { route = .home })
+                    .transition(.move(edge: .trailing))
+                    .zIndex(30)
+            case .roles:
+                RolesView(onBack: { route = .home; roleRequestId = 0 }, startRequestId: roleRequestId)
                     .transition(.move(edge: .trailing))
                     .zIndex(30)
             case .home:
@@ -259,6 +267,8 @@ struct ProfileView: View {
             helpTicketId = ticket
             route = .help
         }
+        .onChange(of: rolesRouter.pending) { _ in openPendingRole() }
+        .onAppear { openPendingRole() }
         // A post can go away while the app is showing it — deleted here, or on
         // the user's other device. Close whatever is pointing at it rather than
         // leave a viewer playing a post that no longer exists.
@@ -289,6 +299,17 @@ struct ProfileView: View {
             toast = err
             session.clearSwitchError()
         }
+    }
+
+    /// Push tap or inbox notice asked for the Roles surface. Consumes the signal
+    /// so a later re-mount of this tab does not reopen it.
+    private func openPendingRole() {
+        guard rolesRouter.pending != 0 else { return }
+        let request = rolesRouter.consume()
+        drawer = false
+        accountSheet = false
+        roleRequestId = request
+        route = .roles
     }
 
     private func syncAccount() {

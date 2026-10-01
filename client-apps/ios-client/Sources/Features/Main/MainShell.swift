@@ -143,6 +143,11 @@ struct MainShell: View {
             people.clear()
             go(.profile)
         }
+        .onChange(of: RolesRouter.shared.pending) { signal in
+            guard signal != 0 else { return }
+            people.clear()
+            go(.profile)
+        }
         // Tapping your own handle in the feed is a request for your profile,
         // not a read-only copy of it.
         .onChange(of: people.stack) { stack in

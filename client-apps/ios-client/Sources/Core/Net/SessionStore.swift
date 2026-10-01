@@ -307,6 +307,7 @@ struct SessionStore {
             ?? 0
         let roles = o["roles"] as? [String] ?? []
         let perms = o["permissions"] as? [String] ?? []
+        let memberships = (o["memberships"] as? [[String: Any]] ?? []).compactMap(MembershipContext.fromDict)
         let lastUsed = (o["last_used_at"] as? Double)
             ?? (o["last_used_at"] as? NSNumber)?.doubleValue
             ?? 0
@@ -323,7 +324,7 @@ struct SessionStore {
                 accessExpiresAt: Date(timeIntervalSince1970: accessExp),
                 refreshExpiresAt: Date(timeIntervalSince1970: refreshExp)
             ),
-            access: Access(roles: roles, permissions: perms),
+            access: Access(roles: roles, permissions: perms, memberships: memberships),
             lastUsedAt: Date(timeIntervalSince1970: lastUsed)
         )
     }
@@ -344,6 +345,7 @@ private extension SavedAccount {
             "refresh_expires_at": tokens.refreshExpiresAt.timeIntervalSince1970,
             "roles": access.roles,
             "permissions": access.permissions,
+            "memberships": access.memberships.map { $0.toDict() },
             "last_used_at": lastUsedAt.timeIntervalSince1970,
         ]
     }

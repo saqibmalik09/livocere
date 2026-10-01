@@ -8,6 +8,7 @@ struct ProfileDrawer: View {
     var onHelp: () -> Void = {}
     var onReport: () -> Void = {}
     var onTerms: () -> Void = {}
+    var onRoles: () -> Void = {}
     var onLogout: () -> Void = {}
     @Environment(\.uiScale) private var scale
     @Environment(\.brand) private var brand
@@ -70,6 +71,9 @@ struct ProfileDrawer: View {
                         }
                         drawerRow(Copy.t(.profileLiveCenter), accent: true) {
                             VectorCanvas([.data("M15 10l4.553-2.069A1 1 0 0121 8.845v6.31a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z", .stroke(ProfileTokens.accent, 1.7))], viewport: 24, side: 18 * scale)
+                        }
+                        drawerRow(Copy.t(.rolesTitle), accent: true, action: onRoles) {
+                            VectorCanvas([.data("M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z", .stroke(ProfileTokens.accent, 1.7))], viewport: 24, side: 18 * scale)
                         }
 
                         divider
