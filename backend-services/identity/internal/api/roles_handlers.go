@@ -840,7 +840,7 @@ func (h *handlers) myRoleRequests(w http.ResponseWriter, r *http.Request, p prin
 }
 
 func (h *handlers) myReferralCodes(w http.ResponseWriter, r *http.Request, p principal) {
-	out, err := h.roles.MyReferralCodes(r.Context(), p.UserID)
+	out, err := h.roles.MyReferralCodes(r.Context(), p.UserID, h.publicWeb())
 	if err != nil {
 		httpx.WriteError(w, err)
 		return

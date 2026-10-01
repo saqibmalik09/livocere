@@ -46,6 +46,7 @@ import app.xani.core.net.ApiResponse
 import app.xani.core.net.AuthState
 import app.xani.core.net.CodeInfoData
 import app.xani.core.net.FormFieldData
+import app.xani.core.net.JoinLinkData
 import app.xani.core.net.MediaConfig
 import app.xani.core.net.MembershipData
 import app.xani.core.net.MembershipStatus
@@ -293,18 +294,22 @@ private fun MembershipRow(copy: Copy, wm: WorkspaceMembershipData, onClick: () -
 private fun CodeRow(copy: Copy, c: ReferralCodeData, onToast: (String) -> Unit) {
     val context = LocalContext.current
     var picking by remember { mutableStateOf(false) }
-    val targets = c.targetRoles
-    fun shareFor(role: RoleBrief?) {
-        val slug = role?.slug.orEmpty()
-        val link = MediaConfig.joinLink(c.code, slug)
-        val text = when {
-            link.isEmpty() && role != null -> copy.t(Copy.RolesShareTextRoleCode, "role" to role.title, "code" to c.code)
-            link.isEmpty() -> c.code
-            role != null -> copy.t(Copy.RolesShareTextRole, "role" to role.title, "code" to c.code, "link" to link)
-            else -> copy.t(Copy.RolesShareText, "code" to c.code, "link" to link)
-        }
+    val targets = c.joinLinks.ifEmpty { c.targetRoles.map { JoinLinkData(it, MediaConfig.joinLink(c.code, it.slug)) } }
+    fun copyCodeOnly() {
         val cm = context.getSystemService(ClipboardManager::class.java)
-        cm?.setPrimaryClip(ClipData.newPlainText("referral", text))
+        cm?.setPrimaryClip(ClipData.newPlainText("referral", c.code))
+        onToast(copy.t(Copy.RolesCopied))
+    }
+    fun shareFor(link: JoinLinkData) {
+        val role = link.role
+        val url = link.url.ifBlank { MediaConfig.joinLink(c.code, role.slug) }
+        if (url.isBlank()) {
+            onToast(copy.t(Copy.RolesShareNoWeb))
+            return
+        }
+        val text = copy.t(Copy.RolesShareTextRole, "role" to role.title, "code" to c.code, "link" to url)
+        val cm = context.getSystemService(ClipboardManager::class.java)
+        cm?.setPrimaryClip(ClipData.newPlainText("referral", url))
         onToast(copy.t(Copy.RolesLinkCopied))
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -322,18 +327,21 @@ private fun CodeRow(copy: Copy, c: ReferralCodeData, onToast: (String) -> Unit) 
                 XaniText(
                     "${c.role.title} · " + copy.t(
                         Copy.RolesCodeOpens,
-                        "roles" to targets.joinToString { it.title }.ifEmpty { "—" },
+                        "roles" to targets.joinToString { it.role.title }.ifEmpty { "—" },
                     ),
                     Type.Caption,
                     color = ProfileTokens.Sub,
                     fontSizeOverride = 12f,
                 )
             }
-            SmallButton(copy.t(Copy.RolesShareLink)) {
-                when {
-                    targets.isEmpty() -> onToast(copy.t(Copy.RolesShareNoRoles))
-                    targets.size == 1 -> shareFor(targets[0])
-                    else -> picking = !picking
+            Row(horizontalArrangement = Arrangement.spacedBy(rdp(8))) {
+                SmallButton(copy.t(Copy.RolesCopyCode), ::copyCodeOnly)
+                SmallButton(copy.t(Copy.RolesShareLink)) {
+                    when {
+                        targets.isEmpty() -> onToast(copy.t(Copy.RolesShareNoRoles))
+                        targets.size == 1 -> shareFor(targets[0])
+                        else -> picking = !picking
+                    }
                 }
             }
         }
@@ -345,22 +353,24 @@ private fun CodeRow(copy: Copy, c: ReferralCodeData, onToast: (String) -> Unit) 
                 fontSizeOverride = 12f,
                 modifier = Modifier.padding(start = rdp(18), end = rdp(18), bottom = rdp(6)),
             )
-            targets.forEach { role ->
-                val link = MediaConfig.joinLink(c.code, role.slug)
+            targets.forEach { link ->
+                val url = link.url.ifBlank { MediaConfig.joinLink(c.code, link.role.slug) }
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .pressable(onClick = {
                             picking = false
-                            shareFor(role)
+                            shareFor(link)
                         })
                         .padding(horizontal = rdp(18), vertical = rdp(10)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        XaniText(role.title, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f)
-                        if (link.isNotEmpty()) {
-                            XaniText(link, Type.Caption, color = ProfileTokens.Accent, fontSizeOverride = 11f, maxLines = 1)
+                        XaniText(link.role.title, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f)
+                        if (url.isNotEmpty()) {
+                            XaniText(url, Type.Caption, color = ProfileTokens.Accent, fontSizeOverride = 11f, maxLines = 1)
+                        } else {
+                            XaniText(copy.t(Copy.RolesShareNoWeb), Type.Caption, color = ProfileTokens.Danger, fontSizeOverride = 11f, maxLines = 2)
                         }
                     }
                     ProfileIco.Chevron(Color(0xFFCCCCCC), rdp(15))

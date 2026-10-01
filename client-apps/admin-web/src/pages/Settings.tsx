@@ -229,7 +229,7 @@ function SettingsBranding() {
           <Field label="App name" value={appName} onChange={(e) => setAppName(e.target.value)} maxLength={64} required />
           <Field
             label="Website URL"
-            hint="Shared profile and post links. Blank uses the server APP_WEB_URL."
+            hint="Public site for profile and join links (e.g. https://yoursite.com/join/ABC/agent). Blank uses the server APP_WEB_URL."
             placeholder="https://example.com"
             value={webUrl}
             onChange={(e) => setWebUrl(e.target.value)}

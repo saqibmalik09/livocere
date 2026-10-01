@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { get } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
-import { rolesApi } from '../lib/roles'
+import { rolesApi, type ReferralCodeView } from '../lib/roles'
+import { Button } from '../ui/Button'
+import { Card } from '../ui/Field'
 import { Loader } from '../ui/Loader'
 
 type Hit = {
@@ -14,7 +16,7 @@ type Hit = {
 }
 
 export function DashboardPage() {
-  const { session, appName, mediaBase, can, active } = useAuth()
+  const { session, appName, mediaBase, can, active, webBaseUrl } = useAuth()
   const navigate = useNavigate()
   const [users, setUsers] = useState<number | null>(null)
   const [reports, setReports] = useState<number | null>(null)
@@ -32,6 +34,8 @@ export function DashboardPage() {
   const canApprove = can('requests.approve')
   const hasMembership = (session?.memberships.length || 0) > 0
   const [pendingApprovals, setPendingApprovals] = useState<number | null>(null)
+  const [codes, setCodes] = useState<ReferralCodeView[]>([])
+  const [copied, setCopied] = useState('')
 
   useEffect(() => {
     if (!canSearch) return
@@ -58,6 +62,22 @@ export function DashboardPage() {
       cancelled = true
     }
   }, [canApprove])
+
+  useEffect(() => {
+    if (!hasMembership) {
+      setCodes([])
+      return
+    }
+    let cancelled = false
+    void (async () => {
+      const r = await rolesApi.myCodes()
+      if (cancelled) return
+      if (r.ok) setCodes(r.data.items || [])
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [hasMembership])
 
   useEffect(() => {
     if (!canHelp) return
@@ -194,6 +214,89 @@ export function DashboardPage() {
           </button>
         ) : null}
       </div>
+
+      {codes.length > 0 ? (
+        <Card title="Share your invite">
+          <p className="muted" style={{ margin: '0 0 12px', fontSize: 13 }}>
+            Copy your code or a role-specific join link. Links use the Website URL from Settings → Branding.
+          </p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {codes.map((c) => {
+              const links =
+                c.join_links && c.join_links.length > 0
+                  ? c.join_links
+                  : (c.target_roles || []).map((t) => ({
+                      role: t,
+                      url: webBaseUrl
+                        ? `${webBaseUrl.replace(/\/$/, '')}/join/${encodeURIComponent(c.code)}/${encodeURIComponent(t.slug)}`
+                        : '',
+                    }))
+              return (
+                <div key={c.code} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                    <span className="org-code" style={{ fontSize: 15 }}>
+                      {c.code}
+                    </span>
+                    <span className="muted" style={{ fontSize: 13 }}>
+                      as {c.role.title}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(c.code).then(() => {
+                          setCopied(`code:${c.code}`)
+                          window.setTimeout(() => setCopied(''), 1500)
+                        })
+                      }}
+                    >
+                      {copied === `code:${c.code}` ? 'Copied' : 'Copy code'}
+                    </Button>
+                  </div>
+                  {links.map((l) => {
+                    const url = l.url
+                    const key = `link:${c.code}:${l.role.slug}`
+                    return (
+                      <div
+                        key={l.role.slug}
+                        style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}
+                      >
+                        <span style={{ fontSize: 13, fontWeight: 600, minWidth: 88 }}>{l.role.title}</span>
+                        {url ? (
+                          <code style={{ fontSize: 12, wordBreak: 'break-all', flex: 1 }}>{url}</code>
+                        ) : (
+                          <span className="muted" style={{ fontSize: 12, flex: 1 }}>
+                            Set Website URL in Settings → Branding
+                          </span>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={!url}
+                          onClick={() => {
+                            if (!url) return
+                            void navigator.clipboard.writeText(url).then(() => {
+                              setCopied(key)
+                              window.setTimeout(() => setCopied(''), 1500)
+                            })
+                          }}
+                        >
+                          {copied === key ? 'Copied' : 'Copy link'}
+                        </Button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )
+            })}
+          </div>
+          <p style={{ margin: '12px 0 0', fontSize: 13 }}>
+            <button type="button" className="overview-stat--link" style={{ padding: 0, border: 'none', background: 'none', color: 'var(--accent)', fontWeight: 600, cursor: 'pointer' }} onClick={() => navigate('/network')}>
+              Open my network
+            </button>
+          </p>
+        </Card>
+      ) : null}
 
       {canSearch ? (
         <div className="accounts-search overview-search" ref={wrapRef}>

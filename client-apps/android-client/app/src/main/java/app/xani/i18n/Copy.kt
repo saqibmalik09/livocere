@@ -574,6 +574,7 @@ class Copy(private val lang: String) {
         const val RolesMyCodes = "roles.my_codes"
         const val RolesCodeOpens = "roles.code_opens"
         const val RolesCopied = "roles.copied"
+        const val RolesCopyCode = "roles.copy_code"
         const val RolesShareCode = "roles.share_code"
         const val RolesShareLink = "roles.share_link"
         const val RolesShareText = "roles.share_text"
@@ -581,6 +582,7 @@ class Copy(private val lang: String) {
         const val RolesShareTextRoleCode = "roles.share_text_role_code"
         const val RolesSharePickRole = "roles.share_pick_role"
         const val RolesShareNoRoles = "roles.share_no_roles"
+        const val RolesShareNoWeb = "roles.share_no_web"
         const val RolesLinkCopied = "roles.link_copied"
         const val RolesFinance = "roles.finance"
         const val RolesGiftsReceived = "roles.gifts_received"
@@ -1490,6 +1492,7 @@ private val En = mapOf(
     Copy.RolesMyCodes to "My referral codes",
     Copy.RolesCodeOpens to "Onboards: {roles}",
     Copy.RolesCopied to "Code copied",
+    Copy.RolesCopyCode to "Copy code",
     Copy.RolesShareCode to "Share",
     Copy.RolesShareLink to "Share link",
     Copy.RolesShareText to "Use my referral code {code} to join: {link}",
@@ -1497,6 +1500,7 @@ private val En = mapOf(
     Copy.RolesShareTextRoleCode to "Apply as {role} with my referral code {code}",
     Copy.RolesSharePickRole to "Which role is this invite for?",
     Copy.RolesShareNoRoles to "This code has no roles to share yet.",
+    Copy.RolesShareNoWeb to "Set Website URL in Settings → Branding so invite links can be shared.",
     Copy.RolesLinkCopied to "Link copied",
     Copy.RolesFinance to "Gifts & earnings",
     Copy.RolesGiftsReceived to "Received",

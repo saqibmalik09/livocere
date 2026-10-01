@@ -223,7 +223,13 @@ export type Organisation = {
   uplines: Record<string, Membership[]>
 }
 
-export type ReferralCodeView = { code: string; membership_id: string; role: RoleBrief; target_roles: RoleBrief[] }
+export type ReferralCodeView = {
+  code: string
+  membership_id: string
+  role: RoleBrief
+  target_roles: RoleBrief[]
+  join_links?: { role: RoleBrief; url: string }[]
+}
 
 export type AuditEvent = {
   id: string

@@ -449,14 +449,36 @@ data class RoleRequestPage(val items: List<RoleRequestData>, val next: String) {
 
 /** A code the caller can share, and which roles it onboards. */
 @Immutable
-data class ReferralCodeData(val code: String, val membershipId: Long, val role: RoleBrief, val targetRoles: List<RoleBrief>) {
+data class JoinLinkData(val role: RoleBrief, val url: String) {
+    companion object {
+        fun from(json: JSONObject) = JoinLinkData(
+            role = RoleBrief.from(json.obj("role")),
+            url = json.str("url"),
+        )
+    }
+}
+
+data class ReferralCodeData(
+    val code: String,
+    val membershipId: Long,
+    val role: RoleBrief,
+    val targetRoles: List<RoleBrief>,
+    val joinLinks: List<JoinLinkData> = emptyList(),
+) {
     companion object {
         fun from(json: JSONObject) = ReferralCodeData(
             code = json.str("code"),
             membershipId = json.id("membership_id"),
             role = RoleBrief.from(json.obj("role")),
             targetRoles = json.objects("target_roles").map { RoleBrief.from(it) },
+            joinLinks = json.objects("join_links").map(JoinLinkData::from),
         )
+    }
+
+    fun linkFor(role: RoleBrief): String {
+        joinLinks.firstOrNull { it.role.slug.equals(role.slug, ignoreCase = true) && it.url.isNotBlank() }
+            ?.url?.let { return it }
+        return MediaConfig.joinLink(code, role.slug)
     }
 }
 

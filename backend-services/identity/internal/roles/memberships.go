@@ -545,20 +545,31 @@ func (s *Service) EnsureReferralCode(ctx context.Context, m store.Membership) (s
 	return store.ReferralCode{}, errors.New("could not allocate a unique referral code")
 }
 
-// ReferralCodeView is a code with the roles it can onboard.
+// JoinLink is a role-specific application URL for a referral code
+// ({webBase}/join/{code}/{roleSlug}). URL is empty when the product has no
+// public website configured (APP_WEB_URL / branding).
+type JoinLink struct {
+	Role RoleBrief `json:"role"`
+	URL  string    `json:"url"`
+}
+
+// ReferralCodeView is a code with the roles it can onboard and ready-to-share links.
 type ReferralCodeView struct {
 	Code         string      `json:"code"`
 	MembershipID int64       `json:"membership_id,string"`
 	Role         RoleBrief   `json:"role"`
 	TargetRoles  []RoleBrief `json:"target_roles"`
+	JoinLinks    []JoinLink  `json:"join_links"`
 }
 
 // MyReferralCodes ensures one code per active recruiting membership.
-func (s *Service) MyReferralCodes(ctx context.Context, userID int64) ([]ReferralCodeView, error) {
+// webBase is the public site (branding / APP_WEB_URL); empty yields codes without URLs.
+func (s *Service) MyReferralCodes(ctx context.Context, userID int64, webBase string) ([]ReferralCodeView, error) {
 	rows, err := s.st.ListUserMemberships(ctx, userID, true)
 	if err != nil {
 		return nil, wrap("memberships", err)
 	}
+	base := strings.TrimRight(strings.TrimSpace(webBase), "/")
 	out := make([]ReferralCodeView, 0, len(rows))
 	for _, r := range rows {
 		if r.Status != store.MembershipActive {
@@ -572,7 +583,19 @@ func (s *Service) MyReferralCodes(ctx context.Context, userID int64) ([]Referral
 		if err != nil {
 			return nil, wrap("referral code", err)
 		}
-		out = append(out, ReferralCodeView{Code: c.Code, MembershipID: r.ID, Role: s.roleBrief(role.ID), TargetRoles: s.targetRoles(role)})
+		targets := s.targetRoles(role)
+		links := make([]JoinLink, 0, len(targets))
+		for _, t := range targets {
+			url := ""
+			if base != "" && t.Slug != "" {
+				url = base + "/join/" + c.Code + "/" + t.Slug
+			}
+			links = append(links, JoinLink{Role: t, URL: url})
+		}
+		out = append(out, ReferralCodeView{
+			Code: c.Code, MembershipID: r.ID, Role: s.roleBrief(role.ID),
+			TargetRoles: targets, JoinLinks: links,
+		})
 	}
 	return out, nil
 }
