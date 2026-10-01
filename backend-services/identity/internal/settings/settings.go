@@ -26,6 +26,9 @@ const (
 	// on the public website host so https://host/join/... opens the installed APK.
 	KeyAndroidPackageName = "android.package_name"
 	KeyAndroidSHA256Certs = "android.sha256_certs" // JSON array of colon-hex SHA-256 fingerprints
+	// KeyAppLinkScheme is the custom URL scheme the APK registers (e.g. "xani").
+	// Web landings use it to open the installed app without baking the website host.
+	KeyAppLinkScheme = "android.app_link_scheme"
 	KeyMaxAccountsPerDevice = "auth.max_accounts_per_device"
 	KeySignupEnabled        = "auth.signup_enabled"
 	KeyGoogleEnabled        = "auth.google_enabled"

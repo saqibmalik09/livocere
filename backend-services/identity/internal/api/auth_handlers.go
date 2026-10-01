@@ -18,6 +18,29 @@ func (h *handlers) publicWeb() string {
 	return strings.TrimRight(h.settings.String(settings.KeyAppWebURL, h.webBase), "/")
 }
 
+// appLinkScheme is the custom URL scheme the mobile app registers. Dashboard
+// override first; otherwise a slug from the product name (never a baked domain).
+func (h *handlers) appLinkScheme() string {
+	if s := strings.ToLower(strings.TrimSpace(h.settings.String(settings.KeyAppLinkScheme, ""))); s != "" {
+		return s
+	}
+	name := strings.ToLower(h.settings.AppName())
+	var b strings.Builder
+	for _, r := range name {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	out := b.String()
+	if out == "" {
+		return "app"
+	}
+	if len(out) > 32 {
+		out = out[:32]
+	}
+	return out
+}
+
 // config is the public bootstrap. The app name comes from app_settings, so
 // rebranding is a dashboard UPDATE and never a client release.
 func (h *handlers) config(w http.ResponseWriter, r *http.Request) {
@@ -37,6 +60,10 @@ func (h *handlers) config(w http.ResponseWriter, r *http.Request) {
 		// The public site a shared link points at. Apps build profile and post
 		// links from it, so the brand's domain is never compiled into a client.
 		"web_base_url":            h.publicWeb(),
+		// Android open-in-app: custom scheme + package from branding (dashboard).
+		// Share links use web_base_url; landings open the app via scheme://…
+		"android_package_name":    h.settings.String(settings.KeyAndroidPackageName, ""),
+		"app_link_scheme":         h.appLinkScheme(),
 		// Media: rows and events carry relative keys; the app prefixes this.
 		// Limits are here so the app rejects an oversize file before uploading.
 		"media_base_url":          h.mediaBase,

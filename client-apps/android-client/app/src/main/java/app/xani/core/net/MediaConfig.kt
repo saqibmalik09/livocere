@@ -119,7 +119,7 @@ object MediaConfig {
     fun profileLink(username: String): String {
         val base = webBaseUrl
         if (base.isEmpty() || username.isEmpty()) return ""
-        return "$base/@$username"
+        return "$base/u/${username.trim().removePrefix("@")}"
     }
 
     /** Public link that opens the join form for a specific role under a referral code. */

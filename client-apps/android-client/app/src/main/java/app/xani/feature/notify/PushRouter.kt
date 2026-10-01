@@ -12,6 +12,8 @@ sealed interface PushRoute {
     data class Live(val roomId: Long) : PushRoute
     data class Post(val postId: Long, val commentId: Long) : PushRoute
     data class Profile(val userId: Long) : PushRoute
+    /** Share link `@username` / `u/username` — resolve to id after sign-in. */
+    data class ProfileUsername(val username: String) : PushRoute
     data class SupportTicket(val ticketId: Long) : PushRoute
     data class RoleRequest(val requestId: Long) : PushRoute
     /** Referral link: open join form with code and optional target role. */
@@ -63,15 +65,30 @@ object PushRouter {
     }
 
     /**
-     * A link the app owns (https://host/join/CODE[/ROLE] or scheme://join/CODE[/ROLE])
-     * becomes a typed route; anything else is ignored.
+     * A link the app owns becomes a typed route:
+     * - https://host/join/CODE[/ROLE] or scheme://join/CODE[/ROLE]
+     * - https://host/@user, /u/user, or scheme://u/user / @user
      */
     fun parseLink(uri: android.net.Uri): PushRoute? {
         val parts = uri.pathSegments.orEmpty()
         val host = uri.host.orEmpty()
+        // Profile: /@user, /u/user, host=@user (scheme://@user), scheme://u/user
+        val profileUser = when {
+            parts.size >= 2 && parts[0].equals("u", ignoreCase = true) -> parts[1]
+            parts.size == 1 && parts[0].startsWith("@") -> parts[0].removePrefix("@")
+            parts.size == 1 && host.equals("u", ignoreCase = true) -> parts[0]
+            parts.isEmpty() && host.startsWith("@") -> host.removePrefix("@")
+            parts.size == 1 && !parts[0].equals("join", ignoreCase = true) &&
+                host.isNotEmpty() && !host.contains('.') && parts[0].matches(Regex("^[a-zA-Z0-9._]{3,30}$")) &&
+                uri.scheme?.contains("http") != true -> parts[0] // scheme://username
+            else -> null
+        }?.trim()?.removePrefix("@")?.lowercase()
+        if (!profileUser.isNullOrEmpty() && profileUser.matches(Regex("^[a-zA-Z0-9._]{3,30}$"))) {
+            return PushRoute.ProfileUsername(profileUser)
+        }
         val (codeRaw, roleRaw) = when {
             parts.size >= 2 && parts[0] == "join" -> parts[1] to parts.getOrNull(2).orEmpty()
-            host == "join" && parts.isNotEmpty() -> parts[0] to parts.getOrNull(1).orEmpty() // scheme://join/CODE[/ROLE]
+            host == "join" && parts.isNotEmpty() -> parts[0] to parts.getOrNull(1).orEmpty()
             else -> uri.getQueryParameter("code").orEmpty() to uri.getQueryParameter("role").orEmpty()
         }
         val code = codeRaw.trim().uppercase()

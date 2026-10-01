@@ -90,8 +90,18 @@ internal fun ProfileShareScreen(
     val context = LocalContext.current
     val brand = LocalBrand.current
     val scope = rememberCoroutineScope()
-    val link = MediaConfig.profileLink(snapshot.username)
+    var link by remember { mutableStateOf(MediaConfig.profileLink(snapshot.username)) }
     val tagline = copy.t(Copy.ProfileShareTagline, "app" to brand.name)
+
+    suspend fun ensureLink(): String {
+        var u = MediaConfig.profileLink(snapshot.username)
+        if (u.isEmpty()) {
+            runFeature(false) { MediaConfig.refresh() }
+            u = MediaConfig.profileLink(snapshot.username)
+        }
+        link = u
+        return u
+    }
 
     // The card is recorded as it is drawn, so "save" writes exactly the pixels
     // on screen instead of a second, slightly different, rendering of it.
@@ -171,10 +181,10 @@ internal fun ProfileShareScreen(
                 label = copy.t(Copy.ProfileShare),
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    if (link.isEmpty()) {
-                        onToast(copy.t(Copy.ProfileShareLinkPending))
-                    } else {
-                        shareText(context, snapshot.displayName, "$tagline\n$link")
+                    scope.launch {
+                        val u = ensureLink()
+                        if (u.isEmpty()) onToast(copy.t(Copy.ProfileShareLinkPending))
+                        else shareText(context, snapshot.displayName, "$tagline\n$u")
                     }
                 },
             ) { ProfileIco.Share(Color.White, rdp(20)) }
@@ -183,12 +193,15 @@ internal fun ProfileShareScreen(
                 label = copy.t(Copy.ProfileShareCopy),
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    if (link.isEmpty()) {
-                        onToast(copy.t(Copy.ProfileShareLinkPending))
-                    } else {
-                        context.getSystemService(ClipboardManager::class.java)
-                            ?.setPrimaryClip(ClipData.newPlainText("profile", link))
-                        onToast(copy.t(Copy.ProfileShareLinkCopied))
+                    scope.launch {
+                        val u = ensureLink()
+                        if (u.isEmpty()) {
+                            onToast(copy.t(Copy.ProfileShareLinkPending))
+                        } else {
+                            context.getSystemService(ClipboardManager::class.java)
+                                ?.setPrimaryClip(ClipData.newPlainText("profile", u))
+                            onToast(copy.t(Copy.ProfileShareLinkCopied))
+                        }
                     }
                 },
             ) { ProfileIco.CopyLink(Color.White, rdp(20)) }

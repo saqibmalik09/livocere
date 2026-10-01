@@ -21,8 +21,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.zIndex
 import app.xani.core.device.rememberDeviceClass
 import app.xani.core.isolate.FeatureGate
+import app.xani.core.isolate.runFeature
 import app.xani.core.net.AppForeground
 import app.xani.core.net.LiveFeed
+import app.xani.core.net.Xani
 import kotlinx.coroutines.flow.collectLatest
 import app.xani.feature.call.CallHost
 import app.xani.feature.create.CreateScreen
@@ -136,6 +138,12 @@ fun MainShell() {
                 inbox.noticesRequest.value = true
             }
             is PushRoute.Profile -> PersonRouter.open(route.userId)
+            is PushRoute.ProfileUsername -> {
+                val id = runFeature(0L) {
+                    Xani.people.resolveUsername(route.username).value?.takeIf { it > 0L } ?: 0L
+                }
+                if (id > 0L) PersonRouter.open(id)
+            }
             is PushRoute.SupportTicket -> {
                 PersonRouter.clear()
                 go(MainTab.Profile)

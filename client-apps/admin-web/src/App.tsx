@@ -6,6 +6,7 @@ import { PageLoader } from './ui/Loader'
 
 const LoginPage = lazy(() => import('./pages/Login').then((m) => ({ default: m.LoginPage })))
 const JoinApplyPage = lazy(() => import('./pages/JoinApply').then((m) => ({ default: m.JoinApplyPage })))
+const PublicProfilePage = lazy(() => import('./pages/PublicProfile').then((m) => ({ default: m.PublicProfilePage })))
 const ForbiddenPage = lazy(() => import('./pages/Forbidden').then((m) => ({ default: m.ForbiddenPage })))
 const DashboardPage = lazy(() => import('./pages/Dashboard').then((m) => ({ default: m.DashboardPage })))
 const ProfilePage = lazy(() => import('./pages/Profile').then((m) => ({ default: m.ProfilePage })))
@@ -103,6 +104,8 @@ function AppRoutes() {
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/join/:code/:role" element={<JoinApplyPage />} />
+        <Route path="/u/:username" element={<PublicProfilePage />} />
+        <Route path="/@:username" element={<PublicProfilePage />} />
         <Route path="/forbidden" element={<ForbiddenPage />} />
         <Route
           path="/"

@@ -46,12 +46,15 @@ android {
         // Overridden per buildType: debug package vs release app.xani.
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientIdDebug\"")
 
-        // Deep links (https://host/join/CODE and wordmark://join/CODE). The
-        // host comes from the brand web URL, falling back to the API host.
-        val webHost = brand("WEB_BASE_URL", brand("API_BASE_URL", ""))
+        // Custom-scheme deep links (scheme://join/…, scheme://u/…). Domain for
+        // https share links comes from /v1/config (dashboard Website URL) — never
+        // baked here, so a domain move needs no APK rebuild.
+        // Optional DEEP_LINK_HOST enables verified https App Links for one host.
+        val deepHost = brand("DEEP_LINK_HOST", "")
             .removePrefix("https://").removePrefix("http://").substringBefore("/")
-        manifestPlaceholders["deepLinkHost"] = webHost.ifEmpty { "app.invalid" }
+        manifestPlaceholders["deepLinkHost"] = deepHost.ifEmpty { "app.invalid" }
         manifestPlaceholders["deepLinkScheme"] = brand("APP_WORDMARK", appName.lowercase()).lowercase()
+        buildConfigField("String", "APP_LINK_SCHEME", "\"${brand("APP_WORDMARK", appName.lowercase()).lowercase()}\"")
     }
 
     // Media stack for calls/live. `XANI_RTC=1` (env or gradle.properties) compiles

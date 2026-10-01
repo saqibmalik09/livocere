@@ -114,6 +114,13 @@ class PeopleApi internal constructor(private val api: ApiClient) {
         authenticated = true,
     ) { PersonData.from(it.obj("user") ?: JSONObject()) }
 
+    /** Resolve a share-link username to a user id (public, no auth). */
+    suspend fun resolveUsername(username: String): ApiResponse<Long> =
+        api.get(
+            "/v1/public/profile/${username.trim().removePrefix("@")}",
+            authenticated = false,
+        ) { it.id("id") }
+
     /** Who opened my profile this month, latest first. */
     suspend fun visits(cursor: String = "", limit: Int = 30): ApiResponse<VisitPage> = api.get(
         "/v1/profile/visits",

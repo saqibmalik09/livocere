@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { get, post, appName, deviceKey } from '../lib/api'
 import { canEnterConsole, useAuth } from '../lib/auth'
+import { loadAppOpenConfig, tryOpenApp } from '../lib/openApp'
 import { phoneLikeField, normalizePhoneValue, type FormField } from '../lib/roles'
 import { validateAnswers } from '../ui/RoleForm'
 import { Button } from '../ui/Button'
@@ -46,6 +47,10 @@ export function JoinApplyPage() {
       if (!codeNorm || !roleNorm) {
         setLoadErr('This invite link is incomplete.')
         return
+      }
+      const cfg = await loadAppOpenConfig()
+      if (!cancelled) {
+        tryOpenApp(`join/${encodeURIComponent(codeNorm)}/${encodeURIComponent(roleNorm)}`, cfg)
       }
       const r = await get<PublicJoin>(`/v1/public/join/${encodeURIComponent(codeNorm)}/${encodeURIComponent(roleNorm)}`, {
         auth: false,
@@ -208,7 +213,19 @@ export function JoinApplyPage() {
               Submit application
             </Button>
             <p className="muted" style={{ margin: '4px 0 0', fontSize: 13, lineHeight: 1.4 }}>
-              No account sign-in needed. Prefer the app? Open this same link on your phone after installing.
+              Prefer the app?{' '}
+              <button
+                type="button"
+                onClick={() =>
+                  void loadAppOpenConfig().then((cfg) =>
+                    tryOpenApp(`join/${encodeURIComponent(info.code)}/${encodeURIComponent(info.role.slug)}`, cfg),
+                  )
+                }
+                style={{ background: 'none', border: 'none', padding: 0, color: 'var(--accent)', fontWeight: 600, cursor: 'pointer' }}
+              >
+                Open in app
+              </button>
+              . No account sign-in needed to submit here.
             </p>
           </form>
         ) : null}

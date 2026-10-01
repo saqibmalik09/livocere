@@ -52,6 +52,7 @@ type Branding = {
   android_package_name?: string
   android_sha256_certs?: string[]
   android_assetlinks_path?: string
+  app_link_scheme?: string
   fcm: FcmStatus
   firebase_web?: FirebaseWeb
 }
@@ -136,6 +137,7 @@ function SettingsBranding() {
   const [avatarKey, setAvatarKey] = useState('')
   const [androidPackage, setAndroidPackage] = useState('')
   const [androidCerts, setAndroidCerts] = useState('')
+  const [appLinkScheme, setAppLinkScheme] = useState('')
   const faviconRef = useRef<HTMLInputElement>(null)
   const avatarRef = useRef<HTMLInputElement>(null)
 
@@ -152,6 +154,7 @@ function SettingsBranding() {
     setAvatarKey(r.data.default_avatar_key || '')
     setAndroidPackage(r.data.android_package_name || '')
     setAndroidCerts((r.data.android_sha256_certs || []).join('\n'))
+    setAppLinkScheme(r.data.app_link_scheme || '')
   }, [])
 
   useEffect(() => {
@@ -168,6 +171,7 @@ function SettingsBranding() {
       web_url: webUrl.trim(),
       android_package_name: androidPackage.trim(),
       android_sha256_certs: androidCerts,
+      app_link_scheme: appLinkScheme.trim(),
     })
     setBusy(false)
     if (!r.ok) {
@@ -178,6 +182,7 @@ function SettingsBranding() {
     setWebUrl(r.data.web_url || '')
     setAndroidPackage(r.data.android_package_name || '')
     setAndroidCerts((r.data.android_sha256_certs || []).join('\n'))
+    setAppLinkScheme(r.data.app_link_scheme || '')
     await refreshConfig()
     setOk('Branding saved.')
   }
@@ -240,15 +245,23 @@ function SettingsBranding() {
           <Field label="App name" value={appName} onChange={(e) => setAppName(e.target.value)} maxLength={64} required />
           <Field
             label="Website URL"
-            hint="Public site for profile and join links (e.g. https://admin.smilee.online). Must match the host baked into the APK (WEB_BASE_URL). Blank uses APP_WEB_URL."
+            hint="Public site for shared join and profile links (from this dashboard — not baked into the APK). Change domain here anytime."
             placeholder="https://example.com"
             value={webUrl}
             onChange={(e) => setWebUrl(e.target.value)}
             maxLength={200}
           />
           <Field
+            label="App link scheme"
+            hint="Custom URL scheme the APK registers (must match APP_WORDMARK in the white-label build, e.g. xani). Web pages use this to open the installed app."
+            placeholder="xani"
+            value={appLinkScheme}
+            onChange={(e) => setAppLinkScheme(e.target.value.toLowerCase().replace(/[^a-z0-9+.-]/g, ''))}
+            maxLength={32}
+          />
+          <Field
             label="Android package name"
-            hint="applicationId of the installed APK (release: app.xani — debug builds use app.xani.debug). Required for https join links to open the app."
+            hint="applicationId of the installed APK (release: app.xani — debug: app.xani.debug). Used with the scheme to open the app from share links."
             placeholder="app.xani"
             value={androidPackage}
             onChange={(e) => setAndroidPackage(e.target.value)}

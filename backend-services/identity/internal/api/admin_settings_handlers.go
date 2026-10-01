@@ -32,6 +32,7 @@ func (h *handlers) adminBrandingGet(w http.ResponseWriter, _ *http.Request, _ pr
 		"android_package_name":     h.settings.String(settings.KeyAndroidPackageName, ""),
 		"android_sha256_certs":     h.androidSHA256Certs(),
 		"android_assetlinks_path":  "/.well-known/assetlinks.json",
+		"app_link_scheme":          h.appLinkScheme(),
 		"fcm":                      push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
 		"firebase_web":             firebaseWebView(h.settings.FirebaseWebConfigJSON()),
 	})
@@ -57,6 +58,8 @@ type brandingPutReq struct {
 	// AndroidSHA256Certs are signing-cert fingerprints (colon-hex SHA-256).
 	// Pass a JSON array, or a single string with one fingerprint per line.
 	AndroidSHA256Certs any `json:"android_sha256_certs"`
+	// AppLinkScheme is the custom URL scheme the APK registers (e.g. xani).
+	AppLinkScheme *string `json:"app_link_scheme"`
 }
 
 // adminBrandingPut updates branding fields (partial). Cleared image keys use "".
@@ -220,6 +223,27 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 		}
 		h.settings.Put(settings.KeyAndroidSHA256Certs, raw)
 	}
+	if req.AppLinkScheme != nil {
+		scheme := strings.ToLower(strings.TrimSpace(*req.AppLinkScheme))
+		for _, r := range scheme {
+			if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '+' || r == '-' || r == '.') {
+				httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_scheme",
+					"App link scheme must be lowercase letters/digits (e.g. xani)."))
+				return
+			}
+		}
+		if len(scheme) > 32 {
+			httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_scheme",
+				"App link scheme is too long (max 32)."))
+			return
+		}
+		raw, _ := json.Marshal(scheme)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyAppLinkScheme, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyAppLinkScheme, raw)
+	}
 	httpx.WriteJSON(w, http.StatusOK, "Settings saved.", map[string]any{
 		"app_name":              h.settings.AppName(),
 		"web_url":               h.publicWeb(),
@@ -230,6 +254,7 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 		"gift_platform_user_id": h.settings.String(broadcast.KeyPlatformUserID, ""),
 		"android_package_name":  h.settings.String(settings.KeyAndroidPackageName, ""),
 		"android_sha256_certs":  h.androidSHA256Certs(),
+		"app_link_scheme":       h.appLinkScheme(),
 		"fcm":                   push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
 		"firebase_web":          firebaseWebView(h.settings.FirebaseWebConfigJSON()),
 	})

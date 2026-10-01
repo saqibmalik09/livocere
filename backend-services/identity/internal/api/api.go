@@ -134,6 +134,7 @@ func New(d Deps) http.Handler {
 	// Shared role application link: enough to paint the form without signing in.
 	get("/v1/public/join/{code}/{role}", codeLimit, h.publicJoin)
 	post("/v1/public/join/{code}/{role}", signupLimit, h.publicApply)
+	get("/v1/public/profile/{username}", readLimit, h.publicProfile)
 	// Android App Links verification — must also be reachable on the public
 	// website host (nginx proxies /.well-known/assetlinks.json here).
 	get("/.well-known/assetlinks.json", readLimit, h.assetLinks)
