@@ -567,6 +567,7 @@ class Copy(private val lang: String) {
         const val RolesCodePlaceholder = "roles.code_placeholder"
         const val RolesCodeOwner = "roles.code_owner"
         const val RolesPickRole = "roles.pick_role"
+        const val RolesApplyingAs = "roles.applying_as"
         const val RolesNotePlaceholder = "roles.note_placeholder"
         const val RolesApply = "roles.apply"
         const val RolesApplied = "roles.applied"
@@ -574,7 +575,13 @@ class Copy(private val lang: String) {
         const val RolesCodeOpens = "roles.code_opens"
         const val RolesCopied = "roles.copied"
         const val RolesShareCode = "roles.share_code"
+        const val RolesShareLink = "roles.share_link"
         const val RolesShareText = "roles.share_text"
+        const val RolesShareTextRole = "roles.share_text_role"
+        const val RolesShareTextRoleCode = "roles.share_text_role_code"
+        const val RolesSharePickRole = "roles.share_pick_role"
+        const val RolesShareNoRoles = "roles.share_no_roles"
+        const val RolesLinkCopied = "roles.link_copied"
         const val RolesFinance = "roles.finance"
         const val RolesGiftsReceived = "roles.gifts_received"
         const val RolesGiftsSent = "roles.gifts_sent"
@@ -1476,6 +1483,7 @@ private val En = mapOf(
     Copy.RolesCodePlaceholder to "Referral code",
     Copy.RolesCodeOwner to "Code from {name} ({role})",
     Copy.RolesPickRole to "Apply as",
+    Copy.RolesApplyingAs to "Applying as {role}",
     Copy.RolesNotePlaceholder to "Note to your upline (optional)",
     Copy.RolesApply to "Apply",
     Copy.RolesApplied to "Application sent. You'll be notified once it's reviewed.",
@@ -1483,7 +1491,13 @@ private val En = mapOf(
     Copy.RolesCodeOpens to "Onboards: {roles}",
     Copy.RolesCopied to "Code copied",
     Copy.RolesShareCode to "Share",
+    Copy.RolesShareLink to "Share link",
     Copy.RolesShareText to "Use my referral code {code} to join: {link}",
+    Copy.RolesShareTextRole to "Apply as {role} with my code {code}: {link}",
+    Copy.RolesShareTextRoleCode to "Apply as {role} with my referral code {code}",
+    Copy.RolesSharePickRole to "Which role is this invite for?",
+    Copy.RolesShareNoRoles to "This code has no roles to share yet.",
+    Copy.RolesLinkCopied to "Link copied",
     Copy.RolesFinance to "Gifts & earnings",
     Copy.RolesGiftsReceived to "Received",
     Copy.RolesGiftsSent to "Sent",

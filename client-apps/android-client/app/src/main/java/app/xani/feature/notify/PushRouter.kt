@@ -14,8 +14,8 @@ sealed interface PushRoute {
     data class Profile(val userId: Long) : PushRoute
     data class SupportTicket(val ticketId: Long) : PushRoute
     data class RoleRequest(val requestId: Long) : PushRoute
-    /** Referral link tapped: open the join-with-code form prefilled. */
-    data class Join(val code: String) : PushRoute
+    /** Referral link: open join form with code and optional target role. */
+    data class Join(val code: String, val roleSlug: String = "") : PushRoute
     data object Notices : PushRoute
     data object Home : PushRoute
 }
@@ -63,19 +63,21 @@ object PushRouter {
     }
 
     /**
-     * A link the app owns (https://host/join/CODE or scheme://join/CODE)
+     * A link the app owns (https://host/join/CODE[/ROLE] or scheme://join/CODE[/ROLE])
      * becomes a typed route; anything else is ignored.
      */
     fun parseLink(uri: android.net.Uri): PushRoute? {
         val parts = uri.pathSegments.orEmpty()
         val host = uri.host.orEmpty()
-        val code = when {
-            parts.size >= 2 && parts[0] == "join" -> parts[1]
-            host == "join" && parts.isNotEmpty() -> parts[0] // scheme://join/CODE
-            else -> uri.getQueryParameter("code").orEmpty()
-        }.trim().uppercase()
+        val (codeRaw, roleRaw) = when {
+            parts.size >= 2 && parts[0] == "join" -> parts[1] to parts.getOrNull(2).orEmpty()
+            host == "join" && parts.isNotEmpty() -> parts[0] to parts.getOrNull(1).orEmpty() // scheme://join/CODE[/ROLE]
+            else -> uri.getQueryParameter("code").orEmpty() to uri.getQueryParameter("role").orEmpty()
+        }
+        val code = codeRaw.trim().uppercase()
         if (code.length !in 4..32 || !code.all { it.isLetterOrDigit() || it == '-' }) return null
-        return PushRoute.Join(code)
+        val role = roleRaw.trim().lowercase().filter { it.isLetterOrDigit() || it == '-' || it == '_' || it == '.' }
+        return PushRoute.Join(code, role)
     }
 
     /** Called from the activity for launch and re-launch intents. */

@@ -627,6 +627,66 @@ func (s *Service) LookupCode(ctx context.Context, code string) (CodeInfo, error)
 	}, nil
 }
 
+// PublicJoinInfo is the unauthenticated landing payload for a shared
+// application link: enough to render the role's form, nothing sensitive.
+type PublicJoinInfo struct {
+	Code   string           `json:"code"`
+	Role   RoleBrief        `json:"role"`
+	Owner  PublicJoinOwner  `json:"owner"`
+	Fields store.FormFields `json:"fields"`
+}
+
+// PublicJoinOwner is the upline as a candidate may see them on a join link.
+type PublicJoinOwner struct {
+	FullName string `json:"full_name"`
+	Username string `json:"username"`
+	Role     string `json:"role"`
+}
+
+// PublicJoin resolves /join/{code}/{role} for the web and the app deep link.
+// The role must be one the code actually opens; draft/inactive roles refuse.
+func (s *Service) PublicJoin(ctx context.Context, code, roleRef string) (PublicJoinInfo, error) {
+	info, err := s.LookupCode(ctx, code)
+	if err != nil {
+		return PublicJoinInfo{}, err
+	}
+	ref := strings.TrimSpace(roleRef)
+	if ref == "" && len(info.TargetRoles) == 1 {
+		ref = info.TargetRoles[0].Slug
+	}
+	if ref == "" {
+		return PublicJoinInfo{}, httpx.E(http.StatusBadRequest, "role_required", "This link needs a role. Ask for a role-specific invite.")
+	}
+	role, err := s.roleByRef(ref)
+	if err != nil {
+		return PublicJoinInfo{}, err
+	}
+	allowed := false
+	for _, t := range info.TargetRoles {
+		if t.ID == role.ID {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return PublicJoinInfo{}, httpx.E(http.StatusUnprocessableEntity, "code_role_mismatch",
+			"That invite does not open this role.")
+	}
+	if role.Status != store.RoleActive || !role.Policy.Recruitment.ReferralApply {
+		return PublicJoinInfo{}, httpx.E(http.StatusConflict, "role_inactive", "That role is not accepting applications right now.")
+	}
+	fields := role.Form
+	if fields == nil {
+		fields = store.FormFields{}
+	}
+	return PublicJoinInfo{
+		Code:   info.Code,
+		Role:   s.roleBrief(role.ID),
+		Owner:  PublicJoinOwner{FullName: info.Owner.FullName, Username: info.Owner.Username, Role: info.Membership.Role.Title},
+		Fields: fields,
+	}, nil
+}
+
 func parseCursor(c string) int64 {
 	c = strings.TrimSpace(c)
 	if c == "" {

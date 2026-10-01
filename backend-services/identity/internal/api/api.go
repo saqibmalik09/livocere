@@ -131,6 +131,9 @@ func New(d Deps) http.Handler {
 	get("/v1/banners", readLimit, h.publicBanners)
 	get("/v1/countries", readLimit, h.countries)
 	get("/v1/countries/resolve", readLimit, h.resolveCountry)
+	// Shared role application link: enough to paint the form without signing in.
+	get("/v1/public/join/{code}/{role}", codeLimit, h.publicJoin)
+	post("/v1/public/join/{code}/{role}", signupLimit, h.publicApply)
 
 	// Help centre articles + support tickets (report a problem).
 	get("/v1/help/articles", readLimit, h.authed(h.helpArticlesList))

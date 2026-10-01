@@ -122,11 +122,12 @@ object MediaConfig {
         return "$base/@$username"
     }
 
-    /** Public link that opens the join form with a referral code prefilled. */
-    fun joinLink(code: String): String {
+    /** Public link that opens the join form for a specific role under a referral code. */
+    fun joinLink(code: String, roleSlug: String = ""): String {
         val base = webBaseUrl
         if (base.isEmpty() || code.isEmpty()) return ""
-        return "$base/join/$code"
+        val slug = roleSlug.trim().trim('/')
+        return if (slug.isEmpty()) "$base/join/$code" else "$base/join/$code/$slug"
     }
 
     /** Re-reads config. Collapses concurrent callers. */

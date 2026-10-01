@@ -149,7 +149,7 @@ fun MainShell() {
             is PushRoute.Join -> {
                 PersonRouter.clear()
                 go(MainTab.Profile)
-                RolesRouter.openJoin(route.code)
+                RolesRouter.openJoin(route.code, route.roleSlug)
             }
             is PushRoute.Live -> {
                 PersonRouter.clear()

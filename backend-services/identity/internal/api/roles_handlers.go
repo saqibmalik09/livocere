@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"xani.dev/identity/internal/auth"
 	"xani.dev/identity/internal/roles"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
@@ -680,6 +681,54 @@ func (h *handlers) referralLookup(w http.ResponseWriter, r *http.Request, _ prin
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", out)
+}
+
+// publicJoin: GET /v1/public/join/{code}/{role} — unauthenticated landing for
+// a shared application link (web when the app is not installed).
+func (h *handlers) publicJoin(w http.ResponseWriter, r *http.Request) {
+	out, err := h.roles.PublicJoin(r.Context(), r.PathValue("code"), r.PathValue("role"))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", out)
+}
+
+// publicApply: POST /v1/public/join/{code}/{role} — submit without signing in.
+// Finds or creates a passwordless account from email + name, then opens the
+// same apply request an authenticated client would.
+func (h *handlers) publicApply(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Email     string         `json:"email"`
+		FullName  string         `json:"full_name"`
+		Phone     string         `json:"phone"`
+		Note      string         `json:"note"`
+		Form      map[string]any `json:"form"`
+		DeviceKey string         `json:"device_key"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	userID, err := h.svc.EnsureApplicant(r.Context(), auth.EnsureApplicantInput{
+		Email: req.Email, FullName: req.FullName, Phone: req.Phone, DeviceKey: req.DeviceKey,
+	})
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	out, err := h.roles.Apply(r.Context(), roles.Actor{UserID: userID}, roles.ApplyInput{
+		RoleRef:        r.PathValue("role"),
+		ReferralCode:   r.PathValue("code"),
+		Note:           req.Note,
+		Form:           req.Form,
+		IdempotencyKey: idem(r),
+	})
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Application sent. You will be notified once it is reviewed.", out)
 }
 
 func (h *handlers) requestsInbox(w http.ResponseWriter, r *http.Request, p principal) {

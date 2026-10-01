@@ -209,13 +209,16 @@ function MyRequestRow({ r, onChanged, onError }: { r: RequestView; onChanged: (v
 
 function ReferralCodes({ codes }: { codes: ReferralCodeView[] }) {
   const [copied, setCopied] = useState('')
-  const copy = async (code: string) => {
+  const origin = typeof window !== 'undefined' ? window.location.origin : ''
+  const copyLink = async (code: string, roleSlug: string, roleTitle: string) => {
+    const link = `${origin}/join/${encodeURIComponent(code)}/${encodeURIComponent(roleSlug)}`
+    const text = `Apply as ${roleTitle} with my code ${code}: ${link}`
     try {
-      await navigator.clipboard.writeText(code)
-      setCopied(code)
+      await navigator.clipboard.writeText(text)
+      setCopied(`${code}:${roleSlug}`)
       window.setTimeout(() => setCopied(''), 1500)
     } catch {
-      window.prompt('Copy your code:', code)
+      window.prompt('Copy this invite link:', text)
     }
   }
   return (
@@ -227,18 +230,24 @@ function ReferralCodes({ codes }: { codes: ReferralCodeView[] }) {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {codes.map((c) => (
-            <div key={c.code} className="role-row" style={{ cursor: 'default', alignItems: 'flex-start' }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
+            <div key={c.code} className="role-row" style={{ cursor: 'default', alignItems: 'flex-start', flexDirection: 'column', gap: 8 }}>
+              <div style={{ width: '100%' }}>
                 <div className="role-row-title" style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', letterSpacing: 1 }}>{c.code}</div>
                 <div className="role-row-meta">
-                  As {c.role.title} · people who redeem it apply for{' '}
-                  {c.target_roles.length ? c.target_roles.map((t) => t.title).join(', ') : 'nothing yet (no child roles set)'} and land under you after
-                  your approval.
+                  As {c.role.title} · share a role-specific link so the form opens for that role.
                 </div>
               </div>
-              <Button size="sm" variant="secondary" onClick={() => void copy(c.code)}>
-                {copied === c.code ? 'Copied' : 'Copy'}
-              </Button>
+              {(c.target_roles || []).length === 0 ? (
+                <p className="muted" style={{ margin: 0, fontSize: 13 }}>No recruitable roles on this code yet.</p>
+              ) : (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {c.target_roles.map((t) => (
+                    <Button key={t.slug} size="sm" variant="secondary" onClick={() => void copyLink(c.code, t.slug, t.title)}>
+                      {copied === `${c.code}:${t.slug}` ? 'Copied' : `Share ${t.title}`}
+                    </Button>
+                  ))}
+                </div>
+              )}
             </div>
           ))}
         </div>
