@@ -20,10 +20,12 @@ const (
 	FieldDropdown = "dropdown"
 	FieldCountry  = "country"
 	FieldPhone    = "phone"
+	// FieldWhatsApp is a phone number meant for WhatsApp; same rules as phone.
+	FieldWhatsApp = "whatsapp"
 )
 
 // FieldTypes is the closed vocabulary, in display order.
-var FieldTypes = []string{FieldText, FieldTextarea, FieldNumber, FieldDropdown, FieldCountry, FieldPhone}
+var FieldTypes = []string{FieldText, FieldTextarea, FieldNumber, FieldDropdown, FieldCountry, FieldPhone, FieldWhatsApp}
 
 // FormField is one input on a role's application form.
 //
@@ -132,7 +134,7 @@ func (f FormFields) Normalize() (FormFields, error) {
 			}
 		case FieldNumber:
 			fld.Options = nil
-		default: // country, phone
+		default: // country, phone, whatsapp
 			fld.Options = nil
 			fld.Min, fld.Max = nil, nil
 		}
@@ -187,9 +189,56 @@ type ErrFormAnswer struct {
 func (e ErrFormAnswer) Error() string { return e.Msg }
 
 var (
-	phoneRe   = regexp.MustCompile(`^\+?[0-9][0-9 ()-]{5,19}$`)
-	countryRe = regexp.MustCompile(`^[A-Z]{2}$`)
+	// Digits after optional +, 7–15 total (E.164). Formatting chars are stripped first.
+	phoneDigitsRe = regexp.MustCompile(`^\+?[1-9]\d{6,14}$`)
+	countryRe     = regexp.MustCompile(`^[A-Z]{2}$`)
 )
+
+// NormalizePhoneValue strips common formatting and validates E.164-ish length.
+// Returns the compact form (leading + kept when present) or an empty string when invalid.
+func NormalizePhoneValue(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", false
+	}
+	var b strings.Builder
+	for i, r := range s {
+		switch {
+		case r == '+' && i == 0 && b.Len() == 0:
+			b.WriteByte('+')
+		case r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r == ' ' || r == '-' || r == '(' || r == ')' || r == '.' || r == '\u00a0':
+			// ignore formatting
+		default:
+			return "", false // letters, trailing ')', etc.
+		}
+	}
+	out := b.String()
+	if !phoneDigitsRe.MatchString(out) {
+		return "", false
+	}
+	return out, true
+}
+
+// phoneLike reports fields that must hold a phone/WhatsApp number even when
+// older forms stored them as free text (key/label heuristics).
+func phoneLike(fld FormField) bool {
+	switch fld.Type {
+	case FieldPhone, FieldWhatsApp:
+		return true
+	}
+	k := strings.ToLower(fld.Key)
+	switch k {
+	case "phone", "mobile", "whatsapp", "wa", "tel", "cellphone", "cell":
+		return true
+	}
+	if strings.Contains(k, "whatsapp") || strings.Contains(k, "phone") || strings.HasSuffix(k, "_wa") {
+		return true
+	}
+	label := strings.ToLower(fld.Label)
+	return strings.Contains(label, "whatsapp") || strings.Contains(label, "wa number")
+}
 
 // Validate checks a candidate's answers against the form and returns the
 // cleaned answers (trimmed strings, numbers as float64, countries upper
@@ -207,6 +256,14 @@ func (f FormFields) Validate(answers map[string]any) (json.RawMessage, error) {
 			if fld.Required {
 				return nil, ErrFormAnswer{fld.Key, fmt.Sprintf("“%s” is required.", fld.Label)}
 			}
+			continue
+		}
+		if phoneLike(fld) {
+			compact, ok := NormalizePhoneValue(str)
+			if !ok {
+				return nil, ErrFormAnswer{fld.Key, fmt.Sprintf("“%s” must be a valid phone number with country code (digits only, e.g. +923001234567).", fld.Label)}
+			}
+			clean[fld.Key] = compact
 			continue
 		}
 		switch fld.Type {
@@ -251,12 +308,6 @@ func (f FormFields) Validate(answers map[string]any) (json.RawMessage, error) {
 				return nil, ErrFormAnswer{fld.Key, fmt.Sprintf("Pick a country for “%s”.", fld.Label)}
 			}
 			clean[fld.Key] = code
-		case FieldPhone:
-			compact := strings.Join(strings.Fields(str), " ")
-			if !phoneRe.MatchString(compact) {
-				return nil, ErrFormAnswer{fld.Key, fmt.Sprintf("“%s” must be a valid phone number with country code.", fld.Label)}
-			}
-			clean[fld.Key] = compact
 		}
 	}
 	if len(clean) == 0 {

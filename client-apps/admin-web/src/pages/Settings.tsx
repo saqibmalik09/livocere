@@ -49,6 +49,9 @@ type Branding = {
   favicon_key: string
   default_avatar_key: string
   referral_code_length: number
+  android_package_name?: string
+  android_sha256_certs?: string[]
+  android_assetlinks_path?: string
   fcm: FcmStatus
   firebase_web?: FirebaseWeb
 }
@@ -131,6 +134,8 @@ function SettingsBranding() {
   const [webUrl, setWebUrl] = useState('')
   const [faviconKey, setFaviconKey] = useState('')
   const [avatarKey, setAvatarKey] = useState('')
+  const [androidPackage, setAndroidPackage] = useState('')
+  const [androidCerts, setAndroidCerts] = useState('')
   const faviconRef = useRef<HTMLInputElement>(null)
   const avatarRef = useRef<HTMLInputElement>(null)
 
@@ -145,6 +150,8 @@ function SettingsBranding() {
     setWebUrl(r.data.web_url || '')
     setFaviconKey(r.data.favicon_key || '')
     setAvatarKey(r.data.default_avatar_key || '')
+    setAndroidPackage(r.data.android_package_name || '')
+    setAndroidCerts((r.data.android_sha256_certs || []).join('\n'))
   }, [])
 
   useEffect(() => {
@@ -159,6 +166,8 @@ function SettingsBranding() {
     const r = await put<Branding>('/v1/admin/settings', {
       app_name: appName.trim(),
       web_url: webUrl.trim(),
+      android_package_name: androidPackage.trim(),
+      android_sha256_certs: androidCerts,
     })
     setBusy(false)
     if (!r.ok) {
@@ -167,6 +176,8 @@ function SettingsBranding() {
     }
     setAppName(r.data.app_name || '')
     setWebUrl(r.data.web_url || '')
+    setAndroidPackage(r.data.android_package_name || '')
+    setAndroidCerts((r.data.android_sha256_certs || []).join('\n'))
     await refreshConfig()
     setOk('Branding saved.')
   }
@@ -229,11 +240,29 @@ function SettingsBranding() {
           <Field label="App name" value={appName} onChange={(e) => setAppName(e.target.value)} maxLength={64} required />
           <Field
             label="Website URL"
-            hint="Public site for profile and join links (e.g. https://yoursite.com/join/ABC/agent). Blank uses the server APP_WEB_URL."
+            hint="Public site for profile and join links (e.g. https://admin.smilee.online). Must match the host baked into the APK (WEB_BASE_URL). Blank uses APP_WEB_URL."
             placeholder="https://example.com"
             value={webUrl}
             onChange={(e) => setWebUrl(e.target.value)}
             maxLength={200}
+          />
+          <Field
+            label="Android package name"
+            hint="applicationId of the installed APK (release: app.xani — debug builds use app.xani.debug). Required for https join links to open the app."
+            placeholder="app.xani"
+            value={androidPackage}
+            onChange={(e) => setAndroidPackage(e.target.value)}
+            maxLength={120}
+          />
+          <TextArea
+            label="Android SHA-256 signing fingerprints"
+            hint={`One per line. App Links need SHA-256 (not SHA-1). Debug/sideload keystore fingerprint:\nAD:E4:6B:58:DE:E3:5A:53:40:65:40:9C:92:D7:40:5F:87:EC:3B:F3:EA:C3:C9:83:C3:A5:3A:88:6D:4E:57:59\nAfter save, open ${(webUrl || (typeof window !== 'undefined' ? window.location.origin : '')).replace(/\/$/, '')}/.well-known/assetlinks.json — it must list your package + fingerprint.`}
+            value={androidCerts}
+            onChange={(e) => setAndroidCerts(e.target.value)}
+            placeholder="AA:BB:CC:… (SHA-256)"
+            disabled={busy}
+            rows={4}
+            style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12, whiteSpace: 'pre-wrap' }}
           />
           <div className="brand-row">
             <div className="brand-pick">

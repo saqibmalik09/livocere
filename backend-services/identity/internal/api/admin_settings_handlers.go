@@ -22,15 +22,18 @@ const maxFCMBody = 64 << 10 // service-account JSON is a few KiB
 // Private keys are never returned — only whether FCM is configured.
 func (h *handlers) adminBrandingGet(w http.ResponseWriter, _ *http.Request, _ principal) {
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
-		"app_name":              h.settings.AppName(),
-		"web_url":               h.publicWeb(),
-		"favicon_key":           h.settings.FaviconKey(),
-		"default_avatar_key":    h.settings.DefaultAvatarKey(),
-		"referral_code_length":  h.settings.ReferralCodeLength(),
-		"gift_receiver_bps":     h.settings.Int(broadcast.KeyReceiverBps, 9_000),
-		"gift_platform_user_id": h.settings.String(broadcast.KeyPlatformUserID, ""),
-		"fcm":                   push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
-		"firebase_web":          firebaseWebView(h.settings.FirebaseWebConfigJSON()),
+		"app_name":                 h.settings.AppName(),
+		"web_url":                  h.publicWeb(),
+		"favicon_key":              h.settings.FaviconKey(),
+		"default_avatar_key":       h.settings.DefaultAvatarKey(),
+		"referral_code_length":     h.settings.ReferralCodeLength(),
+		"gift_receiver_bps":        h.settings.Int(broadcast.KeyReceiverBps, 9_000),
+		"gift_platform_user_id":    h.settings.String(broadcast.KeyPlatformUserID, ""),
+		"android_package_name":     h.settings.String(settings.KeyAndroidPackageName, ""),
+		"android_sha256_certs":     h.androidSHA256Certs(),
+		"android_assetlinks_path":  "/.well-known/assetlinks.json",
+		"fcm":                      push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
+		"firebase_web":             firebaseWebView(h.settings.FirebaseWebConfigJSON()),
 	})
 }
 
@@ -48,6 +51,12 @@ type brandingPutReq struct {
 	// GiftPlatformUserID is the account the platform cut is booked to ("" =
 	// first superadmin).
 	GiftPlatformUserID *string `json:"gift_platform_user_id"`
+	// AndroidPackageName is the applicationId of the APK that should open
+	// https://{web}/join/... links (e.g. app.xani). Empty disables App Links.
+	AndroidPackageName *string `json:"android_package_name"`
+	// AndroidSHA256Certs are signing-cert fingerprints (colon-hex SHA-256).
+	// Pass a JSON array, or a single string with one fingerprint per line.
+	AndroidSHA256Certs any `json:"android_sha256_certs"`
 }
 
 // adminBrandingPut updates branding fields (partial). Cleared image keys use "".
@@ -147,6 +156,70 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 		}
 		h.settings.Put(broadcast.KeyPlatformUserID, raw)
 	}
+	if req.AndroidPackageName != nil {
+		pkg := strings.TrimSpace(*req.AndroidPackageName)
+		if pkg != "" && !androidPackageRe.MatchString(pkg) {
+			httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_package",
+				"Android package name looks invalid (e.g. app.xani)."))
+			return
+		}
+		raw, _ := json.Marshal(pkg)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyAndroidPackageName, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyAndroidPackageName, raw)
+	}
+	if req.AndroidSHA256Certs != nil {
+		var certs []string
+		switch v := req.AndroidSHA256Certs.(type) {
+		case string:
+			parsed, err := parseAndroidCertsInput(v)
+			if err != nil {
+				httpx.WriteError(w, err)
+				return
+			}
+			certs = parsed
+		case []any:
+			var b strings.Builder
+			for _, item := range v {
+				if s, ok := item.(string); ok {
+					b.WriteString(s)
+					b.WriteByte('\n')
+				}
+			}
+			parsed, err := parseAndroidCertsInput(b.String())
+			if err != nil {
+				httpx.WriteError(w, err)
+				return
+			}
+			certs = parsed
+		case nil:
+			certs = nil
+		default:
+			// JSON array decoded as []string via re-marshal
+			blob, _ := json.Marshal(v)
+			var list []string
+			if json.Unmarshal(blob, &list) == nil {
+				parsed, err := parseAndroidCertsInput(strings.Join(list, "\n"))
+				if err != nil {
+					httpx.WriteError(w, err)
+					return
+				}
+				certs = parsed
+			} else {
+				httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_sha256",
+					"android_sha256_certs must be a string or string array."))
+				return
+			}
+		}
+		raw, _ := json.Marshal(certs)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyAndroidSHA256Certs, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyAndroidSHA256Certs, raw)
+	}
 	httpx.WriteJSON(w, http.StatusOK, "Settings saved.", map[string]any{
 		"app_name":              h.settings.AppName(),
 		"web_url":               h.publicWeb(),
@@ -155,6 +228,8 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 		"referral_code_length":  h.settings.ReferralCodeLength(),
 		"gift_receiver_bps":     h.settings.Int(broadcast.KeyReceiverBps, 9_000),
 		"gift_platform_user_id": h.settings.String(broadcast.KeyPlatformUserID, ""),
+		"android_package_name":  h.settings.String(settings.KeyAndroidPackageName, ""),
+		"android_sha256_certs":  h.androidSHA256Certs(),
 		"fcm":                   push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
 		"firebase_web":          firebaseWebView(h.settings.FirebaseWebConfigJSON()),
 	})

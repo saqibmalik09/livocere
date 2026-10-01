@@ -55,7 +55,7 @@ export type Policy = {
 }
 
 /** Field types a role's application form may use (server vocabulary). */
-export type FieldType = 'text' | 'textarea' | 'number' | 'dropdown' | 'country' | 'phone'
+export type FieldType = 'text' | 'textarea' | 'number' | 'dropdown' | 'country' | 'phone' | 'whatsapp'
 
 export const FIELD_TYPES: { id: FieldType; label: string; hint: string }[] = [
   { id: 'text', label: 'Short text', hint: 'One line — name, ID number, bank account…' },
@@ -63,8 +63,40 @@ export const FIELD_TYPES: { id: FieldType; label: string; hint: string }[] = [
   { id: 'number', label: 'Number', hint: 'Digits only, with an optional min / max value.' },
   { id: 'dropdown', label: 'Dropdown', hint: 'Pick one of the options you list.' },
   { id: 'country', label: 'Country', hint: 'Country picker (stored as ISO code).' },
-  { id: 'phone', label: 'Phone / WhatsApp', hint: 'Phone number with country code.' },
+  { id: 'phone', label: 'Phone', hint: 'E.164 phone with country code, e.g. +923001234567.' },
+  { id: 'whatsapp', label: 'WhatsApp', hint: 'Same rules as phone — digits with country code.' },
 ]
+
+/** Normalize/validate a phone or WhatsApp answer (mirrors server). */
+export function normalizePhoneValue(raw: string): string | null {
+  const s = raw.trim()
+  if (!s) return null
+  let out = ''
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]
+    if (ch === '+' && i === 0 && out.length === 0) {
+      out += '+'
+      continue
+    }
+    if (ch >= '0' && ch <= '9') {
+      out += ch
+      continue
+    }
+    if (ch === ' ' || ch === '-' || ch === '(' || ch === ')' || ch === '.' || ch === '\u00a0') continue
+    return null
+  }
+  if (!/^\+?[1-9]\d{6,14}$/.test(out)) return null
+  return out
+}
+
+export function phoneLikeField(f: FormField): boolean {
+  if (f.type === 'phone' || f.type === 'whatsapp') return true
+  const k = (f.key || '').toLowerCase()
+  if (['phone', 'mobile', 'whatsapp', 'wa', 'tel', 'cellphone', 'cell'].includes(k)) return true
+  if (k.includes('whatsapp') || k.includes('phone') || k.endsWith('_wa')) return true
+  const label = (f.label || '').toLowerCase()
+  return label.includes('whatsapp') || label.includes('wa number')
+}
 
 /**
  * One input on a role's application form. min/max are character counts for

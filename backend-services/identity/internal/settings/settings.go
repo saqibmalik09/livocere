@@ -22,6 +22,10 @@ const (
 	KeyAppWebURL            = "app.web_url"
 	KeyFaviconKey           = "app.favicon_key"
 	KeyDefaultAvatarKey     = "app.default_avatar_key"
+	// Android App Links (Digital Asset Links). Served at /.well-known/assetlinks.json
+	// on the public website host so https://host/join/... opens the installed APK.
+	KeyAndroidPackageName = "android.package_name"
+	KeyAndroidSHA256Certs = "android.sha256_certs" // JSON array of colon-hex SHA-256 fingerprints
 	KeyMaxAccountsPerDevice = "auth.max_accounts_per_device"
 	KeySignupEnabled        = "auth.signup_enabled"
 	KeyGoogleEnabled        = "auth.google_enabled"
@@ -143,6 +147,17 @@ func (c *Cache) DefaultAvatarKey() string { return c.str(KeyDefaultAvatarKey, ""
 
 // String reads an arbitrary string setting, for keys without a named accessor.
 func (c *Cache) String(key, def string) string { return c.str(key, def) }
+
+// StringList reads a JSON string-array setting.
+func (c *Cache) StringList(key string) []string {
+	if v, ok := c.raw(key); ok {
+		var list []string
+		if json.Unmarshal(v, &list) == nil {
+			return list
+		}
+	}
+	return nil
+}
 
 // Int reads an arbitrary integer setting.
 func (c *Cache) Int(key string, def int) int { return c.num(key, def) }

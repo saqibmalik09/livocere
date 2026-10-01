@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { get, post, appName, deviceKey } from '../lib/api'
 import { canEnterConsole, useAuth } from '../lib/auth'
-import type { FormField } from '../lib/roles'
+import { phoneLikeField, normalizePhoneValue, type FormField } from '../lib/roles'
+import { validateAnswers } from '../ui/RoleForm'
 import { Button } from '../ui/Button'
 import { Field } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
@@ -79,6 +80,19 @@ export function JoinApplyPage() {
     setError('')
     setOk('')
     setFieldErrors({})
+    const local = validateAnswers(fields, answers)
+    if (Object.keys(local).length) {
+      setFieldErrors(local)
+      setBusy(false)
+      setError('Fix the highlighted fields and try again.')
+      return
+    }
+    const form: Record<string, string> = { ...answers }
+    for (const f of fields) {
+      if (!phoneLikeField(f)) continue
+      const n = normalizePhoneValue(form[f.key] || '')
+      if (n) form[f.key] = n
+    }
     const r = await post(
       `/v1/public/join/${encodeURIComponent(info.code)}/${encodeURIComponent(info.role.slug)}`,
       {
@@ -86,7 +100,7 @@ export function JoinApplyPage() {
         full_name: fullName.trim(),
         phone: phone.trim() || undefined,
         note: note.trim(),
-        form: answers,
+        form,
         device_key: deviceKey(),
       },
       { auth: false },
@@ -172,11 +186,15 @@ export function JoinApplyPage() {
               <Field
                 key={f.key}
                 label={f.label + (f.required ? ' *' : '')}
-                hint={f.hint || undefined}
+                hint={
+                  phoneLikeField(f)
+                    ? f.hint || 'Include country code, e.g. +923001234567'
+                    : f.hint || undefined
+                }
                 error={fieldErrors[f.key]}
                 value={answers[f.key] || ''}
                 onChange={(e) => setAnswers((prev) => ({ ...prev, [f.key]: e.target.value }))}
-                type={f.type === 'number' ? 'number' : 'text'}
+                type={f.type === 'number' ? 'number' : phoneLikeField(f) ? 'tel' : 'text'}
                 required={f.required}
               />
             ))}

@@ -225,6 +225,7 @@ object FormFieldType {
     const val DROPDOWN = "dropdown"
     const val COUNTRY = "country"
     const val PHONE = "phone"
+    const val WHATSAPP = "whatsapp"
 }
 
 /**
