@@ -556,6 +556,59 @@ class Copy(private val lang: String) {
         const val BlockedChatsHint = "blocked.chats_hint"
         const val BlockedLiveHint = "blocked.live_hint"
         const val BlockedEmpty = "blocked.empty"
+        const val RolesTitle = "roles.title"
+        const val RolesTabMine = "roles.tab_mine"
+        const val RolesTabRequests = "roles.tab_requests"
+        const val RolesTabApprovals = "roles.tab_approvals"
+        const val RolesMineEmpty = "roles.mine_empty"
+        const val RolesJoinTitle = "roles.join_title"
+        const val RolesJoinHint = "roles.join_hint"
+        const val RolesCodePlaceholder = "roles.code_placeholder"
+        const val RolesCodeOwner = "roles.code_owner"
+        const val RolesPickRole = "roles.pick_role"
+        const val RolesNotePlaceholder = "roles.note_placeholder"
+        const val RolesApply = "roles.apply"
+        const val RolesApplied = "roles.applied"
+        const val RolesMyCodes = "roles.my_codes"
+        const val RolesCodeOpens = "roles.code_opens"
+        const val RolesCopied = "roles.copied"
+        const val RolesShareCode = "roles.share_code"
+        const val RolesUpline = "roles.upline"
+        const val RolesTopOfTree = "roles.top_of_tree"
+        const val RolesDownline = "roles.downline"
+        const val RolesDirect = "roles.direct"
+        const val RolesWhole = "roles.whole"
+        const val RolesDownlineEmpty = "roles.downline_empty"
+        const val RolesDirectCount = "roles.direct_count"
+        const val RolesRequestsEmpty = "roles.requests_empty"
+        const val RolesApprovalsEmpty = "roles.approvals_empty"
+        const val RolesApprove = "roles.approve"
+        const val RolesReject = "roles.reject"
+        const val RolesCancel = "roles.cancel"
+        const val RolesReasonPlaceholder = "roles.reason_placeholder"
+        const val RolesReasonRequired = "roles.reason_required"
+        const val RolesDecided = "roles.decided"
+        const val RolesRequestedBy = "roles.requested_by"
+        const val RolesWaiting = "roles.waiting"
+        const val RolesExpires = "roles.expires"
+        const val RolesStatusActive = "roles.status_active"
+        const val RolesStatusSuspended = "roles.status_suspended"
+        const val RolesStatusRevoked = "roles.status_revoked"
+        const val RolesStatusBlocked = "roles.status_blocked"
+        const val RolesReqPending = "roles.req_pending"
+        const val RolesReqApproved = "roles.req_approved"
+        const val RolesReqRejected = "roles.req_rejected"
+        const val RolesReqCancelled = "roles.req_cancelled"
+        const val RolesReqExpired = "roles.req_expired"
+        const val RolesKindAssign = "roles.kind_assign"
+        const val RolesKindApply = "roles.kind_apply"
+        const val RolesKindTransfer = "roles.kind_transfer"
+        const val RolesKindRevoke = "roles.kind_revoke"
+        const val RolesKindReactivate = "roles.kind_reactivate"
+        const val RolesNoticeRequest = "roles.notice_request"
+        const val RolesNoticeDecision = "roles.notice_decision"
+        const val RolesNoticeChange = "roles.notice_change"
+        const val RolesLoadFailed = "roles.load_failed"
         const val ProfileSupportLegal = "profile.support_legal"
         const val ProfileLocationContacts = "profile.location_contacts"
         const val ProfileVersion = "profile.version"
@@ -1354,6 +1407,59 @@ private val En = mapOf(
     Copy.BlockedChatsHint to "You can't message or call each other.",
     Copy.BlockedLiveHint to "They can't join your live broadcasts.",
     Copy.BlockedEmpty to "No blocked accounts",
+    Copy.RolesTitle to "My roles",
+    Copy.RolesTabMine to "Roles",
+    Copy.RolesTabRequests to "Requests",
+    Copy.RolesTabApprovals to "Approvals",
+    Copy.RolesMineEmpty to "You don't hold a role yet. Got a referral code? Enter it below.",
+    Copy.RolesJoinTitle to "Join with a referral code",
+    Copy.RolesJoinHint to "The person who gave you the code becomes your upline and approves your application.",
+    Copy.RolesCodePlaceholder to "Referral code",
+    Copy.RolesCodeOwner to "Code from {name} ({role})",
+    Copy.RolesPickRole to "Apply as",
+    Copy.RolesNotePlaceholder to "Note to your upline (optional)",
+    Copy.RolesApply to "Apply",
+    Copy.RolesApplied to "Application sent. You'll be notified once it's reviewed.",
+    Copy.RolesMyCodes to "My referral codes",
+    Copy.RolesCodeOpens to "Onboards: {roles}",
+    Copy.RolesCopied to "Code copied",
+    Copy.RolesShareCode to "Share",
+    Copy.RolesUpline to "Upline",
+    Copy.RolesTopOfTree to "Top of the tree",
+    Copy.RolesDownline to "Downline",
+    Copy.RolesDirect to "Direct",
+    Copy.RolesWhole to "Everyone",
+    Copy.RolesDownlineEmpty to "Nobody under you yet. Share your referral code.",
+    Copy.RolesDirectCount to "{n} direct",
+    Copy.RolesRequestsEmpty to "No requests yet.",
+    Copy.RolesApprovalsEmpty to "Nothing waiting for you.",
+    Copy.RolesApprove to "Approve",
+    Copy.RolesReject to "Reject",
+    Copy.RolesCancel to "Cancel request",
+    Copy.RolesReasonPlaceholder to "Reason (shown to the person)",
+    Copy.RolesReasonRequired to "Add a short reason.",
+    Copy.RolesDecided to "Decided by {name}",
+    Copy.RolesRequestedBy to "Requested by {name}",
+    Copy.RolesWaiting to "Waiting for approval",
+    Copy.RolesExpires to "Expires {when}",
+    Copy.RolesStatusActive to "Active",
+    Copy.RolesStatusSuspended to "Suspended",
+    Copy.RolesStatusRevoked to "Removed",
+    Copy.RolesStatusBlocked to "Blocked",
+    Copy.RolesReqPending to "Pending",
+    Copy.RolesReqApproved to "Approved",
+    Copy.RolesReqRejected to "Rejected",
+    Copy.RolesReqCancelled to "Cancelled",
+    Copy.RolesReqExpired to "Expired",
+    Copy.RolesKindAssign to "Assignment",
+    Copy.RolesKindApply to "Application",
+    Copy.RolesKindTransfer to "Transfer",
+    Copy.RolesKindRevoke to "Removal",
+    Copy.RolesKindReactivate to "Reactivation",
+    Copy.RolesNoticeRequest to "Role request",
+    Copy.RolesNoticeDecision to "Role request decided",
+    Copy.RolesNoticeChange to "Your role changed",
+    Copy.RolesLoadFailed to "Could not load. Check your connection.",
     Copy.ProfileSupportLegal to "Support & Legal",
     Copy.ProfileLocationContacts to "Location & Contacts",
     Copy.ProfileVersion to "{app} v1.0.0",

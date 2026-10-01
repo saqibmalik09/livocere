@@ -36,6 +36,7 @@ import app.xani.feature.profile.PersonProfileScreen
 import app.xani.feature.profile.ProfileScreen
 import app.xani.feature.profile.ProfileStore
 import app.xani.feature.social.PersonRouter
+import app.xani.feature.roles.RolesRouter
 import app.xani.feature.support.SupportRouter
 import app.xani.feature.upload.PostingStrip
 import app.xani.i18n.rememberCopy
@@ -138,6 +139,11 @@ fun MainShell() {
                 go(MainTab.Profile)
                 SupportRouter.openTicket(route.ticketId)
             }
+            is PushRoute.RoleRequest -> {
+                PersonRouter.clear()
+                go(MainTab.Profile)
+                RolesRouter.openRequest(route.requestId)
+            }
             is PushRoute.Live -> {
                 PersonRouter.clear()
                 go(MainTab.Home)
@@ -151,6 +157,15 @@ fun MainShell() {
     val supportTicket by SupportRouter.pending.collectAsState()
     LaunchedEffect(supportTicket) {
         if ((supportTicket ?: 0L) > 0L) {
+            PersonRouter.clear()
+            go(MainTab.Profile)
+        }
+    }
+
+    // Role request / decision notices open the roles screen, which lives under Profile.
+    val roleRequest by RolesRouter.pending.collectAsState()
+    LaunchedEffect(roleRequest) {
+        if (roleRequest != null) {
             PersonRouter.clear()
             go(MainTab.Profile)
         }

@@ -34,6 +34,7 @@ import (
 	"xani.dev/identity/internal/migrations"
 	"xani.dev/identity/internal/notify"
 	"xani.dev/identity/internal/profile"
+	"xani.dev/identity/internal/roles"
 	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/refdata"
 	"xani.dev/identity/internal/settings"
@@ -290,6 +291,13 @@ func serve() error {
 	storySvc := stories.New(stories.Deps{Store: st, Blob: objects, Hub: hub, IDs: ids.Next})
 	storySvc.Run(ctx)
 
+	// Role engine: definitions, memberships (upline/downline), approvals,
+	// referral codes. Sweeps expired requests every five minutes.
+	rolesSvc := roles.New(roles.Deps{
+		Store: st, Ref: ref, Grants: svc.Grants(), Settings: cache, Hub: hub, Push: pushes, IDs: ids.Next,
+	})
+	go rolesSvc.Run(ctx)
+
 	gamesSvc := &games.Service{
 		Profiles:  profiles,
 		Catalog:   games.NewCatalogSource(),
@@ -302,6 +310,7 @@ func serve() error {
 			Auth: svc, Settings: cache, Profiles: profiles, Media: mediaSvc, Chat: chatSvc,
 			Games: gamesSvc, Calls: callSvc, Live: liveSvc, Stories: storySvc, LiveCovers: covers, GiftAssets: giftAssets,
 			Store: st, IDs: ids.Next, Hub: hub, MediaBase: cfg.Media.PublicBase, WebBase: cfg.WebBase, Levels: levelSvc,
+			Roles:          rolesSvc,
 			ReconnectGrace: time.Duration(rtc.ReconnectGraceSec) * time.Second,
 		}),
 		// Header read stays tight so slowloris cannot hold sockets open.

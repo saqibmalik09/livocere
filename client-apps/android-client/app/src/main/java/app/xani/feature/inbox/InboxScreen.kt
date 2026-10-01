@@ -703,6 +703,9 @@ private fun NotifyList(inbox: InboxController, copy: Copy, bottom: androidx.comp
             val title = when (n.kind) {
                 "post_restricted" -> copy.t(Copy.InboxVideoRestrictedTitle)
                 "support_reply" -> copy.t(Copy.InboxSupportRepliedTitle)
+                "role_request" -> n.title.ifBlank { copy.t(Copy.RolesNoticeRequest) }
+                "role_decision" -> n.title.ifBlank { copy.t(Copy.RolesNoticeDecision) }
+                "role_change" -> n.title.ifBlank { copy.t(Copy.RolesNoticeChange) }
                 else -> n.title
             }
             val msg = when (n.kind) {
@@ -713,8 +716,10 @@ private fun NotifyList(inbox: InboxController, copy: Copy, bottom: androidx.comp
                 Modifier
                     .fillMaxWidth()
                     .pressable(onClick = {
-                        if (n.kind == "support_reply" && n.refId > 0L) {
-                            app.xani.feature.support.SupportRouter.openTicket(n.refId)
+                        when (n.kind) {
+                            "support_reply" -> if (n.refId > 0L) app.xani.feature.support.SupportRouter.openTicket(n.refId)
+                            "role_request", "role_decision" -> app.xani.feature.roles.RolesRouter.openRequest(n.refId)
+                            "role_change" -> app.xani.feature.roles.RolesRouter.openHome()
                         }
                     })
                     .padding(horizontal = rdp(20), vertical = rdp(10)),

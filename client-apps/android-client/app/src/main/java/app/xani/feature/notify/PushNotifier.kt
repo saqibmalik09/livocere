@@ -40,7 +40,7 @@ object PushNotifier {
     /** Keys copied from FCM data into the tap intent; nothing else rides along. */
     private val ROUTE_KEYS = listOf(
         PushRouter.EXTRA_DEST, PushRouter.EXTRA_UID, "conv_id", "peer_id", "room_id", "host_id",
-        "post_id", "comment_id", "user_id", "ticket_id", "category", "event_id",
+        "post_id", "comment_id", "user_id", "ticket_id", "category", "event_id", "request_id",
     )
 
     /** Idempotent; runs at process start so a background FCM draw finds its channel. */

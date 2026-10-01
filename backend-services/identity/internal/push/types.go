@@ -115,6 +115,7 @@ var destParams = map[string][]string{
 	"post":           {"post_id", "comment_id"},
 	"profile":        {"user_id"},
 	"support_ticket": {"ticket_id"},
+	"role_request":   {"request_id"},
 	"notices":        {},
 	"home":           {},
 }

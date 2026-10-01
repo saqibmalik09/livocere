@@ -2,17 +2,21 @@
 //
 // The model, in order of authority:
 //
-//  1. A ROLE is only a label with a permission set attached (data, never a Go
-//     enum) — "host", "agency_admin", "country_head". Roles are editable from
-//     the dashboard and new ones can be created without a deploy.
-//  2. A role is held inside a SCOPE: platform-wide, one live room, one agency,
-//     or one country. So the same account can be a plain user globally and an
-//     agency_admin inside agency 42, and a moderator inside live room 77.
-//  3. A permission held at global scope applies everywhere. A permission held
-//     at a specific scope applies only there.
-//  4. A DIRECT grant gives one permission to one account with no role at all.
-//  5. A DIRECT DENY always wins, even against a global admin role. Deny is how
-//     you strip one ability from one account without rebuilding roles.
+//  1. A ROLE is a definition with a permission set attached (data, never a Go
+//     enum) — "host", "agency", "country_head". Roles are editable from the
+//     dashboard and new ones can be created without a deploy.
+//  2. A role is held through a MEMBERSHIP: one row per person × role ×
+//     placement in the organisation tree. The default role ("user") is the
+//     one exception — it is implicit for every account.
+//  3. Every permission a role carries has a REACH: self, direct downlines,
+//     all descendants, or platform. Platform reach behaves like the classic
+//     global grant; anything narrower is only true for targets inside the
+//     membership's subtree, which the roles service checks against the
+//     closure table.
+//  4. A DELEGATION lends a bounded subset of one membership's permissions to
+//     a downline membership for a while. One hop, never re-delegable.
+//  5. A DIRECT grant gives one permission to one account with no role at all.
+//  6. A DIRECT DENY always wins, even against a global admin role.
 //
 // Resolution is cached per account for a few seconds and invalidated on write,
 // because permission checks happen on nearly every authenticated request and
@@ -39,10 +43,25 @@ type scopeKey struct {
 	ID   int64
 }
 
+// MembershipGrant is one membership with the reach of every permission it
+// carries (role permissions plus live delegations received).
+type MembershipGrant struct {
+	ID       int64
+	ParentID int64
+	RootID   int64
+	RoleID   int16
+	RoleSlug string
+	reach    map[int16]int16
+}
+
+// Reach returns how far this membership's permission extends (0 = not held).
+func (m *MembershipGrant) Reach(permID int16) int16 { return m.reach[permID] }
+
 // Grants is one account's resolved access.
 type Grants struct {
-	UserID int64
-	Roles  []store.Grant
+	UserID      int64
+	Roles       []store.Grant
+	Memberships []MembershipGrant
 
 	globalAllow map[int16]struct{}
 	globalDeny  map[int16]struct{}
@@ -97,6 +116,126 @@ func (g *Grants) CanSlug(slug string, scopeType int16, scopeID int64) bool {
 		return false
 	}
 	return g.Can(perm.ID, scopeType, scopeID)
+}
+
+// Platform reports platform-wide authority for a slug (classic global check).
+func (g *Grants) Platform(slug string) bool { return g.CanSlug(slug, store.ScopeGlobal, 0) }
+
+// Denied reports an explicit global deny — reach can never override it.
+func (g *Grants) Denied(permID int16) bool {
+	if g == nil {
+		return true
+	}
+	_, denied := g.globalDeny[permID]
+	return denied
+}
+
+// PermID resolves a slug; false for unknown slugs.
+func (g *Grants) PermID(slug string) (int16, bool) {
+	if g == nil || g.ref == nil {
+		return 0, false
+	}
+	p, ok := g.ref.PermissionBySlug(slug)
+	return p.ID, ok
+}
+
+// HasAny reports whether the account holds the permission at any reach —
+// platform, or through at least one membership. Handlers use it as the coarse
+// gate; the fine target check happens in the roles service against the tree.
+func (g *Grants) HasAny(slug string) bool {
+	if g == nil {
+		return false
+	}
+	id, ok := g.PermID(slug)
+	if !ok || g.Denied(id) {
+		return false
+	}
+	if _, ok := g.globalAllow[id]; ok {
+		return true
+	}
+	for i := range g.Memberships {
+		if g.Memberships[i].reach[id] >= store.ReachSelf {
+			return true
+		}
+	}
+	return false
+}
+
+// ReachSet is the memberships through which a permission is held, grouped by
+// reach, for building scoped list queries.
+type ReachSet struct {
+	Platform    bool
+	Self        []int64 // membership ids where reach == self
+	Direct      []int64 // reach == direct downlines
+	Descendants []int64 // reach == whole subtree
+}
+
+// Empty reports whether the permission is held nowhere.
+func (r ReachSet) Empty() bool {
+	return !r.Platform && len(r.Self) == 0 && len(r.Direct) == 0 && len(r.Descendants) == 0
+}
+
+// TreeRoots returns every membership id that bounds a subtree query (direct
+// and descendants), which is what "show me what I may see" needs.
+func (r ReachSet) TreeRoots() []int64 {
+	out := make([]int64, 0, len(r.Direct)+len(r.Descendants))
+	out = append(out, r.Descendants...)
+	out = append(out, r.Direct...)
+	return out
+}
+
+// ReachFor groups the account's memberships by how far a permission reaches.
+func (g *Grants) ReachFor(slug string) ReachSet {
+	var out ReachSet
+	if g == nil {
+		return out
+	}
+	id, ok := g.PermID(slug)
+	if !ok || g.Denied(id) {
+		return out
+	}
+	if _, ok := g.globalAllow[id]; ok {
+		out.Platform = true
+	}
+	for i := range g.Memberships {
+		m := &g.Memberships[i]
+		switch m.reach[id] {
+		case store.ReachSelf:
+			out.Self = append(out.Self, m.ID)
+		case store.ReachDirect:
+			out.Direct = append(out.Direct, m.ID)
+		case store.ReachDescendants:
+			out.Descendants = append(out.Descendants, m.ID)
+		case store.ReachPlatform:
+			out.Platform = true
+		}
+	}
+	return out
+}
+
+// MembershipIDs lists the account's active membership ids.
+func (g *Grants) MembershipIDs() []int64 {
+	if g == nil {
+		return nil
+	}
+	out := make([]int64, 0, len(g.Memberships))
+	for i := range g.Memberships {
+		out = append(out, g.Memberships[i].ID)
+	}
+	return out
+}
+
+// Membership finds one of the account's memberships by id.
+func (g *Grants) Membership(id int64) (*MembershipGrant, bool) {
+	if g == nil {
+		return nil, false
+	}
+	for i := range g.Memberships {
+		if g.Memberships[i].ID == id {
+			return &g.Memberships[i], true
+		}
+	}
+	return nil, false
 }
 
 // GlobalPermissions lists the platform-wide permission slugs, sorted. This is
@@ -158,6 +297,56 @@ func (g *Grants) ScopedPermissions() []ScopePermissions {
 		}
 		return out[i].ScopeID < out[j].ScopeID
 	})
+	return out
+}
+
+// EffectivePermission is one (slug, reach) pair inside a membership context.
+type EffectivePermission struct {
+	Slug  string `json:"slug"`
+	Reach int16  `json:"reach"`
+}
+
+// MembershipContext is what a client renders for one selectable context:
+// the membership, its role, and exactly what it may do from there.
+type MembershipContext struct {
+	MembershipID int64                 `json:"membership_id,string"`
+	ParentID     int64                 `json:"parent_id,string,omitempty"`
+	RootID       int64                 `json:"root_id,string"`
+	RoleID       int16                 `json:"role_id"`
+	RoleSlug     string                `json:"role_slug"`
+	RoleTitle    string                `json:"role_title"`
+	RoleCode     string                `json:"role_code"`
+	Permissions  []EffectivePermission `json:"permissions"`
+}
+
+// Contexts lists every membership with its effective permissions (denies
+// applied), sorted by role order then id.
+func (g *Grants) Contexts() []MembershipContext {
+	if g == nil {
+		return []MembershipContext{}
+	}
+	out := make([]MembershipContext, 0, len(g.Memberships))
+	for i := range g.Memberships {
+		m := &g.Memberships[i]
+		perms := make([]EffectivePermission, 0, len(m.reach))
+		for id, reach := range m.reach {
+			if _, denied := g.globalDeny[id]; denied {
+				continue
+			}
+			if slug := g.ref.PermissionSlug(id); slug != "" {
+				perms = append(perms, EffectivePermission{Slug: slug, Reach: reach})
+			}
+		}
+		sort.Slice(perms, func(a, b int) bool { return perms[a].Slug < perms[b].Slug })
+		ctx := MembershipContext{
+			MembershipID: m.ID, ParentID: m.ParentID, RootID: m.RootID,
+			RoleID: m.RoleID, RoleSlug: m.RoleSlug, Permissions: perms,
+		}
+		if role, ok := g.ref.RoleByID(m.RoleID); ok {
+			ctx.RoleTitle, ctx.RoleCode = role.Title, role.Code
+		}
+		out = append(out, ctx)
+	}
 	return out
 }
 
@@ -238,6 +427,23 @@ func (e *Engine) Invalidate(userID int64) {
 	e.mu.Unlock()
 }
 
+// InvalidateMany drops several accounts (bulk transfers, role edits).
+func (e *Engine) InvalidateMany(userIDs []int64) {
+	e.mu.Lock()
+	for _, id := range userIDs {
+		delete(e.cache, id)
+	}
+	e.mu.Unlock()
+}
+
+// InvalidateAll empties the cache after a role definition changed: every
+// holder's reach may differ now.
+func (e *Engine) InvalidateAll() {
+	e.mu.Lock()
+	e.cache = make(map[int64]entry)
+	e.mu.Unlock()
+}
+
 func (e *Engine) resolve(ctx context.Context, userID int64) (*Grants, error) {
 	roleGrants, err := e.store.UserGrants(ctx, userID)
 	if err != nil {
@@ -251,6 +457,7 @@ func (e *Engine) resolve(ctx context.Context, userID int64) (*Grants, error) {
 	g := &Grants{
 		UserID:      userID,
 		Roles:       roleGrants,
+		Memberships: make([]MembershipGrant, 0, 2),
 		globalAllow: make(map[int16]struct{}, 32),
 		globalDeny:  make(map[int16]struct{}),
 		scopeAllow:  make(map[scopeKey]map[int16]struct{}),
@@ -258,22 +465,77 @@ func (e *Engine) resolve(ctx context.Context, userID int64) (*Grants, error) {
 		ref:         e.ref,
 	}
 
+	addScoped := func(scopeType int16, scopeID int64, id int16) {
+		key := scopeKey{Type: scopeType, ID: scopeID}
+		set, ok := g.scopeAllow[key]
+		if !ok {
+			set = make(map[int16]struct{}, 8)
+			g.scopeAllow[key] = set
+		}
+		set[id] = struct{}{}
+	}
+
 	for _, rg := range roleGrants {
-		perms := e.ref.RolePermissions(rg.RoleID)
-		if rg.ScopeType == store.ScopeGlobal && rg.ScopeID == 0 {
-			for _, id := range perms {
-				g.globalAllow[id] = struct{}{}
+		role, ok := e.ref.RoleByID(rg.RoleID)
+		if !ok {
+			continue
+		}
+		global := rg.ScopeType == store.ScopeGlobal && rg.ScopeID == 0
+
+		if rg.MembershipID == 0 {
+			// Default role via user_roles: classic behaviour.
+			for _, id := range role.Perms {
+				if global {
+					g.globalAllow[id] = struct{}{}
+				} else {
+					addScoped(rg.ScopeType, rg.ScopeID, id)
+				}
 			}
 			continue
 		}
-		key := scopeKey{Type: rg.ScopeType, ID: rg.ScopeID}
-		set, ok := g.scopeAllow[key]
-		if !ok {
-			set = make(map[int16]struct{}, len(perms))
-			g.scopeAllow[key] = set
+
+		m := MembershipGrant{
+			ID: rg.MembershipID, ParentID: rg.ParentID, RootID: rg.RootID,
+			RoleID: rg.RoleID, RoleSlug: rg.RoleSlug,
+			reach: make(map[int16]int16, len(role.Perms)),
 		}
-		for _, id := range perms {
-			set[id] = struct{}{}
+		for _, id := range role.Perms {
+			reach := role.PermReach[id]
+			if reach == 0 {
+				reach = store.ReachPlatform // legacy rows without reach behave globally
+			}
+			m.reach[id] = reach
+			if reach == store.ReachPlatform {
+				if global {
+					g.globalAllow[id] = struct{}{}
+				} else {
+					addScoped(rg.ScopeType, rg.ScopeID, id)
+				}
+			}
+		}
+		g.Memberships = append(g.Memberships, m)
+	}
+
+	// Delegations received: bounded to the delegated reach, never global.
+	if len(g.Memberships) > 0 {
+		dels, err := e.store.ActiveDelegationsTo(ctx, g.MembershipIDs())
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range dels {
+			m, ok := g.Membership(d.ToMembershipID)
+			if !ok {
+				continue
+			}
+			reach := d.Reach
+			if reach >= store.ReachPlatform {
+				reach = store.ReachDescendants
+			}
+			for _, id := range d.PermissionIDs {
+				if cur := m.reach[id]; cur < reach {
+					m.reach[id] = reach
+				}
+			}
 		}
 	}
 

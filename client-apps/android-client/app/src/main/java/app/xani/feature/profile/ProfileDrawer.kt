@@ -130,6 +130,10 @@ internal fun ProfileDrawer(
                 DrawerRow(copy.t(Copy.ProfileTxnHistory), onClick = { onAction("txn") }) {
                     ProfileIco.Path("M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2", Color(0xFF555555))
                 }
+                DrawerRow(copy.t(Copy.RolesTitle), onClick = { onAction("roles") }) {
+                    // Org chart: one node over two.
+                    ProfileIco.Path("M12 3v5m0 0H7a2 2 0 00-2 2v2m7-4h5a2 2 0 012 2v2M5 12v3m14-3v3M3 15h4v6H3zm14 0h4v6h-4zM10 15h4v6h-4zM12 12v3", Color(0xFF555555))
+                }
 
                 Box(Modifier.fillMaxWidth().padding(top = rdp(4)).height(rdp(1)).background(ProfileTokens.RowLine))
                 SectionLabel(copy.t(Copy.ProfileDrawerCreator))

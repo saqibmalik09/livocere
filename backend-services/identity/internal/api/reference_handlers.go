@@ -84,6 +84,9 @@ func (h *handlers) rbacCatalog(w http.ResponseWriter, r *http.Request, _ princip
 
 	roles := make([]map[string]any, 0, 16)
 	for _, role := range ref.Roles() {
+		if role.Status == store.RoleRetired {
+			continue
+		}
 		slugs := make([]string, 0, len(role.Perms))
 		for _, id := range role.Perms {
 			if slug := ref.PermissionSlug(id); slug != "" {
@@ -97,12 +100,14 @@ func (h *handlers) rbacCatalog(w http.ResponseWriter, r *http.Request, _ princip
 			}
 		}
 		roles = append(roles, map[string]any{
-			"id": role.ID, "slug": role.Slug, "name": role.Name,
+			"id": role.ID, "uid": role.UID, "code": role.Code, "slug": role.Slug,
+			"name": role.Title, "title": role.Title, "status": role.Status,
 			"scope": role.Scope, "is_system": role.IsSystem,
-			"parent_role_id":            role.ParentRoleID,
-			"permissions":               slugs,
-			"referral_target_role_ids":  role.ReferralTargets,
-			"referral_target_slugs":     targetSlugs,
+			"parent_role_id":           role.ParentRoleID,
+			"permissions":              slugs,
+			"referral_target_role_ids": role.ReferralTargets,
+			"referral_target_slugs":    targetSlugs,
+			"child_role_ids":           role.ReferralTargets,
 		})
 	}
 
@@ -131,39 +136,6 @@ func (h *handlers) userAccess(w http.ResponseWriter, r *http.Request, _ principa
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", access)
-}
-
-type roleGrantRequest struct {
-	Role      string `json:"role"`       // role slug
-	ScopeType int16  `json:"scope_type"` // omit for the role's own scope
-	ScopeID   string `json:"scope_id"`   // string: scope ids are snowflakes
-	ExpiresAt string `json:"expires_at"` // RFC 3339, omit for permanent
-}
-
-func (h *handlers) assignRole(w http.ResponseWriter, r *http.Request, p principal) {
-	in, err := parseRoleGrant(w, r, p)
-	if err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	if err := h.svc.AssignRole(r.Context(), in); err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, "Role granted.", map[string]bool{"granted": true})
-}
-
-func (h *handlers) revokeRole(w http.ResponseWriter, r *http.Request, p principal) {
-	in, err := parseRoleGrant(w, r, p)
-	if err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	if err := h.svc.RevokeRole(r.Context(), in); err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, "Role revoked.", map[string]bool{"revoked": true})
 }
 
 func (h *handlers) setUserPermission(w http.ResponseWriter, r *http.Request, p principal) {
@@ -211,30 +183,6 @@ func (h *handlers) setUserPermission(w http.ResponseWriter, r *http.Request, p p
 		message = "Permission denied for this account."
 	}
 	httpx.WriteJSON(w, http.StatusOK, message, map[string]bool{"applied": true})
-}
-
-func parseRoleGrant(w http.ResponseWriter, r *http.Request, p principal) (auth.RoleGrantInput, error) {
-	userID, err := pathID(r)
-	if err != nil {
-		return auth.RoleGrantInput{}, err
-	}
-	var req roleGrantRequest
-	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
-		return auth.RoleGrantInput{}, err
-	}
-	scopeID, err := parseOptionalID(req.ScopeID)
-	if err != nil {
-		return auth.RoleGrantInput{}, err
-	}
-	expires, err := parseOptionalTime(req.ExpiresAt)
-	if err != nil {
-		return auth.RoleGrantInput{}, err
-	}
-	return auth.RoleGrantInput{
-		UserID: userID, RoleSlug: req.Role,
-		ScopeType: req.ScopeType, ScopeID: scopeID,
-		ExpiresAt: expires, ActorID: p.UserID,
-	}, nil
 }
 
 // pathID reads a snowflake id from the URL. Ids travel as strings because they

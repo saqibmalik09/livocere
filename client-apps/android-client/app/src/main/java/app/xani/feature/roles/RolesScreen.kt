@@ -1,0 +1,887 @@
+package app.xani.feature.roles
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import app.xani.core.isolate.runFeature
+import app.xani.core.net.ApiResponse
+import app.xani.core.net.AuthState
+import app.xani.core.net.CodeInfoData
+import app.xani.core.net.MembershipData
+import app.xani.core.net.MembershipStatus
+import app.xani.core.net.ReferralCodeData
+import app.xani.core.net.RoleRequestData
+import app.xani.core.net.RoleRequestKind
+import app.xani.core.net.RoleRequestPage
+import app.xani.core.net.RoleRequestStatus
+import app.xani.core.net.Xani
+import app.xani.feature.profile.ProfileIco
+import app.xani.feature.profile.ProfileTokens
+import app.xani.feature.social.PersonAvatar
+import app.xani.i18n.Copy
+import app.xani.ui.components.LightField
+import app.xani.ui.components.PrimaryCta
+import app.xani.ui.components.Spinner
+import app.xani.ui.components.XaniText
+import app.xani.ui.components.pressable
+import app.xani.ui.theme.Type
+import app.xani.ui.theme.rdp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private enum class RolesTab { Mine, Requests, Approvals }
+
+/**
+ * The account's place in the organisation: roles held (with upline and
+ * downline), referral codes to share, join-with-code, requests in flight and
+ * — for people who can approve — the approvals inbox. Every action here is a
+ * request the server may hold for approval; the response says which.
+ */
+@Composable
+fun RolesScreen(copy: Copy, onBack: () -> Unit, startRequestId: Long = 0L) {
+    BackHandler(onBack = onBack)
+    val authState by Xani.session.state.collectAsState()
+    val access = (authState as? AuthState.SignedIn)?.access
+    val canApprove = access?.holdsAnywhere("requests.approve") == true || access?.holdsAnywhere("requests.view") == true
+
+    var tab by rememberSaveable { mutableStateOf(RolesTab.Mine) }
+    var openMembership by remember { mutableStateOf<MembershipData?>(null) }
+    var openRequestId by rememberSaveable { mutableStateOf(startRequestId) }
+    var toast by remember { mutableStateOf("") }
+    var pendingCount by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(toast) {
+        if (toast.isEmpty()) return@LaunchedEffect
+        delay(2200)
+        toast = ""
+    }
+    LaunchedEffect(canApprove) {
+        if (canApprove) pendingCount = runFeature(0) { Xani.roles.inboxCount().value ?: 0 }
+    }
+    // A push or notice tap while this screen is already open.
+    val routed by RolesRouter.pending.collectAsState()
+    LaunchedEffect(routed) {
+        val id = RolesRouter.consume() ?: return@LaunchedEffect
+        if (id > 0L) openRequestId = id
+    }
+
+    Box(Modifier.fillMaxSize().background(ProfileTokens.Bg2)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().background(Color.White).padding(horizontal = rdp(20), vertical = rdp(16)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(rdp(40)).pressable(onClick = onBack), contentAlignment = Alignment.Center) {
+                    ProfileIco.Back(ProfileTokens.Text)
+                }
+                XaniText(copy.t(Copy.RolesTitle), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 17f)
+            }
+            Row(
+                Modifier.fillMaxWidth().background(Color.White).padding(horizontal = rdp(16), vertical = rdp(8)),
+                horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+            ) {
+                TabChip(Modifier.weight(1f), copy.t(Copy.RolesTabMine), tab == RolesTab.Mine) { tab = RolesTab.Mine }
+                TabChip(Modifier.weight(1f), copy.t(Copy.RolesTabRequests), tab == RolesTab.Requests) { tab = RolesTab.Requests }
+                if (canApprove) {
+                    TabChip(
+                        Modifier.weight(1f),
+                        copy.t(Copy.RolesTabApprovals) + if (pendingCount > 0) " · $pendingCount" else "",
+                        tab == RolesTab.Approvals,
+                    ) { tab = RolesTab.Approvals }
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(rdp(1)).background(ProfileTokens.Hairline))
+            when (tab) {
+                RolesTab.Mine -> MineTab(copy, onOpen = { openMembership = it }, onToast = { toast = it })
+                RolesTab.Requests -> RequestList(
+                    copy = copy,
+                    empty = copy.t(Copy.RolesRequestsEmpty),
+                    load = { Xani.roles.myRequests(it) },
+                    onOpen = { openRequestId = it.id },
+                )
+                RolesTab.Approvals -> RequestList(
+                    copy = copy,
+                    empty = copy.t(Copy.RolesApprovalsEmpty),
+                    load = { Xani.roles.inbox(RoleRequestStatus.PENDING, it) },
+                    onOpen = { openRequestId = it.id },
+                )
+            }
+        }
+
+        openMembership?.let { m ->
+            MembershipDetail(copy, m, onBack = { openMembership = null })
+        }
+        if (openRequestId > 0L) {
+            RequestDetail(
+                copy = copy,
+                requestId = openRequestId,
+                onBack = { openRequestId = 0L },
+                onDecided = { msg ->
+                    toast = msg
+                    scope.launch { if (canApprove) pendingCount = runFeature(pendingCount) { Xani.roles.inboxCount().value ?: pendingCount } }
+                },
+            )
+        }
+
+        if (toast.isNotEmpty()) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = rdp(24))
+                    .clip(RoundedCornerShape(rdp(20)))
+                    .background(Color(0xE6111111))
+                    .padding(horizontal = rdp(16), vertical = rdp(8)),
+            ) {
+                XaniText(toast, Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+            }
+        }
+    }
+}
+
+// ─── my roles ────────────────────────────────────────────────────────────────
+
+@Composable
+private fun MineTab(copy: Copy, onOpen: (MembershipData) -> Unit, onToast: (String) -> Unit) {
+    var memberships by remember { mutableStateOf<List<MembershipData>?>(null) }
+    var codes by remember { mutableStateOf<List<ReferralCodeData>>(emptyList()) }
+    var failed by remember { mutableStateOf(false) }
+    var reloadKey by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(reloadKey) {
+        val m = runFeature(null as List<MembershipData>?) { Xani.roles.myMemberships().value }
+        if (m == null) {
+            failed = memberships == null
+            return@LaunchedEffect
+        }
+        failed = false
+        memberships = m
+        codes = runFeature(emptyList()) { Xani.roles.myCodes().value ?: emptyList() }
+    }
+
+    LazyColumn(Modifier.fillMaxSize()) {
+        when {
+            failed -> item(key = "failed") { Failed(copy) { reloadKey++ } }
+            memberships == null -> item(key = "loading") { Loading() }
+            memberships!!.isEmpty() -> item(key = "empty") {
+                XaniText(
+                    copy.t(Copy.RolesMineEmpty),
+                    Type.Caption,
+                    color = ProfileTokens.Sub,
+                    fontSizeOverride = 14f,
+                    align = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(rdp(24)),
+                )
+            }
+        }
+        itemsIndexed(memberships.orEmpty(), key = { _, m -> m.id }) { _, m ->
+            MembershipRow(copy, m, onClick = { onOpen(m) })
+        }
+        if (codes.isNotEmpty()) {
+            item(key = "codes-title") { SectionTitle(copy.t(Copy.RolesMyCodes)) }
+            itemsIndexed(codes, key = { _, c -> c.code }) { _, c -> CodeRow(copy, c, onToast) }
+        }
+        item(key = "join") {
+            JoinWithCode(copy) { msg ->
+                onToast(msg)
+                scope.launch { reloadKey++ }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MembershipRow(copy: Copy, m: MembershipData, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Color.White)
+            .pressable(onClick = onClick)
+            .padding(horizontal = rdp(18), vertical = rdp(12)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(8))) {
+                XaniText(m.role.title, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 15f)
+                StatusPill(memberStatusLabel(copy, m.status), memberStatusColor(m.status))
+            }
+            XaniText(
+                "${m.code} · ${copy.t(Copy.RolesDirectCount, "n" to m.directChildren.toString())}",
+                Type.Caption,
+                color = ProfileTokens.Sub,
+                fontSizeOverride = 12f,
+            )
+        }
+        ProfileIco.Chevron(Color(0xFFCCCCCC), rdp(15))
+    }
+    Box(Modifier.fillMaxWidth().height(rdp(1)).background(ProfileTokens.RowLine))
+}
+
+@Composable
+private fun CodeRow(copy: Copy, c: ReferralCodeData, onToast: (String) -> Unit) {
+    val context = LocalContext.current
+    Row(
+        Modifier.fillMaxWidth().background(Color.White).padding(horizontal = rdp(18), vertical = rdp(12)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            XaniText(c.code, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 18f)
+            XaniText(
+                "${c.role.title} · " + copy.t(
+                    Copy.RolesCodeOpens,
+                    "roles" to c.targetRoles.joinToString { it.title }.ifEmpty { "—" },
+                ),
+                Type.Caption,
+                color = ProfileTokens.Sub,
+                fontSizeOverride = 12f,
+            )
+        }
+        SmallButton(copy.t(Copy.RolesShareCode)) {
+            val cm = context.getSystemService(ClipboardManager::class.java)
+            cm?.setPrimaryClip(ClipData.newPlainText("referral", c.code))
+            onToast(copy.t(Copy.RolesCopied))
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, c.code)
+            }
+            runFeature(Unit) { context.startActivity(Intent.createChooser(send, null)) }
+        }
+    }
+    Box(Modifier.fillMaxWidth().height(rdp(1)).background(ProfileTokens.RowLine))
+}
+
+@Composable
+private fun JoinWithCode(copy: Copy, onDone: (String) -> Unit) {
+    var code by rememberSaveable { mutableStateOf("") }
+    var note by rememberSaveable { mutableStateOf("") }
+    var info by remember { mutableStateOf<CodeInfoData?>(null) }
+    var roleSlug by rememberSaveable { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(code) {
+        info = null
+        error = ""
+        roleSlug = ""
+        val t = code.trim()
+        if (t.length < 4) return@LaunchedEffect
+        delay(350)
+        val r = runFeature(null as ApiResponse<CodeInfoData>?) { Xani.roles.lookupCode(t) } ?: return@LaunchedEffect
+        if (r.ok && r.data != null) {
+            info = r.data
+            if (r.data.targetRoles.size == 1) roleSlug = r.data.targetRoles[0].slug
+        } else {
+            error = r.message
+        }
+    }
+
+    Column(Modifier.fillMaxWidth().padding(rdp(18)).padding(top = rdp(6))) {
+        XaniText(copy.t(Copy.RolesJoinTitle), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 15f)
+        XaniText(copy.t(Copy.RolesJoinHint), Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f, modifier = Modifier.padding(top = rdp(4), bottom = rdp(12)))
+        LightField(
+            value = code,
+            onValueChange = { code = it.uppercase().filter { ch -> ch.isLetterOrDigit() || ch == '-' } },
+            placeholder = copy.t(Copy.RolesCodePlaceholder),
+            capitalization = KeyboardCapitalization.Characters,
+            imeAction = ImeAction.Done,
+            maxChars = 24,
+        )
+        if (error.isNotEmpty()) {
+            XaniText(error, Type.Caption, color = ProfileTokens.Danger, fontSizeOverride = 12f, modifier = Modifier.padding(top = rdp(8)))
+        }
+        info?.let { i ->
+            XaniText(
+                copy.t(Copy.RolesCodeOwner, "name" to i.owner.displayName, "role" to i.ownerRole.title),
+                Type.Caption,
+                color = ProfileTokens.Ok,
+                fontSizeOverride = 12f,
+                modifier = Modifier.padding(top = rdp(8)),
+            )
+            if (i.targetRoles.size > 1) {
+                XaniText(copy.t(Copy.RolesPickRole), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 13f, modifier = Modifier.padding(top = rdp(10), bottom = rdp(6)))
+                Row(horizontalArrangement = Arrangement.spacedBy(rdp(8))) {
+                    for (t in i.targetRoles) {
+                        TabChip(Modifier, t.title, roleSlug == t.slug) { roleSlug = t.slug }
+                    }
+                }
+            }
+            Spacer(Modifier.height(rdp(10)))
+            LightField(
+                value = note,
+                onValueChange = { note = it },
+                placeholder = copy.t(Copy.RolesNotePlaceholder),
+                capitalization = KeyboardCapitalization.Sentences,
+                imeAction = ImeAction.Done,
+                maxChars = 300,
+            )
+            Spacer(Modifier.height(rdp(12)))
+            PrimaryCta(
+                text = copy.t(Copy.RolesApply),
+                enabled = !busy && (i.targetRoles.size <= 1 || roleSlug.isNotEmpty()),
+                loading = busy,
+                onClick = {
+                    busy = true
+                    scope.launch {
+                        val r = runFeature(null as ApiResponse<RoleRequestData>?) {
+                            if (i.targetRoles.size > 1) Xani.roles.apply(code, roleSlug, note) else Xani.roles.redeem(code, note)
+                        }
+                        busy = false
+                        if (r == null || !r.ok) {
+                            error = r?.message ?: copy.t(Copy.RolesLoadFailed)
+                            return@launch
+                        }
+                        code = ""
+                        note = ""
+                        info = null
+                        onDone(copy.t(Copy.RolesApplied))
+                    }
+                },
+            )
+        }
+    }
+}
+
+// ─── membership detail: upline + downline ────────────────────────────────────
+
+@Composable
+private fun MembershipDetail(copy: Copy, m: MembershipData, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    var upline by remember(m.id) { mutableStateOf<List<MembershipData>?>(null) }
+    var whole by rememberSaveable(m.id) { mutableStateOf(false) }
+    val items = remember(m.id, whole) { mutableStateListOf<MembershipData>() }
+    var cursor by remember(m.id, whole) { mutableStateOf("") }
+    var loaded by remember(m.id, whole) { mutableStateOf(false) }
+    var loading by remember(m.id, whole) { mutableStateOf(false) }
+    var failed by remember(m.id, whole) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(m.id) {
+        upline = runFeature(emptyList()) { Xani.roles.upline(m.id).value ?: emptyList() }
+    }
+
+    suspend fun fetch(after: String) {
+        loading = true
+        val page = runFeature(null) { Xani.roles.downline(m.id, if (whole) 0 else 1, after).value }
+        if (page == null) {
+            failed = after.isEmpty()
+        } else {
+            val seen = items.mapTo(HashSet()) { it.id }
+            if (after.isEmpty()) items.clear()
+            items.addAll(page.items.filter { after.isEmpty() || seen.add(it.id) })
+            cursor = page.next
+            loaded = true
+            failed = false
+        }
+        loading = false
+    }
+    LaunchedEffect(m.id, whole) { fetch("") }
+
+    Column(Modifier.fillMaxSize().background(ProfileTokens.Bg2).statusBarsPadding().navigationBarsPadding()) {
+        Row(
+            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = rdp(20), vertical = rdp(16)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(rdp(40)).pressable(onClick = onBack), contentAlignment = Alignment.Center) {
+                ProfileIco.Back(ProfileTokens.Text)
+            }
+            Column {
+                XaniText(m.role.title, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 17f)
+                XaniText(m.code, Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f)
+            }
+        }
+        LazyColumn(Modifier.fillMaxSize()) {
+            item(key = "upline-title") { SectionTitle(copy.t(Copy.RolesUpline)) }
+            item(key = "upline") {
+                val chain = upline
+                when {
+                    chain == null -> Loading()
+                    chain.isEmpty() -> XaniText(
+                        copy.t(Copy.RolesTopOfTree),
+                        Type.Caption,
+                        color = ProfileTokens.Sub,
+                        fontSizeOverride = 13f,
+                        modifier = Modifier.padding(horizontal = rdp(18), vertical = rdp(8)),
+                    )
+                    else -> Column {
+                        // Server returns nearest-first; show root → nearest, indented by level.
+                        chain.asReversed().forEachIndexed { level, u ->
+                            PersonRow(u, copy, indent = level, sub = "${u.role.title} · ${u.code}")
+                        }
+                    }
+                }
+            }
+            item(key = "downline-title") {
+                Row(
+                    Modifier.fillMaxWidth().padding(end = rdp(16)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SectionTitle(copy.t(Copy.RolesDownline), Modifier.weight(1f))
+                    TabChip(Modifier, copy.t(Copy.RolesDirect), !whole) { whole = false }
+                    Spacer(Modifier.width(rdp(6)))
+                    TabChip(Modifier, copy.t(Copy.RolesWhole), whole) { whole = true }
+                }
+            }
+            when {
+                failed -> item(key = "failed") { Failed(copy) { scope.launch { fetch("") } } }
+                !loaded -> item(key = "loading") { Loading() }
+                items.isEmpty() -> item(key = "empty") {
+                    XaniText(
+                        copy.t(Copy.RolesDownlineEmpty),
+                        Type.Caption,
+                        color = ProfileTokens.Sub,
+                        fontSizeOverride = 13f,
+                        align = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(rdp(24)),
+                    )
+                }
+            }
+            itemsIndexed(items, key = { _, d -> d.id }) { i, d ->
+                PersonRow(
+                    d,
+                    copy,
+                    indent = if (whole) (d.treeDepth - 1).coerceAtLeast(0) else 0,
+                    sub = "${d.role.title} · ${copy.t(Copy.RolesDirectCount, "n" to d.directChildren.toString())}",
+                    status = d.status,
+                )
+                if (i == items.lastIndex && cursor.isNotEmpty() && !loading) {
+                    LaunchedEffect(d.id) { fetch(cursor) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PersonRow(p: MembershipData, copy: Copy, indent: Int, sub: String, status: Int = 0) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Color.White)
+            .padding(start = rdp(18 + (indent.coerceAtMost(6) * 14)), end = rdp(18), top = rdp(10), bottom = rdp(10)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PersonAvatar(p.userId, p.displayName, p.avatarUrl, rdp(40))
+        Spacer(Modifier.width(rdp(12)))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(6))) {
+                XaniText(p.displayName, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f, maxLines = 1)
+                if (status != 0 && status != MembershipStatus.ACTIVE) {
+                    StatusPill(memberStatusLabel(copy, status), memberStatusColor(status))
+                }
+            }
+            XaniText(sub, Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f, maxLines = 1)
+        }
+    }
+    Box(Modifier.fillMaxWidth().height(rdp(1)).background(ProfileTokens.RowLine))
+}
+
+// ─── requests + approvals ────────────────────────────────────────────────────
+
+@Composable
+private fun RequestList(
+    copy: Copy,
+    empty: String,
+    load: suspend (String) -> ApiResponse<RoleRequestPage>,
+    onOpen: (RoleRequestData) -> Unit,
+) {
+    val items = remember(empty) { mutableStateListOf<RoleRequestData>() }
+    var cursor by remember(empty) { mutableStateOf("") }
+    var loaded by remember(empty) { mutableStateOf(false) }
+    var loading by remember(empty) { mutableStateOf(false) }
+    var failed by remember(empty) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    suspend fun fetch(after: String) {
+        loading = true
+        val page = runFeature(null as RoleRequestPage?) { load(after).value }
+        if (page == null) {
+            failed = after.isEmpty()
+        } else {
+            val seen = items.mapTo(HashSet()) { it.id }
+            if (after.isEmpty()) items.clear()
+            items.addAll(page.items.filter { after.isEmpty() || seen.add(it.id) })
+            cursor = page.next
+            loaded = true
+            failed = false
+        }
+        loading = false
+    }
+    LaunchedEffect(empty) { fetch("") }
+
+    LazyColumn(Modifier.fillMaxSize()) {
+        when {
+            failed -> item(key = "failed") { Failed(copy) { scope.launch { fetch("") } } }
+            !loaded -> item(key = "loading") { Loading() }
+            items.isEmpty() -> item(key = "empty") {
+                XaniText(
+                    empty,
+                    Type.Caption,
+                    color = ProfileTokens.Sub,
+                    fontSizeOverride = 14f,
+                    align = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(rdp(32)),
+                )
+            }
+        }
+        itemsIndexed(items, key = { _, r -> r.id }) { i, r ->
+            RequestRow(copy, r, onClick = { onOpen(r) })
+            if (i == items.lastIndex && cursor.isNotEmpty() && !loading) {
+                LaunchedEffect(r.id) { fetch(cursor) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RequestRow(copy: Copy, r: RoleRequestData, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Color.White)
+            .pressable(onClick = onClick)
+            .padding(horizontal = rdp(18), vertical = rdp(12)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PersonAvatar(r.subject.id, r.subject.displayName, r.subject.avatarUrl, rdp(40))
+        Spacer(Modifier.width(rdp(12)))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(6))) {
+                XaniText(r.subject.displayName, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f, maxLines = 1)
+                StatusPill(requestStatusLabel(copy, r.status), requestStatusColor(r.status))
+            }
+            XaniText(describe(copy, r), Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f, maxLines = 2)
+        }
+        ProfileIco.Chevron(Color(0xFFCCCCCC), rdp(15))
+    }
+    Box(Modifier.fillMaxWidth().height(rdp(1)).background(ProfileTokens.RowLine))
+}
+
+@Composable
+private fun RequestDetail(copy: Copy, requestId: Long, onBack: () -> Unit, onDecided: (String) -> Unit) {
+    BackHandler(onBack = onBack)
+    var r by remember(requestId) { mutableStateOf<RoleRequestData?>(null) }
+    var error by remember(requestId) { mutableStateOf("") }
+    var text by rememberSaveable(requestId) { mutableStateOf("") }
+    var busy by remember(requestId) { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(requestId) {
+        val x = runFeature(null as ApiResponse<RoleRequestData>?) { Xani.roles.request(requestId) }
+        if (x == null || !x.ok || x.data == null) error = x?.message ?: copy.t(Copy.RolesLoadFailed) else r = x.data
+    }
+
+    fun act(kind: String) {
+        val cur = r ?: return
+        if (kind != "approve" && text.isBlank()) {
+            error = copy.t(Copy.RolesReasonRequired)
+            return
+        }
+        busy = kind
+        error = ""
+        scope.launch {
+            val x = runFeature(null as ApiResponse<RoleRequestData>?) {
+                when (kind) {
+                    "approve" -> Xani.roles.approve(cur.id, text)
+                    "reject" -> Xani.roles.reject(cur.id, text)
+                    else -> Xani.roles.cancel(cur.id, text)
+                }
+            }
+            busy = ""
+            if (x == null || !x.ok || x.data == null) {
+                error = x?.message ?: copy.t(Copy.RolesLoadFailed)
+                return@launch
+            }
+            r = x.data
+            onDecided("${cur.code} · ${requestStatusLabel(copy, x.data.status)}")
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(ProfileTokens.Bg2).statusBarsPadding().navigationBarsPadding()) {
+        Row(
+            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = rdp(20), vertical = rdp(16)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(rdp(40)).pressable(onClick = onBack), contentAlignment = Alignment.Center) {
+                ProfileIco.Back(ProfileTokens.Text)
+            }
+            Column {
+                XaniText(r?.let { kindLabel(copy, it.kind) } ?: "", Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 17f)
+                XaniText(r?.code ?: "", Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f)
+            }
+        }
+        val v = r
+        if (v == null) {
+            if (error.isNotEmpty()) {
+                XaniText(error, Type.Caption, color = ProfileTokens.Danger, fontSizeOverride = 13f, modifier = Modifier.padding(rdp(20)))
+            } else {
+                Loading()
+            }
+            return@Column
+        }
+        LazyColumn(Modifier.fillMaxSize()) {
+            item(key = "head") {
+                Column(Modifier.fillMaxWidth().background(Color.White).padding(rdp(18))) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        PersonAvatar(v.subject.id, v.subject.displayName, v.subject.avatarUrl, rdp(48))
+                        Spacer(Modifier.width(rdp(12)))
+                        Column(Modifier.weight(1f)) {
+                            XaniText(v.subject.displayName, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 16f)
+                            XaniText("@${v.subject.username}", Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f)
+                        }
+                        StatusPill(requestStatusLabel(copy, v.status), requestStatusColor(v.status))
+                    }
+                    Spacer(Modifier.height(rdp(12)))
+                    XaniText(describe(copy, v), Type.Label, color = ProfileTokens.Text, fontSizeOverride = 14f)
+                    KeyValue(copy.t(Copy.RolesRequestedBy, "name" to v.requestedBy.displayName), relative(v.createdAt))
+                    if (v.note.isNotBlank()) KeyValue("“${v.note}”", "")
+                    v.decidedBy?.let { KeyValue(copy.t(Copy.RolesDecided, "name" to it.displayName), relative(v.decidedAt)) }
+                    if (v.reason.isNotBlank()) KeyValue(v.reason, "")
+                    if (v.isPending && v.expiresAt.isNotBlank()) {
+                        KeyValue(copy.t(Copy.RolesExpires, "when" to relative(v.expiresAt)), "")
+                    }
+                }
+            }
+            if (v.isPending && (v.canDecide || v.canCancel)) {
+                item(key = "actions") {
+                    Column(Modifier.fillMaxWidth().padding(rdp(18))) {
+                        LightField(
+                            value = text,
+                            onValueChange = { text = it },
+                            placeholder = copy.t(Copy.RolesReasonPlaceholder),
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = ImeAction.Done,
+                            maxChars = 300,
+                        )
+                        if (error.isNotEmpty()) {
+                            XaniText(error, Type.Caption, color = ProfileTokens.Danger, fontSizeOverride = 12f, modifier = Modifier.padding(top = rdp(8)))
+                        }
+                        Spacer(Modifier.height(rdp(12)))
+                        if (v.canDecide) {
+                            PrimaryCta(text = copy.t(Copy.RolesApprove), enabled = busy.isEmpty(), loading = busy == "approve", onClick = { act("approve") })
+                            Spacer(Modifier.height(rdp(10)))
+                            OutlineCta(copy.t(Copy.RolesReject), ProfileTokens.Danger, busy == "reject", busy.isEmpty()) { act("reject") }
+                        }
+                        if (v.canCancel) {
+                            Spacer(Modifier.height(rdp(10)))
+                            OutlineCta(copy.t(Copy.RolesCancel), ProfileTokens.Text, busy == "cancel", busy.isEmpty()) { act("cancel") }
+                        }
+                    }
+                }
+            } else if (v.isPending) {
+                item(key = "waiting") {
+                    XaniText(copy.t(Copy.RolesWaiting), Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 13f, modifier = Modifier.padding(rdp(18)))
+                }
+            }
+        }
+    }
+}
+
+// ─── small pieces ────────────────────────────────────────────────────────────
+
+@Composable
+private fun TabChip(modifier: Modifier, label: String, on: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier
+            .height(rdp(32))
+            .clip(RoundedCornerShape(rdp(16)))
+            .background(if (on) ProfileTokens.Accent else ProfileTokens.Bg2)
+            .pressable(onClick = onClick)
+            .padding(horizontal = rdp(14)),
+        contentAlignment = Alignment.Center,
+    ) {
+        XaniText(label, Type.LabelBold, color = if (on) Color.White else ProfileTokens.Text, fontSizeOverride = 13f, maxLines = 1)
+    }
+}
+
+@Composable
+private fun SmallButton(label: String, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(rdp(18))
+    Box(
+        Modifier
+            .clip(shape)
+            .border(rdp(1), ProfileTokens.Hairline, shape)
+            .pressable(onClick = onClick)
+            .padding(horizontal = rdp(14), vertical = rdp(7)),
+        contentAlignment = Alignment.Center,
+    ) {
+        XaniText(label, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 12f)
+    }
+}
+
+@Composable
+private fun OutlineCta(label: String, tint: Color, loading: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(rdp(6))
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(rdp(48))
+            .clip(shape)
+            .border(rdp(1), tint, shape)
+            .pressable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (loading) Spinner(rdp(18), tint) else XaniText(label, Type.LabelBold, color = tint, fontSizeOverride = 14f)
+    }
+}
+
+@Composable
+private fun StatusPill(label: String, tint: Color) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(rdp(8)))
+            .background(tint.copy(alpha = 0.12f))
+            .padding(horizontal = rdp(7), vertical = rdp(2)),
+    ) {
+        XaniText(label, Type.Micro, color = tint, fontSizeOverride = 10f)
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    XaniText(
+        text.uppercase(),
+        Type.Micro,
+        color = Color(0xFFAAAAAA),
+        fontSizeOverride = 11f,
+        modifier = modifier.padding(start = rdp(18), end = rdp(18), top = rdp(16), bottom = rdp(6)),
+    )
+}
+
+@Composable
+private fun KeyValue(k: String, v: String) {
+    Row(Modifier.fillMaxWidth().padding(top = rdp(6)), verticalAlignment = Alignment.CenterVertically) {
+        XaniText(k, Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f, modifier = Modifier.weight(1f))
+        if (v.isNotEmpty()) XaniText(v, Type.Micro, color = ProfileTokens.Muted, fontSizeOverride = 11f)
+    }
+}
+
+@Composable
+private fun Loading() {
+    Box(Modifier.fillMaxWidth().padding(rdp(24)), contentAlignment = Alignment.Center) {
+        Spinner(rdp(20), ProfileTokens.Accent)
+    }
+}
+
+@Composable
+private fun Failed(copy: Copy, retry: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(rdp(24)), horizontalAlignment = Alignment.CenterHorizontally) {
+        XaniText(copy.t(Copy.RolesLoadFailed), Type.Label, color = ProfileTokens.Text, fontSizeOverride = 14f)
+        XaniText(
+            copy.t(Copy.NotifyRetry),
+            Type.LabelBold,
+            color = ProfileTokens.Accent,
+            fontSizeOverride = 14f,
+            modifier = Modifier.padding(top = rdp(10)).pressable(onClick = retry),
+        )
+    }
+}
+
+private fun describe(copy: Copy, r: RoleRequestData): String {
+    val under = r.parent?.let { " → ${it.displayName}" } ?: ""
+    return when (r.kind) {
+        RoleRequestKind.ASSIGN, RoleRequestKind.APPLY -> "${kindLabel(copy, r.kind)} · ${r.role.title}$under"
+        RoleRequestKind.TRANSFER -> "${kindLabel(copy, r.kind)} · ${r.role.title}$under" +
+            if (r.downlineCount > 0) " · ${r.downlineCount}" else ""
+        else -> "${kindLabel(copy, r.kind)} · ${r.role.title}"
+    }
+}
+
+private fun kindLabel(copy: Copy, kind: Int): String = copy.t(
+    when (kind) {
+        RoleRequestKind.ASSIGN -> Copy.RolesKindAssign
+        RoleRequestKind.APPLY -> Copy.RolesKindApply
+        RoleRequestKind.TRANSFER -> Copy.RolesKindTransfer
+        RoleRequestKind.REVOKE -> Copy.RolesKindRevoke
+        else -> Copy.RolesKindReactivate
+    },
+)
+
+private fun requestStatusLabel(copy: Copy, s: Int): String = copy.t(
+    when (s) {
+        RoleRequestStatus.APPROVED -> Copy.RolesReqApproved
+        RoleRequestStatus.REJECTED -> Copy.RolesReqRejected
+        RoleRequestStatus.CANCELLED -> Copy.RolesReqCancelled
+        RoleRequestStatus.EXPIRED -> Copy.RolesReqExpired
+        else -> Copy.RolesReqPending
+    },
+)
+
+private fun requestStatusColor(s: Int): Color = when (s) {
+    RoleRequestStatus.APPROVED -> ProfileTokens.Ok
+    RoleRequestStatus.REJECTED -> ProfileTokens.Danger
+    RoleRequestStatus.PENDING -> Color(0xFFB45309)
+    else -> ProfileTokens.Sub
+}
+
+private fun memberStatusLabel(copy: Copy, s: Int): String = copy.t(
+    when (s) {
+        MembershipStatus.ACTIVE -> Copy.RolesStatusActive
+        MembershipStatus.SUSPENDED -> Copy.RolesStatusSuspended
+        MembershipStatus.BLOCKED -> Copy.RolesStatusBlocked
+        else -> Copy.RolesStatusRevoked
+    },
+)
+
+private fun memberStatusColor(s: Int): Color = when (s) {
+    MembershipStatus.ACTIVE -> ProfileTokens.Ok
+    MembershipStatus.SUSPENDED -> Color(0xFFB45309)
+    MembershipStatus.BLOCKED -> ProfileTokens.Danger
+    else -> ProfileTokens.Sub
+}
+
+/** RFC3339 → "2h" / "3d"; blank when unparsable. */
+private fun relative(rfc3339: String): String {
+    if (rfc3339.isBlank()) return ""
+    val t = runFeature(0L) { java.time.Instant.parse(rfc3339).toEpochMilli() }
+    if (t == 0L) return ""
+    val d = (System.currentTimeMillis() - t) / 1000
+    val a = kotlin.math.abs(d)
+    val s = when {
+        a < 60 -> "now"
+        a < 3600 -> "${a / 60}m"
+        a < 86400 -> "${a / 3600}h"
+        a < 86400 * 7 -> "${a / 86400}d"
+        else -> "${a / (86400 * 7)}w"
+    }
+    return if (d < 0 && s != "now") "in $s" else s
+}

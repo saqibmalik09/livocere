@@ -162,7 +162,18 @@ internal class SessionStore(context: Context) {
         .put("refresh_expires_at", tokens.refreshExpiresAtMillis)
         .put("roles", JSONArray(access.roles))
         .put("permissions", JSONArray(access.permissions.toList()))
+        .put("memberships", JSONArray(access.memberships.map { it.toJson() }))
         .put("last_used_at", lastUsedAt)
+
+    private fun MembershipContext.toJson(): JSONObject = JSONObject()
+        .put("membership_id", membershipId.toString())
+        .put("parent_id", parentId.toString())
+        .put("root_id", rootId.toString())
+        .put("role_id", roleId)
+        .put("role_slug", roleSlug)
+        .put("role_title", roleTitle)
+        .put("role_code", roleCode)
+        .put("permissions", JSONArray(permissions.map { (slug, reach) -> JSONObject().put("slug", slug).put("reach", reach) }))
 
     private fun fromJson(o: JSONObject): SavedAccount? {
         val id = o.optString("user_id").toLongOrNull() ?: o.optLong("user_id", 0L)
@@ -191,7 +202,7 @@ internal class SessionStore(context: Context) {
                 accessExpiresAtMillis = o.optLong("access_expires_at", 0L),
                 refreshExpiresAtMillis = o.optLong("refresh_expires_at", 0L),
             ),
-            access = Access(roles = roles, permissions = perms),
+            access = Access(roles = roles, permissions = perms, memberships = o.objects("memberships").map(MembershipContext::from)),
             lastUsedAt = o.optLong("last_used_at", 0L),
         )
     }

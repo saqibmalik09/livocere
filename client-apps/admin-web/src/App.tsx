@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-import { AuthProvider, DASHBOARD_PERM, useAuth } from './lib/auth'
+import { AuthProvider, DASHBOARD_PERM, canEnterConsole, useAuth } from './lib/auth'
 import { Shell } from './layout/Shell'
 import { PageLoader } from './ui/Loader'
 
@@ -9,9 +9,10 @@ const ForbiddenPage = lazy(() => import('./pages/Forbidden').then((m) => ({ defa
 const DashboardPage = lazy(() => import('./pages/Dashboard').then((m) => ({ default: m.DashboardPage })))
 const ProfilePage = lazy(() => import('./pages/Profile').then((m) => ({ default: m.ProfilePage })))
 const RolesPage = lazy(() => import('./pages/Roles').then((m) => ({ default: m.RolesPage })))
-const RoleApplicationsPage = lazy(() =>
-  import('./pages/RoleApplications').then((m) => ({ default: m.RoleApplicationsPage })),
-)
+const ApprovalsPage = lazy(() => import('./pages/Approvals').then((m) => ({ default: m.ApprovalsPage })))
+const MembersPage = lazy(() => import('./pages/Members').then((m) => ({ default: m.MembersPage })))
+const MemberDetailPage = lazy(() => import('./pages/Members').then((m) => ({ default: m.MemberDetailPage })))
+const AuditPage = lazy(() => import('./pages/Audit').then((m) => ({ default: m.AuditPage })))
 const PermissionsPage = lazy(() => import('./pages/Permissions').then((m) => ({ default: m.PermissionsPage })))
 const SettingsPage = lazy(() => import('./pages/Settings').then((m) => ({ default: m.SettingsPage })))
 const NotificationsPage = lazy(() =>
@@ -72,13 +73,23 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   const { ready, session, can } = useAuth()
   if (!ready) return <PageLoader label="Loading session…" />
   if (!session) return <Navigate to="/login" replace />
-  if (!can(DASHBOARD_PERM)) return <Navigate to="/forbidden" replace />
+  if (!canEnterConsole(session, can)) return <Navigate to="/forbidden" replace />
   return children
 }
 
-function RequirePerm({ perm, children }: { perm: string; children: React.ReactNode }) {
+/** Guard: one permission, or any of a list. The server enforces the same rule; this only shapes navigation. */
+function RequirePerm({ perm, anyOf, children }: { perm?: string; anyOf?: string[]; children: React.ReactNode }) {
   const { can } = useAuth()
-  if (!can(perm)) return <Navigate to="/" replace />
+  const ok = perm ? can(perm) : (anyOf || []).some((p) => can(p))
+  if (!ok) return <Navigate to="/" replace />
+  return children
+}
+
+/** Pages that any membership holder can open (their own network / requests). */
+function RequireMembership({ children }: { children: React.ReactNode }) {
+  const { session, can } = useAuth()
+  if (!session) return <Navigate to="/login" replace />
+  if (session.memberships.length === 0 && !can(DASHBOARD_PERM)) return <Navigate to="/" replace />
   return children
 }
 
@@ -299,18 +310,43 @@ function AppRoutes() {
             }
           />
           <Route
-            path="roles"
+            path="roles/:ref?"
             element={
-              <RequirePerm perm="admin.manage_roles">
+              <RequirePerm perm="roles.view">
                 <RolesPage />
               </RequirePerm>
             }
           />
+          <Route path="role-applications" element={<Navigate to="/approvals" replace />} />
           <Route
-            path="role-applications"
+            path="approvals/:id?"
             element={
-              <RequirePerm perm="admin.assign_roles">
-                <RoleApplicationsPage />
+              <RequirePerm anyOf={['requests.approve', 'requests.view', 'memberships.create']}>
+                <ApprovalsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="members"
+            element={
+              <RequirePerm perm="memberships.view">
+                <MembersPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="members/:id"
+            element={
+              <RequirePerm perm="memberships.view">
+                <MemberDetailPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="audit"
+            element={
+              <RequirePerm perm="audit.view">
+                <AuditPage />
               </RequirePerm>
             }
           />
@@ -358,9 +394,9 @@ function AppRoutes() {
           <Route
             path="network"
             element={
-              <RequirePerm perm="admin.view_network">
+              <RequireMembership>
                 <NetworkPage />
-              </RequirePerm>
+              </RequireMembership>
             }
           />
         </Route>

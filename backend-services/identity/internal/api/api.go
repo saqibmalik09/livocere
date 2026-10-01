@@ -21,6 +21,7 @@ import (
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/profile"
+	"xani.dev/identity/internal/roles"
 	"xani.dev/identity/internal/settings"
 	"xani.dev/identity/internal/store"
 	"xani.dev/identity/internal/stories"
@@ -42,6 +43,7 @@ type handlers struct {
 	covers   *media.LiveCovers // nil: cover upload answers 503
 	gifts    *media.GiftAssets // nil: gift uploads answer 503
 	levels   *levels.Resolver  // nil: level routes answer 503
+	roles    *roles.Service
 	store    *store.Store
 	hub      *live.Hub
 	ids      func() int64
@@ -70,6 +72,7 @@ type Deps struct {
 	LiveCovers     *media.LiveCovers
 	GiftAssets     *media.GiftAssets
 	Levels         *levels.Resolver
+	Roles          *roles.Service
 	Store          *store.Store
 	Hub            *live.Hub
 	IDs            func() int64
@@ -84,7 +87,7 @@ func New(d Deps) http.Handler {
 	h := &handlers{
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
 		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, stories: d.Stories, covers: d.LiveCovers,
-		gifts: d.GiftAssets, levels: d.Levels, store: d.Store, hub: d.Hub, ids: d.IDs,
+		gifts: d.GiftAssets, levels: d.Levels, roles: d.Roles, store: d.Store, hub: d.Hub, ids: d.IDs,
 		mediaBase: d.MediaBase, webBase: strings.TrimRight(d.WebBase, "/"),
 		reconnectGrace: d.ReconnectGrace,
 	}
@@ -374,17 +377,10 @@ func New(d Deps) http.Handler {
 	mux.Handle("OPTIONS /wave/game/userInfo", waveCORS(func(http.ResponseWriter, *http.Request) {}))
 	mux.Handle("OPTIONS /wave/game/submitFlow", waveCORS(func(http.ResponseWriter, *http.Request) {}))
 
-	// ─── authenticated + permission gated: roles and permissions ───────────
+	// ─── authenticated + permission gated: permission catalog + overrides ──
 	get("/v1/rbac/catalog", readLimit, h.authed(h.requirePerm("admin.view_dashboard", h.rbacCatalog)))
-	get("/v1/rbac/users/{id}", readLimit, h.authed(h.requirePerm("admin.assign_roles", h.userAccess)))
-	post("/v1/rbac/users/{id}/roles", loginLimit, h.authed(h.requirePerm("admin.assign_roles", h.assignRole)))
-	post("/v1/rbac/users/{id}/roles/revoke", loginLimit, h.authed(h.requirePerm("admin.assign_roles", h.revokeRole)))
+	get("/v1/rbac/users/{id}", readLimit, h.authed(h.requireAnyPerm([]string{"admin.assign_roles", "memberships.view"}, h.userAccess)))
 	post("/v1/rbac/users/{id}/permissions", loginLimit, h.authed(h.requirePerm("admin.manage_permissions", h.setUserPermission)))
-
-	post("/v1/rbac/roles", loginLimit, h.authed(h.requirePerm("admin.manage_roles", h.createRole)))
-	patch("/v1/rbac/roles/{id}", loginLimit, h.authed(h.requirePerm("admin.manage_roles", h.updateRole)))
-	del("/v1/rbac/roles/{id}", loginLimit, h.authed(h.requirePerm("admin.manage_roles", h.deleteRole)))
-	get("/v1/rbac/roles/{id}/members", readLimit, h.authed(h.requirePerm("admin.manage_roles", h.roleMembers)))
 
 	post("/v1/rbac/permissions", loginLimit, h.authed(h.requirePerm("admin.manage_permissions", h.createPermission)))
 	patch("/v1/rbac/permissions/{id}", loginLimit, h.authed(h.requirePerm("admin.manage_permissions", h.updatePermission)))
@@ -392,16 +388,60 @@ func New(d Deps) http.Handler {
 
 	get("/v1/rbac/referral/settings", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.referralSettingsGet)))
 	put("/v1/rbac/referral/settings", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.referralSettingsPut)))
-	get("/v1/rbac/me/codes", readLimit, h.authed(h.requirePerm("admin.view_dashboard", h.myReferralCodes)))
-	get("/v1/rbac/me/downline", readLimit, h.authed(h.requirePerm("admin.view_network", h.myDownline)))
 
-	// Role applications: assign a role + optional upline; browse members by role.
-	post("/v1/admin/role-applications", loginLimit, h.authed(h.requirePerm("admin.assign_roles", h.roleApplicationCreate)))
-	get("/v1/admin/roles/{id}/members", readLimit, h.authed(h.requirePerm("admin.assign_roles", h.roleMembers)))
-	get("/v1/admin/role-applications/users", readLimit, h.authed(h.requirePerm("admin.assign_roles", h.adminAccountsSearch)))
-	get("/v1/admin/role-applications/users/{id}/shift", readLimit, h.authed(h.requirePerm("admin.assign_roles", h.roleApplicationShiftSource)))
-	post("/v1/admin/role-applications/shift/preview", loginLimit, h.authed(h.requirePerm("admin.assign_roles", h.roleApplicationShiftPreview)))
-	post("/v1/admin/role-applications/shift", loginLimit, h.authed(h.requirePerm("admin.assign_roles", h.roleApplicationShiftConfirm)))
+	// ─── role engine: definitions ───────────────────────────────────────────
+	// Authorization is reach-based and decided in internal/roles; the router
+	// only requires a signed-in caller. A role is addressed by id, code
+	// (ROLE-000104), uid or slug/alias.
+	get("/v1/roles", readLimit, h.authed(h.rolesList))
+	get("/v1/roles/catalog", readLimit, h.authed(h.rolesCatalog))
+	post("/v1/roles", loginLimit, h.authed(h.roleCreate))
+	get("/v1/roles/{ref}", readLimit, h.authed(h.roleGet))
+	patch("/v1/roles/{ref}", loginLimit, h.authed(h.roleUpdate))
+	del("/v1/roles/{ref}", loginLimit, h.authed(h.roleDelete))
+	put("/v1/roles/{ref}/permissions", loginLimit, h.authed(h.rolePermissionsPut))
+	put("/v1/roles/{ref}/children", loginLimit, h.authed(h.roleChildrenPut))
+	post("/v1/roles/{ref}/status", loginLimit, h.authed(h.roleStatusPost))
+	get("/v1/roles/{ref}/versions", readLimit, h.authed(h.roleVersions))
+	get("/v1/roles/{ref}/members", readLimit, h.authed(h.roleMembersList))
+
+	// ─── role engine: memberships, upline / downline, lifecycle ─────────────
+	get("/v1/memberships", readLimit, h.authed(h.membershipsList))
+	get("/v1/memberships/{id}", readLimit, h.authed(h.membershipGet))
+	get("/v1/memberships/{id}/downline", readLimit, h.authed(h.membershipDownline))
+	get("/v1/memberships/{id}/upline", readLimit, h.authed(h.membershipUpline))
+	get("/v1/memberships/{id}/summary", readLimit, h.authed(h.membershipSummary))
+	post("/v1/memberships/{id}/suspend", loginLimit, h.authed(h.membershipTransition("suspend")))
+	post("/v1/memberships/{id}/reactivate", loginLimit, h.authed(h.membershipTransition("reactivate")))
+	post("/v1/memberships/{id}/block", loginLimit, h.authed(h.membershipTransition("block")))
+	post("/v1/memberships/{id}/unblock", loginLimit, h.authed(h.membershipTransition("unblock")))
+	post("/v1/memberships/{id}/transfer/preview", loginLimit, h.authed(h.membershipTransferPreview))
+	post("/v1/memberships/{id}/transfer", loginLimit, h.authed(h.membershipTransfer))
+	post("/v1/memberships/{id}/revoke", loginLimit, h.authed(h.membershipRevoke))
+	post("/v1/memberships/{id}/reactivation-request", loginLimit, h.authed(h.membershipReactivationRequest))
+	get("/v1/memberships/{id}/delegations", readLimit, h.authed(h.delegationsList))
+	post("/v1/memberships/{id}/delegations", loginLimit, h.authed(h.delegationCreate))
+	del("/v1/delegations/{id}", loginLimit, h.authed(h.delegationRevoke))
+
+	// ─── role engine: requests (pending by default) ─────────────────────────
+	post("/v1/requests/assign", loginLimit, h.authed(h.requestAssign))
+	post("/v1/requests/apply", loginLimit, h.authed(h.requestApply))
+	get("/v1/requests/inbox", readLimit, h.authed(h.requestsInbox))
+	get("/v1/requests/inbox/count", readLimit, h.authed(h.requestsInboxCount))
+	get("/v1/requests/{id}", readLimit, h.authed(h.requestGet))
+	post("/v1/requests/{id}/approve", loginLimit, h.authed(h.requestDecide("approve")))
+	post("/v1/requests/{id}/reject", loginLimit, h.authed(h.requestDecide("reject")))
+	post("/v1/requests/{id}/cancel", loginLimit, h.authed(h.requestDecide("cancel")))
+
+	// ─── role engine: referral codes + my surfaces ──────────────────────────
+	post("/v1/referral/redeem", loginLimit, h.authed(h.referralRedeem))
+	get("/v1/referral/codes/{code}", codeLimit, h.authed(h.referralLookup))
+	get("/v1/me/memberships", readLimit, h.authed(h.myMemberships))
+	get("/v1/me/requests", readLimit, h.authed(h.myRoleRequests))
+	get("/v1/me/referral-codes", readLimit, h.authed(h.myReferralCodes))
+	get("/v1/users/{id}/organization", readLimit, h.authed(h.userOrganisation))
+	get("/v1/users/{id}/requests", readLimit, h.authed(h.userRoleRequests))
+	get("/v1/audit/roles", readLimit, h.authed(h.rolesAudit))
 
 	// Admin: users directory
 	get("/v1/admin/users", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUsersList)))

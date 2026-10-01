@@ -31,6 +31,8 @@ type snapshot struct {
 	roles         []store.Role
 	roleByID      map[int16]store.Role
 	roleBySlug    map[string]store.Role
+	roleByCode    map[string]store.Role
+	roleByUID     map[string]store.Role
 	rolePermsByID map[int16][]int16
 }
 
@@ -109,7 +111,16 @@ func (c *Cache) load(ctx context.Context) (*snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
+	return build(countries, perms, roles), nil
+}
 
+// NewStatic builds a cache from in-memory reference data with no store and no
+// refresher — for tests and offline tooling.
+func NewStatic(perms []store.Permission, roles []store.Role) *Cache {
+	return &Cache{snap: build(nil, perms, roles), stop: make(chan struct{}), stopped: make(chan struct{})}
+}
+
+func build(countries []store.Country, perms []store.Permission, roles []store.Role) *snapshot {
 	s := &snapshot{
 		countries:     countries,
 		byID:          make(map[int16]store.Country, len(countries)),
@@ -120,7 +131,9 @@ func (c *Cache) load(ctx context.Context) (*snapshot, error) {
 		permBySlug:    make(map[string]store.Permission, len(perms)),
 		roles:         roles,
 		roleByID:      make(map[int16]store.Role, len(roles)),
-		roleBySlug:    make(map[string]store.Role, len(roles)),
+		roleBySlug:    make(map[string]store.Role, len(roles)*2),
+		roleByCode:    make(map[string]store.Role, len(roles)),
+		roleByUID:     make(map[string]store.Role, len(roles)),
 		rolePermsByID: make(map[int16][]int16, len(roles)),
 	}
 	for _, country := range countries {
@@ -134,10 +147,21 @@ func (c *Cache) load(ctx context.Context) (*snapshot, error) {
 	}
 	for _, r := range roles {
 		s.roleByID[r.ID] = r
-		s.roleBySlug[r.Slug] = r
 		s.rolePermsByID[r.ID] = r.Perms
+		s.roleByCode[r.Code] = r
+		s.roleByUID[r.UID] = r
+		// Old slugs keep resolving after a rename; the primary slug wins any
+		// clash so a re-used alias can never shadow the role that owns it now.
+		for _, alias := range r.Aliases {
+			if _, taken := s.roleBySlug[alias]; !taken {
+				s.roleBySlug[alias] = r
+			}
+		}
 	}
-	return s, nil
+	for _, r := range roles {
+		s.roleBySlug[r.Slug] = r
+	}
+	return s
 }
 
 func (c *Cache) read() *snapshot {
@@ -267,6 +291,39 @@ func (c *Cache) RoleBySlug(slug string) (store.Role, bool) {
 func (c *Cache) RoleByID(id int16) (store.Role, bool) {
 	v, ok := c.read().roleByID[id]
 	return v, ok
+}
+
+// RoleByCode resolves the permanent human-readable code ("ROLE-000104").
+func (c *Cache) RoleByCode(code string) (store.Role, bool) {
+	v, ok := c.read().roleByCode[strings.ToUpper(strings.TrimSpace(code))]
+	return v, ok
+}
+
+// RoleByUID resolves the immutable uuid.
+func (c *Cache) RoleByUID(uid string) (store.Role, bool) {
+	v, ok := c.read().roleByUID[strings.ToLower(strings.TrimSpace(uid))]
+	return v, ok
+}
+
+// RoleByRef accepts an id, a code, a uid or a slug (in that order of
+// precedence) so every API path can address a role however the client has it.
+func (c *Cache) RoleByRef(ref string) (store.Role, bool) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return store.Role{}, false
+	}
+	if n, err := strconv.Atoi(ref); err == nil && n > 0 && n < 32768 {
+		if r, ok := c.RoleByID(int16(n)); ok {
+			return r, true
+		}
+	}
+	if r, ok := c.RoleByCode(ref); ok {
+		return r, true
+	}
+	if r, ok := c.RoleByUID(ref); ok {
+		return r, true
+	}
+	return c.RoleBySlug(strings.ToLower(ref))
 }
 
 // RolePermissions returns the permission ids a role carries.

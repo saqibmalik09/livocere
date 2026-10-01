@@ -183,17 +183,12 @@ func (h *handlers) logout(w http.ResponseWriter, r *http.Request) {
 // me re-syncs identity and authority on cold start, so a role an admin granted
 // while the app was closed takes effect without signing out.
 func (h *handlers) me(w http.ResponseWriter, r *http.Request, p principal) {
-	user, roles, permissions, scoped, err := h.svc.Me(r.Context(), p.UserID)
+	access, err := h.svc.Me(r.Context(), p.UserID)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
-		"user":               user,
-		"roles":              roles,
-		"permissions":        permissions,
-		"scoped_permissions": scoped,
-	})
+	httpx.WriteJSON(w, http.StatusOK, "OK", access)
 }
 
 func (h *handlers) activatePassword(w http.ResponseWriter, r *http.Request, p principal) {

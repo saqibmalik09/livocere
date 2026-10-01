@@ -204,12 +204,24 @@ type TokenPair struct {
 // response containing everything the app needs to render its first screen:
 // identity, authority, and credentials. No follow-up round trip.
 type Session struct {
-	User              UserView                 `json:"user"`
-	Roles             []string                 `json:"roles"`
-	Permissions       []string                 `json:"permissions"`
-	ScopedPermissions []authz.ScopePermissions `json:"scoped_permissions"`
-	Tokens            TokenPair                `json:"tokens"`
-	Created           bool                     `json:"created"` // true when this call created the account
+	User              UserView                  `json:"user"`
+	Roles             []string                  `json:"roles"`
+	Permissions       []string                  `json:"permissions"`
+	ScopedPermissions []authz.ScopePermissions  `json:"scoped_permissions"`
+	Memberships       []authz.MembershipContext `json:"memberships"`
+	Tokens            TokenPair                 `json:"tokens"`
+	Created           bool                      `json:"created"` // true when this call created the account
+}
+
+// Access is the authority half of a session: what /v1/auth/me re-syncs on
+// cold start. Memberships carry per-context effective permissions so the
+// dashboard can switch role context without a second login.
+type Access struct {
+	User              UserView                  `json:"user"`
+	Roles             []string                  `json:"roles"`
+	Permissions       []string                  `json:"permissions"`
+	ScopedPermissions []authz.ScopePermissions  `json:"scoped_permissions"`
+	Memberships       []authz.MembershipContext `json:"memberships"`
 }
 
 // SignupEmailInput is the email signup request.
@@ -909,6 +921,7 @@ func (s *Service) buildSession(ctx context.Context, userID, deviceID int64, refr
 		Roles:             grants.RoleSlugs(),
 		Permissions:       grants.GlobalPermissions(),
 		ScopedPermissions: grants.ScopedPermissions(),
+		Memberships:       grants.Contexts(),
 		Tokens: TokenPair{
 			TokenType:        "Bearer",
 			AccessToken:      access,
@@ -945,19 +958,25 @@ func (s *Service) userView(a store.Account) UserView {
 // Me returns the current session view without minting new tokens. The client
 // calls this on cold start to re-sync permissions that an admin may have
 // changed while the app was closed.
-func (s *Service) Me(ctx context.Context, userID int64) (UserView, []string, []string, []authz.ScopePermissions, error) {
+func (s *Service) Me(ctx context.Context, userID int64) (Access, error) {
 	account, err := s.store.GetAccount(ctx, userID)
 	if errors.Is(err, store.ErrNotFound) {
-		return UserView{}, nil, nil, nil, errInvalidSession
+		return Access{}, errInvalidSession
 	}
 	if err != nil {
-		return UserView{}, nil, nil, nil, fmt.Errorf("load account: %w", err)
+		return Access{}, fmt.Errorf("load account: %w", err)
 	}
 	grants, err := s.grants.For(ctx, userID)
 	if err != nil {
-		return UserView{}, nil, nil, nil, fmt.Errorf("resolve grants: %w", err)
+		return Access{}, fmt.Errorf("resolve grants: %w", err)
 	}
-	return s.userView(account), grants.RoleSlugs(), grants.GlobalPermissions(), grants.ScopedPermissions(), nil
+	return Access{
+		User:              s.userView(account),
+		Roles:             grants.RoleSlugs(),
+		Permissions:       grants.GlobalPermissions(),
+		ScopedPermissions: grants.ScopedPermissions(),
+		Memberships:       grants.Contexts(),
+	}, nil
 }
 
 // availableUsername probes the base name, then salted variants.

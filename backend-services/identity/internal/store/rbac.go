@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -18,11 +19,29 @@ const (
 	ScopeCountry  int16 = 4
 )
 
-// DefaultRoleID is the role every new account receives (slug "user").
+// DefaultRoleID is the role every new account receives (slug "user"). It is
+// the only role that still lives in user_roles; everything else is a
+// membership.
 const DefaultRoleID int16 = 1
 
 // RoleSuperAdmin is the platform superadmin (slug "superadmin").
 const RoleSuperAdmin int16 = 10
+
+// Role definition lifecycle.
+const (
+	RoleDraft     int16 = 1
+	RoleActive    int16 = 2
+	RoleSuspended int16 = 3
+	RoleRetired   int16 = 4
+)
+
+// Reach: how far a permission held through a role extends in the tree.
+const (
+	ReachSelf        int16 = 1
+	ReachDirect      int16 = 2
+	ReachDescendants int16 = 3
+	ReachPlatform    int16 = 4
+)
 
 // Permission is one ability in the catalog.
 type Permission struct {
@@ -33,26 +52,59 @@ type Permission struct {
 	IsSystem bool   `json:"is_system"`
 }
 
-// Role is a label that bundles permissions.
-type Role struct {
-	ID              int16   `json:"id"`
-	Slug            string  `json:"slug"`
-	Name            string  `json:"name"`
-	Scope           int16   `json:"scope"`
-	IsSystem        bool    `json:"is_system"`
-	ParentRoleID    *int16  `json:"parent_role_id,omitempty"`
-	Perms           []int16 `json:"-"`
-	ReferralTargets []int16 `json:"-"`
+// RolePolicy is the per-role approval + recruitment configuration. It is data
+// edited from the dashboard and validated in Go; the engine never reads raw
+// JSON at request time.
+type RolePolicy struct {
+	Approval struct {
+		// Mode: "parent" (upline chain or platform), "platform" (only
+		// platform-reach approvers).
+		Mode     string `json:"mode"`
+		TTLHours int    `json:"ttl_hours"`
+	} `json:"approval"`
+	Recruitment struct {
+		SelfApply     bool `json:"self_apply"`
+		ReferralApply bool `json:"referral_apply"`
+	} `json:"recruitment"`
 }
 
-// Grant is one role a user holds, with its scope.
+// Role is a definition: identity (uid/code/slug), display (title), lifecycle,
+// the permission set with reach, and the hierarchy/recruitment policy.
+type Role struct {
+	ID                 int16      `json:"id"`
+	UID                string     `json:"uid"`
+	Code               string     `json:"code"`
+	Slug               string     `json:"slug"`
+	Name               string     `json:"name"` // alias of Title kept for older clients
+	Title              string     `json:"title"`
+	Description        string     `json:"description"`
+	Scope              int16      `json:"scope"`
+	Status             int16      `json:"status"`
+	Version            int        `json:"version"`
+	IsSystem           bool       `json:"is_system"`
+	ParentRoleID       *int16     `json:"parent_role_id,omitempty"`
+	AllowSameRoleChild bool       `json:"allow_same_role_child"`
+	Policy             RolePolicy `json:"policy"`
+	UpdatedAt          time.Time  `json:"updated_at"`
+	Perms              []int16    `json:"-"`
+	PermReach          map[int16]int16 `json:"-"`
+	ReferralTargets    []int16    `json:"-"` // roles that may be placed directly under this one
+	Aliases            []string   `json:"-"`
+}
+
+// Grant is one role a user holds, with its scope and (when it is a
+// membership) its placement in the tree.
 type Grant struct {
-	RoleID    int16      `json:"role_id"`
-	RoleSlug  string     `json:"role_slug"`
-	RoleName  string     `json:"role_name"`
-	ScopeType int16      `json:"scope_type"`
-	ScopeID   int64      `json:"scope_id,string"`
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	RoleID       int16      `json:"role_id"`
+	RoleSlug     string     `json:"role_slug"`
+	RoleName     string     `json:"role_name"`
+	ScopeType    int16      `json:"scope_type"`
+	ScopeID      int64      `json:"scope_id,string"`
+	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
+	MembershipID int64      `json:"membership_id,string,omitempty"`
+	ParentID     int64      `json:"parent_membership_id,string,omitempty"`
+	RootID       int64      `json:"root_membership_id,string,omitempty"`
+	Status       int16      `json:"status,omitempty"`
 }
 
 // DirectPermission is a permission granted or denied to one account.
@@ -84,10 +136,12 @@ func (s *Store) LoadPermissions(ctx context.Context) ([]Permission, error) {
 	return out, rows.Err()
 }
 
-// LoadRoles reads roles with permission ids and referral targets (never N+1).
+// LoadRoles reads roles with permission ids + reach, child rules and aliases
+// (four indexed queries, never N+1).
 func (s *Store) LoadRoles(ctx context.Context) ([]Role, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, slug, name, scope, is_system, parent_role_id
+		`SELECT id, uid::text, code, slug, name, title, description, scope, status, version,
+		        is_system, parent_role_id, allow_same_role_child, policy, updated_at
 		 FROM roles ORDER BY sort_order, id`)
 	if err != nil {
 		return nil, err
@@ -95,30 +149,45 @@ func (s *Store) LoadRoles(ctx context.Context) ([]Role, error) {
 	roles := make([]Role, 0, 16)
 	for rows.Next() {
 		var r Role
-		if err := rows.Scan(&r.ID, &r.Slug, &r.Name, &r.Scope, &r.IsSystem, &r.ParentRoleID); err != nil {
+		var policy []byte
+		if err := rows.Scan(&r.ID, &r.UID, &r.Code, &r.Slug, &r.Name, &r.Title, &r.Description, &r.Scope,
+			&r.Status, &r.Version, &r.IsSystem, &r.ParentRoleID, &r.AllowSameRoleChild, &policy, &r.UpdatedAt); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		if len(policy) > 0 {
+			_ = json.Unmarshal(policy, &r.Policy) // malformed policy → zero value → strictest defaults
+		}
+		if r.Title == "" {
+			r.Title = r.Name
+		}
+		r.PermReach = make(map[int16]int16, 8)
 		roles = append(roles, r)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	index := make(map[int16]int, len(roles))
+	for i := range roles {
+		index[roles[i].ID] = i
+	}
 
 	permRows, err := s.pool.Query(ctx,
-		`SELECT role_id, permission_id FROM role_permissions ORDER BY role_id`)
+		`SELECT role_id, permission_id, reach FROM role_permissions ORDER BY role_id, permission_id`)
 	if err != nil {
 		return nil, err
 	}
-	byRole := make(map[int16][]int16, len(roles))
 	for permRows.Next() {
-		var roleID, permID int16
-		if err := permRows.Scan(&roleID, &permID); err != nil {
+		var roleID, permID, reach int16
+		if err := permRows.Scan(&roleID, &permID, &reach); err != nil {
 			permRows.Close()
 			return nil, err
 		}
-		byRole[roleID] = append(byRole[roleID], permID)
+		if i, ok := index[roleID]; ok {
+			roles[i].Perms = append(roles[i].Perms, permID)
+			roles[i].PermReach[permID] = reach
+		}
 	}
 	permRows.Close()
 	if err := permRows.Err(); err != nil {
@@ -130,36 +199,54 @@ func (s *Store) LoadRoles(ctx context.Context) ([]Role, error) {
 	if err != nil {
 		return nil, err
 	}
-	targets := make(map[int16][]int16, len(roles))
 	for targetRows.Next() {
 		var roleID, targetID int16
 		if err := targetRows.Scan(&roleID, &targetID); err != nil {
 			targetRows.Close()
 			return nil, err
 		}
-		targets[roleID] = append(targets[roleID], targetID)
+		if i, ok := index[roleID]; ok {
+			roles[i].ReferralTargets = append(roles[i].ReferralTargets, targetID)
+		}
 	}
 	targetRows.Close()
 	if err := targetRows.Err(); err != nil {
 		return nil, err
 	}
 
-	for i := range roles {
-		roles[i].Perms = byRole[roles[i].ID]
-		roles[i].ReferralTargets = targets[roles[i].ID]
+	aliasRows, err := s.pool.Query(ctx, `SELECT role_id, slug FROM role_aliases ORDER BY role_id, created_at`)
+	if err != nil {
+		return nil, err
 	}
-	return roles, nil
+	for aliasRows.Next() {
+		var roleID int16
+		var slug string
+		if err := aliasRows.Scan(&roleID, &slug); err != nil {
+			aliasRows.Close()
+			return nil, err
+		}
+		if i, ok := index[roleID]; ok {
+			roles[i].Aliases = append(roles[i].Aliases, slug)
+		}
+	}
+	aliasRows.Close()
+	return roles, aliasRows.Err()
 }
 
-// UserGrants returns every live (unexpired) role the account holds, joined to
-// role metadata. One indexed query on the user_roles primary key.
+// UserGrants returns every live role the account holds: the default role from
+// user_roles plus every active membership. Two indexed lookups on user_id.
 func (s *Store) UserGrants(ctx context.Context, userID int64) ([]Grant, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT r.id, r.slug, r.name, ur.scope_type, ur.scope_id, ur.expires_at
+		`SELECT r.id, r.slug, r.title, ur.scope_type, ur.scope_id, ur.expires_at, 0::bigint, 0::bigint, 0::bigint, 2::smallint, r.sort_order
 		 FROM user_roles ur
 		 JOIN roles r ON r.id = ur.role_id
 		 WHERE ur.user_id = $1 AND (ur.expires_at IS NULL OR ur.expires_at > now())
-		 ORDER BY r.sort_order, r.id`,
+		 UNION ALL
+		 SELECT r.id, r.slug, r.title, m.scope_type, m.scope_id, NULL, m.id, COALESCE(m.parent_id, 0), m.root_id, m.status, r.sort_order
+		 FROM memberships m
+		 JOIN roles r ON r.id = m.role_id
+		 WHERE m.user_id = $1 AND m.status = 2 AND r.status = 2
+		 ORDER BY 11, 1`,
 		userID,
 	)
 	if err != nil {
@@ -170,7 +257,9 @@ func (s *Store) UserGrants(ctx context.Context, userID int64) ([]Grant, error) {
 	out := make([]Grant, 0, 4)
 	for rows.Next() {
 		var g Grant
-		if err := rows.Scan(&g.RoleID, &g.RoleSlug, &g.RoleName, &g.ScopeType, &g.ScopeID, &g.ExpiresAt); err != nil {
+		var sort int16
+		if err := rows.Scan(&g.RoleID, &g.RoleSlug, &g.RoleName, &g.ScopeType, &g.ScopeID, &g.ExpiresAt,
+			&g.MembershipID, &g.ParentID, &g.RootID, &g.Status, &sort); err != nil {
 			return nil, err
 		}
 		out = append(out, g)
@@ -202,24 +291,13 @@ func (s *Store) UserDirectPermissions(ctx context.Context, userID int64) ([]Dire
 	return out, rows.Err()
 }
 
-// AssignRole grants a role in a scope. Idempotent.
-func (s *Store) AssignRole(ctx context.Context, userID int64, roleID, scopeType int16, scopeID int64, grantedBy int64, expires *time.Time) error {
+// AssignDefaultRole grants the default role in user_roles. Idempotent. Every
+// other role goes through memberships.
+func (s *Store) AssignDefaultRole(ctx context.Context, userID int64) error {
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO user_roles (user_id, role_id, scope_type, scope_id, granted_by, expires_at)
-		 VALUES ($1, $2, $3, $4, nullif($5,0), $6)
-		 ON CONFLICT (user_id, role_id, scope_type, scope_id)
-		 DO UPDATE SET expires_at = EXCLUDED.expires_at, granted_by = EXCLUDED.granted_by`,
-		userID, roleID, scopeType, scopeID, grantedBy, expires,
-	)
-	return err
-}
-
-// RevokeRole removes a role grant in a scope.
-func (s *Store) RevokeRole(ctx context.Context, userID int64, roleID, scopeType int16, scopeID int64) error {
-	_, err := s.pool.Exec(ctx,
-		`DELETE FROM user_roles
-		 WHERE user_id = $1 AND role_id = $2 AND scope_type = $3 AND scope_id = $4`,
-		userID, roleID, scopeType, scopeID,
+		`INSERT INTO user_roles (user_id, role_id, scope_type, scope_id)
+		 VALUES ($1, $2, $3, 0) ON CONFLICT DO NOTHING`,
+		userID, DefaultRoleID, ScopeGlobal,
 	)
 	return err
 }
@@ -247,80 +325,104 @@ func (s *Store) ClearDirectPermission(ctx context.Context, userID int64, permiss
 	return err
 }
 
+// PermReach pairs a permission with how far it reaches in the tree.
+type PermReach struct {
+	PermissionID int16
+	Reach        int16
+}
+
 // CreateRoleInput is the write payload for a new role row.
 type CreateRoleInput struct {
-	Name              string
-	Slug              string
-	Scope             int16
-	ParentRoleID      *int16
-	PermissionIDs     []int16
-	ReferralTargetIDs []int16
-	SortOrder         int16
-}
-
-// UpdateRoleInput patches an existing role.
-type UpdateRoleInput struct {
-	ID                 int16
-	Name               string
+	Title              string
+	Slug               string
+	Description        string
+	Scope              int16
+	Status             int16
 	ParentRoleID       *int16
-	ClearParent        bool
-	PermissionIDs      []int16
-	ReferralTargetIDs  []int16
-	SetPermissions     bool
-	SetReferralTargets bool
+	AllowSameRoleChild bool
+	Policy             RolePolicy
+	Permissions        []PermReach
+	ChildRoleIDs       []int16
+	SortOrder          int16
+	ActorID            int64
 }
 
-// CreateRole inserts a role and its permission / referral-target links.
-func (s *Store) CreateRole(ctx context.Context, in CreateRoleInput) (Role, error) {
+// CreateRole inserts a role (sequence id, permanent code, uuid), its
+// permission / child links, its primary alias and version 1.
+func (s *Store) CreateRole(ctx context.Context, in CreateRoleInput) (int16, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return Role{}, err
+		return 0, err
 	}
 	defer tx.Rollback(ctx)
 
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(842017)`); err != nil {
-		return Role{}, err
-	}
 	var id int16
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(id), 0) + 1 FROM roles`).Scan(&id); err != nil {
-		return Role{}, err
-	}
-	if id < 1 {
-		return Role{}, fmt.Errorf("role id overflow")
+	if err := tx.QueryRow(ctx, `SELECT nextval('roles_id_seq')::smallint`).Scan(&id); err != nil {
+		return 0, err
 	}
 	scope := in.Scope
 	if scope == 0 {
 		scope = ScopeGlobal
 	}
+	status := in.Status
+	if status == 0 {
+		status = RoleDraft
+	}
 	sortOrder := in.SortOrder
 	if sortOrder == 0 {
-		sortOrder = id * 10
+		sortOrder = id // new roles sort after the seeded ones, in creation order
+	}
+	policy, err := json.Marshal(in.Policy)
+	if err != nil {
+		return 0, err
 	}
 	_, err = tx.Exec(ctx,
-		`INSERT INTO roles (id, slug, name, scope, is_system, sort_order, parent_role_id)
-		 VALUES ($1, $2, $3, $4, FALSE, $5, $6)`,
-		id, in.Slug, in.Name, scope, sortOrder, in.ParentRoleID,
+		`INSERT INTO roles (id, code, slug, name, title, description, scope, status, is_system, sort_order,
+		                    parent_role_id, allow_same_role_child, policy)
+		 VALUES ($1, 'ROLE-' || lpad(nextval('role_code_seq')::text, 6, '0'), $2, $3, $3, $4, $5, $6, FALSE, $7, $8, $9, $10)`,
+		id, in.Slug, in.Title, in.Description, scope, status, sortOrder, in.ParentRoleID, in.AllowSameRoleChild, policy,
 	)
 	if err != nil {
-		return Role{}, err
+		return 0, err
 	}
-	if err := replaceRolePermissionsTx(ctx, tx, id, in.PermissionIDs); err != nil {
-		return Role{}, err
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO role_aliases (slug, role_id, is_primary) VALUES ($1, $2, TRUE)`, in.Slug, id); err != nil {
+		return 0, err
 	}
-	if err := replaceReferralTargetsTx(ctx, tx, id, in.ReferralTargetIDs); err != nil {
-		return Role{}, err
+	if err := replaceRolePermissionsTx(ctx, tx, id, in.Permissions); err != nil {
+		return 0, err
+	}
+	if err := replaceReferralTargetsTx(ctx, tx, id, in.ChildRoleIDs); err != nil {
+		return 0, err
+	}
+	if err := snapshotRoleTx(ctx, tx, id, in.ActorID); err != nil {
+		return 0, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return Role{}, err
+		return 0, err
 	}
-	return Role{
-		ID: id, Slug: in.Slug, Name: in.Name, Scope: scope,
-		ParentRoleID: in.ParentRoleID, Perms: append([]int16(nil), in.PermissionIDs...),
-		ReferralTargets: append([]int16(nil), in.ReferralTargetIDs...),
-	}, nil
+	return id, nil
 }
 
-// UpdateRole patches name, parent, permissions, and referral targets.
+// UpdateRoleInput patches an existing role. Nil / false means "leave alone".
+type UpdateRoleInput struct {
+	ID                 int16
+	Title              *string
+	Description        *string
+	Slug               *string // rename: becomes the primary alias, old slug stays resolvable
+	ParentRoleID       *int16
+	ClearParent        bool
+	AllowSameRoleChild *bool
+	Policy             *RolePolicy
+	Permissions        []PermReach
+	SetPermissions     bool
+	ChildRoleIDs       []int16
+	SetChildren        bool
+	Status             *int16
+	ActorID            int64
+}
+
+// UpdateRole applies a patch, bumps version, and appends a snapshot.
 func (s *Store) UpdateRole(ctx context.Context, in UpdateRoleInput) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -328,18 +430,40 @@ func (s *Store) UpdateRole(ctx context.Context, in UpdateRoleInput) error {
 	}
 	defer tx.Rollback(ctx)
 
-	var isSystem bool
-	err = tx.QueryRow(ctx, `SELECT is_system FROM roles WHERE id = $1 FOR UPDATE`, in.ID).Scan(&isSystem)
+	var exists bool
+	err = tx.QueryRow(ctx, `SELECT TRUE FROM roles WHERE id = $1 FOR UPDATE`, in.ID).Scan(&exists)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
-	_ = isSystem
-	if in.Name != "" {
-		if _, err := tx.Exec(ctx, `UPDATE roles SET name = $2 WHERE id = $1`, in.ID, in.Name); err != nil {
+	if in.Title != nil {
+		if _, err := tx.Exec(ctx, `UPDATE roles SET title = $2, name = $2 WHERE id = $1`, in.ID, *in.Title); err != nil {
 			return err
+		}
+	}
+	if in.Description != nil {
+		if _, err := tx.Exec(ctx, `UPDATE roles SET description = $2 WHERE id = $1`, in.ID, *in.Description); err != nil {
+			return err
+		}
+	}
+	if in.Slug != nil {
+		if _, err := tx.Exec(ctx, `UPDATE role_aliases SET is_primary = FALSE WHERE role_id = $1`, in.ID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO role_aliases (slug, role_id, is_primary) VALUES ($1, $2, TRUE)
+			 ON CONFLICT (slug) DO UPDATE SET is_primary = TRUE WHERE role_aliases.role_id = EXCLUDED.role_id`,
+			*in.Slug, in.ID); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE roles SET slug = $2 WHERE id = $1`, in.ID, *in.Slug)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
 		}
 	}
 	if in.ClearParent {
@@ -354,22 +478,52 @@ func (s *Store) UpdateRole(ctx context.Context, in UpdateRoleInput) error {
 			return err
 		}
 	}
-	if in.SetPermissions {
-		if err := replaceRolePermissionsTx(ctx, tx, in.ID, in.PermissionIDs); err != nil {
+	if in.AllowSameRoleChild != nil {
+		if _, err := tx.Exec(ctx, `UPDATE roles SET allow_same_role_child = $2 WHERE id = $1`, in.ID, *in.AllowSameRoleChild); err != nil {
 			return err
 		}
 	}
-	if in.SetReferralTargets {
-		if err := replaceReferralTargetsTx(ctx, tx, in.ID, in.ReferralTargetIDs); err != nil {
+	if in.Policy != nil {
+		raw, err := json.Marshal(in.Policy)
+		if err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `UPDATE roles SET policy = $2 WHERE id = $1`, in.ID, raw); err != nil {
+			return err
+		}
+	}
+	if in.Status != nil {
+		if _, err := tx.Exec(ctx, `UPDATE roles SET status = $2 WHERE id = $1`, in.ID, *in.Status); err != nil {
+			return err
+		}
+	}
+	if in.SetPermissions {
+		if err := replaceRolePermissionsTx(ctx, tx, in.ID, in.Permissions); err != nil {
+			return err
+		}
+	}
+	if in.SetChildren {
+		if err := replaceReferralTargetsTx(ctx, tx, in.ID, in.ChildRoleIDs); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE roles SET version = version + 1, updated_at = now() WHERE id = $1`, in.ID); err != nil {
+		return err
+	}
+	if err := snapshotRoleTx(ctx, tx, in.ID, in.ActorID); err != nil {
+		return err
 	}
 	return tx.Commit(ctx)
 }
 
-// DeleteRole removes a non-system role.
-func (s *Store) DeleteRole(ctx context.Context, id int16) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM roles WHERE id = $1 AND is_system = FALSE`, id)
+// DeleteDraftRole hard-deletes a Draft role that never had a membership.
+// Everything else is retired, never deleted, so its id and code stay taken.
+func (s *Store) DeleteDraftRole(ctx context.Context, id int16) error {
+	tag, err := s.pool.Exec(ctx,
+		`DELETE FROM roles WHERE id = $1 AND is_system = FALSE AND status = $2
+		   AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.role_id = $1)
+		   AND NOT EXISTS (SELECT 1 FROM role_requests q WHERE q.role_id = $1)`,
+		id, RoleDraft)
 	if err != nil {
 		return err
 	}
@@ -377,6 +531,45 @@ func (s *Store) DeleteRole(ctx context.Context, id int16) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// RoleVersion is one row of a role's history.
+type RoleVersion struct {
+	Version   int             `json:"version"`
+	Snapshot  json.RawMessage `json:"snapshot"`
+	ChangedBy int64           `json:"changed_by,string"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+// ListRoleVersions returns a role's history newest first (bounded).
+func (s *Store) ListRoleVersions(ctx context.Context, roleID int16, limit int) ([]RoleVersion, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT version, snapshot, COALESCE(changed_by, 0), created_at
+		 FROM role_versions WHERE role_id = $1 ORDER BY version DESC LIMIT $2`, roleID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]RoleVersion, 0, limit)
+	for rows.Next() {
+		var v RoleVersion
+		if err := rows.Scan(&v.Version, &v.Snapshot, &v.ChangedBy, &v.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// CountRoleMemberships returns live membership count for a role (retire guard).
+func (s *Store) CountRoleMemberships(ctx context.Context, roleID int16) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx,
+		`SELECT count(*) FROM memberships WHERE role_id = $1 AND status IN (2, 3)`, roleID).Scan(&n)
+	return n, err
 }
 
 // CreatePermission inserts a custom permission.
@@ -390,7 +583,7 @@ func (s *Store) CreatePermission(ctx context.Context, slug, name, category strin
 		return Permission{}, err
 	}
 	var id int16
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(id), 0) + 1 FROM permissions`).Scan(&id); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT GREATEST(COALESCE(MAX(id), 0), 200) + 1 FROM permissions`).Scan(&id); err != nil {
 		return Permission{}, err
 	}
 	_, err = tx.Exec(ctx,
@@ -435,35 +628,71 @@ func (s *Store) DeletePermission(ctx context.Context, id int16) error {
 	return nil
 }
 
-func replaceRolePermissionsTx(ctx context.Context, tx pgx.Tx, roleID int16, permIDs []int16) error {
+func replaceRolePermissionsTx(ctx context.Context, tx pgx.Tx, roleID int16, perms []PermReach) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM role_permissions WHERE role_id = $1`, roleID); err != nil {
 		return err
 	}
-	for _, pid := range permIDs {
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO role_permissions (role_id, permission_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-			roleID, pid,
-		); err != nil {
-			return err
-		}
+	if len(perms) == 0 {
+		return nil
 	}
-	return nil
+	ids := make([]int16, 0, len(perms))
+	reach := make([]int16, 0, len(perms))
+	for _, p := range perms {
+		r := p.Reach
+		if r < ReachSelf || r > ReachPlatform {
+			r = ReachSelf
+		}
+		ids = append(ids, p.PermissionID)
+		reach = append(reach, r)
+	}
+	_, err := tx.Exec(ctx,
+		`INSERT INTO role_permissions (role_id, permission_id, reach)
+		 SELECT $1, u.pid, u.reach FROM unnest($2::smallint[], $3::smallint[]) AS u(pid, reach)
+		 ON CONFLICT (role_id, permission_id) DO UPDATE SET reach = EXCLUDED.reach`,
+		roleID, ids, reach)
+	return err
 }
 
 func replaceReferralTargetsTx(ctx context.Context, tx pgx.Tx, roleID int16, targetIDs []int16) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM role_referral_targets WHERE role_id = $1`, roleID); err != nil {
 		return err
 	}
+	clean := make([]int16, 0, len(targetIDs))
 	for _, tid := range targetIDs {
-		if tid == roleID {
-			continue
+		if tid != roleID {
+			clean = append(clean, tid)
 		}
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO role_referral_targets (role_id, target_role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-			roleID, tid,
-		); err != nil {
-			return err
-		}
+	}
+	if len(clean) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx,
+		`INSERT INTO role_referral_targets (role_id, target_role_id)
+		 SELECT $1, t FROM unnest($2::smallint[]) AS t ON CONFLICT DO NOTHING`,
+		roleID, clean)
+	return err
+}
+
+// snapshotRoleTx appends the role's current row (with permissions and
+// children) to role_versions under its current version number.
+func snapshotRoleTx(ctx context.Context, tx pgx.Tx, roleID int16, actorID int64) error {
+	_, err := tx.Exec(ctx,
+		`INSERT INTO role_versions (role_id, version, snapshot, changed_by)
+		 SELECT r.id, r.version,
+		        jsonb_build_object(
+		          'uid', r.uid, 'code', r.code, 'slug', r.slug, 'title', r.title, 'description', r.description,
+		          'scope', r.scope, 'status', r.status, 'parent_role_id', r.parent_role_id,
+		          'allow_same_role_child', r.allow_same_role_child, 'policy', r.policy,
+		          'permissions', COALESCE((SELECT jsonb_agg(jsonb_build_object('permission_id', rp.permission_id, 'reach', rp.reach) ORDER BY rp.permission_id)
+		                                   FROM role_permissions rp WHERE rp.role_id = r.id), '[]'::jsonb),
+		          'children', COALESCE((SELECT jsonb_agg(t.target_role_id ORDER BY t.target_role_id)
+		                                FROM role_referral_targets t WHERE t.role_id = r.id), '[]'::jsonb)),
+		        NULLIF($2, 0)
+		 FROM roles r WHERE r.id = $1
+		 ON CONFLICT (role_id, version) DO UPDATE SET snapshot = EXCLUDED.snapshot, changed_by = EXCLUDED.changed_by, created_at = now()`,
+		roleID, actorID)
+	if err != nil {
+		return fmt.Errorf("snapshot role: %w", err)
 	}
 	return nil
 }

@@ -99,14 +99,66 @@ object Scope {
  * checks a [permissions] entry instead, so adding a role on the server never needs
  * a client release.
  */
+/**
+ * One role the account holds inside the organisation tree, with the permissions
+ * that role grants and how far down the tree each one reaches (1 self, 2 direct
+ * downline, 3 whole downline, 4 whole platform).
+ */
+@Immutable
+data class MembershipContext(
+    val membershipId: Long,
+    val parentId: Long,
+    val rootId: Long,
+    val roleId: Int,
+    val roleSlug: String,
+    val roleTitle: String,
+    val roleCode: String,
+    val permissions: Map<String, Int>,
+) {
+    /** True when this membership grants [permission] at any reach. */
+    fun holds(permission: String): Boolean = permissions.containsKey(permission)
+
+    companion object {
+        fun from(json: JSONObject): MembershipContext {
+            val perms = HashMap<String, Int>()
+            for (p in json.objects("permissions")) {
+                val slug = p.str("slug")
+                if (slug.isNotEmpty()) perms[slug] = p.int("reach")
+            }
+            return MembershipContext(
+                membershipId = json.id("membership_id"),
+                parentId = json.id("parent_id"),
+                rootId = json.id("root_id"),
+                roleId = json.int("role_id"),
+                roleSlug = json.str("role_slug"),
+                roleTitle = json.str("role_title"),
+                roleCode = json.str("role_code"),
+                permissions = perms,
+            )
+        }
+    }
+}
+
 @Immutable
 data class Access(
     val roles: List<String> = emptyList(),
     val permissions: Set<String> = emptySet(),
     val scoped: List<ScopedPermissions> = emptyList(),
+    val memberships: List<MembershipContext> = emptyList(),
 ) {
     /** Platform-wide check. */
     fun can(permission: String): Boolean = permission in permissions
+
+    /**
+     * Held anywhere: platform-wide, or through any membership at any reach. Use
+     * this to decide whether to *show* an organisation surface (approvals inbox,
+     * downline); the server decides per row what the user may actually touch.
+     */
+    fun holdsAnywhere(permission: String): Boolean =
+        permission in permissions || memberships.any { it.holds(permission) }
+
+    /** True when the account sits somewhere in the organisation tree. */
+    val hasMembership: Boolean get() = memberships.isNotEmpty()
 
     /**
      * Scoped check. A permission held globally wins everywhere, which is what makes
@@ -127,6 +179,7 @@ data class Access(
             roles = json.strings("roles"),
             permissions = json.strings("permissions").toSet(),
             scoped = json.objects("scoped_permissions").map(ScopedPermissions::from),
+            memberships = json.objects("memberships").map(MembershipContext::from),
         )
     }
 }

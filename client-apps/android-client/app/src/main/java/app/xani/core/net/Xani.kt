@@ -95,6 +95,9 @@ object Xani {
     /** Typed Wave Games catalog. */
     val games: GamesApi get() = GamesApi(api)
 
+    /** Typed organisation roles: memberships, upline/downline, referral codes, approvals. */
+    val roles: RolesApi get() = RolesApi(api)
+
     /** Typed call and live signalling endpoints bound to the live session. */
     val calls: CallApi get() = CallApi(api)
 

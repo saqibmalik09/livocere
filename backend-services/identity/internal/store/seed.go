@@ -60,10 +60,17 @@ func (s *Store) SeedSuperAdmin(ctx context.Context, nextID func() int64) error {
 	); err != nil {
 		return err
 	}
+	// Default role in user_roles; the administrator role is a membership at
+	// the top of the tree so every later placement has a root to hang from.
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO user_roles (user_id, role_id, scope_type, scope_id) VALUES ($1, $2, $3, 0)`,
-		id, RoleSuperAdmin, ScopeGlobal,
+		id, DefaultRoleID, ScopeGlobal,
 	); err != nil {
+		return err
+	}
+	if _, err := s.CreateMembershipTx(ctx, tx, CreateMembershipInput{
+		ID: nextID(), UserID: id, RoleID: RoleSuperAdmin, ScopeType: ScopeGlobal, ApprovedBy: id,
+	}); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

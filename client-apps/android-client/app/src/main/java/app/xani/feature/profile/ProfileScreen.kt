@@ -134,6 +134,7 @@ fun ProfileScreen(
     var route by rememberSaveable { mutableStateOf(ProfileRoute.Home) }
     var statsKind by rememberSaveable { mutableStateOf(ProfileStatsKind.Following) }
     var helpTicketId by rememberSaveable { mutableStateOf(0L) }
+    var roleRequestId by rememberSaveable { mutableStateOf(0L) }
     var toast by remember { mutableStateOf("") }
     val switchError by Xani.session.switchError.collectAsState()
     val supportTicket by app.xani.feature.support.SupportRouter.pending.collectAsState()
@@ -144,6 +145,18 @@ fun ProfileScreen(
         accountSheet = false
         helpTicketId = id
         route = ProfileRoute.Help
+    }
+    // Role request / decision notices: open the roles screen (on that request
+    // when there is one). While the screen is already up it consumes the
+    // router itself, so only act when it is not.
+    val roleRoute by app.xani.feature.roles.RolesRouter.pending.collectAsState()
+    LaunchedEffect(roleRoute) {
+        if (roleRoute == null || route == ProfileRoute.Roles) return@LaunchedEffect
+        val id = app.xani.feature.roles.RolesRouter.consume() ?: return@LaunchedEffect
+        drawer = false
+        accountSheet = false
+        roleRequestId = id
+        route = ProfileRoute.Roles
     }
     LaunchedEffect(switchError) {
         if (switchError.isNotEmpty()) {
@@ -333,6 +346,10 @@ fun ProfileScreen(
                     }
                     "report" -> route = ProfileRoute.Report
                     "terms" -> route = ProfileRoute.Terms
+                    "roles" -> {
+                        roleRequestId = 0L
+                        route = ProfileRoute.Roles
+                    }
                 }
             },
         )
@@ -428,6 +445,14 @@ fun ProfileScreen(
             ProfileRoute.Terms -> TermsPoliciesScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
+            )
+            ProfileRoute.Roles -> app.xani.feature.roles.RolesScreen(
+                copy = copy,
+                onBack = {
+                    roleRequestId = 0L
+                    route = ProfileRoute.Home
+                },
+                startRequestId = roleRequestId,
             )
             ProfileRoute.Home -> Unit
         }

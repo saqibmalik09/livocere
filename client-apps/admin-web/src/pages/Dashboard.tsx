@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { get } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
+import { rolesApi } from '../lib/roles'
 import { Loader } from '../ui/Loader'
 
 type Hit = {
@@ -13,7 +14,7 @@ type Hit = {
 }
 
 export function DashboardPage() {
-  const { session, appName, mediaBase, can } = useAuth()
+  const { session, appName, mediaBase, can, active } = useAuth()
   const navigate = useNavigate()
   const [users, setUsers] = useState<number | null>(null)
   const [reports, setReports] = useState<number | null>(null)
@@ -28,8 +29,12 @@ export function DashboardPage() {
   const abortRef = useRef<AbortController | null>(null)
   const canSearch = can('admin.manage_users')
   const canHelp = can('admin.manage_help')
+  const canApprove = can('requests.approve')
+  const hasMembership = (session?.memberships.length || 0) > 0
+  const [pendingApprovals, setPendingApprovals] = useState<number | null>(null)
 
   useEffect(() => {
+    if (!canSearch) return
     let cancelled = false
     void (async () => {
       const r = await get<{ items: unknown[]; total?: number }>('/v1/admin/users?limit=1')
@@ -39,7 +44,20 @@ export function DashboardPage() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [canSearch])
+
+  useEffect(() => {
+    if (!canApprove) return
+    let cancelled = false
+    void (async () => {
+      const r = await rolesApi.inboxCount()
+      if (cancelled) return
+      if (r.ok) setPendingApprovals(r.data.pending)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [canApprove])
 
   useEffect(() => {
     if (!canHelp) return
@@ -134,10 +152,32 @@ export function DashboardPage() {
           <span>Console</span>
           <strong>{appName}</strong>
         </div>
-        <div className="overview-stat">
-          <span>Users</span>
-          <strong>{users === null ? '…' : users.toLocaleString()}</strong>
-        </div>
+        {active ? (
+          <button type="button" className="overview-stat overview-stat--link" onClick={() => navigate('/network')}>
+            <span>Acting as</span>
+            <strong>
+              {active.role_title}
+              <em className="overview-stat-new"> · {active.role_code}</em>
+            </strong>
+          </button>
+        ) : hasMembership ? (
+          <button type="button" className="overview-stat overview-stat--link" onClick={() => navigate('/network')}>
+            <span>Acting as</span>
+            <strong>Platform</strong>
+          </button>
+        ) : null}
+        {canSearch ? (
+          <div className="overview-stat">
+            <span>Users</span>
+            <strong>{users === null ? '…' : users.toLocaleString()}</strong>
+          </div>
+        ) : null}
+        {canApprove ? (
+          <button type="button" className="overview-stat overview-stat--link" onClick={() => navigate('/approvals')}>
+            <span>Pending approvals</span>
+            <strong>{pendingApprovals === null ? '…' : pendingApprovals.toLocaleString()}</strong>
+          </button>
+        ) : null}
         {canHelp ? (
           <button
             type="button"

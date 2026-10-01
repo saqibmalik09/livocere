@@ -1,0 +1,530 @@
+package roles
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"xani.dev/identity/internal/store"
+	"xani.dev/pkg/httpx"
+)
+
+// ─── reads ───────────────────────────────────────────────────────────────────
+
+// GetMembership returns one node if the actor may see it: own membership, or
+// memberships.view covering it.
+func (s *Service) GetMembership(ctx context.Context, a Actor, id int64) (MembershipView, error) {
+	row, err := s.st.GetMembershipRow(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return MembershipView{}, errNoMember
+	}
+	if err != nil {
+		return MembershipView{}, wrap("membership", err)
+	}
+	if row.UserID != a.UserID {
+		if err := s.require(ctx, a, "memberships.view", id); err != nil {
+			return MembershipView{}, err
+		}
+	}
+	return s.membershipView(row), nil
+}
+
+// MembershipListInput is the dashboard/app list filter.
+type MembershipListInput struct {
+	RoleRef string
+	Status  int16
+	Q       string
+	Cursor  string
+	Limit   int
+}
+
+// ListMemberships pages members inside whatever the actor may see.
+func (s *Service) ListMemberships(ctx context.Context, a Actor, in MembershipListInput) ([]MembershipView, string, error) {
+	roots, platform := s.visibleRoots(a, "memberships.view")
+	if !platform && len(roots) == 0 {
+		return nil, "", errForbidden
+	}
+	q := store.MembershipQuery{Status: in.Status, Q: in.Q, Limit: in.Limit, BeforeID: parseCursor(in.Cursor)}
+	if !platform {
+		q.AncestorIDs = roots
+	}
+	if strings.TrimSpace(in.RoleRef) != "" {
+		r, err := s.roleByRef(in.RoleRef)
+		if err != nil {
+			return nil, "", err
+		}
+		q.RoleID = r.ID
+	}
+	rows, err := s.st.ListMemberships(ctx, q)
+	if err != nil {
+		return nil, "", wrap("list memberships", err)
+	}
+	views := s.membershipViews(rows)
+	return views, nextCursor(views, q.Limit, func(v MembershipView) int64 { return v.ID }), nil
+}
+
+// DownlineInput pages a subtree.
+type DownlineInput struct {
+	Depth   int16 // 1 = direct children; 0 = whole tree
+	RoleRef string
+	Status  int16
+	Q       string
+	Cursor  string
+	Limit   int
+}
+
+// Downline pages the tree under a membership. Direct children need
+// hierarchy.view_direct covering the node (or it is the actor's own node);
+// deeper levels need hierarchy.view_descendants.
+func (s *Service) Downline(ctx context.Context, a Actor, id int64, in DownlineInput) ([]MembershipView, string, error) {
+	m, err := s.st.GetMembership(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, "", errNoMember
+	}
+	if err != nil {
+		return nil, "", wrap("membership", err)
+	}
+	depth := in.Depth
+	if depth <= 0 {
+		depth = wholeTree
+	}
+	own := m.UserID == a.UserID
+	if depth > 1 {
+		ok, err := s.covers(ctx, a, "hierarchy.view_descendants", id)
+		if err != nil {
+			return nil, "", wrap("authorize", err)
+		}
+		if !ok {
+			if own && a.Grants.HasAny("hierarchy.view_descendants") {
+				ok = true
+			}
+		}
+		if !ok {
+			// Fall back to direct-only if that is allowed, else forbid.
+			okDirect, err := s.covers(ctx, a, "hierarchy.view_direct", id)
+			if err != nil {
+				return nil, "", wrap("authorize", err)
+			}
+			if !okDirect && !(own && a.Grants.HasAny("hierarchy.view_direct")) {
+				return nil, "", errForbidden
+			}
+			depth = 1
+		}
+	} else {
+		ok, err := s.covers(ctx, a, "hierarchy.view_direct", id)
+		if err != nil {
+			return nil, "", wrap("authorize", err)
+		}
+		if !ok {
+			ok, err = s.covers(ctx, a, "hierarchy.view_descendants", id)
+			if err != nil {
+				return nil, "", wrap("authorize", err)
+			}
+		}
+		if !ok && !(own && (a.Grants.HasAny("hierarchy.view_direct") || a.Grants.HasAny("hierarchy.view_descendants"))) {
+			return nil, "", errForbidden
+		}
+	}
+	q := store.DownlineQuery{AncestorID: id, MaxDepth: depth, Status: in.Status, Q: in.Q, Limit: in.Limit, BeforeID: parseCursor(in.Cursor)}
+	if strings.TrimSpace(in.RoleRef) != "" {
+		r, err := s.roleByRef(in.RoleRef)
+		if err != nil {
+			return nil, "", err
+		}
+		q.RoleID = r.ID
+	}
+	rows, err := s.st.ListDownline(ctx, q)
+	if err != nil {
+		return nil, "", wrap("downline", err)
+	}
+	views := s.membershipViews(rows)
+	return views, nextCursor(views, q.Limit, func(v MembershipView) int64 { return v.ID }), nil
+}
+
+// Upline returns the ancestor chain of a membership (nearest first). Own
+// membership: needs hierarchy.view_upline anywhere; others: memberships.view
+// covering the node.
+func (s *Service) Upline(ctx context.Context, a Actor, id int64) ([]MembershipView, error) {
+	m, err := s.st.GetMembership(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, errNoMember
+	}
+	if err != nil {
+		return nil, wrap("membership", err)
+	}
+	if m.UserID == a.UserID {
+		if !a.Grants.HasAny("hierarchy.view_upline") && !a.Grants.HasAny("memberships.view") {
+			return nil, errForbidden
+		}
+	} else if err := s.require(ctx, a, "memberships.view", id); err != nil {
+		return nil, err
+	}
+	rows, err := s.st.ListUpline(ctx, id)
+	if err != nil {
+		return nil, wrap("upline", err)
+	}
+	return s.membershipViews(rows), nil
+}
+
+// SummaryRow is one line of a downline summary.
+type SummaryRow struct {
+	Role   RoleBrief `json:"role"`
+	Status int16     `json:"status"`
+	Count  int64     `json:"count"`
+}
+
+// Summary counts the subtree by role and status in one query.
+func (s *Service) Summary(ctx context.Context, a Actor, id int64) ([]SummaryRow, error) {
+	m, err := s.st.GetMembership(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, errNoMember
+	}
+	if err != nil {
+		return nil, wrap("membership", err)
+	}
+	depth := wholeTree
+	ok, err := s.covers(ctx, a, "hierarchy.view_descendants", id)
+	if err != nil {
+		return nil, wrap("authorize", err)
+	}
+	if !ok && m.UserID == a.UserID && a.Grants.HasAny("hierarchy.view_descendants") {
+		ok = true
+	}
+	if !ok {
+		okDirect, err := s.covers(ctx, a, "hierarchy.view_direct", id)
+		if err != nil {
+			return nil, wrap("authorize", err)
+		}
+		if !okDirect && !(m.UserID == a.UserID && a.Grants.HasAny("hierarchy.view_direct")) {
+			return nil, errForbidden
+		}
+		depth = 1
+	}
+	counts, err := s.st.DownlineSummary(ctx, id, depth)
+	if err != nil {
+		return nil, wrap("summary", err)
+	}
+	out := make([]SummaryRow, 0, len(counts))
+	for _, c := range counts {
+		out = append(out, SummaryRow{Role: s.roleBrief(c.RoleID), Status: c.Status, Count: c.Count})
+	}
+	return out, nil
+}
+
+// UserOrganisation is the admin "check this person's upline" view: every
+// membership the person holds and, for each, its chain up to the root.
+type UserOrganisation struct {
+	User        store.UserBrief             `json:"user"`
+	Memberships []MembershipView            `json:"memberships"`
+	Uplines     map[string][]MembershipView `json:"uplines"` // membership id → chain
+}
+
+// UserOrganisation resolves everything about one person's placement. The
+// actor needs memberships.view covering at least one of the memberships (or
+// platform), and only the covered ones are returned.
+func (s *Service) UserOrganisation(ctx context.Context, a Actor, userID int64) (UserOrganisation, error) {
+	brief, err := s.st.GetUserBrief(ctx, userID)
+	if errors.Is(err, store.ErrNotFound) {
+		return UserOrganisation{}, errNoUser
+	}
+	if err != nil {
+		return UserOrganisation{}, wrap("user", err)
+	}
+	rows, err := s.st.ListUserMemberships(ctx, userID, false)
+	if err != nil {
+		return UserOrganisation{}, wrap("memberships", err)
+	}
+	out := UserOrganisation{User: brief, Memberships: make([]MembershipView, 0, len(rows)), Uplines: map[string][]MembershipView{}}
+	own := userID == a.UserID
+	for _, r := range rows {
+		visible := own
+		if !visible {
+			visible, err = s.covers(ctx, a, "memberships.view", r.ID)
+			if err != nil {
+				return UserOrganisation{}, wrap("authorize", err)
+			}
+		}
+		if !visible {
+			continue
+		}
+		out.Memberships = append(out.Memberships, s.membershipView(r))
+		if r.ParentID != 0 {
+			chain, err := s.st.ListUpline(ctx, r.ID)
+			if err != nil {
+				return UserOrganisation{}, wrap("upline", err)
+			}
+			out.Uplines[strconv.FormatInt(r.ID, 10)] = s.membershipViews(chain)
+		}
+	}
+	if len(out.Memberships) == 0 && !own && len(rows) > 0 {
+		return UserOrganisation{}, errForbidden
+	}
+	return out, nil
+}
+
+// MyMemberships lists the caller's own memberships (live + ended).
+func (s *Service) MyMemberships(ctx context.Context, userID int64) ([]MembershipView, error) {
+	rows, err := s.st.ListUserMemberships(ctx, userID, false)
+	if err != nil {
+		return nil, wrap("memberships", err)
+	}
+	return s.membershipViews(rows), nil
+}
+
+// RoleMembers lists live holders of a role inside what the actor may see.
+func (s *Service) RoleMembers(ctx context.Context, a Actor, ref, q, cursor string, limit int) ([]MembershipView, string, error) {
+	r, err := s.roleByRef(ref)
+	if err != nil {
+		return nil, "", err
+	}
+	return s.ListMemberships(ctx, a, MembershipListInput{RoleRef: strconv.Itoa(int(r.ID)), Q: q, Cursor: cursor, Limit: limit})
+}
+
+// ─── direct state changes (no request; audited) ──────────────────────────────
+
+// Suspend pauses a membership: it stops granting anything, keeps its place in
+// the tree, and can be reactivated. Needs memberships.suspend covering it.
+func (s *Service) Suspend(ctx context.Context, a Actor, id int64, reason string) (MembershipView, error) {
+	return s.transition(ctx, a, id, "memberships.suspend", []int16{store.MembershipActive}, store.MembershipSuspended,
+		"membership.suspend", reason, "Your role was suspended", "Your %s membership is paused. Contact your upline for details.")
+}
+
+// Reactivate restores a suspended membership.
+func (s *Service) Reactivate(ctx context.Context, a Actor, id int64, reason string) (MembershipView, error) {
+	return s.transition(ctx, a, id, "memberships.suspend", []int16{store.MembershipSuspended}, store.MembershipActive,
+		"membership.reactivate", reason, "Your role is active again", "Your %s membership has been reactivated.")
+}
+
+// Block ends a membership and bars the person from re-applying to that role
+// until unblocked. Needs memberships.block covering it.
+func (s *Service) Block(ctx context.Context, a Actor, id int64, reason string) (MembershipView, error) {
+	return s.transition(ctx, a, id, "memberships.block", []int16{store.MembershipActive, store.MembershipSuspended, store.MembershipRevoked}, store.MembershipBlocked,
+		"membership.block", reason, "Your role was removed", "Your %s membership has been blocked.")
+}
+
+// Unblock lifts a block (the membership stays ended; the person may apply again).
+func (s *Service) Unblock(ctx context.Context, a Actor, id int64, reason string) (MembershipView, error) {
+	return s.transition(ctx, a, id, "memberships.block", []int16{store.MembershipBlocked}, store.MembershipRevoked,
+		"membership.unblock", reason, "You may apply again", "The block on your %s membership was lifted.")
+}
+
+func (s *Service) transition(ctx context.Context, a Actor, id int64, perm string, from []int16, to int16, action, reason, title, bodyFmt string) (MembershipView, error) {
+	m, err := s.st.GetMembership(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return MembershipView{}, errNoMember
+	}
+	if err != nil {
+		return MembershipView{}, wrap("membership", err)
+	}
+	if m.UserID == a.UserID && !a.Grants.Platform(perm) {
+		return MembershipView{}, httpx.E(http.StatusForbidden, "self_action", "You cannot do that to your own membership.")
+	}
+	// You act on your downline: the node must sit inside a subtree where the
+	// actor holds perm (or the actor holds it platform-wide).
+	if err := s.require(ctx, a, perm, m.ID); err != nil {
+		return MembershipView{}, err
+	}
+	reason = strings.TrimSpace(reason)
+	tx, err := s.st.Begin(ctx)
+	if err != nil {
+		return MembershipView{}, wrap("begin", err)
+	}
+	defer tx.Rollback(ctx)
+	after, err := s.st.SetMembershipStatusTx(ctx, tx, id, from, to, reason)
+	if errors.Is(err, store.ErrNotFound) {
+		return MembershipView{}, httpx.E(http.StatusConflict, "invalid_transition", "That membership is not in a state that allows this.")
+	}
+	if err != nil {
+		return MembershipView{}, wrap(action, err)
+	}
+	if err := s.audit(ctx, tx, a.UserID, m.UserID, action, store.AuditMembership, id, 0, m, after); err != nil {
+		return MembershipView{}, wrap("audit", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return MembershipView{}, wrap("commit", err)
+	}
+	s.grants.Invalidate(m.UserID)
+	role := s.roleBrief(m.RoleID)
+	body := fmt.Sprintf(bodyFmt, role.Title)
+	if reason != "" {
+		body += " Reason: " + reason
+	}
+	s.notify(ctx, m.UserID, NoticeRoleChange, title, body, 0)
+	row, err := s.st.GetMembershipRow(ctx, id)
+	if err != nil {
+		return MembershipView{}, wrap("reload", err)
+	}
+	return s.membershipView(row), nil
+}
+
+// ─── referral codes ──────────────────────────────────────────────────────────
+
+// Crockford-ish alphabet: no 0/O/1/I/L so a code can be read aloud.
+var codeAlphabet = []byte("23456789ABCDEFGHJKMNPQRSTUVWXYZ")
+
+func (s *Service) randomCode(length int) (string, error) {
+	buf := make([]byte, length)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	for i := range buf {
+		buf[i] = codeAlphabet[int(buf[i])%len(codeAlphabet)]
+	}
+	return string(buf), nil
+}
+
+// canRecruit reports whether a role's holders may issue referral codes.
+func canRecruit(r store.Role) bool { return len(r.ReferralTargets) > 0 || r.AllowSameRoleChild }
+
+// EnsureReferralCode creates (once) the code bound to an active membership.
+func (s *Service) EnsureReferralCode(ctx context.Context, m store.Membership) (store.ReferralCode, error) {
+	if existing, err := s.st.ReferralCodeByMembership(ctx, m.ID); err == nil {
+		return existing, nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return store.ReferralCode{}, err
+	}
+	// A code for (user, role) issued before memberships existed is re-bound.
+	if legacy, err := s.st.GetReferralCode(ctx, m.UserID, m.RoleID); err == nil && legacy.MembershipID == 0 {
+		tx, err := s.st.Begin(ctx)
+		if err != nil {
+			return store.ReferralCode{}, err
+		}
+		defer tx.Rollback(ctx)
+		c, err := s.st.AttachReferralCodeTx(ctx, tx, legacy.ID, m.UserID, m.RoleID, m.ID, legacy.Code)
+		if err != nil {
+			return store.ReferralCode{}, err
+		}
+		return c, tx.Commit(ctx)
+	}
+	length := s.settings.ReferralCodeLength()
+	for attempt := 0; attempt < 12; attempt++ {
+		code, err := s.randomCode(length)
+		if err != nil {
+			return store.ReferralCode{}, err
+		}
+		exists, err := s.st.ReferralCodeExists(ctx, code)
+		if err != nil {
+			return store.ReferralCode{}, err
+		}
+		if exists {
+			continue
+		}
+		tx, err := s.st.Begin(ctx)
+		if err != nil {
+			return store.ReferralCode{}, err
+		}
+		c, err := s.st.AttachReferralCodeTx(ctx, tx, s.ids(), m.UserID, m.RoleID, m.ID, code)
+		if err != nil {
+			tx.Rollback(ctx)
+			if _, dup := store.UniqueViolation(err); dup {
+				continue
+			}
+			return store.ReferralCode{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return store.ReferralCode{}, err
+		}
+		return c, nil
+	}
+	return store.ReferralCode{}, errors.New("could not allocate a unique referral code")
+}
+
+// ReferralCodeView is a code with the roles it can onboard.
+type ReferralCodeView struct {
+	Code         string      `json:"code"`
+	MembershipID int64       `json:"membership_id,string"`
+	Role         RoleBrief   `json:"role"`
+	TargetRoles  []RoleBrief `json:"target_roles"`
+}
+
+// MyReferralCodes ensures one code per active recruiting membership.
+func (s *Service) MyReferralCodes(ctx context.Context, userID int64) ([]ReferralCodeView, error) {
+	rows, err := s.st.ListUserMemberships(ctx, userID, true)
+	if err != nil {
+		return nil, wrap("memberships", err)
+	}
+	out := make([]ReferralCodeView, 0, len(rows))
+	for _, r := range rows {
+		if r.Status != store.MembershipActive {
+			continue
+		}
+		role, ok := s.ref.RoleByID(r.RoleID)
+		if !ok || role.Status != store.RoleActive || !canRecruit(role) {
+			continue
+		}
+		c, err := s.EnsureReferralCode(ctx, r.Membership)
+		if err != nil {
+			return nil, wrap("referral code", err)
+		}
+		out = append(out, ReferralCodeView{Code: c.Code, MembershipID: r.ID, Role: s.roleBrief(role.ID), TargetRoles: s.targetRoles(role)})
+	}
+	return out, nil
+}
+
+func (s *Service) targetRoles(owner store.Role) []RoleBrief {
+	out := make([]RoleBrief, 0, len(owner.ReferralTargets)+1)
+	for _, id := range owner.ReferralTargets {
+		if r, ok := s.ref.RoleByID(id); ok && r.Status == store.RoleActive && r.Policy.Recruitment.ReferralApply {
+			out = append(out, s.roleBrief(id))
+		}
+	}
+	if owner.AllowSameRoleChild && owner.Policy.Recruitment.ReferralApply {
+		out = append(out, s.roleBrief(owner.ID))
+	}
+	return out
+}
+
+// CodeInfo is what the app shows before someone applies with a code.
+type CodeInfo struct {
+	Code        string          `json:"code"`
+	Owner       store.UserBrief `json:"owner"`
+	Membership  MembershipBrief `json:"membership"`
+	TargetRoles []RoleBrief     `json:"target_roles"`
+}
+
+// LookupCode resolves a referral code to its owner and the roles it opens.
+func (s *Service) LookupCode(ctx context.Context, code string) (CodeInfo, error) {
+	rc, err := s.st.FindReferralCode(ctx, code)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && rc.MembershipID == 0) {
+		return CodeInfo{}, httpx.E(http.StatusNotFound, "unknown_code", "That referral code is not valid.")
+	}
+	if err != nil {
+		return CodeInfo{}, wrap("code", err)
+	}
+	m, err := s.st.GetMembershipRow(ctx, rc.MembershipID)
+	if err != nil {
+		return CodeInfo{}, httpx.E(http.StatusNotFound, "unknown_code", "That referral code is not valid.")
+	}
+	if m.Status != store.MembershipActive {
+		return CodeInfo{}, httpx.E(http.StatusConflict, "code_inactive", "That referral code belongs to an inactive membership.")
+	}
+	owner, err := s.st.GetUserBrief(ctx, m.UserID)
+	if err != nil {
+		return CodeInfo{}, wrap("owner", err)
+	}
+	role, ok := s.ref.RoleByID(m.RoleID)
+	if !ok {
+		return CodeInfo{}, errNoRole
+	}
+	return CodeInfo{
+		Code: rc.Code, Owner: owner,
+		Membership:  MembershipBrief{ID: m.ID, Code: m.Code, UserID: m.UserID, Username: m.Username, FullName: m.FullName, Role: s.roleBrief(m.RoleID), Status: m.Status},
+		TargetRoles: s.targetRoles(role),
+	}, nil
+}
+
+func parseCursor(c string) int64 {
+	c = strings.TrimSpace(c)
+	if c == "" {
+		return 0
+	}
+	n, err := strconv.ParseInt(c, 10, 64)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}

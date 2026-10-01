@@ -1,12 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { mediaUrl, useAuth } from '../lib/auth'
+import { rolesApi } from '../lib/roles'
 
 type NavLeaf = {
   to: string
   label: string
   end?: boolean
   perm?: string
+  /** Visible when any of these is held (instead of `perm`). */
+  anyOf?: string[]
+  /** Visible to anyone holding at least one role membership. */
+  membersOnly?: boolean
+  /** Show the pending-approvals badge. */
+  badge?: 'approvals'
 }
 
 type NavGroup = {
@@ -69,15 +76,17 @@ const NAV: NavEntry[] = [
   },
   {
     kind: 'group',
-    id: 'access',
-    label: 'Access',
+    id: 'organization',
+    label: 'Organization',
     children: [
-      { to: '/roles', label: 'Roles', perm: 'admin.manage_roles' },
-      { to: '/role-applications', label: 'Role apps', perm: 'admin.assign_roles' },
+      { to: '/approvals', label: 'Approvals', anyOf: ['requests.approve', 'requests.view'], badge: 'approvals' },
+      { to: '/members', label: 'Members', perm: 'memberships.view' },
+      { to: '/roles', label: 'Roles', perm: 'roles.view' },
       { to: '/permissions', label: 'Permissions', perm: 'admin.manage_permissions' },
+      { to: '/audit', label: 'Audit trail', perm: 'audit.view' },
     ],
   },
-  { kind: 'link', to: '/network', label: 'My network', perm: 'admin.view_network' },
+  { kind: 'link', to: '/network', label: 'My network', membersOnly: true },
   {
     kind: 'group',
     id: 'support',
@@ -105,20 +114,46 @@ function loadOpenGroups(): Record<string, boolean> {
   }
 }
 
-function leafVisible(leaf: NavLeaf, can: (p: string) => boolean) {
+function leafVisible(leaf: NavLeaf, can: (p: string) => boolean, hasMembership: boolean) {
+  if (leaf.membersOnly) return hasMembership
+  if (leaf.anyOf) return leaf.anyOf.some(can)
   return !leaf.perm || can(leaf.perm)
 }
 
 export function Shell() {
-  const { session, appName, logout, mediaBase, can } = useAuth()
+  const { session, appName, logout, mediaBase, can, canPlatform, active, setActiveMembership } = useAuth()
   const location = useLocation()
   const [open, setOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSE_KEY) === '1')
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(loadOpenGroups)
   const [accountOpen, setAccountOpen] = useState(false)
+  const [pending, setPending] = useState(0)
   const accountRef = useRef<HTMLDivElement>(null)
   const user = session?.user
   const face = mediaUrl(mediaBase, user?.avatar_url || '')
+  const memberships = session?.memberships || []
+  const hasMembership = memberships.length > 0
+  const canApprove = can('requests.approve')
+
+  // Pending-approvals badge: one light count on entry and every minute; the
+  // Approvals page itself refreshes on action.
+  useEffect(() => {
+    if (!canApprove) {
+      setPending(0)
+      return
+    }
+    let cancelled = false
+    const tick = async () => {
+      const r = await rolesApi.inboxCount()
+      if (!cancelled && r.ok) setPending(r.data.pending || 0)
+    }
+    void tick()
+    const id = window.setInterval(() => void tick(), 60_000)
+    return () => {
+      cancelled = true
+      window.clearInterval(id)
+    }
+  }, [canApprove, active?.membership_id, location.pathname])
 
   useEffect(() => {
     localStorage.setItem(COLLAPSE_KEY, collapsed ? '1' : '0')
@@ -161,13 +196,24 @@ export function Shell() {
   const entries = useMemo(() => {
     return NAV.map((entry) => {
       if (entry.kind === 'link') {
-        return leafVisible(entry, can) ? entry : null
+        return leafVisible(entry, can, hasMembership) ? entry : null
       }
-      const children = entry.children.filter((c) => leafVisible(c, can))
+      const children = entry.children.filter((c) => leafVisible(c, can, hasMembership))
       if (children.length === 0) return null
       return { ...entry, children }
     }).filter(Boolean) as NavEntry[]
-  }, [can])
+  }, [can, hasMembership])
+
+  const renderLabel = (leaf: NavLeaf) => (
+    <span className="admin-nav-label">
+      {leaf.label}
+      {leaf.badge === 'approvals' && pending > 0 ? (
+        <span className="admin-nav-badge" aria-label={`${pending} pending`}>
+          {pending > 99 ? '99+' : pending}
+        </span>
+      ) : null}
+    </span>
+  )
 
   const toggleGroup = (id: string) => {
     setOpenGroups((prev) => ({ ...prev, [id]: !prev[id] }))
@@ -211,7 +257,7 @@ export function Shell() {
                   onClick={closeMobile}
                   className={({ isActive }) => (isActive ? 'admin-nav-link is-active' : 'admin-nav-link')}
                 >
-                  <span className="admin-nav-label">{entry.label}</span>
+                  {renderLabel(entry)}
                 </NavLink>
               )
             }
@@ -231,7 +277,7 @@ export function Shell() {
                   onClick={closeMobile}
                   className={({ isActive }) => (isActive ? 'admin-nav-link is-active' : 'admin-nav-link')}
                 >
-                  <span className="admin-nav-label">{child.label}</span>
+                  {renderLabel(child)}
                 </NavLink>
               ))
             }
@@ -259,7 +305,7 @@ export function Shell() {
                           isActive ? 'admin-nav-link admin-nav-child is-active' : 'admin-nav-link admin-nav-child'
                         }
                       >
-                        <span className="admin-nav-label">{child.label}</span>
+                        {renderLabel(child)}
                       </NavLink>
                     ))}
                   </div>
@@ -282,6 +328,23 @@ export function Shell() {
             <span className="admin-burger" data-open={open ? '1' : '0'} />
           </button>
           <div style={{ flex: 1 }} />
+          {hasMembership ? (
+            <label className="admin-context" title="Which role you are acting as">
+              <span className="admin-context-label">Acting as</span>
+              <select
+                className="admin-context-select"
+                value={active?.membership_id || ''}
+                onChange={(e) => setActiveMembership(e.target.value || null)}
+              >
+                {canPlatform('admin.view_dashboard') ? <option value="">Platform</option> : null}
+                {memberships.map((m) => (
+                  <option key={m.membership_id} value={m.membership_id}>
+                    {m.role_title} · {m.role_code}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <div className="admin-account" ref={accountRef}>
             <button
               type="button"
