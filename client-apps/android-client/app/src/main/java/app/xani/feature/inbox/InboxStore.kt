@@ -131,6 +131,9 @@ class InboxController private constructor(seed: InboxSnapshot) {
     /** A notification tap for an account notice: the inbox opens the notices lane. */
     val noticesRequest = mutableStateOf(false)
 
+    /** Notices above the server's read boundary — the Notifications tab badge. */
+    val noticesUnread = mutableStateOf(0)
+
     /** Set while the inbox has never been read from the server this session. */
     val loading = mutableStateOf(true)
 
@@ -148,7 +151,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
     val unreadTotal: Int
         get() {
             val mute = muted.value
-            return chats.sumOf { if (it.id in mute) 0 else it.unread }
+            return chats.sumOf { if (it.id in mute) 0 else it.unread } + noticesUnread.value
         }
 
     // ─── lifecycle ───────────────────────────────────────────────────────────
@@ -217,6 +220,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
         typing.value = emptySet()
         peopleResults.value = emptyList()
         openRequest.value = null
+        noticesUnread.value = 0
         loading.value = true
         opened = null
         openConvId = 0L
@@ -281,6 +285,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
             val page = runFeature(null) { Xani.stories.notices() }?.value ?: return@launch
             system.clear()
             system.addAll(page.items.map { it.toRow() })
+            noticesUnread.value = runFeature(0) { Xani.stories.noticesUnread().value ?: 0 }
         }
     }
 
@@ -288,6 +293,14 @@ class InboxController private constructor(seed: InboxSnapshot) {
         val id = n.id.toString()
         if (system.any { it.id == id }) return
         system.add(0, n.toRow())
+        noticesUnread.value += 1
+    }
+
+    /** The Notifications lane is on screen: clear the badge here and on the server. */
+    fun markNoticesSeen() {
+        if (noticesUnread.value == 0) return
+        noticesUnread.value = 0
+        scope.launch { runFeature(Unit) { Xani.stories.noticesSeen() } }
     }
 
     private fun NoticeData.toRow(): SystemNotice {

@@ -124,3 +124,13 @@ func (s *Service) Notices(ctx context.Context, userID, beforeID int64, limit int
 	}
 	return out, next, nil
 }
+
+// UnreadNotices counts notices above the caller's read boundary (capped).
+func (s *Service) UnreadNotices(ctx context.Context, userID int64) (int64, error) {
+	return s.st.UnreadNoticeCount(ctx, userID)
+}
+
+// MarkNoticesSeen moves the caller's read boundary; lastID 0 = everything.
+func (s *Service) MarkNoticesSeen(ctx context.Context, userID, lastID int64) error {
+	return s.st.MarkNoticesSeen(ctx, userID, lastID)
+}

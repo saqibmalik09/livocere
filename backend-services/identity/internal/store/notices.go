@@ -50,3 +50,33 @@ func (s *Store) ListUserNotices(ctx context.Context, userID, beforeID int64, lim
 	}
 	return out, rows.Err()
 }
+
+// UnreadNoticeCount counts notices above the user's read boundary, capped at
+// 100 so the badge query never walks an unbounded backlog.
+func (s *Store) UnreadNoticeCount(ctx context.Context, userID int64) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM (
+		   SELECT 1 FROM user_notices
+		    WHERE user_id = $1
+		      AND id > COALESCE((SELECT last_seen_id FROM user_notice_reads WHERE user_id = $1), 0)
+		    LIMIT 100
+		 ) t`, userID).Scan(&n)
+	return n, err
+}
+
+// MarkNoticesSeen moves the read boundary forward. lastID 0 means "everything
+// so far". The boundary never moves backwards.
+func (s *Store) MarkNoticesSeen(ctx context.Context, userID, lastID int64) error {
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO user_notice_reads (user_id, last_seen_id, updated_at)
+		 VALUES ($1,
+		         CASE WHEN $2 > 0 THEN $2
+		              ELSE COALESCE((SELECT MAX(id) FROM user_notices WHERE user_id = $1), 0) END,
+		         now())
+		 ON CONFLICT (user_id) DO UPDATE
+		    SET last_seen_id = GREATEST(user_notice_reads.last_seen_id, EXCLUDED.last_seen_id),
+		        updated_at = now()`,
+		userID, lastID)
+	return err
+}

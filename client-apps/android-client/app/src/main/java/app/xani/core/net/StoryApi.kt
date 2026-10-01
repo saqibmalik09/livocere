@@ -190,4 +190,12 @@ class StoryApi internal constructor(private val api: ApiClient) {
         },
         authenticated = true,
     ) { data -> NoticePageData(data.objects("items").map(NoticeData::from), data.str("next_cursor")) }
+
+    /** Notices above the read boundary — the Notifications tab badge (capped at 100). */
+    suspend fun noticesUnread(): ApiResponse<Int> =
+        api.get("/v1/notices/unread", emptyMap(), authenticated = true) { it.int("count") }
+
+    /** The tab was opened: move the read boundary up to [lastId] (0 = everything so far). */
+    suspend fun noticesSeen(lastId: Long = 0L): ApiResponse<Unit> =
+        api.post("/v1/notices/seen", jsonOf("last_id" to lastId.toString()), authenticated = true) { }
 }

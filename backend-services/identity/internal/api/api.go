@@ -333,6 +333,8 @@ func New(d Deps) http.Handler {
 	// The activity lane: things that happened to me ("x viewed your story").
 	get("/v1/activity", readLimit, h.authed(h.activityList))
 	get("/v1/notices", readLimit, h.authed(h.noticesList))
+	get("/v1/notices/unread", readLimit, h.authed(h.noticesUnread))
+	post("/v1/notices/seen", readLimit, h.authed(h.noticesSeen))
 	// Gifts: the sheet's catalog, the send (idempotent on client_id, one
 	// transaction for record + debit + credit), the room stream every device
 	// inside holds for gift frames, and the ledger read-backs.

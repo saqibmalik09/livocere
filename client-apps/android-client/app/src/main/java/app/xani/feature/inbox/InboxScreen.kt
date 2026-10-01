@@ -149,6 +149,12 @@ fun InboxScreen(
         lane = InboxLane.Notifications
     }
     LaunchedEffect(inbox.unreadTotal, inbox.chats.size, inbox.muted.value) { onUnread(inbox.unreadTotal) }
+    // Opening the Notifications lane is the read: badge clears here and
+    // server-side. Keyed on the count too, so a notice landing while the lane
+    // is already open is read immediately.
+    LaunchedEffect(lane, inbox.noticesUnread.value) {
+        if (lane == InboxLane.Notifications) inbox.markNoticesSeen()
+    }
     DisposableEffect(Unit) { onDispose { onImmersive(false) } }
 
     BackHandler(enabled = immersive) {
@@ -236,7 +242,8 @@ fun InboxScreen(
                     val on = lane == tab
                     val label = when (tab) {
                         InboxLane.Chats -> copy.t(Copy.InboxChats)
-                        InboxLane.Notifications -> copy.t(Copy.InboxNotifications)
+                        InboxLane.Notifications -> copy.t(Copy.InboxNotifications) +
+                            inbox.noticesUnread.value.let { if (it > 0) " · $it" else "" }
                         InboxLane.Activity -> copy.t(Copy.InboxActivity)
                     }
                     Box(

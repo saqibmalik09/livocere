@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -63,7 +64,7 @@ internal fun AccountSwitcherSheet(
     // Tall enough for a few accounts + the add CTA. LiveSheet already pads
     // system nav bars; the app tab bar overlays this full-screen pane, so
     // reserve that strip so "Log in to another account" sits above it.
-    val maxSheet = (LocalConfiguration.current.screenHeightDp * 0.88f).dp
+    val maxSheet = (LocalConfiguration.current.screenHeightDp * 0.92f).dp
     val tabBarClearance = rdp(70)
 
     LaunchedEffect(Unit) {
@@ -117,7 +118,7 @@ internal fun AccountSwitcherSheet(
 }
 
 @Composable
-private fun AccountsPane(
+private fun ColumnScope.AccountsPane(
     copy: Copy,
     accounts: List<SavedAccount>,
     activeId: Long,
@@ -142,10 +143,12 @@ private fun AccountsPane(
             modifier = Modifier.padding(bottom = rdp(8)),
         )
     }
+    // The list flexes and scrolls; the add-account CTA below never leaves the
+    // sheet no matter how many accounts are saved.
     Column(
         Modifier
             .fillMaxWidth()
-            .heightIn(max = rdp(420))
+            .weight(1f, fill = false)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(rdp(6)),
     ) {

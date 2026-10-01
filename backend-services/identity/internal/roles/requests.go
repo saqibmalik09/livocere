@@ -91,7 +91,9 @@ func (s *Service) requestViews(ctx context.Context, a Actor, reqs []store.RoleRe
 				return nil, err
 			}
 			v.CanDecide = ok
-			v.CanCancel = r.RequestedBy == a.UserID || r.SubjectUserID == a.UserID || a.Grants.Platform("requests.cancel_any")
+			// A subject who may decide declines via reject; offering cancel
+			// too would be two buttons for the same outcome.
+			v.CanCancel = r.RequestedBy == a.UserID || (r.SubjectUserID == a.UserID && !ok) || a.Grants.Platform("requests.cancel_any")
 			if r.Kind == store.RequestTransfer || r.Kind == store.RequestRevoke {
 				if n, err := s.st.SubtreeSize(ctx, r.MembershipID); err == nil {
 					v.DownlineCount = n
@@ -108,8 +110,14 @@ func (s *Service) requestViews(ctx context.Context, a Actor, reqs []store.RoleRe
 // canDecide applies the role's approval policy: platform mode needs platform
 // reach; parent mode accepts any ancestor holding requests.approve over the
 // requested upline (transfers need both source and destination). Nobody
-// approves a request about themselves unless they hold platform reach.
+// approves a request about themselves unless they hold platform reach —
+// with one exception: an assignment someone else opened *about you* is yours
+// to accept or reject, because joining a tree requires your consent. The
+// placement itself was already authorised when the requester created it.
 func (s *Service) canDecide(ctx context.Context, a Actor, r store.RoleRequest) (bool, error) {
+	if r.Kind == store.RequestAssign && r.SubjectUserID == a.UserID && r.RequestedBy != a.UserID {
+		return true, nil
+	}
 	if a.Grants == nil || !a.Grants.HasAny("requests.approve") {
 		return false, nil
 	}
@@ -938,8 +946,33 @@ func (s *Service) notifyOpened(ctx context.Context, req store.RoleRequest, appro
 			fmt.Sprintf("%s request %s for %s is waiting for you.", capitalize(kindLabels[req.Kind]), req.Code, role.Title), req.ID)
 	}
 	if req.SubjectUserID != req.RequestedBy {
-		s.notify(ctx, req.SubjectUserID, NoticeRoleRequest, "Role request opened",
-			fmt.Sprintf("A %s request for %s (%s) is pending approval.", kindLabels[req.Kind], role.Title, req.Code), req.ID)
+		// The subject's copy reads like a request from a person, not a system
+		// log line: who is asking, from which role to which, and that the tap
+		// lands on accept / reject.
+		from := "Your upline"
+		if briefs, err := s.st.GetUserBriefs(ctx, []int64{req.RequestedBy}); err == nil {
+			if b, ok := briefs[req.RequestedBy]; ok {
+				if name := strings.TrimSpace(b.FullName); name != "" {
+					from = name
+				} else if b.Username != "" {
+					from = "@" + b.Username
+				}
+			}
+		}
+		body := fmt.Sprintf("%s wants to add you as %s.", from, role.Title)
+		if req.Kind == store.RequestAssign {
+			if rows, err := s.st.ListUserMemberships(ctx, req.SubjectUserID, true); err == nil {
+				for _, m := range rows {
+					if m.RoleID != req.RoleID && m.Status == store.MembershipActive {
+						body = fmt.Sprintf("%s wants to change your role from %s to %s.",
+							from, s.roleBrief(m.RoleID).Title, role.Title)
+						break
+					}
+				}
+			}
+			body += " Tap to accept or reject."
+		}
+		s.notify(ctx, req.SubjectUserID, NoticeRoleRequest, "Role request from "+from, body, req.ID)
 	}
 }
 
