@@ -14,6 +14,7 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import java.util.UUID
+import kotlinx.coroutines.delay
 
 /**
  * Google Sign-In via Credential Manager. Produces an ID token whose `aud` is the
@@ -22,6 +23,11 @@ import java.util.UUID
  *
  * Unavailable (button stays hidden / soft-fails) when [BuildConfig.GOOGLE_WEB_CLIENT_ID]
  * is empty, so a build without credentials still compiles and runs.
+ *
+ * Play Services / Credential Manager often isn't fully bound on the first tap
+ * after a cold start, which surfaces as [NoCredentialException]. We retry with
+ * a short backoff and Google's recommended authorized→any-account ladder so the
+ * user does not see a developer SHA-1 message that goes away on the next tap.
  */
 class CredentialGoogleSignIn(
     private val webClientId: String = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim(),
@@ -36,8 +42,40 @@ class CredentialGoogleSignIn(
         }
         val activity = context.findActivity()
             ?: return GoogleTokenResult.Failed("Google sign-in needs an activity.")
+        val cm = CredentialManager.create(context)
+
+        // Fast path: accounts that already authorized this app.
+        when (val first = request(cm, activity, authorizedOnly = true)) {
+            is Attempt.Ok -> return GoogleTokenResult.Ok(first.token)
+            Attempt.Cancelled -> return GoogleTokenResult.Cancelled
+            is Attempt.HardFail -> return GoogleTokenResult.Failed(first.message)
+            is Attempt.NoCredential -> { /* fall through */ }
+        }
+
+        // Any Google account on the device, with retries for a cold Credential Manager.
+        var lastMessage = MSG_TRY_AGAIN
+        repeat(COLD_RETRIES) { attempt ->
+            when (val got = request(cm, activity, authorizedOnly = false)) {
+                is Attempt.Ok -> return GoogleTokenResult.Ok(got.token)
+                Attempt.Cancelled -> return GoogleTokenResult.Cancelled
+                is Attempt.HardFail -> return GoogleTokenResult.Failed(got.message)
+                is Attempt.NoCredential -> {
+                    lastMessage = got.message
+                    Log.w(TAG, "no credential (attempt ${attempt + 1}/$COLD_RETRIES)")
+                    if (attempt < COLD_RETRIES - 1) delay(RETRY_DELAY_MS * (attempt + 1))
+                }
+            }
+        }
+        return GoogleTokenResult.Failed(lastMessage)
+    }
+
+    private suspend fun request(
+        cm: CredentialManager,
+        activity: Activity,
+        authorizedOnly: Boolean,
+    ): Attempt {
         val option = GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(false)
+            .setFilterByAuthorizedAccounts(authorizedOnly)
             .setServerClientId(webClientId)
             .setAutoSelectEnabled(false)
             .setNonce(UUID.randomUUID().toString())
@@ -46,43 +84,85 @@ class CredentialGoogleSignIn(
             .addCredentialOption(option)
             .build()
         return try {
-            val response = CredentialManager.create(context)
-                .getCredential(activity, request)
+            val response = cm.getCredential(activity, request)
             val credential = response.credential
             if (credential is CustomCredential &&
                 credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
             ) {
                 val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
                 if (token.isNullOrBlank()) {
-                    GoogleTokenResult.Failed("Google returned an empty token.")
+                    Attempt.HardFail("Google returned an empty token.")
                 } else {
-                    GoogleTokenResult.Ok(token)
+                    Attempt.Ok(token)
                 }
             } else {
                 Log.w(TAG, "unexpected credential type: ${credential.type}")
-                GoogleTokenResult.Failed("Unexpected Google credential type.")
+                Attempt.HardFail("Unexpected Google credential type.")
             }
         } catch (_: GetCredentialCancellationException) {
-            GoogleTokenResult.Cancelled
+            Attempt.Cancelled
         } catch (e: NoCredentialException) {
-            Log.w(TAG, "no credential", e)
-            GoogleTokenResult.Failed(
-                "No Google account available, or this package/SHA-1 is not registered in Google Cloud.",
+            Log.w(TAG, "no credential authorizedOnly=$authorizedOnly", e)
+            Attempt.NoCredential(
+                if (authorizedOnly) MSG_TRY_AGAIN
+                else MSG_NO_ACCOUNT,
             )
         } catch (t: GoogleIdTokenParsingException) {
             Log.w(TAG, "google id token parse failed", t)
-            GoogleTokenResult.Failed("Could not read the Google token.")
+            Attempt.HardFail("Could not read the Google token. Please try again.")
         } catch (t: GetCredentialException) {
             Log.w(TAG, "google credential failed", t)
-            GoogleTokenResult.Failed(t.message?.takeIf { it.isNotBlank() } ?: "Google sign-in failed.")
+            val raw = t.message.orEmpty()
+            // Provider/config races look like permanent failures but often clear on retry.
+            if (looksTransient(raw)) {
+                Attempt.NoCredential(MSG_TRY_AGAIN)
+            } else {
+                Attempt.HardFail(friendlyCredentialMessage(raw))
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "google sign-in failed", t)
-            GoogleTokenResult.Failed(t.message?.takeIf { it.isNotBlank() } ?: "Google sign-in failed.")
+            Attempt.HardFail(MSG_TRY_AGAIN)
         }
+    }
+
+    private sealed class Attempt {
+        data class Ok(val token: String) : Attempt()
+        data object Cancelled : Attempt()
+        /** Permanent for this tap (bad token, cancel-like hard errors). */
+        data class HardFail(val message: String) : Attempt()
+        /** Worth another attempt (cold Play Services / no account yet). */
+        data class NoCredential(val message: String) : Attempt()
     }
 
     private companion object {
         const val TAG = "GoogleSignIn"
+        const val COLD_RETRIES = 3
+        const val RETRY_DELAY_MS = 400L
+
+        const val MSG_TRY_AGAIN =
+            "Google sign-in isn't ready yet. Please try again in a moment."
+        const val MSG_NO_ACCOUNT =
+            "Couldn't find a Google account on this device. Add one in Settings, then try again."
+
+        fun looksTransient(raw: String): Boolean {
+            val m = raw.lowercase()
+            return m.contains("not available") ||
+                m.contains("temporarily") ||
+                m.contains("timeout") ||
+                m.contains("connection") ||
+                m.contains("interrupted") ||
+                m.contains("provider")
+        }
+
+        fun friendlyCredentialMessage(raw: String): String {
+            val m = raw.lowercase()
+            return when {
+                m.contains("sha") || m.contains("package") || m.contains("oauth") || m.contains("client") ->
+                    MSG_TRY_AGAIN
+                raw.isNotBlank() && raw.length <= 120 && !m.contains("exception") -> raw
+                else -> MSG_TRY_AGAIN
+            }
+        }
     }
 }
 
