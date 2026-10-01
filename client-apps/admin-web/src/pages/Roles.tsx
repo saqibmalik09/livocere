@@ -322,9 +322,9 @@ function RoleDetail({
   const canSuspend = manage || can('roles.suspend')
   const canRetire = manage || can('roles.retire')
   const retired = role.status === ROLE_STATUS.retired
+  const [retiring, setRetiring] = useState(false)
 
   const setStatus = async (status: number, label: string) => {
-    if (status === ROLE_STATUS.retired && !window.confirm(`Retire “${role.title}”? It disappears from pickers and cannot be edited again.`)) return
     setBusy(true)
     const r = await rolesApi.setStatus(role.id, status)
     setBusy(false)
@@ -373,8 +373,8 @@ function RoleDetail({
             </Button>
           ) : null}
           {!retired && canRetire && !role.is_system && role.status !== ROLE_STATUS.draft ? (
-            <Button size="sm" variant="danger" loading={busy} onClick={() => void setStatus(ROLE_STATUS.retired, 'retired')}>
-              Retire
+            <Button size="sm" variant="danger" loading={busy} onClick={() => setRetiring((v) => !v)}>
+              Delete role…
             </Button>
           ) : null}
           {canRetire && !role.is_system && role.status === ROLE_STATUS.draft ? (
@@ -385,6 +385,19 @@ function RoleDetail({
         </div>
       }
     >
+      {retiring ? (
+        <RetirePanel
+          role={role}
+          roles={roles}
+          onClose={() => setRetiring(false)}
+          onDone={(r, msg) => {
+            setRetiring(false)
+            onChanged(r, msg)
+          }}
+          onError={onError}
+          onShowMembers={() => setTab('members')}
+        />
+      ) : null}
       <dl className="org-kv" style={{ marginBottom: 16 }}>
         <dt>Slug</dt>
         <dd>
@@ -441,6 +454,129 @@ function RoleDetail({
       {tab === 'members' ? <MembersTab role={role} /> : null}
       {tab === 'history' ? <HistoryTab role={role} /> : null}
     </Card>
+  )
+}
+
+/**
+ * Deleting (retiring) a role with live members forces a decision about them:
+ * move everyone to another role in place, or revoke the role from all of
+ * them. The server does it as one audited operation.
+ */
+function RetirePanel({
+  role,
+  roles,
+  onClose,
+  onDone,
+  onError,
+  onShowMembers,
+}: {
+  role: RoleView
+  roles: RoleView[]
+  onClose: () => void
+  onDone: (r: RoleView, msg: string) => void
+  onError: (m: string) => void
+  onShowMembers: () => void
+}) {
+  const hasMembers = role.member_count > 0
+  const [mode, setMode] = useState<'transfer' | 'revoke'>('transfer')
+  const [target, setTarget] = useState('')
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const targets = roles.filter((r) => r.id !== role.id && r.status === ROLE_STATUS.active && !r.is_system)
+
+  const submit = async () => {
+    if (hasMembers && mode === 'transfer' && !target) {
+      onError('Pick the role members move to.')
+      return
+    }
+    setBusy(true)
+    const r = await rolesApi.retire(role.id, hasMembers ? { members: mode, target_role: target, reason } : { members: '' })
+    setBusy(false)
+    if (!r.ok) {
+      onError(r.message)
+      return
+    }
+    onDone(
+      r.data,
+      hasMembers
+        ? mode === 'transfer'
+          ? `Role retired; ${role.member_count} member${role.member_count === 1 ? '' : 's'} moved.`
+          : `Role retired; ${role.member_count} member${role.member_count === 1 ? '' : 's'} revoked.`
+        : 'Role retired.',
+    )
+  }
+
+  return (
+    <div style={{ border: '1px solid var(--danger, #dc2626)', borderRadius: 10, padding: 16, marginBottom: 16, background: 'var(--surface)' }}>
+      <div style={{ fontWeight: 700, marginBottom: 6 }}>Delete “{role.title}”</div>
+      {hasMembers ? (
+        <>
+          <p className="muted" style={{ margin: '0 0 10px' }}>
+            {role.member_count} {role.member_count === 1 ? 'person holds' : 'people hold'} this role right now —{' '}
+            <button
+              type="button"
+              onClick={onShowMembers}
+              style={{ background: 'none', border: 'none', padding: 0, color: 'var(--accent, #7c3aed)', cursor: 'pointer', textDecoration: 'underline', font: 'inherit' }}
+            >
+              see who
+            </button>
+            . Decide what happens to them; the role is then retired (it disappears from pickers and cannot be edited again).
+          </p>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+            <input type="radio" name="retire-mode" checked={mode === 'transfer'} onChange={() => setMode('transfer')} />
+            <span>Move all members to</span>
+            <select
+              className="org-select"
+              style={{ width: 'auto', height: 32 }}
+              value={target}
+              disabled={mode !== 'transfer'}
+              onChange={(e) => setTarget(e.target.value)}
+              aria-label="Role members move to"
+            >
+              <option value="">Choose a role…</option>
+              {targets.map((r) => (
+                <option key={r.id} value={r.slug}>
+                  {r.title}
+                </option>
+              ))}
+            </select>
+            <span className="muted">(upline and downline stay as they are)</span>
+          </label>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10, flexWrap: 'wrap' }}>
+            <input type="radio" name="retire-mode" checked={mode === 'revoke'} onChange={() => setMode('revoke')} />
+            <span>Revoke the role from all members</span>
+            <input
+              style={{
+                width: 260,
+                height: 32,
+                padding: '0 10px',
+                borderRadius: 'var(--radius-sm, 8px)',
+                border: '1px solid var(--line)',
+                background: 'var(--surface)',
+                color: 'var(--ink)',
+                fontSize: 13,
+              }}
+              placeholder="Reason shown to members (optional)"
+              value={reason}
+              disabled={mode !== 'revoke'}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </label>
+        </>
+      ) : (
+        <p className="muted" style={{ margin: '0 0 10px' }}>
+          Nobody holds this role. It is retired immediately: it disappears from pickers and cannot be edited again.
+        </p>
+      )}
+      <div style={{ display: 'flex', gap: 8 }}>
+        <Button size="sm" variant="danger" loading={busy} onClick={() => void submit()}>
+          {hasMembers ? (mode === 'transfer' ? 'Move members & delete role' : 'Revoke all & delete role') : 'Delete role'}
+        </Button>
+        <Button size="sm" variant="secondary" onClick={onClose}>
+          Cancel
+        </Button>
+      </div>
+    </div>
   )
 }
 

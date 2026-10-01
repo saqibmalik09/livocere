@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { get } from '../lib/api'
+import { get, post } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
-import { Card } from '../ui/Field'
+import { Card, Field } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
 
 type Detail = {
@@ -24,6 +24,7 @@ type Detail = {
   follower_count: number
   following_count: number
   profile_views: number
+  password_login_active?: boolean
   created_at: string
   roles: { role_slug: string; role_name: string; scope_type: number }[]
   referral_codes: { code: string; role_id: number }[]
@@ -32,14 +33,30 @@ type Detail = {
 
 export function UserDetailPage() {
   const { id } = useParams()
-  const { mediaBase } = useAuth()
+  const { mediaBase, can } = useAuth()
   const [data, setData] = useState<Detail | null>(null)
   const [error, setError] = useState('')
+  const [passNext, setPassNext] = useState('')
+  const [passConfirm, setPassConfirm] = useState('')
+  const [passBusy, setPassBusy] = useState(false)
+  const [passOk, setPassOk] = useState('')
+  const [passErr, setPassErr] = useState('')
+
+  const load = async () => {
+    if (!id) return
+    const r = await get<Detail>(`/v1/admin/users/${id}`)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setError('')
+    setData(r.data)
+  }
 
   useEffect(() => {
-    if (!id) return
     let cancelled = false
     ;(async () => {
+      if (!id) return
       const r = await get<Detail>(`/v1/admin/users/${id}`)
       if (cancelled) return
       if (!r.ok) {
@@ -52,6 +69,27 @@ export function UserDetailPage() {
       cancelled = true
     }
   }, [id])
+
+  async function savePassword(e: FormEvent) {
+    e.preventDefault()
+    if (!data || !can('admin.manage_users')) return
+    setPassBusy(true)
+    setPassErr('')
+    setPassOk('')
+    const r = await post(`/v1/admin/users/${data.id}/password`, {
+      new_password: passNext,
+      confirm_password: passConfirm,
+    })
+    setPassBusy(false)
+    if (!r.ok) {
+      setPassErr(r.message)
+      return
+    }
+    setPassNext('')
+    setPassConfirm('')
+    setPassOk(data.password_login_active ? 'Password changed. Sessions signed out.' : 'Password set.')
+    await load()
+  }
 
   if (!data && !error) return <PageLoader label="Loading profile…" />
   if (error) {
@@ -124,6 +162,14 @@ export function UserDetailPage() {
           <dd style={{ margin: 0 }}>{data.bio || '—'}</dd>
           <dt className="muted">Joined</dt>
           <dd style={{ margin: 0 }}>{new Date(data.created_at).toLocaleString()}</dd>
+          <dt className="muted">Login password</dt>
+          <dd style={{ margin: 0 }}>
+            {data.password_login_active ? (
+              <span className="status-pill on">Set (hidden)</span>
+            ) : (
+              <span className="status-pill off">Not set</span>
+            )}
+          </dd>
           <dt className="muted">Referred by</dt>
           <dd style={{ margin: 0 }}>
             {data.referred_by ? (
@@ -134,6 +180,42 @@ export function UserDetailPage() {
           </dd>
         </dl>
       </Card>
+
+      {can('admin.manage_users') ? (
+        <Card title={data.password_login_active ? 'Change password' : 'Set password'}>
+          {passOk ? <div className="ok-banner">{passOk}</div> : null}
+          {passErr ? <div className="err-banner">{passErr}</div> : null}
+          <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
+            Passwords are hashed — the current value can never be shown. Saving signs this user out of every device.
+          </p>
+          <form onSubmit={(e) => void savePassword(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 420 }}>
+            <Field
+              label={data.password_login_active ? 'New password' : 'Password'}
+              type="password"
+              autoComplete="new-password"
+              value={passNext}
+              onChange={(e) => setPassNext(e.target.value)}
+              hint="8–128 characters"
+              required
+              minLength={8}
+              maxLength={128}
+            />
+            <Field
+              label="Confirm password"
+              type="password"
+              autoComplete="new-password"
+              value={passConfirm}
+              onChange={(e) => setPassConfirm(e.target.value)}
+              required
+              minLength={8}
+              maxLength={128}
+            />
+            <Button type="submit" size="sm" loading={passBusy} disabled={passNext.length < 8 || passNext !== passConfirm}>
+              {data.password_login_active ? 'Change password' : 'Set password'}
+            </Button>
+          </form>
+        </Card>
+      ) : null}
 
       <Card title="Referral codes">
         {(data.referral_codes || []).length === 0 ? (

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -68,6 +69,28 @@ func (s *Service) notify(ctx context.Context, userID int64, kind, title, body st
 			Tag: kind + strconv.FormatInt(refID, 10),
 		})
 	}
+}
+
+// userName is a person's display name for notification copy; "" when unknown.
+func (s *Service) userName(ctx context.Context, id int64) string {
+	if id <= 0 {
+		return ""
+	}
+	briefs, err := s.st.GetUserBriefs(ctx, []int64{id})
+	if err != nil {
+		return ""
+	}
+	b, ok := briefs[id]
+	if !ok {
+		return ""
+	}
+	if n := strings.TrimSpace(b.FullName); n != "" {
+		return n
+	}
+	if b.Username != "" {
+		return "@" + b.Username
+	}
+	return ""
 }
 
 // ─── audit ───────────────────────────────────────────────────────────────────

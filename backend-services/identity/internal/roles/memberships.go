@@ -33,6 +33,95 @@ func (s *Service) GetMembership(ctx context.Context, a Actor, id int64) (Members
 	return s.membershipView(row), nil
 }
 
+// GiftTotalsView sums what a member sent and received, for the upline's
+// read-only view of a downline seat.
+type GiftTotalsView struct {
+	ReceivedCoins    int64 `json:"received_coins"`
+	ReceivedDiamonds int64 `json:"received_diamonds"`
+	ReceivedCount    int64 `json:"received_count"`
+	SentCoins        int64 `json:"sent_coins"`
+	SentCount        int64 `json:"sent_count"`
+}
+
+// WithdrawBrief is one withdrawal request as an upline may see it: amount,
+// method and status — the payout account masked to its last digits.
+type WithdrawBrief struct {
+	ID        int64  `json:"id,string"`
+	Diamonds  int64  `json:"diamonds"`
+	Method    string `json:"method"`
+	Account   string `json:"account"`
+	Status    int16  `json:"status"`
+	Note      string `json:"note,omitempty"`
+	CreatedAt string `json:"created_at"`
+	DecidedAt string `json:"decided_at,omitempty"`
+}
+
+// MemberFinance is the money picture an upline may read for a downline
+// member. Strictly read-only: nothing here can move a coin.
+type MemberFinance struct {
+	Membership  MembershipView  `json:"membership"`
+	Gifts       GiftTotalsView  `json:"gifts"`
+	Withdrawals []WithdrawBrief `json:"withdrawals"`
+	Next        string          `json:"next_cursor"`
+}
+
+// Finance returns gift totals and withdrawal history for one membership's
+// holder. Same visibility as the membership itself (own seat, or
+// memberships.view covering it), so an upline sees their chain and nothing
+// beyond it.
+func (s *Service) Finance(ctx context.Context, a Actor, id, beforeID int64) (MemberFinance, error) {
+	row, err := s.st.GetMembershipRow(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return MemberFinance{}, errNoMember
+	}
+	if err != nil {
+		return MemberFinance{}, wrap("membership", err)
+	}
+	if row.UserID != a.UserID {
+		if err := s.require(ctx, a, "memberships.view", id); err != nil {
+			return MemberFinance{}, err
+		}
+	}
+	out := MemberFinance{Membership: s.membershipView(row), Withdrawals: []WithdrawBrief{}}
+	totals, err := s.st.UserGiftTotals(ctx, row.UserID)
+	if err != nil {
+		return MemberFinance{}, wrap("gift totals", err)
+	}
+	out.Gifts = GiftTotalsView{
+		ReceivedCoins: totals.ReceivedCoins, ReceivedDiamonds: totals.ReceivedDiamonds, ReceivedCount: totals.ReceivedCount,
+		SentCoins: totals.SentCoins, SentCount: totals.SentCount,
+	}
+	const page = 20
+	withdraws, err := s.st.UserWithdraws(ctx, row.UserID, beforeID, page)
+	if err != nil {
+		return MemberFinance{}, wrap("withdrawals", err)
+	}
+	for _, w := range withdraws {
+		b := WithdrawBrief{
+			ID: w.ID, Diamonds: w.Diamonds, Method: w.MethodName, Account: maskAccount(w.AccountNo),
+			Status: w.Status, Note: w.Note, CreatedAt: w.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
+		}
+		if w.DecidedAt != nil {
+			b.DecidedAt = w.DecidedAt.UTC().Format("2006-01-02T15:04:05Z")
+		}
+		out.Withdrawals = append(out.Withdrawals, b)
+	}
+	if len(withdraws) == page {
+		out.Next = strconv.FormatInt(withdraws[len(withdraws)-1].ID, 10)
+	}
+	return out, nil
+}
+
+// maskAccount keeps only the tail of a payout account: the upline can match
+// a request the member mentions without holding the full number.
+func maskAccount(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= 4 {
+		return "••••"
+	}
+	return "•••• " + s[len(s)-4:]
+}
+
 // MembershipListInput is the dashboard/app list filter.
 type MembershipListInput struct {
 	RoleRef string

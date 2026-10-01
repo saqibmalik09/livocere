@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,12 +42,14 @@ import androidx.compose.ui.text.style.TextAlign
 import app.xani.core.isolate.runFeature
 import app.xani.core.net.ApiResponse
 import app.xani.core.net.FormFieldData
+import app.xani.core.net.MemberFinanceData
 import app.xani.core.net.MembershipData
 import app.xani.core.net.MembershipStatus
 import app.xani.core.net.PersonData
 import app.xani.core.net.RecruitOptionData
 import app.xani.core.net.RoleRequestData
 import app.xani.core.net.RoleRequestStatus
+import app.xani.core.net.WithdrawBriefData
 import app.xani.core.net.WorkspaceMembershipData
 import app.xani.core.net.Xani
 import app.xani.feature.profile.ProfileIco
@@ -396,15 +400,17 @@ private fun CheckRow(checked: Boolean, title: String, sub: String, onToggle: () 
 private enum class MemberAct { Suspend, Reactivate, Block, Unblock, Remove, Transfer }
 
 /**
- * Suspend / reactivate / block / unblock / remove / move for one direct
- * report. Only actions the workspace said this seat holds are offered; the
- * server re-checks reach on each call.
+ * One downline member, opened from the tree. Always shows the read-only money
+ * picture (gift totals, withdrawal requests) the server lets this viewer see.
+ * Suspend / block / remove / move are offered only for [manageable] direct
+ * reports; the server re-checks reach on each call.
  */
 @Composable
 internal fun MemberActionsSheet(
     copy: Copy,
     owner: WorkspaceMembershipData,
     target: MembershipData,
+    manageable: Boolean,
     onClose: () -> Unit,
     onChanged: (String) -> Unit,
 ) {
@@ -412,8 +418,10 @@ internal fun MemberActionsSheet(
     val back: () -> Unit = { if (act == null) onClose() else act = null }
     BackHandler(onBack = back)
 
-    val acts = remember(owner, target) {
-        buildList {
+    val acts = remember(owner, target, manageable) {
+        if (!manageable) {
+            emptyList()
+        } else buildList {
             if (owner.actions.suspend) {
                 if (target.status == MembershipStatus.ACTIVE) add(MemberAct.Suspend)
                 if (target.status == MembershipStatus.SUSPENDED) add(MemberAct.Reactivate)
@@ -423,6 +431,42 @@ internal fun MemberActionsSheet(
             }
             if (owner.actions.transfer && target.status == MembershipStatus.ACTIVE) add(MemberAct.Transfer)
             if (owner.actions.revoke) add(MemberAct.Remove)
+        }
+    }
+
+    // Read-only finance: gift totals once, withdrawals paged newest-first.
+    var fin by remember(target.id) { mutableStateOf<MemberFinanceData?>(null) }
+    var finFailed by remember(target.id) { mutableStateOf(false) }
+    var finKey by remember(target.id) { mutableStateOf(0) }
+    val withdrawals = remember(target.id) { mutableStateListOf<WithdrawBriefData>() }
+    var wdCursor by remember(target.id) { mutableStateOf("") }
+    var wdLoading by remember(target.id) { mutableStateOf(false) }
+    val finScope = rememberCoroutineScope()
+
+    LaunchedEffect(target.id, finKey) {
+        finFailed = false
+        val r = runFeature(null as MemberFinanceData?) { Xani.roles.finance(target.id).value }
+        if (r == null) {
+            finFailed = fin == null
+            return@LaunchedEffect
+        }
+        fin = r
+        withdrawals.clear()
+        withdrawals.addAll(r.withdrawals)
+        wdCursor = r.next
+    }
+
+    fun moreWithdrawals() {
+        if (wdLoading || wdCursor.isEmpty()) return
+        wdLoading = true
+        finScope.launch {
+            val r = runFeature(null as MemberFinanceData?) { Xani.roles.finance(target.id, wdCursor).value }
+            if (r != null) {
+                val seen = withdrawals.mapTo(HashSet()) { it.id }
+                withdrawals.addAll(r.withdrawals.filter { seen.add(it.id) })
+                wdCursor = r.next
+            }
+            wdLoading = false
         }
     }
 
@@ -452,7 +496,53 @@ internal fun MemberActionsSheet(
                         StatusPill(memberStatusLabel(copy, target.status), memberStatusColor(target.status))
                     }
                 }
-                item(key = "t") { SectionTitle(copy.t(Copy.RolesActions)) }
+                // Gifts: what this member received and sent, summed server-side.
+                item(key = "fin-title") { SectionTitle(copy.t(Copy.RolesFinance)) }
+                when {
+                    finFailed -> item(key = "fin-failed") { Failed(copy) { finKey++ } }
+                    fin == null -> item(key = "fin-loading") { Loading() }
+                    else -> item(key = "fin") {
+                        val g = fin!!.gifts
+                        Column(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = rdp(18), vertical = rdp(10))) {
+                            KeyValue(
+                                copy.t(Copy.RolesGiftsReceived),
+                                copy.t(
+                                    Copy.RolesReceivedLine,
+                                    "coins" to g.receivedCoins.toString(),
+                                    "diamonds" to g.receivedDiamonds.toString(),
+                                    "n" to g.receivedCount.toString(),
+                                ),
+                            )
+                            KeyValue(
+                                copy.t(Copy.RolesGiftsSent),
+                                copy.t(Copy.RolesSentLine, "coins" to g.sentCoins.toString(), "n" to g.sentCount.toString()),
+                            )
+                        }
+                    }
+                }
+                // Withdrawal requests, newest first, read-only.
+                if (fin != null) {
+                    item(key = "wd-title") { SectionTitle(copy.t(Copy.RolesWithdrawals)) }
+                    if (withdrawals.isEmpty()) {
+                        item(key = "wd-empty") {
+                            XaniText(
+                                copy.t(Copy.RolesNoWithdrawals),
+                                Type.Caption,
+                                color = ProfileTokens.Sub,
+                                fontSizeOverride = 13f,
+                                modifier = Modifier.padding(horizontal = rdp(18), vertical = rdp(8)),
+                            )
+                        }
+                    }
+                    itemsIndexed(withdrawals, key = { _, w -> "wd-${w.id}" }) { i, w ->
+                        WithdrawRow(copy, w)
+                        if (i == withdrawals.lastIndex && wdCursor.isNotEmpty() && !wdLoading) {
+                            LaunchedEffect("wd-${w.id}") { moreWithdrawals() }
+                        }
+                    }
+                    if (wdLoading) item(key = "wd-more") { Loading() }
+                }
+                if (acts.isNotEmpty()) item(key = "t") { SectionTitle(copy.t(Copy.RolesActions)) }
                 items(acts, key = { it.name }) { x ->
                     val danger = x == MemberAct.Block || x == MemberAct.Remove
                     Row(
@@ -491,6 +581,44 @@ private fun actLabel(copy: Copy, a: MemberAct): String = copy.t(
         MemberAct.Transfer -> Copy.RolesActTransfer
     },
 )
+
+@Composable
+private fun WithdrawRow(copy: Copy, w: WithdrawBriefData) {
+    Row(
+        Modifier.fillMaxWidth().background(Color.White).padding(horizontal = rdp(18), vertical = rdp(12)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            XaniText(
+                copy.t(Copy.RolesWdAmount, "n" to w.diamonds.toString()),
+                Type.LabelBold,
+                color = ProfileTokens.Text,
+                fontSizeOverride = 14f,
+            )
+            val sub = listOf(w.method, w.account, w.createdAt.take(10)).filter { it.isNotBlank() }.joinToString(" · ")
+            XaniText(sub, Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f)
+            if (w.note.isNotBlank()) {
+                XaniText(w.note, Type.Caption, color = ProfileTokens.Muted, fontSizeOverride = 11f, maxLines = 2)
+            }
+        }
+        StatusPill(withdrawStatusLabel(copy, w.status), withdrawStatusColor(w.status))
+    }
+    Box(Modifier.fillMaxWidth().height(rdp(1)).background(ProfileTokens.RowLine))
+}
+
+private fun withdrawStatusLabel(copy: Copy, s: Int): String = copy.t(
+    when (s) {
+        1 -> Copy.RolesWdApproved
+        2 -> Copy.RolesWdRejected
+        else -> Copy.RolesWdPending
+    },
+)
+
+private fun withdrawStatusColor(s: Int) = when (s) {
+    1 -> ProfileTokens.Ok
+    2 -> ProfileTokens.Danger
+    else -> ProfileTokens.Sub
+}
 
 @Composable
 private fun ReasonForm(copy: Copy, a: MemberAct, target: MembershipData, onChanged: (String) -> Unit) {

@@ -122,6 +122,13 @@ object MediaConfig {
         return "$base/@$username"
     }
 
+    /** Public link that opens the join form with a referral code prefilled. */
+    fun joinLink(code: String): String {
+        val base = webBaseUrl
+        if (base.isEmpty() || code.isEmpty()) return ""
+        return "$base/join/$code"
+    }
+
     /** Re-reads config. Collapses concurrent callers. */
     suspend fun refresh(): Boolean = refreshing.withLock {
         val cfg = Xani.auth.config().value ?: return false

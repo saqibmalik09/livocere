@@ -574,6 +574,18 @@ class Copy(private val lang: String) {
         const val RolesCodeOpens = "roles.code_opens"
         const val RolesCopied = "roles.copied"
         const val RolesShareCode = "roles.share_code"
+        const val RolesShareText = "roles.share_text"
+        const val RolesFinance = "roles.finance"
+        const val RolesGiftsReceived = "roles.gifts_received"
+        const val RolesGiftsSent = "roles.gifts_sent"
+        const val RolesReceivedLine = "roles.received_line"
+        const val RolesSentLine = "roles.sent_line"
+        const val RolesWithdrawals = "roles.withdrawals"
+        const val RolesNoWithdrawals = "roles.no_withdrawals"
+        const val RolesWdAmount = "roles.wd_amount"
+        const val RolesWdPending = "roles.wd_pending"
+        const val RolesWdApproved = "roles.wd_approved"
+        const val RolesWdRejected = "roles.wd_rejected"
         const val RolesUpline = "roles.upline"
         const val RolesTopOfTree = "roles.top_of_tree"
         const val RolesDownline = "roles.downline"
@@ -1471,6 +1483,18 @@ private val En = mapOf(
     Copy.RolesCodeOpens to "Onboards: {roles}",
     Copy.RolesCopied to "Code copied",
     Copy.RolesShareCode to "Share",
+    Copy.RolesShareText to "Use my referral code {code} to join: {link}",
+    Copy.RolesFinance to "Gifts & earnings",
+    Copy.RolesGiftsReceived to "Received",
+    Copy.RolesGiftsSent to "Sent",
+    Copy.RolesReceivedLine to "{coins} coins · {diamonds} diamonds · {n} gifts",
+    Copy.RolesSentLine to "{coins} coins · {n} gifts",
+    Copy.RolesWithdrawals to "Withdrawal requests",
+    Copy.RolesNoWithdrawals to "No withdrawal requests yet.",
+    Copy.RolesWdAmount to "{n} diamonds",
+    Copy.RolesWdPending to "Pending",
+    Copy.RolesWdApproved to "Approved",
+    Copy.RolesWdRejected to "Rejected",
     Copy.RolesUpline to "Upline",
     Copy.RolesTopOfTree to "Top of the tree",
     Copy.RolesDownline to "Downline",

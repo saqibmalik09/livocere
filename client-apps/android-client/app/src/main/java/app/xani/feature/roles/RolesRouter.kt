@@ -26,4 +26,19 @@ object RolesRouter {
         _pending.value = null
         return id
     }
+
+    /** Referral code from a tapped join link: prefills the join form. */
+    private val _pendingJoin = MutableStateFlow<String?>(null)
+    val pendingJoin: StateFlow<String?> = _pendingJoin.asStateFlow()
+
+    fun openJoin(code: String) {
+        _pendingJoin.value = code
+        _pending.value = 0L // land on the roles home, which consumes the code
+    }
+
+    fun consumeJoin(): String? {
+        val c = _pendingJoin.value ?: return null
+        _pendingJoin.value = null
+        return c
+    }
 }

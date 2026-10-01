@@ -37,10 +37,11 @@ type AdminSearchHit struct {
 	ReferredByID      *int64    `json:"referred_by_id,omitempty,string"`
 	ReferredByName    string    `json:"referred_by_name,omitempty"`
 	ReferredByUsername string   `json:"referred_by_username,omitempty"`
-	CodeUsed          string    `json:"code_used,omitempty"`
-	DeviceCount       int       `json:"device_count"`
-	MaxDeviceAccounts int       `json:"max_device_accounts"`
-	CreatedAt         time.Time `json:"created_at"`
+	CodeUsed            string    `json:"code_used,omitempty"`
+	DeviceCount         int       `json:"device_count"`
+	MaxDeviceAccounts   int       `json:"max_device_accounts"`
+	PasswordLoginActive bool      `json:"password_login_active"`
+	CreatedAt           time.Time `json:"created_at"`
 }
 
 // AdminDeviceRow is one device linked to an account.
@@ -183,7 +184,9 @@ func (s *Store) LoadAdminSearchHits(ctx context.Context, ids []int64) ([]AdminSe
 		        coalesce(u.email::text,''), coalesce(u.phone,''), coalesce(p.gender,0), u.state,
 		        u.follower_count, u.following_count,
 		        coalesce(w.coins,0), coalesce(w.diamonds,0), coalesce(w.beans,0),
-		        coalesce(p.allow_screenshots, false), u.created_at
+		        coalesce(p.allow_screenshots, false),
+		        EXISTS(SELECT 1 FROM credentials c WHERE c.user_id = u.id),
+		        u.created_at
 		 FROM users u
 		 LEFT JOIN profiles p ON p.user_id = u.id
 		 LEFT JOIN wallets w ON w.user_id = u.id
@@ -198,7 +201,7 @@ func (s *Store) LoadAdminSearchHits(ctx context.Context, ids []int64) ([]AdminSe
 		var h AdminSearchHit
 		if err := rows.Scan(&h.ID, &h.Username, &h.FullName, &h.AvatarURL, &h.Email, &h.Phone,
 			&h.Gender, &h.State, &h.FollowerCount, &h.FollowingCount,
-			&h.Coins, &h.Diamonds, &h.Beans, &h.AllowScreenshots, &h.CreatedAt); err != nil {
+			&h.Coins, &h.Diamonds, &h.Beans, &h.AllowScreenshots, &h.PasswordLoginActive, &h.CreatedAt); err != nil {
 			rows.Close()
 			return nil, err
 		}

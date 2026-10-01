@@ -42,6 +42,9 @@ const AccountFollowingPage = lazy(() =>
 const AccountBalancePage = lazy(() =>
   import('./pages/AccountTools').then((m) => ({ default: m.AccountBalancePage })),
 )
+const AccountPasswordPage = lazy(() =>
+  import('./pages/AccountTools').then((m) => ({ default: m.AccountPasswordPage })),
+)
 const AccountStorePage = lazy(() => import('./pages/AccountTools').then((m) => ({ default: m.AccountStorePage })))
 const AccountModerationPage = lazy(() =>
   import('./pages/AccountTools').then((m) => ({ default: m.AccountModerationPage })),
@@ -178,6 +181,14 @@ function AppRoutes() {
             element={
               <RequirePerm perm="admin.manage_users">
                 <AccountBalancePage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="accounts/:id/password"
+            element={
+              <RequirePerm perm="admin.manage_users">
+                <AccountPasswordPage />
               </RequirePerm>
             }
           />

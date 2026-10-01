@@ -61,7 +61,9 @@ fun MainShell() {
     // (Home tab) each own the whole screen, so the bottom nav steps aside.
     var gamesImmersive by rememberSaveable { mutableStateOf(false) }
     var homeImmersive by rememberSaveable { mutableStateOf(false) }
-    var inboxUnread by rememberSaveable { mutableStateOf(0) }
+    // Read straight off the controller (attached below at startup), so the
+    // badge counts chats + notices before the Inbox tab is ever opened.
+    val inboxUnread = InboxController.shared.unreadTotal
     val reserve = feedBottomReserve()
     val pinOff = device.pinHomeOffTab
 
@@ -143,6 +145,11 @@ fun MainShell() {
                 PersonRouter.clear()
                 go(MainTab.Profile)
                 RolesRouter.openRequest(route.requestId)
+            }
+            is PushRoute.Join -> {
+                PersonRouter.clear()
+                go(MainTab.Profile)
+                RolesRouter.openJoin(route.code)
             }
             is PushRoute.Live -> {
                 PersonRouter.clear()
@@ -228,7 +235,7 @@ fun MainShell() {
                             copy = copy,
                             device = device,
                             onImmersive = { inboxImmersive = it },
-                            onUnread = { inboxUnread = it },
+                            onUnread = {},
                         )
                     }
                 }

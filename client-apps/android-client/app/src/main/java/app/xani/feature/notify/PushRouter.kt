@@ -14,6 +14,8 @@ sealed interface PushRoute {
     data class Profile(val userId: Long) : PushRoute
     data class SupportTicket(val ticketId: Long) : PushRoute
     data class RoleRequest(val requestId: Long) : PushRoute
+    /** Referral link tapped: open the join-with-code form prefilled. */
+    data class Join(val code: String) : PushRoute
     data object Notices : PushRoute
     data object Home : PushRoute
 }
@@ -60,8 +62,33 @@ object PushRouter {
         return me == 0L || uid == me
     }
 
+    /**
+     * A link the app owns (https://host/join/CODE or scheme://join/CODE)
+     * becomes a typed route; anything else is ignored.
+     */
+    fun parseLink(uri: android.net.Uri): PushRoute? {
+        val parts = uri.pathSegments.orEmpty()
+        val host = uri.host.orEmpty()
+        val code = when {
+            parts.size >= 2 && parts[0] == "join" -> parts[1]
+            host == "join" && parts.isNotEmpty() -> parts[0] // scheme://join/CODE
+            else -> uri.getQueryParameter("code").orEmpty()
+        }.trim().uppercase()
+        if (code.length !in 4..32 || !code.all { it.isLetterOrDigit() || it == '-' }) return null
+        return PushRoute.Join(code)
+    }
+
     /** Called from the activity for launch and re-launch intents. */
     fun handle(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW) {
+            val uri = intent.data
+            if (uri != null) {
+                val route = parseLink(uri)
+                intent.data = null // consume: re-creates must not replay it
+                if (route != null) _pending.value = route
+                return
+            }
+        }
         val extras = intent?.extras ?: return
         if (!extras.containsKey(EXTRA_DEST)) return
         val get: (String) -> String? = { k -> extras.get(k)?.toString() }

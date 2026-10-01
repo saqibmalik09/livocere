@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useState, type ReactNode } from 'react'
+﻿import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { get, patch, post } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
@@ -19,6 +19,7 @@ type Hit = {
   diamonds: number
   beans: number
   allow_screenshots: boolean
+  password_login_active?: boolean
 }
 
 type Device = {
@@ -118,6 +119,100 @@ function ToolShell({ title, children }: { title: string; children: ReactNode }) 
       </div>
       {children}
     </div>
+  )
+}
+
+export function AccountPasswordPage() {
+  const { can } = useAuth()
+  const { user, error, setError, loading, reload } = useAccountHit()
+  const [next, setNext] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [ok, setOk] = useState('')
+
+  if (loading) return <PageLoader label="Loading password…" />
+  if (!user) {
+    return (
+      <ToolShell title="Password">
+        <div className="err-banner">{error || 'Not found.'}</div>
+      </ToolShell>
+    )
+  }
+
+  const hasPassword = Boolean(user.password_login_active)
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!can('admin.manage_users')) return
+    setBusy(true)
+    setError('')
+    setOk('')
+    const r = await post<{ password_login_active?: boolean }>(`/v1/admin/users/${user.id}/password`, {
+      new_password: next,
+      confirm_password: confirm,
+    })
+    setBusy(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setNext('')
+    setConfirm('')
+    setOk(hasPassword ? 'Password changed. Their other sessions were signed out.' : 'Password set. They can sign in with it now.')
+    await reload()
+  }
+
+  return (
+    <ToolShell title="Password">
+      {error ? <div className="err-banner">{error}</div> : null}
+      {ok ? <div className="ok-banner">{ok}</div> : null}
+      <Card>
+        <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
+          @{user.username} — {hasPassword ? 'login password is set' : 'no login password yet (social-only or unset)'}.
+          Passwords are stored hashed, so the current value can never be shown.
+        </p>
+        <dl className="accounts-dl" style={{ marginBottom: 16 }}>
+          <dt>Current password</dt>
+          <dd>
+            {hasPassword ? (
+              <span className="status-pill on">Set (hidden)</span>
+            ) : (
+              <span className="status-pill off">Not set</span>
+            )}
+          </dd>
+        </dl>
+        <form onSubmit={(e) => void save(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 420 }}>
+          <Field
+            label={hasPassword ? 'New password' : 'Set password'}
+            type="password"
+            autoComplete="new-password"
+            value={next}
+            onChange={(e) => setNext(e.target.value)}
+            hint="8–128 characters"
+            required
+            minLength={8}
+            maxLength={128}
+          />
+          <Field
+            label="Confirm password"
+            type="password"
+            autoComplete="new-password"
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            required
+            minLength={8}
+            maxLength={128}
+          />
+          <Button
+            type="submit"
+            size="sm"
+            loading={busy}
+            disabled={!can('admin.manage_users') || next.length < 8 || next !== confirm}
+          >
+            {hasPassword ? 'Change password' : 'Set password'}
+          </Button>
+        </form>
+      </Card>
+    </ToolShell>
   )
 }
 

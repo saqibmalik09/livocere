@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"xani.dev/identity/internal/store"
@@ -497,6 +498,92 @@ func (s *Service) SetRoleStatus(ctx context.Context, a Actor, ref string, status
 		return RoleView{}, wrap("set status", err)
 	}
 	return s.afterRoleWrite(ctx, a, r.ID, "role.status", before)
+}
+
+// RetireRoleInput says what happens to a role's live members when it goes.
+type RetireRoleInput struct {
+	// Members is required when the role has live memberships:
+	// "transfer" moves every member to TargetRole in place; "revoke" ends them.
+	Members    string `json:"members"`
+	TargetRole string `json:"target_role"`
+	Reason     string `json:"reason"`
+}
+
+// RetireRole retires a role, first dealing with its live members: move them
+// all to another role (tree untouched) or revoke them all. One audited
+// operation, so the dashboard's "delete role" is never a half-done state.
+func (s *Service) RetireRole(ctx context.Context, a Actor, ref string, in RetireRoleInput) (RoleView, error) {
+	if !a.Grants.Platform("roles.retire") && !a.Grants.Platform("admin.manage_roles") {
+		return RoleView{}, errForbidden
+	}
+	r, err := s.roleByRef(ref)
+	if err != nil {
+		return RoleView{}, err
+	}
+	if r.IsSystem {
+		return RoleView{}, httpx.E(http.StatusForbidden, "system_role", "Built-in roles cannot be retired.")
+	}
+	if r.Status == store.RoleRetired {
+		return RoleView{}, httpx.E(http.StatusConflict, "role_retired", "This role is already retired.")
+	}
+	count, err := s.st.CountRoleMemberships(ctx, r.ID)
+	if err != nil {
+		return RoleView{}, wrap("count members", err)
+	}
+	before := s.roleView(ctx, r, false)
+	var movedTo store.Role
+	if count > 0 {
+		// Who to tell, read before the memberships change under them.
+		holders, _ := s.st.RoleMemberUserIDs(ctx, r.ID, 500)
+		switch in.Members {
+		case "transfer":
+			movedTo, err = s.roleByRef(in.TargetRole)
+			if err != nil {
+				return RoleView{}, httpx.E(http.StatusBadRequest, "unknown_target", "Pick the role members move to.")
+			}
+			if movedTo.ID == r.ID || movedTo.Status != store.RoleActive {
+				return RoleView{}, httpx.E(http.StatusBadRequest, "invalid_target", "Members must move to a different, active role.")
+			}
+			n, err := s.st.TransferRoleMemberships(ctx, r.ID, movedTo.ID)
+			if err != nil {
+				return RoleView{}, wrap("move members", err)
+			}
+			_ = s.st.AppendAudit(ctx, store.AuditEvent{
+				ID: s.ids(), ActorUserID: a.UserID, Action: "role.members_transfer", EntityType: store.AuditRole,
+				EntityID: int64(r.ID), After: mustJSON(map[string]any{"to_role": movedTo.Slug, "moved": n}),
+			})
+			for _, uid := range holders {
+				s.notify(ctx, uid, NoticeRoleChange, "Your role changed",
+					"The "+r.Title+" role was retired. You are now a "+movedTo.Title+"; your team and upline are unchanged.", 0)
+			}
+		case "revoke":
+			reason := strings.TrimSpace(in.Reason)
+			if reason == "" {
+				reason = "Role retired"
+			}
+			n, err := s.st.RevokeRoleMemberships(ctx, r.ID, reason)
+			if err != nil {
+				return RoleView{}, wrap("revoke members", err)
+			}
+			_ = s.st.AppendAudit(ctx, store.AuditEvent{
+				ID: s.ids(), ActorUserID: a.UserID, Action: "role.members_revoke", EntityType: store.AuditRole,
+				EntityID: int64(r.ID), After: mustJSON(map[string]any{"revoked": n, "reason": reason}),
+			})
+			for _, uid := range holders {
+				s.notify(ctx, uid, NoticeRoleChange, "Role removed",
+					"Your "+r.Title+" membership has ended: the role was retired.", 0)
+			}
+		default:
+			return RoleView{}, httpx.E(http.StatusConflict, "role_in_use",
+				"This role has live members. Choose what happens to them: move to another role, or revoke all.").
+				WithFields(map[string]any{"member_count": strconv.FormatInt(count, 10)})
+		}
+	}
+	status := store.RoleRetired
+	if err := s.st.UpdateRole(ctx, store.UpdateRoleInput{ID: r.ID, Status: &status, ActorID: a.UserID}); err != nil {
+		return RoleView{}, wrap("retire", err)
+	}
+	return s.afterRoleWrite(ctx, a, r.ID, "role.retire", before)
 }
 
 // DeleteDraftRole removes a Draft that never had a member or request.

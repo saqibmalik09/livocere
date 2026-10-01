@@ -598,6 +598,54 @@ func (s *Service) ChangePassword(ctx context.Context, userID int64, current, new
 	return nil
 }
 
+// AdminSetPassword lets an operator set or replace another account's password.
+// The new value is hashed with Argon2id — plaintext is never stored or returned.
+// All of the target's sessions are revoked so a compromised login cannot linger.
+func (s *Service) AdminSetPassword(ctx context.Context, actorID, userID int64, newPassword, confirm, ip string) (bool, error) {
+	log := func(outcome int16, msg string) {
+		s.attempts.Log(store.Attempt{
+			Kind: store.KindPasswordChange, UserID: userID, IP: ip, Outcome: outcome,
+			Message: msg,
+		})
+	}
+	if userID <= 0 {
+		return false, httpx.E(http.StatusBadRequest, "invalid_user", "Pick an account.")
+	}
+	if newPassword != confirm {
+		return false, httpx.E(http.StatusBadRequest, "password_mismatch", "Passwords do not match.")
+	}
+	if err := password.CheckPolicy(newPassword); err != nil {
+		return false, httpx.E(http.StatusBadRequest, "weak_password", "Password must be 8-128 characters.")
+	}
+	if _, err := s.store.GetAccount(ctx, userID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, httpx.E(http.StatusNotFound, "user_not_found", "No such account.")
+		}
+		return false, fmt.Errorf("account: %w", err)
+	}
+	_, err := s.store.GetPasswordHash(ctx, userID)
+	hadPassword := err == nil
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return false, fmt.Errorf("credentials: %w", err)
+	}
+	hash, err := password.Hash(newPassword)
+	if err != nil {
+		return false, fmt.Errorf("hash: %w", err)
+	}
+	if err := s.store.SetPassword(ctx, userID, hash); err != nil {
+		return false, fmt.Errorf("set password: %w", err)
+	}
+	if err := s.store.RevokeAllSessions(ctx, userID); err != nil {
+		return false, fmt.Errorf("revoke sessions: %w", err)
+	}
+	verb := "set"
+	if hadPassword {
+		verb = "changed"
+	}
+	log(store.OutcomeOK, fmt.Sprintf("admin %d %s password; all sessions revoked", actorID, verb))
+	return true, nil
+}
+
 // CompleteSocialInput is the post-Google onboarding form: identity fields plus
 // a password so the account can also sign in with email/username.
 type CompleteSocialInput struct {

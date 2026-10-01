@@ -35,6 +35,7 @@ type Hit = {
   code_used?: string
   device_count: number
   max_device_accounts: number
+  password_login_active?: boolean
   created_at: string
 }
 
@@ -308,6 +309,10 @@ export function AccountsPage() {
                 <ToolIcon d="M12 2.25 4.5 5.25v5.4c0 4.72 3.16 9.08 7.5 10.35 4.34-1.27 7.5-5.63 7.5-10.35V5.25L12 2.25Zm0 3.1 5.25 2.1v3.2c0 3.62-2.33 6.95-5.25 8.05-2.92-1.1-5.25-4.43-5.25-8.05v-3.2L12 5.35Z" />
                 <span>Moderation</span>
               </Link>
+              <Link className="accounts-tool" to={`/accounts/${user.id}/password`} title="Set or change password">
+                <ToolIcon d="M12 2.25a4.5 4.5 0 0 0-4.5 4.5v2.25H6.75A1.5 1.5 0 0 0 5.25 10.5v9A1.5 1.5 0 0 0 6.75 21h10.5a1.5 1.5 0 0 0 1.5-1.5v-9a1.5 1.5 0 0 0-1.5-1.5H16.5V6.75A4.5 4.5 0 0 0 12 2.25Zm-3 4.5a3 3 0 1 1 6 0v2.25h-6V6.75Zm-1.5 3.75h9v9h-9v-9Zm4.5 2.25a1.125 1.125 0 0 0-.75 1.95v1.8a.75.75 0 0 0 1.5 0v-1.8a1.125 1.125 0 0 0-.75-1.95Z" />
+                <span>Password</span>
+              </Link>
               <Link className="accounts-tool" to={`/accounts/${user.id}/devices`} title="Devices">
                 <ToolIcon d="M7.5 3.75A1.75 1.75 0 0 0 5.75 5.5v13c0 .97.78 1.75 1.75 1.75h9A1.75 1.75 0 0 0 18.25 18.5v-13A1.75 1.75 0 0 0 16.5 3.75h-9ZM7.25 5.5c0-.138.112-.25.25-.25h9c.138 0 .25.112.25.25v13a.25.25 0 0 1-.25.25h-9a.25.25 0 0 1-.25-.25v-13Zm4 12.25a.75.75 0 0 0 0 1.5h1.5a.75.75 0 0 0 0-1.5h-1.5Z" />
                 <span>Devices</span>
@@ -373,6 +378,22 @@ export function AccountsPage() {
               <dd>{new Date(user.created_at).toLocaleString()}</dd>
               <dt>Screenshots</dt>
               <dd>{user.allow_screenshots ? 'Allowed' : 'Blocked'}</dd>
+              <dt>Login password</dt>
+              <dd>
+                {user.password_login_active ? (
+                  <>
+                    <span className="status-pill on">Set</span>
+                    {' · '}
+                    <Link to={`/accounts/${user.id}/password`}>Change</Link>
+                  </>
+                ) : (
+                  <>
+                    <span className="status-pill off">Not set</span>
+                    {' · '}
+                    <Link to={`/accounts/${user.id}/password`}>Set password</Link>
+                  </>
+                )}
+              </dd>
               <dt>Referral codes</dt>
               <dd>{user.referral_codes?.length ? user.referral_codes.join(', ') : '—'}</dd>
               <dt>Referred by</dt>

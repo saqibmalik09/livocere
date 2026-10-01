@@ -407,6 +407,7 @@ func New(d Deps) http.Handler {
 	put("/v1/roles/{ref}/form", loginLimit, h.authed(h.roleFormPut))
 	get("/v1/roles/{ref}/application-form", readLimit, h.authed(h.roleApplicationForm))
 	post("/v1/roles/{ref}/status", loginLimit, h.authed(h.roleStatusPost))
+	post("/v1/roles/{ref}/retire", loginLimit, h.authed(h.roleRetire))
 	get("/v1/roles/{ref}/versions", readLimit, h.authed(h.roleVersions))
 	get("/v1/roles/{ref}/members", readLimit, h.authed(h.roleMembersList))
 
@@ -416,6 +417,7 @@ func New(d Deps) http.Handler {
 	get("/v1/memberships/{id}/downline", readLimit, h.authed(h.membershipDownline))
 	get("/v1/memberships/{id}/upline", readLimit, h.authed(h.membershipUpline))
 	get("/v1/memberships/{id}/summary", readLimit, h.authed(h.membershipSummary))
+	get("/v1/memberships/{id}/finance", readLimit, h.authed(h.membershipFinance))
 	post("/v1/memberships/{id}/suspend", loginLimit, h.authed(h.membershipTransition("suspend")))
 	post("/v1/memberships/{id}/reactivate", loginLimit, h.authed(h.membershipTransition("reactivate")))
 	post("/v1/memberships/{id}/block", loginLimit, h.authed(h.membershipTransition("block")))
@@ -453,6 +455,7 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/users", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUsersList)))
 	get("/v1/admin/users/search", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminAccountsSearch)))
 	get("/v1/admin/users/{id}", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserGet)))
+	post("/v1/admin/users/{id}/password", loginLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserSetPassword)))
 	post("/v1/admin/users/{id}/ban", loginLimit, h.authed(h.requirePerm("mod.ban_user", h.adminUserBan)))
 	post("/v1/admin/users/{id}/unban", loginLimit, h.authed(h.requirePerm("mod.ban_user", h.adminUserUnban)))
 	get("/v1/admin/users/{id}/restrictions", readLimit, h.authed(h.requireAnyPerm([]string{"admin.manage_users", "mod.ban_user"}, h.adminUserRestrictions)))

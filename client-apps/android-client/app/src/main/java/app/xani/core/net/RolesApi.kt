@@ -94,6 +94,70 @@ data class MembershipData(
     }
 }
 
+/** What a member sent and received in gifts — read-only upline view. */
+@Immutable
+data class GiftTotalsData(
+    val receivedCoins: Long,
+    val receivedDiamonds: Long,
+    val receivedCount: Long,
+    val sentCoins: Long,
+    val sentCount: Long,
+) {
+    companion object {
+        fun from(json: JSONObject?) = GiftTotalsData(
+            receivedCoins = json?.long("received_coins") ?: 0L,
+            receivedDiamonds = json?.long("received_diamonds") ?: 0L,
+            receivedCount = json?.long("received_count") ?: 0L,
+            sentCoins = json?.long("sent_coins") ?: 0L,
+            sentCount = json?.long("sent_count") ?: 0L,
+        )
+    }
+}
+
+/** One withdrawal request as an upline may see it (account masked server-side). */
+@Immutable
+data class WithdrawBriefData(
+    val id: Long,
+    val diamonds: Long,
+    val method: String,
+    val account: String,
+    val status: Int, // 0 pending, 1 approved, 2 rejected
+    val note: String,
+    val createdAt: String,
+    val decidedAt: String,
+) {
+    companion object {
+        fun from(json: JSONObject) = WithdrawBriefData(
+            id = json.id("id"),
+            diamonds = json.long("diamonds"),
+            method = json.str("method"),
+            account = json.str("account"),
+            status = json.int("status"),
+            note = json.str("note"),
+            createdAt = json.str("created_at"),
+            decidedAt = json.str("decided_at"),
+        )
+    }
+}
+
+/** Read-only money picture of one downline member. */
+@Immutable
+data class MemberFinanceData(
+    val membership: MembershipData,
+    val gifts: GiftTotalsData,
+    val withdrawals: List<WithdrawBriefData>,
+    val next: String,
+) {
+    companion object {
+        fun from(data: JSONObject) = MemberFinanceData(
+            membership = MembershipData.from(data.obj("membership") ?: JSONObject()),
+            gifts = GiftTotalsData.from(data.obj("gifts")),
+            withdrawals = data.objects("withdrawals").map(WithdrawBriefData::from),
+            next = data.str("next_cursor"),
+        )
+    }
+}
+
 @Immutable
 data class MembershipPage(val items: List<MembershipData>, val next: String) {
     companion object {
@@ -531,6 +595,12 @@ class RolesApi internal constructor(private val api: ApiClient) {
 
     suspend fun membership(id: Long): ApiResponse<MembershipData> =
         api.get("/v1/memberships/$id", authenticated = true, map = MembershipData::from)
+
+    /** Gift totals + withdrawal history for a downline seat the caller may view. */
+    suspend fun finance(id: Long, before: String = ""): ApiResponse<MemberFinanceData> {
+        val q = if (before.isEmpty()) emptyMap() else mapOf("before" to before)
+        return api.get("/v1/memberships/$id/finance", query = q, authenticated = true, map = MemberFinanceData::from)
+    }
 
     suspend fun upline(id: Long): ApiResponse<List<MembershipData>> =
         api.get("/v1/memberships/$id/upline", authenticated = true) { it.objects("items").map(MembershipData::from) }

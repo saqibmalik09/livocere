@@ -79,6 +79,31 @@ func (h *handlers) adminUserGet(w http.ResponseWriter, r *http.Request, _ princi
 	httpx.WriteJSON(w, http.StatusOK, "OK", detail)
 }
 
+// adminUserSetPassword: POST /v1/admin/users/{id}/password — set or replace
+// the account's login password. Plaintext never leaves the request body.
+func (h *handlers) adminUserSetPassword(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		NewPassword     string `json:"new_password"`
+		ConfirmPassword string `json:"confirm_password"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	ok, err := h.svc.AdminSetPassword(r.Context(), p.UserID, id, req.NewPassword, req.ConfirmPassword, httpx.ClientIP(r))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Password saved. Their other sessions were signed out.",
+		map[string]bool{"password_updated": ok, "password_login_active": true})
+}
+
 // ─── gift categories ─────────────────────────────────────────────────────────
 
 func (h *handlers) giftCategoriesList(w http.ResponseWriter, r *http.Request, _ principal) {

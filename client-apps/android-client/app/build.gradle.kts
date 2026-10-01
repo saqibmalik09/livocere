@@ -45,6 +45,13 @@ android {
         buildConfigField("long", "SPLASH_MIN_MS", "${brand("SPLASH_MIN_MS", "900").toLong()}L")
         // Overridden per buildType: debug package vs release app.xani.
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientIdDebug\"")
+
+        // Deep links (https://host/join/CODE and wordmark://join/CODE). The
+        // host comes from the brand web URL, falling back to the API host.
+        val webHost = brand("WEB_BASE_URL", brand("API_BASE_URL", ""))
+            .removePrefix("https://").removePrefix("http://").substringBefore("/")
+        manifestPlaceholders["deepLinkHost"] = webHost.ifEmpty { "app.invalid" }
+        manifestPlaceholders["deepLinkScheme"] = brand("APP_WORDMARK", appName.lowercase()).lowercase()
     }
 
     // Media stack for calls/live. `XANI_RTC=1` (env or gradle.properties) compiles

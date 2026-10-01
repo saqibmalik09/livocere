@@ -921,8 +921,11 @@ func (s *Service) afterApproval(ctx context.Context, req store.RoleRequest) {
 				}
 			}
 		}
-		s.notify(ctx, req.SubjectUserID, NoticeRoleDecision, "Role approved",
-			fmt.Sprintf("You are now a %s. Open your roles to see your upline and referral code.", role.Title), req.ID)
+		body := fmt.Sprintf("You are now a %s. Open your roles to see your upline and referral code.", role.Title)
+		if approver := s.userName(ctx, req.DecidedBy); approver != "" && req.DecidedBy != req.SubjectUserID {
+			body = fmt.Sprintf("%s approved your request — you are now a %s. Open your roles to see your upline and referral code.", approver, role.Title)
+		}
+		s.notify(ctx, req.SubjectUserID, NoticeRoleDecision, "Role approved", body, req.ID)
 	case store.RequestTransfer:
 		s.notify(ctx, req.SubjectUserID, NoticeRoleChange, "Upline changed",
 			fmt.Sprintf("Your %s membership now reports to a new upline.", role.Title), req.ID)
@@ -934,8 +937,24 @@ func (s *Service) afterApproval(ctx context.Context, req store.RoleRequest) {
 			fmt.Sprintf("Your %s membership is active again.", role.Title), req.ID)
 	}
 	if req.RequestedBy != req.SubjectUserID && req.DecidedBy != req.RequestedBy {
-		s.notify(ctx, req.RequestedBy, NoticeRoleDecision, "Request approved",
-			fmt.Sprintf("Your %s request %s was approved.", kindLabels[req.Kind], req.Code), req.ID)
+		// The requester hears the outcome with names: who accepted or who
+		// approved, never just a request code.
+		subjectName := s.userName(ctx, req.SubjectUserID)
+		if subjectName == "" {
+			subjectName = "The member"
+		}
+		title, body := "Request approved", fmt.Sprintf("Your %s request %s was approved.", kindLabels[req.Kind], req.Code)
+		if req.Kind == store.RequestAssign || req.Kind == store.RequestApply {
+			if req.DecidedBy == req.SubjectUserID {
+				title = "Request accepted"
+				body = fmt.Sprintf("%s accepted your request and is now a %s.", subjectName, role.Title)
+			} else if approver := s.userName(ctx, req.DecidedBy); approver != "" {
+				body = fmt.Sprintf("Your request to add %s as %s was approved by %s.", subjectName, role.Title, approver)
+			} else {
+				body = fmt.Sprintf("Your request to add %s as %s was approved.", subjectName, role.Title)
+			}
+		}
+		s.notify(ctx, req.RequestedBy, NoticeRoleDecision, title, body, req.ID)
 	}
 }
 
@@ -949,15 +968,9 @@ func (s *Service) notifyOpened(ctx context.Context, req store.RoleRequest, appro
 		// The subject's copy reads like a request from a person, not a system
 		// log line: who is asking, from which role to which, and that the tap
 		// lands on accept / reject.
-		from := "Your upline"
-		if briefs, err := s.st.GetUserBriefs(ctx, []int64{req.RequestedBy}); err == nil {
-			if b, ok := briefs[req.RequestedBy]; ok {
-				if name := strings.TrimSpace(b.FullName); name != "" {
-					from = name
-				} else if b.Username != "" {
-					from = "@" + b.Username
-				}
-			}
+		from := s.userName(ctx, req.RequestedBy)
+		if from == "" {
+			from = "Your upline"
 		}
 		body := fmt.Sprintf("%s wants to add you as %s.", from, role.Title)
 		if req.Kind == store.RequestAssign {

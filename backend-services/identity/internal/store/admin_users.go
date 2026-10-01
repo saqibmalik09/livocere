@@ -23,20 +23,21 @@ type AdminUserRow struct {
 // AdminUserDetail is the full account card for the console.
 type AdminUserDetail struct {
 	AdminUserRow
-	Email         string         `json:"email"`
-	EmailVerified bool           `json:"email_verified"`
-	Bio           string         `json:"bio"`
-	Status        string         `json:"status"`
-	Location      string         `json:"location"`
-	Birthday      string         `json:"birthday,omitempty"`
-	Gender        int16          `json:"gender"`
-	Beans         int64          `json:"beans"`
-	FollowerCount int32          `json:"follower_count"`
-	FollowingCount int32         `json:"following_count"`
-	ProfileViews  int64          `json:"profile_views"`
-	Roles         []Grant        `json:"roles"`
-	ReferralCodes []ReferralCode `json:"referral_codes"`
-	ReferredBy    *int64         `json:"referred_by,omitempty,string"`
+	Email               string         `json:"email"`
+	EmailVerified       bool           `json:"email_verified"`
+	Bio                 string         `json:"bio"`
+	Status              string         `json:"status"`
+	Location            string         `json:"location"`
+	Birthday            string         `json:"birthday,omitempty"`
+	Gender              int16          `json:"gender"`
+	Beans               int64          `json:"beans"`
+	FollowerCount       int32          `json:"follower_count"`
+	FollowingCount      int32          `json:"following_count"`
+	ProfileViews        int64          `json:"profile_views"`
+	PasswordLoginActive bool           `json:"password_login_active"`
+	Roles               []Grant        `json:"roles"`
+	ReferralCodes       []ReferralCode `json:"referral_codes"`
+	ReferredBy          *int64         `json:"referred_by,omitempty,string"`
 }
 
 // ListAdminUsers returns newest accounts first (keyset on created_at, id).
@@ -137,6 +138,12 @@ func (s *Store) GetAdminUserDetail(ctx context.Context, userID int64) (AdminUser
 		return AdminUserDetail{}, err
 	}
 	d.ReferralCodes = codes
+
+	if err := s.pool.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM credentials WHERE user_id = $1)`, userID,
+	).Scan(&d.PasswordLoginActive); err != nil {
+		return AdminUserDetail{}, err
+	}
 
 	var referredBy int64
 	err = s.pool.QueryRow(ctx,

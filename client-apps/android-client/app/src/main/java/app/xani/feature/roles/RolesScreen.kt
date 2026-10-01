@@ -46,6 +46,7 @@ import app.xani.core.net.ApiResponse
 import app.xani.core.net.AuthState
 import app.xani.core.net.CodeInfoData
 import app.xani.core.net.FormFieldData
+import app.xani.core.net.MediaConfig
 import app.xani.core.net.MembershipData
 import app.xani.core.net.MembershipStatus
 import app.xani.core.net.ReferralCodeData
@@ -106,6 +107,16 @@ fun RolesScreen(copy: Copy, onBack: () -> Unit, startRequestId: Long = 0L) {
         val id = RolesRouter.consume() ?: return@LaunchedEffect
         if (id > 0L) openRequestId = id
     }
+    // A referral link tapped: land on "mine" with the join form prefilled.
+    var joinPrefill by rememberSaveable { mutableStateOf("") }
+    val routedJoin by RolesRouter.pendingJoin.collectAsState()
+    LaunchedEffect(routedJoin) {
+        val c = RolesRouter.consumeJoin() ?: return@LaunchedEffect
+        joinPrefill = c
+        openMembership = null
+        openRequestId = 0L
+        tab = RolesTab.Mine
+    }
 
     Box(Modifier.fillMaxSize().background(ProfileTokens.Bg2)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
@@ -134,7 +145,7 @@ fun RolesScreen(copy: Copy, onBack: () -> Unit, startRequestId: Long = 0L) {
             }
             Box(Modifier.fillMaxWidth().height(rdp(1)).background(ProfileTokens.Hairline))
             when (tab) {
-                RolesTab.Mine -> MineTab(copy, onOpen = { openMembership = it }, onToast = { toast = it })
+                RolesTab.Mine -> MineTab(copy, joinPrefill, onOpen = { openMembership = it }, onToast = { toast = it })
                 RolesTab.Requests -> RequestList(
                     copy = copy,
                     empty = copy.t(Copy.RolesRequestsEmpty),
@@ -184,7 +195,7 @@ fun RolesScreen(copy: Copy, onBack: () -> Unit, startRequestId: Long = 0L) {
 // ─── my roles ────────────────────────────────────────────────────────────────
 
 @Composable
-private fun MineTab(copy: Copy, onOpen: (WorkspaceMembershipData) -> Unit, onToast: (String) -> Unit) {
+private fun MineTab(copy: Copy, joinPrefill: String, onOpen: (WorkspaceMembershipData) -> Unit, onToast: (String) -> Unit) {
     var memberships by remember { mutableStateOf<List<WorkspaceMembershipData>?>(null) }
     var codes by remember { mutableStateOf<List<ReferralCodeData>>(emptyList()) }
     var failed by remember { mutableStateOf(false) }
@@ -227,7 +238,7 @@ private fun MineTab(copy: Copy, onOpen: (WorkspaceMembershipData) -> Unit, onToa
             itemsIndexed(codes, key = { _, c -> c.code }) { _, c -> CodeRow(copy, c, onToast) }
         }
         item(key = "join") {
-            JoinWithCode(copy) { msg ->
+            JoinWithCode(copy, joinPrefill) { msg ->
                 onToast(msg)
                 scope.launch { reloadKey++ }
             }
@@ -278,6 +289,9 @@ private fun MembershipRow(copy: Copy, wm: WorkspaceMembershipData, onClick: () -
 @Composable
 private fun CodeRow(copy: Copy, c: ReferralCodeData, onToast: (String) -> Unit) {
     val context = LocalContext.current
+    // The link opens the join form with the code prefilled; without a public
+    // web host from config, the bare code still shares fine.
+    val link = MediaConfig.joinLink(c.code)
     Row(
         Modifier.fillMaxWidth().background(Color.White).padding(horizontal = rdp(18), vertical = rdp(12)),
         verticalAlignment = Alignment.CenterVertically,
@@ -293,14 +307,18 @@ private fun CodeRow(copy: Copy, c: ReferralCodeData, onToast: (String) -> Unit) 
                 color = ProfileTokens.Sub,
                 fontSizeOverride = 12f,
             )
+            if (link.isNotEmpty()) {
+                XaniText(link, Type.Caption, color = ProfileTokens.Accent, fontSizeOverride = 12f, maxLines = 1, modifier = Modifier.padding(top = rdp(2)))
+            }
         }
         SmallButton(copy.t(Copy.RolesShareCode)) {
+            val text = if (link.isEmpty()) c.code else copy.t(Copy.RolesShareText, "code" to c.code, "link" to link)
             val cm = context.getSystemService(ClipboardManager::class.java)
-            cm?.setPrimaryClip(ClipData.newPlainText("referral", c.code))
+            cm?.setPrimaryClip(ClipData.newPlainText("referral", text))
             onToast(copy.t(Copy.RolesCopied))
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, c.code)
+                putExtra(Intent.EXTRA_TEXT, text)
             }
             runFeature(Unit) { context.startActivity(Intent.createChooser(send, null)) }
         }
@@ -309,7 +327,7 @@ private fun CodeRow(copy: Copy, c: ReferralCodeData, onToast: (String) -> Unit) 
 }
 
 @Composable
-private fun JoinWithCode(copy: Copy, onDone: (String) -> Unit) {
+private fun JoinWithCode(copy: Copy, prefill: String, onDone: (String) -> Unit) {
     var code by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
     var info by remember { mutableStateOf<CodeInfoData?>(null) }
@@ -321,6 +339,10 @@ private fun JoinWithCode(copy: Copy, onDone: (String) -> Unit) {
     var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val scope = rememberCoroutineScope()
 
+    // A tapped referral link lands here with the code already known.
+    LaunchedEffect(prefill) {
+        if (prefill.isNotEmpty() && prefill != code) code = prefill
+    }
     LaunchedEffect(code) {
         info = null
         error = ""
@@ -534,16 +556,16 @@ private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: ()
                 }
             }
             itemsIndexed(items, key = { _, d -> d.id }) { i, d ->
-                // Direct reports are manageable; deeper rows are read-only here
-                // (the server scopes suspend/block/revoke/transfer to Direct reach).
-                val manageable = wm.actions.anyMemberAction && d.parentId == m.id && d.status != MembershipStatus.REVOKED
+                // Every row opens the member sheet: finance details are visible
+                // for the whole chain, while manage actions stay scoped to
+                // direct reports (the server re-checks reach either way).
                 PersonRow(
                     d,
                     copy,
                     indent = if (whole) (d.treeDepth - 1).coerceAtLeast(0) else 0,
                     sub = "${d.role.title} · ${copy.t(Copy.RolesDirectCount, "n" to d.directChildren.toString())}",
                     status = d.status,
-                    onClick = if (manageable) ({ managing = d }) else null,
+                    onClick = { managing = d },
                 )
                 if (i == items.lastIndex && cursor.isNotEmpty() && !loading) {
                     LaunchedEffect(d.id) { fetch(cursor) }
@@ -569,6 +591,7 @@ private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: ()
             copy = copy,
             owner = wm,
             target = target,
+            manageable = wm.actions.anyMemberAction && target.parentId == m.id && target.status != MembershipStatus.REVOKED,
             onClose = { managing = null },
             onChanged = { msg ->
                 managing = null
@@ -722,6 +745,11 @@ private fun RequestDetail(copy: Copy, requestId: Long, onBack: () -> Unit, onDec
                 return@launch
             }
             r = x.data
+            // Accepting a role changes this account's memberships: re-read
+            // identity so the profile role title updates immediately.
+            if (x.data.status == RoleRequestStatus.APPROVED) {
+                runFeature(Unit) { Xani.session.resync() }
+            }
             onDecided("${cur.code} · ${requestStatusLabel(copy, x.data.status)}")
         }
     }

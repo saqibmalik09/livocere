@@ -625,6 +625,55 @@ func (s *Store) CountRoleMemberships(ctx context.Context, roleID int16) (int64, 
 	return n, err
 }
 
+// RoleMemberUserIDs lists distinct holders of a role's live memberships, capped
+// so retirement notifications never walk an unbounded set.
+func (s *Store) RoleMemberUserIDs(ctx context.Context, roleID int16, limit int) ([]int64, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 500
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT DISTINCT user_id FROM memberships WHERE role_id = $1 AND status IN (2, 3) LIMIT $2`,
+		roleID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]int64, 0, limit)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// TransferRoleMemberships moves every live membership from one role to another
+// in place: tree links, uplines and downlines stay exactly where they are.
+func (s *Store) TransferRoleMemberships(ctx context.Context, from, to int16) (int64, error) {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE memberships SET role_id = $2, version = version + 1, updated_at = now()
+		  WHERE role_id = $1 AND status IN (2, 3)`, from, to)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+// RevokeRoleMemberships ends every live membership of a role. Children keep
+// their parent links (DispositionKeep semantics: the tree does not collapse).
+func (s *Store) RevokeRoleMemberships(ctx context.Context, roleID int16, reason string) (int64, error) {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE memberships SET status = $2, version = version + 1, updated_at = now(),
+		        ended_at = now(), ended_reason = $3
+		  WHERE role_id = $1 AND status IN (2, 3)`, roleID, MembershipRevoked, reason)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
 // CreatePermission inserts a custom permission.
 func (s *Store) CreatePermission(ctx context.Context, slug, name, category string) (Permission, error) {
 	tx, err := s.pool.Begin(ctx)

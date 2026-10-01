@@ -233,6 +233,22 @@ func (h *handlers) roleStatusPost(w http.ResponseWriter, r *http.Request, p prin
 	httpx.WriteJSON(w, http.StatusOK, "Role status updated.", out)
 }
 
+// roleRetire: POST /v1/roles/{ref}/retire — retire a role, deciding what
+// happens to its live members (move them to another role, or revoke all).
+func (h *handlers) roleRetire(w http.ResponseWriter, r *http.Request, p principal) {
+	var req roles.RetireRoleInput
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	out, err := h.roles.RetireRole(r.Context(), h.actor(p), pathRef(r), req)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Role retired.", out)
+}
+
 func (h *handlers) roleDelete(w http.ResponseWriter, r *http.Request, p principal) {
 	if err := h.roles.DeleteDraftRole(r.Context(), h.actor(p), pathRef(r)); err != nil {
 		httpx.WriteError(w, err)
@@ -283,6 +299,23 @@ func (h *handlers) membershipGet(w http.ResponseWriter, r *http.Request, p princ
 		return
 	}
 	out, err := h.roles.GetMembership(r.Context(), h.actor(p), id)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", out)
+}
+
+// membershipFinance: GET /v1/memberships/{id}/finance?before= — read-only gift
+// totals + withdrawal history for a downline member, membership-view gated.
+func (h *handlers) membershipFinance(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	out, err := h.roles.Finance(r.Context(), h.actor(p), id, before)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return

@@ -302,6 +302,8 @@ export const rolesApi = {
   setForm: (ref: string | number, fields: FormField[]) => put<RoleView>(`/v1/roles/${enc(ref)}/form`, { fields }),
   applicationForm: (ref: string | number) => get<ApplicationForm>(`/v1/roles/${enc(ref)}/application-form`),
   setStatus: (ref: string | number, status: number) => post<RoleView>(`/v1/roles/${enc(ref)}/status`, { status }),
+  retire: (ref: string | number, body: { members?: 'transfer' | 'revoke' | ''; target_role?: string; reason?: string }) =>
+    post<RoleView>(`/v1/roles/${enc(ref)}/retire`, body),
   remove: (ref: string | number) => del<{ deleted: boolean }>(`/v1/roles/${enc(ref)}`),
   versions: (ref: string | number) => get<Page<RoleVersion>>(`/v1/roles/${enc(ref)}/versions`),
   apply: (body: { role?: string; parent_id?: string; referral_code?: string; note?: string; form?: Record<string, unknown> }) =>

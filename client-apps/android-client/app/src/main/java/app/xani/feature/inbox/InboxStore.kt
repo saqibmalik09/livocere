@@ -294,6 +294,11 @@ class InboxController private constructor(seed: InboxSnapshot) {
         if (system.any { it.id == id }) return
         system.add(0, n.toRow())
         noticesUnread.value += 1
+        // A role decision or change means this account's memberships moved:
+        // re-read identity so the profile role title updates without a restart.
+        if (n.kind == "role_decision" || n.kind == "role_change") {
+            scope.launch { runFeature(Unit) { Xani.session.resync() } }
+        }
     }
 
     /** The Notifications lane is on screen: clear the badge here and on the server. */
