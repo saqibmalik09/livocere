@@ -63,12 +63,13 @@ export function Drawer({ title, onClose, children, actions }: { title: string; o
   )
 }
 
-export function MemberLink({ m, self }: { m: Pick<Membership, 'id' | 'username' | 'full_name' | 'role' | 'code'>; self?: boolean }) {
+export function MemberLink({ m, self }: { m: Pick<Membership, 'id' | 'username' | 'full_name' | 'role'> & { referral_code?: string }; self?: boolean }) {
   return (
     <Link to={`/members/${m.id}`} className={`org-chain-node${self ? ' is-self' : ''}`}>
       <strong>{personLabel(m)}</strong>
       <small>
-        {m.role.title} · {m.code}
+        {m.role.title}
+        {m.referral_code ? ` · ${m.referral_code}` : ''}
       </small>
     </Link>
   )
@@ -247,7 +248,13 @@ export function MembershipPicker({
             <div>
               <div className="role-row-title">{personLabel(value)}</div>
               <div className="role-row-meta">
-                {value.role.title} · {value.code}
+                {value.role.title}
+                {value.referral_code ? (
+                  <>
+                    {' '}
+                    · code <span className="org-code">{value.referral_code}</span>
+                  </>
+                ) : null}
               </div>
             </div>
             <button type="button" className="chip" onClick={() => onChange(null)}>
@@ -261,7 +268,7 @@ export function MembershipPicker({
               value={q}
               onChange={(e) => setQ(e.target.value)}
               onFocus={() => setOpen(true)}
-              placeholder="Search by username, name or MBR- code…"
+              placeholder="Search by username, name or referral code…"
               autoComplete="off"
             />
             {loading ? (
@@ -292,6 +299,7 @@ export function MembershipPicker({
                       full_name: m.full_name,
                       role: m.role,
                       status: m.status,
+                      referral_code: m.referral_code,
                     })
                     setOpen(false)
                     setQ('')
@@ -303,7 +311,8 @@ export function MembershipPicker({
                   <span className="accounts-suggest-text">
                     <strong>{personLabel(m)}</strong>
                     <span className="muted">
-                      {m.role.title} · {m.code} · {m.direct_children} direct
+                      {m.role.title}
+                      {m.referral_code ? ` · code ${m.referral_code}` : ''} · {m.direct_children} direct
                     </span>
                   </span>
                 </button>

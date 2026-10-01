@@ -190,7 +190,7 @@ func (s *Store) SetBlock(ctx context.Context, blockerID, blockedID int64, on boo
 func (s *Store) Report(ctx context.Context, id, reporterID, targetID, conversationID, messageID int64, reason string) error {
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO user_reports (id, reporter_id, target_id, conversation_id, message_id, reason)
-		 VALUES ($1, $2, $3, NULLIF($4, 0), NULLIF($5, 0), $6)`,
+		 VALUES ($1, $2, $3, NULLIF($4::bigint, 0), NULLIF($5::bigint, 0), $6)`,
 		id, reporterID, targetID, conversationID, messageID, reason)
 	return err
 }
@@ -482,7 +482,7 @@ func (s *Store) SendMessage(ctx context.Context, convID int64, in NewMessage) (M
 	m, err := scanMessage(tx.QueryRow(ctx,
 		`INSERT INTO messages (id, conversation_id, seq, sender_id, kind, body, media_key, media_mime, media_bytes,
 		                       media_name, media_ms, reply_to, client_id, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, 0), $13, $14)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12::bigint, 0), $13, $14)
 		 RETURNING `+messageCols,
 		in.ID, convID, seq, in.SenderID, in.Kind, in.Body, in.MediaKey, in.MediaMime, in.MediaBytes,
 		in.MediaName, in.MediaMs, in.ReplyTo, in.ClientID, expires))

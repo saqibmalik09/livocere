@@ -2,6 +2,7 @@ package roles
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -30,6 +31,11 @@ type RequestView struct {
 	KindLabel     string           `json:"kind_label"`
 	StatusLabel   string           `json:"status_label"`
 	DownlineCount int64            `json:"downline_count,omitempty"`
+	// ReferralCode is the upline's code this placement was requested with.
+	ReferralCode string `json:"referral_code,omitempty"`
+	// Form is the role's application form so answers in form_data can be
+	// labelled without a second call.
+	Form store.FormFields `json:"form,omitempty"`
 }
 
 var kindLabels = map[int16]string{
@@ -44,21 +50,34 @@ var statusLabels = map[int16]string{
 
 func (s *Service) requestViews(ctx context.Context, a Actor, reqs []store.RoleRequest) ([]RequestView, error) {
 	ids := make([]int64, 0, len(reqs)*3)
+	codeIDs := make([]int64, 0, len(reqs))
 	for _, r := range reqs {
 		ids = append(ids, r.SubjectUserID, r.RequestedBy)
 		if r.DecidedBy != 0 {
 			ids = append(ids, r.DecidedBy)
+		}
+		if r.ReferralCodeID != 0 {
+			codeIDs = append(codeIDs, r.ReferralCodeID)
 		}
 	}
 	users, err := s.st.GetUserBriefs(ctx, ids)
 	if err != nil {
 		return nil, wrap("users", err)
 	}
+	codes, err := s.st.GetReferralCodesByIDs(ctx, codeIDs)
+	if err != nil {
+		return nil, wrap("codes", err)
+	}
 	out := make([]RequestView, 0, len(reqs))
 	for _, r := range reqs {
 		v := RequestView{
 			RoleRequest: r, Role: s.roleBrief(r.RoleID), Subject: users[r.SubjectUserID], RequestedByU: users[r.RequestedBy],
-			KindLabel: kindLabels[r.Kind], StatusLabel: statusLabels[r.Status],
+			KindLabel: kindLabels[r.Kind], StatusLabel: statusLabels[r.Status], ReferralCode: codes[r.ReferralCodeID],
+		}
+		if len(r.FormData) > 0 {
+			if role, ok := s.ref.RoleByID(r.RoleID); ok {
+				v.Form = role.Form
+			}
 		}
 		if r.DecidedBy != 0 {
 			d := users[r.DecidedBy]
@@ -122,12 +141,16 @@ func (s *Service) canDecide(ctx context.Context, a Actor, r store.RoleRequest) (
 
 // ─── create: assign / apply / redeem ─────────────────────────────────────────
 
-// AssignInput places someone in a role under an upline (Pending, then
-// approved at once when the actor is an eligible approver).
+// AssignInput places someone in a role under an upline. The upline is either
+// a membership id or the upline's referral code (the code's owner becomes
+// the upline and the approver). The request stays Pending unless ApproveNow
+// is set and the actor is an eligible approver.
 type AssignInput struct {
 	SubjectUserID  int64
 	RoleRef        string
-	ParentID       int64 // 0 = top of the tree
+	ParentID       int64  // 0 = top of the tree (when no ReferralCode)
+	ReferralCode   string // upline's code; wins over ParentID when set
+	ApproveNow     bool
 	Note           string
 	IdempotencyKey string
 }
@@ -138,10 +161,45 @@ func (s *Service) Assign(ctx context.Context, a Actor, in AssignInput) (RequestV
 	if err != nil {
 		return RequestView{}, err
 	}
-	if err := s.requireCreate(ctx, a, in.ParentID); err != nil {
+	parentID, codeID := in.ParentID, int64(0)
+	if code := strings.TrimSpace(in.ReferralCode); code != "" {
+		info, err := s.LookupCode(ctx, code)
+		if err != nil {
+			return RequestView{}, err
+		}
+		if info.Owner.ID == in.SubjectUserID {
+			return RequestView{}, httpx.E(http.StatusBadRequest, "own_code", "A person cannot join under their own referral code.")
+		}
+		opens := false
+		for _, t := range info.TargetRoles {
+			if t.ID == role.ID {
+				opens = true
+				break
+			}
+		}
+		if !opens {
+			return RequestView{}, httpx.E(http.StatusUnprocessableEntity, "code_role_mismatch",
+				fmt.Sprintf("%s's code (%s) cannot onboard a %s.", personName(info.Owner), info.Membership.Role.Title, role.Title))
+		}
+		parentID = info.Membership.ID
+		if rc, err := s.st.FindReferralCode(ctx, code); err == nil {
+			codeID = rc.ID
+		}
+	}
+	if err := s.requireCreate(ctx, a, parentID); err != nil {
 		return RequestView{}, err
 	}
-	return s.openPlacement(ctx, a, store.RequestAssign, in.SubjectUserID, role, in.ParentID, 0, in.Note, in.IdempotencyKey)
+	return s.openPlacement(ctx, a, placement{
+		kind: store.RequestAssign, subjectID: in.SubjectUserID, role: role, parentID: parentID, codeID: codeID,
+		note: in.Note, idem: in.IdempotencyKey, tryInline: in.ApproveNow,
+	})
+}
+
+func personName(u store.UserBrief) string {
+	if n := strings.TrimSpace(u.FullName); n != "" {
+		return n
+	}
+	return "@" + u.Username
 }
 
 // requireCreate gates memberships.create (or the legacy admin.assign_roles
@@ -159,12 +217,14 @@ func (s *Service) requireCreate(ctx context.Context, a Actor, parentID int64) er
 	return errForbidden
 }
 
-// ApplyInput is the user's own application, optionally through a referral code.
+// ApplyInput is the user's own application, optionally through a referral
+// code, with the role's application form answers.
 type ApplyInput struct {
 	RoleRef        string
 	ParentID       int64
 	ReferralCode   string
 	Note           string
+	Form           map[string]any
 	IdempotencyKey string
 }
 
@@ -226,35 +286,74 @@ func (s *Service) Apply(ctx context.Context, a Actor, in ApplyInput) (RequestVie
 				"This role is by invitation only. Ask your upline for a referral code.")
 		}
 	}
-	return s.openPlacement(ctx, a, store.RequestApply, a.UserID, role, parentID, codeID, in.Note, in.IdempotencyKey)
+	formData, err := validateForm(role, in.Form)
+	if err != nil {
+		return RequestView{}, err
+	}
+	return s.openPlacement(ctx, a, placement{
+		kind: store.RequestApply, subjectID: a.UserID, role: role, parentID: parentID, codeID: codeID,
+		note: in.Note, form: formData, idem: in.IdempotencyKey,
+	})
 }
 
-// openPlacement validates a would-be membership and opens the request. Assign
-// requests raised by an eligible approver are approved in the same
+// validateForm checks a candidate's answers against the role's application
+// form. A role without a form accepts an empty submission.
+func validateForm(role store.Role, answers map[string]any) (json.RawMessage, error) {
+	if answers == nil {
+		answers = map[string]any{}
+	}
+	data, err := role.Form.Validate(answers)
+	if err != nil {
+		var fe store.ErrFormAnswer
+		if errors.As(err, &fe) {
+			return nil, httpx.E(http.StatusUnprocessableEntity, "form_invalid", fe.Msg).
+				WithFields(map[string]any{fe.Key: fe.Msg})
+		}
+		return nil, httpx.E(http.StatusUnprocessableEntity, "form_invalid", err.Error())
+	}
+	return data, nil
+}
+
+// placement is everything openPlacement needs to validate and open a request.
+type placement struct {
+	kind      int16
+	subjectID int64
+	role      store.Role
+	parentID  int64
+	codeID    int64
+	note      string
+	form      json.RawMessage
+	idem      string
+	tryInline bool // approve in the same transaction when the actor may decide
+}
+
+// openPlacement validates a would-be membership and opens the request. With
+// tryInline, an eligible approver's request is approved in the same
 // transaction: still one request, two audit rows, never a silent grant.
-func (s *Service) openPlacement(ctx context.Context, a Actor, kind int16, subjectID int64, role store.Role, parentID, codeID int64, note, idem string) (RequestView, error) {
+func (s *Service) openPlacement(ctx context.Context, a Actor, p placement) (RequestView, error) {
+	role := p.role
 	if role.Status != store.RoleActive {
 		return RequestView{}, httpx.E(http.StatusConflict, "role_inactive", "That role is not accepting members.")
 	}
-	if _, err := s.activeUser(ctx, subjectID); err != nil {
+	if _, err := s.activeUser(ctx, p.subjectID); err != nil {
 		return RequestView{}, err
 	}
-	parentRole, parent, err := s.parentRoleOf(ctx, parentID)
+	parentRole, parent, err := s.parentRoleOf(ctx, p.parentID)
 	if err != nil {
 		return RequestView{}, err
 	}
 	if err := placementAllowed(role, parentRole); err != nil {
 		return RequestView{}, err
 	}
-	if parentID != 0 && parent.UserID == subjectID {
+	if p.parentID != 0 && parent.UserID == p.subjectID {
 		return RequestView{}, httpx.E(http.StatusBadRequest, "self_upline", "A person cannot report to themselves.")
 	}
-	if _, err := s.st.LiveMembership(ctx, subjectID, role.ID, store.ScopeGlobal, 0); err == nil {
+	if _, err := s.st.LiveMembership(ctx, p.subjectID, role.ID, store.ScopeGlobal, 0); err == nil {
 		return RequestView{}, httpx.E(http.StatusConflict, "already_member", "This account already holds that role.")
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return RequestView{}, wrap("membership check", err)
 	}
-	blocked, err := s.st.BlockedMembership(ctx, subjectID, role.ID)
+	blocked, err := s.st.BlockedMembership(ctx, p.subjectID, role.ID)
 	if err != nil {
 		return RequestView{}, wrap("block check", err)
 	}
@@ -263,10 +362,11 @@ func (s *Service) openPlacement(ctx context.Context, a Actor, kind int16, subjec
 	}
 
 	req := store.RoleRequest{
-		ID: s.ids(), Kind: kind, SubjectUserID: subjectID, RoleID: role.ID, ParentID: parentID,
-		ReferralCodeID: codeID, Note: push160(note), RequestedBy: a.UserID, ExpiresAt: s.requestTTL(role), IdempotencyKey: idem,
+		ID: s.ids(), Kind: p.kind, SubjectUserID: p.subjectID, RoleID: role.ID, ParentID: p.parentID,
+		ReferralCodeID: p.codeID, Note: push160(p.note), FormData: p.form, RequestedBy: a.UserID,
+		ExpiresAt: s.requestTTL(role), IdempotencyKey: p.idem,
 	}
-	return s.open(ctx, a, req, kind == store.RequestAssign, parentID, parent.UserID)
+	return s.open(ctx, a, req, p.tryInline, p.parentID, parent.UserID)
 }
 
 // open inserts the request, audits it, optionally approves inline, notifies.
@@ -359,7 +459,7 @@ func (s *Service) PreviewTransfer(ctx context.Context, a Actor, in TransferInput
 		return TransferPreview{}, httpx.E(http.StatusForbidden, "forbidden_destination", "You do not manage the destination upline.")
 	}
 	prev := TransferPreview{
-		Membership:   MembershipBrief{ID: m.ID, Code: m.Code, UserID: m.UserID, Username: m.Username, FullName: m.FullName, Role: s.roleBrief(m.RoleID), Status: m.Status},
+		Membership:   s.briefOf(m),
 		From:         s.membershipBrief(ctx, m.ParentID),
 		To:           s.membershipBrief(ctx, in.NewParentID),
 		ChildrenOnly: in.ChildrenOnly,
@@ -653,6 +753,7 @@ func (s *Service) executeApproval(ctx context.Context, tx pgx.Tx, a Actor, req s
 		m, err := s.st.CreateMembershipTx(ctx, tx, store.CreateMembershipInput{
 			ID: s.ids(), UserID: req.SubjectUserID, RoleID: role.ID, ParentID: req.ParentID,
 			ScopeType: req.ScopeType, ScopeID: req.ScopeID, RequestID: req.ID, ApprovedBy: a.UserID,
+			ReferralCodeID: req.ReferralCodeID,
 		})
 		if err != nil {
 			if c, dup := store.UniqueViolation(err); dup && c == "memberships_live_key" {

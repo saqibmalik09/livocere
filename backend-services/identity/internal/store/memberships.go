@@ -35,19 +35,25 @@ type Membership struct {
 	ApprovedAt  *time.Time `json:"approved_at,omitempty"`
 	EndedAt     *time.Time `json:"ended_at,omitempty"`
 	EndedReason string     `json:"ended_reason,omitempty"`
-	Version     int        `json:"version"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	// ReferralCodeID is the upline's code this member joined with (0 = placed
+	// directly, no code).
+	ReferralCodeID int64     `json:"referral_code_id,string,omitempty"`
+	Version        int       `json:"version"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // MembershipRow is a membership joined to the person, for lists.
 type MembershipRow struct {
 	Membership
-	Username     string `json:"username"`
-	FullName     string `json:"full_name"`
-	AvatarURL    string `json:"avatar_url,omitempty"`
-	UserState    int16  `json:"user_state"`
+	Username  string `json:"username"`
+	FullName  string `json:"full_name"`
+	AvatarURL string `json:"avatar_url,omitempty"`
+	UserState int16  `json:"user_state"`
+	// ReferralCode is this member's own code (others join under them with it).
 	ReferralCode string `json:"referral_code,omitempty"`
+	// JoinedCode is the upline's code this member joined with.
+	JoinedCode string `json:"joined_code,omitempty"`
 	// TreeDepth is the distance from the queried ancestor (downline lists).
 	TreeDepth int16 `json:"tree_depth,omitempty"`
 	// DirectChildren is the live count directly under this membership.
@@ -56,17 +62,17 @@ type MembershipRow struct {
 
 const membershipCols = `m.id, m.code, m.user_id, m.role_id, COALESCE(m.parent_id, 0), m.root_id, m.depth,
 	m.scope_type, m.scope_id, m.status, COALESCE(m.request_id, 0), COALESCE(m.approved_by, 0), m.approved_at,
-	m.ended_at, m.ended_reason, m.version, m.created_at, m.updated_at`
+	m.ended_at, m.ended_reason, COALESCE(m.referral_code_id, 0), m.version, m.created_at, m.updated_at`
 
 const membershipColsBare = `id, code, user_id, role_id, COALESCE(parent_id, 0), root_id, depth,
 	scope_type, scope_id, status, COALESCE(request_id, 0), COALESCE(approved_by, 0), approved_at,
-	ended_at, ended_reason, version, created_at, updated_at`
+	ended_at, ended_reason, COALESCE(referral_code_id, 0), version, created_at, updated_at`
 
 func scanMembership(row pgx.Row) (Membership, error) {
 	var m Membership
 	err := row.Scan(&m.ID, &m.Code, &m.UserID, &m.RoleID, &m.ParentID, &m.RootID, &m.Depth,
 		&m.ScopeType, &m.ScopeID, &m.Status, &m.RequestID, &m.ApprovedBy, &m.ApprovedAt,
-		&m.EndedAt, &m.EndedReason, &m.Version, &m.CreatedAt, &m.UpdatedAt)
+		&m.EndedAt, &m.EndedReason, &m.ReferralCodeID, &m.Version, &m.CreatedAt, &m.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Membership{}, ErrNotFound
 	}
@@ -74,20 +80,21 @@ func scanMembership(row pgx.Row) (Membership, error) {
 }
 
 const membershipRowCols = membershipCols + `,
-	u.username, COALESCE(p.full_name, ''), COALESCE(p.avatar_url, ''), u.state, COALESCE(rc.code, ''),
+	u.username, COALESCE(p.full_name, ''), COALESCE(p.avatar_url, ''), u.state, COALESCE(rc.code, ''), COALESCE(jc.code, ''),
 	(SELECT count(*) FROM memberships c WHERE c.parent_id = m.id AND c.status IN (2, 3))`
 
 const membershipRowJoins = ` FROM memberships m
 	JOIN users u ON u.id = m.user_id
 	LEFT JOIN profiles p ON p.user_id = m.user_id
-	LEFT JOIN referral_codes rc ON rc.membership_id = m.id`
+	LEFT JOIN referral_codes rc ON rc.membership_id = m.id
+	LEFT JOIN referral_codes jc ON jc.id = m.referral_code_id`
 
 func scanMembershipRow(rows pgx.Rows, withTreeDepth bool) (MembershipRow, error) {
 	var r MembershipRow
 	dest := []any{&r.ID, &r.Code, &r.UserID, &r.RoleID, &r.ParentID, &r.RootID, &r.Depth,
 		&r.ScopeType, &r.ScopeID, &r.Status, &r.RequestID, &r.ApprovedBy, &r.ApprovedAt,
-		&r.EndedAt, &r.EndedReason, &r.Version, &r.CreatedAt, &r.UpdatedAt,
-		&r.Username, &r.FullName, &r.AvatarURL, &r.UserState, &r.ReferralCode, &r.DirectChildren}
+		&r.EndedAt, &r.EndedReason, &r.ReferralCodeID, &r.Version, &r.CreatedAt, &r.UpdatedAt,
+		&r.Username, &r.FullName, &r.AvatarURL, &r.UserState, &r.ReferralCode, &r.JoinedCode, &r.DirectChildren}
 	if withTreeDepth {
 		dest = append(dest, &r.TreeDepth)
 	}
@@ -174,6 +181,8 @@ type CreateMembershipInput struct {
 	ScopeID    int64
 	RequestID  int64
 	ApprovedBy int64
+	// ReferralCodeID is the upline's code used to join (0 = none).
+	ReferralCodeID int64
 }
 
 // CreateMembershipTx inserts the membership and its closure rows (self +
@@ -207,15 +216,15 @@ func (s *Store) CreateMembershipTx(ctx context.Context, tx pgx.Tx, in CreateMemb
 	var m Membership
 	err := tx.QueryRow(ctx,
 		`INSERT INTO memberships (id, code, user_id, role_id, parent_id, root_id, depth, scope_type, scope_id, status,
-		                          request_id, approved_by, approved_at)
+		                          request_id, approved_by, approved_at, referral_code_id)
 		 VALUES ($1, 'MBR-' || lpad(nextval('membership_code_seq')::text, 7, '0'), $2, $3, $4, $5, $6, $7, $8, $9,
-		         NULLIF($10, 0), NULLIF($11, 0), now())
+		         NULLIF($10::bigint, 0), NULLIF($11::bigint, 0), now(), NULLIF($12::bigint, 0))
 		 RETURNING `+membershipColsBare,
 		in.ID, in.UserID, in.RoleID, parent, parentRoot, parentDepth+1, scopeType, in.ScopeID, MembershipActive,
-		in.RequestID, in.ApprovedBy,
+		in.RequestID, in.ApprovedBy, in.ReferralCodeID,
 	).Scan(&m.ID, &m.Code, &m.UserID, &m.RoleID, &m.ParentID, &m.RootID, &m.Depth,
 		&m.ScopeType, &m.ScopeID, &m.Status, &m.RequestID, &m.ApprovedBy, &m.ApprovedAt,
-		&m.EndedAt, &m.EndedReason, &m.Version, &m.CreatedAt, &m.UpdatedAt)
+		&m.EndedAt, &m.EndedReason, &m.ReferralCodeID, &m.Version, &m.CreatedAt, &m.UpdatedAt)
 	if err != nil {
 		return Membership{}, err
 	}
@@ -440,20 +449,7 @@ func (s *Store) ListDownline(ctx context.Context, q DownlineQuery) ([]Membership
 	} else {
 		sql += ` AND m.status IN (2, 3)`
 	}
-	if term := strings.TrimSpace(strings.TrimPrefix(q.Q, "@")); term != "" {
-		if id, err := strconv.ParseInt(term, 10, 64); err == nil && id > 0 {
-			args = append(args, id)
-			sql += ` AND (m.user_id = $` + strconv.Itoa(len(args)) + ` OR m.id = $` + strconv.Itoa(len(args)) + `)`
-		} else if strings.HasPrefix(strings.ToUpper(term), "MBR-") {
-			args = append(args, strings.ToUpper(term))
-			sql += ` AND m.code = $` + strconv.Itoa(len(args))
-		} else {
-			lower := strings.ToLower(term)
-			args = append(args, lower, lower+"~")
-			n := len(args)
-			sql += ` AND (lower(u.username) >= $` + strconv.Itoa(n-1) + ` AND lower(u.username) < $` + strconv.Itoa(n) + `)`
-		}
-	}
+	sql, args = memberSearchClause(sql, args, q.Q)
 	args = append(args, q.Limit)
 	sql += ` ORDER BY tp.descendant_id DESC LIMIT $` + strconv.Itoa(len(args))
 
@@ -567,20 +563,7 @@ func (s *Store) ListMemberships(ctx context.Context, q MembershipQuery) ([]Membe
 	} else {
 		sql += ` AND m.status IN (2, 3)`
 	}
-	if term := strings.TrimSpace(strings.TrimPrefix(q.Q, "@")); term != "" {
-		if id, err := strconv.ParseInt(term, 10, 64); err == nil && id > 0 {
-			args = append(args, id)
-			sql += ` AND (m.user_id = $` + strconv.Itoa(len(args)) + ` OR m.id = $` + strconv.Itoa(len(args)) + `)`
-		} else if strings.HasPrefix(strings.ToUpper(term), "MBR-") {
-			args = append(args, strings.ToUpper(term))
-			sql += ` AND m.code = $` + strconv.Itoa(len(args))
-		} else {
-			lower := strings.ToLower(term)
-			args = append(args, lower, lower+"~")
-			n := len(args)
-			sql += ` AND (lower(u.username) >= $` + strconv.Itoa(n-1) + ` AND lower(u.username) < $` + strconv.Itoa(n) + `)`
-		}
-	}
+	sql, args = memberSearchClause(sql, args, q.Q)
 	args = append(args, q.Limit)
 	sql += ` ORDER BY m.id DESC LIMIT $` + strconv.Itoa(len(args))
 	rows, err := s.pool.Query(ctx, sql, args...)
@@ -597,6 +580,33 @@ func (s *Store) ListMemberships(ctx context.Context, q MembershipQuery) ([]Membe
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// memberSearchClause appends the free-text filter shared by member lists:
+// a number matches the person's id, the membership id or their referral
+// code (codes are numeric); MBR- matches the membership code; anything else
+// is a username prefix on the index.
+func memberSearchClause(sql string, args []any, q string) (string, []any) {
+	term := strings.TrimSpace(strings.TrimPrefix(q, "@"))
+	if term == "" {
+		return sql, args
+	}
+	if id, err := strconv.ParseInt(term, 10, 64); err == nil && id > 0 {
+		args = append(args, id, term)
+		n := len(args)
+		sql += ` AND (m.user_id = $` + strconv.Itoa(n-1) + ` OR m.id = $` + strconv.Itoa(n-1) + ` OR rc.code = $` + strconv.Itoa(n) + `)`
+		return sql, args
+	}
+	if strings.HasPrefix(strings.ToUpper(term), "MBR-") {
+		args = append(args, strings.ToUpper(term))
+		sql += ` AND m.code = $` + strconv.Itoa(len(args))
+		return sql, args
+	}
+	lower := strings.ToLower(term)
+	args = append(args, lower, lower+"~")
+	n := len(args)
+	sql += ` AND (lower(u.username) >= $` + strconv.Itoa(n-1) + ` AND lower(u.username) < $` + strconv.Itoa(n) + `)`
+	return sql, args
 }
 
 // AttachReferralCodeTx binds a code to a membership (one per membership).

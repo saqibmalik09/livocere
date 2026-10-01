@@ -37,7 +37,7 @@ internal interface TokenSource {
  *
  * It is built on `HttpURLConnection` rather than a client library because this module
  * ships no third-party dependencies, and because the auth surface is a handful of
- * small JSON calls where a connection pool and a codec is all that is needed â€” which
+ * small JSON calls where a connection pool and a codec is all that is needed — which
  * the platform already provides and keeps warm across calls.
  *
  * Responsibilities, and deliberately nothing else:
@@ -363,7 +363,7 @@ class ApiClient internal constructor(
                 execute(method, path, query, body, bearer)
             }
 
-            // A 401 on an authenticated call means the access token died early â€”
+            // A 401 on an authenticated call means the access token died early —
             // revoked, or rotated by another device. Renew once and replay; a second
             // 401 is a real dead end, not something to loop on.
             if (raw.status == HttpURLConnection.HTTP_UNAUTHORIZED && authenticated && attempt == 0) {

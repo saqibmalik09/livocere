@@ -112,7 +112,7 @@ function SettingsHub() {
         </Link>
         <Link to="/settings/referrals" className="settings-hub-card">
           <strong>Referral codes</strong>
-          <span>Length of new invite codes.</span>
+          <span>How many digits new member codes have.</span>
           <em>Open →</em>
         </Link>
       </div>
@@ -647,7 +647,7 @@ function SettingsReferrals() {
         setError(r.message)
         return
       }
-      setLength(r.data.referral_code_length || 5)
+      setLength(r.data.referral_code_length || 6)
     })()
   }, [])
 
@@ -662,8 +662,8 @@ function SettingsReferrals() {
       setError(r.message)
       return
     }
-    setLength(r.data.referral_code_length || 5)
-    setOk('Referral length saved.')
+    setLength(r.data.referral_code_length || 6)
+    setOk(`Saved. New members get ${r.data.referral_code_length || 6}-digit referral codes; existing codes are unchanged.`)
   }
 
   if (loading) return <PageLoader label="Loading…" />
@@ -673,19 +673,23 @@ function SettingsReferrals() {
       <div className="page-head">
         <BackLink />
         <h1>Referral codes</h1>
-        <p>Length for newly issued invite codes (3–12).</p>
+        <p>
+          Every member gets a unique numeric referral code when their role is approved. Others enter it to join under
+          that member, and the code owner approves them.
+        </p>
       </div>
       {error ? <div className="err-banner">{error}</div> : null}
       {ok ? <div className="ok-banner">{ok}</div> : null}
       <section className="settings-card">
         <form className="settings-form" onSubmit={(e) => void save(e)}>
           <Field
-            label="Code length"
+            label="Digits in new codes"
             type="number"
-            min={3}
+            min={4}
             max={12}
             value={length}
-            onChange={(e) => setLength(Number(e.target.value) || 5)}
+            onChange={(e) => setLength(Number(e.target.value) || 6)}
+            hint="Between 4 and 12 digits. Codes never start with 0 and are always unique. Default 6 (about 900,000 combinations)."
             required
           />
           <div className="form-actions">

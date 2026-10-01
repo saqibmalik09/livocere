@@ -8,6 +8,7 @@ import {
   rolesApi,
   when,
   type Catalog as EngineCatalog,
+  type FormField,
   type Membership,
   type Perm,
   type Policy,
@@ -18,6 +19,7 @@ import { Button } from '../ui/Button'
 import { Card, Field, TextArea } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
 import { Select, StatusPill } from '../ui/Org'
+import { FormBuilder, FormPreview } from '../ui/RoleForm'
 
 export type { Perm }
 
@@ -41,7 +43,7 @@ export type Role = {
 
 export type Catalog = { roles: Role[]; permissions: Perm[]; referral?: { code_length: number } }
 
-type Tab = 'details' | 'permissions' | 'hierarchy' | 'members' | 'history'
+type Tab = 'details' | 'permissions' | 'hierarchy' | 'form' | 'members' | 'history'
 
 const defaultPolicy = (): Policy => ({
   approval: { mode: 'parent', ttl_hours: 336 },
@@ -97,7 +99,7 @@ export function RolesPage() {
     navigate(`/roles/${r.slug}`, { replace: true })
   }
 
-  if (loading || !catalog) return <PageLoader label="Loading rolesâ€¦" />
+  if (loading || !catalog) return <PageLoader label="Loading roles…" />
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -105,8 +107,8 @@ export function RolesPage() {
         <div>
           <h1>Roles</h1>
           <p>
-            A role is a job title with abilities. Every role keeps three identifiers: a permanent code (never changes),
-            a slug for APIs (renames keep the old slug as an alias) and a title people see.
+            A role is a job title with abilities. Each role has a slug (its stable name in APIs and links — renames keep
+            the old slug as an alias), a title people see, and an application form candidates fill in.
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -137,10 +139,10 @@ export function RolesPage() {
                     <StatusPill kind="r" status={role.status} />
                   </div>
                   <div className="role-row-meta">
-                    <span className="org-code">{role.code}</span> Â· {role.slug}
-                    {role.is_system ? ' Â· built-in' : ''}
-                    {role.parent_role_id ? ` Â· under ${byId.get(role.parent_role_id)?.title || role.parent_role_id}` : ''}
-                    {' Â· '}
+                    <span className="org-code">{role.slug}</span>
+                    {role.is_system ? ' · built-in' : ''}
+                    {role.parent_role_id ? ` · under ${byId.get(role.parent_role_id)?.title || role.parent_role_id}` : ''}
+                    {' · '}
                     {role.member_count} member{role.member_count === 1 ? '' : 's'}
                   </div>
                 </div>
@@ -183,7 +185,7 @@ export function RolesPage() {
   )
 }
 
-// â”€â”€â”€ create â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── create ──────────────────────────────────────────────────────────────────
 
 function CreateRole({
   catalog,
@@ -245,14 +247,14 @@ function CreateRole({
           }}
           required
           maxLength={80}
-          hint="Shown to people â€” e.g. Agency Manager"
+          hint="Shown to people — e.g. Agency Manager"
         />
         <Field
           label="Slug"
           value={slug}
           onChange={(e) => setSlug(e.target.value)}
           required
-          hint="Stable id in APIs â€” lowercase, e.g. agency_manager. A permanent ROLE- code is generated automatically."
+          hint="Stable id in APIs and links — lowercase, e.g. agency_manager."
         />
         <TextArea label="Description" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} />
         <Select label="Scope" value={scope} onChange={(e) => setScope(Number(e.target.value))}>
@@ -290,7 +292,7 @@ function CreateRole({
   )
 }
 
-// â”€â”€â”€ detail â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── detail ──────────────────────────────────────────────────────────────────
 
 function RoleDetail({
   role,
@@ -314,12 +316,13 @@ function RoleDetail({
   const canUpdate = manage || can('roles.update') || can('roles.manage_hierarchy') || can('roles.manage_recruitment')
   const canPerms = manage || can('roles.manage_permissions')
   const canHierarchy = manage || can('roles.manage_hierarchy')
+  const canForm = manage || can('roles.manage_recruitment')
   const canSuspend = manage || can('roles.suspend')
   const canRetire = manage || can('roles.retire')
   const retired = role.status === ROLE_STATUS.retired
 
   const setStatus = async (status: number, label: string) => {
-    if (status === ROLE_STATUS.retired && !window.confirm(`Retire â€œ${role.title}â€? It disappears from pickers and cannot be edited again.`)) return
+    if (status === ROLE_STATUS.retired && !window.confirm(`Retire “${role.title}”? It disappears from pickers and cannot be edited again.`)) return
     setBusy(true)
     const r = await rolesApi.setStatus(role.id, status)
     setBusy(false)
@@ -331,7 +334,7 @@ function RoleDetail({
   }
 
   const remove = async () => {
-    if (!window.confirm(`Delete draft â€œ${role.title}â€? This cannot be undone.`)) return
+    if (!window.confirm(`Delete draft “${role.title}”? This cannot be undone.`)) return
     setBusy(true)
     const r = await rolesApi.remove(role.id)
     setBusy(false)
@@ -346,6 +349,7 @@ function RoleDetail({
     { id: 'details', label: 'Details' },
     { id: 'permissions', label: `Permissions (${role.permissions.length})` },
     { id: 'hierarchy', label: 'Hierarchy' },
+    { id: 'form', label: `Application form (${role.form?.length || 0})` },
     { id: 'members', label: `Members (${role.member_count})` },
     { id: 'history', label: `History (v${role.version})` },
   ]
@@ -380,17 +384,13 @@ function RoleDetail({
       }
     >
       <dl className="org-kv" style={{ marginBottom: 16 }}>
-        <dt>Code</dt>
-        <dd>
-          <span className="org-code">{role.code}</span> <span className="muted">permanent, printed on reports</span>
-        </dd>
         <dt>Slug</dt>
         <dd>
           <span className="org-code">{role.slug}</span>
           {role.aliases.length ? (
             <span className="muted">
               {' '}
-              Â· also answers to {role.aliases.map((a) => (
+              · also answers to {role.aliases.map((a) => (
                 <span key={a} className="org-code" style={{ marginRight: 4 }}>
                   {a}
                 </span>
@@ -398,15 +398,13 @@ function RoleDetail({
             </span>
           ) : null}
         </dd>
-        <dt>UUID</dt>
-        <dd className="muted">{role.uid}</dd>
         <dt>Scope</dt>
         <dd>{catalog.scopes.find((s) => s.id === role.scope)?.name || role.scope}</dd>
         <dt>Reports to</dt>
         <dd>
           {role.parent_role ? (
             <Link to={`/roles/${role.parent_role.slug}`}>
-              {role.parent_role.title} Â· {role.parent_role.code}
+              {role.parent_role.title} <span className="muted">· {role.parent_role.slug}</span>
             </Link>
           ) : (
             <span className="muted">Top of the tree</span>
@@ -433,9 +431,70 @@ function RoleDetail({
       {tab === 'hierarchy' ? (
         <HierarchyForm role={role} roles={roles} readOnly={retired || !canHierarchy} onChanged={onChanged} onError={onError} />
       ) : null}
+      {tab === 'form' ? <ApplicationFormTab role={role} readOnly={retired || !canForm} onChanged={onChanged} onError={onError} /> : null}
       {tab === 'members' ? <MembersTab role={role} /> : null}
       {tab === 'history' ? <HistoryTab role={role} /> : null}
     </Card>
+  )
+}
+
+function ApplicationFormTab({
+  role,
+  readOnly,
+  onChanged,
+  onError,
+}: {
+  role: RoleView
+  readOnly: boolean
+  onChanged: (r: RoleView, msg: string) => void
+  onError: (m: string) => void
+}) {
+  const initial = useMemo(() => role.form || [], [role])
+  const [fields, setFields] = useState<FormField[]>(initial)
+  const [busy, setBusy] = useState(false)
+  const [preview, setPreview] = useState(false)
+  const dirty = JSON.stringify(fields) !== JSON.stringify(initial)
+
+  const save = async () => {
+    setBusy(true)
+    const r = await rolesApi.setForm(role.id, fields)
+    setBusy(false)
+    if (!r.ok) {
+      onError(r.message)
+      return
+    }
+    onChanged(r.data, 'Application form saved. The app shows the new questions the next time someone applies.')
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <p className="muted" style={{ margin: 0 }}>
+        Questions a person answers when applying to become a <strong>{role.title}</strong> — documents, bank details,
+        WhatsApp, anything the approver needs. The app builds the screen from this list, so adding a role or a question
+        never needs an app update. Every answer is checked again on the server.
+      </p>
+      <div className="tabs" role="tablist" style={{ marginBottom: 0 }}>
+        <button type="button" role="tab" aria-selected={!preview} className={`tab${!preview ? ' is-active' : ''}`} onClick={() => setPreview(false)}>
+          Build
+        </button>
+        <button type="button" role="tab" aria-selected={preview} className={`tab${preview ? ' is-active' : ''}`} onClick={() => setPreview(true)}>
+          Preview as applicant
+        </button>
+      </div>
+      {preview ? <FormPreview fields={fields} /> : <FormBuilder value={fields} onChange={setFields} disabled={readOnly} />}
+      {!readOnly ? (
+        <div className="form-actions">
+          <Button loading={busy} disabled={!dirty} onClick={() => void save()}>
+            Save form
+          </Button>
+          {dirty ? (
+            <Button variant="ghost" onClick={() => setFields(initial)}>
+              Reset
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   )
 }
 
@@ -482,7 +541,7 @@ function DetailsForm({
       onError(r.message)
       return
     }
-    onChanged(r.data, body.slug ? `Role saved. The old slug â€œ${role.slug}â€ still works as an alias.` : 'Role saved.')
+    onChanged(r.data, body.slug ? `Role saved. The old slug “${role.slug}” still works as an alias.` : 'Role saved.')
   }
 
   return (
@@ -554,8 +613,8 @@ function PermissionsForm({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <p className="muted" style={{ margin: 0 }}>
-        Each permission carries a <strong>reach</strong>: how far down the tree it applies. â€œOwn membershipâ€ = only
-        themselves, â€œDirect downlineâ€ = people directly under them, â€œWhole downlineâ€ = everyone below, â€œWhole platformâ€ =
+        Each permission carries a <strong>reach</strong>: how far down the tree it applies. “Own membership” = only
+        themselves, “Direct downline” = people directly under them, “Whole downline” = everyone below, “Whole platform” =
         everyone. You can only grant what you hold platform-wide yourself.
       </p>
       <PermissionReachEditor perms={catalog.permissions} reaches={catalog.reaches} value={reach} onChange={setReach} disabled={readOnly} />
@@ -611,13 +670,13 @@ function HierarchyForm({
         <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Roles that report to {role.title}</div>
         {reportsHere.length === 0 ? (
           <p className="muted" style={{ margin: 0 }}>
-            None yet. Set â€œReports toâ€ on another role to place it under this one.
+            None yet. Set “Reports to” on another role to place it under this one.
           </p>
         ) : (
           <div className="chip-row">
             {reportsHere.map((r) => (
               <Link key={r.id} to={`/roles/${r.slug}`} className="chip">
-                {r.title} Â· {r.code}
+                {r.title} · {r.slug}
               </Link>
             ))}
           </div>
@@ -665,7 +724,7 @@ function MembersTab({ role }: { role: RoleView }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <Field label="Search members" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Username, name or MBR- code" />
+      <Field label="Search members" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Username, name or referral code" />
       {error ? <div className="err-banner">{error}</div> : null}
       {items.length === 0 && !loading ? (
         <p className="muted">No one holds this role{q ? ' matching that search' : ' yet'}.</p>
@@ -675,10 +734,10 @@ function MembersTab({ role }: { role: RoleView }) {
             <thead>
               <tr>
                 <th>Member</th>
-                <th>Code</th>
+                <th>Their code</th>
+                <th>Joined with</th>
                 <th>Status</th>
                 <th>Direct downline</th>
-                <th>Referral code</th>
                 <th>Since</th>
               </tr>
             </thead>
@@ -689,14 +748,12 @@ function MembersTab({ role }: { role: RoleView }) {
                     <Link to={`/members/${m.id}`}>{personLabel(m)}</Link>
                     <div className="muted">@{m.username}</div>
                   </td>
-                  <td>
-                    <span className="org-code">{m.code}</span>
-                  </td>
+                  <td>{m.referral_code ? <span className="org-code">{m.referral_code}</span> : <span className="muted">—</span>}</td>
+                  <td>{m.joined_code ? <span className="org-code">{m.joined_code}</span> : <span className="muted">—</span>}</td>
                   <td>
                     <StatusPill kind="s" status={m.status} />
                   </td>
                   <td>{m.direct_children}</td>
-                  <td>{m.referral_code ? <span className="org-code">{m.referral_code}</span> : 'â€”'}</td>
                   <td>{when(m.approved_at || m.created_at)}</td>
                 </tr>
               ))}
@@ -725,7 +782,7 @@ function HistoryTab({ role }: { role: RoleView }) {
     })
   }, [role.id])
   if (error) return <div className="err-banner">{error}</div>
-  if (!items) return <PageLoader label="Loading historyâ€¦" />
+  if (!items) return <PageLoader label="Loading history…" />
   return (
     <div className="table-wrap">
       <table className="table">
@@ -759,7 +816,7 @@ function HistoryTab({ role }: { role: RoleView }) {
   )
 }
 
-// â”€â”€â”€ shared editors â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── shared editors ──────────────────────────────────────────────────────────
 
 function ParentPicker({
   roles,
@@ -782,12 +839,12 @@ function ParentPicker({
       disabled={disabled}
       hint="Members of this role must sit under someone holding the upline role. Example: Host reports to Agency; Agency reports to Admin."
     >
-      <option value="">No upline â€” top of the tree</option>
+      <option value="">No upline — top of the tree</option>
       {roles
         .filter((r) => r.id !== exclude && r.status !== ROLE_STATUS.retired)
         .map((r) => (
           <option key={r.id} value={r.id}>
-            {r.title} ({r.code})
+            {r.title} ({r.slug})
           </option>
         ))}
     </Select>
@@ -818,7 +875,7 @@ function ChildrenPicker({
       <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Roles this one may recruit (referral codes)</div>
       <p className="muted" style={{ marginTop: 0 }}>
         Someone holding this role gets a referral code; people who redeem it apply for one of the roles ticked here and
-        land directly under them â€” after approval.
+        land directly under them — after approval.
       </p>
       <div className="perm-grid">
         {roles
@@ -828,7 +885,7 @@ function ChildrenPicker({
               <input type="checkbox" checked={value.has(r.slug)} onChange={() => toggle(r.slug)} disabled={disabled} />
               <span>
                 <strong>{r.title}</strong>
-                <div className="muted">{r.code}</div>
+                <div className="muted">{r.slug}</div>
               </span>
             </label>
           ))}

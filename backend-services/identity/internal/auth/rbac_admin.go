@@ -118,9 +118,9 @@ func (s *Service) ReferralSettings() ReferralSettingsView {
 
 // SetReferralCodeLength updates app_settings and the in-process cache.
 func (s *Service) SetReferralCodeLength(ctx context.Context, length int, actorID int64) (ReferralSettingsView, error) {
-	if length < 3 || length > 12 {
+	if length < 4 || length > 12 {
 		return ReferralSettingsView{}, httpx.E(http.StatusBadRequest, "invalid_length",
-			"Referral code length must be between 3 and 12.")
+			"Referral codes must be between 4 and 12 digits.")
 	}
 	raw := []byte(fmt.Sprintf("%d", length))
 	if err := s.store.UpsertSetting(ctx, settings.KeyReferralCodeLength, raw); err != nil {

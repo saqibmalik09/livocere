@@ -71,7 +71,7 @@ import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 
 /**
- * UpdatedFigma Profile â€” home grid + right drawer + edit/settings/stats overlays.
+ * UpdatedFigma Profile — home grid + right drawer + edit/settings/stats overlays.
  * Snapshot comes from [ProfileStore]; overlays never remount the grid while open.
  */
 @Composable
@@ -217,7 +217,7 @@ fun ProfileScreen(
         else -> null
     }
 
-    // A post can go away while the app is showing it â€” deleted here, or on the
+    // A post can go away while the app is showing it — deleted here, or on the
     // user's other device. Close whatever is pointing at it rather than leave a
     // viewer playing a post that no longer exists.
     LaunchedEffect(mine.raw) {
@@ -587,7 +587,7 @@ private fun ProfileHeader(
     onStats: (ProfileStatsKind) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
-        // Figma: foot Â· @handle Â· share + hamburger
+        // Figma: foot · @handle · share + hamburger
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -790,7 +790,7 @@ private fun ProfileHeader(
 
 /**
  * One grid tile. The thumbnail paints over the author gradient (the gradient is
- * what a text post â€” or a still-processing upload â€” shows); the like count sits
+ * what a text post — or a still-processing upload — shows); the like count sits
  * bottom-left where the Figma tile keeps its counter.
  */
 @Composable

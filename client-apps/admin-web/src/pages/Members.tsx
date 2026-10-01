@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+﻿import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import {
@@ -86,7 +86,7 @@ export function MembersPage() {
                 setQ(e.target.value)
                 setParam('q', e.target.value)
               }}
-              placeholder="Username, name or MBR- code"
+              placeholder="Username, name or referral code"
             />
           </div>
           <Select label="Role" value={role} onChange={(e) => setParam('role', e.target.value)}>
@@ -136,7 +136,8 @@ function MemberTable({ items, showDepth }: { items: Membership[]; showDepth?: bo
         <tr>
           <th>Member</th>
           <th>Role</th>
-          <th>Code</th>
+          <th>Their code</th>
+          <th>Joined with</th>
           {showDepth ? <th>Level</th> : null}
           <th>Status</th>
           <th>Direct downline</th>
@@ -153,9 +154,8 @@ function MemberTable({ items, showDepth }: { items: Membership[]; showDepth?: bo
             <td>
               <Link to={`/roles/${m.role.slug}`}>{m.role.title}</Link>
             </td>
-            <td>
-              <span className="org-code">{m.code}</span>
-            </td>
+            <td>{m.referral_code ? <span className="org-code">{m.referral_code}</span> : <span className="muted">—</span>}</td>
+            <td>{m.joined_code ? <span className="org-code">{m.joined_code}</span> : <span className="muted">—</span>}</td>
             {showDepth ? <td>{m.tree_depth ?? m.depth}</td> : null}
             <td>
               <StatusPill kind="s" status={m.status} />
@@ -240,13 +240,13 @@ export function MemberDetailPage() {
       <div className="page-head" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
         <div>
           <p style={{ margin: '0 0 4px' }}>
-            <Link to="/members">Members</Link> / <span className="org-code">{m.code}</span>
+            <Link to="/members">Members</Link> / @{m.username}
           </p>
           <h1 style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             {personLabel(m)} <StatusPill kind="s" status={m.status} />
           </h1>
           <p>
-            @{m.username} · <Link to={`/roles/${m.role.slug}`}>{m.role.title}</Link> · {m.role.code}
+            @{m.username} · <Link to={`/roles/${m.role.slug}`}>{m.role.title}</Link> <span className="muted">· {m.role.slug}</span>
             {m.ended_at ? ` · ended ${when(m.ended_at)}${m.ended_reason ? ` — ${m.ended_reason}` : ''}` : ''}
           </p>
         </div>

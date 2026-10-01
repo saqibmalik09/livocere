@@ -105,9 +105,9 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 	}
 	if req.ReferralCodeLength != nil {
 		n := *req.ReferralCodeLength
-		if n < 3 || n > 12 {
+		if n < 4 || n > 12 {
 			httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_length",
-				"Referral code length must be between 3 and 12."))
+				"Referral codes must be between 4 and 12 digits."))
 			return
 		}
 		raw, _ := json.Marshal(n)

@@ -92,7 +92,12 @@ export function NetworkPage() {
                         {m.role.title} <StatusPill kind="s" status={m.status} />
                       </div>
                       <div className="role-row-meta">
-                        <span className="org-code">{m.code}</span> · {m.direct_children} direct · since {when(m.approved_at || m.created_at)}
+                        {m.referral_code ? (
+                          <>
+                            code <span className="org-code">{m.referral_code}</span> ·{' '}
+                          </>
+                        ) : null}
+                        {m.direct_children} direct · since {when(m.approved_at || m.created_at)}
                       </div>
                     </div>
                   </button>
@@ -365,7 +370,7 @@ function MembershipPanel({ m, canSeeUpline }: { m: Membership; canSeeUpline: boo
 
   return (
     <>
-      <Card title={`${m.role.title} · ${m.code}`}>
+      <Card title={m.referral_code ? `${m.role.title} · code ${m.referral_code}` : m.role.title}>
         <div className="org-stats" style={{ marginBottom: 16 }}>
           <div className="org-stat">
             <span>Direct downline</span>

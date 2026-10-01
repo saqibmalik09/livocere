@@ -54,6 +54,35 @@ export type Policy = {
   recruitment: { self_apply: boolean; referral_apply: boolean }
 }
 
+/** Field types a role's application form may use (server vocabulary). */
+export type FieldType = 'text' | 'textarea' | 'number' | 'dropdown' | 'country' | 'phone'
+
+export const FIELD_TYPES: { id: FieldType; label: string; hint: string }[] = [
+  { id: 'text', label: 'Short text', hint: 'One line — name, ID number, bank account…' },
+  { id: 'textarea', label: 'Paragraph', hint: 'Multi-line — address, about you…' },
+  { id: 'number', label: 'Number', hint: 'Digits only, with an optional min / max value.' },
+  { id: 'dropdown', label: 'Dropdown', hint: 'Pick one of the options you list.' },
+  { id: 'country', label: 'Country', hint: 'Country picker (stored as ISO code).' },
+  { id: 'phone', label: 'Phone / WhatsApp', hint: 'Phone number with country code.' },
+]
+
+/**
+ * One input on a role's application form. min/max are character counts for
+ * text, value range for numbers, ignored otherwise.
+ */
+export type FormField = {
+  key: string
+  label: string
+  type: FieldType
+  required: boolean
+  hint?: string
+  min?: number | null
+  max?: number | null
+  options?: string[]
+}
+
+export type ApplicationForm = { role: RoleBrief; fields: FormField[] }
+
 export type RoleView = {
   id: number
   uid: string
@@ -69,6 +98,7 @@ export type RoleView = {
   parent_role_id?: number | null
   allow_same_role_child: boolean
   policy: Policy
+  form: FormField[]
   updated_at: string
   permissions: { id: number; slug: string; name: string; category: string; reach: number }[]
   child_role_ids: number[]
@@ -110,7 +140,11 @@ export type Membership = {
   full_name: string
   avatar_url?: string
   user_state: number
+  /** This member's own code — what others use to join under them. */
   referral_code?: string
+  /** The upline's code this member joined with. */
+  joined_code?: string
+  referral_code_id?: string
   tree_depth?: number
   direct_children: number
   role: RoleBrief
@@ -124,6 +158,7 @@ export type MembershipBrief = {
   full_name: string
   role: RoleBrief
   status: number
+  referral_code?: string
 }
 
 export type UserBrief = { id: string; username: string; full_name: string; email?: string; avatar_url?: string; state?: number }
@@ -159,6 +194,11 @@ export type RequestView = {
   kind_label: string
   status_label: string
   downline_count?: number
+  /** The upline's code this placement was requested with. */
+  referral_code?: string
+  /** Candidate's answers (keyed by field key) and the form that labels them. */
+  form_data?: Record<string, unknown>
+  form?: FormField[]
 }
 
 export type TransferPreview = {
@@ -254,10 +294,12 @@ export const rolesApi = {
   setPermissions: (ref: string | number, permissions: PermReachInput[]) =>
     put<RoleView>(`/v1/roles/${enc(ref)}/permissions`, { permissions }),
   setChildren: (ref: string | number, child_roles: string[]) => put<RoleView>(`/v1/roles/${enc(ref)}/children`, { child_roles }),
+  setForm: (ref: string | number, fields: FormField[]) => put<RoleView>(`/v1/roles/${enc(ref)}/form`, { fields }),
+  applicationForm: (ref: string | number) => get<ApplicationForm>(`/v1/roles/${enc(ref)}/application-form`),
   setStatus: (ref: string | number, status: number) => post<RoleView>(`/v1/roles/${enc(ref)}/status`, { status }),
   remove: (ref: string | number) => del<{ deleted: boolean }>(`/v1/roles/${enc(ref)}`),
   versions: (ref: string | number) => get<Page<RoleVersion>>(`/v1/roles/${enc(ref)}/versions`),
-  apply: (body: { role?: string; parent_id?: string; referral_code?: string; note?: string }) =>
+  apply: (body: { role?: string; parent_id?: string; referral_code?: string; note?: string; form?: Record<string, unknown> }) =>
     post<RequestView>('/v1/requests/apply', body),
   redeem: (code: string, note: string) => post<RequestView>('/v1/referral/redeem', { code, note }),
   lookupCode: (code: string) => get<CodeInfo>(`/v1/referral/codes/${enc(code.trim())}`),
@@ -275,7 +317,7 @@ export const rolesApi = {
   approve: (id: string, note: string) => post<RequestView>(`/v1/requests/${id}/approve`, { note }),
   reject: (id: string, reason: string) => post<RequestView>(`/v1/requests/${id}/reject`, { reason }),
   cancel: (id: string, reason: string) => post<RequestView>(`/v1/requests/${id}/cancel`, { reason }),
-  assign: (body: { user_id: string; role: string; parent_id?: string; note?: string }) =>
+  assign: (body: { user_id: string; role: string; parent_id?: string; referral_code?: string; approve_now?: boolean; note?: string }) =>
     post<RequestView>('/v1/requests/assign', body),
   memberships: (params: { role?: string; status?: number; q?: string; cursor?: string }) =>
     get<Page<Membership>>(`/v1/memberships${qs({ ...params, limit: 50 })}`),

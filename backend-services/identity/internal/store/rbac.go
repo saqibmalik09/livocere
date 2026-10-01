@@ -85,6 +85,7 @@ type Role struct {
 	ParentRoleID       *int16     `json:"parent_role_id,omitempty"`
 	AllowSameRoleChild bool       `json:"allow_same_role_child"`
 	Policy             RolePolicy `json:"policy"`
+	Form               FormFields `json:"form"` // application form candidates fill in
 	UpdatedAt          time.Time  `json:"updated_at"`
 	Perms              []int16    `json:"-"`
 	PermReach          map[int16]int16 `json:"-"`
@@ -141,7 +142,7 @@ func (s *Store) LoadPermissions(ctx context.Context) ([]Permission, error) {
 func (s *Store) LoadRoles(ctx context.Context) ([]Role, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, uid::text, code, slug, name, title, description, scope, status, version,
-		        is_system, parent_role_id, allow_same_role_child, policy, updated_at
+		        is_system, parent_role_id, allow_same_role_child, policy, form, updated_at
 		 FROM roles ORDER BY sort_order, id`)
 	if err != nil {
 		return nil, err
@@ -149,14 +150,18 @@ func (s *Store) LoadRoles(ctx context.Context) ([]Role, error) {
 	roles := make([]Role, 0, 16)
 	for rows.Next() {
 		var r Role
-		var policy []byte
+		var policy, form []byte
 		if err := rows.Scan(&r.ID, &r.UID, &r.Code, &r.Slug, &r.Name, &r.Title, &r.Description, &r.Scope,
-			&r.Status, &r.Version, &r.IsSystem, &r.ParentRoleID, &r.AllowSameRoleChild, &policy, &r.UpdatedAt); err != nil {
+			&r.Status, &r.Version, &r.IsSystem, &r.ParentRoleID, &r.AllowSameRoleChild, &policy, &form, &r.UpdatedAt); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		if len(policy) > 0 {
 			_ = json.Unmarshal(policy, &r.Policy) // malformed policy → zero value → strictest defaults
+		}
+		r.Form = FormFields{}
+		if len(form) > 0 {
+			_ = json.Unmarshal(form, &r.Form) // malformed form → empty form, never a crash
 		}
 		if r.Title == "" {
 			r.Title = r.Name
@@ -414,6 +419,7 @@ type UpdateRoleInput struct {
 	ClearParent        bool
 	AllowSameRoleChild *bool
 	Policy             *RolePolicy
+	Form               *FormFields // replaces the application form
 	Permissions        []PermReach
 	SetPermissions     bool
 	ChildRoleIDs       []int16
@@ -489,6 +495,19 @@ func (s *Store) UpdateRole(ctx context.Context, in UpdateRoleInput) error {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE roles SET policy = $2 WHERE id = $1`, in.ID, raw); err != nil {
+			return err
+		}
+	}
+	if in.Form != nil {
+		fields := *in.Form
+		if fields == nil {
+			fields = FormFields{}
+		}
+		raw, err := json.Marshal(fields)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE roles SET form = $2 WHERE id = $1`, in.ID, raw); err != nil {
 			return err
 		}
 	}
@@ -682,12 +701,12 @@ func snapshotRoleTx(ctx context.Context, tx pgx.Tx, roleID int16, actorID int64)
 		        jsonb_build_object(
 		          'uid', r.uid, 'code', r.code, 'slug', r.slug, 'title', r.title, 'description', r.description,
 		          'scope', r.scope, 'status', r.status, 'parent_role_id', r.parent_role_id,
-		          'allow_same_role_child', r.allow_same_role_child, 'policy', r.policy,
+		          'allow_same_role_child', r.allow_same_role_child, 'policy', r.policy, 'form', r.form,
 		          'permissions', COALESCE((SELECT jsonb_agg(jsonb_build_object('permission_id', rp.permission_id, 'reach', rp.reach) ORDER BY rp.permission_id)
 		                                   FROM role_permissions rp WHERE rp.role_id = r.id), '[]'::jsonb),
 		          'children', COALESCE((SELECT jsonb_agg(t.target_role_id ORDER BY t.target_role_id)
 		                                FROM role_referral_targets t WHERE t.role_id = r.id), '[]'::jsonb)),
-		        NULLIF($2, 0)
+		        NULLIF($2::bigint, 0)
 		 FROM roles r WHERE r.id = $1
 		 ON CONFLICT (role_id, version) DO UPDATE SET snapshot = EXCLUDED.snapshot, changed_by = EXCLUDED.changed_by, created_at = now()`,
 		roleID, actorID)

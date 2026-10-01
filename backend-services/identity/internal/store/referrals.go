@@ -134,6 +134,28 @@ func (s *Store) ListReferralCodesForUser(ctx context.Context, userID int64) ([]R
 	return out, rows.Err()
 }
 
+// GetReferralCodesByIDs maps code ids → code strings in one query.
+func (s *Store) GetReferralCodesByIDs(ctx context.Context, ids []int64) (map[int64]string, error) {
+	out := make(map[int64]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id, code FROM referral_codes WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var code string
+		if err := rows.Scan(&id, &code); err != nil {
+			return nil, err
+		}
+		out[id] = code
+	}
+	return out, rows.Err()
+}
+
 // FindReferralCode looks a code up by its public string (case-insensitive).
 func (s *Store) FindReferralCode(ctx context.Context, code string) (ReferralCode, error) {
 	return scanReferral(s.pool.QueryRow(ctx,

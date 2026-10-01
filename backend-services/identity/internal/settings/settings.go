@@ -197,11 +197,12 @@ func (c *Cache) FirebaseWebConfigJSON() []byte {
 	return append([]byte(nil), v...)
 }
 
-// ReferralCodeLength is how many characters each user referral code has (3–12).
+// ReferralCodeLength is how many digits each user referral code has (4–12).
+// Codes are numeric so people can read them aloud and type them on a phone.
 func (c *Cache) ReferralCodeLength() int {
-	n := c.num(KeyReferralCodeLength, 5)
-	if n < 3 {
-		return 3
+	n := c.num(KeyReferralCodeLength, 6)
+	if n < 4 {
+		return 4
 	}
 	if n > 12 {
 		return 12

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"time"
@@ -57,24 +58,30 @@ type RoleRequest struct {
 	DecidedAt      *time.Time `json:"decided_at,omitempty"`
 	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
 	IdempotencyKey string     `json:"-"`
-	Version        int        `json:"version"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	// FormData holds the candidate's answers to the role's application form.
+	FormData  json.RawMessage `json:"form_data,omitempty"`
+	Version   int             `json:"version"`
+	CreatedAt time.Time       `json:"created_at"`
+	UpdatedAt time.Time       `json:"updated_at"`
 }
 
 const requestCols = `q.id, q.code, q.kind, q.status, q.subject_user_id, q.role_id, COALESCE(q.membership_id, 0),
 	COALESCE(q.parent_id, 0), q.children_only, q.disposition, q.scope_type, q.scope_id, COALESCE(q.referral_code_id, 0),
 	q.note, q.reason, q.requested_by, COALESCE(q.decided_by, 0), q.decided_at, q.expires_at, COALESCE(q.idempotency_key, ''),
-	q.version, q.created_at, q.updated_at`
+	q.form_data, q.version, q.created_at, q.updated_at`
 
 func scanRequest(row pgx.Row) (RoleRequest, error) {
 	var r RoleRequest
+	var form []byte
 	err := row.Scan(&r.ID, &r.Code, &r.Kind, &r.Status, &r.SubjectUserID, &r.RoleID, &r.MembershipID,
 		&r.ParentID, &r.ChildrenOnly, &r.Disposition, &r.ScopeType, &r.ScopeID, &r.ReferralCodeID,
 		&r.Note, &r.Reason, &r.RequestedBy, &r.DecidedBy, &r.DecidedAt, &r.ExpiresAt, &r.IdempotencyKey,
-		&r.Version, &r.CreatedAt, &r.UpdatedAt)
+		&form, &r.Version, &r.CreatedAt, &r.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RoleRequest{}, ErrNotFound
+	}
+	if len(form) > 0 {
+		r.FormData = json.RawMessage(form)
 	}
 	return r, err
 }
@@ -114,13 +121,13 @@ func (s *Store) CreateRequestTx(ctx context.Context, tx pgx.Tx, r RoleRequest) (
 	}
 	out, err := scanRequest(tx.QueryRow(ctx,
 		`INSERT INTO role_requests (id, code, kind, status, subject_user_id, role_id, membership_id, parent_id,
-		    children_only, disposition, scope_type, scope_id, referral_code_id, note, reason, requested_by, expires_at, idempotency_key)
+		    children_only, disposition, scope_type, scope_id, referral_code_id, note, reason, requested_by, expires_at, idempotency_key, form_data)
 		 VALUES ($1, 'REQ-' || lpad(nextval('role_request_code_seq')::text, 7, '0'), $2, $3, $4, $5, $6, $7,
-		    $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+		    $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 		 RETURNING `+requestColsBare,
 		r.ID, r.Kind, RequestPending, r.SubjectUserID, r.RoleID, nz(r.MembershipID), nz(r.ParentID),
 		r.ChildrenOnly, r.Disposition, r.ScopeType, r.ScopeID, nz(r.ReferralCodeID), r.Note, r.Reason,
-		r.RequestedBy, r.ExpiresAt, idem))
+		r.RequestedBy, r.ExpiresAt, idem, nullJSON(r.FormData)))
 	if err != nil {
 		if c, ok := UniqueViolation(err); ok && c == "role_requests_open_key" {
 			return RoleRequest{}, ErrDuplicateRequest
@@ -134,7 +141,7 @@ func (s *Store) CreateRequestTx(ctx context.Context, tx pgx.Tx, r RoleRequest) (
 const requestColsBare = `id, code, kind, status, subject_user_id, role_id, COALESCE(membership_id, 0),
 	COALESCE(parent_id, 0), children_only, disposition, scope_type, scope_id, COALESCE(referral_code_id, 0),
 	note, reason, requested_by, COALESCE(decided_by, 0), decided_at, expires_at, COALESCE(idempotency_key, ''),
-	version, created_at, updated_at`
+	form_data, version, created_at, updated_at`
 
 // GetRequest loads a request by id.
 func (s *Store) GetRequest(ctx context.Context, id int64) (RoleRequest, error) {
@@ -151,7 +158,7 @@ func (s *Store) LockRequestTx(ctx context.Context, tx pgx.Tx, id int64) (RoleReq
 // caller then re-reads and reports the existing decision (idempotent approve).
 func (s *Store) DecideRequestTx(ctx context.Context, tx pgx.Tx, id int64, version int, to int16, decidedBy int64, reason string) (RoleRequest, error) {
 	return scanRequest(tx.QueryRow(ctx,
-		`UPDATE role_requests SET status = $3, decided_by = NULLIF($4, 0), decided_at = now(),
+		`UPDATE role_requests SET status = $3, decided_by = NULLIF($4::bigint, 0), decided_at = now(),
 		        reason = CASE WHEN $5 <> '' THEN $5 ELSE reason END,
 		        version = version + 1, updated_at = now()
 		 WHERE id = $1 AND status = $6 AND version = $2

@@ -1,4 +1,4 @@
-// identity â€” the Xani identity service.
+// identity — the Xani identity service.
 //
 //	identity serve    run the HTTP API (default)
 //	identity migrate  apply pending SQL migrations

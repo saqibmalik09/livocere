@@ -375,16 +375,27 @@ func (s *Service) transition(ctx context.Context, a Actor, id int64, perm string
 
 // ─── referral codes ──────────────────────────────────────────────────────────
 
-// Crockford-ish alphabet: no 0/O/1/I/L so a code can be read aloud.
-var codeAlphabet = []byte("23456789ABCDEFGHJKMNPQRSTUVWXYZ")
-
+// randomCode mints a numeric code (digits only, never a leading zero) of the
+// configured length, from crypto/rand with rejection sampling so every digit
+// is uniform.
 func (s *Service) randomCode(length int) (string, error) {
-	buf := make([]byte, length)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
+	if length < 1 {
+		length = 1
 	}
-	for i := range buf {
-		buf[i] = codeAlphabet[int(buf[i])%len(codeAlphabet)]
+	buf := make([]byte, 0, length)
+	one := make([]byte, 1)
+	for len(buf) < length {
+		if _, err := rand.Read(one); err != nil {
+			return "", err
+		}
+		if one[0] >= 250 { // 250..255 would bias 0..5
+			continue
+		}
+		d := one[0] % 10
+		if len(buf) == 0 && d == 0 {
+			continue
+		}
+		buf = append(buf, '0'+d)
 	}
 	return string(buf), nil
 }
@@ -523,9 +534,7 @@ func (s *Service) LookupCode(ctx context.Context, code string) (CodeInfo, error)
 		return CodeInfo{}, errNoRole
 	}
 	return CodeInfo{
-		Code: rc.Code, Owner: owner,
-		Membership:  MembershipBrief{ID: m.ID, Code: m.Code, UserID: m.UserID, Username: m.Username, FullName: m.FullName, Role: s.roleBrief(m.RoleID), Status: m.Status},
-		TargetRoles: s.targetRoles(role),
+		Code: rc.Code, Owner: owner, Membership: s.briefOf(m), TargetRoles: s.targetRoles(role),
 	}, nil
 }
 

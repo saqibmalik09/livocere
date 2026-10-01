@@ -64,6 +64,9 @@ func (s *Service) roleView(ctx context.Context, r store.Role, withCount bool) Ro
 	if v.Aliases == nil {
 		v.Aliases = []string{}
 	}
+	if v.Form == nil {
+		v.Form = store.FormFields{}
+	}
 	if withCount {
 		if n, err := s.st.CountRoleMemberships(ctx, r.ID); err == nil {
 			v.MemberCount = n
@@ -336,6 +339,57 @@ func (s *Service) SetRoleChildren(ctx context.Context, a Actor, ref string, chil
 		return RoleView{}, wrap("set children", err)
 	}
 	return s.afterRoleWrite(ctx, a, r.ID, "role.children", before)
+}
+
+// SetRoleForm replaces the application form candidates fill in for this
+// role. Needs roles.manage_recruitment (or the legacy admin.manage_roles).
+func (s *Service) SetRoleForm(ctx context.Context, a Actor, ref string, fields store.FormFields) (RoleView, error) {
+	if !a.Grants.Platform("roles.manage_recruitment") && !a.Grants.Platform("admin.manage_roles") {
+		return RoleView{}, errForbidden
+	}
+	r, err := s.roleByRef(ref)
+	if err != nil {
+		return RoleView{}, err
+	}
+	if r.Status == store.RoleRetired {
+		return RoleView{}, httpx.E(http.StatusConflict, "role_retired", "A retired role cannot be edited.")
+	}
+	clean, err := fields.Normalize()
+	if err != nil {
+		var fe store.ErrInvalidForm
+		if errors.As(err, &fe) {
+			return RoleView{}, httpx.E(http.StatusBadRequest, "invalid_form", fe.Msg)
+		}
+		return RoleView{}, httpx.E(http.StatusBadRequest, "invalid_form", "The form definition is not valid.")
+	}
+	before := s.roleView(ctx, r, false)
+	if err := s.st.UpdateRole(ctx, store.UpdateRoleInput{ID: r.ID, Form: &clean, ActorID: a.UserID}); err != nil {
+		return RoleView{}, wrap("set form", err)
+	}
+	return s.afterRoleWrite(ctx, a, r.ID, "role.form", before)
+}
+
+// ApplicationForm is what a candidate's app renders before applying.
+type ApplicationForm struct {
+	Role   RoleBrief        `json:"role"`
+	Fields store.FormFields `json:"fields"`
+}
+
+// ApplicationFormFor returns the form of an active role for any signed-in
+// user: the app shows it, the server re-validates every answer on submit.
+func (s *Service) ApplicationFormFor(ref string) (ApplicationForm, error) {
+	r, err := s.roleByRef(ref)
+	if err != nil {
+		return ApplicationForm{}, err
+	}
+	if r.Status != store.RoleActive {
+		return ApplicationForm{}, httpx.E(http.StatusConflict, "role_inactive", "That role is not accepting members.")
+	}
+	fields := r.Form
+	if fields == nil {
+		fields = store.FormFields{}
+	}
+	return ApplicationForm{Role: s.roleBrief(r.ID), Fields: fields}, nil
 }
 
 // SetRoleStatus moves a definition through Draft → Active ⇄ Suspended → Retired.

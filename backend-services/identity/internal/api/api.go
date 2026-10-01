@@ -401,6 +401,8 @@ func New(d Deps) http.Handler {
 	del("/v1/roles/{ref}", loginLimit, h.authed(h.roleDelete))
 	put("/v1/roles/{ref}/permissions", loginLimit, h.authed(h.rolePermissionsPut))
 	put("/v1/roles/{ref}/children", loginLimit, h.authed(h.roleChildrenPut))
+	put("/v1/roles/{ref}/form", loginLimit, h.authed(h.roleFormPut))
+	get("/v1/roles/{ref}/application-form", readLimit, h.authed(h.roleApplicationForm))
 	post("/v1/roles/{ref}/status", loginLimit, h.authed(h.roleStatusPost))
 	get("/v1/roles/{ref}/versions", readLimit, h.authed(h.roleVersions))
 	get("/v1/roles/{ref}/members", readLimit, h.authed(h.roleMembersList))

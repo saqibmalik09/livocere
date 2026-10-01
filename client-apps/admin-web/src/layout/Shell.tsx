@@ -339,7 +339,7 @@ export function Shell() {
                 {canPlatform('admin.view_dashboard') ? <option value="">Platform</option> : null}
                 {memberships.map((m) => (
                   <option key={m.membership_id} value={m.membership_id}>
-                    {m.role_title} · {m.role_code}
+                    {m.role_title} · {m.role_slug}
                   </option>
                 ))}
               </select>

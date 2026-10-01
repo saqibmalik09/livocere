@@ -174,6 +174,33 @@ func (h *handlers) roleChildrenPut(w http.ResponseWriter, r *http.Request, p pri
 	httpx.WriteJSON(w, http.StatusOK, "Hierarchy saved.", out)
 }
 
+func (h *handlers) roleFormPut(w http.ResponseWriter, r *http.Request, p principal) {
+	var req struct {
+		Fields store.FormFields `json:"fields"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	out, err := h.roles.SetRoleForm(r.Context(), h.actor(p), pathRef(r), req.Fields)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Application form saved.", out)
+}
+
+// roleApplicationForm is the candidate-facing form: any signed-in user may
+// read it (it is what the app renders before they apply).
+func (h *handlers) roleApplicationForm(w http.ResponseWriter, r *http.Request, _ principal) {
+	out, err := h.roles.ApplicationFormFor(pathRef(r))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", out)
+}
+
 func (h *handlers) roleStatusPost(w http.ResponseWriter, r *http.Request, p principal) {
 	var req struct {
 		Status int16 `json:"status"`
@@ -510,10 +537,12 @@ func (h *handlers) delegationRevoke(w http.ResponseWriter, r *http.Request, p pr
 
 func (h *handlers) requestAssign(w http.ResponseWriter, r *http.Request, p principal) {
 	var req struct {
-		UserID   any    `json:"user_id"`
-		Role     string `json:"role"`
-		ParentID any    `json:"parent_id"`
-		Note     string `json:"note"`
+		UserID       any    `json:"user_id"`
+		Role         string `json:"role"`
+		ParentID     any    `json:"parent_id"`
+		ReferralCode string `json:"referral_code"`
+		ApproveNow   bool   `json:"approve_now"`
+		Note         string `json:"note"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
@@ -530,7 +559,8 @@ func (h *handlers) requestAssign(w http.ResponseWriter, r *http.Request, p princ
 		return
 	}
 	out, err := h.roles.Assign(r.Context(), h.actor(p), roles.AssignInput{
-		SubjectUserID: userID, RoleRef: req.Role, ParentID: parent, Note: req.Note, IdempotencyKey: idem(r),
+		SubjectUserID: userID, RoleRef: req.Role, ParentID: parent, ReferralCode: req.ReferralCode,
+		ApproveNow: req.ApproveNow, Note: req.Note, IdempotencyKey: idem(r),
 	})
 	if err != nil {
 		httpx.WriteError(w, err)
@@ -541,10 +571,11 @@ func (h *handlers) requestAssign(w http.ResponseWriter, r *http.Request, p princ
 
 func (h *handlers) requestApply(w http.ResponseWriter, r *http.Request, p principal) {
 	var req struct {
-		Role         string `json:"role"`
-		ParentID     string `json:"parent_id"`
-		ReferralCode string `json:"referral_code"`
-		Note         string `json:"note"`
+		Role         string         `json:"role"`
+		ParentID     string         `json:"parent_id"`
+		ReferralCode string         `json:"referral_code"`
+		Note         string         `json:"note"`
+		Form         map[string]any `json:"form"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
@@ -556,7 +587,7 @@ func (h *handlers) requestApply(w http.ResponseWriter, r *http.Request, p princi
 		return
 	}
 	out, err := h.roles.Apply(r.Context(), h.actor(p), roles.ApplyInput{
-		RoleRef: req.Role, ParentID: parent, ReferralCode: req.ReferralCode, Note: req.Note, IdempotencyKey: idem(r),
+		RoleRef: req.Role, ParentID: parent, ReferralCode: req.ReferralCode, Note: req.Note, Form: req.Form, IdempotencyKey: idem(r),
 	})
 	if err != nil {
 		httpx.WriteError(w, err)
@@ -569,8 +600,10 @@ func (h *handlers) requestApply(w http.ResponseWriter, r *http.Request, p princi
 // role and the upline, so the body is just the code.
 func (h *handlers) referralRedeem(w http.ResponseWriter, r *http.Request, p principal) {
 	var req struct {
-		Code string `json:"code"`
-		Note string `json:"note"`
+		Code string         `json:"code"`
+		Role string         `json:"role"`
+		Note string         `json:"note"`
+		Form map[string]any `json:"form"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
@@ -581,7 +614,7 @@ func (h *handlers) referralRedeem(w http.ResponseWriter, r *http.Request, p prin
 		return
 	}
 	out, err := h.roles.Apply(r.Context(), h.actor(p), roles.ApplyInput{
-		ReferralCode: req.Code, Note: req.Note, IdempotencyKey: idem(r),
+		ReferralCode: req.Code, RoleRef: req.Role, Note: req.Note, Form: req.Form, IdempotencyKey: idem(r),
 	})
 	if err != nil {
 		httpx.WriteError(w, err)

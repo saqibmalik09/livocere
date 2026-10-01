@@ -53,7 +53,7 @@ data class CompleteProfileForm(
 )
 
 /**
- * Post-Google onboarding â€” edit-profile style avatar + name / username /
+ * Post-Google onboarding — edit-profile style avatar + name / username /
  * birthday / password so the account can also sign in with credentials.
  */
 @Composable
@@ -117,7 +117,7 @@ fun CompleteProfileScreen(
                 )
                 Spacer(Modifier.height(rdp(8)))
                 XaniText(
-                    "You can also log in with your username and password â€” please set a password.",
+                    "You can also log in with your username and password — please set a password.",
                     Type.Label,
                     color = Colors.Sub,
                     align = TextAlign.Center,
@@ -147,7 +147,7 @@ fun CompleteProfileScreen(
                 Spacer(Modifier.height(rdp(8)))
                 XaniText(
                     when {
-                        avatar.uploading -> "Uploading your pictureâ€¦"
+                        avatar.uploading -> "Uploading your picture…"
                         avatar.error.isNotEmpty() -> avatar.error
                         avatar.preview != null || snapshot.avatarUrl.isNotEmpty() -> "Change photo"
                         else -> "Add a profile photo"

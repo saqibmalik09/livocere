@@ -216,6 +216,15 @@ type MembershipBrief struct {
 	FullName string    `json:"full_name"`
 	Role     RoleBrief `json:"role"`
 	Status   int16     `json:"status"`
+	// ReferralCode is this member's own code (what others join with).
+	ReferralCode string `json:"referral_code,omitempty"`
+}
+
+func (s *Service) briefOf(row store.MembershipRow) MembershipBrief {
+	return MembershipBrief{
+		ID: row.ID, Code: row.Code, UserID: row.UserID, Username: row.Username, FullName: row.FullName,
+		Role: s.roleBrief(row.RoleID), Status: row.Status, ReferralCode: row.ReferralCode,
+	}
 }
 
 func (s *Service) membershipBrief(ctx context.Context, id int64) *MembershipBrief {
@@ -226,10 +235,8 @@ func (s *Service) membershipBrief(ctx context.Context, id int64) *MembershipBrie
 	if err != nil {
 		return &MembershipBrief{ID: id}
 	}
-	return &MembershipBrief{
-		ID: row.ID, Code: row.Code, UserID: row.UserID, Username: row.Username, FullName: row.FullName,
-		Role: s.roleBrief(row.RoleID), Status: row.Status,
-	}
+	b := s.briefOf(row)
+	return &b
 }
 
 // ─── shared helpers ──────────────────────────────────────────────────────────

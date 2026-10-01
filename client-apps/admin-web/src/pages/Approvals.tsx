@@ -9,14 +9,17 @@ import {
   reqStatusLabel,
   rolesApi,
   when,
+  type CodeInfo,
   type MembershipBrief,
+  type Organisation,
   type RequestView,
   type RoleView,
 } from '../lib/roles'
 import { Button } from '../ui/Button'
-import { Card, TextArea } from '../ui/Field'
+import { Card, Field, TextArea } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
 import { Drawer, MembershipPicker, Select, StatusPill, UserPicker } from '../ui/Org'
+import { FormAnswers } from '../ui/RoleForm'
 
 export function ApprovalsPage() {
   const { id } = useParams()
@@ -252,7 +255,7 @@ function RequestRow({
       </td>
       <td>
         <Link to={`/roles/${v.role.slug}`}>{v.role.title}</Link>
-        <div className="muted">{v.role.code}</div>
+        <div className="muted">{v.role.slug}</div>
       </td>
       <td>
         {v.parent ? (
@@ -342,13 +345,16 @@ function RequestDrawer({ id, onClose, onChanged, onFlash }: { id: string; onClos
             </dd>
             <dt>Role</dt>
             <dd>
-              <Link to={`/roles/${v.role.slug}`}>{v.role.title}</Link> <span className="org-code">{v.role.code}</span>
+              <Link to={`/roles/${v.role.slug}`}>{v.role.title}</Link> <span className="muted">{v.role.slug}</span>
             </dd>
             {v.membership ? (
               <>
                 <dt>Membership</dt>
                 <dd>
-                  <Link to={`/members/${v.membership.id}`}>{v.membership.code}</Link>
+                  <Link to={`/members/${v.membership.id}`}>
+                    {v.membership.role.title}
+                    {v.membership.referral_code ? ` · code ${v.membership.referral_code}` : ''}
+                  </Link>
                 </dd>
               </>
             ) : null}
@@ -356,12 +362,21 @@ function RequestDrawer({ id, onClose, onChanged, onFlash }: { id: string; onClos
             <dd>
               {v.parent ? (
                 <Link to={`/members/${v.parent.id}`}>
-                  {personLabel(v.parent)} · {v.parent.role.title} · {v.parent.code}
+                  {personLabel(v.parent)} · {v.parent.role.title}
                 </Link>
               ) : (
                 <span className="muted">Top of the tree</span>
               )}
             </dd>
+            {v.referral_code ? (
+              <>
+                <dt>Joined with code</dt>
+                <dd>
+                  <span className="org-code">{v.referral_code}</span>
+                  {v.parent ? <span className="muted"> · {personLabel(v.parent)}'s code</span> : null}
+                </dd>
+              </>
+            ) : null}
             {v.kind === REQ_KIND.transfer ? (
               <>
                 <dt>Moving</dt>
@@ -409,6 +424,13 @@ function RequestDrawer({ id, onClose, onChanged, onFlash }: { id: string; onClos
             ) : null}
           </dl>
 
+          {v.form_data && Object.keys(v.form_data).length > 0 ? (
+            <section>
+              <h3 style={{ fontSize: 14, margin: '8px 0' }}>Application answers</h3>
+              <FormAnswers fields={v.form} data={v.form_data} />
+            </section>
+          ) : null}
+
           {v.status === REQ_STATUS.pending && (v.can_decide || v.can_cancel) ? (
             <>
               <TextArea label={v.can_decide ? 'Note or reason' : 'Reason for cancelling'} value={text} onChange={(e) => setText(e.target.value)} maxLength={500} placeholder="Optional for approvals; required for reject / cancel." />
@@ -439,10 +461,82 @@ function RequestDrawer({ id, onClose, onChanged, onFlash }: { id: string; onClos
   )
 }
 
+/** What the chosen person already holds, so the assigner sees their tree before adding to it. */
+function CurrentRoles({ userId }: { userId: string }) {
+  const [org, setOrg] = useState<Organisation | null>(null)
+  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
+  useEffect(() => {
+    let alive = true
+    setState('loading')
+    setOrg(null)
+    void rolesApi.organisation(userId).then((r) => {
+      if (!alive) return
+      if (r.ok) {
+        setOrg(r.data)
+        setState('ready')
+      } else setState('error')
+    })
+    return () => {
+      alive = false
+    }
+  }, [userId])
+
+  if (state === 'loading') return <p className="muted" style={{ margin: 0, fontSize: 12 }}>Checking their current roles…</p>
+  if (state === 'error') return <p className="muted" style={{ margin: 0, fontSize: 12 }}>Could not load their current roles.</p>
+  const list = org?.memberships || []
+  if (list.length === 0) return <p className="muted" style={{ margin: 0, fontSize: 12 }}>No roles yet — this will be their first.</p>
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Current roles</span>
+      {list.map((m) => {
+        const upline = org?.uplines?.[m.id]?.[0]
+        return (
+          <div key={m.id} className="role-row" style={{ cursor: 'default', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ minWidth: 0 }}>
+              <div className="role-row-title">
+                <Link to={`/roles/${m.role.slug}`}>{m.role.title}</Link> <StatusPill kind="s" status={m.status} />
+              </div>
+              <div className="role-row-meta">
+                {upline ? (
+                  <>
+                    under <Link to={`/members/${upline.id}`}>{personLabel(upline)}</Link> ({upline.role.title})
+                  </>
+                ) : (
+                  'top of the tree'
+                )}
+                {' · '}
+                {m.direct_children} direct downline
+                {m.referral_code ? (
+                  <>
+                    {' · code '}
+                    <span className="org-code">{m.referral_code}</span>
+                  </>
+                ) : null}
+              </div>
+            </div>
+            <Link to={`/members/${m.id}`} className="chip">
+              Open
+            </Link>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+type UplineMode = 'member' | 'code'
+
 function AssignDrawer({ roles, onClose, onDone }: { roles: RoleView[]; onClose: () => void; onDone: (v: RequestView, msg: string) => void }) {
   const [user, setUser] = useState<{ id: string; username: string; full_name: string } | null>(null)
   const [roleSlug, setRoleSlug] = useState('')
+  const [uplineRoleSlug, setUplineRoleSlug] = useState('')
+  const [mode, setMode] = useState<UplineMode>('member')
   const [parent, setParent] = useState<MembershipBrief | null>(null)
+  const [codeInput, setCodeInput] = useState('')
+  const [code, setCode] = useState<CodeInfo | null>(null)
+  const [codeState, setCodeState] = useState<'idle' | 'checking' | 'ok' | 'bad'>('idle')
+  const [codeMsg, setCodeMsg] = useState('')
+  const [approveNow, setApproveNow] = useState(false)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -450,40 +544,98 @@ function AssignDrawer({ roles, onClose, onDone }: { roles: RoleView[]; onClose: 
 
   const role = useMemo(() => roles.find((r) => r.slug === roleSlug) || null, [roles, roleSlug])
   const parentRole = useMemo(() => (role?.parent_role_id ? roles.find((r) => r.id === role.parent_role_id) || null : null), [roles, role])
-  /** Roles that may sit as upline: declared parent + anyone listing this role as a recruit target. */
-  const uplineRoleSlugs = useMemo(() => {
-    if (!role) return undefined as string | undefined
-    if (role.allow_same_role_child) return undefined
-    const slugs = new Set<string>()
-    if (parentRole) slugs.add(parentRole.slug)
+  /** Roles whose members may be the upline: declared parent, anyone recruiting this role, and itself when same-role chains are allowed. */
+  const uplineRoles = useMemo(() => {
+    if (!role) return [] as RoleView[]
+    const ids = new Set<number>()
+    if (parentRole) ids.add(parentRole.id)
     for (const r of roles) {
       if (r.id === role.id) continue
-      if (r.child_role_ids?.includes(role.id)) slugs.add(r.slug)
-      if (r.child_roles?.some((c) => c.id === role.id)) slugs.add(r.slug)
+      if (r.child_role_ids?.includes(role.id)) ids.add(r.id)
+      if (r.child_roles?.some((c) => c.id === role.id)) ids.add(r.id)
     }
-    return slugs.size ? [...slugs].join(',') : parentRole?.slug
+    if (role.allow_same_role_child) ids.add(role.id)
+    return roles.filter((r) => r.status === 2 && ids.has(r.id))
   }, [roles, role, parentRole])
   const uplineRequired = Boolean(parentRole)
 
-  useEffect(() => setParent(null), [roleSlug])
+  useEffect(() => {
+    setParent(null)
+    setCode(null)
+    setCodeInput('')
+    setCodeState('idle')
+    setCodeMsg('')
+    setUplineRoleSlug(parentRole?.slug || uplineRoles[0]?.slug || '')
+  }, [roleSlug, parentRole, uplineRoles])
+
+  useEffect(() => setParent(null), [uplineRoleSlug])
+
+  // Verify a typed referral code: it must exist, belong to an active member, and be able to onboard this role.
+  useEffect(() => {
+    const raw = codeInput.trim()
+    setCode(null)
+    if (!raw) {
+      setCodeState('idle')
+      setCodeMsg('')
+      return
+    }
+    setCodeState('checking')
+    setCodeMsg('')
+    const t = setTimeout(async () => {
+      const r = await rolesApi.lookupCode(raw)
+      if (!r.ok) {
+        setCodeState('bad')
+        setCodeMsg(r.message || 'No member has this code.')
+        return
+      }
+      if (role && !r.data.target_roles.some((t) => t.id === role.id)) {
+        setCodeState('bad')
+        setCodeMsg(`${personLabel(r.data.owner)}'s code belongs to a ${r.data.membership.role.title} and cannot onboard a ${role.title}.`)
+        return
+      }
+      setCode(r.data)
+      setCodeState('ok')
+      setCodeMsg('')
+    }, 350)
+    return () => clearTimeout(t)
+  }, [codeInput, role])
+
+  const uplineChosen = mode === 'code' ? Boolean(code) : Boolean(parent)
+  const uplineLabel = mode === 'code' && code ? `${personLabel(code.owner)} (${code.membership.role.title})` : parent ? `${personLabel(parent)} (${parent.role.title})` : ''
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (!user || !role) return
-    if (uplineRequired && !parent) {
-      setError(`${role.title} must sit under a ${parentRole?.title}. Pick the upline.`)
+    if (uplineRequired && !uplineChosen) {
+      setError(`${role.title} must sit under a ${parentRole?.title}. Pick the upline or enter their referral code.`)
+      return
+    }
+    if (mode === 'code' && codeInput.trim() && !code) {
+      setError(codeMsg || 'That referral code could not be verified.')
       return
     }
     setBusy(true)
     setError('')
-    const r = await rolesApi.assign({ user_id: user.id, role: role.slug, parent_id: parent?.id, note: note.trim() })
+    const r = await rolesApi.assign({
+      user_id: user.id,
+      role: role.slug,
+      parent_id: mode === 'member' ? parent?.id : undefined,
+      referral_code: mode === 'code' && code ? code.code : undefined,
+      approve_now: approveNow,
+      note: note.trim(),
+    })
     setBusy(false)
     if (!r.ok) {
       setError(r.message)
       return
     }
     setResult(r.data)
-    onDone(r.data, r.data.status === REQ_STATUS.approved ? `${personLabel(user)} is now ${role.title}.` : `Request ${r.data.code} sent for approval.`)
+    onDone(
+      r.data,
+      r.data.status === REQ_STATUS.approved
+        ? `${personLabel(user)} is now ${role.title}${uplineLabel ? ` under ${uplineLabel}` : ''}.`
+        : `Request ${r.data.code} sent to ${uplineLabel || 'the approvers'} for approval.`,
+    )
   }
 
   return (
@@ -491,38 +643,96 @@ function AssignDrawer({ roles, onClose, onDone }: { roles: RoleView[]; onClose: 
       {error ? <div className="err-banner">{error}</div> : null}
       {result ? (
         <div className="ok-banner">
-          {result.status === REQ_STATUS.approved ? 'Done — membership is active.' : `Request ${result.code} is pending approval.`}
+          {result.status === REQ_STATUS.approved
+            ? `Done — ${personLabel(result.subject)} is now ${result.role.title} and the membership is active.`
+            : `Request ${result.code} is waiting for approval${result.parent ? ` from ${personLabel(result.parent)}` : ''}.`}
         </div>
       ) : (
         <form className="form-grid" onSubmit={(e) => void submit(e)}>
           <UserPicker label="Person" value={user} onChange={setUser} hint="Anyone with an account. They are told once it is approved." />
+          {user ? <CurrentRoles userId={user.id} /> : null}
           <Select label="Role" value={roleSlug} onChange={(e) => setRoleSlug(e.target.value)} required>
             <option value="">Choose a role…</option>
             {roles
               .filter((r) => r.status === 2)
               .map((r) => (
                 <option key={r.id} value={r.slug}>
-                  {r.title} · {r.code}
+                  {r.title} · {r.slug}
                 </option>
               ))}
           </Select>
           {role ? (
-            <MembershipPicker
-              label={uplineRequired ? `Upline${parentRole ? ` (${parentRole.title})` : ''}` : 'Upline (optional)'}
-              value={parent}
-              onChange={setParent}
-              role={uplineRoleSlugs}
-              hint={
-                uplineRequired
-                  ? `Every ${role.title} reports to an upline. Their upline approves unless you can approve yourself.`
-                  : 'Leave empty to place them at the top of the tree.'
-              }
-            />
+            <>
+              {uplineRoles.length > 0 ? (
+                <Select
+                  label={uplineRequired ? 'Whose referral code' : 'Whose referral code (optional)'}
+                  value={uplineRoleSlug}
+                  onChange={(e) => setUplineRoleSlug(e.target.value)}
+                  hint={
+                    uplineRequired
+                      ? `Every ${role.title} joins under someone. That person's code is recorded and they approve, unless you approve now.`
+                      : 'Leave the upline empty to place them at the top of the tree.'
+                  }
+                >
+                  {!uplineRequired ? <option value="">Nobody — top of the tree</option> : null}
+                  {uplineRoles.map((r) => (
+                    <option key={r.id} value={r.slug}>
+                      {r.title} · {r.slug}
+                    </option>
+                  ))}
+                </Select>
+              ) : null}
+              {uplineRoleSlug || !uplineRequired ? (
+                <div className="tabs" role="tablist" style={{ marginBottom: 0 }}>
+                  <button type="button" role="tab" aria-selected={mode === 'member'} className={`tab${mode === 'member' ? ' is-active' : ''}`} onClick={() => setMode('member')}>
+                    Pick the member
+                  </button>
+                  <button type="button" role="tab" aria-selected={mode === 'code'} className={`tab${mode === 'code' ? ' is-active' : ''}`} onClick={() => setMode('code')}>
+                    Enter their referral code
+                  </button>
+                </div>
+              ) : null}
+              {mode === 'member' ? (
+                <MembershipPicker
+                  label={uplineRequired ? 'Upline' : 'Upline (optional)'}
+                  value={parent}
+                  onChange={setParent}
+                  role={uplineRoleSlug || undefined}
+                  hint={uplineRequired ? 'Search by name, username or their referral code.' : 'Leave empty to place them at the top of the tree.'}
+                />
+              ) : (
+                <Field
+                  label="Referral code"
+                  value={codeInput}
+                  inputMode="numeric"
+                  autoComplete="off"
+                  onChange={(e) => setCodeInput(e.target.value)}
+                  placeholder="e.g. 482913"
+                  error={codeState === 'bad' ? codeMsg : undefined}
+                  hint={
+                    codeState === 'checking'
+                      ? 'Checking…'
+                      : code
+                        ? `Belongs to ${personLabel(code.owner)} · ${code.membership.role.title}. ${personLabel(user || code.owner)} will be placed under them.`
+                        : 'The code of the person they should report to. We check it exists and can onboard this role.'
+                  }
+                />
+              )}
+            </>
           ) : null}
           <TextArea label="Note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Why this person, for the approver and the audit trail." />
+          <label className="perm-check">
+            <input type="checkbox" checked={approveNow} onChange={(e) => setApproveNow(e.target.checked)} />
+            <span>
+              <strong>Approve now</strong>
+              <div className="muted">
+                Activate the membership immediately instead of sending it to the upline for approval. Only works if you are allowed to approve this placement yourself.
+              </div>
+            </span>
+          </label>
           <div className="form-actions">
-            <Button type="submit" loading={busy} disabled={!user || !role}>
-              Send
+            <Button type="submit" loading={busy} disabled={!user || !role || codeState === 'checking'}>
+              {approveNow ? 'Assign now' : 'Send for approval'}
             </Button>
             <Button variant="ghost" type="button" onClick={onClose}>
               Close

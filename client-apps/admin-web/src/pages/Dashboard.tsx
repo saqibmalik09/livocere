@@ -157,7 +157,7 @@ export function DashboardPage() {
             <span>Acting as</span>
             <strong>
               {active.role_title}
-              <em className="overview-stat-new"> · {active.role_code}</em>
+              <em className="overview-stat-new"> · {active.role_slug}</em>
             </strong>
           </button>
         ) : hasMembership ? (
