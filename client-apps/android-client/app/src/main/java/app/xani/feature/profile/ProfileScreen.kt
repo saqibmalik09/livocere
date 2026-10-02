@@ -359,6 +359,7 @@ fun ProfileScreen(
                         route = ProfileRoute.Roles
                     }
                     "moderation" -> route = ProfileRoute.Moderation
+                    "find_friends" -> route = ProfileRoute.FindFriends
                 }
             },
         )
@@ -464,6 +465,10 @@ fun ProfileScreen(
                 startRequestId = roleRequestId,
             )
             ProfileRoute.Moderation -> ModerationScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
+            )
+            ProfileRoute.FindFriends -> FindFriendsScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
             )

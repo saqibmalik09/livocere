@@ -84,6 +84,7 @@ const NAV: NavEntry[] = [
       { to: '/roles', label: 'Roles', perm: 'roles.view' },
       { to: '/permissions', label: 'Permissions', perm: 'admin.manage_permissions' },
       { to: '/feature-access', label: 'Feature access', perm: 'access.manage_features' },
+      { to: '/contact-sync', label: 'Contact sync', perm: 'contacts.view_sync' },
       { to: '/audit', label: 'Audit trail', perm: 'audit.view' },
     ],
   },

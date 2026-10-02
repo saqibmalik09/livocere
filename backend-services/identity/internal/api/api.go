@@ -16,6 +16,7 @@ import (
 	"xani.dev/identity/internal/broadcast"
 	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/chat"
+	"xani.dev/identity/internal/contacts"
 	"xani.dev/identity/internal/games"
 	"xani.dev/identity/internal/levels"
 	"xani.dev/identity/internal/live"
@@ -46,6 +47,7 @@ type handlers struct {
 	roles    *roles.Service
 	store    *store.Store
 	hub      *live.Hub
+	contacts *contacts.Service // nil: find-friends routes answer 503
 	ids      func() int64
 	// mediaBase is the public prefix clients put in front of relative media
 	// keys; reported in /v1/config, never stored in a row.
@@ -75,6 +77,7 @@ type Deps struct {
 	Roles          *roles.Service
 	Store          *store.Store
 	Hub            *live.Hub
+	Contacts       *contacts.Service
 	IDs            func() int64
 	MediaBase      string
 	WebBase        string
@@ -87,7 +90,8 @@ func New(d Deps) http.Handler {
 	h := &handlers{
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
 		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, stories: d.Stories, covers: d.LiveCovers,
-		gifts: d.GiftAssets, levels: d.Levels, roles: d.Roles, store: d.Store, hub: d.Hub, ids: d.IDs,
+		gifts: d.GiftAssets, levels: d.Levels, roles: d.Roles, store: d.Store, hub: d.Hub,
+		contacts: d.Contacts, ids: d.IDs,
 		mediaBase: d.MediaBase, webBase: strings.TrimRight(d.WebBase, "/"),
 		reconnectGrace: d.ReconnectGrace,
 	}
@@ -260,6 +264,14 @@ func New(d Deps) http.Handler {
 	// client's own id, so a retried send never doubles a bubble.
 	// chat.use gates the whole module: the Roles screen decides which roles
 	// have chat at all, and a direct deny takes it from one account.
+	// Find friends: opt-in contact matching. No special role — consent is the
+	// gate. Uploads are many small batches, so they use the typing budget.
+	get("/v1/contacts/sync", readLimit, h.authed(h.contactsSyncGet))
+	post("/v1/contacts/sync", loginLimit, h.authed(h.contactsSyncSet))
+	post("/v1/contacts/gallery", loginLimit, h.authed(h.contactsGallery))
+	post("/v1/contacts/upload", typeLimit, h.authed(h.contactsUpload))
+	get("/v1/contacts/matches", readLimit, h.authed(h.contactsMatches))
+
 	post("/v1/chats/direct", loginLimit, h.authed(h.requirePerm(permChatUse, h.chatOpen)))
 	get("/v1/chats", readLimit, h.authed(h.requirePerm(permChatUse, h.chatInbox)))
 	get("/v1/chats/{id}", readLimit, h.authed(h.requirePerm(permChatUse, h.chatGet)))
@@ -499,6 +511,8 @@ func New(d Deps) http.Handler {
 	post("/v1/admin/feature-access/roles", loginLimit, h.authed(h.requirePerm("access.manage_features", h.featureAccessRole)))
 	get("/v1/admin/feature-access/users/{id}", readLimit, h.authed(h.requirePerm("access.manage_features", h.featureAccessUser)))
 	post("/v1/admin/feature-access/users/{id}", loginLimit, h.authed(h.requirePerm("access.manage_features", h.featureAccessUserSet)))
+	// Find-friends directory: status and counts only, never contacts.
+	get("/v1/admin/contact-sync", readLimit, h.authed(h.requirePerm("contacts.view_sync", h.contactSyncAdminList)))
 	post("/v1/admin/users/{id}/wallet", loginLimit, h.authed(h.requirePerm("finance.adjust_wallet", h.adminUserWallet)))
 	get("/v1/admin/users/{id}/devices", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserDevices)))
 	get("/v1/admin/users/{id}/posts", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserPosts)))

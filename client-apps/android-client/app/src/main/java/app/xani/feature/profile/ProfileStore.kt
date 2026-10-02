@@ -93,6 +93,7 @@ enum class ProfileRoute {
     Terms,
     Roles,
     Moderation,
+    FindFriends,
 }
 
 /** One grid cell. [views] doubles as the searchable label; [likes] is the count shown. */

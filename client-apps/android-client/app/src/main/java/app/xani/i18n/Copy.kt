@@ -586,6 +586,16 @@ class Copy(private val lang: String) {
         const val ModBlocked = "mod.blocked"
         const val ModUnblock = "mod.unblock"
         const val ModSaved = "mod.saved"
+        const val FindFriendsTitle = "ff.title"
+        const val FindFriendsSub = "ff.sub"
+        const val FindFriendsEnable = "ff.enable"
+        const val FindFriendsEnableHint = "ff.enable_hint"
+        const val FindFriendsSyncing = "ff.syncing"
+        const val FindFriendsPermission = "ff.permission"
+        const val FindFriendsOpenSettings = "ff.open_settings"
+        const val FindFriendsResults = "ff.results"
+        const val FindFriendsEmpty = "ff.empty"
+        const val FindFriendsPrivacy = "ff.privacy"
         const val RolesTitle = "roles.title"
         const val RolesTabMine = "roles.tab_mine"
         const val RolesTabRequests = "roles.tab_requests"
@@ -1513,6 +1523,16 @@ private val En = mapOf(
     Copy.BlockedLiveHint to "They can't join your live broadcasts.",
     Copy.BlockedEmpty to "No blocked accounts",
     Copy.ModTitle to "Moderation",
+    Copy.FindFriendsTitle to "Find friends",
+    Copy.FindFriendsSub to "Find people you know who are already here.",
+    Copy.FindFriendsEnable to "Find friends from contacts",
+    Copy.FindFriendsEnableHint to "We match using one-way encrypted phone numbers. Your contacts are never shown to anyone and are never stored — only you see your matches.",
+    Copy.FindFriendsSyncing to "Matching your contacts in the background…",
+    Copy.FindFriendsPermission to "Allow contacts access so we can find people you know.",
+    Copy.FindFriendsOpenSettings to "Open settings",
+    Copy.FindFriendsResults to "People you may know",
+    Copy.FindFriendsEmpty to "No matches yet. We'll keep looking as more people join.",
+    Copy.FindFriendsPrivacy to "Turning this off deletes everything we matched for you.",
     Copy.ModSearchHint to "Search id, username or name",
     Copy.ModSearchEmpty to "No accounts match that.",
     Copy.ModCapture to "Screen capture",

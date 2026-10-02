@@ -135,6 +135,10 @@ internal fun ProfileDrawer(
                     // Org chart: one node over two.
                     ProfileIco.Path("M12 3v5m0 0H7a2 2 0 00-2 2v2m7-4h5a2 2 0 012 2v2M5 12v3m14-3v3M3 15h4v6H3zm14 0h4v6h-4zM10 15h4v6h-4zM12 12v3", Color(0xFF555555))
                 }
+                DrawerRow(copy.t(Copy.FindFriendsTitle), onClick = { onAction("find_friends") }) {
+                    // Two people: find friends.
+                    ProfileIco.Path("M17 20h5v-2a4 4 0 00-3-3.87M9 20H4v-2a4 4 0 013-3.87m6-1.13a4 4 0 10-4-4 4 4 0 004 4zm6 0a3 3 0 10-2-5.24", Color(0xFF555555))
+                }
                 // The in-app moderation screen, only for accounts whose role (or
                 // direct grant) carries it. The server enforces regardless.
                 if (Xani.session.can("mod.app_users") || Xani.session.can("screen.capture.manage")) {

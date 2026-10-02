@@ -1,7 +1,11 @@
 // Package config bootstraps the identity service from environment variables.
+
 // Env only bootstraps process-level facts (DB address, keys, cell identity).
+
 // Product configuration (app name, device limits, provider client IDs) lives
+
 // in app_settings and is dashboard-editable at runtime.
+
 package config
 
 import (
@@ -13,18 +17,22 @@ import (
 )
 
 // Config is the process configuration.
+
 type Config struct {
 	Addr       string // listen address, e.g. ":8081"
 	DBURL      string // postgres://...
 	PasetoSeed string // 32-byte hex Ed25519 seed
 	CellID     int
 	WorkerID   int
+
 	// GoogleClientIDs seeds auth.google_client_ids when the DB value is empty.
 	GoogleClientIDs string
-	// EchoCodes returns verification codes in API responses and logs them.
+
+	// EchoCodes returns verification codes in API responses and logs.
 	// It is an env flag, not a database setting, so it cannot be turned on in
 	// production by editing app_settings.
 	EchoCodes bool
+
 	// WebBase is the public site a shared link points at
 	// (https://smilee.online). Apps build profile and post links from it, so
 	// it is deployment truth, never a constant in a client.
@@ -40,36 +48,38 @@ type Config struct {
 // Every value is optional. Without TURN, calls connect only on open networks;
 // without an SFU, one-to-one still works and group/live answer 503. Both are
 // logged once at start so the gap is visible, never silent.
+
 type RTCConfig struct {
-	StunURLs    []string
-	TurnHost    string
-	TurnSecret  string // coturn static-auth-secret
-	TurnTLSPort int
-	TurnTTLMin  int
-
-	SFUURL    string // wss://sfu.example.com
-	SFUKey    string
-	SFUSecret string
-
+	StunURLs          []string
+	TurnHost          string
+	TurnSecret        string // coturn static-auth-secret
+	TurnTLSPort       int
+	TurnTTLMin        int
+	SFUURL            string // wss://sfu.example.com
+	SFUKey            string
+	SFUSecret         string
 	RingTimeoutSec    int
 	ReconnectGraceSec int
 	MaxCallHours      int
 	MaxParticipants   int
-
-	LiveHLSBase   string // https://cdn.example.com/live
-	LiveSFUSeats  int
-	LiveMaxGuests int
+	LiveHLSBase       string // https://cdn.example.com/live
+	LiveSFUSeats      int
+	LiveMaxGuests     int
 }
 
 // MediaConfig selects the object store and the processing pool.
 //
 // Storage is a process fact (where bytes go), so it is env, not app_settings.
+
 // MEDIA_STORE=fs serves from a directory nginx exposes at MEDIA_PUBLIC_BASE;
+
 // MEDIA_STORE=s3 works with MinIO, DigitalOcean Spaces, R2 or AWS.
+
 type MediaConfig struct {
-	Store      string // "fs" | "s3"
-	FSRoot     string // fs: directory nginx serves at PublicBase
+	Store       string // "fs" | "s3"
+	FSRoot      string // fs: directory nginx serves at PublicBase
 	PublicBase string // e.g. https://api.example.com/media or https://cdn.example.com
+
 	S3Endpoint string
 	S3Bucket   string
 	S3Prefix   string // folder inside a shared bucket, e.g. "xani"
@@ -84,23 +94,24 @@ type MediaConfig struct {
 	FFprobe       string
 	FFmpegThreads int
 	FFmpegPreset  string
-
-	MaxVideoMB      int64
+	MaxVideoMB    int64
 	MaxVideoSeconds int
 	MaxImageMB      int64
 }
 
 // Load reads and validates configuration from the environment.
+
 func Load() (Config, error) {
 	cfg := Config{
-		Addr:            getenv("IDENTITY_ADDR", ":8081"),
-		DBURL:           os.Getenv("IDENTITY_DB_URL"),
-		PasetoSeed:      os.Getenv("PASETO_SEED"),
-		CellID:          getint("CELL_ID", 0),
-		WorkerID:        getint("WORKER_ID", 0),
+		Addr:           getenv("IDENTITY_ADDR", ":8081"),
+		DBURL:          os.Getenv("IDENTITY_DB_URL"),
+		PasetoSeed:     os.Getenv("PASETO_SEED"),
+		CellID:         getint("CELL_ID", 0),
+		WorkerID:       getint("WORKER_ID", 0),
 		GoogleClientIDs: os.Getenv("GOOGLE_CLIENT_IDS"),
-		EchoCodes:       os.Getenv("AUTH_ECHO_CODES") == "1",
-		WebBase:         strings.TrimRight(os.Getenv("APP_WEB_URL"), "/"),
+		EchoCodes:      os.Getenv("AUTH_ECHO_CODES") == "1",
+		WebBase:        strings.TrimRight(os.Getenv("APP_WEB_URL"), "/"),
+
 		Media: MediaConfig{
 			Store:           getenv("MEDIA_STORE", "fs"),
 			FSRoot:          getenv("MEDIA_FS_ROOT", "/var/lib/xani/media"),
@@ -122,6 +133,7 @@ func Load() (Config, error) {
 			MaxVideoSeconds: getint("MEDIA_MAX_VIDEO_SECONDS", 600),
 			MaxImageMB:      int64(getint("MEDIA_MAX_IMAGE_MB", 500)),
 		},
+
 		RTC: RTCConfig{
 			StunURLs:          getlist("RTC_STUN_URLS", "stun:stun.l.google.com:19302"),
 			TurnHost:          os.Getenv("RTC_TURN_HOST"),
@@ -140,27 +152,37 @@ func Load() (Config, error) {
 			LiveMaxGuests:     getint("RTC_LIVE_MAX_GUESTS", 4),
 		},
 	}
+
 	if cfg.DBURL == "" {
 		return cfg, errors.New("IDENTITY_DB_URL is required")
 	}
+
 	if cfg.PasetoSeed == "" {
 		return cfg, errors.New("PASETO_SEED is required (run: identity keygen)")
 	}
+
 	switch cfg.Media.Store {
 	case "fs":
 		if cfg.Media.PublicBase == "" {
 			return cfg, errors.New("MEDIA_PUBLIC_BASE is required (the URL nginx serves MEDIA_FS_ROOT at)")
 		}
+
 	case "s3":
-		if cfg.Media.S3Endpoint == "" || cfg.Media.S3Bucket == "" || cfg.Media.S3Access == "" || cfg.Media.S3Secret == "" {
+		if cfg.Media.S3Endpoint == "" ||
+			cfg.Media.S3Bucket == "" ||
+			cfg.Media.S3Access == "" ||
+			cfg.Media.S3Secret == "" {
 			return cfg, errors.New("MEDIA_S3_ENDPOINT, MEDIA_S3_BUCKET, MEDIA_S3_ACCESS_KEY and MEDIA_S3_SECRET_KEY are required for MEDIA_STORE=s3")
 		}
+
 		if cfg.Media.PublicBase == "" {
 			return cfg, errors.New("MEDIA_PUBLIC_BASE is required (bucket or CDN URL)")
 		}
+
 	default:
 		return cfg, errors.New("MEDIA_STORE must be fs or s3")
 	}
+
 	return cfg, nil
 }
 
@@ -172,14 +194,17 @@ func getenv(key, def string) string {
 }
 
 // getlist reads a comma-separated list; blanks are dropped.
+
 func getlist(key, def string) []string {
 	raw := getenv(key, def)
 	var out []string
+
 	for _, v := range strings.Split(raw, ",") {
 		if v = strings.TrimSpace(v); v != "" {
 			out = append(out, v)
 		}
 	}
+
 	return out
 }
 
@@ -189,5 +214,6 @@ func getint(key string, def int) int {
 			return n
 		}
 	}
+
 	return def
 }

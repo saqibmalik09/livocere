@@ -57,6 +57,9 @@ const AccountDevicesPage = lazy(() =>
 const FeatureAccessPage = lazy(() =>
   import('./pages/FeatureAccess').then((m) => ({ default: m.FeatureAccessPage })),
 )
+const ContactSyncPage = lazy(() =>
+  import('./pages/ContactSync').then((m) => ({ default: m.ContactSyncPage })),
+)
 const GiftsPage = lazy(() => import('./pages/Gifts').then((m) => ({ default: m.GiftsPage })))
 const StickersPage = lazy(() => import('./pages/Stickers').then((m) => ({ default: m.StickersPage })))
 const BannersPage = lazy(() => import('./pages/Banners').then((m) => ({ default: m.BannersPage })))
@@ -382,6 +385,14 @@ function AppRoutes() {
             element={
               <RequirePerm perm="access.manage_features">
                 <FeatureAccessPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="contact-sync"
+            element={
+              <RequirePerm perm="contacts.view_sync">
+                <ContactSyncPage />
               </RequirePerm>
             }
           />

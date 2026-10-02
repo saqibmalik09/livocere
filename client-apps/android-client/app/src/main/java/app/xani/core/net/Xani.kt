@@ -125,6 +125,9 @@ object Xani {
     /** In-app moderation: capture grants, mic, warnings, block/unblock. */
     val mod: ModApi get() = ModApi(api)
 
+    /** Find friends: opt-in contact matching (hashes only, never raw contacts). */
+    val contacts: ContactsApi get() = ContactsApi(api)
+
     fun init(context: Context, googleProvider: GoogleIdTokenProvider = NoGoogleSignIn) {
         if (initialized) return
         synchronized(this) {
@@ -147,6 +150,7 @@ object Xani {
             CallController.attach(app)
             LiveSession.attach(app)
             PushRegistrar.attach(app)
+            ContactSync.attach(app)
             initialized = true
         }
         session.restore()

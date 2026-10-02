@@ -27,6 +27,7 @@ import (
 	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/chat"
 	"xani.dev/identity/internal/config"
+	"xani.dev/identity/internal/contacts"
 	"xani.dev/identity/internal/games"
 	"xani.dev/identity/internal/levels"
 	"xani.dev/identity/internal/live"
@@ -304,6 +305,13 @@ func serve() error {
 		MediaBase: cfg.Media.PublicBase,
 	}
 
+	// Find friends: privacy-preserving contact matching (hashes only). The
+	// one-time backfill of existing accounts' own-number hashes runs in the
+	// background so phones registered before this deploy become discoverable
+	// without a request-path cost.
+	contactsSvc := contacts.New(st, cfg.ContactsPepper)
+	go contactsSvc.Backfill(ctx)
+
 	server := &http.Server{
 		Addr: cfg.Addr,
 		Handler: api.New(api.Deps{
@@ -311,6 +319,7 @@ func serve() error {
 			Games: gamesSvc, Calls: callSvc, Live: liveSvc, Stories: storySvc, LiveCovers: covers, GiftAssets: giftAssets,
 			Store: st, IDs: ids.Next, Hub: hub, MediaBase: cfg.Media.PublicBase, WebBase: cfg.WebBase, Levels: levelSvc,
 			Roles:          rolesSvc,
+			Contacts:       contactsSvc,
 			ReconnectGrace: time.Duration(rtc.ReconnectGraceSec) * time.Second,
 		}),
 		// Header read stays tight so slowloris cannot hold sockets open.
