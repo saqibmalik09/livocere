@@ -25,6 +25,7 @@ enum CopyKey: String {
     case createRoomSize, createSeats, createSeatsHint, createChipCode, createChipAma, createChipStudy
     case createSaved, createEndLive
     case createFlashOn, createFlashOff, createTimer, createGrid, createSpeed, createBeauty
+    case createLooks, createBackground, createMasks, createEffects, createLensOff, createBgBlur, createBannerPhoto
     case createSeatLayout, createOrderSeats, createOrderSeatsHint, createSeatHost, createSeatCount, createDone
     case createLiveVideoTitle, createLiveAudioTitle, createLiveVideoSub, createLiveAudioSub
     case createAudioRoomLabel, createAudioRoomSub, createBanner, createTitleField, createLiveTitleHint
@@ -184,11 +185,13 @@ private let En: [CopyKey: String] = [
     .create5m: "5m", .create60s: "60s", .create15s: "15s",
     .createCover: "Cover image", .createCoverHint: "Select and preview a cover",
     .createLiveHint: "Weekend coding session & Q&A", .createVideo: "Video", .createAudioOnly: "Audio",
-    .createRoomSize: "Room size", .createSeats: "Custom number of seats", .createSeatsHint: "Enter number (max 35)",
+    .createRoomSize: "Room size", .createSeats: "Custom number of seats", .createSeatsHint: "Enter number (max 45)",
     .createChipCode: "Coding live", .createChipAma: "Ask me anything", .createChipStudy: "Study with me",
     .createSaved: "Saved", .createEndLive: "End LIVE",
     .createFlashOn: "Flash On", .createFlashOff: "Flash Off", .createTimer: "Timer",
     .createGrid: "Grid", .createSpeed: "Speed", .createBeauty: "Beauty",
+    .createLooks: "Looks", .createBackground: "Background", .createMasks: "Masks",
+    .createEffects: "Effects", .createLensOff: "Off", .createBgBlur: "Blur", .createBannerPhoto: "Photo",
     .createSeatLayout: "Seat layout", .createOrderSeats: "Order seats",
     .createOrderSeatsHint: "Drag a seat into a slot. Empty slots stay open.", .createSeatHost: "Host",
     .createSeatCount: "{n} seats", .createDone: "Done",
@@ -196,7 +199,7 @@ private let En: [CopyKey: String] = [
     .createLiveVideoSub: "You'll be visible on camera.", .createLiveAudioSub: "Listeners join to hear you speak.",
     .createAudioRoomLabel: "Audio Room", .createAudioRoomSub: "Live voice with speakers & audience",
     .createBanner: "Listing Banner", .createTitleField: "Title", .createLiveTitleHint: "What's your live about?",
-    .createSpeakerSeats: "Speaker Seats", .createCustom: "Custom", .createSeatsMax: "max 35",
+    .createSpeakerSeats: "Speaker Seats", .createCustom: "Custom", .createSeatsMax: "max 45",
     .createAudience: "Audience", .createAudiencePublic: "Public", .createAudienceFriends: "Friends",
     .createAudiencePrivate: "Private", .createAudiencePublicSub: "Everyone",
     .createAudienceFriendsSub: "Following", .createAudiencePrivateSub: "Password",

@@ -474,7 +474,7 @@ type StartInput struct {
 	Audience string
 	// Password is required for a private room; viewers must present it to join.
 	Password string
-	// Seats: audio room seat count, host included (2..35; 0 = default).
+	// Seats: audio room seat count, host included (2..45; 0 = default).
 	Seats int
 	// Requests: video room — may viewers ask to co-host? nil = yes.
 	Requests *bool

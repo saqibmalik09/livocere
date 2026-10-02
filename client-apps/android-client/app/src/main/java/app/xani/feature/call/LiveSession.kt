@@ -279,7 +279,7 @@ object LiveSession {
         coverUrl: String = "",
         audience: String = "public",
         password: String = "",
-        /** Audio: seats including the host (2..35). */
+        /** Audio: seats including the host (2..45). */
         seats: Int = 0,
         /** Video: viewers may ask to co-host. */
         requests: Boolean = true,
@@ -679,7 +679,7 @@ object LiveSession {
     fun setSeats(n: Int) {
         val ui = _state.value ?: return
         if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over) return
-        val want = n.coerceIn(2, 35)
+        val want = n.coerceIn(2, StageData.AudioSeatMax)
         if (want == ui.stage.seats) return
         val mine = session
         scope.launch {

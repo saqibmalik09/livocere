@@ -4,19 +4,23 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -35,11 +39,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -69,13 +71,9 @@ import app.xani.ui.vector.stroke
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /**
- * The stage, drawn: co-host tiles in a video room, the seat circle in an
+ * The stage, drawn: co-host tiles in a video room, the seat grid in an
  * audio room, and the sheets around them. Everything here takes the
  * immutable [StageData] snapshot and nothing else that moves, so a frame
  * that changes one seat recomposes that seat — the chat, the picture and
@@ -472,10 +470,10 @@ internal fun SeatsSheet(
             Row(Modifier.padding(top = rdp(18)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(18))) {
                 StepButton("−", enabled = stage.seats > maxOf(2, occupied + 1)) { onSeats(stage.seats - 1) }
                 XaniText(copy.t(Copy.LiveSeatsCount, "n" to "${stage.seats}"), Type.LabelBold, color = Color.White, fontSizeOverride = 22f)
-                StepButton("+", enabled = stage.seats < 35) { onSeats(stage.seats + 1) }
+                StepButton("+", enabled = stage.seats < StageData.AudioSeatMax) { onSeats(stage.seats + 1) }
             }
             Row(Modifier.padding(top = rdp(16)), horizontalArrangement = Arrangement.spacedBy(rdp(8))) {
-                listOf(4, 8, 12, 16, 24, 35).forEach { n ->
+                listOf(6, 12, 18, 24, 36, 45).forEach { n ->
                     val on = n == stage.seats
                     Box(
                         Modifier
@@ -503,15 +501,13 @@ private fun StepButton(glyph: String, enabled: Boolean, onClick: () -> Unit) {
     ) { XaniText(glyph, Type.LabelBold, color = Color.White.copy(alpha = if (enabled) 1f else 0.3f), fontSizeOverride = 20f) }
 }
 
-// ─── audio: the seat circle ──────────────────────────────────────────────────
+// ─── audio: the seat grid ────────────────────────────────────────────────────
 
 /**
- * Seats around the host: seat 0 in the middle, the rest on one to three
- * rings, seat 1 at the left going clockwise. Empty seats are dashed boxes a
- * viewer taps to sit; a taken seat is that person's box (picture in the
- * middle, 💎 top-right, name under, mic bottom-left). Laid out with a custom
- * Layout: every box is measured once at a fixed size and placed by angle,
- * so 35 seats cost 35 placements and no nested rows.
+ * Host is seat 0 at the top-left. Guests follow in order, left → right,
+ * then the next row — 6 across when the cell stays ≥ 52 dp, otherwise 5.
+ * Empty seats are dashed boxes a viewer taps to sit. The grid scrolls
+ * inside the leftover height so 45 seats never shove chat off screen.
  */
 @Composable
 internal fun AudioStage(
@@ -521,83 +517,55 @@ internal fun AudioStage(
     light: Boolean = false,
     onSeat: (seat: Int, member: StageMemberData?) -> Unit,
 ) {
-    val total = stage.seats.coerceIn(1, 35)
-    val guestsN = total - 1
+    val total = stage.seats.coerceIn(1, StageData.AudioSeatMax)
     val bySeat = remember(stage.members) { stage.members.associateBy { it.seat } }
-    val rings = ringPlan(guestsN)
-    // Box size follows the crowd: eight around the host draw large, thirty-five draw small.
-    val boxDp = when {
-        guestsN <= 8 -> 68
-        guestsN <= 20 -> 56
-        else -> 46
-    }
-    val box = rdp(boxDp)
-    val boxH = rdp((boxDp * 1.32f).roundToInt())
-    val hostBox = rdp((boxDp * 1.12f).roundToInt())
-
-    Layout(
-        modifier = modifier,
-        content = {
-            // Child 0: the host. Children 1..guestsN: seats in order.
-            SeatBox(bySeat[0], seat = 0, size = hostBox, copy = copy, light = light, onTap = { onSeat(0, bySeat[0]) })
-            for (i in 1..guestsN) {
-                key(i) {
-                    SeatBox(bySeat[i], seat = i, size = box, copy = copy, light = light, onTap = { onSeat(i, bySeat[i]) })
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val gap = rdp(8)
+        val cols = audioColumns(maxWidth, gap)
+        val cellW = (maxWidth - gap * (cols - 1)) / cols
+        val cellH = cellW * 1.28f
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = maxHeight)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(gap),
+        ) {
+            val rows = (total + cols - 1) / cols
+            for (row in 0 until rows) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    for (col in 0 until cols) {
+                        val seat = row * cols + col
+                        if (seat < total) {
+                            key(seat) {
+                                Box(Modifier.weight(1f).height(cellH)) {
+                                    SeatBox(
+                                        bySeat[seat],
+                                        seat = seat,
+                                        size = cellW,
+                                        copy = copy,
+                                        light = light,
+                                        onTap = { onSeat(seat, bySeat[seat]) },
+                                    )
+                                }
+                            }
+                        } else {
+                            Spacer(Modifier.weight(1f).height(cellH))
+                        }
+                    }
                 }
             }
-        },
-    ) { measurables, constraints ->
-        val w = constraints.maxWidth
-        val boxPx = box.roundToPx()
-        val boxHPx = boxH.roundToPx()
-        val hostPx = hostBox.roundToPx()
-        val hostHPx = (hostPx * 1.32f).roundToInt()
-        // Ring radii: the first clears the host; each next ring one box further
-        // out; everything scaled down so the outer ring stays inside the width.
-        val nominal = FloatArray(rings.size) { k -> hostPx * 0.75f + boxHPx * 0.85f + k * boxHPx * 1.02f }
-        val maxR = (w / 2f - boxPx / 2f - 4.dp.roundToPx())
-        val scale = if (rings.isEmpty()) 1f else minOf(1f, maxR / nominal.last())
-        val radii = FloatArray(rings.size) { nominal[it] * scale }
-        val outer = if (rings.isEmpty()) hostHPx / 2f else radii.last() + boxHPx / 2f
-        val h = (outer * 2 + 8.dp.roundToPx()).roundToInt().coerceAtMost(constraints.maxHeight)
-        val cx = w / 2f
-        val cy = h / 2f
-
-        val hostP = measurables[0].measure(Constraints.fixed(hostPx, hostHPx))
-        val placed = ArrayList<Pair<androidx.compose.ui.layout.Placeable, Pair<Int, Int>>>(measurables.size)
-        placed += hostP to Pair((cx - hostPx / 2f).roundToInt(), (cy - hostHPx / 2f).roundToInt())
-        var idx = 1
-        rings.forEachIndexed { k, count ->
-            val r = radii[k]
-            for (j in 0 until count) {
-                if (idx >= measurables.size) break
-                // Seat 1 sits at the left; the ring reads left → top → right → bottom.
-                val a = PI + (2 * PI * j / count)
-                val x = cx + r * cos(a).toFloat() - boxPx / 2f
-                val y = cy + r * sin(a).toFloat() - boxHPx / 2f
-                placed += measurables[idx].measure(Constraints.fixed(boxPx, boxHPx)) to Pair(x.roundToInt(), y.roundToInt())
-                idx++
-            }
-        }
-        layout(w, h) {
-            for ((p, at) in placed) p.placeRelative(at.first, at.second)
         }
     }
 }
 
-/** Seats per ring: 8, then 12, then the rest. */
-private fun ringPlan(n: Int): List<Int> {
-    if (n <= 0) return emptyList()
-    val out = ArrayList<Int>(3)
-    var left = n
-    for (cap in intArrayOf(8, 12, 15)) {
-        if (left <= 0) break
-        val take = minOf(cap, left)
-        out += take
-        left -= take
-    }
-    if (left > 0) out[out.lastIndex] += left
-    return out
+/** 6 per row when each cell stays usable; 5 on a narrow phone. */
+private fun audioColumns(maxWidth: Dp, gap: Dp): Int {
+    if (maxWidth < 80.dp) return 5
+    return if ((maxWidth - gap * 5) / 6 >= 52.dp) 6 else 5
 }
 
 /**
@@ -639,7 +607,12 @@ private fun SeatBox(
                     contentAlignment = Alignment.Center,
                 ) { XaniText("+", Type.LabelBold, color = sub, fontSizeOverride = 18f) }
                 Spacer(Modifier.height(rdp(4)))
-                XaniText("$seat", Type.Micro, color = sub, fontSizeOverride = 9f)
+                XaniText(
+                    if (seat == 0) copy.t(Copy.LivePeopleHost) else "$seat",
+                    Type.Micro,
+                    color = sub,
+                    fontSizeOverride = 9f,
+                )
             }
         }
         return

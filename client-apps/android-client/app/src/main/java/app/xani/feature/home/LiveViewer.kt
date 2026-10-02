@@ -559,12 +559,8 @@ internal fun LiveViewerScreen(
                         },
                     )
                 } else if (audioRoom) {
-                    // The seats: host in the middle, guests around. An empty seat
-                    // is a door — tap it to sit; a taken one opens that person.
-                    // The stage owns whatever height is left between the chrome
-                    // and the chat, so when the keyboard rises the seats give
-                    // way and the composer stays above it, instead of the fixed
-                    // rings shoving the bar off the bottom of the screen.
+                    // The seats: host top-left, guests 1…n in a 5–6 column grid.
+                    // Empty seat is a door — tap it to sit; a taken one opens that person.
                     Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
                         AudioStage(
                             stage = stage,

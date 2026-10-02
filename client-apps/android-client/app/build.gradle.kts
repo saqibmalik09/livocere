@@ -153,6 +153,11 @@ dependencies {
     // Lottie for gift animations uploaded as JSON (SVGA has its own player).
     implementation("com.airbnb.android:lottie-compose:6.5.2")
 
+    // Bundled ML Kit: face mesh + selfie mask for Xani Lens. No download, works
+    // offline. The GPU pipeline is a no-op without these, never a crash.
+    implementation("com.google.mlkit:face-detection:16.1.7")
+    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
+
     // Installs the merged baseline profile (ours from src/main/baseline-prof.txt plus
     // the ones shipped inside the Compose artifacts) on API 26-30, where the platform
     // will not do it itself. Without this, the first run of every install interprets

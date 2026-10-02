@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.xani.core.net.StageData
 import app.xani.feature.call.rememberCallPermissions
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
@@ -135,7 +136,7 @@ internal fun CreateLiveFlow(
     val permissions = rememberCallPermissions()
 
     val resolvedSeats = when {
-        seats == -1 -> customSeats.toIntOrNull()?.coerceIn(1, 35) ?: 0
+        seats == -1 -> customSeats.toIntOrNull()?.coerceIn(1, StageData.AudioSeatMax) ?: 0
         seats != null -> seats!!
         else -> 0
     }

@@ -72,7 +72,7 @@ final class LiveSession: ObservableObject {
     }
 
     /// Start broadcasting. Fails closed with an explicit reason instead of a dead camera.
-    func goLive(video: Bool, title: String) {
+    func goLive(video: Bool, title: String, seats: Int = 0) {
         if let s = state, s.phase != .ended { return }
         session += 1
         let mine = session
@@ -80,7 +80,7 @@ final class LiveSession: ObservableObject {
         state = LiveUi(roomId: 0, role: .host, phase: .connecting, room: seed, transport: "sfu")
         hold = Task { await LiveFeed.shared.hold() }
         Task {
-            let r = await Xani.calls.liveStart(kind: video ? "video" : "audio", title: title)
+            let r = await Xani.calls.liveStart(kind: video ? "video" : "audio", title: title, seats: video ? 0 : seats)
             guard mine == session else { return }
             guard r.ok, let data = r.value else { fail(r.code == "already_live" ? "already_live" : (r.code.isEmpty ? "failed" : r.code)); return }
             update { $0.roomId = data.room.id; $0.room = data.room; $0.hlsUrl = data.hlsUrl; $0.roomCoins = data.room.giftCoins }

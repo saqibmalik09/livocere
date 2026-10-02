@@ -34,6 +34,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.viewinterop.AndroidView
+import app.xani.core.lens.Lens
+import app.xani.core.lens.LensCatalog
+import app.xani.core.lens.LensTray
 import app.xani.core.net.LiveChatData
 import app.xani.core.net.LivePersonData
 import app.xani.core.net.StageData
@@ -135,9 +138,12 @@ internal fun CreateLiveRoom(
             // from a setup the host switched back to Public.
             password = if (config.audience == LiveAudience.Private) config.password.trim() else "",
             // Audio: the seats picked on the form, host included. Video: 0.
-            seats = if (config.isVideo) 0 else config.seats.coerceIn(2, 35),
+            seats = if (config.isVideo) 0 else config.seats.coerceIn(2, StageData.AudioSeatMax),
         )
-        onDispose { LiveSession.leave() }
+        onDispose {
+            LiveSession.leave()
+            Lens.live.reset()
+        }
     }
     val viewers = live?.viewers?.toInt() ?: 0
     val micOn = live?.muted != true
@@ -167,6 +173,7 @@ internal fun CreateLiveRoom(
     var stagePerson by remember { mutableStateOf<StageMemberData?>(null) }
     // Who the gift sheet opens on (a seat tap → gift that person).
     var giftTo by remember { mutableStateOf(0L) }
+    var lensOpen by remember { mutableStateOf(false) }
     // Someone in chat: their card (tap) or the reaction row (hold); the moderators list.
     var chatUser by remember { mutableStateOf<LivePersonData?>(null) }
     var reactLine by remember { mutableStateOf<LiveChatData?>(null) }
@@ -200,9 +207,12 @@ internal fun CreateLiveRoom(
         if (chat.isNotEmpty()) listState.animateScrollToItem(chat.lastIndex)
     }
 
-    BackHandler(enabled = peopleSheet || giftSheet || stickerSheet || coHostSheet || seatsSheet || pkSheet || stagePerson != null || composing) {
-        peopleSheet = false; giftSheet = false; stickerSheet = false; coHostSheet = false; seatsSheet = false; pkSheet = false
-        stagePerson = null; composing = false
+    BackHandler(enabled = peopleSheet || giftSheet || stickerSheet || coHostSheet || seatsSheet || pkSheet || stagePerson != null || composing || lensOpen) {
+        if (lensOpen) lensOpen = false
+        else {
+            peopleSheet = false; giftSheet = false; stickerSheet = false; coHostSheet = false; seatsSheet = false; pkSheet = false
+            stagePerson = null; composing = false
+        }
     }
 
     Box(
@@ -225,6 +235,7 @@ internal fun CreateLiveRoom(
                     front = config.frontCamera,
                     enabled = active && previewOwnsCamera,
                     fallback = Color(0xFF0D0D12),
+                    lens = Lens.live,
                 )
             }
         } else if (!config.isVideo) {
@@ -469,12 +480,11 @@ internal fun CreateLiveRoom(
                     }
                 }
             } else {
-                // The seats: host in the middle, guests around, growing live.
-                // The stage takes the height left over, so the keyboard shrinks
-                // the rings rather than pushing the composer off the screen.
+                // The seats: host top-left, then 1…n in a 5–6 column grid.
+                // Leftover height is this stage (scrolls), so chat stays put.
                 Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
                     AudioStage(
-                        stage = if (stage.seats > 0) stage else stage.copy(seats = config.seats.coerceIn(2, 35)),
+                        stage = if (stage.seats > 0) stage else stage.copy(seats = config.seats.coerceIn(2, StageData.AudioSeatMax)),
                         copy = copy,
                         light = light,
                         modifier = Modifier
@@ -495,7 +505,7 @@ internal fun CreateLiveRoom(
                 state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(rdp(160))
+                    .height(if (lensOpen && config.isVideo) rdp(96) else rdp(160))
                     .padding(horizontal = rdp(12)),
                 verticalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
@@ -512,6 +522,16 @@ internal fun CreateLiveRoom(
                         onReact = { LiveSession.reactChat(m, it) },
                     )
                 }
+            }
+
+            if (lensOpen && config.isVideo) {
+                LensTray(
+                    controller = Lens.live,
+                    copy = copy,
+                    compact = true,
+                    initial = LensCatalog.Category.Background,
+                    modifier = Modifier.padding(bottom = rdp(4)),
+                )
             }
 
             Row(
@@ -594,6 +614,9 @@ internal fun CreateLiveRoom(
                         LiveTool(active = camOn, onClick = { LiveSession.toggleCamera() }) {
                             CreateIco.Cam(if (camOn) Color.White else Color.White.copy(alpha = 0.35f), rdp(18), off = !camOn)
                         }
+                        LiveTool(active = lensOpen, onClick = { lensOpen = !lensOpen }) {
+                            CreateIco.Beauty(if (lensOpen) Color.White else Color.White.copy(alpha = 0.85f), rdp(18))
+                        }
                         LiveTool(active = true, onClick = {
                             if ((live?.roomId ?: 0L) != 0L && !inPk) pkSheet = true
                         }) {
@@ -669,7 +692,7 @@ internal fun CreateLiveRoom(
 
         if (seatsSheet) {
             SeatsSheet(
-                stage = if (stage.seats > 0) stage else stage.copy(seats = config.seats.coerceIn(2, 35)),
+                stage = if (stage.seats > 0) stage else stage.copy(seats = config.seats.coerceIn(2, StageData.AudioSeatMax)),
                 copy = copy,
                 onSeats = { LiveSession.setSeats(it) },
                 onClose = { seatsSheet = false },

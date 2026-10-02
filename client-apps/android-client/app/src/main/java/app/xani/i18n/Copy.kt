@@ -387,6 +387,12 @@ class Copy(private val lang: String) {
         const val CreateGrid = "create.grid"
         const val CreateSpeed = "create.speed"
         const val CreateBeauty = "create.beauty"
+        const val CreateLooks = "create.looks"
+        const val CreateBackground = "create.background"
+        const val CreateMasks = "create.masks"
+        const val CreateEffects = "create.effects"
+        const val CreateLensOff = "create.lens_off"
+        const val CreateBgBlur = "create.bg_blur"
         const val CreateLiveVideoTitle = "create.live_video_title"
         const val CreateLiveAudioTitle = "create.live_audio_title"
         const val CreateLiveVideoSub = "create.live_video_sub"
@@ -1289,7 +1295,7 @@ private val En = mapOf(
     Copy.CreateAudioOnly to "Audio",
     Copy.CreateRoomSize to "Room size",
     Copy.CreateSeats to "Custom number of seats",
-    Copy.CreateSeatsHint to "Enter number (max 35)",
+    Copy.CreateSeatsHint to "Enter number (max 45)",
     Copy.CreateSeatLayout to "Seat layout",
     Copy.CreateOrderSeats to "Order seats",
     Copy.CreateOrderSeatsHint to "Drag a seat into a slot. Empty slots stay open.",
@@ -1307,6 +1313,12 @@ private val En = mapOf(
     Copy.CreateGrid to "Grid",
     Copy.CreateSpeed to "Speed",
     Copy.CreateBeauty to "Beauty",
+    Copy.CreateLooks to "Looks",
+    Copy.CreateBackground to "Background",
+    Copy.CreateMasks to "Masks",
+    Copy.CreateEffects to "Effects",
+    Copy.CreateLensOff to "Off",
+    Copy.CreateBgBlur to "Blur",
     Copy.CreateLiveVideoTitle to "Start a Video Live",
     Copy.CreateLiveAudioTitle to "Start an Audio Room",
     Copy.CreateLiveVideoSub to "You'll be visible on camera.",
@@ -1319,7 +1331,7 @@ private val En = mapOf(
     Copy.CreateLiveTitleHint to "What's your live about?",
     Copy.CreateSpeakerSeats to "Speaker Seats",
     Copy.CreateCustom to "Custom",
-    Copy.CreateSeatsMax to "max 35",
+    Copy.CreateSeatsMax to "max 45",
     Copy.CreateAudience to "Audience",
     Copy.CreateAudiencePublic to "Public",
     Copy.CreateAudienceFriends to "Friends",

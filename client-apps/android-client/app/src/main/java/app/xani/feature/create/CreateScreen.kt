@@ -35,7 +35,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +57,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import app.xani.core.isolate.runFeature
+import app.xani.core.lens.Lens
+import app.xani.core.lens.LensTray
 import app.xani.feature.inbox.CameraPreview
 import app.xani.feature.inbox.LocalThumb
 import app.xani.feature.inbox.TextureHolder
@@ -155,6 +159,7 @@ private fun PostStudio(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val holder = remember { TextureHolder() }
+    val lensOn by Lens.post.state.collectAsState()
     var front by rememberSaveable { mutableStateOf(false) }
     var flash by rememberSaveable { mutableStateOf(false) }
     var mode by rememberSaveable { mutableStateOf(ShootMode.Fifteen) }
@@ -177,6 +182,7 @@ private fun PostStudio(
     var elapsed by remember { mutableIntStateOf(0) }
     var gallery by remember { mutableStateOf(false) }
     val cameraNeed = active && !gallery && !textPost && composing == null
+    DisposableEffect(Unit) { onDispose { Lens.post.reset() } }
     val camPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         camOk = granted
     }
@@ -379,6 +385,7 @@ private fun PostStudio(
                 enabled = cameraNeed && camOk,
                 holder = holder,
                 fallback = Color(0xFF050510),
+                lens = Lens.post,
             )
             if (grid) GridOverlay()
             if (flash) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.08f)))
@@ -436,6 +443,11 @@ private fun PostStudio(
                     active = grid,
                     onClick = { grid = !grid },
                 ) { CreateIco.Grid(if (grid) Color.White else CreateTokens.ToolDim, rdp(28)) }
+                LabeledTool(
+                    label = copy.t(Copy.CreateBeauty),
+                    active = !lensOn.identity,
+                    onClick = { },
+                ) { CreateIco.Beauty(Color.White, rdp(28)) }
             }
         }
 
@@ -481,8 +493,14 @@ private fun PostStudio(
                     },
                     onText = { textPost = true },
                 )
-                Spacer(Modifier.height(rdp(14)))
+                Spacer(Modifier.height(rdp(10)))
             }
+            LensTray(
+                controller = Lens.post,
+                copy = copy,
+                compact = recording,
+            )
+            Spacer(Modifier.height(rdp(10)))
 
             // Figma record row: gallery pinned left, capture ring always centered.
             Box(Modifier.fillMaxWidth().padding(horizontal = rdp(28)).height(rdp(92)), contentAlignment = Alignment.Center) {

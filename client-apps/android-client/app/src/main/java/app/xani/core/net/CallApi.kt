@@ -333,6 +333,8 @@ data class StageData(
     fun at(seat: Int): StageMemberData? = members.firstOrNull { it.seat == seat }
 
     companion object {
+        /** Audio rooms: host is seat 0, then guests 1…; cap includes the host. */
+        const val AudioSeatMax = 45
         val Empty = StageData(0L, "video", 0, true, emptyList(), 0L)
         fun from(json: JSONObject?) = if (json == null) Empty else StageData(
             roomId = json.id("room_id"),
@@ -688,7 +690,7 @@ class CallApi internal constructor(private val api: ApiClient) {
         coverUrl: String = "",
         audience: String = "public",
         password: String = "",
-        /** Audio: seats including the host (2..35). Video: 0. */
+        /** Audio: seats including the host (2..45). Video: 0. */
         seats: Int = 0,
         /** Video: may viewers ask to co-host. */
         requests: Boolean = true,

@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.View
 import app.xani.core.device.DeviceClass
 import app.xani.core.isolate.runFeature
+import app.xani.core.lens.Lens
 import app.xani.feature.call.RtcLink
 import app.xani.feature.call.RtcRoom
 import com.twilio.audioswitch.AudioDevice
@@ -62,6 +63,7 @@ internal class LiveKitRoom(
     hardwareH264: Boolean,
 ) : RtcRoom {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val appCtx = app
     private val room: Room = LiveKit.create(
         app,
         options(DeviceClass.read(app), publish, hardwareH264),
@@ -72,6 +74,7 @@ internal class LiveKitRoom(
     private var localView: TextureViewRenderer? = null
     private var front = true
     private var closed = false
+    private var lensProc: LensRtcProcessor? = null
 
     init {
         scope.launch {
@@ -85,7 +88,10 @@ internal class LiveKitRoom(
             if (!ok) { listener.onLink(RtcLink.Failed); return@launch }
             if (publish) {
                 enableLocal(Track.Source.MICROPHONE)
-                if (video) enableLocal(Track.Source.CAMERA)
+                if (video) {
+                    enableLocal(Track.Source.CAMERA)
+                    attachLens()
+                }
             }
             listener.onLink(RtcLink.Connected)
             publishParticipants()
@@ -115,6 +121,13 @@ internal class LiveKitRoom(
             if (room.localParticipant.getTrackPublication(source)?.track != null) return
             delay(350L * (attempt + 1))
         }
+    }
+
+    /** Same GPU pipeline as Create, on the encoded track so every viewer sees it. */
+    private fun attachLens() {
+        val track = room.localParticipant.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack ?: return
+        val proc = lensProc ?: LensRtcProcessor(appCtx, Lens.live).also { lensProc = it }
+        runFeature(Unit) { track.restartTrack(videoProcessor = proc) }
     }
 
     private fun onEvent(e: RoomEvent) {
@@ -157,7 +170,10 @@ internal class LiveKitRoom(
 
     override fun setVideoEnabled(enabled: Boolean) {
         if (!publish) return
-        scope.launch { runFeature(Unit) { room.localParticipant.setCameraEnabled(enabled) } }
+        scope.launch {
+            runFeature(Unit) { room.localParticipant.setCameraEnabled(enabled) }
+            if (enabled) attachLens()
+        }
     }
 
     override fun switchCamera() {
@@ -194,6 +210,8 @@ internal class LiveKitRoom(
         if (closed) return
         closed = true
         scope.cancel()
+        runFeature(Unit) { lensProc?.release() }
+        lensProc = null
         runFeature(Unit) { localView?.release() }
         views.values.forEach { v -> runFeature(Unit) { v.release() } }
         views.clear()

@@ -320,8 +320,12 @@ struct CallApi {
 
     // MARK: live
 
-    func liveStart(kind: String, title: String) async -> ApiResponse<LiveStartData> {
-        await api.post("/v1/live/rooms", body: ["kind": kind, "title": title], authenticated: true, as: LiveStartData.self)
+    func liveStart(kind: String, title: String, seats: Int = 0) async -> ApiResponse<LiveStartData> {
+        var body: [String: Any] = ["kind": kind, "title": title]
+        if kind == "audio" {
+            body["seats"] = max(2, min(45, seats))
+        }
+        return await api.post("/v1/live/rooms", body: body, authenticated: true, as: LiveStartData.self)
     }
 
     func liveOpen(limit: Int = 50) async -> ApiResponse<[LiveRoomData]> {

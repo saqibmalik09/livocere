@@ -1,0 +1,307 @@
+package app.xani.core.lens
+
+/**
+ * GLSL ES 3.00 sources. Texture coordinates are bottom-left origin; every
+ * pass that samples the camera frame goes through `uTexMatrix`, which carries
+ * the SurfaceTexture transform plus our crop / rotate / mirror.
+ */
+internal object LensShaders {
+    const val VERT = """#version 300 es
+in vec2 aPos;
+in vec2 aTex;
+uniform mat4 uTexMatrix;
+out vec2 vTex;
+void main() {
+    gl_Position = vec4(aPos, 0.0, 1.0);
+    vTex = (uTexMatrix * vec4(aTex, 0.0, 1.0)).xy;
+}
+"""
+
+    const val FRAG_OES = """#version 300 es
+#extension GL_OES_EGL_image_external_essl3 : require
+precision mediump float;
+uniform samplerExternalOES uTex;
+in vec2 vTex;
+out vec4 o;
+void main() { o = texture(uTex, vTex); }
+"""
+
+    const val FRAG_2D = """#version 300 es
+precision mediump float;
+uniform sampler2D uTex;
+in vec2 vTex;
+out vec4 o;
+void main() { o = texture(uTex, vTex); }
+"""
+
+    /** 7×7 bilateral on the half-resolution frame: the skin "smooth" layer. */
+    const val FRAG_BILATERAL = """#version 300 es
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uTexel;
+uniform float uRange;
+in vec2 vTex;
+out vec4 o;
+const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+void main() {
+    vec3 c = texture(uTex, vTex).rgb;
+    float lc = dot(c, LUMA);
+    vec3 sum = vec3(0.0);
+    float wsum = 0.0;
+    float inv2r = 1.0 / (2.0 * uRange * uRange);
+    for (int y = -3; y <= 3; y++) {
+        for (int x = -3; x <= 3; x++) {
+            vec2 off = vec2(float(x), float(y)) * uTexel * 1.5;
+            vec3 s = texture(uTex, vTex + off).rgb;
+            float d = dot(s, LUMA) - lc;
+            float w = exp(-float(x * x + y * y) / 18.0) * exp(-(d * d) * inv2r);
+            sum += s * w;
+            wsum += w;
+        }
+    }
+    o = vec4(sum / max(wsum, 1e-4), 1.0);
+}
+"""
+
+    /** 9-tap gaussian, one direction per pass (`uDir` = texel × axis). */
+    const val FRAG_BLUR = """#version 300 es
+precision mediump float;
+uniform sampler2D uTex;
+uniform vec2 uDir;
+in vec2 vTex;
+out vec4 o;
+void main() {
+    vec3 c = texture(uTex, vTex).rgb * 0.2270270270;
+    c += texture(uTex, vTex + uDir * 1.3846153846).rgb * 0.3162162162;
+    c += texture(uTex, vTex - uDir * 1.3846153846).rgb * 0.3162162162;
+    c += texture(uTex, vTex + uDir * 3.2307692308).rgb * 0.0702702703;
+    c += texture(uTex, vTex - uDir * 3.2307692308).rgb * 0.0702702703;
+    o = vec4(c, 1.0);
+}
+"""
+
+    /** Temporal blend of the segmentation mask: prev × (1-k) + new × k. */
+    const val FRAG_MIX = """#version 300 es
+precision mediump float;
+uniform sampler2D uPrev;
+uniform sampler2D uNext;
+uniform float uMix;
+uniform int uFlipNext;
+in vec2 vTex;
+out vec4 o;
+void main() {
+    vec2 n = uFlipNext == 1 ? vec2(vTex.x, 1.0 - vTex.y) : vTex;
+    float a = texture(uPrev, vTex).r;
+    float b = texture(uNext, n).r;
+    o = vec4(vec3(mix(a, b, uMix)), 1.0);
+}
+"""
+
+    /** Face-anchored art, premultiplied alpha. */
+    const val VERT_STICKER = """#version 300 es
+in vec2 aPos;
+in vec2 aTex;
+out vec2 vTex;
+void main() {
+    gl_Position = vec4(aPos, 0.0, 1.0);
+    vTex = aTex;
+}
+"""
+
+    const val FRAG_STICKER = """#version 300 es
+precision mediump float;
+uniform sampler2D uTex;
+uniform float uAlpha;
+in vec2 vTex;
+out vec4 o;
+void main() { o = texture(uTex, vTex) * uAlpha; }
+"""
+
+    /**
+     * The main pass: reshape → skin → background → colour grade, in one
+     * fragment program so the frame is read once at full resolution.
+     */
+    const val FRAG_BEAUTY = """#version 300 es
+precision highp float;
+in vec2 vTex;
+out vec4 o;
+
+uniform sampler2D uSrc;
+uniform sampler2D uSmooth;
+uniform sampler2D uSeg;
+uniform sampler2D uBg;
+uniform vec2 uSize;
+
+uniform float uSmoothAmt;
+uniform float uWhiten;
+uniform float uSharpen;
+uniform float uEyes;
+uniform float uSlim;
+uniform float uGlow;
+
+uniform int uFaceCount;
+uniform vec4 uFace[3];
+uniform vec2 uEyeL[3];
+uniform vec2 uEyeR[3];
+uniform vec2 uChin[3];
+
+uniform int uBgMode;
+uniform vec3 uBgTop;
+uniform vec3 uBgBottom;
+uniform vec4 uBgRect;
+uniform float uBgEdge;
+
+uniform float uExposure;
+uniform float uContrast;
+uniform float uSaturation;
+uniform float uTemp;
+uniform float uTint;
+uniform float uFade;
+uniform float uVignette;
+uniform float uHue;
+uniform float uSplit;
+uniform float uMono;
+uniform float uGrain;
+uniform float uTime;
+uniform vec3 uShadow;
+uniform vec3 uHigh;
+
+const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+
+vec2 asp() { return vec2(uSize.x / uSize.y, 1.0); }
+
+vec2 bulge(vec2 p, vec2 c, float radius, float k) {
+    vec2 a = asp();
+    vec2 d = (p - c) * a;
+    float r = length(d) / max(radius, 1e-4);
+    if (r >= 1.0) return p;
+    float f = 1.0 - k * (1.0 - r) * (1.0 - r);
+    return c + d * f / a;
+}
+
+vec2 push(vec2 p, vec2 from, vec2 toward, float radius, float k) {
+    vec2 a = asp();
+    vec2 d = (p - from) * a;
+    float w = exp(-dot(d, d) / max(radius * radius, 1e-5));
+    return p + (from - toward) * w * k;
+}
+
+vec2 warp(vec2 uv) {
+    vec2 p = uv;
+    for (int i = 0; i < 3; i++) {
+        if (i >= uFaceCount) break;
+        vec2 el = uEyeL[i];
+        vec2 er = uEyeR[i];
+        float ie = distance(el * asp(), er * asp());
+        if (uEyes > 0.0) {
+            p = bulge(p, el, ie * 0.46, uEyes);
+            p = bulge(p, er, ie * 0.46, uEyes);
+        }
+        if (uSlim > 0.0) {
+            vec2 c = uFace[i].xy;
+            vec2 chin = uChin[i];
+            vec2 across = (el - er) * 0.62;
+            vec2 lift = (c - chin) * 0.38;
+            vec2 jawL = chin + across + lift;
+            vec2 jawR = chin - across + lift;
+            p = push(p, jawL, c, ie * 0.95, uSlim * 0.55);
+            p = push(p, jawR, c, ie * 0.95, uSlim * 0.55);
+        }
+    }
+    return p;
+}
+
+float faceMask(vec2 uv) {
+    float m = 0.0;
+    for (int i = 0; i < 3; i++) {
+        if (i >= uFaceCount) break;
+        vec2 d = (uv - uFace[i].xy) * asp();
+        vec2 r = uFace[i].zw * asp();
+        float e = length(d / max(r, vec2(1e-4)));
+        m = max(m, 1.0 - smoothstep(0.80, 1.12, e));
+    }
+    return m;
+}
+
+float skinProb(vec3 c) {
+    float y = dot(c, LUMA);
+    float cb = 0.564 * (c.b - y) + 0.5;
+    float cr = 0.713 * (c.r - y) + 0.5;
+    float m = smoothstep(0.30, 0.38, cb) * (1.0 - smoothstep(0.50, 0.57, cb))
+            * smoothstep(0.51, 0.56, cr) * (1.0 - smoothstep(0.67, 0.74, cr));
+    return clamp(m * 1.35, 0.0, 1.0);
+}
+
+float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+vec3 hueRotate(vec3 c, float h) {
+    float a = h * 6.2831853;
+    float cs = cos(a), sn = sin(a);
+    mat3 toYIQ = mat3(0.299, 0.596, 0.211, 0.587, -0.274, -0.523, 0.114, -0.322, 0.312);
+    mat3 toRGB = mat3(1.0, 1.0, 1.0, 0.956, -0.272, -1.106, 0.621, -0.647, 1.703);
+    vec3 yiq = toYIQ * c;
+    yiq.yz = mat2(cs, -sn, sn, cs) * yiq.yz;
+    return toRGB * yiq;
+}
+
+void main() {
+    vec2 uv = warp(vTex);
+    vec3 src = texture(uSrc, uv).rgb;
+    vec3 col = src;
+
+    if (uSmoothAmt > 0.0 || uSharpen > 0.0 || uWhiten > 0.0 || uGlow > 0.0) {
+        vec3 sm = texture(uSmooth, uv).rgb;
+        float region = uFaceCount > 0 ? faceMask(uv) : 0.7;
+        float skin = region * skinProb(src);
+        vec3 hp = src - sm;
+        col = mix(src, sm, min(1.0, uSmoothAmt * 1.18) * skin);
+        col += hp * (0.15 * uSmoothAmt * skin);
+        col += hp * uSharpen * 1.5 * (1.0 - skin);
+        col = mix(col, pow(max(col, vec3(0.0)), vec3(1.0 - 0.36 * uWhiten)), skin);
+        float lum = dot(col, LUMA);
+        col += skin * uGlow * 0.14 * smoothstep(0.42, 0.92, lum) * vec3(1.0, 0.93, 0.86);
+    }
+
+    if (uBgMode > 0) {
+        float a = texture(uSeg, uv).r;
+        a = smoothstep(0.5 - uBgEdge, 0.5 + uBgEdge, a);
+        vec3 bg;
+        if (uBgMode == 1) {
+            bg = texture(uBg, uv).rgb;
+        } else if (uBgMode == 2) {
+            bg = mix(uBgBottom, uBgTop, uv.y);
+        } else {
+            vec2 b = uv * uBgRect.xy + uBgRect.zw;
+            bg = texture(uBg, vec2(b.x, 1.0 - b.y)).rgb;
+        }
+        col = mix(bg, col, a);
+    }
+
+    col *= exp2(uExposure * 1.6);
+    col.r += uTemp * 0.09 + uTint * 0.04;
+    col.g -= uTint * 0.06;
+    col.b += -uTemp * 0.09 + uTint * 0.04;
+    col = (col - 0.5) * (1.0 + uContrast) + 0.5;
+    float l = dot(col, LUMA);
+    col = mix(vec3(l), col, 1.0 + uSaturation);
+    if (uHue != 0.0) col = hueRotate(col, uHue);
+    col = mix(col, vec3(dot(col, LUMA)), uMono);
+    if (uSplit > 0.0) {
+        float l2 = clamp(dot(col, LUMA), 0.0, 1.0);
+        col += uSplit * (uShadow - 0.5) * 0.6 * (1.0 - l2);
+        col += uSplit * (uHigh - 0.5) * 0.6 * l2;
+    }
+    col = col * (1.0 - uFade * 0.25) + uFade * 0.12;
+    if (uVignette > 0.0) {
+        float v = distance(uv, vec2(0.5)) * 1.41421356;
+        col *= 1.0 - uVignette * smoothstep(0.45, 1.1, v) * 0.85;
+    }
+    if (uGrain > 0.0) {
+        col += (hash(uv * uSize + uTime) - 0.5) * uGrain * 0.12;
+    }
+    o = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+"""
+}

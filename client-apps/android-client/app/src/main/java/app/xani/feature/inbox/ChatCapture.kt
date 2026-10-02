@@ -12,6 +12,9 @@ import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureRequest
+import android.util.Range
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
@@ -83,7 +86,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import app.xani.core.device.DeviceClass
 import app.xani.core.isolate.runFeature
+import app.xani.core.lens.LensCaps
+import app.xani.core.lens.LensController
+import app.xani.core.lens.LensEngine
 import app.xani.core.media.ImageLoader
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
@@ -472,10 +479,12 @@ fun CameraPreview(
     enabled: Boolean = true,
     fallback: Color = Color(0xFF1A1A1A),
     holder: TextureHolder? = null,
+    /** Xani Lens effects for this viewfinder; null previews the sensor directly. */
+    lens: LensController? = null,
 ) {
     val context = LocalContext.current
     val session = remember { Camera2Session() }
-    DisposableEffect(enabled, front) {
+    DisposableEffect(enabled, front, lens) {
         onDispose {
             if (holder != null && holder.camera === session) holder.camera = null
             session.close()
@@ -493,11 +502,11 @@ fun CameraPreview(
                 holder?.camera = session
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                        session.open(context, this@apply, front)
-                        if (w < 32 || h < 32) post { session.open(context, this@apply, front) }
+                        session.open(context, this@apply, front, lens)
+                        if (w < 32 || h < 32) post { session.open(context, this@apply, front, lens) }
                     }
                     override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                        session.open(context, this@apply, front)
+                        session.open(context, this@apply, front, lens)
                     }
                     override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
                         session.close()
@@ -510,7 +519,7 @@ fun CameraPreview(
         update = { view ->
             holder?.view = view
             holder?.camera = session
-            if (enabled && view.isAvailable) session.open(context, view, front)
+            if (enabled && view.isAvailable) session.open(context, view, front, lens)
         },
     )
 }
@@ -533,6 +542,19 @@ private class Camera2Session : VideoRecorder {
     private var sensorOrientation = 90
     private var videoSize = Size(1280, 720)
 
+    // Tuning picked from the device's own capabilities at open(). Applying a
+    // mode the HAL does not list can throw on some chips, so each is vetted.
+    private var afMode: Int? = null
+    private var aeFpsRange: Range<Int>? = null
+    private var ois = false
+    private var noiseHq = false
+    private var noiseFast = false
+    private var activeArray: android.graphics.Rect? = null
+
+    // Xani Lens: camera renders into the engine's input; the engine paints the
+    // TextureView (and the encoder). Null = raw sensor, identity blit skipped.
+    private var lensEngine: LensEngine? = null
+
     @Volatile
     private var recorder: MediaRecorder? = null
 
@@ -540,7 +562,7 @@ private class Camera2Session : VideoRecorder {
     override var recording: Boolean = false
         private set
 
-    fun open(context: Context, view: TextureView, front: Boolean) {
+    fun open(context: Context, view: TextureView, front: Boolean, lens: LensController? = null) {
         val mgr = context.getSystemService(CameraManager::class.java) ?: return
         val id = pick(mgr, front) ?: return
         val vw = view.width.coerceAtLeast(1)
@@ -548,7 +570,7 @@ private class Camera2Session : VideoRecorder {
         if (vw < 32 || vh < 32) return
         val size = chooseSize(mgr, id, vw, vh)
         val rot = view.display?.rotation ?: Surface.ROTATION_0
-        val key = "$id-${size.width}x${size.height}-$front-$rot"
+        val key = "$id-${size.width}x${size.height}-$front-$rot-${if (lens != null) "L" else "R"}"
         if (openedKey == key && device != null) {
             relayout(view)
             return
@@ -563,23 +585,44 @@ private class Camera2Session : VideoRecorder {
         sensorOrientation = runFeature(90) {
             mgr.getCameraCharacteristics(id).get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
         }
+        runFeature(Unit) {
+            val chars = mgr.getCameraCharacteristics(id)
+            val afModes = chars.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
+            afMode = when {
+                CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO in afModes -> CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+                CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE in afModes -> CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                CameraMetadata.CONTROL_AF_MODE_AUTO in afModes -> CameraMetadata.CONTROL_AF_MODE_AUTO
+                else -> null
+            }
+            aeFpsRange = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                ?.filter { it.upper in 24..30 }
+                ?.minByOrNull { it.lower }
+            ois = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+                ?.contains(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true
+            val nr = chars.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)
+            noiseHq = nr?.contains(CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY) == true
+            noiseFast = nr?.contains(CameraMetadata.NOISE_REDUCTION_MODE_FAST) == true
+            activeArray = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+        }
         videoSize = chooseVideoSize(mgr, id, size)
         val ht = HandlerThread("chat-cam").also { it.start() }
         thread = ht
         val h = Handler(ht.looper)
         handler = h
         val texture = view.surfaceTexture ?: return
-        texture.setDefaultBufferSize(size.width, size.height)
-        view.setTransform(
-            previewTransform(vw, vh, size.width, size.height, rot, sensorOrientation, front),
+        val camSurface = bindPreview(context, view, texture, size, vw, vh, rot, lens) ?: return
+        previewSurface = camSurface
+        android.util.Log.i(
+            "XaniCam",
+            "open id=$id front=$front view=${vw}x$vh buf=${size.width}x${size.height} " +
+                "sensor=$sensorOrientation rot=$rot video=$videoSize lens=${lensEngine != null} " +
+                "af=$afMode fps=$aeFpsRange ois=$ois",
         )
-        val surface = Surface(texture)
-        previewSurface = surface
         runFeature(Unit) {
             mgr.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     device = camera
-                    startPreview(camera, surface, h)
+                    startPreview(camera, camSurface, h)
                 }
                 override fun onDisconnected(camera: CameraDevice) { close() }
                 override fun onError(camera: CameraDevice, error: Int) { close() }
@@ -587,10 +630,47 @@ private class Camera2Session : VideoRecorder {
         }
     }
 
+    /**
+     * Point the camera at either the TextureView (raw) or the lens engine
+     * input. The engine already cover-crops, so the view's transform is identity
+     * when filters are in the path — applying both is the 2x–7x zoom bug.
+     */
+    private fun bindPreview(
+        context: Context,
+        view: TextureView,
+        texture: SurfaceTexture,
+        size: Size,
+        vw: Int,
+        vh: Int,
+        rot: Int,
+        lens: LensController?,
+    ): Surface? {
+        if (lens != null) {
+            val caps = LensCaps.forDevice(DeviceClass.read(context.applicationContext))
+            lens.caps = caps
+            val engine = LensEngine(context.applicationContext, lens, caps)
+            val input = engine.start(size.width, size.height, sensorOrientation, facingFront, rot)
+            if (input != null && !engine.failed) {
+                view.setTransform(Matrix())
+                engine.setPreview(texture, vw, vh)
+                lensEngine = engine
+                videoSize = engine.recordSize(vw, vh)
+                return input
+            }
+            engine.release()
+        }
+        texture.setDefaultBufferSize(size.width, size.height)
+        view.setTransform(
+            previewTransform(vw, vh, size.width, size.height, rot, sensorOrientation, facingFront),
+        )
+        return Surface(texture)
+    }
+
     private fun startPreview(camera: CameraDevice, surface: Surface, h: Handler) {
         runFeature(Unit) {
             val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                 addTarget(surface)
+                tune(this, record = false)
             }
             camera.createCaptureSession(listOf(surface), object : android.hardware.camera2.CameraCaptureSession.StateCallback() {
                 override fun onConfigured(session: android.hardware.camera2.CameraCaptureSession) {
@@ -600,6 +680,47 @@ private class Camera2Session : VideoRecorder {
                 override fun onConfigureFailed(session: android.hardware.camera2.CameraCaptureSession) = Unit
             }, h)
         }
+    }
+
+    /**
+     * 3A + image pipeline: continuous autofocus, auto exposure with a wide
+     * fps range (slower shutter in the dark → brighter), auto white balance.
+     * Each key set alone so one unsupported value never loses the rest.
+     *
+     * FOV guards: EIS is forced OFF (it crops the frame — reads as "zoomed"
+     * and the HAL turns it on by itself under TEMPLATE_RECORD), the scaler
+     * crop is pinned to the full sensor, and zoom ratio to 1.0. OIS covers
+     * shake instead; it shifts the lens and costs no pixels.
+     */
+    private fun tune(req: CaptureRequest.Builder, record: Boolean) {
+        runFeature(Unit) { req.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO) }
+        afMode?.let { runFeature(Unit) { req.set(CaptureRequest.CONTROL_AF_MODE, it) } }
+        runFeature(Unit) { req.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON) }
+        runFeature(Unit) { req.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO) }
+        runFeature(Unit) {
+            req.set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, CameraMetadata.CONTROL_AE_ANTIBANDING_MODE_AUTO)
+        }
+        aeFpsRange?.let { runFeature(Unit) { req.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) } }
+        runFeature(Unit) {
+            req.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+        }
+        activeArray?.let { runFeature(Unit) { req.set(CaptureRequest.SCALER_CROP_REGION, it) } }
+        if (Build.VERSION.SDK_INT >= 30) {
+            runFeature(Unit) { req.set(CaptureRequest.CONTROL_ZOOM_RATIO, 1.0f) }
+        }
+        if (ois) {
+            runFeature(Unit) {
+                req.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON)
+            }
+        }
+        // HQ denoise smears a live viewfinder on mid chips; it is worth the
+        // latency only on the encoded clip.
+        val nrMode = when {
+            record && noiseHq -> CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY
+            noiseFast -> CameraMetadata.NOISE_REDUCTION_MODE_FAST
+            else -> null
+        }
+        nrMode?.let { runFeature(Unit) { req.set(CaptureRequest.NOISE_REDUCTION_MODE, it) } }
     }
 
     /**
@@ -614,11 +735,22 @@ private class Camera2Session : VideoRecorder {
         val ctx = appContext ?: return false
         val rec = buildRecorder(ctx, file, withAudio) ?: return false
         recorder = rec
+        val engine = lensEngine
+        if (engine != null) {
+            engine.setRecord(rec.surface, videoSize.width, videoSize.height)
+            val ok = runFeature(false) { rec.start(); true }
+            if (ok) recording = true else {
+                engine.setRecord(null, 0, 0)
+                dropRecorder()
+            }
+            return ok
+        }
         val target = rec.surface
         val started = runFeature(false) {
             val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
                 addTarget(preview)
                 addTarget(target)
+                tune(this, record = true)
             }
             camera.createCaptureSession(
                 listOf(preview, target),
@@ -648,6 +780,7 @@ private class Camera2Session : VideoRecorder {
         val wasRecording = recording
         recording = false
         recorder = null
+        lensEngine?.setRecord(null, 0, 0)
         // stop() throws when the encoder never got a frame (a tap-length
         // "recording"); the file is then unusable and the caller is told.
         val ok = runFeature(false) { rec.stop(); true } && wasRecording
@@ -656,7 +789,7 @@ private class Camera2Session : VideoRecorder {
         val camera = device
         val preview = previewSurface
         val h = handler
-        if (camera != null && preview != null && h != null) startPreview(camera, preview, h)
+        if (lensEngine == null && camera != null && preview != null && h != null) startPreview(camera, preview, h)
         return ok
     }
 
@@ -664,6 +797,7 @@ private class Camera2Session : VideoRecorder {
         val rec = recorder ?: return
         recorder = null
         recording = false
+        lensEngine?.setRecord(null, 0, 0)
         runFeature(Unit) { rec.reset() }
         runFeature(Unit) { rec.release() }
     }
@@ -713,6 +847,12 @@ private class Camera2Session : VideoRecorder {
         val vh = view.height.coerceAtLeast(1)
         val rot = view.display?.rotation ?: displayRot
         displayRot = rot
+        val engine = lensEngine
+        if (engine != null) {
+            view.setTransform(Matrix())
+            view.surfaceTexture?.let { engine.setPreview(it, vw, vh) }
+            return
+        }
         view.setTransform(
             previewTransform(vw, vh, previewW, previewH, rot, sensorOrientation, facingFront),
         )
@@ -732,6 +872,15 @@ private class Camera2Session : VideoRecorder {
         previewSurface = null
         if (recorder != null) {
             if (recording) stopVideo() else dropRecorder()
+        }
+        val engine = lensEngine
+        lensEngine = null
+        if (engine != null) {
+            Thread({
+                runFeature(Unit) { engine.setPreview(null, 0, 0) }
+                runFeature(Unit) { engine.setRecord(null, 0, 0) }
+                engine.release()
+            }, "lens-close").start()
         }
         val cap = capture
         val dev = device
@@ -824,11 +973,14 @@ private fun bitrateFor(size: Size): Int {
 }
 
 /**
- * Camera2 → TextureView mapping. SurfaceTexture already applies sensor
- * orientation; this only undoes the view stretch and center-crops (FILL) so
- * pixels stay square. Pair with [Camera2Session.chooseSize] matching the view
- * aspect so the crop stays tiny — that is the "real 1x" look without
- * letterboxing the create / live chrome.
+ * Camera2 → TextureView mapping.
+ *
+ * TextureView has ALREADY stretched the (auto-rotated) camera stream to the
+ * view bounds before this matrix runs. The old code multiplied a buffer-pixel
+ * "cover" scale on top of that implicit stretch — scales compounded and the
+ * viewfinder looked 2x–7x zoomed. The fix: divide out the implicit per-axis
+ * stretch and reapply one uniform cover scale. Result: real 1x FOV, square
+ * pixels (no stretch), and only the thin aspect mismatch is cropped.
  */
 private fun previewTransform(
     viewW: Int,
@@ -841,27 +993,39 @@ private fun previewTransform(
 ): Matrix {
     val matrix = Matrix()
     if (viewW <= 0 || viewH <= 0 || bufW <= 0 || bufH <= 0) return matrix
+    val cx = viewW / 2f
+    val cy = viewH / 2f
 
-    val displayDeg = when (displayRotation) {
-        Surface.ROTATION_90 -> 90
-        Surface.ROTATION_180 -> 180
-        Surface.ROTATION_270 -> 270
-        else -> 0
-    }
-    // Total rotation SurfaceTexture applied so content is upright in the view.
-    val upright = if (front) {
-        (sensorOrientation + displayDeg) % 360
-    } else {
-        (sensorOrientation - displayDeg + 360) % 360
-    }
-    val srcW = if (upright == 90 || upright == 270) bufH.toFloat() else bufW.toFloat()
-    val srcH = if (upright == 90 || upright == 270) bufW.toFloat() else bufH.toFloat()
+    // Upright content size in the device's natural orientation — the stream
+    // transform has already rotated the sensor buffer for display.
+    val swap = sensorOrientation % 180 != 0
+    val uprightW = (if (swap) bufH else bufW).toFloat()
+    val uprightH = (if (swap) bufW else bufH).toFloat()
 
-    // Uniform cover scale: never stretch. Crop only when aspects differ.
-    val scale = maxOf(viewW / srcW, viewH / srcH)
-    matrix.setScale(scale, scale)
-    matrix.postTranslate((viewW - srcW * scale) * 0.5f, (viewH - srcH * scale) * 0.5f)
-    if (front) matrix.postScale(-1f, 1f, viewW / 2f, viewH / 2f)
+    when (displayRotation) {
+        Surface.ROTATION_90, Surface.ROTATION_270 -> {
+            // Display rotated against natural orientation (Camera2Basic):
+            // map the view onto the swapped buffer, cover, counter-rotate.
+            val viewRect = android.graphics.RectF(0f, 0f, viewW.toFloat(), viewH.toFloat())
+            val bufferRect = android.graphics.RectF(0f, 0f, uprightH, uprightW)
+            bufferRect.offset(cx - bufferRect.centerX(), cy - bufferRect.centerY())
+            matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
+            val scale = maxOf(viewH / uprightW, viewW / uprightH)
+            matrix.postScale(scale, scale, cx, cy)
+            matrix.postRotate(if (displayRotation == Surface.ROTATION_90) 270f else 90f, cx, cy)
+        }
+        else -> {
+            // Natural orientation (and 180): undo the implicit stretch, then
+            // one uniform scale to cover. stretch == cover on the long axis,
+            // so that axis stays 1:1 — true field of view.
+            val stretchX = viewW / uprightW
+            val stretchY = viewH / uprightH
+            val cover = maxOf(stretchX, stretchY)
+            matrix.setScale(cover / stretchX, cover / stretchY, cx, cy)
+            if (displayRotation == Surface.ROTATION_180) matrix.postRotate(180f, cx, cy)
+        }
+    }
+    if (front) matrix.postScale(-1f, 1f, cx, cy)
     return matrix
 }
 

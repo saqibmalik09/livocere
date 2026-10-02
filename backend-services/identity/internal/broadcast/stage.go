@@ -38,7 +38,7 @@ const (
 	// seat so the device keeps watching without a second door.
 	KindStageOff = "live_stage_off"
 
-	maxAudioSeats = 35 // host included
+	maxAudioSeats = 45 // host included
 	// maxVideoStage: co-hosts beside the host. Every publisher is a stream
 	// every device decodes; six pictures is where a mid-range phone stops.
 	maxVideoStage = 6
@@ -125,7 +125,7 @@ func (s *Service) SetStage(ctx context.Context, host, roomID int64, in StageInpu
 		want := *in.Seats
 		if want < 2 || want > maxAudioSeats {
 			r.pmu.Unlock()
-			return StageView{}, httpx.E(http.StatusBadRequest, "invalid_seats", "Seats must be between 2 and 35.")
+			return StageView{}, httpx.E(http.StatusBadRequest, "invalid_seats", "Seats must be between 2 and 45.")
 		}
 		top := 0
 		for _, st := range r.guests {
