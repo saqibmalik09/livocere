@@ -322,6 +322,70 @@ func (s *Service) UpdateRole(ctx context.Context, a Actor, ref string, in Update
 	return s.afterRoleWrite(ctx, a, r.ID, "role.update", before)
 }
 
+// SetFeaturePermission adds or removes ONE permission on a role, leaving the
+// rest of its set untouched. This is what the Feature access screen writes
+// when an administrator ticks "Chat" or "See Live" for a role: a narrow switch
+// that can be delegated through access.manage_features without handing over
+// the whole role editor.
+//
+// The escalation rule still holds — nobody grants what they do not hold
+// platform-wide themselves.
+func (s *Service) SetFeaturePermission(ctx context.Context, a Actor, ref, slug string, allow bool) (RoleView, error) {
+	if !a.Grants.Platform("access.manage_features") &&
+		!a.Grants.Platform("roles.manage_permissions") &&
+		!a.Grants.Platform("admin.manage_roles") {
+		return RoleView{}, errForbidden
+	}
+	perm, ok := s.ref.PermissionBySlug(strings.TrimSpace(slug))
+	if !ok {
+		return RoleView{}, httpx.E(http.StatusBadRequest, "unknown_permission", "Unknown permission: "+slug)
+	}
+	r, err := s.roleByRef(ref)
+	if err != nil {
+		return RoleView{}, err
+	}
+	if r.Status == store.RoleRetired {
+		return RoleView{}, httpx.E(http.StatusConflict, "role_retired", "A retired role cannot be edited.")
+	}
+	if allow && !a.Grants.Can(perm.ID, store.ScopeGlobal, 0) {
+		return RoleView{}, httpx.E(http.StatusForbidden, "escalation",
+			"You cannot grant "+perm.Slug+" because you do not hold it platform-wide yourself.")
+	}
+
+	// Rebuild the role's set with this one permission added or dropped, keeping
+	// every other permission's reach exactly as it was.
+	next := make([]store.PermReach, 0, len(r.Perms)+1)
+	present := false
+	for _, id := range r.Perms {
+		if id == perm.ID {
+			present = true
+			if !allow {
+				continue
+			}
+		}
+		reach := r.PermReach[id]
+		if reach < store.ReachSelf || reach > store.ReachPlatform {
+			reach = store.ReachPlatform
+		}
+		next = append(next, store.PermReach{PermissionID: id, Reach: reach})
+	}
+	if allow && !present {
+		next = append(next, store.PermReach{PermissionID: perm.ID, Reach: store.ReachPlatform})
+	}
+	if allow == present {
+		// Already in the wanted state: report it without a version bump.
+		return s.roleView(ctx, r, true), nil
+	}
+
+	before := s.roleView(ctx, r, false)
+	if err := s.st.UpdateRole(ctx, store.UpdateRoleInput{
+		ID: r.ID, Permissions: next, SetPermissions: true, ActorID: a.UserID,
+	}); err != nil {
+		return RoleView{}, wrap("set feature permission", err)
+	}
+	return s.afterRoleWrite(ctx, a, r.ID, "role.permissions", before)
+}
+
 // SetRolePermissions replaces the permission set with reach per permission.
 func (s *Service) SetRolePermissions(ctx context.Context, a Actor, ref string, perms []PermReachInput) (RoleView, error) {
 	if !a.Grants.Platform("roles.manage_permissions") && !a.Grants.Platform("admin.manage_roles") {

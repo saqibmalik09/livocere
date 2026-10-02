@@ -35,7 +35,9 @@ import androidx.compose.ui.unit.dp
 import app.xani.core.device.DeviceClass
 import app.xani.core.device.rememberReduceMotion
 import app.xani.core.net.AuthState
+import app.xani.core.net.Perm
 import app.xani.core.net.Xani
+import app.xani.core.net.can
 import app.xani.feature.notify.PushRouter
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.PersonRouter
@@ -67,6 +69,13 @@ fun HomeScreen(
     val reduceMotion = rememberReduceMotion()
 
     var lane by rememberSaveable { mutableStateOf(HomeLane.ForYou) }
+    // Live is a permission, not a given: without it the tab is not drawn, and
+    // an account sitting on the lane when it is revoked is moved off it. The
+    // grant lands on the realtime stream, so this flips while the app is open.
+    val canLive = can(Perm.LiveView)
+    LaunchedEffect(canLive) {
+        if (!canLive && lane == HomeLane.Live) lane = HomeLane.ForYou
+    }
     var muted by rememberSaveable { mutableStateOf(false) }
     var page by rememberSaveable { mutableIntStateOf(0) }
     var paused by remember { mutableStateOf(false) }
@@ -279,6 +288,7 @@ fun HomeScreen(
         if (topAlpha > 0.01f) {
             HomeTopBar(
                 lane = lane,
+                showLive = canLive,
                 onLane = {
                     lane = it
                     page = 0
@@ -385,6 +395,7 @@ fun HomeScreen(
 @Composable
 private fun HomeTopBar(
     lane: HomeLane,
+    showLive: Boolean,
     onLane: (HomeLane) -> Unit,
     onSearch: () -> Unit,
     copy: Copy,
@@ -404,12 +415,14 @@ private fun HomeTopBar(
             modifier = Modifier.align(Alignment.Center),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            LaneTab(
-                label = copy.t(Copy.HomeLive),
-                selected = lane == HomeLane.Live,
-                onClick = { onLane(HomeLane.Live) },
-                liveDot = true,
-            )
+            if (showLive) {
+                LaneTab(
+                    label = copy.t(Copy.HomeLive),
+                    selected = lane == HomeLane.Live,
+                    onClick = { onLane(HomeLane.Live) },
+                    liveDot = true,
+                )
+            }
             LaneTab(
                 label = copy.t(Copy.HomeFollowing),
                 selected = lane == HomeLane.Following,

@@ -34,7 +34,15 @@ const (
 	permCaptureManage = "screen.capture.manage"
 	permModApp        = "mod.app_users"
 	permMic           = "voice.mic"
+	permLiveView      = "live.view"
+	permGoLive        = "live.go_live"
+	permChatUse       = "chat.use"
+	permManageFeature = "access.manage_features"
 )
+
+// liveReach gates reads and joins on a specific room: watching Live, or owning
+// a broadcast. A role granted only Go Live can still operate its own room.
+var liveReach = []string{permLiveView, permGoLive}
 
 // pushAccessChanged tells every open session of this account that its grants
 // moved, so gates (FLAG_SECURE, mic buttons) update without an app restart.
@@ -134,12 +142,14 @@ func (h *handlers) modUserGet(w http.ResponseWriter, r *http.Request, _ principa
 	httpx.WriteJSON(w, http.StatusOK, "OK", out)
 }
 
-// setCaptureOverride writes the direct screen.capture row: allow opens capture
-// even when the role does not, revoke (a deny) closes it even when the role
-// allows, inherit falls back to roles. Shared with the legacy dashboard PATCH.
-func (h *handlers) setCaptureOverride(ctx context.Context, actorID, userID int64, mode string) error {
+// setFeatureOverride writes one direct permission row for one account: allow
+// opens the feature even when the role does not, revoke (a deny) closes it
+// even when the role allows, inherit drops the override so the role decides.
+// Shared by the capture route, the legacy dashboard PATCH and the Feature
+// access screen.
+func (h *handlers) setFeatureOverride(ctx context.Context, actorID, userID int64, slug, mode string) error {
 	in := auth.PermissionGrantInput{
-		UserID: userID, PermissionSlug: permCapture,
+		UserID: userID, PermissionSlug: slug,
 		ScopeType: store.ScopeGlobal, ActorID: actorID,
 	}
 	switch mode {
@@ -157,10 +167,14 @@ func (h *handlers) setCaptureOverride(ctx context.Context, actorID, userID int64
 	}
 	// Keep the legacy profile flag roughly in step for the old Accounts list;
 	// inherit leaves it alone (the role decides, the flag cannot say that).
-	if mode == "allow" || mode == "revoke" || mode == "deny" {
+	if slug == permCapture && (mode == "allow" || mode == "revoke" || mode == "deny") {
 		_ = h.store.SetAllowScreenshots(ctx, userID, mode == "allow")
 	}
 	return nil
+}
+
+func (h *handlers) setCaptureOverride(ctx context.Context, actorID, userID int64, mode string) error {
+	return h.setFeatureOverride(ctx, actorID, userID, permCapture, mode)
 }
 
 // modUserCapture: POST {"mode": "allow"|"revoke"|"inherit"}.

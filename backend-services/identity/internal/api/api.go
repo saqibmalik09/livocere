@@ -258,20 +258,22 @@ func New(d Deps) http.Handler {
 	// Sends, acks and typing run at the typing budget: they are the normal
 	// cadence of a conversation, not abuse. Each message is idempotent on the
 	// client's own id, so a retried send never doubles a bubble.
-	post("/v1/chats/direct", loginLimit, h.authed(h.chatOpen))
-	get("/v1/chats", readLimit, h.authed(h.chatInbox))
-	get("/v1/chats/{id}", readLimit, h.authed(h.chatGet))
-	get("/v1/chats/{id}/messages", readLimit, h.authed(h.chatMessages))
-	post("/v1/chats/{id}/messages", typeLimit, h.authed(h.chatSend))
-	put("/v1/chats/{id}/media", partLimit, h.authed(h.chatSendMedia))
-	post("/v1/chats/{id}/ack", typeLimit, h.authed(h.chatAck))
-	post("/v1/chats/{id}/typing", typeLimit, h.authed(h.chatTyping))
-	post("/v1/chats/{id}/settings", loginLimit, h.authed(h.chatSettings))
-	post("/v1/chats/{id}/clear", loginLimit, h.authed(h.chatClear))
-	del("/v1/chats/{id}", loginLimit, h.authed(h.chatDelete))
-	post("/v1/messages/{id}/react", typeLimit, h.authed(h.messageReact))
-	post("/v1/messages/{id}/edit", loginLimit, h.authed(h.messageEdit))
-	del("/v1/messages/{id}", loginLimit, h.authed(h.messageUnsend))
+	// chat.use gates the whole module: the Roles screen decides which roles
+	// have chat at all, and a direct deny takes it from one account.
+	post("/v1/chats/direct", loginLimit, h.authed(h.requirePerm(permChatUse, h.chatOpen)))
+	get("/v1/chats", readLimit, h.authed(h.requirePerm(permChatUse, h.chatInbox)))
+	get("/v1/chats/{id}", readLimit, h.authed(h.requirePerm(permChatUse, h.chatGet)))
+	get("/v1/chats/{id}/messages", readLimit, h.authed(h.requirePerm(permChatUse, h.chatMessages)))
+	post("/v1/chats/{id}/messages", typeLimit, h.authed(h.requirePerm(permChatUse, h.chatSend)))
+	put("/v1/chats/{id}/media", partLimit, h.authed(h.requirePerm(permChatUse, h.chatSendMedia)))
+	post("/v1/chats/{id}/ack", typeLimit, h.authed(h.requirePerm(permChatUse, h.chatAck)))
+	post("/v1/chats/{id}/typing", typeLimit, h.authed(h.requirePerm(permChatUse, h.chatTyping)))
+	post("/v1/chats/{id}/settings", loginLimit, h.authed(h.requirePerm(permChatUse, h.chatSettings)))
+	post("/v1/chats/{id}/clear", loginLimit, h.authed(h.requirePerm(permChatUse, h.chatClear)))
+	del("/v1/chats/{id}", loginLimit, h.authed(h.requirePerm(permChatUse, h.chatDelete)))
+	post("/v1/messages/{id}/react", typeLimit, h.authed(h.requirePerm(permChatUse, h.messageReact)))
+	post("/v1/messages/{id}/edit", loginLimit, h.authed(h.requirePerm(permChatUse, h.messageEdit)))
+	del("/v1/messages/{id}", loginLimit, h.authed(h.requirePerm(permChatUse, h.messageUnsend)))
 
 	// ─── authenticated: calls ──────────────────────────────────────────────
 	// Signalling only; media is peer-to-peer or on the SFU. Ring/accept/end
@@ -293,11 +295,14 @@ func New(d Deps) http.Handler {
 	// Host publishes to the SFU; viewers get an SFU seat while they last and
 	// the CDN manifest after. Joins are the thundering-herd route when a big
 	// host goes live, so they run at the typing budget.
-	put("/v1/live/cover", loginLimit, h.authed(h.liveCover))
-	post("/v1/live/rooms", loginLimit, h.authed(h.liveStart))
-	get("/v1/live/rooms", readLimit, h.authed(h.liveOpen))
-	get("/v1/live/rooms/{id}", readLimit, h.authed(h.liveGet))
-	post("/v1/live/rooms/{id}/join", typeLimit, h.authed(h.liveJoin))
+	// live.go_live is the Create → Go Live switch; live.view is the Live tab.
+	// Room reads accept either, so a role given only Go Live can still run
+	// (and watch) its own broadcast.
+	put("/v1/live/cover", loginLimit, h.authed(h.requirePerm(permGoLive, h.liveCover)))
+	post("/v1/live/rooms", loginLimit, h.authed(h.requirePerm(permGoLive, h.liveStart)))
+	get("/v1/live/rooms", readLimit, h.authed(h.requirePerm(permLiveView, h.liveOpen)))
+	get("/v1/live/rooms/{id}", readLimit, h.authed(h.requireAnyPerm(liveReach, h.liveGet)))
+	post("/v1/live/rooms/{id}/join", typeLimit, h.authed(h.requireAnyPerm(liveReach, h.liveJoin)))
 	post("/v1/live/rooms/{id}/leave", typeLimit, h.authed(h.liveLeave))
 	post("/v1/live/rooms/{id}/end", loginLimit, h.authed(h.liveEnd))
 	// Keepalive every 15–20 s per device in a room; budget covers a household.
@@ -351,7 +356,7 @@ func New(d Deps) http.Handler {
 	get("/v1/stickers/catalog", readLimit, h.authed(h.stickerCatalog))
 	post("/v1/live/rooms/{id}/gifts", typeLimit, h.authed(h.liveSendGift))
 	get("/v1/live/rooms/{id}/gifts", readLimit, h.authed(h.liveGifts))
-	get("/v1/live/rooms/{id}/stream", streamLimit, h.authed(h.liveStream))
+	get("/v1/live/rooms/{id}/stream", streamLimit, h.authed(h.requireAnyPerm(liveReach, h.liveStream)))
 	get("/v1/me/gifts", readLimit, h.authed(h.myGifts))
 	// Gifting levels: both ladders for the progress screen, and the caller's
 	// own record (lifetime totals, current rungs, day rows for a date range).
@@ -479,13 +484,21 @@ func New(d Deps) http.Handler {
 	// ─── in-app moderation: capture grants, mic, warnings, block ───────────
 	// Only administrator roles hold these by default; both permissions are
 	// data, so any role — or one delegated account — can be given them.
-	get("/v1/mod/users", readLimit, h.authed(h.requireAnyPerm([]string{"mod.app_users", "screen.capture.manage"}, h.modUserSearch)))
+	get("/v1/mod/users", readLimit, h.authed(h.requireAnyPerm([]string{"mod.app_users", "screen.capture.manage", "access.manage_features"}, h.modUserSearch)))
 	get("/v1/mod/users/{id}", readLimit, h.authed(h.requireAnyPerm([]string{"mod.app_users", "screen.capture.manage"}, h.modUserGet)))
 	post("/v1/mod/users/{id}/capture", loginLimit, h.authed(h.requirePerm("screen.capture.manage", h.modUserCapture)))
 	post("/v1/mod/users/{id}/mic", loginLimit, h.authed(h.requirePerm("mod.app_users", h.modUserMic)))
 	post("/v1/mod/users/{id}/warn", loginLimit, h.authed(h.requirePerm("mod.app_users", h.modUserWarn)))
 	post("/v1/mod/users/{id}/block", loginLimit, h.authed(h.requirePerm("mod.app_users", h.modUserBlock)))
 	post("/v1/mod/users/{id}/unblock", loginLimit, h.authed(h.requirePerm("mod.app_users", h.modUserUnblock)))
+
+	// ─── feature access: who may see Live, go live, chat, capture ──────────
+	// Role rows and per-account overrides for the four switches. One gate,
+	// delegable like any other permission.
+	get("/v1/admin/feature-access", readLimit, h.authed(h.requirePerm("access.manage_features", h.featureAccessList)))
+	post("/v1/admin/feature-access/roles", loginLimit, h.authed(h.requirePerm("access.manage_features", h.featureAccessRole)))
+	get("/v1/admin/feature-access/users/{id}", readLimit, h.authed(h.requirePerm("access.manage_features", h.featureAccessUser)))
+	post("/v1/admin/feature-access/users/{id}", loginLimit, h.authed(h.requirePerm("access.manage_features", h.featureAccessUserSet)))
 	post("/v1/admin/users/{id}/wallet", loginLimit, h.authed(h.requirePerm("finance.adjust_wallet", h.adminUserWallet)))
 	get("/v1/admin/users/{id}/devices", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserDevices)))
 	get("/v1/admin/users/{id}/posts", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserPosts)))

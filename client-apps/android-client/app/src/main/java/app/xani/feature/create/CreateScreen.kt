@@ -65,6 +65,8 @@ import app.xani.feature.inbox.TextureHolder
 import app.xani.feature.inbox.captureDir
 import app.xani.feature.upload.PostFormScreen
 import app.xani.feature.upload.TextPoster
+import app.xani.core.net.Perm
+import app.xani.core.net.can
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -99,6 +101,12 @@ fun CreateScreen(
 ) {
     var lane by rememberSaveable { mutableStateOf(CreateLane.Post) }
     var closing by remember { mutableStateOf(false) }
+    // Going live is a permission: without it the Go Live tab is not drawn, and
+    // a revoke mid-session drops whoever is in the setup flow back to Post.
+    val canGoLive = can(Perm.GoLive)
+    LaunchedEffect(canGoLive) {
+        if (!canGoLive && lane == CreateLane.Live) lane = CreateLane.Post
+    }
     val slide = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
 
@@ -132,7 +140,7 @@ fun CreateScreen(
                 alpha = 0.9f + 0.1f * (1f - slide.value)
             },
     ) {
-        if (lane == CreateLane.Live) {
+        if (lane == CreateLane.Live && canGoLive) {
             CreateLiveFlow(
                 copy = copy,
                 active = active && !closing,
@@ -143,6 +151,7 @@ fun CreateScreen(
                 copy = copy,
                 active = active && !closing,
                 onClose = ::dismiss,
+                showLive = canGoLive,
                 onLive = { lane = CreateLane.Live },
             )
         }
@@ -154,6 +163,7 @@ private fun PostStudio(
     copy: Copy,
     active: Boolean,
     onClose: () -> Unit,
+    showLive: Boolean,
     onLive: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -540,8 +550,10 @@ private fun PostStudio(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     LaneTab(copy.t(Copy.CreatePost), true) { }
-                    Spacer(Modifier.width(rdp(36)))
-                    LaneTab(copy.t(Copy.CreateGoLive), false, onLive)
+                    if (showLive) {
+                        Spacer(Modifier.width(rdp(36)))
+                        LaneTab(copy.t(Copy.CreateGoLive), false, onLive)
+                    }
                 }
             } else {
                 Spacer(Modifier.height(rdp(40)))

@@ -54,6 +54,9 @@ const AccountModerationPage = lazy(() =>
 const AccountDevicesPage = lazy(() =>
   import('./pages/AccountTools').then((m) => ({ default: m.AccountDevicesPage })),
 )
+const FeatureAccessPage = lazy(() =>
+  import('./pages/FeatureAccess').then((m) => ({ default: m.FeatureAccessPage })),
+)
 const GiftsPage = lazy(() => import('./pages/Gifts').then((m) => ({ default: m.GiftsPage })))
 const StickersPage = lazy(() => import('./pages/Stickers').then((m) => ({ default: m.StickersPage })))
 const BannersPage = lazy(() => import('./pages/Banners').then((m) => ({ default: m.BannersPage })))
@@ -371,6 +374,14 @@ function AppRoutes() {
             element={
               <RequirePerm perm="admin.manage_permissions">
                 <PermissionsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="feature-access"
+            element={
+              <RequirePerm perm="access.manage_features">
+                <FeatureAccessPage />
               </RequirePerm>
             }
           />

@@ -54,9 +54,11 @@ import androidx.compose.ui.unit.dp
 import app.xani.core.device.DeviceClass
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.MediaConfig
+import app.xani.core.net.Perm
 import app.xani.core.net.PersonData
 import app.xani.core.net.PostData
 import app.xani.core.net.Xani
+import app.xani.core.net.can
 import app.xani.feature.home.FeedRepo
 import app.xani.feature.home.PostViewer
 import app.xani.feature.inbox.InboxController
@@ -295,30 +297,34 @@ fun PersonProfileScreen(
                                     onClick = { FollowStore.set(userId, !following) },
                                 )
                             }
-                            Row(
-                                Modifier
-                                    .weight(1f)
-                                    .height(rdp(38))
-                                    .clip(RoundedCornerShape(rdp(20)))
-                                    .background(ProfileTokens.Bg2)
-                                    .border(rdp(1), ProfileTokens.BorderStrong, RoundedCornerShape(rdp(20)))
-                                    .pressable(onClick = {
-                                        person?.let {
-                                            InboxController.shared.requestChat(it)
-                                            PersonRouter.clear()
-                                        }
-                                    }),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                            ) {
-                                ProfileIco.Message(ProfileTokens.Text, rdp(15))
-                                Spacer(Modifier.width(rdp(6)))
-                                XaniText(
-                                    copy.t(Copy.ProfileMessage),
-                                    Type.LabelBold,
-                                    color = ProfileTokens.Text,
-                                    fontSizeOverride = 13f,
-                                )
+                            // Messaging is a permission: no chat, no button —
+                            // Follow then takes the whole row.
+                            if (can(Perm.Chat)) {
+                                Row(
+                                    Modifier
+                                        .weight(1f)
+                                        .height(rdp(38))
+                                        .clip(RoundedCornerShape(rdp(20)))
+                                        .background(ProfileTokens.Bg2)
+                                        .border(rdp(1), ProfileTokens.BorderStrong, RoundedCornerShape(rdp(20)))
+                                        .pressable(onClick = {
+                                            person?.let {
+                                                InboxController.shared.requestChat(it)
+                                                PersonRouter.clear()
+                                            }
+                                        }),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    ProfileIco.Message(ProfileTokens.Text, rdp(15))
+                                    Spacer(Modifier.width(rdp(6)))
+                                    XaniText(
+                                        copy.t(Copy.ProfileMessage),
+                                        Type.LabelBold,
+                                        color = ProfileTokens.Text,
+                                        fontSizeOverride = 13f,
+                                    )
+                                }
                             }
                         }
                     }
