@@ -51,7 +51,7 @@ const (
 	// or 0 falls back to the first superadmin (roles are data, not code).
 	KeyPlatformUserID = "gifts.platform_user_id"
 	// RolePlatformOwner is the role slug that owns the cut by default.
-	RolePlatformOwner = "superadmin"
+	RolePlatformOwner = "administrator"
 
 	defaultReceiverBps = 9_000
 	platformIDTTL      = 5 * time.Minute

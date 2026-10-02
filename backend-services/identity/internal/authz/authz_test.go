@@ -21,7 +21,7 @@ func testRef() *refdata.Cache {
 	}
 	roles := []store.Role{
 		{ID: 4, Slug: "agency", Title: "Agency", Code: "ROLE-000004"},
-		{ID: 10, Slug: "superadmin", Title: "Administrator", Code: "ROLE-000010"},
+		{ID: 10, Slug: "administrator", Title: "Administrator", Code: "ROLE-000010"},
 	}
 	return refdata.NewStatic(perms, roles)
 }
@@ -64,7 +64,7 @@ func TestReachForGroupsMembershipsByReach(t *testing.T) {
 
 func TestReachPlatformThroughMembershipIsGlobal(t *testing.T) {
 	ref := testRef()
-	g := grants(ref, MembershipGrant{ID: 1, RoleID: 10, RoleSlug: "superadmin", reach: map[int16]int16{permView: store.ReachPlatform}})
+	g := grants(ref, MembershipGrant{ID: 1, RoleID: 10, RoleSlug: "administrator", reach: map[int16]int16{permView: store.ReachPlatform}})
 	// resolve() also writes globalAllow for reach 4; mirror that here.
 	g.globalAllow[permView] = struct{}{}
 	if !g.Platform("memberships.view") || !g.ReachFor("memberships.view").Platform {
@@ -74,7 +74,7 @@ func TestReachPlatformThroughMembershipIsGlobal(t *testing.T) {
 
 func TestDenyBeatsEveryReach(t *testing.T) {
 	ref := testRef()
-	g := grants(ref, MembershipGrant{ID: 1, RoleID: 10, RoleSlug: "superadmin", reach: map[int16]int16{permView: store.ReachPlatform}})
+	g := grants(ref, MembershipGrant{ID: 1, RoleID: 10, RoleSlug: "administrator", reach: map[int16]int16{permView: store.ReachPlatform}})
 	g.globalAllow[permView] = struct{}{}
 	g.globalDeny[permView] = struct{}{}
 	if g.Platform("memberships.view") || g.HasAny("memberships.view") || !g.ReachFor("memberships.view").Empty() {

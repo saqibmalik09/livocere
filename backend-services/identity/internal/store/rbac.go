@@ -24,8 +24,11 @@ const (
 // membership.
 const DefaultRoleID int16 = 1
 
-// RoleSuperAdmin is the platform superadmin (slug "superadmin").
-const RoleSuperAdmin int16 = 10
+// RoleAdministrator is the platform Administrator role (slug "administrator", id 10).
+const RoleAdministrator int16 = 10
+
+// RoleSuperAdmin is the legacy Go name for RoleAdministrator (id only — not a slug).
+const RoleSuperAdmin = RoleAdministrator
 
 // Role definition lifecycle.
 const (

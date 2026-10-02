@@ -339,7 +339,7 @@ func (s *Service) SetRolePermissions(ctx context.Context, a Actor, ref string, p
 		return RoleView{}, err
 	}
 	// Nobody may hand out more than they hold: every permission being granted
-	// must be held by the actor at platform reach (superadmin holds all).
+	// must be held by the actor at platform reach (Administrator holds all).
 	for _, p := range resolved {
 		if !a.Grants.Can(p.PermissionID, store.ScopeGlobal, 0) {
 			slug := s.ref.PermissionSlug(p.PermissionID)
@@ -473,8 +473,8 @@ func (s *Service) SetRoleStatus(ctx context.Context, a Actor, ref string, status
 		if !a.Grants.Platform("roles.retire") && !a.Grants.Platform("admin.manage_roles") {
 			return RoleView{}, errForbidden
 		}
-		if r.IsSystem {
-			return RoleView{}, httpx.E(http.StatusForbidden, "system_role", "Built-in roles cannot be retired.")
+		if r.ID == store.RoleSuperAdmin {
+			return RoleView{}, httpx.E(http.StatusForbidden, "system_role", "The administrator role cannot be retired.")
 		}
 		n, err := s.st.CountRoleMemberships(ctx, r.ID)
 		if err != nil {
@@ -520,8 +520,8 @@ func (s *Service) RetireRole(ctx context.Context, a Actor, ref string, in Retire
 	if err != nil {
 		return RoleView{}, err
 	}
-	if r.IsSystem {
-		return RoleView{}, httpx.E(http.StatusForbidden, "system_role", "Built-in roles cannot be retired.")
+	if r.ID == store.RoleSuperAdmin {
+		return RoleView{}, httpx.E(http.StatusForbidden, "system_role", "The administrator role cannot be retired.")
 	}
 	if r.Status == store.RoleRetired {
 		return RoleView{}, httpx.E(http.StatusConflict, "role_retired", "This role is already retired.")

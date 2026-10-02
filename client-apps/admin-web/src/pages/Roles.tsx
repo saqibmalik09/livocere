@@ -325,6 +325,8 @@ function RoleDetail({
   const canSuspend = manage || canAny('roles.suspend')
   const canRetire = manage || canAny('roles.retire')
   const retired = role.status === ROLE_STATUS.retired
+  // Only the platform Administrator role (id 10 / slug administrator) is undeletable.
+  const protectedRole = role.id === 10 || role.slug === 'administrator'
   const [retiring, setRetiring] = useState(false)
 
   const setStatus = async (status: number, label: string) => {
@@ -370,17 +372,17 @@ function RoleDetail({
               Activate
             </Button>
           ) : null}
-          {!retired && canSuspend && role.status === ROLE_STATUS.active && !role.is_system ? (
+          {!retired && canSuspend && role.status === ROLE_STATUS.active && !protectedRole ? (
             <Button size="sm" variant="secondary" loading={busy} onClick={() => void setStatus(ROLE_STATUS.suspended, 'suspended')}>
               Suspend
             </Button>
           ) : null}
-          {!retired && canRetire && !role.is_system && role.status !== ROLE_STATUS.draft ? (
+          {!retired && canRetire && !protectedRole && role.status !== ROLE_STATUS.draft ? (
             <Button size="sm" variant="danger" loading={busy} onClick={() => setRetiring((v) => !v)}>
               Delete role…
             </Button>
           ) : null}
-          {canRetire && !role.is_system && role.status === ROLE_STATUS.draft ? (
+          {canRetire && !protectedRole && role.status === ROLE_STATUS.draft ? (
             <Button size="sm" variant="danger" loading={busy} onClick={() => void remove()}>
               Delete draft
             </Button>
@@ -485,7 +487,7 @@ function RetirePanel({
   const [target, setTarget] = useState('')
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
-  const targets = roles.filter((r) => r.id !== role.id && r.status === ROLE_STATUS.active && !r.is_system)
+  const targets = roles.filter((r) => r.id !== role.id && r.status === ROLE_STATUS.active && r.id !== 10 && r.slug !== 'administrator')
 
   const submit = async () => {
     if (hasMembers && mode === 'transfer' && !target) {

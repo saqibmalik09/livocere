@@ -322,15 +322,34 @@ func (s *Store) PlatformGiftTotals(ctx context.Context) (PlatformGiftTotals, err
 
 // FirstUserWithRole finds the lowest user id holding a role slug (the
 // default owner of the platform cut when none is configured). 0 when nobody.
+// Resolves current slug and any role_aliases entry.
 func (s *Store) FirstUserWithRole(ctx context.Context, slug string) (int64, error) {
 	var id int64
 	err := s.pool.QueryRow(ctx,
-		`SELECT ur.user_id FROM user_roles ur JOIN roles r ON r.id = ur.role_id
-		 WHERE r.slug = $1 AND (ur.expires_at IS NULL OR ur.expires_at > now())
+		`SELECT ur.user_id
+		 FROM user_roles ur
+		 JOIN roles r ON r.id = ur.role_id
+		 WHERE (r.slug = $1 OR EXISTS (
+		     SELECT 1 FROM role_aliases a WHERE a.role_id = r.id AND a.slug = $1
+		 ))
+		   AND (ur.expires_at IS NULL OR ur.expires_at > now())
 		 ORDER BY ur.user_id LIMIT 1`, slug,
 	).Scan(&id)
 	if noRows(err) {
-		return 0, nil
+		// Memberships are the live grant path for non-default roles.
+		err = s.pool.QueryRow(ctx,
+			`SELECT m.user_id
+			 FROM memberships m
+			 JOIN roles r ON r.id = m.role_id
+			 WHERE m.status IN (2, 3)
+			   AND (r.slug = $1 OR EXISTS (
+			       SELECT 1 FROM role_aliases a WHERE a.role_id = r.id AND a.slug = $1
+			   ))
+			 ORDER BY m.user_id LIMIT 1`, slug,
+		).Scan(&id)
+		if noRows(err) {
+			return 0, nil
+		}
 	}
 	return id, err
 }
