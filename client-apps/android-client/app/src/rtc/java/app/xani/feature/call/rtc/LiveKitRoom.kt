@@ -33,6 +33,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import livekit.org.webrtc.RendererCommon
 
 /**
  * SFU room over our own LiveKit deployment (see infra/rtc). Identity in the
@@ -171,6 +172,8 @@ internal class LiveKitRoom(
         val track = room.localParticipant.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack ?: return null
         return localView ?: TextureViewRenderer(context).also {
             room.initVideoRenderer(it)
+            it.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+            it.setEnableHardwareScaler(true)
             it.setMirror(front)
             runFeature(Unit) { track.addRenderer(it) }
             localView = it
@@ -180,6 +183,8 @@ internal class LiveKitRoom(
     override fun remoteView(context: Context, userId: Long): View? {
         return views[userId] ?: TextureViewRenderer(context).also {
             room.initVideoRenderer(it)
+            it.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+            it.setEnableHardwareScaler(true)
             remoteTracks[userId]?.let { t -> runFeature(Unit) { t.addRenderer(it) } }
             views[userId] = it
         }
@@ -267,9 +272,11 @@ internal class LiveKitRoom(
                 DeviceClass.Mid, DeviceClass.Low -> DeviceClass.Low
             }
             val (capture, encoding) = when (tier) {
-                DeviceClass.Low -> VideoCaptureParameter(640, 360, 20) to VideoEncoding(600_000, 20)
-                DeviceClass.Mid -> VideoCaptureParameter(960, 540, 24) to VideoEncoding(1_200_000, 24)
-                DeviceClass.High -> VideoCaptureParameter(1280, 720, 24) to VideoEncoding(1_800_000, 24)
+                // Portrait capture so FILL on a phone crops almost nothing —
+                // landscape 16:9 into a tall view was the "extra zoomed" look.
+                DeviceClass.Low -> VideoCaptureParameter(360, 640, 24) to VideoEncoding(900_000, 24)
+                DeviceClass.Mid -> VideoCaptureParameter(540, 960, 28) to VideoEncoding(1_800_000, 28)
+                DeviceClass.High -> VideoCaptureParameter(720, 1280, 30) to VideoEncoding(2_800_000, 30)
             }
             return RoomOptions(
                 // The host also watches co-hosts in small tiles under Compose

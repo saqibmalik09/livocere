@@ -570,7 +570,9 @@ private class Camera2Session : VideoRecorder {
         handler = h
         val texture = view.surfaceTexture ?: return
         texture.setDefaultBufferSize(size.width, size.height)
-        view.setTransform(fillCenter(vw, vh, size.width, size.height, rot, front))
+        view.setTransform(
+            previewTransform(vw, vh, size.width, size.height, rot, sensorOrientation, front),
+        )
         val surface = Surface(texture)
         previewSurface = surface
         runFeature(Unit) {
@@ -710,7 +712,10 @@ private class Camera2Session : VideoRecorder {
         val vw = view.width.coerceAtLeast(1)
         val vh = view.height.coerceAtLeast(1)
         val rot = view.display?.rotation ?: displayRot
-        view.setTransform(fillCenter(vw, vh, previewW, previewH, rot, facingFront))
+        displayRot = rot
+        view.setTransform(
+            previewTransform(vw, vh, previewW, previewH, rot, sensorOrientation, facingFront),
+        )
     }
 
     /**
@@ -758,17 +763,37 @@ private class Camera2Session : VideoRecorder {
     }
 
     private fun chooseSize(mgr: CameraManager, id: String, viewW: Int, viewH: Int): Size {
-        val map = mgr.getCameraCharacteristics(id).get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        val chars = mgr.getCameraCharacteristics(id)
+        val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             ?: return Size(viewW, viewH)
         val sizes = map.getOutputSizes(SurfaceTexture::class.java) ?: return Size(viewW, viewH)
-        val target = maxOf(viewW, viewH).toFloat() / minOf(viewW, viewH).coerceAtLeast(1)
-        return sizes
-            .filter { maxOf(it.width, it.height) in 720..1920 }
-            .minByOrNull {
-                val br = maxOf(it.width, it.height).toFloat() / minOf(it.width, it.height).coerceAtLeast(1)
-                kotlin.math.abs(br - target)
-            }
-            ?: sizes.first()
+        val sensor = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        // Upright aspect the view needs after sensor rotation (portrait phone → ~9:16 buffer on screen).
+        val viewAspect = viewW.toFloat() / viewH.coerceAtLeast(1)
+        val wantLong = maxOf(viewW, viewH).coerceIn(1080, 1920)
+        // Prefer a buffer whose upright aspect matches the view, then the sharpest
+        // size near the view's long edge — never settle on the first 720p match.
+        fun uprightAspect(s: Size): Float {
+            val swap = sensor % 180 != 0
+            val w = if (swap) s.height else s.width
+            val h = if (swap) s.width else s.height
+            return w.toFloat() / h.coerceAtLeast(1)
+        }
+        val candidates = sizes.filter {
+            val long = maxOf(it.width, it.height)
+            long in 720..1920
+        }
+        return candidates.maxWithOrNull(
+            compareBy<Size> {
+                // Closer aspect wins first (less crop → less "zoomed" FILL).
+                -kotlin.math.abs(uprightAspect(it) - viewAspect)
+            }.thenBy {
+                // Then prefer near the view's pixel demand.
+                -kotlin.math.abs(maxOf(it.width, it.height) - wantLong)
+            }.thenBy {
+                it.width.toLong() * it.height
+            },
+        ) ?: sizes.maxByOrNull { it.width.toLong() * it.height } ?: Size(viewW, viewH)
     }
 
     /**
@@ -782,7 +807,7 @@ private class Camera2Session : VideoRecorder {
         val sizes = map.getOutputSizes(MediaRecorder::class.java) ?: return@runFeature preview
         val target = preview.width.toFloat() / preview.height.coerceAtLeast(1)
         sizes
-            .filter { maxOf(it.width, it.height) <= 1920 }
+            .filter { maxOf(it.width, it.height) in 720..1920 }
             .maxWithOrNull(
                 compareBy(
                     { -kotlin.math.abs(it.width.toFloat() / it.height.coerceAtLeast(1) - target) },
@@ -798,12 +823,41 @@ private fun bitrateFor(size: Size): Int {
     return (pixels * 4L).coerceIn(2_000_000L, 12_000_000L).toInt()
 }
 
-private fun fillCenter(viewW: Int, viewH: Int, bufW: Int, bufH: Int, rotation: Int, front: Boolean): Matrix {
+/**
+ * Camera2 → TextureView mapping. SurfaceTexture already applies sensor
+ * orientation; this only undoes the view stretch and center-crops (FILL) so
+ * pixels stay square. Pair with [Camera2Session.chooseSize] matching the view
+ * aspect so the crop stays tiny — that is the "real 1x" look without
+ * letterboxing the create / live chrome.
+ */
+private fun previewTransform(
+    viewW: Int,
+    viewH: Int,
+    bufW: Int,
+    bufH: Int,
+    displayRotation: Int,
+    sensorOrientation: Int,
+    front: Boolean,
+): Matrix {
     val matrix = Matrix()
     if (viewW <= 0 || viewH <= 0 || bufW <= 0 || bufH <= 0) return matrix
-    val swap = viewH > viewW && bufW > bufH
-    val srcW = if (swap) bufH.toFloat() else bufW.toFloat()
-    val srcH = if (swap) bufW.toFloat() else bufH.toFloat()
+
+    val displayDeg = when (displayRotation) {
+        Surface.ROTATION_90 -> 90
+        Surface.ROTATION_180 -> 180
+        Surface.ROTATION_270 -> 270
+        else -> 0
+    }
+    // Total rotation SurfaceTexture applied so content is upright in the view.
+    val upright = if (front) {
+        (sensorOrientation + displayDeg) % 360
+    } else {
+        (sensorOrientation - displayDeg + 360) % 360
+    }
+    val srcW = if (upright == 90 || upright == 270) bufH.toFloat() else bufW.toFloat()
+    val srcH = if (upright == 90 || upright == 270) bufW.toFloat() else bufH.toFloat()
+
+    // Uniform cover scale: never stretch. Crop only when aspects differ.
     val scale = maxOf(viewW / srcW, viewH / srcH)
     matrix.setScale(scale, scale)
     matrix.postTranslate((viewW - srcW * scale) * 0.5f, (viewH - srcH * scale) * 0.5f)

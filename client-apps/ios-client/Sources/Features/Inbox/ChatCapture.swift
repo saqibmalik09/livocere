@@ -174,6 +174,12 @@ struct CameraPreview: UIViewRepresentable {
                 self.session.beginConfiguration()
                 self.session.inputs.forEach { self.session.removeInput($0) }
                 self.session.outputs.forEach { self.session.removeOutput($0) }
+                // HD preset: default session quality is soft when stretched full-screen.
+                if self.session.canSetSessionPreset(.hd1920x1080) {
+                    self.session.sessionPreset = .hd1920x1080
+                } else if self.session.canSetSessionPreset(.hd1280x720) {
+                    self.session.sessionPreset = .hd1280x720
+                }
                 let pos: AVCaptureDevice.Position = front ? .front : .back
                 if let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: pos),
                    let input = try? AVCaptureDeviceInput(device: device),
@@ -184,6 +190,13 @@ struct CameraPreview: UIViewRepresentable {
                     self.session.addOutput(self.photoOut)
                 }
                 self.session.commitConfiguration()
+                DispatchQueue.main.async {
+                    if let conn = self.preview.connection, conn.isVideoOrientationSupported {
+                        conn.videoOrientation = .portrait
+                    }
+                    // Wide-angle 1x FOV; FILL only crops the thin aspect mismatch.
+                    self.preview.videoGravity = .resizeAspectFill
+                }
                 self.session.startRunning()
             }
         }
