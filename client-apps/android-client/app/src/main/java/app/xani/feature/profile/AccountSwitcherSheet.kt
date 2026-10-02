@@ -286,13 +286,15 @@ private fun ColumnScope.AccountsPane(
                 onRemove = { onRemove(account.userId) },
             )
         }
+        // Keep Add inside the list so it stays reachable when the sheet is
+        // short or the account list scrolls; sticky footer alone can clip.
+        SwitcherAction(
+            label = copy.t(Copy.HelpAddAccount),
+            filled = true,
+            onClick = onAdd,
+        )
+        Spacer(Modifier.height(rdp(8)))
     }
-    Spacer(Modifier.height(rdp(12)))
-    SwitcherAction(
-        label = copy.t(Copy.HelpAddAccount),
-        filled = true,
-        onClick = onAdd,
-    )
 }
 
 @Composable

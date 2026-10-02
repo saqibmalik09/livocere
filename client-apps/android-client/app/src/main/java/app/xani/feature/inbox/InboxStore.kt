@@ -1392,6 +1392,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
             MsgKind.Document -> "document"
             MsgKind.Poll -> "poll"
             MsgKind.Event -> "event"
+            MsgKind.System -> "system"
         }
 
         private fun localKind(k: String): MsgKind = when (k) {
@@ -1403,6 +1404,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
             "document" -> MsgKind.Document
             "poll" -> MsgKind.Poll
             "event" -> MsgKind.Event
+            "system" -> MsgKind.System
             else -> MsgKind.Text
         }
 
@@ -1465,7 +1467,21 @@ internal fun previewOf(msg: ChatMessage): String = when (msg.kind) {
     MsgKind.Poll -> "📊 ${pollQuestion(msg.text)}"
     MsgKind.Event -> "📅 ${msg.text.lineSequence().firstOrNull().orEmpty()}"
     MsgKind.Ai -> msg.text.ifBlank { "✨ AI image" }
+    MsgKind.System -> callPreview(msg.text) ?: msg.text.ifBlank { "Update" }
     MsgKind.Text -> msg.text
+}
+
+private fun callPreview(text: String): String? {
+    val call = parseCallMsg(text) ?: return null
+    val label = if (call.video) "Video call" else "Voice call"
+    return when (call.status) {
+        "ongoing" -> "📞 $label · Ongoing"
+        "declined" -> "📞 Declined ${label.lowercase()}"
+        "missed" -> "📞 Missed ${label.lowercase()}"
+        "cancelled" -> "📞 Cancelled ${label.lowercase()}"
+        "busy" -> "📞 Busy"
+        else -> if (call.durationSec > 0) "📞 $label · ${formatCallClock(call.durationSec)}" else "📞 $label"
+    }
 }
 
 /**

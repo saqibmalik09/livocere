@@ -64,7 +64,6 @@ object IncomingCallNotifier {
             .setContentIntent(open)
             .setFullScreenIntent(open, true)
             .setTimeoutAfter(RING_MS)
-            .setPriority(Notification.PRIORITY_MAX)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val person = Person.Builder().setName(name).setImportant(true).build()
             // Decline = End, Accept = Join — CallStyle paints system Answer/Decline

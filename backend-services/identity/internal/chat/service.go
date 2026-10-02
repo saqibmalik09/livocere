@@ -598,11 +598,128 @@ func messagePreview(m store.Message) string {
 		return "📊 Poll"
 	case store.MsgEvent:
 		return "Event"
+	case store.MsgSystem:
+		if strings.HasPrefix(m.Body, "#call\n") || strings.HasPrefix(m.Body, "#call\r\n") {
+			return callMessagePreview(m.Body)
+		}
+		if m.Body == "" {
+			return "Update"
+		}
+		return push.Clip(m.Body, 120)
 	}
 	if m.Body == "" {
 		return "New message"
 	}
 	return push.Clip(m.Body, 120)
+}
+
+// UpsertCallMessage writes (or updates) the WhatsApp-style call row in a chat.
+// client_id is stable per call so Start inserts and End edits the same bubble.
+// Off the hot path: callers should invoke this from a short-lived goroutine.
+func (s *Service) UpsertCallMessage(ctx context.Context, convID, callerID, callID int64, video bool, status string, durationSec int32) {
+	if convID <= 0 || callerID <= 0 || callID <= 0 || status == "" {
+		return
+	}
+	clientID := "call:" + strconv.FormatInt(callID, 10)
+	body := encodeCallBody(video, status, durationSec, callID)
+
+	existing, err := s.st.MessageByClientID(ctx, callerID, clientID)
+	if err == nil {
+		if existing.Body == body {
+			return
+		}
+		m, err := s.st.EditMessage(ctx, callerID, existing.ID, body)
+		if err != nil {
+			slog.Warn("chat call edit", "err", err, "call_id", callID)
+			return
+		}
+		s.fanout(ctx, convID, live.Event{Kind: KindMessage, Rev: m.Seq, Data: messageView(m, nil)})
+		return
+	}
+	if !errors.Is(err, store.ErrNotFound) && !noRowsish(err) {
+		slog.Warn("chat call lookup", "err", err, "call_id", callID)
+		return
+	}
+
+	m, conv, dup, err := s.st.SendMessage(ctx, convID, store.NewMessage{
+		ID: s.ids(), SenderID: callerID, Kind: store.MsgSystem, Body: body, ClientID: clientID,
+	})
+	if err != nil {
+		slog.Warn("chat call insert", "err", err, "call_id", callID)
+		return
+	}
+	if dup {
+		// Start raced End: edit to the newer body.
+		if m.Body != body {
+			if edited, e := s.st.EditMessage(ctx, callerID, m.ID, body); e == nil {
+				m = edited
+			}
+		}
+	}
+	_ = conv
+	s.fanout(ctx, convID, live.Event{Kind: KindMessage, Rev: m.Seq, Data: messageView(m, nil)})
+}
+
+func encodeCallBody(video bool, status string, durationSec int32, callID int64) string {
+	kind := "audio"
+	if video {
+		kind = "video"
+	}
+	if durationSec < 0 {
+		durationSec = 0
+	}
+	return "#call\n" + kind + "\n" + status + "\n" + strconv.FormatInt(int64(durationSec), 10) + "\n" + strconv.FormatInt(callID, 10)
+}
+
+func callMessagePreview(body string) string {
+	lines := strings.Split(body, "\n")
+	if len(lines) < 3 {
+		return "Call"
+	}
+	video := lines[1] == "video"
+	status := lines[2]
+	dur := int64(0)
+	if len(lines) > 3 {
+		dur, _ = strconv.ParseInt(strings.TrimSpace(lines[3]), 10, 64)
+	}
+	label := "Voice call"
+	if video {
+		label = "Video call"
+	}
+	switch status {
+	case "ongoing":
+		return "📞 " + label + " · Ongoing"
+	case "declined":
+		return "📞 Declined " + strings.ToLower(label)
+	case "missed":
+		return "📞 Missed " + strings.ToLower(label)
+	case "cancelled":
+		return "📞 Cancelled " + strings.ToLower(label)
+	case "busy":
+		return "📞 Busy"
+	default:
+		if dur > 0 {
+			return "📞 " + label + " · " + formatCallDur(dur)
+		}
+		return "📞 " + label
+	}
+}
+
+func formatCallDur(sec int64) string {
+	if sec < 60 {
+		return strconv.FormatInt(sec, 10) + "s"
+	}
+	m := sec / 60
+	r := sec % 60
+	pad := strconv.FormatInt(r, 10)
+	if r < 10 {
+		pad = "0" + pad
+	}
+	return strconv.FormatInt(m, 10) + ":" + pad
+}
+
+func noRowsish(err error) bool {
+	return errors.Is(err, store.ErrNotFound)
 }
 
 // Messages pages a chat. before_seq walks back through history; after_seq

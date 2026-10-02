@@ -129,16 +129,16 @@ struct AccountSwitcherSheet: View {
                     ForEach(session.accounts) { account in
                         accountRow(account)
                     }
+                    // Keep Add inside the list so it stays reachable when the
+                    // sheet is short or the account list scrolls.
+                    actionButton(Copy.t(.profileAddAccount), filled: true, inset: false) {
+                        withAnimation(.easeInOut(duration: 0.2)) { choosing = true }
+                    }
                 }
                 .padding(.horizontal, 16 * scale)
+                .padding(.bottom, insets.bottom + 16 * scale)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            actionButton(Copy.t(.profileAddAccount), filled: true) {
-                withAnimation(.easeInOut(duration: 0.2)) { choosing = true }
-            }
-            .padding(.top, 12 * scale)
-            .padding(.bottom, insets.bottom + 16 * scale)
         }
         .frame(maxHeight: .infinity, alignment: .top)
     }
@@ -181,7 +181,7 @@ struct AccountSwitcherSheet: View {
         }
     }
 
-    private func actionButton(_ label: String, filled: Bool, action: @escaping () -> Void) -> some View {
+    private func actionButton(_ label: String, filled: Bool, inset: Bool = true, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             AppText(
                 label,
@@ -199,7 +199,7 @@ struct AccountSwitcherSheet: View {
             .clipShape(RoundedRectangle(cornerRadius: 12 * scale, style: .continuous))
         }
         .buttonStyle(PressScaleStyle(pressedScale: 0.97))
-        .padding(.horizontal, 16 * scale)
+        .padding(.horizontal, inset ? 16 * scale : 0)
     }
 
     private func accountRow(_ account: SavedAccount) -> some View {

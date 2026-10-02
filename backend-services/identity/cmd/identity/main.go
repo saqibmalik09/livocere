@@ -263,7 +263,7 @@ func serve() error {
 	callPush := &push.Bridge{Store: st, Sender: fcmSender}
 	go push.RunCampaigns(ctx, st, fcmSender)
 	callSvc := call.New(call.Deps{
-		Store: st, Hub: hub, IDs: ids.Next, Presence: chatSvc, Push: callPush,
+		Store: st, Hub: hub, IDs: ids.Next, Presence: chatSvc, Push: callPush, Chat: chatSvc,
 		Config: call.Config{
 			StunURLs: rtc.StunURLs, TurnHost: rtc.TurnHost, TurnSecret: rtc.TurnSecret,
 			TurnTLSPort: rtc.TurnTLSPort, TurnTTL: time.Duration(rtc.TurnTTLMin) * time.Minute,

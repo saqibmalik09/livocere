@@ -585,6 +585,9 @@ func (s *Store) LastMessages(ctx context.Context, userID int64, convIDs []int64)
 // MessageByClientID finds the caller's own message by the id the phone gave
 // it — the idempotency probe before an attachment upload.
 func (s *Store) MessageByClientID(ctx context.Context, senderID int64, clientID string) (Message, error) {
+	if clientID == "" {
+		return Message{}, ErrNotFound
+	}
 	m, err := scanMessage(s.pool.QueryRow(ctx,
 		`SELECT `+messageCols+` FROM messages WHERE sender_id = $1 AND client_id = $2`, senderID, clientID))
 	if noRows(err) {

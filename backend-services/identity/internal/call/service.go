@@ -51,6 +51,11 @@ type Pusher interface {
 	PushCallInvite(ctx context.Context, userID int64, view CallView)
 }
 
+// ChatLog writes WhatsApp-style call rows into the conversation. Optional.
+type ChatLog interface {
+	UpsertCallMessage(ctx context.Context, convID, callerID, callID int64, video bool, status string, durationSec int32)
+}
+
 // Config is the operator policy, env-sourced.
 type Config struct {
 	StunURLs []string
@@ -77,7 +82,8 @@ type Deps struct {
 	Hub      *live.Hub
 	IDs      func() int64
 	Presence Presence
-	Push     Pusher // optional
+	Push     Pusher  // optional
+	Chat     ChatLog // optional: call history bubbles in the chat
 	Config   Config
 }
 
@@ -88,6 +94,7 @@ type Service struct {
 	ids      func() int64
 	presence Presence
 	push     Pusher
+	chat     ChatLog
 	reg      *registry
 	rooms    RoomTokens // nil when no SFU is configured
 
@@ -124,7 +131,7 @@ func New(d Deps) *Service {
 		c.TurnTTL = 6 * time.Hour
 	}
 	s := &Service{
-		st: d.Store, hub: d.Hub, ids: d.IDs, presence: d.Presence, push: d.Push,
+		st: d.Store, hub: d.Hub, ids: d.IDs, presence: d.Presence, push: d.Push, chat: d.Chat,
 		reg:  newRegistry(),
 		stun: c.StunURLs,
 		turn: turnConfig{Host: c.TurnHost, Secret: c.TurnSecret, TTL: c.TurnTTL, TLSPort: c.TurnTLSPort},
@@ -366,6 +373,7 @@ func (s *Service) Start(ctx context.Context, caller, device, convID int64, kind 
 			}
 		}
 	}
+	s.postCallChat(c, "ongoing", 0)
 	c.mu.Lock()
 	c.ring = time.AfterFunc(s.ringTimeout, func() { s.ringTimedOut(c.ID) })
 	c.mu.Unlock()
@@ -786,6 +794,14 @@ func (s *Service) end(c *Call, reason string, by int64) {
 			p.LeftAt = c.EndedAt
 		}
 	}
+	answered := !c.AnsweredAt.IsZero()
+	var dur int32
+	if answered {
+		sec := int32(c.EndedAt.Sub(c.AnsweredAt).Seconds())
+		if sec > 0 {
+			dur = sec
+		}
+	}
 	c.mu.Unlock()
 
 	s.reg.release(c.ID, users...)
@@ -798,6 +814,38 @@ func (s *Service) end(c *Call, reason string, by int64) {
 		s.publish(id, KindEnd, frame)
 	}
 	s.recordHistory(c)
+	s.postCallChat(c, callChatStatus(reason, answered), dur)
+}
+
+func (s *Service) postCallChat(c *Call, status string, durationSec int32) {
+	if s.chat == nil || c == nil {
+		return
+	}
+	convID, callerID, callID := c.ConvID, c.CallerID, c.ID
+	video := c.Kind == KindVideo
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		s.chat.UpsertCallMessage(ctx, convID, callerID, callID, video, status, durationSec)
+	}()
+}
+
+func callChatStatus(reason string, answered bool) string {
+	switch reason {
+	case EndDeclined:
+		return "declined"
+	case EndBusy:
+		return "busy"
+	case EndNoAnswer:
+		return "missed"
+	case EndCancelled:
+		return "cancelled"
+	default:
+		if answered {
+			return "ended"
+		}
+		return "cancelled"
+	}
 }
 
 func (s *Service) roster(c *Call, user int64, state string) {
