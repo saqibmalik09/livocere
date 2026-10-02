@@ -385,16 +385,6 @@ function RoleDetail({
               Delete draft
             </Button>
           ) : null}
-          {role.is_system ? (
-            <span className="muted" style={{ fontSize: 12 }}>
-              Built-in — cannot delete
-            </span>
-          ) : null}
-          {!role.is_system && !canRetire && !retired ? (
-            <span className="muted" style={{ fontSize: 12 }}>
-              Needs roles.retire to delete
-            </span>
-          ) : null}
         </div>
       }
     >
