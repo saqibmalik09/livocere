@@ -309,7 +309,7 @@ func serve() error {
 	// one-time backfill of existing accounts' own-number hashes runs in the
 	// background so phones registered before this deploy become discoverable
 	// without a request-path cost.
-	contactsSvc := contacts.New(st, cfg.ContactsPepper)
+	contactsSvc := contacts.New(st)
 	go contactsSvc.Backfill(ctx)
 
 	server := &http.Server{
