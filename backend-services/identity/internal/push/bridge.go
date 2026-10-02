@@ -20,7 +20,11 @@ type Bridge struct {
 // PushCallInvite fans out to every token for the user. Runs async so the
 // invite HTTP path never waits on Google.
 func (b *Bridge) PushCallInvite(ctx context.Context, userID int64, view call.CallView) {
-	if b == nil || b.Sender == nil || !b.Sender.Ready() || b.Store == nil {
+	if b == nil || b.Sender == nil || b.Store == nil {
+		return
+	}
+	if !b.Sender.Ready() {
+		slog.Warn("push: call invite skipped — FCM not configured")
 		return
 	}
 	go b.send(userID, view)
@@ -45,6 +49,7 @@ func (b *Bridge) send(userID int64, view call.CallView) {
 		return
 	}
 	if len(tokens) == 0 {
+		slog.Warn("push: call invite — no device tokens", "user", userID, "call", view.ID)
 		return
 	}
 	inv := CallInvite{

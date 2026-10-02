@@ -764,6 +764,8 @@ class Copy(private val lang: String) {
         const val CallIncomingVideo = "call.incoming_video"
         const val CallAccept = "call.accept"
         const val CallDecline = "call.decline"
+        const val CallNotifyJoin = "call.notify_join"
+        const val CallNotifyEnd = "call.notify_end"
         const val CallBusy = "call.busy"
         const val CallNoAnswer = "call.no_answer"
         const val CallDeclined = "call.declined"
@@ -1651,6 +1653,8 @@ private val En = mapOf(
     Copy.CallIncomingVideo to "Incoming video call",
     Copy.CallAccept to "Accept",
     Copy.CallDecline to "Decline",
+    Copy.CallNotifyJoin to "Join",
+    Copy.CallNotifyEnd to "End",
     Copy.CallBusy to "Busy",
     Copy.CallNoAnswer to "No answer",
     Copy.CallDeclined to "Call declined",

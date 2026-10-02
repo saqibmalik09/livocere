@@ -191,10 +191,14 @@ func (s *Sender) SendCallInvite(ctx context.Context, inv CallInvite) error {
 				"name":      inv.Name,
 				"avatar":    inv.Avatar,
 			},
-			// High priority + Android channel so Doze still delivers within
+			// High priority data-only so Android wakes our MessagingService
+			// even when the app is killed (no notification block — we draw
+			// CallStyle / Join+End ourselves).
 			"android": map[string]any{
-				"priority": "HIGH",
-				"ttl":      "60s",
+				"priority":       "HIGH",
+				"ttl":            "60s",
+				"direct_boot_ok": true,
+				"collapse_key":   "call_" + inv.CallID,
 			},
 			"apns": map[string]any{
 				"headers": map[string]string{
@@ -207,8 +211,14 @@ func (s *Sender) SendCallInvite(ctx context.Context, inv CallInvite) error {
 							"title": inv.Name,
 							"body":  callBody(inv.Kind),
 						},
-						"sound": "default",
+						"sound":             "default",
+						"content-available": 1,
 					},
+					"type":      "call_invite",
+					"call_id":   inv.CallID,
+					"kind":      inv.Kind,
+					"caller_id": inv.CallerID,
+					"name":      inv.Name,
 				},
 			},
 		},
