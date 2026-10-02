@@ -137,9 +137,9 @@ data class LensCaps(
 ) {
     companion object {
         fun forDevice(tier: DeviceClass): LensCaps = when (tier) {
-            DeviceClass.Low -> LensCaps(background = false, masks = true, workLongEdge = 640, analyzeEvery = 4)
-            DeviceClass.Mid -> LensCaps(background = true, masks = true, workLongEdge = 960, analyzeEvery = 3)
-            DeviceClass.High -> LensCaps(background = true, masks = true, workLongEdge = 1280, analyzeEvery = 2)
+            DeviceClass.Low -> LensCaps(background = false, masks = true, workLongEdge = 640, analyzeEvery = 3)
+            DeviceClass.Mid -> LensCaps(background = true, masks = true, workLongEdge = 960, analyzeEvery = 2)
+            DeviceClass.High -> LensCaps(background = true, masks = true, workLongEdge = 1280, analyzeEvery = 1)
         }
     }
 }

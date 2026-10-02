@@ -63,7 +63,12 @@ void main() {
 }
 """
 
-    /** 9-tap gaussian, one direction per pass (`uDir` = texel × axis). */
+    /**
+     * 9-tap gaussian, one direction per pass (`uDir` = texel × axis). Blurs
+     * all four channels: the background path stores colour premultiplied by
+     * the background weight in rgb and the weight itself in alpha, so the
+     * composite can renormalise and get a blur with no person bleed.
+     */
     const val FRAG_BLUR = """#version 300 es
 precision mediump float;
 uniform sampler2D uTex;
@@ -71,12 +76,31 @@ uniform vec2 uDir;
 in vec2 vTex;
 out vec4 o;
 void main() {
-    vec3 c = texture(uTex, vTex).rgb * 0.2270270270;
-    c += texture(uTex, vTex + uDir * 1.3846153846).rgb * 0.3162162162;
-    c += texture(uTex, vTex - uDir * 1.3846153846).rgb * 0.3162162162;
-    c += texture(uTex, vTex + uDir * 3.2307692308).rgb * 0.0702702703;
-    c += texture(uTex, vTex - uDir * 3.2307692308).rgb * 0.0702702703;
-    o = vec4(c, 1.0);
+    vec4 c = texture(uTex, vTex) * 0.2270270270;
+    c += texture(uTex, vTex + uDir * 1.3846153846) * 0.3162162162;
+    c += texture(uTex, vTex - uDir * 1.3846153846) * 0.3162162162;
+    c += texture(uTex, vTex + uDir * 3.2307692308) * 0.0702702703;
+    c += texture(uTex, vTex - uDir * 3.2307692308) * 0.0702702703;
+    o = c;
+}
+"""
+
+    /**
+     * Prepares the frame for the portrait blur: person knocked out, colour
+     * premultiplied by the background weight (weight kept in alpha). Blurring
+     * this instead of the raw frame is what removes the colour halo the
+     * person would otherwise smear around their own silhouette.
+     */
+    const val FRAG_BGPREP = """#version 300 es
+precision mediump float;
+uniform sampler2D uTex;
+uniform sampler2D uSeg;
+in vec2 vTex;
+out vec4 o;
+void main() {
+    float person = smoothstep(0.30, 0.62, texture(uSeg, vTex).r);
+    float w = 1.0 - person;
+    o = vec4(texture(uTex, vTex).rgb * w, w);
 }
 """
 
@@ -236,6 +260,28 @@ float hash(vec2 p) {
     return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
 }
 
+// Joint-bilateral upsample of the low-res person mask, guided by the full-res
+// image: each mask tap only counts where the image luma matches the centre
+// pixel, so the mask edge snaps to the real hair/shoulder edge instead of
+// being a blurry 256-px stair step scaled up.
+float segGuided(vec2 uv, vec3 ref) {
+    vec2 texel = 1.0 / vec2(textureSize(uSeg, 0));
+    float lr = dot(ref, LUMA);
+    float sum = 0.0;
+    float wsum = 0.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            vec2 off = vec2(float(x), float(y)) * texel;
+            float s = texture(uSeg, uv + off).r;
+            float l = dot(texture(uSrc, uv + off).rgb, LUMA);
+            float w = exp(-float(x * x + y * y) * 0.4 - abs(l - lr) * 12.0);
+            sum += s * w;
+            wsum += w;
+        }
+    }
+    return sum / max(wsum, 1e-4);
+}
+
 vec3 hueRotate(vec3 c, float h) {
     float a = h * 6.2831853;
     float cs = cos(a), sn = sin(a);
@@ -265,16 +311,26 @@ void main() {
     }
 
     if (uBgMode > 0) {
-        float a = texture(uSeg, uv).r;
-        a = smoothstep(0.5 - uBgEdge, 0.5 + uBgEdge, a);
+        // Threshold centred below 0.5: a borderline pixel stays with the
+        // person, so the replacement sits behind the body, never on it.
+        float a = segGuided(uv, src);
+        a = smoothstep(0.42 - uBgEdge, 0.42 + uBgEdge, a);
         vec3 bg;
         if (uBgMode == 1) {
-            bg = texture(uBg, uv).rgb;
+            vec4 bb = texture(uBg, uv);
+            bg = bb.rgb / max(bb.a, 0.04);
         } else if (uBgMode == 2) {
             bg = mix(uBgBottom, uBgTop, uv.y);
+            bg += (hash(uv * uSize) - 0.5) / 160.0;
         } else {
             vec2 b = uv * uBgRect.xy + uBgRect.zw;
             bg = texture(uBg, vec2(b.x, 1.0 - b.y)).rgb;
+        }
+        if (uBgMode != 1) {
+            // Soft contact shadow cast down-left of the person grounds the
+            // cutout in the replaced scene instead of floating on a print.
+            float sh = texture(uSeg, uv + vec2(0.030, 0.070)).r;
+            bg *= 1.0 - 0.22 * sh;
         }
         col = mix(bg, col, a);
     }

@@ -142,6 +142,11 @@ func (h *handlers) liveStageTake(w http.ResponseWriter, r *http.Request, p princ
 		httpx.WriteError(w, err)
 		return
 	}
+	// A seat is a live microphone; a moderator mic deny keeps them a listener.
+	if !micAllowed(p) {
+		httpx.WriteError(w, micDisabledError())
+		return
+	}
 	res, err := h.live.TakeSeat(r.Context(), p.UserID, id, req.Seat)
 	if err != nil {
 		httpx.WriteError(w, err)
@@ -177,6 +182,11 @@ func (h *handlers) liveStageMute(w http.ResponseWriter, r *http.Request, p princ
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
+		return
+	}
+	// Unmuting re-opens the microphone; muting is always allowed.
+	if !req.Muted && !micAllowed(p) {
+		httpx.WriteError(w, micDisabledError())
 		return
 	}
 	if err := h.live.SetStageMuted(p.UserID, id, req.Muted); err != nil {

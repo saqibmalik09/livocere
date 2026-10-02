@@ -597,8 +597,16 @@ object LiveSession {
         if (ui.roomId != 0L) {
             val mine = session
             scope.launch {
-                Xani.calls.stageMute(ui.roomId, muted)
+                val r = Xani.calls.stageMute(ui.roomId, muted)
                 if (mine != session) return@launch
+                // The server can refuse an unmute (a moderator disabled this
+                // account's mic). Re-mute the real track and say why — the
+                // optimistic icon alone must never leak audio.
+                if (!r.ok && !muted) {
+                    update { it.copy(muted = true) }
+                    room?.setMuted(true)
+                    _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+                }
             }
         }
     }

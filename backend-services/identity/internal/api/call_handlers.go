@@ -23,6 +23,10 @@ func (h *handlers) callStart(w http.ResponseWriter, r *http.Request, p principal
 		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "calls_unavailable", "Calling is not available right now."))
 		return
 	}
+	if !micAllowed(p) {
+		httpx.WriteError(w, micDisabledError())
+		return
+	}
 	var req struct {
 		ConversationID string `json:"conversation_id"`
 		Kind           string `json:"kind"`
@@ -87,6 +91,10 @@ func (h *handlers) callAccept(w http.ResponseWriter, r *http.Request, p principa
 	id, err := pathID(r)
 	if err != nil {
 		httpx.WriteError(w, err)
+		return
+	}
+	if !micAllowed(p) {
+		httpx.WriteError(w, micDisabledError())
 		return
 	}
 	var req struct {
@@ -224,6 +232,11 @@ func (h *handlers) callIce(w http.ResponseWriter, r *http.Request, p principal) 
 func (h *handlers) liveStart(w http.ResponseWriter, r *http.Request, p principal) {
 	if h.live == nil {
 		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "live_unavailable", "Live is not available right now."))
+		return
+	}
+	// Going live opens the host microphone; a moderator mic deny blocks it.
+	if !micAllowed(p) {
+		httpx.WriteError(w, micDisabledError())
 		return
 	}
 	var req struct {

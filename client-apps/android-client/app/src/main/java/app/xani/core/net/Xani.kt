@@ -122,6 +122,9 @@ object Xani {
     /** Typed wallet statement + diamond withdrawal endpoints. */
     val wallet: WalletApi get() = WalletApi(api)
 
+    /** In-app moderation: capture grants, mic, warnings, block/unblock. */
+    val mod: ModApi get() = ModApi(api)
+
     fun init(context: Context, googleProvider: GoogleIdTokenProvider = NoGoogleSignIn) {
         if (initialized) return
         synchronized(this) {

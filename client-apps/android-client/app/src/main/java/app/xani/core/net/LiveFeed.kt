@@ -179,6 +179,9 @@ object LiveFeed {
                         onCall = { name, data -> CallEvent.from(name, data)?.let { _call.tryEmit(it) } },
                         onActivity = { _activity.tryEmit(it) },
                         onNotice = { _notices.tryEmit(it) },
+                        // A moderator changed this account's permissions: pull
+                        // /v1/auth/me now so FLAG_SECURE and mic gates flip live.
+                        onAccess = { scope.launch { Xani.session.resync() } },
                     )
                 } finally {
                     _connected.value = false

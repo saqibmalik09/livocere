@@ -358,6 +358,7 @@ fun ProfileScreen(
                         roleRequestId = 0L
                         route = ProfileRoute.Roles
                     }
+                    "moderation" -> route = ProfileRoute.Moderation
                 }
             },
         )
@@ -461,6 +462,10 @@ fun ProfileScreen(
                     route = ProfileRoute.Home
                 },
                 startRequestId = roleRequestId,
+            )
+            ProfileRoute.Moderation -> ModerationScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
             )
             ProfileRoute.Home -> Unit
         }

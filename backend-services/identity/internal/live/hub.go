@@ -42,6 +42,9 @@ const (
 	KindNotice = "notice"
 	// KindSessionEnd: credentials revoked (account/device ban). Client must sign out.
 	KindSessionEnd = "session_end"
+	// KindAccess: this account's permissions changed (capture granted/revoked,
+	// mic disabled). Client re-reads /v1/auth/me so gates update immediately.
+	KindAccess = "access"
 	// KindProfileViews is "somebody opened your profile": the new visit count on
 	// the owner's topic, so the header moves while they are looking at it.
 	KindProfileViews = "profile_views"

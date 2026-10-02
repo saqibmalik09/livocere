@@ -52,31 +52,43 @@ func (h *handlers) adminUserBan(w http.ResponseWriter, r *http.Request, p princi
 		httpx.WriteError(w, err)
 		return
 	}
-	if strings.TrimSpace(req.Reason) == "" {
-		req.Reason = "Banned by admin"
-	}
-	until, err := banUntil(req.DurationMinutes, req.Permanent)
+	out, label, err := h.applyUserBan(r.Context(), p.UserID, id, req.Kind, req.Reason, req.DurationMinutes, req.Permanent)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	if h.ids == nil {
-		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "unavailable", "Service not ready."))
-		return
+	httpx.WriteJSON(w, http.StatusOK, label+" applied.", out)
+}
+
+// applyUserBan is the one write path for restricting an account, shared by the
+// dashboard admin routes and the in-app moderation screen: ban row (retrying a
+// rare id collision), state flip + session kill for permanent account bans,
+// and ending/evicting live presence for live restrictions.
+func (h *handlers) applyUserBan(
+	ctx context.Context, actorID, userID int64, kind, reason string, minutes int, permanent *bool,
+) (map[string]any, string, error) {
+	if strings.TrimSpace(reason) == "" {
+		reason = "Banned by admin"
 	}
-	kind := strings.ToLower(strings.TrimSpace(req.Kind))
+	until, err := banUntil(minutes, permanent)
+	if err != nil {
+		return nil, "", err
+	}
+	if h.ids == nil {
+		return nil, "", httpx.E(http.StatusServiceUnavailable, "unavailable", "Service not ready.")
+	}
+	kind = strings.ToLower(strings.TrimSpace(kind))
 	if kind == "" {
 		kind = "account"
 	}
 	banType, label, err := banKindType(kind)
 	if err != nil {
-		httpx.WriteError(w, err)
-		return
+		return nil, "", err
 	}
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		banID := h.ids()
-		lastErr = h.store.CreateBan(r.Context(), banID, banType, store.UserBanKey(id), req.Reason, until, p.UserID)
+		lastErr = h.store.CreateBan(ctx, banID, banType, store.UserBanKey(userID), reason, until, actorID)
 		if lastErr == nil {
 			break
 		}
@@ -86,35 +98,59 @@ func (h *handlers) adminUserBan(w http.ResponseWriter, r *http.Request, p princi
 		}
 	}
 	if lastErr != nil {
-		slog.Error("admin user ban", "user_id", id, "kind", kind, "err", lastErr)
-		httpx.WriteError(w, httpx.E(http.StatusInternalServerError, "ban_failed",
-			"Could not apply this restriction: "+lastErr.Error()))
-		return
+		slog.Error("user ban", "user_id", userID, "kind", kind, "err", lastErr)
+		return nil, "", httpx.E(http.StatusInternalServerError, "ban_failed",
+			"Could not apply this restriction: "+lastErr.Error())
 	}
 	switch banType {
 	case store.BanUser:
 		if until == nil {
-			_ = h.store.SetUserState(r.Context(), id, store.UserBanned)
+			_ = h.store.SetUserState(ctx, userID, store.UserBanned)
 		}
-		_ = h.store.RevokeAllSessions(r.Context(), id)
-		h.kickSession(id, "account_banned", req.Reason)
+		_ = h.store.RevokeAllSessions(ctx, userID)
+		h.kickSession(userID, "account_banned", reason)
 	case store.BanGoLive:
 		if h.live != nil {
-			h.live.EndByHost(r.Context(), id, "live_restricted")
+			h.live.EndByHost(ctx, userID, "live_restricted")
 		}
 	case store.BanJoinLive:
 		if h.live != nil {
-			h.live.EvictViewerEverywhere(id, "live_join_restricted")
+			h.live.EvictViewerEverywhere(userID, "live_join_restricted")
 		}
 	}
 	out := map[string]any{
 		"banned": true, "kind": kind, "label": label,
-		"user_id": strconv.FormatInt(id, 10), "permanent": until == nil,
+		"user_id": strconv.FormatInt(userID, 10), "permanent": until == nil,
 	}
 	if until != nil {
 		out["until"] = until.UTC().Format(time.RFC3339)
 	}
-	httpx.WriteJSON(w, http.StatusOK, label+" applied.", out)
+	return out, label, nil
+}
+
+// liftUserBan removes one restriction kind, restoring account state for
+// account bans. Shared by the admin unban route and in-app unblock.
+func (h *handlers) liftUserBan(ctx context.Context, userID int64, kind string) (map[string]any, string, error) {
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	if kind == "" {
+		kind = "account"
+	}
+	banType, label, err := banKindType(kind)
+	if err != nil {
+		return nil, "", err
+	}
+	_ = h.store.LiftBan(ctx, banType, store.UserBanKey(userID))
+	if banType == store.BanUser {
+		if err := h.store.SetUserState(ctx, userID, store.UserActive); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, "", httpx.E(http.StatusNotFound, "user_not_found", "No such account.")
+			}
+			return nil, "", err
+		}
+	}
+	return map[string]any{
+		"banned": false, "kind": kind, "user_id": strconv.FormatInt(userID, 10),
+	}, label, nil
 }
 
 func banKindType(kind string) (int16, string, error) {
@@ -154,32 +190,18 @@ func (h *handlers) adminUserUnban(w http.ResponseWriter, r *http.Request, _ prin
 		Kind string `json:"kind"` // account (default) | go_live | join_live
 	}
 	_ = httpx.ReadJSON(w, r, &req, maxBody)
-	kind := strings.ToLower(strings.TrimSpace(req.Kind))
-	if kind == "" {
-		kind = "account"
-	}
-	banType, label, err := banKindType(kind)
+	out, label, err := h.liftUserBan(r.Context(), id, req.Kind)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	_ = h.store.LiftBan(r.Context(), banType, store.UserBanKey(id))
-	if banType == store.BanUser {
-		if err := h.store.SetUserState(r.Context(), id, store.UserActive); err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				httpx.WriteError(w, httpx.E(http.StatusNotFound, "user_not_found", "No such account."))
-				return
-			}
-			httpx.WriteError(w, err)
-			return
-		}
-	}
-	httpx.WriteJSON(w, http.StatusOK, label+" removed.", map[string]any{
-		"banned": false, "kind": kind, "user_id": strconv.FormatInt(id, 10),
-	})
+	httpx.WriteJSON(w, http.StatusOK, label+" removed.", out)
 }
 
-func (h *handlers) adminUserScreenshots(w http.ResponseWriter, r *http.Request, _ principal) {
+// adminUserScreenshots is the legacy dashboard toggle. It now writes through
+// the permission engine (direct allow / deny on screen.capture) so the app's
+// FLAG_SECURE gate and the old profiles.allow_screenshots flag stay in step.
+func (h *handlers) adminUserScreenshots(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)
 	if err != nil {
 		httpx.WriteError(w, err)
@@ -192,14 +214,15 @@ func (h *handlers) adminUserScreenshots(w http.ResponseWriter, r *http.Request, 
 		httpx.WriteError(w, err)
 		return
 	}
-	if err := h.store.SetAllowScreenshots(r.Context(), id, req.Allow); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			httpx.WriteError(w, httpx.E(http.StatusNotFound, "user_not_found", "No such account."))
-			return
-		}
+	mode := "revoke"
+	if req.Allow {
+		mode = "allow"
+	}
+	if err := h.setCaptureOverride(r.Context(), p.UserID, id, mode); err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
+	h.pushAccessChanged(id)
 	httpx.WriteJSON(w, http.StatusOK, "Screenshot setting saved.", map[string]any{
 		"user_id": strconv.FormatInt(id, 10), "allow_screenshots": req.Allow,
 	})

@@ -105,6 +105,34 @@ func (s *Service) NotifySupportReply(ctx context.Context, userID, ticketID int64
 	}
 }
 
+// NotifyModeration writes an inbox notice and a device push for a moderation
+// action on this account — a warning, mic disabled/enabled, capture granted or
+// revoked. Failures are logged, never returned: the moderation write that
+// triggered it already succeeded.
+func (s *Service) NotifyModeration(ctx context.Context, userID int64, kind, title, body string) {
+	if s == nil || userID <= 0 {
+		return
+	}
+	n := store.UserNotice{
+		ID: s.ids(), UserID: userID, Kind: kind,
+		Title: title, Body: push.Clip(body, 180),
+		CreatedAt: time.Now(),
+	}
+	if err := s.st.InsertUserNotice(ctx, n); err != nil {
+		slog.Warn("media: moderation notice", "kind", kind, "err", err)
+		return
+	}
+	if s.hub != nil {
+		s.hub.Publish(userID, live.Event{Kind: live.KindNotice, Rev: n.ID, Data: noticeView(n)})
+	}
+	if s.push != nil {
+		s.push.Notify(ctx, []int64{userID}, push.Note{
+			Category: push.CatAccount, Title: n.Title, Body: n.Body, Dest: "notices",
+			Tag: "notice" + strconv.FormatInt(n.ID, 10),
+		})
+	}
+}
+
 // Notices pages the caller's inbox notifications tab.
 func (s *Service) Notices(ctx context.Context, userID, beforeID int64, limit int) ([]NoticeView, string, error) {
 	if limit <= 0 || limit > 50 {

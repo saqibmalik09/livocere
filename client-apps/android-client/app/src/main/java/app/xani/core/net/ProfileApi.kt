@@ -214,6 +214,7 @@ class ProfileApi internal constructor(private val api: ApiClient) {
         onCall: (name: String, data: JSONObject) -> Unit = { _, _ -> },
         onActivity: (ActivityData) -> Unit = {},
         onNotice: (NoticeData) -> Unit = {},
+        onAccess: () -> Unit = {},
     ) = api.stream("/v1/profile/stream") { name, json ->
         val data = json.obj("data") ?: JSONObject()
         when (name) {
@@ -231,6 +232,9 @@ class ProfileApi internal constructor(private val api: ApiClient) {
             // Somebody opened my profile: the header's visit count, nothing else.
             "profile_views" -> onProfileViews(data.long("profile_views"))
             "resync" -> onResync()
+            // Permissions changed (capture granted/revoked, mic disabled): the
+            // session re-reads /v1/auth/me so every gate updates while open.
+            "access" -> onAccess()
             "session_end" -> onSessionEnd(data.str("message").ifBlank { data.str("reason") })
             // Chat rides the same connection: one socket per device.
             else -> when {

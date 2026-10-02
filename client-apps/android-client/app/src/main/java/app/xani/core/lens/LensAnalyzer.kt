@@ -22,8 +22,11 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * One tracked face in frame coordinates: u right, v up, both 0..1.
  * Everything the shaders and the sticker pass need, nothing more.
+ * [id] is ML Kit's tracking id, stable across frames for the same face, so
+ * the render-rate smoother can match measurements to what it is showing.
  */
 internal class FaceInfo(
+    val id: Int,
     val cx: Float,
     val cy: Float,
     val rx: Float,
@@ -36,9 +39,18 @@ internal class FaceInfo(
     val forehead: PointF,
 ) {
     fun lerp(o: FaceInfo, t: Float): FaceInfo = FaceInfo(
+        o.id,
         cx + (o.cx - cx) * t, cy + (o.cy - cy) * t, rx + (o.rx - rx) * t, ry + (o.ry - ry) * t,
         eyeL.lerp(o.eyeL, t), eyeR.lerp(o.eyeR, t), nose.lerp(o.nose, t),
         mouth.lerp(o.mouth, t), chin.lerp(o.chin, t), forehead.lerp(o.forehead, t),
+    )
+
+    /** The whole face translated: how the smoother applies velocity prediction. */
+    fun shift(dx: Float, dy: Float): FaceInfo = FaceInfo(
+        id, cx + dx, cy + dy, rx, ry,
+        PointF(eyeL.x + dx, eyeL.y + dy), PointF(eyeR.x + dx, eyeR.y + dy),
+        PointF(nose.x + dx, nose.y + dy), PointF(mouth.x + dx, mouth.y + dy),
+        PointF(chin.x + dx, chin.y + dy), PointF(forehead.x + dx, forehead.y + dy),
     )
 
     private fun PointF.lerp(o: PointF, t: Float) = PointF(x + (o.x - x) * t, y + (o.y - y) * t)
@@ -69,7 +81,6 @@ internal class LensAnalyzer {
     private val executor: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "lens-ml").apply { isDaemon = true } }
     private var faceDetector: FaceDetector? = null
     private var segmenter: Segmenter? = null
-    private var prevFaces: List<FaceInfo> = emptyList()
     @Volatile private var released = false
 
     val isBusy: Boolean get() = busy.get()
@@ -96,9 +107,10 @@ internal class LensAnalyzer {
         val h = bitmap.height
         fun done() {
             if (pending.decrementAndGet() == 0) {
-                val smoothed = smooth(faceOut)
-                prevFaces = smoothed
-                latest = Analysis(smoothed, segOut, segW, segH, id)
+                // Raw measurements out. Smoothing happens at render rate in the
+                // pipeline, where it can also predict motion — doing it here at
+                // analysis rate only adds a second stage of lag.
+                latest = Analysis(faceOut, segOut, segW, segH, id)
                 busy.set(false)
             }
         }
@@ -106,7 +118,7 @@ internal class LensAnalyzer {
             val det = faceDetector ?: buildFaces().also { faceDetector = it }
             det.process(image)
                 .addOnSuccessListener(executor) { list ->
-                    faceOut = runFeature(emptyList()) { list.take(3).map { toInfo(it, w, h) } }
+                    faceOut = runFeature(emptyList()) { list.take(3).mapIndexed { i, f -> toInfo(f, i, w, h) } }
                     done()
                 }
                 .addOnFailureListener(executor) { done() }
@@ -154,14 +166,7 @@ internal class LensAnalyzer {
             .build(),
     )
 
-    /** Half-way to the new measurement each round: steady stickers, no jitter, no lag you can see. */
-    private fun smooth(now: List<FaceInfo>): List<FaceInfo> {
-        val prev = prevFaces
-        if (prev.size != now.size) return now
-        return now.mapIndexed { i, f -> prev[i].lerp(f, 0.55f) }
-    }
-
-    private fun toInfo(face: Face, w: Int, h: Int): FaceInfo {
+    private fun toInfo(face: Face, index: Int, w: Int, h: Int): FaceInfo {
         fun n(p: PointF): PointF = PointF(p.x / w, 1f - p.y / h)
         val box = face.boundingBox
         val oval = face.getContour(FaceContour.FACE)?.points
@@ -176,6 +181,7 @@ internal class LensAnalyzer {
         val mouth = (face.getLandmark(FaceLandmark.MOUTH_BOTTOM)?.position ?: centroid(face.getContour(FaceContour.UPPER_LIP_TOP)?.points))
             ?.let(::n) ?: PointF(box.exactCenterX(), box.top + box.height() * 0.78f).let(::n)
         return FaceInfo(
+            id = face.trackingId ?: (-1 - index),
             cx = box.exactCenterX() / w,
             cy = 1f - box.exactCenterY() / h,
             rx = box.width() * 0.52f / w,

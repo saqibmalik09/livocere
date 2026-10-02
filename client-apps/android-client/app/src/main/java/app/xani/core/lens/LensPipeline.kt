@@ -15,7 +15,10 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.Executors
+import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -54,6 +57,7 @@ internal class LensPipeline(
     private var progMix: Prog? = null
     private var progBeauty: Prog? = null
     private var progSticker: Prog? = null
+    private var progBgPrep: Prog? = null
 
     private var pw = 0
     private var ph = 0
@@ -79,6 +83,17 @@ internal class LensPipeline(
     private var frame = 0L
     private var seenSerial = -1L
     private var faces: List<FaceInfo> = emptyList()
+
+    // Render-rate face smoothing. The analyzer delivers raw measurements at
+    // 10–25 Hz; aiming each rendered frame at the measurement plus a short
+    // velocity lead, with a time constant that collapses under motion, is what
+    // keeps a mask glued to a moving face instead of trailing it.
+    private var targetFaces: List<FaceInfo> = emptyList()
+    private var shownFaces: List<FaceInfo> = emptyList()
+    private val faceVel = HashMap<Int, FloatArray>()
+    private var faceLead = 0f
+    private var lastTargetNs = 0L
+    private var lastStepNs = 0L
 
     private val stickerTex = HashMap<String, Int>()
     private val quad: FloatBuffer = ByteBuffer.allocateDirect(16 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
@@ -153,8 +168,12 @@ internal class LensPipeline(
         if (state.needsFace || state.needsSegmentation) {
             analyze(state)
             consumeAnalysis()
+            advanceFaces()
         } else {
             faces = emptyList()
+            targetFaces = emptyList()
+            shownFaces = emptyList()
+            faceVel.clear()
         }
 
         // 3. Skin layer: half-res bilateral.
@@ -216,7 +235,7 @@ internal class LensPipeline(
             p.set("uBgTop", 0.05f, 0.05f, 0.08f)
             p.set("uBgBottom", 0f, 0f, 0f)
         }
-        p.set("uBgEdge", 0.12f)
+        p.set("uBgEdge", 0.10f)
         bgRect(p, w, h)
         p.set("uExposure", look.exposure)
         p.set("uContrast", look.contrast)
@@ -243,8 +262,8 @@ internal class LensPipeline(
 
     fun release() {
         analyzer.release()
-        listOf(progOes, prog2d, progBilateral, progBlur, progMix, progBeauty, progSticker).forEach { it?.release() }
-        progOes = null; prog2d = null; progBilateral = null; progBlur = null; progMix = null; progBeauty = null; progSticker = null
+        listOf(progOes, prog2d, progBilateral, progBlur, progMix, progBeauty, progSticker, progBgPrep).forEach { it?.release() }
+        progOes = null; prog2d = null; progBilateral = null; progBlur = null; progMix = null; progBeauty = null; progSticker = null; progBgPrep = null
         dropTargets()
         stickerTex.values.forEach { GlKit.deleteTexture(it) }
         stickerTex.clear()
@@ -270,6 +289,7 @@ internal class LensPipeline(
     private fun mix() = progMix ?: Prog(LensShaders.VERT, LensShaders.FRAG_MIX).also { progMix = it }
     private fun beautyProg() = progBeauty ?: Prog(LensShaders.VERT, LensShaders.FRAG_BEAUTY).also { progBeauty = it }
     private fun sticker() = progSticker ?: Prog(LensShaders.VERT_STICKER, LensShaders.FRAG_STICKER).also { progSticker = it }
+    private fun bgPrep() = progBgPrep ?: Prog(LensShaders.VERT, LensShaders.FRAG_BGPREP).also { progBgPrep = it }
 
     // ─── targets ─────────────────────────────────────────────────────────────
 
@@ -374,7 +394,23 @@ internal class LensPipeline(
         val a = analyzer.latest ?: return
         if (a.serial == seenSerial) return
         seenSerial = a.serial
-        faces = a.faces
+        val now = System.nanoTime()
+        val dtA = if (lastTargetNs == 0L) 0.1f else ((now - lastTargetNs) / 1e9f).coerceIn(0.02f, 0.3f)
+        lastTargetNs = now
+        // Velocity per tracked face, and how much the frame moved overall —
+        // the lead for prediction and the weight for the mask blend below.
+        var motion = 0f
+        val prevTargets = targetFaces
+        faceVel.clear()
+        for (t in a.faces) {
+            val p = prevTargets.firstOrNull { it.id == t.id } ?: continue
+            val dx = t.cx - p.cx
+            val dy = t.cy - p.cy
+            motion = max(motion, hypot(dx, dy))
+            faceVel[t.id] = floatArrayOf((dx / dtA).coerceIn(-1.5f, 1.5f), (dy / dtA).coerceIn(-1.5f, 1.5f))
+        }
+        faceLead = min(dtA * 0.6f, 0.09f)
+        targetFaces = a.faces
         val seg = a.seg ?: return
         if (a.segW <= 0 || a.segH <= 0 || seg.size < a.segW * a.segH) return
         if (segNewTex == 0 || segNewW != a.segW || segNewH != a.segH) {
@@ -402,10 +438,40 @@ internal class LensPipeline(
         m.setMat4("uTexMatrix", GlKit.IDENTITY)
         GlKit.bind(0, GLES30.GL_TEXTURE_2D, prev.tex, m.u("uPrev"))
         GlKit.bind(1, GLES30.GL_TEXTURE_2D, segNewTex, m.u("uNext"))
-        m.set("uMix", 0.55f)
+        // Motion-adaptive temporal blend: at rest keep some history to kill
+        // flicker, under motion take the new mask almost whole — a mask that
+        // trails a moving person reads worse than one that shimmers slightly.
+        m.set("uMix", if (a.faces.isEmpty()) 0.78f else (0.62f + motion * 6f).coerceAtMost(0.92f))
         m.set("uFlipNext", 1)
         GlKit.drawQuad(m.aPos, m.aTex)
         segCurIsA = !segCurIsA
+    }
+
+    /**
+     * One step of the render-rate smoother: each shown face eases toward the
+     * latest measurement extrapolated by its velocity over [faceLead]. The
+     * time constant falls from 120 ms at rest (steady, no jitter) to ~25 ms
+     * under motion (visually instant), so the art never floats behind a turn.
+     */
+    private fun advanceFaces() {
+        val now = System.nanoTime()
+        val dt = if (lastStepNs == 0L) 0.033f else ((now - lastStepNs) / 1e9f).coerceIn(0.004f, 0.1f)
+        lastStepNs = now
+        if (targetFaces.isEmpty()) {
+            faces = emptyList()
+            shownFaces = emptyList()
+            return
+        }
+        val prev = shownFaces.associateBy { it.id }
+        faces = targetFaces.map { t ->
+            val v = faceVel[t.id]
+            val aim = if (v != null) t.shift(v[0] * faceLead, v[1] * faceLead) else t
+            val p = prev[t.id] ?: return@map aim
+            val d = hypot(aim.cx - p.cx, aim.cy - p.cy)
+            val tau = 0.12f - 0.095f * min(1f, d * 16f)
+            p.lerp(aim, 1f - exp(-dt / tau))
+        }
+        shownFaces = faces
     }
 
     private fun pushFaces(p: Prog) {
@@ -435,18 +501,28 @@ internal class LensPipeline(
     private fun blurBackground(s: Target): Int {
         val a = qA!!
         val b = qB!!
+        // Knock the person out before blurring (colour premultiplied by the
+        // background weight, weight in alpha). Blurring the raw frame smears
+        // the person into a ghost halo around their own silhouette — the
+        // single biggest "cheap portrait mode" tell. The composite divides
+        // the blurred colour by the blurred weight to get pure background.
         a.bind()
-        blit2D(s.tex)
+        val pp = bgPrep()
+        pp.use()
+        pp.setMat4("uTexMatrix", GlKit.IDENTITY)
+        GlKit.bind(0, GLES30.GL_TEXTURE_2D, s.tex, pp.u("uTex"))
+        GlKit.bind(1, GLES30.GL_TEXTURE_2D, segCur().tex, pp.u("uSeg"))
+        GlKit.drawQuad(pp.aPos, pp.aTex)
         val bp = blur()
         bp.use()
         bp.setMat4("uTexMatrix", GlKit.IDENTITY)
-        repeat(2) {
+        repeat(3) {
             b.bind()
-            bp.set("uDir", 1.6f / a.w, 0f)
+            bp.set("uDir", 2.0f / a.w, 0f)
             GlKit.bind(0, GLES30.GL_TEXTURE_2D, a.tex, bp.u("uTex"))
             GlKit.drawQuad(bp.aPos, bp.aTex)
             a.bind()
-            bp.set("uDir", 0f, 1.6f / a.h)
+            bp.set("uDir", 0f, 2.0f / a.h)
             GlKit.bind(0, GLES30.GL_TEXTURE_2D, b.tex, bp.u("uTex"))
             GlKit.drawQuad(bp.aPos, bp.aTex)
         }

@@ -563,6 +563,29 @@ class Copy(private val lang: String) {
         const val BlockedChatsHint = "blocked.chats_hint"
         const val BlockedLiveHint = "blocked.live_hint"
         const val BlockedEmpty = "blocked.empty"
+        const val ModTitle = "mod.title"
+        const val ModSearchHint = "mod.search_hint"
+        const val ModSearchEmpty = "mod.search_empty"
+        const val ModCapture = "mod.capture"
+        const val ModCaptureOn = "mod.capture_on"
+        const val ModCaptureOff = "mod.capture_off"
+        const val ModCaptureAllow = "mod.capture_allow"
+        const val ModCaptureRevoke = "mod.capture_revoke"
+        const val ModCaptureInherit = "mod.capture_inherit"
+        const val ModMic = "mod.mic"
+        const val ModMicOn = "mod.mic_on"
+        const val ModMicOff = "mod.mic_off"
+        const val ModMicDisable = "mod.mic_disable"
+        const val ModMicEnable = "mod.mic_enable"
+        const val ModWarn = "mod.warn"
+        const val ModWarnSend = "mod.warn_send"
+        const val ModWarnSent = "mod.warn_sent"
+        const val ModReasonHint = "mod.reason_hint"
+        const val ModReasonRequired = "mod.reason_required"
+        const val ModBlock = "mod.block"
+        const val ModBlocked = "mod.blocked"
+        const val ModUnblock = "mod.unblock"
+        const val ModSaved = "mod.saved"
         const val RolesTitle = "roles.title"
         const val RolesTabMine = "roles.tab_mine"
         const val RolesTabRequests = "roles.tab_requests"
@@ -1489,6 +1512,29 @@ private val En = mapOf(
     Copy.BlockedChatsHint to "You can't message or call each other.",
     Copy.BlockedLiveHint to "They can't join your live broadcasts.",
     Copy.BlockedEmpty to "No blocked accounts",
+    Copy.ModTitle to "Moderation",
+    Copy.ModSearchHint to "Search id, username or name",
+    Copy.ModSearchEmpty to "No accounts match that.",
+    Copy.ModCapture to "Screen capture",
+    Copy.ModCaptureOn to "Capture allowed",
+    Copy.ModCaptureOff to "Capture blocked",
+    Copy.ModCaptureAllow to "Allow",
+    Copy.ModCaptureRevoke to "Revoke",
+    Copy.ModCaptureInherit to "Role decides",
+    Copy.ModMic to "Microphone",
+    Copy.ModMicOn to "Mic enabled",
+    Copy.ModMicOff to "Mic disabled",
+    Copy.ModMicDisable to "Disable mic",
+    Copy.ModMicEnable to "Enable mic",
+    Copy.ModWarn to "Warning",
+    Copy.ModWarnSend to "Send warning",
+    Copy.ModWarnSent to "Warning sent.",
+    Copy.ModReasonHint to "Reason",
+    Copy.ModReasonRequired to "Say why first.",
+    Copy.ModBlock to "Block account",
+    Copy.ModBlocked to "Account blocked",
+    Copy.ModUnblock to "Unblock",
+    Copy.ModSaved to "Saved.",
     Copy.RolesTitle to "My roles",
     Copy.RolesTabMine to "Roles",
     Copy.RolesTabRequests to "Requests",

@@ -5,16 +5,23 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import android.util.Log
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.core.view.ViewCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import app.xani.core.isolate.CrashLog
 import app.xani.core.net.AppForeground
+import app.xani.core.net.AuthState
 import app.xani.core.net.CredentialGoogleSignIn
 import app.xani.core.net.Xani
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import app.xani.feature.auth.AuthFlow
 import app.xani.feature.auth.SessionExpiredGate
 import app.xani.feature.call.CallController
@@ -48,6 +55,25 @@ class MainActivity : ComponentActivity() {
         // that follows — runs on a background dispatcher, so the splash still draws
         // immediately and the network never sits between process start and frame one.
         Xani.init(this, googleProvider = CredentialGoogleSignIn())
+
+        // Screenshots and screen recording are blocked for everyone by default.
+        // FLAG_SECURE comes off only while the signed-in session actually holds
+        // screen.capture — granted to a role, or to this one account, from the
+        // dashboard or in-app moderation. The flow re-fires on every session
+        // refresh, so a revoke flips the window back to secure while it is open.
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.CREATED) {
+                Xani.session.state.collectLatest { state ->
+                    val allowed = (state as? AuthState.SignedIn)?.access?.can("screen.capture") == true
+                    if (allowed) {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    } else {
+                        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+                    }
+                }
+            }
+        }
 
         // The frame/badge this account wears, off disk: the profile header's
         // ring draws on the first frame after a cold start, not when the

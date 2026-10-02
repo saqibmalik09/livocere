@@ -475,6 +475,17 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/restrictions/host-blocks", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminHostBlocksList)))
 	post("/v1/admin/restrictions/host-blocks/clear", loginLimit, h.authed(h.requirePerm("mod.ban_user", h.adminHostBlockClear)))
 	patch("/v1/admin/users/{id}/screenshots", loginLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserScreenshots)))
+
+	// ─── in-app moderation: capture grants, mic, warnings, block ───────────
+	// Only administrator roles hold these by default; both permissions are
+	// data, so any role — or one delegated account — can be given them.
+	get("/v1/mod/users", readLimit, h.authed(h.requireAnyPerm([]string{"mod.app_users", "screen.capture.manage"}, h.modUserSearch)))
+	get("/v1/mod/users/{id}", readLimit, h.authed(h.requireAnyPerm([]string{"mod.app_users", "screen.capture.manage"}, h.modUserGet)))
+	post("/v1/mod/users/{id}/capture", loginLimit, h.authed(h.requirePerm("screen.capture.manage", h.modUserCapture)))
+	post("/v1/mod/users/{id}/mic", loginLimit, h.authed(h.requirePerm("mod.app_users", h.modUserMic)))
+	post("/v1/mod/users/{id}/warn", loginLimit, h.authed(h.requirePerm("mod.app_users", h.modUserWarn)))
+	post("/v1/mod/users/{id}/block", loginLimit, h.authed(h.requirePerm("mod.app_users", h.modUserBlock)))
+	post("/v1/mod/users/{id}/unblock", loginLimit, h.authed(h.requirePerm("mod.app_users", h.modUserUnblock)))
 	post("/v1/admin/users/{id}/wallet", loginLimit, h.authed(h.requirePerm("finance.adjust_wallet", h.adminUserWallet)))
 	get("/v1/admin/users/{id}/devices", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserDevices)))
 	get("/v1/admin/users/{id}/posts", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserPosts)))

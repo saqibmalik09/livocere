@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import app.xani.core.net.Xani
 import app.xani.i18n.Copy
 import app.xani.ui.brand.LocalBrand
 import app.xani.ui.components.XaniMark
@@ -133,6 +134,14 @@ internal fun ProfileDrawer(
                 DrawerRow(copy.t(Copy.RolesTitle), onClick = { onAction("roles") }) {
                     // Org chart: one node over two.
                     ProfileIco.Path("M12 3v5m0 0H7a2 2 0 00-2 2v2m7-4h5a2 2 0 012 2v2M5 12v3m14-3v3M3 15h4v6H3zm14 0h4v6h-4zM10 15h4v6h-4zM12 12v3", Color(0xFF555555))
+                }
+                // The in-app moderation screen, only for accounts whose role (or
+                // direct grant) carries it. The server enforces regardless.
+                if (Xani.session.can("mod.app_users") || Xani.session.can("screen.capture.manage")) {
+                    DrawerRow(copy.t(Copy.ModTitle), onClick = { onAction("moderation") }) {
+                        // Shield with a check: moderation.
+                        ProfileIco.Path("M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z", Color(0xFF555555))
+                    }
                 }
 
                 Box(Modifier.fillMaxWidth().padding(top = rdp(4)).height(rdp(1)).background(ProfileTokens.RowLine))
