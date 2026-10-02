@@ -279,28 +279,72 @@ void main() {
         col = mix(bg, col, a);
     }
 
-    col *= exp2(uExposure * 1.6);
-    col.r += uTemp * 0.09 + uTint * 0.04;
-    col.g -= uTint * 0.06;
-    col.b += -uTemp * 0.09 + uTint * 0.04;
-    col = (col - 0.5) * (1.0 + uContrast) + 0.5;
-    float l = dot(col, LUMA);
-    col = mix(vec3(l), col, 1.0 + uSaturation);
+    // ── grade ───────────────────────────────────────────────────────────────
+    // Exposure first, with headroom kept above 1.0 so a bright window is
+    // rolled off at the end instead of flat-clipping to white here.
+    col = max(col, vec3(0.0)) * exp2(uExposure * 1.6);
+
+    // White balance as a channel gain, not an offset: an offset tints the
+    // blacks and milks the shadows, a gain leaves neutrals neutral.
+    col *= vec3(1.0 + uTemp * 0.16 + uTint * 0.05,
+                1.0 - uTint * 0.09,
+                1.0 - uTemp * 0.16 + uTint * 0.05);
+
+    // Contrast on an S-curve. A straight (x-0.5)*k slams highlights into
+    // white and crushes shadows; the cubic keeps the shoulder and the toe,
+    // which is most of the difference between "filter" and "grade".
+    if (uContrast > 0.0) {
+        vec3 x = clamp(col, 0.0, 1.0);
+        col = mix(col, x * x * (3.0 - 2.0 * x), min(uContrast * 1.6, 1.0));
+    } else if (uContrast < 0.0) {
+        col = mix(col, col * 0.62 + 0.19, min(-uContrast * 1.6, 1.0));
+    }
+
     if (uHue != 0.0) col = hueRotate(col, uHue);
+
+    // Vibrance, not saturation: pixels that are already vivid get pushed
+    // less, so colour comes up without turning lips and sky into neon.
+    if (uSaturation != 0.0) {
+        float mx = max(max(col.r, col.g), col.b);
+        float mn = min(min(col.r, col.g), col.b);
+        float chroma = clamp(mx - mn, 0.0, 1.0);
+        float amt = uSaturation * (uSaturation > 0.0 ? 1.0 - chroma * 0.55 : 1.0);
+        col = mix(vec3(dot(col, LUMA)), col, 1.0 + amt);
+    }
+
     col = mix(col, vec3(dot(col, LUMA)), uMono);
+
+    // Split toning weighted to the ends of the range: squaring the weights
+    // keeps the tone out of the midtones, which is where skin lives.
     if (uSplit > 0.0) {
-        float l2 = clamp(dot(col, LUMA), 0.0, 1.0);
-        col += uSplit * (uShadow - 0.5) * 0.6 * (1.0 - l2);
-        col += uSplit * (uHigh - 0.5) * 0.6 * l2;
+        float l = clamp(dot(col, LUMA), 0.0, 1.0);
+        float lo = (1.0 - l) * (1.0 - l);
+        float hi = l * l;
+        col += uSplit * (uShadow - 0.5) * 0.95 * lo;
+        col += uSplit * (uHigh - 0.5) * 0.95 * hi;
     }
-    col = col * (1.0 - uFade * 0.25) + uFade * 0.12;
+
+    // Matte film: lift the toe and pull the shoulder in together.
+    if (uFade > 0.0) col = mix(col, col * 0.80 + 0.105, uFade);
+
     if (uVignette > 0.0) {
-        float v = distance(uv, vec2(0.5)) * 1.41421356;
-        col *= 1.0 - uVignette * smoothstep(0.45, 1.1, v) * 0.85;
+        vec2 d = (uv - 0.5) * vec2(max(uSize.x / uSize.y, 1.0), max(uSize.y / uSize.x, 1.0));
+        float v = length(d) * 1.41421356;
+        col *= 1.0 - uVignette * smoothstep(0.30, 1.05, v) * 0.8;
     }
+
+    // Grain lives in the midtones on film; spraying it into blacks reads as
+    // sensor noise, which is the opposite of the intended look.
     if (uGrain > 0.0) {
-        col += (hash(uv * uSize + uTime) - 0.5) * uGrain * 0.12;
+        float lg = clamp(dot(col, LUMA), 0.0, 1.0);
+        float shape = 1.0 - abs(lg * 2.0 - 1.0);
+        col += (hash(uv * uSize + uTime) - 0.5) * uGrain * 0.16 * shape;
     }
+
+    // Highlight rolloff: whatever exposure and grading pushed above 1.0 is
+    // compressed back in, so bright skin keeps its shading.
+    col = max(col, vec3(0.0));
+    col = col / (1.0 + max(vec3(0.0), col - 1.0));
     o = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
 """

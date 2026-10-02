@@ -385,6 +385,10 @@ private fun PostStudio(
                 enabled = cameraNeed && camOk,
                 holder = holder,
                 fallback = Color(0xFF050510),
+                // Always in the path. Attaching on the first tap instead would
+                // mean reconfiguring the sensor mid-preview, and a filter has to
+                // land on the next frame, not after a camera restart. With
+                // nothing selected the engine copies the frame through once.
                 lens = Lens.post,
             )
             if (grid) GridOverlay()

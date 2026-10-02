@@ -66,6 +66,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -484,44 +485,62 @@ fun CameraPreview(
 ) {
     val context = LocalContext.current
     val session = remember { Camera2Session() }
-    DisposableEffect(enabled, front, lens) {
+    // Keyed on nothing on purpose. Compose runs a node's update block before it
+    // disposes effects whose keys changed, so keying this on front/lens closed
+    // the session that `update` had just reopened and left the viewfinder black
+    // for good. A camera/lens switch is re-keyed inside open() instead.
+    DisposableEffect(Unit) {
         onDispose {
             if (holder != null && holder.camera === session) holder.camera = null
             session.close()
         }
     }
     if (!enabled) {
+        // Free the sensor while the viewfinder is off. Entering this branch is
+        // the signal, not an effect key, so it cannot race the reopen when the
+        // viewfinder comes back.
+        DisposableEffect(Unit) {
+            session.close()
+            onDispose {}
+        }
         Box(modifier.background(fallback))
         return
     }
-    AndroidView(
-        modifier = modifier,
-        factory = { ctx ->
-            TextureView(ctx).apply {
-                holder?.view = this
-                holder?.camera = session
-                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                        session.open(context, this@apply, front, lens)
-                        if (w < 32 || h < 32) post { session.open(context, this@apply, front, lens) }
+    // A flip gets its own TextureView. Handing the next camera a SurfaceTexture
+    // whose previous producer — the old camera or the old EGL window — has not
+    // let go yet is refused silently, and the view then sits on the last frame
+    // it was given: the "switch sticks" freeze. Tearing the view down with the
+    // camera guarantees the new one starts on a texture nobody owns.
+    key(front) {
+        AndroidView(
+            modifier = modifier,
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    holder?.view = this
+                    holder?.camera = session
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                            session.open(context, this@apply, front, lens)
+                            if (w < 32 || h < 32) post { session.open(context, this@apply, front, lens) }
+                        }
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                            session.open(context, this@apply, front, lens)
+                        }
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            session.close()
+                            return true
+                        }
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
                     }
-                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                        session.open(context, this@apply, front, lens)
-                    }
-                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                        session.close()
-                        return true
-                    }
-                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
                 }
-            }
-        },
-        update = { view ->
-            holder?.view = view
-            holder?.camera = session
-            if (enabled && view.isAvailable) session.open(context, view, front, lens)
-        },
-    )
+            },
+            update = { view ->
+                holder?.view = view
+                holder?.camera = session
+                if (enabled && view.isAvailable) session.open(context, view, front, lens)
+            },
+        )
+    }
 }
 
 private class Camera2Session : VideoRecorder {
@@ -549,7 +568,6 @@ private class Camera2Session : VideoRecorder {
     private var ois = false
     private var noiseHq = false
     private var noiseFast = false
-    private var activeArray: android.graphics.Rect? = null
 
     // Xani Lens: camera renders into the engine's input; the engine paints the
     // TextureView (and the encoder). Null = raw sensor, identity blit skipped.
@@ -571,16 +589,30 @@ private class Camera2Session : VideoRecorder {
     override var recording: Boolean = false
         private set
 
+    /** Set by the first completed capture; the black-viewfinder watchdog reads it. */
+    @Volatile
+    private var framed = false
+
     fun open(context: Context, view: TextureView, front: Boolean, lens: LensController? = null) {
         val mgr = context.getSystemService(CameraManager::class.java) ?: return
         val id = pick(mgr, front) ?: return
         val vw = view.width.coerceAtLeast(1)
         val vh = view.height.coerceAtLeast(1)
-        if (vw < 32 || vh < 32) return
+        if (vw < 32 || vh < 32) {
+            android.util.Log.i("XaniCam", "open skipped: view ${vw}x$vh not laid out")
+            return
+        }
         val size = chooseSize(mgr, id, vw, vh)
         val rot = view.display?.rotation ?: Surface.ROTATION_0
         val key = "$id-${size.width}x${size.height}-$front-$rot-${if (lens != null) "L" else "R"}"
         if (openedKey == key && device != null) {
+            relayout(view)
+            return
+        }
+        if (recording && device != null) {
+            // A clip is being written: reconfiguring the sensor would finalise it
+            // mid-shot. The new camera or filter applies to the next take.
+            android.util.Log.i("XaniCam", "open deferred: recording")
             relayout(view)
             return
         }
@@ -603,22 +635,34 @@ private class Camera2Session : VideoRecorder {
                 CameraMetadata.CONTROL_AF_MODE_AUTO in afModes -> CameraMetadata.CONTROL_AF_MODE_AUTO
                 else -> null
             }
+            // Fastest range the sensor lists, and AE may halve it in the dark
+            // but no further: a range like 10..24 lets the HAL run the
+            // viewfinder at 10 fps in ordinary indoor light, which reads as lag.
             aeFpsRange = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-                ?.filter { it.upper in 24..30 }
-                ?.minByOrNull { it.lower }
+                ?.filter { it.upper >= 24 }
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { ranges ->
+                    val top = ranges.maxOf { it.upper }
+                    val fast = ranges.filter { it.upper == top }
+                    fast.filter { it.lower * 2 >= top }.minByOrNull { it.lower }
+                        ?: fast.maxByOrNull { it.lower }
+                }
             ois = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
                 ?.contains(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true
             val nr = chars.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)
             noiseHq = nr?.contains(CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY) == true
             noiseFast = nr?.contains(CameraMetadata.NOISE_REDUCTION_MODE_FAST) == true
-            activeArray = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
         }
         videoSize = chooseVideoSize(mgr, id, size)
         val ht = HandlerThread("chat-cam").also { it.start() }
         thread = ht
         val h = Handler(ht.looper)
         handler = h
-        val texture = view.surfaceTexture ?: return
+        val texture = view.surfaceTexture
+        if (texture == null) {
+            android.util.Log.i("XaniCam", "open skipped: no surface texture yet")
+            return
+        }
         val camSurface = bindPreview(context, view, texture, size, vw, vh, rot, lens) ?: return
         previewSurface = camSurface
         android.util.Log.i(
@@ -672,13 +716,13 @@ private class Camera2Session : VideoRecorder {
             lens.caps = caps
             val engine = LensEngine(context.applicationContext, lens, caps)
             val input = engine.start(size.width, size.height, sensorOrientation, facingFront, rot)
-            if (input != null && !engine.failed) {
+            if (input != null && !engine.failed && engine.attachPreview(texture, vw, vh)) {
                 view.setTransform(Matrix())
-                engine.setPreview(texture, vw, vh)
                 lensEngine = engine
                 videoSize = engine.recordSize(vw, vh)
                 return input
             }
+            android.util.Log.w("XaniCam", "lens engine unavailable, raw preview")
             engine.release()
         }
         texture.setDefaultBufferSize(size.width, size.height)
@@ -688,19 +732,52 @@ private class Camera2Session : VideoRecorder {
         return Surface(texture)
     }
 
-    private fun startPreview(camera: CameraDevice, surface: Surface, h: Handler) {
+    /**
+     * Brings the viewfinder up, and keeps a promise: a vendor HAL that accepts
+     * our tuned request and then delivers nothing (no shutter, no buffers) gets
+     * one more chance with the bare template. The user sees a late first frame
+     * instead of a screen that stays black.
+     */
+    private fun startPreview(camera: CameraDevice, surface: Surface, h: Handler, tuned: Boolean = true) {
         runFeature(Unit) {
             val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                 addTarget(surface)
-                tune(this, record = false)
+                if (tuned) tune(this, record = false)
             }
+            val gen = generation
+            framed = false
             camera.createCaptureSession(listOf(surface), object : android.hardware.camera2.CameraCaptureSession.StateCallback() {
                 override fun onConfigured(session: android.hardware.camera2.CameraCaptureSession) {
+                    if (gen != generation) {
+                        runFeature(Unit) { session.close() }
+                        return
+                    }
                     capture = session
-                    runFeature(Unit) { session.setRepeatingRequest(req.build(), null, h) }
+                    runFeature(Unit) { session.setRepeatingRequest(req.build(), frameMark, h) }
+                    if (!tuned) return
+                    h.postDelayed({
+                        if (gen != generation || framed || device !== camera) return@postDelayed
+                        android.util.Log.w("XaniCam", "no frames from tuned request, retrying bare")
+                        runFeature(Unit) { capture?.close() }
+                        capture = null
+                        startPreview(camera, surface, h, tuned = false)
+                    }, FrameWaitMs)
                 }
-                override fun onConfigureFailed(session: android.hardware.camera2.CameraCaptureSession) = Unit
+                override fun onConfigureFailed(session: android.hardware.camera2.CameraCaptureSession) {
+                    android.util.Log.w("XaniCam", "capture session config failed tuned=$tuned")
+                    if (gen == generation && tuned) startPreview(camera, surface, h, tuned = false)
+                }
             }, h)
+        }
+    }
+
+    private val frameMark = object : android.hardware.camera2.CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(
+            session: android.hardware.camera2.CameraCaptureSession,
+            request: CaptureRequest,
+            result: android.hardware.camera2.TotalCaptureResult,
+        ) {
+            framed = true
         }
     }
 
@@ -726,7 +803,12 @@ private class Camera2Session : VideoRecorder {
         runFeature(Unit) {
             req.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
         }
-        activeArray?.let { runFeature(Unit) { req.set(CaptureRequest.SCALER_CROP_REGION, it) } }
+        // No SCALER_CROP_REGION. The template already covers the full sensor,
+        // and the crop rect is measured from the active array's own origin —
+        // on sensors whose array starts at (8,8) the full-array rect runs 8px
+        // past the edge, and the HAL answers an out-of-range crop by accepting
+        // every request and returning no buffers at all: a black viewfinder.
+        // Zoom ratio states the same intent and is bounds-free.
         if (Build.VERSION.SDK_INT >= 30) {
             runFeature(Unit) { req.set(CaptureRequest.CONTROL_ZOOM_RATIO, 1.0f) }
         }
@@ -872,7 +954,7 @@ private class Camera2Session : VideoRecorder {
         val engine = lensEngine
         if (engine != null) {
             view.setTransform(Matrix())
-            view.surfaceTexture?.let { engine.setPreview(it, vw, vh) }
+            view.surfaceTexture?.let { engine.resizePreview(it, vw, vh) }
             return
         }
         view.setTransform(
@@ -899,8 +981,13 @@ private class Camera2Session : VideoRecorder {
         val engine = lensEngine
         lensEngine = null
         if (engine != null) {
+            // The preview detaches synchronously: the next open() binds a new
+            // EGL surface to the same TextureView texture, and EGL refuses a
+            // window that still has a producer — that refusal was a silent,
+            // permanent black viewfinder. The slow parts (encoder, context)
+            // still leave on their own thread.
+            runFeature(Unit) { engine.detachPreview() }
             Thread({
-                runFeature(Unit) { engine.setPreview(null, 0, 0) }
                 runFeature(Unit) { engine.setRecord(null, 0, 0) }
                 engine.release()
             }, "lens-close").start()
@@ -951,10 +1038,14 @@ private class Camera2Session : VideoRecorder {
             val h = if (swap) s.width else s.height
             return w.toFloat() / h.coerceAtLeast(1)
         }
-        val candidates = sizes.filter {
+        val wide = sizes.filter {
             val long = maxOf(it.width, it.height)
             long in 720..1920
         }
+        // A buffer the view has to upscale is soft on screen and in the clip, and
+        // some sensors offer odd 2:1 crops (800x400) whose aspect looks like a
+        // perfect match. Demand 720 lines first; fall back only if none exist.
+        val candidates = wide.filter { minOf(it.width, it.height) >= 720 }.ifEmpty { wide }
         return candidates.maxWithOrNull(
             compareBy<Size> {
                 // Closer aspect wins first (less crop → less "zoomed" FILL).
@@ -987,6 +1078,11 @@ private class Camera2Session : VideoRecorder {
                 ),
             )
             ?: sizes.first()
+    }
+
+    private companion object {
+        /** Long enough for a cold HAL to deliver its first frame, short enough to not read as a hang. */
+        const val FrameWaitMs = 1500L
     }
 }
 

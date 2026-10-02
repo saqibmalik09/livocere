@@ -66,6 +66,14 @@ interface RtcRoom {
         fun onParticipants(userIds: List<Long>)
 
         fun onRemoteVideo(userId: Long, present: Boolean)
+
+        /**
+         * Our own camera track was published or replaced. The host's renderer
+         * only exists once that track does, and for a broadcast with no remote
+         * publishers nothing else fires afterwards — without this the host
+         * watches a black screen while their viewers see them fine.
+         */
+        fun onLocalVideo() = Unit
     }
 
     fun setMuted(muted: Boolean)

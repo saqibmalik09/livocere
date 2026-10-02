@@ -1175,6 +1175,12 @@ object LiveSession {
                     // bumped afterwards, and the viewer stared at black.
                     update { it.copy(mediaRev = it.mediaRev + 1) }
                 }
+                // Our own camera went live. The bridge preview has already given
+                // the sensor up by now, so this is the moment the host's renderer
+                // exists — re-key or they keep watching the handover gap.
+                override fun onLocalVideo(): Unit = post(mine) {
+                    update { it.copy(mediaRev = it.mediaRev + 1) }
+                }
             })
         }
         if (room == null) { fail("failed"); return }

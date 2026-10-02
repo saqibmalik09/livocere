@@ -123,6 +123,18 @@ internal class LensPipeline(
     }
 
     /**
+     * Compile the programs and size the targets before the first effect frame,
+     * so switching from passthrough to a look costs one frame, not a compile.
+     */
+    fun prewarm(aspect: Float) {
+        runFeature(Unit) { oes() }
+        runFeature(Unit) { twoD() }
+        runFeature(Unit) { beautyProg() }
+        val (w, h) = workSize(aspect)
+        runFeature(Unit) { ensureTargets(w, h) }
+    }
+
+    /**
      * Run the effect chain for the current state. Returns the result texture
      * (sized [workSize]) — valid until the next [render] or [release].
      */

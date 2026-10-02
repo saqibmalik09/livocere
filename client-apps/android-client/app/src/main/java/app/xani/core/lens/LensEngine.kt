@@ -12,6 +12,7 @@ import android.opengl.GLES30
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.util.Log
 import android.util.Size
 import android.view.Surface
 import app.xani.core.isolate.runFeature
@@ -53,6 +54,9 @@ internal class LensEngine(
 
     private class Output(val window: Any, var w: Int, var h: Int, var egl: EGLSurface, val encoder: Boolean) {
         val aspect: Float get() = w.toFloat() / h.coerceAtLeast(1)
+        var drawn = false
+        var currentFailed = false
+        val name: String get() = if (encoder) "encoder" else "preview"
     }
 
     private var preview: Output? = null
@@ -79,6 +83,7 @@ internal class LensEngine(
         var out: Surface? = null
         runSync {
             if (eglContext == EGL14.EGL_NO_CONTEXT && !initEgl()) {
+                Log.w(TAG, "EGL init failed, lens disabled err=0x${Integer.toHexString(EGL14.eglGetError())}")
                 failed = true
                 return@runSync
             }
@@ -97,18 +102,21 @@ internal class LensEngine(
             inputST?.setDefaultBufferSize(bufW, bufH)
             out = inputSurface
         }
+        Log.i(TAG, "start ok=${out != null} buf=${bufW}x$bufH sensor=$sensorOrientation front=$front")
         return out
     }
 
-    /** The viewfinder. Synchronous on null so the TextureView can release its texture right after. */
-    fun setPreview(texture: SurfaceTexture?, w: Int, h: Int) {
-        if (released) return
-        val block = {
+    /**
+     * Attach the viewfinder. Synchronous because the caller has to know whether
+     * EGL accepted the window: a texture whose producer is still connected
+     * elsewhere is refused, and without an answer the host would leave the
+     * TextureView holding its last frame — a frozen picture, not a preview.
+     */
+    fun attachPreview(texture: SurfaceTexture, w: Int, h: Int): Boolean {
+        if (released) return false
+        runSync {
             val cur = preview
-            if (texture == null) {
-                cur?.let { destroy(it) }
-                preview = null
-            } else if (cur != null && cur.window === texture) {
+            if (cur != null && cur.window === texture) {
                 cur.w = w
                 cur.h = h
             } else {
@@ -116,7 +124,53 @@ internal class LensEngine(
                 preview = createOutput(texture, w, h, encoder = false)
             }
         }
-        if (texture == null) runSync(block) else handler.post(block)
+        val ok = preview != null
+        if (ok) warm(w.toFloat() / h.coerceAtLeast(1))
+        return ok
+    }
+
+    /**
+     * Build the effect pipeline while the viewfinder is still showing the
+     * passthrough copy. Compiling the composite shader and allocating its
+     * targets costs a few hundred ms on a mid chip, and the GL thread is the
+     * one that paints: paying it on the user's first filter tap freezes the
+     * picture at exactly the moment they are looking for a change.
+     */
+    private fun warm(aspect: Float) {
+        handler.post {
+            if (released || eglContext == EGL14.EGL_NO_CONTEXT) return@post
+            val anchor = preview?.egl ?: pbuffer
+            if (!EGL14.eglMakeCurrent(display, anchor, anchor, eglContext)) return@post
+            runFeature(Unit) {
+                val pipe = pipeline ?: LensPipeline(app, controller, caps).also { pipeline = it }
+                pipe.prewarm(aspect)
+            }
+        }
+    }
+
+    /** New bounds for an attached viewfinder; never blocks the caller. */
+    fun resizePreview(texture: SurfaceTexture, w: Int, h: Int) {
+        if (released) return
+        handler.post {
+            val cur = preview
+            if (cur != null && cur.window === texture) {
+                cur.w = w
+                cur.h = h
+            } else {
+                cur?.let { destroy(it) }
+                preview = createOutput(texture, w, h, encoder = false)
+            }
+        }
+    }
+
+    /** Detach, synchronously, so the texture's producer is free the moment this returns. */
+    fun detachPreview() {
+        if (released) return
+        runSync {
+            preview?.let { destroy(it) }
+            preview = null
+            Log.i(TAG, "preview detached")
+        }
     }
 
     /** An encoder surface; frames are timestamped from the camera so the clip plays at speed. */
@@ -211,7 +265,14 @@ internal class LensEngine(
             }
         }
         for (out in listOfNotNull(prev, rec)) {
-            if (!EGL14.eglMakeCurrent(display, out.egl, out.egl, eglContext)) continue
+            if (!EGL14.eglMakeCurrent(display, out.egl, out.egl, eglContext)) {
+                if (!out.currentFailed) {
+                    out.currentFailed = true
+                    Log.w(TAG, "${out.name} makeCurrent failed err=0x${Integer.toHexString(EGL14.eglGetError())}")
+                }
+                continue
+            }
+            out.currentFailed = false
             GLES30.glViewport(0, 0, out.w, out.h)
             val ok = runFeature(false) {
                 if (identity || workTex == 0) {
@@ -225,19 +286,31 @@ internal class LensEngine(
             if (out.encoder) EGLExt.eglPresentationTimeANDROID(display, out.egl, ts)
             if (!EGL14.eglSwapBuffers(display, out.egl)) {
                 // Abandoned window (view gone, encoder stopped): drop it rather than spin.
+                Log.w(TAG, "${out.name} swap failed, dropping err=0x${Integer.toHexString(EGL14.eglGetError())}")
                 destroy(out)
                 if (out === preview) preview = null
                 if (out === record) record = null
+            } else if (!out.drawn) {
+                out.drawn = true
+                Log.i(TAG, "first frame → ${out.name} ${out.w}x${out.h} identity=$identity")
             }
         }
     }
 
     private fun createOutput(window: Any, w: Int, h: Int, encoder: Boolean): Output? {
-        val cfg = config ?: return null
+        val name = if (encoder) "encoder" else "preview"
+        val cfg = config ?: run {
+            Log.w(TAG, "$name bind skipped: no EGL config")
+            return null
+        }
         val s = runFeature(EGL14.EGL_NO_SURFACE) {
             EGL14.eglCreateWindowSurface(display, cfg, window, intArrayOf(EGL14.EGL_NONE), 0)
         }
-        if (s == EGL14.EGL_NO_SURFACE) return null
+        if (s == EGL14.EGL_NO_SURFACE) {
+            Log.w(TAG, "$name bind failed ${w}x$h err=0x${Integer.toHexString(EGL14.eglGetError())}")
+            return null
+        }
+        Log.i(TAG, "$name bound ${w}x$h")
         return Output(window, w, h, s, encoder)
     }
 
@@ -301,5 +374,6 @@ internal class LensEngine(
 
     private companion object {
         const val EGL_RECORDABLE_ANDROID = 0x3142
+        const val TAG = "XaniLens"
     }
 }
