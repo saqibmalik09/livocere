@@ -199,17 +199,29 @@ func (s *Store) CreateUser(ctx context.Context, n NewUser) error {
 	); err != nil {
 		return err
 	}
-	// The base role is part of the same transaction: an account can never exist
-	// without the permissions it was promised at signup.
+	// The base "user" role is part of the same transaction: every account holds
+	// it from the moment they register. RoleID overrides the default only when
+	// auth.default_role_slug points elsewhere; zero falls back to User (id 1).
 	roleID := n.RoleID
 	if roleID == 0 {
 		roleID = DefaultRoleID
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO user_roles (user_id, role_id, scope_type, scope_id) VALUES ($1, $2, $3, 0)`,
+		`INSERT INTO user_roles (user_id, role_id, scope_type, scope_id) VALUES ($1, $2, $3, 0)
+		 ON CONFLICT DO NOTHING`,
 		n.ID, roleID, ScopeGlobal,
 	); err != nil {
 		return err
+	}
+	// Guarantee the User role is always present even if RoleID was overridden.
+	if roleID != DefaultRoleID {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO user_roles (user_id, role_id, scope_type, scope_id) VALUES ($1, $2, $3, 0)
+			 ON CONFLICT DO NOTHING`,
+			n.ID, DefaultRoleID, ScopeGlobal,
+		); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }

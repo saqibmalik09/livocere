@@ -473,7 +473,10 @@ func (s *Service) SetRoleStatus(ctx context.Context, a Actor, ref string, status
 		if !a.Grants.Platform("roles.retire") && !a.Grants.Platform("admin.manage_roles") {
 			return RoleView{}, errForbidden
 		}
-		if r.ID == store.RoleSuperAdmin {
+		if store.IsImmutableRole(r.ID) {
+			if r.ID == store.DefaultRoleID {
+				return RoleView{}, httpx.E(http.StatusForbidden, "system_role", "The User role cannot be retired — every account holds it by default.")
+			}
 			return RoleView{}, httpx.E(http.StatusForbidden, "system_role", "The administrator role cannot be retired.")
 		}
 		n, err := s.st.CountRoleMemberships(ctx, r.ID)
@@ -490,7 +493,10 @@ func (s *Service) SetRoleStatus(ctx context.Context, a Actor, ref string, status
 	if r.Status == store.RoleRetired {
 		return RoleView{}, httpx.E(http.StatusConflict, "role_retired", "A retired role stays retired; create a new one instead.")
 	}
-	if r.ID == store.RoleSuperAdmin && status != store.RoleActive {
+	if store.IsImmutableRole(r.ID) && status != store.RoleActive {
+		if r.ID == store.DefaultRoleID {
+			return RoleView{}, httpx.E(http.StatusForbidden, "system_role", "The User role cannot be suspended — every account holds it by default.")
+		}
 		return RoleView{}, httpx.E(http.StatusForbidden, "system_role", "The administrator role cannot be suspended.")
 	}
 	before := s.roleView(ctx, r, false)
@@ -520,7 +526,10 @@ func (s *Service) RetireRole(ctx context.Context, a Actor, ref string, in Retire
 	if err != nil {
 		return RoleView{}, err
 	}
-	if r.ID == store.RoleSuperAdmin {
+	if store.IsImmutableRole(r.ID) {
+		if r.ID == store.DefaultRoleID {
+			return RoleView{}, httpx.E(http.StatusForbidden, "system_role", "The User role cannot be retired — every account holds it by default.")
+		}
 		return RoleView{}, httpx.E(http.StatusForbidden, "system_role", "The administrator role cannot be retired.")
 	}
 	if r.Status == store.RoleRetired {

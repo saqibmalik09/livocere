@@ -325,8 +325,8 @@ function RoleDetail({
   const canSuspend = manage || canAny('roles.suspend')
   const canRetire = manage || canAny('roles.retire')
   const retired = role.status === ROLE_STATUS.retired
-  // Only the platform Administrator role (id 10 / slug administrator) is undeletable.
-  const protectedRole = role.id === 10 || role.slug === 'administrator'
+  // User (default for every signup) and Administrator cannot be deleted/suspended.
+  const protectedRole = role.id === 1 || role.slug === 'user' || role.id === 10 || role.slug === 'administrator'
   const [retiring, setRetiring] = useState(false)
 
   const setStatus = async (status: number, label: string) => {
@@ -487,7 +487,15 @@ function RetirePanel({
   const [target, setTarget] = useState('')
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
-  const targets = roles.filter((r) => r.id !== role.id && r.status === ROLE_STATUS.active && r.id !== 10 && r.slug !== 'administrator')
+  const targets = roles.filter(
+    (r) =>
+      r.id !== role.id &&
+      r.status === ROLE_STATUS.active &&
+      r.id !== 1 &&
+      r.slug !== 'user' &&
+      r.id !== 10 &&
+      r.slug !== 'administrator',
+  )
 
   const submit = async () => {
     if (hasMembers && mode === 'transfer' && !target) {

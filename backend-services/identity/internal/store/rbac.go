@@ -30,6 +30,13 @@ const RoleAdministrator int16 = 10
 // RoleSuperAdmin is the legacy Go name for RoleAdministrator (id only — not a slug).
 const RoleSuperAdmin = RoleAdministrator
 
+// IsImmutableRole is true for roles that every platform depends on and that
+// must never be suspended or retired: the default "user" role (every account
+// gets it at signup) and the Administrator role.
+func IsImmutableRole(id int16) bool {
+	return id == DefaultRoleID || id == RoleAdministrator
+}
+
 // Role definition lifecycle.
 const (
 	RoleDraft     int16 = 1
