@@ -930,8 +930,11 @@ func (s *Service) afterApproval(ctx context.Context, req store.RoleRequest) {
 		s.notify(ctx, req.SubjectUserID, NoticeRoleChange, "Upline changed",
 			fmt.Sprintf("Your %s membership now reports to a new upline.", role.Title), req.ID)
 	case store.RequestRevoke:
-		s.notify(ctx, req.SubjectUserID, NoticeRoleChange, "Role removed",
-			fmt.Sprintf("Your %s membership has ended.", role.Title), req.ID)
+		body := fmt.Sprintf("Your %s membership has ended.", role.Title)
+		if reason := strings.TrimSpace(req.Reason); reason != "" {
+			body = fmt.Sprintf("Your %s membership has ended. Reason: %s", role.Title, reason)
+		}
+		s.notify(ctx, req.SubjectUserID, NoticeRoleChange, "Role removed", body, req.ID)
 	case store.RequestReactivate:
 		s.notify(ctx, req.SubjectUserID, NoticeRoleChange, "Role reactivated",
 			fmt.Sprintf("Your %s membership is active again.", role.Title), req.ID)
