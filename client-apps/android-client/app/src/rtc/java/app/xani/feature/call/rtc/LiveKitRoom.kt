@@ -75,6 +75,11 @@ internal class LiveKitRoom(
     private var front = true
     private var closed = false
     private var lensProc: LensRtcProcessor? = null
+    // The track instance the lens processor is already installed on. Installing
+    // is a capturer restart — the camera closes and reopens — so doing it on
+    // every setCameraEnabled(true) is a visible blink and, raced against the
+    // bridge preview, the "broadcast went black" report.
+    private var lensTrack: LocalVideoTrack? = null
 
     init {
         scope.launch {
@@ -126,8 +131,18 @@ internal class LiveKitRoom(
     /** Same GPU pipeline as Create, on the encoded track so every viewer sees it. */
     private fun attachLens() {
         val track = room.localParticipant.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack ?: return
+        if (lensTrack === track) return
         val proc = lensProc ?: LensRtcProcessor(appCtx, Lens.live).also { lensProc = it }
-        runFeature(Unit) { track.restartTrack(videoProcessor = proc) }
+        val ok = runFeature(false) {
+            track.restartTrack(videoProcessor = proc)
+            true
+        }
+        if (!ok) return
+        lensTrack = track
+        // The restart swapped the underlying rtc track; a renderer attached to
+        // the old one keeps painting nothing. Re-attach so the host sees
+        // themselves, not a black tile.
+        localView?.let { v -> runFeature(Unit) { track.addRenderer(v) } }
     }
 
     private fun onEvent(e: RoomEvent) {

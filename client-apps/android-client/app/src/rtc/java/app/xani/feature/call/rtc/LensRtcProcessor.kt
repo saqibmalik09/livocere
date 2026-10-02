@@ -37,10 +37,16 @@ internal class LensRtcProcessor(
     private var pipeline: LensPipeline? = null
     private var yuv: YuvConverter? = null
     private var toI420: Handler? = null
-    private val pool = arrayOfNulls<Target>(3)
-    private var poolAt = 0
-    private var poolW = 0
-    private var poolH = 0
+
+    // Output textures, reused frame to frame. A slot stays busy until the
+    // encoder releases the wrapped buffer — recycling earlier hands the
+    // encoder a texture we are already overwriting.
+    private class Slot {
+        var target: Target? = null
+        @Volatile var busy = false
+    }
+
+    private val pool = Array(3) { Slot() }
 
     init {
         controller.caps = caps
@@ -60,7 +66,7 @@ internal class LensRtcProcessor(
         } else {
             runFeature(null) { process(frame) } ?: frame
         }
-        sink?.onFrameCaptured(out)
+        sink?.onFrame(out)
         if (out !== frame) out.release()
     }
 
@@ -77,11 +83,13 @@ internal class LensRtcProcessor(
         val src = LensSource(tb.textureId, oes, mat)
         val work = pipe.render(src, aspect)
         val (w, h) = pipe.workSize(aspect)
-        val dst = nextTarget(w, h) ?: return null
+        val slot = nextSlot(w, h) ?: return null
+        val dst = slot.target ?: return null
         dst.bind()
         pipe.blit2D(work)
         GLES30.glFlush()
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        slot.busy = true
         val wrapped = TextureBufferImpl(
             w,
             h,
@@ -90,35 +98,39 @@ internal class LensRtcProcessor(
             Matrix(),
             handler,
             converter,
-            Runnable { },
+            Runnable { slot.busy = false },
         )
         return VideoFrame(wrapped, frame.rotation, frame.timestampNs)
     }
 
-    private fun nextTarget(w: Int, h: Int): Target? {
-        if (w != poolW || h != poolH) {
-            pool.forEach { it?.release() }
-            pool.fill(null)
-            poolW = w
-            poolH = h
+    /** A free slot at this size, or null — the caller then sends the raw frame. */
+    private fun nextSlot(w: Int, h: Int): Slot? {
+        for (slot in pool) {
+            if (slot.busy) continue
+            val t = slot.target
+            if (t != null && (t.w != w || t.h != h)) {
+                runFeature(Unit) { t.release() }
+                slot.target = null
+            }
+            if (slot.target == null) {
+                slot.target = runFeature(null) { Target(w, h) } ?: return null
+            }
+            return slot
         }
-        val i = poolAt
-        poolAt = (poolAt + 1) % pool.size
-        val existing = pool[i]
-        if (existing != null) return existing
-        val made = runFeature(null) { Target(w, h) } ?: return null
-        pool[i] = made
-        return made
+        return null
     }
 
     fun release() {
         runFeature(Unit) {
             pipeline?.release()
             yuv?.release()
-            pool.forEach { it?.release() }
+            pool.forEach { it.target?.release() }
         }
         pipeline = null
         yuv = null
-        pool.fill(null)
+        pool.forEach {
+            it.target = null
+            it.busy = false
+        }
     }
 }

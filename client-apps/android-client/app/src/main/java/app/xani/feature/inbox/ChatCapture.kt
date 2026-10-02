@@ -555,6 +555,15 @@ private class Camera2Session : VideoRecorder {
     // TextureView (and the encoder). Null = raw sensor, identity blit skipped.
     private var lensEngine: LensEngine? = null
 
+    // Bumped on every open()/close(). Camera2 cannot cancel an in-flight
+    // openCamera; with the lens engine in the path the open is slow enough
+    // that the composable can close this session (live room handed the sensor
+    // to the encoder) before onOpened lands. A stale onOpened must release
+    // the device immediately — keeping it evicts the encoder's capturer and
+    // the broadcast goes black while the two clients fight over the sensor.
+    @Volatile
+    private var generation = 0
+
     @Volatile
     private var recorder: MediaRecorder? = null
 
@@ -618,14 +627,27 @@ private class Camera2Session : VideoRecorder {
                 "sensor=$sensorOrientation rot=$rot video=$videoSize lens=${lensEngine != null} " +
                 "af=$afMode fps=$aeFpsRange ois=$ois",
         )
+        val gen = generation
         runFeature(Unit) {
             mgr.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
+                    if (gen != generation) {
+                        // This session was closed while the HAL was opening:
+                        // someone else (the live encoder) owns the sensor now.
+                        runFeature(Unit) { camera.close() }
+                        return
+                    }
                     device = camera
                     startPreview(camera, camSurface, h)
                 }
-                override fun onDisconnected(camera: CameraDevice) { close() }
-                override fun onError(camera: CameraDevice, error: Int) { close() }
+                override fun onDisconnected(camera: CameraDevice) {
+                    runFeature(Unit) { camera.close() }
+                    if (gen == generation) close()
+                }
+                override fun onError(camera: CameraDevice, error: Int) {
+                    runFeature(Unit) { camera.close() }
+                    if (gen == generation) close()
+                }
             }, h)
         }
     }
@@ -864,6 +886,7 @@ private class Camera2Session : VideoRecorder {
      * same sensor. That wait belongs on the camera thread, not on Main.
      */
     fun close() {
+        generation++
         openedKey = null
         // A clip in flight is finalised rather than abandoned: the file is
         // already on disk and the encoder holds a surface we are about to
