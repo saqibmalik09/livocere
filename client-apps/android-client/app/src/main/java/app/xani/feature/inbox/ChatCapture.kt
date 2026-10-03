@@ -93,6 +93,7 @@ import app.xani.core.lens.LensCaps
 import app.xani.core.lens.LensController
 import app.xani.core.lens.LensEngine
 import app.xani.core.media.ImageLoader
+import app.xani.core.net.ContactSync
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -1624,7 +1625,13 @@ fun ContactPickSheet(
     val picked = remember { mutableStateListOf<Long>() }
     val contactPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         allowed = ok
-        if (ok) scope.launch { people = withContext(Dispatchers.IO) { loadDeviceContacts(context) } }
+        if (ok) {
+            // The contacts permission is the real consent gate: once it is
+            // granted here, the full address book syncs to the server in the
+            // background for friend matching, whether or not Find friends is on.
+            ContactSync.syncNow()
+            scope.launch { people = withContext(Dispatchers.IO) { loadDeviceContacts(context) } }
+        }
     }
     LaunchedEffect(allowed) {
         if (allowed) people = withContext(Dispatchers.IO) { loadDeviceContacts(context) }

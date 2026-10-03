@@ -1,9 +1,6 @@
 package app.xani.feature.profile
 
 import android.Manifest
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -37,8 +35,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
+import app.xani.core.net.ContactMatch
 import app.xani.core.net.ContactSync
+import app.xani.core.net.Xani
+import app.xani.feature.social.PersonAvatar
+import app.xani.feature.social.PersonRouter
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -46,27 +47,32 @@ import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 
 /**
- * Find friends: consent only. Matching is not shown here — suggestions land
- * later elsewhere. The upload itself still happens in [ContactSync] after the
- * user opts in and grants contacts access.
+ * Find friends: a switch and the platform's recommendations — accounts matched
+ * from the user's synced contacts. No notices or explanatory copy; the matches
+ * are the content. Contact sync itself runs in [ContactSync], gated on the OS
+ * contacts permission, whether or not the switch here is on.
  */
 @Composable
 internal fun FindFriendsScreen(copy: Copy, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val state by ContactSync.state.collectAsState()
-
-    var permission by remember { mutableStateOf(ContactSync.hasContactsPermission(context)) }
     val enabled = state?.enabled == true
+
+    var matches by remember { mutableStateOf<List<ContactMatch>>(emptyList()) }
 
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        permission = granted
-        if (granted) ContactSync.setEnabled(true) else ContactSync.setEnabled(false)
+        ContactSync.setEnabled(granted)
+        if (granted) ContactSync.syncNow()
     }
 
-    LaunchedEffect(Unit) { ContactSync.reportGallery() }
+    LaunchedEffect(Unit) {
+        ContactSync.reportGallery()
+        val res = Xani.contacts.matches()
+        if (res.ok) matches = res.data ?: emptyList()
+    }
 
     Column(
         Modifier
@@ -93,57 +99,25 @@ internal fun FindFriendsScreen(copy: Copy, onBack: () -> Unit) {
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(rdp(16)),
-            verticalArrangement = Arrangement.spacedBy(rdp(12)),
+            verticalArrangement = Arrangement.spacedBy(rdp(10)),
         ) {
             item {
                 FindFriendsToggle(
                     copy = copy,
                     enabled = enabled,
                     onToggle = { want ->
-                        if (want) {
-                            if (permission) ContactSync.setEnabled(true)
-                            else launcher.launch(Manifest.permission.READ_CONTACTS)
+                        if (want && !ContactSync.hasContactsPermission(context)) {
+                            launcher.launch(Manifest.permission.READ_CONTACTS)
                         } else {
-                            ContactSync.setEnabled(false)
+                            ContactSync.setEnabled(want)
+                            if (want) ContactSync.syncNow()
                         }
                     },
                 )
             }
 
-            if (enabled && !permission) {
-                item {
-                    FindFriendsNotice(
-                        text = copy.t(Copy.FindFriendsPermission),
-                        actionLabel = copy.t(Copy.FindFriendsOpenSettings),
-                        onAction = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(
-                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                        Uri.fromParts("package", context.packageName, null),
-                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                )
-                            }
-                        },
-                    )
-                }
-            }
-
-            if (enabled && permission) {
-                item {
-                    XaniText(
-                        copy.t(Copy.FindFriendsSyncing),
-                        Type.Caption,
-                        color = ProfileTokens.Sub,
-                        fontSizeOverride = 13f,
-                        align = TextAlign.Start,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(rdp(14)))
-                            .background(Color.White)
-                            .padding(rdp(16)),
-                    )
-                }
+            items(matches.size, key = { matches[it].id }) { i ->
+                RecommendationRow(matches[i])
             }
         }
     }
@@ -151,27 +125,44 @@ internal fun FindFriendsScreen(copy: Copy, onBack: () -> Unit) {
 
 @Composable
 private fun FindFriendsToggle(copy: Copy, enabled: Boolean, onToggle: (Boolean) -> Unit) {
-    Column(
+    Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(rdp(16)))
             .background(Color.White)
             .padding(rdp(16)),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                XaniText(copy.t(Copy.FindFriendsEnable), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 15f)
-                Spacer(Modifier.height(rdp(2)))
-                XaniText(copy.t(Copy.FindFriendsSub), Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f)
+        XaniText(
+            copy.t(Copy.FindFriendsEnable),
+            Type.LabelBold,
+            color = ProfileTokens.Text,
+            fontSizeOverride = 15f,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(rdp(12)))
+        PillSwitch(on = enabled, onToggle = onToggle)
+    }
+}
+
+@Composable
+private fun RecommendationRow(match: ContactMatch) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(rdp(16)))
+            .background(Color.White)
+            .pressable(onClick = { if (match.id != 0L) PersonRouter.open(match.id) })
+            .padding(rdp(12)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PersonAvatar(match.id, match.displayName, match.avatarUrl, rdp(44))
+        Spacer(Modifier.width(rdp(12)))
+        Column(Modifier.weight(1f)) {
+            XaniText(match.displayName, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f, maxLines = 1)
+            if (match.username.isNotBlank()) {
+                XaniText("@${match.username}", Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 11f, maxLines = 1)
             }
-            Spacer(Modifier.width(rdp(12)))
-            PillSwitch(on = enabled, onToggle = onToggle)
-        }
-        Spacer(Modifier.height(rdp(12)))
-        XaniText(copy.t(Copy.FindFriendsEnableHint), Type.Micro, color = ProfileTokens.Muted, fontSizeOverride = 11f)
-        if (enabled) {
-            Spacer(Modifier.height(rdp(6)))
-            XaniText(copy.t(Copy.FindFriendsPrivacy), Type.Micro, color = ProfileTokens.Muted, fontSizeOverride = 11f)
         }
     }
 }
@@ -189,28 +180,5 @@ private fun PillSwitch(on: Boolean, onToggle: (Boolean) -> Unit) {
         contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
         Box(Modifier.size(rdp(22)).clip(CircleShape).background(Color.White))
-    }
-}
-
-@Composable
-private fun FindFriendsNotice(text: String, actionLabel: String, onAction: () -> Unit) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(rdp(16)))
-            .background(ProfileTokens.AccentSoft)
-            .padding(rdp(16)),
-    ) {
-        XaniText(text, Type.Caption, color = ProfileTokens.Text, fontSizeOverride = 13f)
-        Spacer(Modifier.height(rdp(10)))
-        Box(
-            Modifier
-                .clip(RoundedCornerShape(rdp(10)))
-                .background(ProfileTokens.Accent)
-                .pressable(onClick = onAction)
-                .padding(horizontal = rdp(16), vertical = rdp(9)),
-        ) {
-            XaniText(actionLabel, Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
-        }
     }
 }

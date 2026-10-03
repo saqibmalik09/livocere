@@ -54,9 +54,11 @@ data class ContactMatch(
 }
 
 /**
- * Find-friends endpoints. The phone uploads numbers it already holds; the
- * server hashes them and stores only hashes, so nothing here can expose a
- * contact. Consent (the enabled flag) is the only gate — no role is required.
+ * Find-friends endpoints. The phone uploads numbers it already holds so the
+ * server can match them against registered accounts. The OS contacts
+ * permission on the device is the consent gate; uploads are accepted whether or
+ * not the find-friends switch is on, and the switch only governs whether the
+ * user is shown suggestions.
  */
 class ContactsApi internal constructor(private val api: ApiClient) {
 
@@ -74,7 +76,7 @@ class ContactsApi internal constructor(private val api: ApiClient) {
             ContactSyncState.from(it)
         }
 
-    /** Uploads one batch of raw numbers; the server normalizes and hashes them. */
+    /** Uploads one batch of raw numbers; stored for matching, not displayed. */
     suspend fun upload(numbers: List<String>): ApiResponse<ContactUploadResult> =
         api.post(
             "/v1/contacts/upload",

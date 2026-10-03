@@ -2,15 +2,11 @@ package contacts
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"time"
 
 	"xani.dev/identity/internal/store"
 )
-
-// ErrNotEnabled is returned when a user uploads contacts before opting in.
-var ErrNotEnabled = errors.New("contacts: find friends is not enabled")
 
 // Store is the persistence surface this service needs.
 type Store interface {
@@ -83,21 +79,15 @@ func (s *Service) SetGallery(ctx context.Context, userID int64, allowed bool) (s
 // No pepper.
 // No trimming.
 //
-// Duplicate raw strings in the same batch are ignored.
+// Duplicate raw strings in the same batch are ignored. The OS contacts
+// permission on the device is the consent gate, so this does not require the
+// Find friends switch to be on — numbers sync for matching regardless, and the
+// switch only governs whether the user is shown suggestions.
 func (s *Service) Upload(
 	ctx context.Context,
 	userID int64,
 	numbers []string,
 ) (added, total, matched int, err error) {
-	state, err := s.store.GetContactSync(ctx, userID)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-
-	if !state.Enabled {
-		return 0, 0, 0, ErrNotEnabled
-	}
-
 	seen := make(map[string]struct{}, len(numbers))
 	rawNumbers := make([]string, 0, len(numbers))
 

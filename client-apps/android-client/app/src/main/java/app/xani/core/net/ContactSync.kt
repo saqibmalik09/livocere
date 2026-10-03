@@ -21,15 +21,17 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * Find friends: reads the address book, in the background, only after the user
- * has turned the feature on and the OS has granted contacts access, and sends
- * the numbers to the server in small slices. The server hashes them and keeps
- * only hashes — the phone keeps nothing readable either; this just tracks
- * which numbers it has already sent so a re-sync uploads only new ones.
+ * Find friends: reads the address book in the background and sends the numbers
+ * to the server in small slices, so matching can suggest people the user
+ * already knows. The one gate is the OS contacts permission — the real consent
+ * — so sync runs whether or not the in-app Find friends switch is on; that
+ * switch only decides whether the person is shown suggestions. The phone keeps
+ * nothing readable; it only tracks which numbers it already sent so a re-sync
+ * uploads just the new ones.
  *
- * Nothing here runs on the UI thread, and nothing uploads until both the
- * server flag and the OS permission say yes — so a user who never opts in is
- * never touched, and the work never competes with what they are looking at.
+ * Nothing here runs on the UI thread, and nothing uploads until the OS grants
+ * contacts access — a user who never grants it is never touched, and the work
+ * never competes with what they are looking at.
  */
 object ContactSync {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -84,8 +86,10 @@ object ContactSync {
     }
 
     /**
-     * Turns find friends on or off from the settings screen. On success the
-     * background sync starts soon after (when contacts access is granted).
+     * Turns the Find friends suggestions on or off from the settings screen.
+     * This is the suggestions flag only — contact sync is gated on the OS
+     * permission, not this switch — but enabling also nudges a sync so a user
+     * who just opted in and already granted contacts is matched promptly.
      */
     fun setEnabled(enabled: Boolean, onDone: (ContactSyncState?) -> Unit = {}) {
         scope.launch {
@@ -113,11 +117,11 @@ object ContactSync {
         val app = appCtx ?: return
         reportGalleryNow(app)
         val res = Xani.contacts.state()
-        if (!res.ok) return
-        _state.value = res.data
-        if (res.data?.enabled == true && hasContactsPermission(app)) {
+        if (res.ok) _state.value = res.data
+        if (hasContactsPermission(app)) {
             // Not instant: let the session settle so the first sync never
-            // competes with sign-in traffic or the first frame.
+            // competes with sign-in traffic or the first frame. Runs whether or
+            // not Find friends is on — the OS permission is the consent.
             requestSyncSoon(INITIAL_DELAY_MS)
         }
     }
@@ -153,7 +157,7 @@ object ContactSync {
         if (syncLock.isLocked) return
         syncLock.withLock {
             runFeature(Unit) {
-                if ((_state.value?.enabled != true) || !hasContactsPermission(app)) return@runFeature
+                if (!hasContactsPermission(app)) return@runFeature
                 val numbers = readContacts(app)
                 if (numbers.isEmpty()) return@runFeature
                 val sent = prefs.getStringSet(keySent(), emptySet()) ?: emptySet()
@@ -172,7 +176,6 @@ object ContactSync {
                         _state.value = (_state.value ?: ContactSyncState()).copy(
                             contactsCount = d.contactsCount,
                             matchedCount = d.matchedCount,
-                            enabled = true,
                         )
                     }
                     i += BATCH

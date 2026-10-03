@@ -1,12 +1,10 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 
-	"xani.dev/identity/internal/contacts"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
 )
@@ -239,18 +237,6 @@ func (h *handlers) contactsUpload(
 	)
 
 	if err != nil {
-		if errors.Is(err, contacts.ErrNotEnabled) {
-			httpx.WriteError(
-				w,
-				httpx.E(
-					http.StatusConflict,
-					"not_enabled",
-					"Turn on find friends before syncing contacts.",
-				),
-			)
-			return
-		}
-
 		httpx.WriteError(w, err)
 		return
 	}
