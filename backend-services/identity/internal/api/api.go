@@ -417,7 +417,8 @@ func New(d Deps) http.Handler {
 	// ─── authenticated + permission gated: permission catalog + overrides ──
 	get("/v1/rbac/catalog", readLimit, h.authed(h.requirePerm("admin.view_dashboard", h.rbacCatalog)))
 	get("/v1/rbac/users/{id}", readLimit, h.authed(h.requireAnyPerm([]string{"admin.assign_roles", "memberships.view"}, h.userAccess)))
-	post("/v1/rbac/users/{id}/permissions", loginLimit, h.authed(h.requirePerm("admin.manage_permissions", h.setUserPermission)))
+	get("/v1/rbac/users/{id}/permissions", readLimit, h.authed(h.requirePerm(permManagePermissions, h.adminUserPermissions)))
+	post("/v1/rbac/users/{id}/permissions", loginLimit, h.authed(h.requirePerm(permManagePermissions, h.adminUserPermissionSet)))
 
 	post("/v1/rbac/permissions", loginLimit, h.authed(h.requirePerm("admin.manage_permissions", h.createPermission)))
 	patch("/v1/rbac/permissions/{id}", loginLimit, h.authed(h.requirePerm("admin.manage_permissions", h.updatePermission)))

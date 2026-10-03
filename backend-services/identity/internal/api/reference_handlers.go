@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"xani.dev/identity/internal/auth"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
 )
@@ -138,53 +137,6 @@ func (h *handlers) userAccess(w http.ResponseWriter, r *http.Request, _ principa
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", access)
-}
-
-func (h *handlers) setUserPermission(w http.ResponseWriter, r *http.Request, p principal) {
-	userID, err := pathID(r)
-	if err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	var req struct {
-		Permission string `json:"permission"`
-		ScopeType  int16  `json:"scope_type"`
-		ScopeID    string `json:"scope_id"`
-		Allow      bool   `json:"allow"`
-		Clear      bool   `json:"clear"`
-		ExpiresAt  string `json:"expires_at"`
-	}
-	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	scopeID, err := parseOptionalID(req.ScopeID)
-	if err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	expires, err := parseOptionalTime(req.ExpiresAt)
-	if err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	err = h.svc.SetUserPermission(r.Context(), auth.PermissionGrantInput{
-		UserID: userID, PermissionSlug: req.Permission,
-		ScopeType: req.ScopeType, ScopeID: scopeID,
-		Allow: req.Allow, Clear: req.Clear, ExpiresAt: expires, ActorID: p.UserID,
-	})
-	if err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	message := "Permission granted."
-	switch {
-	case req.Clear:
-		message = "Override removed; the account falls back to its roles."
-	case !req.Allow:
-		message = "Permission denied for this account."
-	}
-	httpx.WriteJSON(w, http.StatusOK, message, map[string]bool{"applied": true})
 }
 
 // pathID reads a snowflake id from the URL. Ids travel as strings because they

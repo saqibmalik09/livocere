@@ -330,6 +330,45 @@ func (s *Store) UserDirectPermissions(ctx context.Context, userID int64) ([]Dire
 	return out, rows.Err()
 }
 
+// PermissionOverride is one direct row with its paperwork: who wrote it, when,
+// and when it lapses. The engine only needs allow/deny; this is for the
+// dashboard, which has to explain an override to the person reading it.
+type PermissionOverride struct {
+	PermissionID int16
+	ScopeType    int16
+	ScopeID      int64
+	Allow        bool
+	GrantedBy    int64
+	GrantedAt    time.Time
+	ExpiresAt    *time.Time
+}
+
+// UserPermissionOverrides lists the account's live direct rows. Expired rows
+// are left out so the screen matches what the engine actually enforces.
+func (s *Store) UserPermissionOverrides(ctx context.Context, userID int64) ([]PermissionOverride, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT permission_id, scope_type, scope_id, allow, coalesce(granted_by, 0), granted_at, expires_at
+		 FROM user_permissions
+		 WHERE user_id = $1 AND (expires_at IS NULL OR expires_at > now())
+		 ORDER BY permission_id`,
+		userID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]PermissionOverride, 0, 8)
+	for rows.Next() {
+		var o PermissionOverride
+		if err := rows.Scan(&o.PermissionID, &o.ScopeType, &o.ScopeID, &o.Allow, &o.GrantedBy, &o.GrantedAt, &o.ExpiresAt); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
 // AssignDefaultRole grants the default role in user_roles. Idempotent. Every
 // other role goes through memberships.
 func (s *Store) AssignDefaultRole(ctx context.Context, userID int64) error {

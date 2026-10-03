@@ -84,6 +84,9 @@ const PaymentMethodsPage = lazy(() =>
 )
 const RechargePage = lazy(() => import('./pages/Recharge').then((m) => ({ default: m.RechargePage })))
 const UserLedgerPage = lazy(() => import('./pages/UserLedger').then((m) => ({ default: m.UserLedgerPage })))
+const UserPermissionsPage = lazy(() =>
+  import('./pages/UserPermissions').then((m) => ({ default: m.UserPermissionsPage })),
+)
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { ready, session, can } = useAuth()
@@ -325,6 +328,14 @@ function AppRoutes() {
             element={
               <RequirePerm perm="finance.view_ledger">
                 <UserLedgerPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="users/:id/permissions"
+            element={
+              <RequirePerm perm="admin.manage_permissions">
+                <UserPermissionsPage />
               </RequirePerm>
             }
           />
