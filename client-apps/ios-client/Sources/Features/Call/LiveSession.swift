@@ -125,6 +125,8 @@ final class LiveSession: ObservableObject {
 
     /// Start broadcasting. Fails closed with an explicit reason instead of a dead camera.
     func goLive(video: Bool, title: String, seats: Int = 0) {
+        // A finished end card left on screen must not block the next go-live.
+        if state?.over == true { dismiss() }
         if let s = state, !s.over { return }
         session += 1
         let mine = session

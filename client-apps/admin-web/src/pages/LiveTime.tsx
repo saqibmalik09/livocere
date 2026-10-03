@@ -319,14 +319,28 @@ function Stat({ label, value, sub, tone }: { label: string; value: string; sub?:
         borderRadius: 'var(--radius)',
         padding: '12px 14px',
         boxShadow: 'var(--shadow)',
+        minWidth: 0,
+        overflow: 'hidden',
       }}
     >
       <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: 0.04 }}>{label}</div>
-      <div style={{ marginTop: 6, fontSize: 20, fontWeight: 800, color: tone === 'live' ? 'var(--accent-hover)' : 'var(--ink)', fontVariantNumeric: 'tabular-nums' }}>
+      <div
+        style={{
+          marginTop: 6,
+          fontSize: value.length > 14 ? 14 : 20,
+          fontWeight: 800,
+          color: tone === 'live' ? 'var(--accent-hover)' : 'var(--ink)',
+          fontVariantNumeric: 'tabular-nums',
+          overflowWrap: 'anywhere',
+          wordBreak: 'break-word',
+          lineHeight: 1.25,
+        }}
+        title={value}
+      >
         {value}
       </div>
       {sub ? (
-        <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+        <div className="muted" style={{ fontSize: 11, marginTop: 2, overflowWrap: 'anywhere' }}>
           {sub}
         </div>
       ) : null}
@@ -1262,16 +1276,16 @@ function LiveTimeAudit() {
   const mismatch = agg && (agg.meta_tz !== agg.settings_tz || agg.meta_day_start !== agg.settings_day_start || agg.meta_week_start !== agg.settings_week_start)
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div className="page-head" style={{ display: 'flex', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
-        <div style={{ flex: 1, minWidth: 240 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0, maxWidth: '100%' }}>
+      <div className="page-head" style={{ display: 'flex', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap', minWidth: 0 }}>
+        <div style={{ flex: '1 1 240px', minWidth: 0 }}>
           <h1>Time audit</h1>
           <p>
             Is the accounting pipeline healthy, and does the ledger agree with itself? Findings are written by the
             reconciler every five minutes; a rebuild recomputes projections from the ledger, which never changes.
           </p>
         </div>
-        <Link to="/live-time" className="admin-nav-link" style={{ padding: '6px 10px' }}>
+        <Link to="/live-time" className="admin-nav-link" style={{ padding: '6px 10px', flexShrink: 0 }}>
           ← Live time
         </Link>
       </div>
@@ -1279,13 +1293,24 @@ function LiveTimeAudit() {
       {error ? <div className="err-banner">{error}</div> : null}
 
       {health ? (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))',
+            gap: 12,
+            minWidth: 0,
+          }}
+        >
           <Stat label="Aggregator" value={agg?.halted ? 'Halted' : 'Running'} sub={agg?.halted ? 'calendar mismatch or rebuild in flight' : `backlog ${agg?.backlog ?? 0}`} tone={agg?.halted ? 'warn' : undefined} />
           <Stat label="Open segments" value={String(health.open_segments)} sub={`checkpoint every ${Math.round(health.checkpoint_interval_ms / 1000)}s`} />
           <Stat label="Open findings" value={String(health.open_findings)} tone={health.open_findings > 0 ? 'warn' : undefined} />
           <Stat label="Closed" value={String(health.counters.closed ?? 0)} sub={`${health.counters.splits ?? 0} splits · ${health.counters.clock_steps ?? 0} clock steps`} />
           <Stat label="Aggregated" value={String(health.counters.agg_segments ?? 0)} sub={`${health.counters.agg_failures ?? 0} failures`} />
-          <Stat label="Server" value={health.instance_id} sub={agg?.oldest_open ? `oldest open ${fmtClock(agg.oldest_open)}` : 'no open segments'} />
+          <Stat
+            label="Server"
+            value={health.instance_id.length > 18 ? `${health.instance_id.slice(0, 16)}…` : health.instance_id}
+            sub={agg?.oldest_open ? `oldest open ${fmtClock(agg.oldest_open)}` : 'no open segments'}
+          />
         </div>
       ) : (
         <PageLoader label="Loading health…" />
@@ -1293,23 +1318,30 @@ function LiveTimeAudit() {
 
       {agg ? (
         <Card title="Day definition in use">
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-            <div>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
+              gap: 12,
+              minWidth: 0,
+            }}
+          >
+            <div style={{ minWidth: 0 }}>
               <div className="muted" style={{ fontSize: 11, textTransform: 'uppercase' }}>
                 Projections built with
               </div>
-              <div style={{ fontWeight: 700 }}>
+              <div style={{ fontWeight: 700, overflowWrap: 'anywhere' }}>
                 {agg.meta_tz} · {agg.meta_day_start} · week from {agg.meta_week_start}
               </div>
               <div className="muted" style={{ fontSize: 11 }}>
                 active since {fmtClock(agg.activated_at)}
               </div>
             </div>
-            <div>
+            <div style={{ minWidth: 0 }}>
               <div className="muted" style={{ fontSize: 11, textTransform: 'uppercase' }}>
                 Settings say
               </div>
-              <div style={{ fontWeight: 700, color: mismatch ? 'var(--danger)' : undefined }}>
+              <div style={{ fontWeight: 700, color: mismatch ? 'var(--danger)' : undefined, overflowWrap: 'anywhere' }}>
                 {agg.settings_tz} · {agg.settings_day_start} · week from {agg.settings_week_start}
               </div>
               {mismatch ? (
@@ -1320,7 +1352,16 @@ function LiveTimeAudit() {
             </div>
           </div>
           {agg.rebuild && Object.keys(agg.rebuild).length > 0 ? (
-            <div style={{ marginTop: 10, padding: 10, background: 'var(--wash)', borderRadius: 'var(--radius-sm)', fontSize: 12 }}>
+            <div
+              style={{
+                marginTop: 10,
+                padding: 10,
+                background: 'var(--wash)',
+                borderRadius: 'var(--radius-sm)',
+                fontSize: 12,
+                overflowWrap: 'anywhere',
+              }}
+            >
               <strong>Rebuild:</strong> {String(agg.rebuild.phase)} · {String(agg.rebuild.segments ?? 0)} segments
               {typeof agg.rebuild.error === 'string' ? ` · ${agg.rebuild.error}` : ''}
               {typeof agg.rebuild.updated_at === 'string' ? ` · ${fmtClock(agg.rebuild.updated_at)}` : ''}
@@ -1339,7 +1380,7 @@ function LiveTimeAudit() {
       <Card
         title="Findings"
         actions={
-          <label className="muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 12 }}>
+          <label className="muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap' }}>
             <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Show resolved
           </label>
         }
@@ -1349,8 +1390,16 @@ function LiveTimeAudit() {
             Nothing to report. The ledger agrees with itself.
           </p>
         ) : (
-          <div className="table-wrap">
-            <table className="data-table">
+          <div className="table-wrap" style={{ maxWidth: '100%' }}>
+            <table className="data-table" style={{ tableLayout: 'fixed', width: '100%', minWidth: 640 }}>
+              <colgroup>
+                <col style={{ width: '18%' }} />
+                <col style={{ width: '16%' }} />
+                <col style={{ width: '10%' }} />
+                <col style={{ width: '18%' }} />
+                <col style={{ width: '26%' }} />
+                <col style={{ width: '12%' }} />
+              </colgroup>
               <thead>
                 <tr>
                   <th>Found</th>
@@ -1364,19 +1413,17 @@ function LiveTimeAudit() {
               <tbody>
                 {findings.map((f) => (
                   <tr key={f.id} style={f.resolved ? { opacity: 0.6 } : undefined}>
-                    <td style={{ whiteSpace: 'nowrap' }}>{fmtClock(f.found_at)}</td>
+                    <td style={{ whiteSpace: 'nowrap', fontSize: 12 }}>{fmtClock(f.found_at)}</td>
                     <td>
-                      <code style={{ fontSize: 12 }}>{f.kind}</code>
+                      <code style={{ fontSize: 11, overflowWrap: 'anywhere' }}>{f.kind}</code>
                     </td>
                     <td>
                       <span className={`status-pill ${f.severity >= 3 ? 'off' : ''}`} style={{ fontSize: 10 }}>
                         {f.severity >= 3 ? 'error' : f.severity === 2 ? 'warn' : 'info'}
                       </span>
                     </td>
-                    <td style={{ fontSize: 12 }}>
-                      {f.user_id ? (
-                        <Link to={`/live-time/users/${f.user_id}`}>user {f.user_id}</Link>
-                      ) : null}
+                    <td style={{ fontSize: 12, overflowWrap: 'anywhere' }}>
+                      {f.user_id ? <Link to={`/live-time/users/${f.user_id}`}>user {f.user_id}</Link> : null}
                       {f.room_id ? (
                         <>
                           {f.user_id ? ' · ' : ''}
@@ -1385,17 +1432,21 @@ function LiveTimeAudit() {
                       ) : null}
                       {f.day ? ` · ${f.day}` : ''}
                     </td>
-                    <td className="muted" style={{ fontSize: 12, maxWidth: 360, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <td
+                      className="muted"
+                      style={{ fontSize: 11, overflowWrap: 'anywhere', wordBreak: 'break-word', whiteSpace: 'normal' }}
+                      title={JSON.stringify(f.detail)}
+                    >
                       {JSON.stringify(f.detail)}
                     </td>
-                    <td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
                       {!f.resolved && can('live.manage_time') ? (
                         <Button size="sm" variant="ghost" loading={busy === f.id} onClick={() => void resolve(f.id)}>
                           Resolve
                         </Button>
                       ) : f.resolved ? (
                         <span className="muted" style={{ fontSize: 11 }}>
-                          resolved {f.resolved_at ? fmtClock(f.resolved_at) : ''}
+                          resolved
                         </span>
                       ) : null}
                     </td>

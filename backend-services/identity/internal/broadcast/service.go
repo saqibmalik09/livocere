@@ -618,21 +618,19 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 		}
 		replaced = id64(prev.id)
 		s.close(prev, "host_restarted")
-	} else if openID, openClient, _, err := s.st.OpenLiveRoomOfHost(ctx, host); err != nil {
+	}
+	// Always clear a DB-open room for this host before opening a new one.
+	// close() may have forgotten an in-memory room whose end write failed;
+	// without this the unique one-open-room index (or a stuck live_time_open
+	// row) makes every later Start return live_unavailable / already_live.
+	if openID, _, _, err := s.st.OpenLiveRoomOfHost(ctx, host); err != nil {
 		return StartResult{}, mapErr(err)
 	} else if openID != 0 {
-		// A row this process does not hold (crash before reload finished,
-		// or a previous process): finalise it under the ledger's rule so
-		// the one-open-room index lets the new start through.
-		_ = openClient
-		replaced = id64(openID)
-		if err := s.lt.CloseRoom(ctx, openID, livetime.ReasonHostRestarted, time.Now(), func(ctx context.Context, db store.DB) error {
-			if err := s.st.EndLiveRoomTx(ctx, db, openID, time.Now(), store.LiveRoomStats{}, "host_restarted"); err != nil {
-				return err
-			}
-			return s.st.CloseRoomSeatSessionsTx(ctx, db, openID, time.Now())
-		}); err != nil {
-			slog.Error("live: close stray open room", "room", openID, "err", err)
+		if replaced == "" {
+			replaced = id64(openID)
+		}
+		if err := s.clearHostOpenRoom(ctx, host, openID); err != nil {
+			slog.Error("live: clear open room before start", "host", host, "room", openID, "err", err)
 			return StartResult{}, errUnavailable()
 		}
 	}
@@ -1442,9 +1440,18 @@ func (s *Service) endRow(r *room, reason string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	now := time.Now()
-	if err := s.endRoomTx(ctx, r, reason, now, r.stats()); err != nil {
+	st := r.stats()
+	if err := s.endRoomTx(ctx, r, reason, now, st); err != nil {
 		slog.Error("live: end write", "room", r.id, "err", err)
-		s.queueClose(r, reason, now, r.stats())
+		s.queueClose(r, reason, now, st)
+		if err2 := s.st.EndLiveRoom(ctx, r.id, now, st, reason); err2 != nil {
+			slog.Error("live: force end room row", "room", r.id, "err", err2)
+		} else {
+			_ = s.st.CloseRoomSeatSessions(ctx, r.id, now)
+			if _, err3 := s.lt.CloseUser(ctx, r.host, r.id, reason, now, nil); err3 != nil {
+				_ = s.lt.DropOpen(ctx, r.host)
+			}
+		}
 	}
 }
 
@@ -1458,6 +1465,42 @@ func (s *Service) endRoomTx(ctx context.Context, r *room, reason string, ended t
 		}
 		return s.st.CloseRoomSeatSessionsTx(ctx, db, r.id, ended)
 	})
+}
+
+// clearHostOpenRoom finalises a DB-open room so Start can open a new one.
+// Prefers a proper ledger CloseRoom; on failure force-ends the room row and
+// drops the time row so the host is never permanently stuck.
+func (s *Service) clearHostOpenRoom(ctx context.Context, host, roomID int64) error {
+	now := time.Now()
+	err := s.lt.CloseRoom(ctx, roomID, livetime.ReasonHostRestarted, now, func(ctx context.Context, db store.DB) error {
+		if err := s.st.EndLiveRoomTx(ctx, db, roomID, now, store.LiveRoomStats{}, "host_restarted"); err != nil {
+			return err
+		}
+		return s.st.CloseRoomSeatSessionsTx(ctx, db, roomID, now)
+	})
+	if err == nil {
+		return nil
+	}
+	slog.Error("live: ledger close failed; force-clearing host room", "host", host, "room", roomID, "err", err)
+	if err2 := s.st.EndLiveRoom(ctx, roomID, now, store.LiveRoomStats{}, "host_restarted"); err2 != nil {
+		return err2
+	}
+	_ = s.st.CloseRoomSeatSessions(ctx, roomID, now)
+	return s.clearHostOpenTime(ctx, host, roomID)
+}
+
+// clearHostOpenTime closes or drops any live_time_open row for the host so
+// Open can insert a fresh segment. roomID 0 means any room.
+func (s *Service) clearHostOpenTime(ctx context.Context, host, roomID int64) error {
+	now := time.Now()
+	if roomID != 0 {
+		if _, err := s.lt.CloseUser(ctx, host, roomID, livetime.ReasonHostRestarted, now, nil); err != nil {
+			slog.Error("live: CloseUser before start", "host", host, "room", roomID, "err", err)
+		}
+	}
+	// DropOpen is a no-op when CloseUser already took the row; otherwise it
+	// clears a stuck PK so Start is never blocked.
+	return s.lt.DropOpen(ctx, host)
 }
 
 func (s *Service) queueClose(r *room, reason string, ended time.Time, st store.LiveRoomStats) {
@@ -1512,6 +1555,20 @@ func (s *Service) close(r *room, reason string) Summary {
 	if err := s.endRoomTx(wctx, r, reason, ended, st); err != nil {
 		slog.Error("live: end write", "room", r.id, "err", err)
 		s.queueClose(r, reason, ended, st)
+		// Clear the one-open-room index immediately so the host can go live
+		// again even while the ledger retry is still pending. Start also
+		// force-clears; this stops the common "ended in the app, stuck on
+		// the server" path without waiting for the next sweep.
+		if err2 := s.st.EndLiveRoom(wctx, r.id, ended, st, reason); err2 != nil {
+			slog.Error("live: force end room row", "room", r.id, "err", err2)
+		} else {
+			_ = s.st.CloseRoomSeatSessions(wctx, r.id, ended)
+			// Prefer a proper ledger close for the host; only drop if that fails.
+			if _, err3 := s.lt.CloseUser(wctx, r.host, r.id, reason, ended, nil); err3 != nil {
+				slog.Error("live: force close host time", "room", r.id, "err", err3)
+				_ = s.lt.DropOpen(wctx, r.host)
+			}
+		}
 	}
 	cancel()
 	s.closePk(r)

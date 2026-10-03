@@ -1273,3 +1273,11 @@ func (s *Store) CloseRoomSeatSessionsTx(ctx context.Context, db DB, roomID int64
 	_, err := db.Exec(ctx, `UPDATE live_seat_sessions SET left_at = $2 WHERE room_id = $1 AND left_at IS NULL`, roomID, leftAt)
 	return err
 }
+
+// DropLiveTimeOpen removes a user's open time row with no ledger write. Used
+// only when a ledger close has failed and the host must not stay stuck; the
+// reconciler / audit will flag the missing segment.
+func (s *Store) DropLiveTimeOpen(ctx context.Context, userID int64) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM live_time_open WHERE user_id = $1`, userID)
+	return err
+}

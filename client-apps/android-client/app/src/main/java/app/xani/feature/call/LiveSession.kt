@@ -328,6 +328,8 @@ object LiveSession {
         /** Video: viewers may ask to co-host. */
         requests: Boolean = true,
     ) {
+        // A finished end card left on screen must not block the next go-live.
+        if (_state.value?.over == true) dismiss()
         if (_state.value != null && _state.value?.over != true) return
         val mine = ++session
         val kind = if (video) "video" else "audio"

@@ -1153,6 +1153,22 @@ func (s *Service) SetRoom(roomID int64, start time.Time, kind string) {
 	s.mu.Unlock()
 }
 
+// DropOpen removes a user's open segment from the DB and the registry with
+// no ledger write. Only for the "host stuck, cannot go live" recovery path
+// when a proper CloseUser/CloseRoom has already failed — the reconciler
+// records a finding for the missing segment.
+func (s *Service) DropOpen(ctx context.Context, userID int64) error {
+	s.lockUser(userID)
+	defer s.unlockUser(userID)
+	if err := s.st.DropLiveTimeOpen(ctx, userID); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.dropTrackLocked(userID)
+	s.mu.Unlock()
+	return nil
+}
+
 // CloseOrphans finalises open segments whose room this process does not
 // have after reload (the room row is already closed): the participant's
 // last proof + allowance, never later.
