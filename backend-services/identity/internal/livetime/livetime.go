@@ -195,6 +195,9 @@ type Service struct {
 	// aggWake pokes the aggregator after a close so a finished session is
 	// in the projections within seconds.
 	aggWake chan struct{}
+	// lastAutoRebuildMs is when this process last started a rebuild on its
+	// own (halted aggregator); bounds the retry rate.
+	lastAutoRebuildMs atomic.Int64
 }
 
 // Metrics are process counters exposed on /metrics.

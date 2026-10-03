@@ -123,7 +123,7 @@ func (s *Store) LiveTimeOpenByUser(ctx context.Context, db DB, userID int64) (Li
 // false and write nothing.
 func (s *Store) TakeLiveTimeOpen(ctx context.Context, db DB, userID, segmentID int64) (LiveTimeOpen, bool, error) {
 	o, err := scanLiveTimeOpen(db.QueryRow(ctx,
-		`DELETE FROM live_time_open WHERE user_id = $1 AND ($2 = 0 OR segment_id = $2) RETURNING `+liveTimeOpenCols,
+		`DELETE FROM live_time_open WHERE user_id = $1 AND ($2::bigint = 0 OR segment_id = $2::bigint) RETURNING `+liveTimeOpenCols,
 		userID, segmentID))
 	if noRows(err) {
 		return LiveTimeOpen{}, false, nil
@@ -174,7 +174,7 @@ func (s *Store) AllLiveTimeOpen(ctx context.Context, instanceID string, now time
 func (s *Store) LiveTimeClosedInRoom(ctx context.Context, roomID, userID int64, since time.Time) (ms, pausedMs int64, segments int, err error) {
 	err = s.pool.QueryRow(ctx,
 		`SELECT coalesce(sum(duration_ms),0), coalesce(sum(gap_before_ms),0), count(*) FROM live_time_segments
-		 WHERE room_id = $1 AND user_id = $2 AND started_at >= $3 - INTERVAL '13 hours'`, roomID, userID, since).
+		 WHERE room_id = $1 AND user_id = $2 AND started_at >= $3::timestamptz - INTERVAL '13 hours'`, roomID, userID, since).
 		Scan(&ms, &pausedMs, &segments)
 	return
 }
@@ -433,7 +433,8 @@ func (s *Store) SetLiveTimeRebuildState(ctx context.Context, state any) error {
 func (s *Store) LiveTimeSegmentsForUserBetween(ctx context.Context, db DB, userID int64, from, to time.Time) ([]LiveTimeSegment, error) {
 	rows, err := db.Query(ctx,
 		`SELECT `+liveTimeSegmentCols+` FROM live_time_segments
-		 WHERE user_id = $1 AND agg_state = 2 AND started_at < $3 AND ended_at > $2 AND started_at >= $2 - INTERVAL '13 hours'
+		 WHERE user_id = $1 AND agg_state = 2 AND started_at < $3::timestamptz AND ended_at > $2::timestamptz
+		   AND started_at >= $2::timestamptz - INTERVAL '13 hours'
 		 ORDER BY started_at`, userID, from, to)
 	if err != nil {
 		return nil, err
@@ -745,7 +746,7 @@ func (s *Store) LiveTimeSessionsBetween(ctx context.Context, userID int64, from,
 func (s *Store) LiveTimeRoomSegments(ctx context.Context, roomID int64, roomStart time.Time) ([]LiveTimeSegment, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT `+liveTimeSegmentCols+` FROM live_time_segments
-		 WHERE room_id = $1 AND started_at >= $2 - INTERVAL '1 minute' AND started_at < $2 + INTERVAL '13 hours'
+		 WHERE room_id = $1 AND started_at >= $2::timestamptz - INTERVAL '1 minute' AND started_at < $2::timestamptz + INTERVAL '13 hours'
 		 ORDER BY user_id, segment_no`, roomID, roomStart)
 	if err != nil {
 		return nil, err
@@ -888,7 +889,7 @@ func (s *Store) InsertLiveTimeFinding(ctx context.Context, f LiveTimeFinding) er
 func (s *Store) LiveTimeFindings(ctx context.Context, includeResolved bool, beforeID int64, limit int) ([]LiveTimeFinding, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, kind, severity, user_id, room_id, day, detail, found_at, resolved_at FROM live_time_findings
-		 WHERE ($1 OR resolved_at IS NULL) AND ($2 = 0 OR id < $2) ORDER BY id DESC LIMIT $3`,
+		 WHERE ($1::boolean OR resolved_at IS NULL) AND ($2::bigint = 0 OR id < $2::bigint) ORDER BY id DESC LIMIT $3`,
 		includeResolved, beforeID, limit)
 	if err != nil {
 		return nil, err
@@ -1007,8 +1008,8 @@ func (s *Store) LiveTimeOverlaps(ctx context.Context, since time.Time, limit int
 		`SELECT a.id, b.id FROM live_time_segments a
 		 JOIN live_time_segments b ON b.user_id = a.user_id AND b.id <> a.id
 		   AND b.started_at >= a.started_at AND b.started_at < a.ended_at
-		   AND b.started_at >= $1 - INTERVAL '13 hours'
-		 WHERE a.started_at >= $1 LIMIT $2`, since, limit)
+		   AND b.started_at >= $1::timestamptz - INTERVAL '13 hours'
+		 WHERE a.started_at >= $1::timestamptz LIMIT $2`, since, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1142,9 +1143,11 @@ func (s *Store) LiveRoomsForBackfill(ctx context.Context, afterID int64, limit i
 	rows, err := s.pool.Query(ctx,
 		`SELECT r.id, r.host_id, r.kind, r.started_at, r.ended_at, coalesce(r.end_reason,'')
 		 FROM live_rooms r
-		 WHERE r.ended_at IS NOT NULL AND r.id > $1
+		 WHERE r.ended_at IS NOT NULL AND r.id > $1::bigint
 		   AND NOT EXISTS (SELECT 1 FROM live_time_segments g WHERE g.room_id = r.id AND g.user_id = r.host_id
 		                   AND g.started_at >= r.started_at - INTERVAL '1 minute' AND g.started_at < r.started_at + INTERVAL '13 hours')
+		   -- an open row still to be closed by the reconciler would otherwise double this room
+		   AND NOT EXISTS (SELECT 1 FROM live_time_open o WHERE o.room_id = r.id)
 		 ORDER BY r.id LIMIT $2`, afterID, limit)
 	if err != nil {
 		return nil, err

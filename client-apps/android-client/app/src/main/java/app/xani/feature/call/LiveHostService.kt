@@ -10,7 +10,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.os.SystemClock
 import app.xani.MainActivity
 import app.xani.R
 import app.xani.core.isolate.runFeature
@@ -59,11 +58,16 @@ class LiveHostService : Service() {
         }
         if (observe == null) {
             observe = scope.launch {
+                // The notice only says the app is on air; it never carries the
+                // time figure, so it is rebuilt solely when the role changes
+                // (host ↔ guest), not on every heartbeat.
+                var shown = ui.role
                 LiveSession.state.collectLatest { s ->
                     if (s == null || s.over || !s.onStage) {
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
-                    } else {
+                    } else if (s.role != shown) {
+                        shown = s.role
                         notify(build(s))
                     }
                 }
@@ -125,35 +129,28 @@ class LiveHostService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val copy = Copy(Locale.getDefault().language)
-        val now = SystemClock.elapsedRealtime()
+        // Title only — the system requires a visible notice for a camera /
+        // microphone foreground service; the verified time stays on the HUD
+        // and in My Live, never in a notification.
         val title = copy.t(if (ui.role == LiveRole.Host) Copy.LiveNotifHosting else Copy.LiveNotifOnStage)
-        val text = when {
-            ui.phase == LivePhase.Reconnecting || (ui.time != null && !ui.timeCounting(now)) -> copy.t(Copy.LiveNotifPaused)
-            else -> copy.t(Copy.LiveNotifCounted, "t" to clock(ui.verifiedMs(now)))
-        }
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_brand)
             .setColor(BRAND_COLOR)
             .setContentTitle(title)
-            .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setShowWhen(false)
             .setCategory(Notification.CATEGORY_SERVICE)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .build()
     }
 
-    private fun clock(ms: Long): String {
-        val s = ms / 1000L
-        val h = s / 3600L
-        val m = (s % 3600L) / 60L
-        val sec = s % 60L
-        return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%02d:%02d".format(m, sec)
-    }
-
     companion object {
-        private const val CHANNEL = "live"
+        /** Minimum-importance channel: no sound, no peek, collapsed in the shade. */
+        private const val CHANNEL = "live_quiet"
+        private const val LEGACY_CHANNEL = "live"
         private const val NOTIFICATION_ID = 4202
         private const val PREFS = "xani.live"
         private const val KEY_HOSTING = "hosting_room"
@@ -189,11 +186,16 @@ class LiveHostService : Service() {
 
         private fun ensureChannel(context: Context) {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            // The earlier channel showed the running time; a channel's
+            // importance cannot be lowered in place, so it is retired.
+            if (nm.getNotificationChannel(LEGACY_CHANNEL) != null) nm.deleteNotificationChannel(LEGACY_CHANNEL)
             if (nm.getNotificationChannel(CHANNEL) != null) return
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, Copy(Locale.getDefault().language).t(Copy.LiveChannel), NotificationManager.IMPORTANCE_LOW).apply {
+                NotificationChannel(CHANNEL, Copy(Locale.getDefault().language).t(Copy.LiveChannel), NotificationManager.IMPORTANCE_MIN).apply {
                     setShowBadge(false)
                     setSound(null, null)
+                    enableVibration(false)
+                    enableLights(false)
                 },
             )
         }

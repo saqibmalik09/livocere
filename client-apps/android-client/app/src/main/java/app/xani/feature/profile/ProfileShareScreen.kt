@@ -90,16 +90,15 @@ internal fun ProfileShareScreen(
     val context = LocalContext.current
     val brand = LocalBrand.current
     val scope = rememberCoroutineScope()
-    var link by remember { mutableStateOf(MediaConfig.profileLink(snapshot.username)) }
     val tagline = copy.t(Copy.ProfileShareTagline, "app" to brand.name)
 
+    // The profile link backs Copy / Share only; it is never shown on screen.
     suspend fun ensureLink(): String {
         var u = MediaConfig.profileLink(snapshot.username)
         if (u.isEmpty()) {
             runFeature(false) { MediaConfig.refresh() }
             u = MediaConfig.profileLink(snapshot.username)
         }
-        link = u
         return u
     }
 
@@ -164,7 +163,6 @@ internal fun ProfileShareScreen(
                 snapshot = snapshot,
                 handle = "@${snapshot.username}",
                 tagline = tagline,
-                link = link,
                 brandName = brand.name,
                 layer = card,
             )
@@ -233,7 +231,6 @@ private fun ShareCard(
     snapshot: ProfileSnapshot,
     handle: String,
     tagline: String,
-    link: String,
     brandName: String,
     layer: GraphicsLayer,
 ) {
@@ -357,28 +354,8 @@ private fun ShareCard(
             align = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
-        if (link.isNotEmpty()) {
-            Box(
-                Modifier
-                    .padding(top = rdp(8))
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(rdp(12)))
-                    .background(Color.White.copy(alpha = 0.16f))
-                    .border(rdp(1), Color.White.copy(alpha = 0.3f), RoundedCornerShape(rdp(12)))
-                    .padding(horizontal = rdp(12), vertical = rdp(9)),
-                contentAlignment = Alignment.Center,
-            ) {
-                XaniText(
-                    link,
-                    Type.Caption,
-                    color = Color.White,
-                    fontSizeOverride = 12f,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    align = TextAlign.Center,
-                )
-            }
-        }
+        // The link itself is not printed on the card: Copy / Share / Download
+        // carry it. A URL on screen only invites retyping it wrong.
     }
 }
 

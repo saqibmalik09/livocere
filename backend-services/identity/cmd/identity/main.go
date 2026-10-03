@@ -294,6 +294,18 @@ func serve() error {
 	go timeSvc.RunAggregator(workersCtx)
 	go timeSvc.RunReconciler(workersCtx)
 	go timeSvc.RunPartitionMaintainer(workersCtx)
+	// Rooms that ended without a ledger row (before the ledger existed, or
+	// while a close could not be written) get a historical row from the room
+	// record, so a host's past lives are listed rather than silently missing.
+	// Bounded per boot; keyset-paged; idempotent on the segment ref.
+	go func() {
+		n, err := timeSvc.Backfill(workersCtx, 50_000)
+		if err != nil && workersCtx.Err() == nil {
+			slog.Warn("live time backfill", "rooms", n, "err", err)
+		} else if n > 0 {
+			slog.Info("live time backfill", "rooms", n)
+		}
+	}()
 	defer func() {
 		stopWorkers()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

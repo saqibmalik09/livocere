@@ -185,15 +185,10 @@ internal fun ProfileDrawer(
                     ProfileIco.Path("M20 12v10H4V12M2 7h20v5H2zM12 22V7m0 0H7.5a2.5 2.5 0 010-5C11 2 12 7 12 7zm0 0h4.5a2.5 2.5 0 000-5C13 2 12 7 12 7z", Color(0xFF555555))
                 }
                 DrawerRow(copy.t(Copy.ProfileTxnHistory), onClick = { onAction("txn") }) {
-                    ProfileIco.Path("M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2", Color(0xFF555555))
+                    ProfileIco.Receipt(Color(0xFF555555), rdp(18))
                 }
                 DrawerRow(copy.t(Copy.RolesTitle), onClick = { onAction("roles") }) {
-                    // Org chart: one node over two.
-                    ProfileIco.Path("M12 3v5m0 0H7a2 2 0 00-2 2v2m7-4h5a2 2 0 012 2v2M5 12v3m14-3v3M3 15h4v6H3zm14 0h4v6h-4zM10 15h4v6h-4zM12 12v3", Color(0xFF555555))
-                }
-                DrawerRow(copy.t(Copy.FindFriendsTitle), onClick = { onAction("find_friends") }) {
-                    // Two people: find friends.
-                    ProfileIco.Path("M17 20h5v-2a4 4 0 00-3-3.87M9 20H4v-2a4 4 0 013-3.87m6-1.13a4 4 0 10-4-4 4 4 0 004 4zm6 0a3 3 0 10-2-5.24", Color(0xFF555555))
+                    ProfileIco.Roles(Color(0xFF555555), rdp(18))
                 }
                 // The in-app moderation screen, only for accounts whose role (or
                 // direct grant) carries it. The server enforces regardless.
@@ -206,12 +201,6 @@ internal fun ProfileDrawer(
 
                 Box(Modifier.fillMaxWidth().padding(top = rdp(4)).height(rdp(1)).background(ProfileTokens.RowLine))
                 SectionLabel(copy.t(Copy.ProfileDrawerCreator))
-                DrawerRow(copy.t(Copy.ProfileCreatorTools), iconTint = ProfileTokens.Accent, iconBg = ProfileTokens.AccentSoft, onClick = { onAction("creator") }) {
-                    ProfileIco.Path("M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7", ProfileTokens.Accent)
-                }
-                DrawerRow(copy.t(Copy.ProfileAnalytics), iconTint = ProfileTokens.Accent, iconBg = ProfileTokens.AccentSoft, onClick = { onAction("analytics") }) {
-                    ProfileIco.Path("M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z", ProfileTokens.Accent)
-                }
                 DrawerRow(copy.t(Copy.MyLiveTitle), copy.t(Copy.ProfileLiveCenter), iconTint = ProfileTokens.Accent, iconBg = ProfileTokens.AccentSoft, onClick = { onAction("live") }) {
                     ProfileIco.Path("M15 10l4.553-2.069A1 1 0 0121 8.845v6.31a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z", ProfileTokens.Accent)
                 }

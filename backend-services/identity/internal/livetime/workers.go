@@ -75,6 +75,11 @@ func (s *Service) aggregateBatch(ctx context.Context) (int, error) {
 	}
 	if rebuildInFlight(meta) {
 		s.metrics.AggHalted.Store(true)
+		// A rebuild that stopped publishing progress (the process that ran
+		// it is gone) would hold the aggregator forever; start it over.
+		if rebuildStale(meta, time.Now()) {
+			s.autoRebuild(cal, "stale rebuild")
+		}
 		return 0, nil
 	}
 	if !metaMatches(meta, cal) {
@@ -87,6 +92,10 @@ func (s *Service) aggregateBatch(ctx context.Context) (int, error) {
 			})
 			s.metrics.Findings.Add(1)
 		}
+		// Projections are derived from the ledger: re-project under the
+		// calendar settings now say, rather than stay dark until an admin
+		// finds the finding.
+		s.autoRebuild(cal, "calendar mismatch")
 		return 0, nil
 	}
 	s.metrics.AggHalted.Store(false)
@@ -203,6 +212,47 @@ func rebuildInFlight(m store.LiveTimeAggMeta) bool {
 	return len(m.RebuildState) > 2 && strings.Contains(string(m.RebuildState), `"phase":"running"`)
 }
 
+// rebuildStaleAfter: a running rebuild publishes progress every page; this
+// long without one means the process running it is gone.
+const rebuildStaleAfter = 10 * time.Minute
+
+// autoRebuildBackoff bounds how often a halted aggregator retries the rebuild.
+const autoRebuildBackoff = 5 * time.Minute
+
+// rebuildStale reports a "running" state nobody has updated for too long.
+func rebuildStale(m store.LiveTimeAggMeta, now time.Time) bool {
+	if rebuildRunning.Load() {
+		return false // this process is running it
+	}
+	var p RebuildProgress
+	if err := json.Unmarshal(m.RebuildState, &p); err != nil || p.Phase != "running" {
+		return false
+	}
+	last := p.UpdatedAt
+	if last.IsZero() {
+		last = p.StartedAt
+	}
+	return !last.IsZero() && now.Sub(last) > rebuildStaleAfter
+}
+
+// autoRebuild starts a full re-projection in the background, at most once
+// per backoff window per process. RebuildAll itself refuses to run twice.
+func (s *Service) autoRebuild(cal Calendar, why string) {
+	now := time.Now().UnixMilli()
+	last := s.lastAutoRebuildMs.Load()
+	if now-last < autoRebuildBackoff.Milliseconds() || !s.lastAutoRebuildMs.CompareAndSwap(last, now) {
+		return
+	}
+	slog.Warn("livetime: starting automatic rebuild", "why", why, "tz", cal.Loc.String(), "day_start", cal.DayStartString())
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Hour)
+		defer cancel()
+		if err := s.RebuildAll(ctx, cal); err != nil && !errors.Is(err, errRebuildRunning) {
+			slog.Error("livetime: automatic rebuild", "why", why, "err", err)
+		}
+	}()
+}
+
 // AggregatorState is the health line for the dashboard.
 type AggregatorState struct {
 	Halted       bool       `json:"halted"`
@@ -306,13 +356,15 @@ type RebuildProgress struct {
 
 var rebuildRunning atomic.Bool
 
+var errRebuildRunning = errors.New("a rebuild is already running")
+
 // RebuildAll re-projects the whole ledger under cal into shadow tables and
 // swaps them in with the new calendar in one transaction. The aggregator
 // halts while the rebuild flag is set, so no segment is lost between the
 // page walk and the swap. Totals are calendar-independent and untouched.
 func (s *Service) RebuildAll(ctx context.Context, cal Calendar) error {
 	if !rebuildRunning.CompareAndSwap(false, true) {
-		return errors.New("a rebuild is already running")
+		return errRebuildRunning
 	}
 	defer rebuildRunning.Store(false)
 

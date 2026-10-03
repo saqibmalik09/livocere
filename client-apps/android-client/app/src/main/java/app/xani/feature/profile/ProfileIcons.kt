@@ -232,6 +232,45 @@ internal object ProfileIco {
         modifier = Modifier.size(size),
     )
 
+    /** Transaction history: a receipt — rounded slip, zigzag foot, three lines. */
+    @Composable
+    fun Receipt(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D("M6 3h12v18l-2-1.6-2 1.6-2-1.6-2 1.6-2-1.6L6 21z", stroke(tint, 1.6f)),
+            VShape.Line(9f, 8f, 15f, 8f, stroke(tint, 1.5f)),
+            VShape.Line(9f, 11.5f, 15f, 11.5f, stroke(tint, 1.5f)),
+            VShape.Line(9f, 15f, 13f, 15f, stroke(tint, 1.5f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    /** Roles: an org chart — one node over two, joined by a bracket. */
+    @Composable
+    fun Roles(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Box(9f, 3f, 6f, 5f, 1.5f, stroke(tint, 1.6f)),
+            VShape.Box(3f, 16f, 6f, 5f, 1.5f, stroke(tint, 1.6f)),
+            VShape.Box(15f, 16f, 6f, 5f, 1.5f, stroke(tint, 1.6f)),
+            VShape.D("M12 8v4M6 16v-4h12v4", stroke(tint, 1.6f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    /** Find friends: two people — a near head and shoulders, a second behind. */
+    @Composable
+    fun People(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Circle(9f, 8f, 3.4f, stroke(tint, 1.6f)),
+            VShape.D("M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6", stroke(tint, 1.6f)),
+            VShape.D("M15.5 4.9c1.6.4 2.6 1.7 2.6 3.1s-1 2.7-2.6 3.1", stroke(tint, 1.6f)),
+            VShape.D("M17.3 14.3c2.5.6 4.2 2.7 4.2 5.7", stroke(tint, 1.6f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
     @Composable
     fun GridTab(tint: Color) = VectorCanvas(
         shapes = listOf(

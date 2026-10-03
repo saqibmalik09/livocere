@@ -442,6 +442,7 @@ fun ProfileScreen(
                             route = ProfileRoute.Help
                         }
                         "terms" -> route = ProfileRoute.Terms
+                        "find_friends" -> route = ProfileRoute.FindFriends
                         "switch" -> {
                             route = ProfileRoute.Home
                             accountSheet = true
@@ -539,7 +540,7 @@ fun ProfileScreen(
             )
             ProfileRoute.FindFriends -> FindFriendsScreen(
                 copy = copy,
-                onBack = { route = ProfileRoute.Home },
+                onBack = { route = ProfileRoute.Settings },
             )
             ProfileRoute.Home -> Unit
         }
