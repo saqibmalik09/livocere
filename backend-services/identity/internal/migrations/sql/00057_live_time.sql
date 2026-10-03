@@ -233,10 +233,13 @@ INSERT INTO app_settings (key, value) VALUES
 ON CONFLICT (key) DO NOTHING;
 
 -- ─── Permissions ─────────────────────────────────────────────────────────────
-INSERT INTO permissions (id, slug, name, category, is_system) VALUES
-    (165, 'live.view_time',   'View live time records',                  'live', TRUE),
-    (166, 'live.manage_time', 'Rebuild live time and resolve findings',  'live', TRUE)
-ON CONFLICT (id) DO NOTHING;
+-- Insert by slug so a pre-existing row under another id cannot trip permissions_slug_key.
+INSERT INTO permissions (id, slug, name, category, is_system)
+SELECT 165, 'live.view_time', 'View live time records', 'live', TRUE
+WHERE NOT EXISTS (SELECT 1 FROM permissions WHERE slug = 'live.view_time');
+INSERT INTO permissions (id, slug, name, category, is_system)
+SELECT 166, 'live.manage_time', 'Rebuild live time and resolve findings', 'live', TRUE
+WHERE NOT EXISTS (SELECT 1 FROM permissions WHERE slug = 'live.manage_time');
 
 INSERT INTO role_permissions (role_id, permission_id, reach)
 SELECT r.id, p.id, 4

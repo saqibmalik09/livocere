@@ -84,10 +84,10 @@ CREATE INDEX IF NOT EXISTS recharge_requests_queue_idx ON recharge_requests (sta
 CREATE INDEX IF NOT EXISTS recharge_requests_user_idx  ON recharge_requests (user_id, id DESC);
 
 -- ─── Permissions ─────────────────────────────────────────────────────────────
-INSERT INTO permissions (id, slug, name, category, is_system) VALUES
-    (163, 'finance.manage_recharge', 'Manage recharge (packages, methods, approvals)', 'finance', TRUE),
-    (164, 'finance.view_ledger',     'View any account''s wallet ledger',              'finance', TRUE)
-ON CONFLICT (id) DO NOTHING;
+-- finance.view_ledger already exists (id 50 from 00002); only seed the new one.
+INSERT INTO permissions (id, slug, name, category, is_system)
+SELECT 163, 'finance.manage_recharge', 'Manage recharge (packages, methods, approvals)', 'finance', TRUE
+WHERE NOT EXISTS (SELECT 1 FROM permissions WHERE slug = 'finance.manage_recharge');
 
 INSERT INTO role_permissions (role_id, permission_id, reach)
 SELECT r.id, p.id, 4
@@ -98,9 +98,9 @@ ON CONFLICT (role_id, permission_id) DO NOTHING;
 
 -- +goose Down
 
-DELETE FROM user_permissions WHERE permission_id IN (163, 164);
-DELETE FROM role_permissions WHERE permission_id IN (163, 164);
-DELETE FROM permissions WHERE id IN (163, 164);
+DELETE FROM user_permissions WHERE permission_id = 163;
+DELETE FROM role_permissions WHERE permission_id = 163;
+DELETE FROM permissions WHERE id = 163;
 
 DROP TABLE IF EXISTS recharge_requests;
 DROP TABLE IF EXISTS recharge_methods;
