@@ -45,11 +45,8 @@ func (s *Service) State(ctx context.Context, userID int64) (store.ContactSync, e
 	return s.store.GetContactSync(ctx, userID)
 }
 
-// SetEnabled records find-friends consent.
-//
-// Turning it off purges every raw contact number the user uploaded.
-// The user's own phone record is kept so they can still be discovered
-// by other users who have that number in their contacts.
+// SetEnabled records find-friends consent. Turning it off stops new uploads
+// but keeps anything already on the server — suggestions can still use it.
 func (s *Service) SetEnabled(ctx context.Context, userID int64, enabled bool) (store.ContactSync, error) {
 	if err := s.store.SetContactSyncEnabled(ctx, userID, enabled); err != nil {
 		return store.ContactSync{}, err
@@ -63,14 +60,6 @@ func (s *Service) SetEnabled(ctx context.Context, userID int64, enabled bool) (s
 				"user_id", userID,
 				"err", err,
 			)
-		}
-	} else {
-		if err := s.store.PurgeContactNumbers(ctx, userID); err != nil {
-			return store.ContactSync{}, err
-		}
-
-		if _, _, err := s.store.RefreshContactCounts(ctx, userID); err != nil {
-			return store.ContactSync{}, err
 		}
 	}
 

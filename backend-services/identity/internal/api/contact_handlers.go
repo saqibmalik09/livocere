@@ -68,8 +68,8 @@ func (h *handlers) contactsSyncGet(
 // Body:
 //   {"enabled": true}
 //
-// When disabled, all uploaded raw contact numbers belonging to the
-// current user are deleted.
+// Turning it off stops new uploads; anything already synced stays on the
+// server so suggestions can still use it later.
 func (h *handlers) contactsSyncSet(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -109,7 +109,7 @@ func (h *handlers) contactsSyncSet(
 	msg := "Find friends is on."
 
 	if !req.Enabled {
-		msg = "Find friends is off; your uploaded contacts were deleted."
+		msg = "Find friends is off."
 	}
 
 	httpx.WriteJSON(

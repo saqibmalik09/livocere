@@ -50,7 +50,7 @@ func (s *Store) GetContactSync(ctx context.Context, userID int64) (ContactSync, 
 }
 
 // SetContactSyncEnabled flips find-friends consent. Enabling stamps enabled_at
-// the first time; the caller purges raw contact numbers on disable.
+// the first time. Disabling does not delete synced contacts.
 func (s *Store) SetContactSyncEnabled(ctx context.Context, userID int64, enabled bool) error {
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO contact_sync (user_id, enabled, enabled_at, updated_at)

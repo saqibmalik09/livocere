@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,11 +23,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,26 +38,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
-import app.xani.core.isolate.runFeature
-import app.xani.core.net.ContactMatch
 import app.xani.core.net.ContactSync
-import app.xani.core.net.Xani
-import app.xani.feature.social.PersonAvatar
-import app.xani.feature.social.PersonRouter
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
-import androidx.compose.runtime.collectAsState
 
 /**
- * Find friends: the one place the user turns contact matching on or off. It
- * explains plainly what happens (numbers are one-way encrypted, contacts are
- * never shown or stored), asks for the OS permission only when the user opts
- * in, and shows the people it matched. The upload itself happens in the
- * background in [ContactSync]; this screen only drives consent and shows the
- * result to the one person entitled to see it.
+ * Find friends: consent only. Matching is not shown here — suggestions land
+ * later elsewhere. The upload itself still happens in [ContactSync] after the
+ * user opts in and grants contacts access.
  */
 @Composable
 internal fun FindFriendsScreen(copy: Copy, onBack: () -> Unit) {
@@ -65,10 +57,7 @@ internal fun FindFriendsScreen(copy: Copy, onBack: () -> Unit) {
     val state by ContactSync.state.collectAsState()
 
     var permission by remember { mutableStateOf(ContactSync.hasContactsPermission(context)) }
-    var matches by remember { mutableStateOf<List<ContactMatch>>(emptyList()) }
-
     val enabled = state?.enabled == true
-    val matched = state?.matchedCount ?: 0
 
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -77,18 +66,7 @@ internal fun FindFriendsScreen(copy: Copy, onBack: () -> Unit) {
         if (granted) ContactSync.setEnabled(true) else ContactSync.setEnabled(false)
     }
 
-    // The first read of server state; after that [ContactSync] keeps it fresh.
     LaunchedEffect(Unit) { ContactSync.reportGallery() }
-
-    // Pull the match list whenever the matched count moves (a background sync
-    // just found more people) or the feature is switched on.
-    LaunchedEffect(enabled, matched) {
-        matches = if (enabled && permission) {
-            runFeature(emptyList()) { Xani.contacts.matches().data ?: emptyList() }
-        } else {
-            emptyList()
-        }
-    }
 
     Column(
         Modifier
@@ -114,7 +92,7 @@ internal fun FindFriendsScreen(copy: Copy, onBack: () -> Unit) {
 
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(rdp(16)),
+            contentPadding = PaddingValues(rdp(16)),
             verticalArrangement = Arrangement.spacedBy(rdp(12)),
         ) {
             item {
@@ -157,34 +135,14 @@ internal fun FindFriendsScreen(copy: Copy, onBack: () -> Unit) {
                         copy.t(Copy.FindFriendsSyncing),
                         Type.Caption,
                         color = ProfileTokens.Sub,
-                        fontSizeOverride = 12f,
-                        modifier = Modifier.padding(horizontal = rdp(4)),
+                        fontSizeOverride = 13f,
+                        align = TextAlign.Start,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(rdp(14)))
+                            .background(Color.White)
+                            .padding(rdp(16)),
                     )
-                }
-                if (matches.isEmpty()) {
-                    item {
-                        XaniText(
-                            copy.t(Copy.FindFriendsEmpty),
-                            Type.Caption,
-                            color = ProfileTokens.Muted,
-                            fontSizeOverride = 13f,
-                            align = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth().padding(top = rdp(24), bottom = rdp(24)),
-                        )
-                    }
-                } else {
-                    item {
-                        XaniText(
-                            copy.t(Copy.FindFriendsResults),
-                            Type.LabelBold,
-                            color = ProfileTokens.Text,
-                            fontSizeOverride = 14f,
-                            modifier = Modifier.padding(horizontal = rdp(4), vertical = rdp(4)),
-                        )
-                    }
-                    items(matches, key = { it.id }) { person ->
-                        FindFriendsRow(person) { PersonRouter.open(person.id) }
-                    }
                 }
             }
         }
@@ -254,26 +212,5 @@ private fun FindFriendsNotice(text: String, actionLabel: String, onAction: () ->
         ) {
             XaniText(actionLabel, Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
         }
-    }
-}
-
-@Composable
-private fun FindFriendsRow(person: ContactMatch, onOpen: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(rdp(14)))
-            .background(Color.White)
-            .pressable(onClick = onOpen)
-            .padding(rdp(12)),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PersonAvatar(person.id, person.displayName, person.avatarUrl, rdp(44))
-        Spacer(Modifier.width(rdp(12)))
-        Column(Modifier.weight(1f)) {
-            XaniText(person.displayName, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f, maxLines = 1)
-            XaniText("@${person.username}", Type.Micro, color = ProfileTokens.Muted, fontSizeOverride = 12f, maxLines = 1)
-        }
-        ProfileIco.Chevron(Color(0xFFCCCCCC), rdp(15))
     }
 }
