@@ -67,8 +67,9 @@ const NAV: NavEntry[] = [
   {
     kind: 'group',
     id: 'payouts',
-    label: 'Payouts',
+    label: 'Money',
     children: [
+      { to: '/recharge', label: 'Recharge', perm: 'finance.manage_recharge' },
       { to: '/withdrawals', label: 'Withdrawals', perm: 'finance.manage_withdrawals' },
       { to: '/payment-methods', label: 'Payment methods', perm: 'finance.manage_withdrawals' },
       { to: '/dollar-rates', label: 'Dollar rates', perm: 'finance.manage_coin_rates' },

@@ -85,6 +85,8 @@ enum class ProfileRoute {
     GiftRecord,
     Transactions,
     Withdraw,
+    Balance,
+    Recharge,
     Share,
     Notifications,
     Blocked,

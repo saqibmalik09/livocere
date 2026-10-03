@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -131,10 +133,11 @@ func (s *Store) SendGift(ctx context.Context, in SendGiftInput) (SendGiftResult,
 		); err != nil {
 			return SendGiftResult{}, err
 		}
+		note := giftNote(in.GiftTitle, in.Count)
 		err = tx.QueryRow(ctx,
 			`WITH ins AS (
-			     INSERT INTO wallet_entries (id, user_id, kind, coins, ref)
-			     VALUES ($1, $2, $3, $4, $5)
+			     INSERT INTO wallet_entries (id, user_id, kind, coins, ref, peer_id, note)
+			     VALUES ($1, $2, $3, $4, $5, $6, $7)
 			     RETURNING user_id
 			 )
 			 UPDATE wallets w SET
@@ -144,7 +147,7 @@ func (s *Store) SendGift(ctx context.Context, in SendGiftInput) (SendGiftResult,
 			 FROM ins
 			 WHERE w.user_id = ins.user_id
 			 RETURNING w.coins, w.diamonds, w.beans, w.rev`,
-			in.EntryIDs[0], in.SenderID, WalletGiftSent, -total, "gift:"+in.IdemKey,
+			in.EntryIDs[0], in.SenderID, WalletGiftSent, -total, "gift:"+in.IdemKey, in.ReceiverID, note,
 		).Scan(&sender.Coins, &sender.Diamonds, &sender.Beans, &sender.Rev)
 		if err != nil {
 			if CheckViolation(err) {
@@ -157,8 +160,8 @@ func (s *Store) SendGift(ctx context.Context, in SendGiftInput) (SendGiftResult,
 		if toReceiver > 0 {
 			if _, err = tx.Exec(ctx,
 				`WITH ins AS (
-				     INSERT INTO wallet_entries (id, user_id, kind, diamonds, ref)
-				     VALUES ($1, $2, $3, $4, $5)
+				     INSERT INTO wallet_entries (id, user_id, kind, diamonds, ref, peer_id, note)
+				     VALUES ($1, $2, $3, $4, $5, $6, $7)
 				     RETURNING user_id
 				 )
 				 UPDATE wallets w SET
@@ -167,7 +170,7 @@ func (s *Store) SendGift(ctx context.Context, in SendGiftInput) (SendGiftResult,
 				     updated_at = now()
 				 FROM ins
 				 WHERE w.user_id = ins.user_id`,
-				in.EntryIDs[1], in.ReceiverID, WalletGiftReceived, toReceiver, "giftr:"+in.IdemKey,
+				in.EntryIDs[1], in.ReceiverID, WalletGiftReceived, toReceiver, "giftr:"+in.IdemKey, in.SenderID, note,
 			); err != nil {
 				return SendGiftResult{}, err
 			}
@@ -175,9 +178,9 @@ func (s *Store) SendGift(ctx context.Context, in SendGiftInput) (SendGiftResult,
 		// 4. Platform cut: ledger only (append), no wallets row.
 		if toPlatform > 0 && in.PlatformID > 0 {
 			if _, err = tx.Exec(ctx,
-				`INSERT INTO wallet_entries (id, user_id, kind, diamonds, ref)
-				 VALUES ($1, $2, $3, $4, $5)`,
-				in.EntryIDs[2], in.PlatformID, WalletPlatformCut, toPlatform, "giftp:"+in.IdemKey,
+				`INSERT INTO wallet_entries (id, user_id, kind, diamonds, ref, peer_id, note)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+				in.EntryIDs[2], in.PlatformID, WalletPlatformCut, toPlatform, "giftp:"+in.IdemKey, in.SenderID, note,
 			); err != nil {
 				return SendGiftResult{}, err
 			}
@@ -363,4 +366,16 @@ func joinAnd(parts []string) string {
 		out += p
 	}
 	return out
+}
+
+// giftNote is the ledger label for a gift move: "Rose ×3" / "Rose".
+func giftNote(title string, count int) string {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = "Gift"
+	}
+	if count > 1 {
+		return title + " ×" + strconv.Itoa(count)
+	}
+	return title
 }

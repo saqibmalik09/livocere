@@ -140,11 +140,56 @@ data class WithdrawBriefData(
     }
 }
 
+/** One recharge (coin purchase) as an upline may see it. */
+@Immutable
+data class RechargeBriefData(
+    val id: Long,
+    val packageTitle: String,
+    val currency: String,
+    val price: String,
+    val coins: Long,
+    val method: String,
+    val status: Int, // 0 pending, 1 approved, 2 rejected
+    val note: String,
+    val createdAt: String,
+    val decidedAt: String,
+) {
+    companion object {
+        fun from(json: JSONObject) = RechargeBriefData(
+            id = json.id("id"),
+            packageTitle = json.str("package"),
+            currency = json.str("currency"),
+            price = json.str("price"),
+            coins = json.long("coins"),
+            method = json.str("method"),
+            status = json.int("status"),
+            note = json.str("note"),
+            createdAt = json.str("created_at"),
+            decidedAt = json.str("decided_at"),
+        )
+    }
+}
+
+/** Approved recharge totals for one member. */
+@Immutable
+data class RechargeTotalsData(val count: Long, val coins: Long, val pendingCount: Long) {
+    companion object {
+        fun from(json: JSONObject?) = RechargeTotalsData(
+            count = json?.long("count") ?: 0L,
+            coins = json?.long("coins") ?: 0L,
+            pendingCount = json?.long("pending_count") ?: 0L,
+        )
+    }
+}
+
 /** Read-only money picture of one downline member. */
 @Immutable
 data class MemberFinanceData(
     val membership: MembershipData,
     val gifts: GiftTotalsData,
+    val recharge: RechargeTotalsData,
+    val recharges: List<RechargeBriefData>,
+    val rechargesNext: String,
     val withdrawals: List<WithdrawBriefData>,
     val next: String,
 ) {
@@ -152,6 +197,9 @@ data class MemberFinanceData(
         fun from(data: JSONObject) = MemberFinanceData(
             membership = MembershipData.from(data.obj("membership") ?: JSONObject()),
             gifts = GiftTotalsData.from(data.obj("gifts")),
+            recharge = RechargeTotalsData.from(data.obj("recharge")),
+            recharges = data.objects("recharges").map(RechargeBriefData::from),
+            rechargesNext = data.str("recharges_next_cursor"),
             withdrawals = data.objects("withdrawals").map(WithdrawBriefData::from),
             next = data.str("next_cursor"),
         )
@@ -619,9 +667,15 @@ class RolesApi internal constructor(private val api: ApiClient) {
     suspend fun membership(id: Long): ApiResponse<MembershipData> =
         api.get("/v1/memberships/$id", authenticated = true, map = MembershipData::from)
 
-    /** Gift totals + withdrawal history for a downline seat the caller may view. */
-    suspend fun finance(id: Long, before: String = ""): ApiResponse<MemberFinanceData> {
-        val q = if (before.isEmpty()) emptyMap() else mapOf("before" to before)
+    /**
+     * Gift totals + recharge and withdrawal history for a downline seat the
+     * caller may view. [before] pages withdrawals, [rechargeBefore] pages recharges.
+     */
+    suspend fun finance(id: Long, before: String = "", rechargeBefore: String = ""): ApiResponse<MemberFinanceData> {
+        val q = buildMap {
+            if (before.isNotEmpty()) put("before", before)
+            if (rechargeBefore.isNotEmpty()) put("rc_before", rechargeBefore)
+        }
         return api.get("/v1/memberships/$id/finance", query = q, authenticated = true, map = MemberFinanceData::from)
     }
 

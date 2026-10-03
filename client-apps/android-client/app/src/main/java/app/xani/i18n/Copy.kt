@@ -211,6 +211,44 @@ class Copy(private val lang: String) {
         const val WithdrawNoRequests = "withdraw.no_requests"
         const val WithdrawCountry = "withdraw.country"
         const val WithdrawAll = "withdraw.all"
+        const val BalanceTitle = "balance.title"
+        const val BalanceCoins = "balance.coins"
+        const val BalanceDiamonds = "balance.diamonds"
+        const val BalanceBeans = "balance.beans"
+        const val BalanceRecharge = "balance.recharge"
+        const val BalanceWithdraw = "balance.withdraw"
+        const val BalanceHistory = "balance.history"
+        const val BalancePending = "balance.pending"
+        const val BalanceRecent = "balance.recent"
+        const val RechargeTitle = "recharge.title"
+        const val RechargeTabPackages = "recharge.tab_packages"
+        const val RechargeTabRequests = "recharge.tab_requests"
+        const val RechargePickPackage = "recharge.pick_package"
+        const val RechargeNoPackages = "recharge.no_packages"
+        const val RechargePickMethod = "recharge.pick_method"
+        const val RechargeNoMethods = "recharge.no_methods"
+        const val RechargeBonus = "recharge.bonus"
+        const val RechargeSendExactly = "recharge.send_exactly"
+        const val RechargeAccountTitle = "recharge.account_title"
+        const val RechargeAccountNo = "recharge.account_no"
+        const val RechargeCopy = "recharge.copy"
+        const val RechargeCopied = "recharge.copied"
+        const val RechargeInstructions = "recharge.instructions"
+        const val RechargeProof = "recharge.proof"
+        const val RechargeProofHint = "recharge.proof_hint"
+        const val RechargeAttach = "recharge.attach"
+        const val RechargeChange = "recharge.change"
+        const val RechargeNote = "recharge.note"
+        const val RechargeNoteHint = "recharge.note_hint"
+        const val RechargeSubmit = "recharge.submit"
+        const val RechargeNeedProof = "recharge.need_proof"
+        const val RechargeDone = "recharge.done"
+        const val RechargeNoRequests = "recharge.no_requests"
+        const val RechargeCredited = "recharge.credited"
+        const val RechargeYouGet = "recharge.you_get"
+        const val RechargeStep = "recharge.step"
+        const val TxnBy = "txn.by"
+        const val TxnWith = "txn.with"
         const val LiveSaySomething = "live.say_something"
         const val LiveLeaveTitle = "live.leave_title"
         const val LiveMinimize = "live.minimize"
@@ -628,6 +666,8 @@ class Copy(private val lang: String) {
         const val RolesGiftsSent = "roles.gifts_sent"
         const val RolesReceivedLine = "roles.received_line"
         const val RolesSentLine = "roles.sent_line"
+        const val RolesRecharges = "roles.recharges"
+        const val RolesRechargeLine = "roles.recharge_line"
         const val RolesWithdrawals = "roles.withdrawals"
         const val RolesNoWithdrawals = "roles.no_withdrawals"
         const val RolesWdAmount = "roles.wd_amount"
@@ -1127,7 +1167,7 @@ private val En = mapOf(
     Copy.TxnCatStore to "Store purchases",
     Copy.TxnCatGameBets to "Game bets",
     Copy.TxnCatGiftsReceived to "Gifts received",
-    Copy.TxnCatTopups to "Top-ups",
+    Copy.TxnCatTopups to "Recharges",
     Copy.TxnCatGameWins to "Game wins",
     Copy.TxnCatWithdrawals to "Withdrawals",
     Copy.TxnCatAdjustments to "Adjustments",
@@ -1170,6 +1210,44 @@ private val En = mapOf(
     Copy.WithdrawNoRequests to "No withdrawal requests yet.",
     Copy.WithdrawCountry to "Country: {c}",
     Copy.WithdrawAll to "All",
+    Copy.BalanceTitle to "My balance",
+    Copy.BalanceCoins to "Coins",
+    Copy.BalanceDiamonds to "Diamonds",
+    Copy.BalanceBeans to "Beans",
+    Copy.BalanceRecharge to "Recharge",
+    Copy.BalanceWithdraw to "Withdraw",
+    Copy.BalanceHistory to "History",
+    Copy.BalancePending to "{n} recharge waiting for approval",
+    Copy.BalanceRecent to "Recent recharges",
+    Copy.RechargeTitle to "Recharge coins",
+    Copy.RechargeTabPackages to "Packages",
+    Copy.RechargeTabRequests to "My requests",
+    Copy.RechargePickPackage to "Choose how many coins to buy",
+    Copy.RechargeNoPackages to "No packages are available in your country yet.",
+    Copy.RechargePickMethod to "Choose where to send the payment",
+    Copy.RechargeNoMethods to "No payment methods are available in your country yet.",
+    Copy.RechargeBonus to "+{n} bonus",
+    Copy.RechargeSendExactly to "Send exactly",
+    Copy.RechargeAccountTitle to "Account title",
+    Copy.RechargeAccountNo to "Account number",
+    Copy.RechargeCopy to "Copy",
+    Copy.RechargeCopied to "Copied",
+    Copy.RechargeInstructions to "Instructions",
+    Copy.RechargeProof to "Payment screenshot",
+    Copy.RechargeProofHint to "After paying, attach the receipt or confirmation screenshot so we can verify it.",
+    Copy.RechargeAttach to "Attach screenshot",
+    Copy.RechargeChange to "Change",
+    Copy.RechargeNote to "Message (optional)",
+    Copy.RechargeNoteHint to "Transaction ID, sender name, anything that helps us match your payment",
+    Copy.RechargeSubmit to "Submit for approval",
+    Copy.RechargeNeedProof to "Attach your payment screenshot first.",
+    Copy.RechargeDone to "Submitted. Your coins will be added once the payment is confirmed.",
+    Copy.RechargeNoRequests to "No recharge requests yet.",
+    Copy.RechargeCredited to "{n} coins credited",
+    Copy.RechargeYouGet to "You get",
+    Copy.RechargeStep to "Step {n} of 3",
+    Copy.TxnBy to "by {name}",
+    Copy.TxnWith to "with {name}",
     Copy.LiveSaySomething to "Say something…",
     Copy.LiveLeaveTitle to "Leave this broadcast?",
     Copy.LiveMinimize to "Minimize",
@@ -1587,6 +1665,8 @@ private val En = mapOf(
     Copy.RolesGiftsSent to "Sent",
     Copy.RolesReceivedLine to "{coins} coins · {diamonds} diamonds · {n} gifts",
     Copy.RolesSentLine to "{coins} coins · {n} gifts",
+    Copy.RolesRecharges to "Recharges",
+    Copy.RolesRechargeLine to "{coins} coins credited · {n} approved",
     Copy.RolesWithdrawals to "Withdrawal requests",
     Copy.RolesNoWithdrawals to "No withdrawal requests yet.",
     Copy.RolesWdAmount to "{n} diamonds",

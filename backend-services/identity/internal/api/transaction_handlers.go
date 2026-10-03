@@ -10,16 +10,23 @@ import (
 	"xani.dev/pkg/httpx"
 )
 
-// The owner's statement: every way coins left and diamonds arrived, over a
-// window the app picks (today by default), then drill-downs — gifts by the
-// other person, one person's gifts, store purchases, and raw ledger lines.
+// The statement: every way coins, diamonds and beans moved on one account,
+// over a window the caller picks (today by default, `all=1` for lifetime),
+// then drill-downs — gifts by the other person, one person's gifts, store
+// purchases, and raw ledger lines carrying who/what/when.
 //
-// All reads are keyed on the caller's own id plus the window, so a statement
-// costs the same for a whale as for a lurker.
+// The owner reads their own (/v1/me/transactions…); the console reads any
+// account's (/v1/admin/users/{id}/transactions…, finance.view_ledger). Same
+// code, same shape, so what the user sees is what the auditor sees.
+//
+// All reads are keyed on the account id plus the window, so a statement costs
+// the same for a whale as for a lurker.
+
+const permLedger = "finance.view_ledger"
 
 // txnWindow parses from/to (YYYY-MM-DD, inclusive, in the caller's clock
 // given as tz = minutes east of UTC) into a half-open UTC range. Defaults to
-// the caller's today; capped at one year.
+// the caller's today; capped at one year unless all=1 (lifetime).
 func txnWindow(r *http.Request) (from, to time.Time, fromDay, toDay string, err error) {
 	q := r.URL.Query()
 	tz, _ := strconv.Atoi(q.Get("tz"))
@@ -29,6 +36,10 @@ func txnWindow(r *http.Request) (from, to time.Time, fromDay, toDay string, err 
 	loc := time.FixedZone("client", tz*60)
 	now := time.Now().In(loc)
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	if q.Get("all") == "1" {
+		start := time.Date(2000, 1, 1, 0, 0, 0, 0, loc)
+		return start.UTC(), today.AddDate(0, 0, 1).UTC(), start.Format("2006-01-02"), today.Format("2006-01-02"), nil
+	}
 	start, end := today, today
 	if raw := strings.TrimSpace(q.Get("from")); raw != "" {
 		t, perr := time.ParseInLocation("2006-01-02", raw, loc)
@@ -58,6 +69,7 @@ type txnCategory struct {
 	Count    int64 `json:"count"`
 	Coins    int64 `json:"coins"`    // magnitude
 	Diamonds int64 `json:"diamonds"` // magnitude
+	Beans    int64 `json:"beans"`    // magnitude
 }
 
 // txnCategoryOf maps a ledger kind to a statement bucket.
@@ -79,6 +91,8 @@ func txnCategoryOf(kind int16) string {
 		return "withdrawals"
 	case store.WalletAdjust:
 		return "adjustments"
+	case store.WalletPlatformCut:
+		return "platform"
 	default:
 		return ""
 	}
@@ -103,6 +117,8 @@ func txnKindsOf(category string) []int16 {
 		return []int16{store.WalletPayout}
 	case "adjustments":
 		return []int16{store.WalletAdjust}
+	case "platform":
+		return []int16{store.WalletPlatformCut}
 	case "games":
 		return []int16{store.WalletGameBet, store.WalletGameWin}
 	default:
@@ -117,54 +133,136 @@ func abs64(n int64) int64 {
 	return n
 }
 
-// myTransactions: GET /v1/me/transactions?from&to&tz — the summary by
-// category, the window's totals, and each day's movement.
+// ─── owner ───────────────────────────────────────────────────────────────────
+
+// myTransactions: GET /v1/me/transactions?from&to&tz|all=1
 func (h *handlers) myTransactions(w http.ResponseWriter, r *http.Request, p principal) {
+	h.writeStatement(w, r, p.UserID)
+}
+
+// myTransactionGifts: GET /v1/me/transactions/gifts?dir=sent|received&from&to&tz
+func (h *handlers) myTransactionGifts(w http.ResponseWriter, r *http.Request, p principal) {
+	h.writeGiftGroups(w, r, p.UserID)
+}
+
+// myTransactionGiftsWith: GET /v1/me/transactions/gifts/{id}?dir&from&to&tz&before_id&limit
+func (h *handlers) myTransactionGiftsWith(w http.ResponseWriter, r *http.Request, p principal) {
+	other, err := pathBigID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	h.writeGiftsWith(w, r, p.UserID, other)
+}
+
+// myTransactionStore: GET /v1/me/transactions/store?from&to&tz&before_id&limit
+func (h *handlers) myTransactionStore(w http.ResponseWriter, r *http.Request, p principal) {
+	h.writeStorePurchases(w, r, p.UserID)
+}
+
+// myTransactionEntries: GET /v1/me/transactions/entries?category=&from&to&tz&before_id&limit
+func (h *handlers) myTransactionEntries(w http.ResponseWriter, r *http.Request, p principal) {
+	h.writeLedgerEntries(w, r, p.UserID)
+}
+
+// ─── console (any account) ───────────────────────────────────────────────────
+
+// adminUserTransactions: GET /v1/admin/users/{id}/transactions?all=1|from&to
+func (h *handlers) adminUserTransactions(w http.ResponseWriter, r *http.Request, _ principal) {
+	id, err := pathBigID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	h.writeStatement(w, r, id)
+}
+
+// adminUserTransactionEntries: GET /v1/admin/users/{id}/transactions/entries?category&all=1&before_id
+func (h *handlers) adminUserTransactionEntries(w http.ResponseWriter, r *http.Request, _ principal) {
+	id, err := pathBigID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	h.writeLedgerEntries(w, r, id)
+}
+
+// adminUserTransactionGifts: GET /v1/admin/users/{id}/transactions/gifts?dir&all=1
+func (h *handlers) adminUserTransactionGifts(w http.ResponseWriter, r *http.Request, _ principal) {
+	id, err := pathBigID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	h.writeGiftGroups(w, r, id)
+}
+
+// adminUserTransactionGiftsWith: GET /v1/admin/users/{id}/transactions/gifts/{other}?dir&all=1&before_id
+func (h *handlers) adminUserTransactionGiftsWith(w http.ResponseWriter, r *http.Request, _ principal) {
+	id, err := pathBigID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	other, err := strconv.ParseInt(r.PathValue("other"), 10, 64)
+	if err != nil || other < 1 {
+		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_id", "Invalid id."))
+		return
+	}
+	h.writeGiftsWith(w, r, id, other)
+}
+
+// adminUserTransactionStore: GET /v1/admin/users/{id}/transactions/store?all=1&before_id
+func (h *handlers) adminUserTransactionStore(w http.ResponseWriter, r *http.Request, _ principal) {
+	id, err := pathBigID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	h.writeStorePurchases(w, r, id)
+}
+
+// ─── shared writers ──────────────────────────────────────────────────────────
+
+// writeStatement: the summary by category, the window's totals, each day's
+// movement, and the lifetime totals by category (so "where did it all come
+// from / go" is one call).
+func (h *handlers) writeStatement(w http.ResponseWriter, r *http.Request, userID int64) {
 	from, to, fromDay, toDay, err := txnWindow(r)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
 	ctx := r.Context()
-	totals, err := h.store.LedgerTotals(ctx, p.UserID, from, to)
+	totals, err := h.store.LedgerTotals(ctx, userID, from, to)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	days, err := h.store.LedgerDays(ctx, p.UserID, from, to)
+	days, err := h.store.LedgerDays(ctx, userID, from, to)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	bal, err := h.store.GetBalance(ctx, p.UserID)
+	lifetime, err := h.store.LedgerLifetime(ctx, userID)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	bal, err := h.store.GetBalance(ctx, userID)
 	if err != nil && err != store.ErrNotFound {
 		httpx.WriteError(w, err)
 		return
 	}
-
-	cats := make(map[string]txnCategory, 8)
-	var spentCoins, earnedCoins, earnedDiamonds, withdrawn int64
-	for _, t := range totals {
-		key := txnCategoryOf(t.Kind)
-		if key == "" {
-			continue
-		}
-		c := cats[key]
-		c.Count += t.Count
-		c.Coins += abs64(t.Coins)
-		c.Diamonds += abs64(t.Diamonds)
-		cats[key] = c
-		if t.Coins < 0 {
-			spentCoins += -t.Coins
-		} else {
-			earnedCoins += t.Coins
-		}
-		if t.Diamonds > 0 {
-			earnedDiamonds += t.Diamonds
-		} else {
-			withdrawn += -t.Diamonds
-		}
+	recharge, err := h.store.UserRechargeTotals(ctx, userID)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
 	}
+
+	cats, sums := foldCategories(totals)
+	life, lifeSums := foldCategories(lifetime)
+
 	type dayOut struct {
 		Day              string `json:"day"`
 		Count            int64  `json:"count"`
@@ -179,19 +277,55 @@ func (h *handlers) myTransactions(w http.ResponseWriter, r *http.Request, p prin
 	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
 		"from": fromDay, "to": toDay,
-		"balance": map[string]any{"coins": bal.Coins, "diamonds": bal.Diamonds, "beans": bal.Beans},
-		"totals": map[string]any{
-			"spent_coins": spentCoins, "earned_coins": earnedCoins,
-			"earned_diamonds": earnedDiamonds, "withdrawn_diamonds": withdrawn,
-		},
+		"balance":    map[string]any{"coins": bal.Coins, "diamonds": bal.Diamonds, "beans": bal.Beans},
+		"totals":     sums,
 		"categories": cats,
 		"days":       outDays,
+		"lifetime":   map[string]any{"totals": lifeSums, "categories": life},
+		"recharge":   recharge,
 	})
 }
 
-// myTransactionGifts: GET /v1/me/transactions/gifts?dir=sent|received&from&to&tz
-// — the window's gifts folded by the other person, biggest first.
-func (h *handlers) myTransactionGifts(w http.ResponseWriter, r *http.Request, p principal) {
+// foldCategories buckets kind totals and sums the in/out flows per currency.
+func foldCategories(totals []store.KindTotal) (map[string]txnCategory, map[string]int64) {
+	cats := make(map[string]txnCategory, 10)
+	var spentCoins, earnedCoins, earnedDiamonds, withdrawn, earnedBeans, spentBeans int64
+	for _, t := range totals {
+		key := txnCategoryOf(t.Kind)
+		if key == "" {
+			continue
+		}
+		c := cats[key]
+		c.Count += t.Count
+		c.Coins += abs64(t.Coins)
+		c.Diamonds += abs64(t.Diamonds)
+		c.Beans += abs64(t.Beans)
+		cats[key] = c
+		if t.Coins < 0 {
+			spentCoins += -t.Coins
+		} else {
+			earnedCoins += t.Coins
+		}
+		if t.Diamonds > 0 {
+			earnedDiamonds += t.Diamonds
+		} else {
+			withdrawn += -t.Diamonds
+		}
+		if t.Beans > 0 {
+			earnedBeans += t.Beans
+		} else {
+			spentBeans += -t.Beans
+		}
+	}
+	return cats, map[string]int64{
+		"spent_coins": spentCoins, "earned_coins": earnedCoins,
+		"earned_diamonds": earnedDiamonds, "withdrawn_diamonds": withdrawn,
+		"earned_beans": earnedBeans, "spent_beans": spentBeans,
+	}
+}
+
+// writeGiftGroups: the window's gifts folded by the other person, biggest first.
+func (h *handlers) writeGiftGroups(w http.ResponseWriter, r *http.Request, userID int64) {
 	from, to, fromDay, toDay, err := txnWindow(r)
 	if err != nil {
 		httpx.WriteError(w, err)
@@ -199,7 +333,7 @@ func (h *handlers) myTransactionGifts(w http.ResponseWriter, r *http.Request, p 
 	}
 	sent := r.URL.Query().Get("dir") != "received"
 	ctx := r.Context()
-	groups, err := h.store.GiftCounterparts(ctx, p.UserID, sent, from, to, atoi(r.URL.Query().Get("limit")))
+	groups, err := h.store.GiftCounterparts(ctx, userID, sent, from, to, atoi(r.URL.Query().Get("limit")))
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
@@ -235,14 +369,8 @@ func (h *handlers) myTransactionGifts(w http.ResponseWriter, r *http.Request, p 
 	})
 }
 
-// myTransactionGiftsWith: GET /v1/me/transactions/gifts/{id}?dir&from&to&tz&before_id&limit
-// — every gift between me and one person in the window.
-func (h *handlers) myTransactionGiftsWith(w http.ResponseWriter, r *http.Request, p principal) {
-	other, err := pathBigID(r)
-	if err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
+// writeGiftsWith: every gift between the account and one person in the window.
+func (h *handlers) writeGiftsWith(w http.ResponseWriter, r *http.Request, userID, other int64) {
 	from, to, fromDay, toDay, err := txnWindow(r)
 	if err != nil {
 		httpx.WriteError(w, err)
@@ -253,7 +381,7 @@ func (h *handlers) myTransactionGiftsWith(w http.ResponseWriter, r *http.Request
 	before, _ := strconv.ParseInt(q.Get("before_id"), 10, 64)
 	limit := pageOr(atoi(q.Get("limit")), 50)
 	ctx := r.Context()
-	gifts, err := h.store.GiftsBetween(ctx, p.UserID, other, sent, from, to, before, limit)
+	gifts, err := h.store.GiftsBetween(ctx, userID, other, sent, from, to, before, limit)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
@@ -295,8 +423,8 @@ func (h *handlers) myTransactionGiftsWith(w http.ResponseWriter, r *http.Request
 	})
 }
 
-// myTransactionStore: GET /v1/me/transactions/store?from&to&tz&before_id&limit
-func (h *handlers) myTransactionStore(w http.ResponseWriter, r *http.Request, p principal) {
+// writeStorePurchases: paid store items in the window.
+func (h *handlers) writeStorePurchases(w http.ResponseWriter, r *http.Request, userID int64) {
 	from, to, fromDay, toDay, err := txnWindow(r)
 	if err != nil {
 		httpx.WriteError(w, err)
@@ -305,7 +433,7 @@ func (h *handlers) myTransactionStore(w http.ResponseWriter, r *http.Request, p 
 	q := r.URL.Query()
 	before, _ := strconv.ParseInt(q.Get("before_id"), 10, 64)
 	limit := pageOr(atoi(q.Get("limit")), 50)
-	rows, err := h.store.StorePurchases(r.Context(), p.UserID, from, to, before, limit)
+	rows, err := h.store.StorePurchases(r.Context(), userID, from, to, before, limit)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
@@ -344,9 +472,9 @@ func (h *handlers) myTransactionStore(w http.ResponseWriter, r *http.Request, p 
 	})
 }
 
-// myTransactionEntries: GET /v1/me/transactions/entries?category=&from&to&tz&before_id&limit
-// — raw ledger lines of one bucket (top-ups, games, withdrawals, adjustments).
-func (h *handlers) myTransactionEntries(w http.ResponseWriter, r *http.Request, p principal) {
+// writeLedgerEntries: raw ledger lines of one bucket (or all), each with its
+// label, the other party and whoever caused it — the audit view.
+func (h *handlers) writeLedgerEntries(w http.ResponseWriter, r *http.Request, userID int64) {
 	from, to, fromDay, toDay, err := txnWindow(r)
 	if err != nil {
 		httpx.WriteError(w, err)
@@ -364,26 +492,60 @@ func (h *handlers) myTransactionEntries(w http.ResponseWriter, r *http.Request, 
 	}
 	before, _ := strconv.ParseInt(q.Get("before_id"), 10, 64)
 	limit := pageOr(atoi(q.Get("limit")), 50)
-	rows, err := h.store.LedgerEntries(r.Context(), p.UserID, kinds, from, to, before, limit)
+	rows, err := h.store.LedgerEntries(r.Context(), userID, kinds, from, to, before, limit)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	ids := make([]int64, 0, len(rows))
+	seen := make(map[int64]struct{}, len(rows))
+	add := func(id int64) {
+		if id <= 0 {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	for _, e := range rows {
+		add(e.PeerID)
+		add(e.ActorID)
+	}
+	people, err := h.txnPeople(r, ids)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
 	type row struct {
-		ID       string `json:"id"`
-		Kind     int16  `json:"kind"`
-		Category string `json:"category"`
-		Coins    int64  `json:"coins"`
-		Diamonds int64  `json:"diamonds"`
-		Beans    int64  `json:"beans"`
-		AtMs     int64  `json:"at_ms"`
+		ID       string       `json:"id"`
+		Kind     int16        `json:"kind"`
+		Category string       `json:"category"`
+		Coins    int64        `json:"coins"`
+		Diamonds int64        `json:"diamonds"`
+		Beans    int64        `json:"beans"`
+		Note     string       `json:"note"`
+		Ref      string       `json:"ref"`
+		Peer     *levelPerson `json:"peer,omitempty"`
+		Actor    *levelPerson `json:"actor,omitempty"`
+		AtMs     int64        `json:"at_ms"`
 	}
 	items := make([]row, 0, len(rows))
 	for _, e := range rows {
-		items = append(items, row{
+		item := row{
 			ID: strconv.FormatInt(e.ID, 10), Kind: e.Kind, Category: txnCategoryOf(e.Kind),
-			Coins: e.Coins, Diamonds: e.Diamonds, Beans: e.Beans, AtMs: e.CreatedAt.UnixMilli(),
-		})
+			Coins: e.Coins, Diamonds: e.Diamonds, Beans: e.Beans, Note: e.Note, Ref: e.Ref, AtMs: e.CreatedAt.UnixMilli(),
+		}
+		if e.PeerID > 0 {
+			p := people[e.PeerID]
+			item.Peer = &p
+		}
+		if e.ActorID > 0 {
+			a := people[e.ActorID]
+			item.Actor = &a
+		}
+		items = append(items, item)
 	}
 	next := ""
 	if len(items) >= limit {

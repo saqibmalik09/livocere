@@ -226,14 +226,14 @@ func (s *Store) CreateWithdraw(ctx context.Context, in CreateWithdrawInput) (req
 	}
 	err = tx.QueryRow(ctx,
 		`WITH ins AS (
-		     INSERT INTO wallet_entries (id, user_id, kind, diamonds, ref)
-		     VALUES ($1, $2, $3, $4, $5)
+		     INSERT INTO wallet_entries (id, user_id, kind, diamonds, ref, note)
+		     VALUES ($1, $2, $3, $4, $5, $6)
 		     RETURNING user_id
 		 )
 		 UPDATE wallets w SET diamonds = w.diamonds + $4, rev = w.rev + 1, updated_at = now()
 		 FROM ins WHERE w.user_id = ins.user_id
 		 RETURNING w.coins, w.diamonds, w.beans, w.rev`,
-		in.EntryID, in.UserID, WalletPayout, -in.Diamonds, "wd:"+in.IdemKey,
+		in.EntryID, in.UserID, WalletPayout, -in.Diamonds, "wd:"+in.IdemKey, "Withdrawal via "+in.Method.Name,
 	).Scan(&bal.Coins, &bal.Diamonds, &bal.Beans, &bal.Rev)
 	if err != nil {
 		if CheckViolation(err) {
@@ -360,11 +360,12 @@ func (s *Store) DecideWithdraw(ctx context.Context, id int64, approve bool, admi
 		status = WithdrawApproved
 	}
 	var userID, diamonds int64
+	var methodName string
 	err = tx.QueryRow(ctx,
 		`UPDATE withdraw_requests SET status = $2, note = $3, decided_by = $4, decided_at = now()
 		 WHERE id = $1 AND status = 0
-		 RETURNING user_id, diamonds`, id, status, note, adminID,
-	).Scan(&userID, &diamonds)
+		 RETURNING user_id, diamonds, method_name`, id, status, note, adminID,
+	).Scan(&userID, &diamonds, &methodName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var exists bool
 		if e := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM withdraw_requests WHERE id = $1)`, id).Scan(&exists); e != nil {
@@ -381,14 +382,15 @@ func (s *Store) DecideWithdraw(ctx context.Context, id int64, approve bool, admi
 	if !approve {
 		if _, err = tx.Exec(ctx,
 			`WITH ins AS (
-			     INSERT INTO wallet_entries (id, user_id, kind, diamonds, ref)
-			     VALUES ($1, $2, $3, $4, $5)
+			     INSERT INTO wallet_entries (id, user_id, kind, diamonds, ref, actor_id, note)
+			     VALUES ($1, $2, $3, $4, $5, nullif($6::bigint, 0), $7)
 			     ON CONFLICT (ref) DO NOTHING
 			     RETURNING user_id
 			 )
 			 UPDATE wallets w SET diamonds = w.diamonds + $4, rev = w.rev + 1, updated_at = now()
 			 FROM ins WHERE w.user_id = ins.user_id`,
-			refundEntryID, userID, WalletPayout, diamonds, "wdr:"+strconv.FormatInt(id, 10),
+			refundEntryID, userID, WalletPayout, diamonds, "wdr:"+strconv.FormatInt(id, 10), adminID,
+			"Withdrawal refunded ("+methodName+")",
 		); err != nil {
 			return WithdrawRequest{}, err
 		}

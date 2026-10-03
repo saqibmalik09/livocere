@@ -56,20 +56,38 @@ type WithdrawBrief struct {
 	DecidedAt string `json:"decided_at,omitempty"`
 }
 
+// RechargeBrief is one coin recharge as an upline may see it: package,
+// price, coins, method and status (no proof image, no account numbers).
+type RechargeBrief struct {
+	ID        int64  `json:"id,string"`
+	Package   string `json:"package"`
+	Currency  string `json:"currency"`
+	Price     string `json:"price"`
+	Coins     int64  `json:"coins"`
+	Method    string `json:"method"`
+	Status    int16  `json:"status"`
+	Note      string `json:"note,omitempty"`
+	CreatedAt string `json:"created_at"`
+	DecidedAt string `json:"decided_at,omitempty"`
+}
+
 // MemberFinance is the money picture an upline may read for a downline
 // member. Strictly read-only: nothing here can move a coin.
 type MemberFinance struct {
-	Membership  MembershipView  `json:"membership"`
-	Gifts       GiftTotalsView  `json:"gifts"`
-	Withdrawals []WithdrawBrief `json:"withdrawals"`
-	Next        string          `json:"next_cursor"`
+	Membership    MembershipView       `json:"membership"`
+	Gifts         GiftTotalsView       `json:"gifts"`
+	Recharge      store.RechargeTotals `json:"recharge"`
+	Recharges     []RechargeBrief      `json:"recharges"`
+	Withdrawals   []WithdrawBrief      `json:"withdrawals"`
+	Next          string               `json:"next_cursor"`
+	RechargesNext string               `json:"recharges_next_cursor"`
 }
 
 // Finance returns gift totals and withdrawal history for one membership's
 // holder. Same visibility as the membership itself (own seat, or
 // memberships.view covering it), so an upline sees their chain and nothing
 // beyond it.
-func (s *Service) Finance(ctx context.Context, a Actor, id, beforeID int64) (MemberFinance, error) {
+func (s *Service) Finance(ctx context.Context, a Actor, id, beforeID, rechargeBeforeID int64) (MemberFinance, error) {
 	row, err := s.st.GetMembershipRow(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return MemberFinance{}, errNoMember
@@ -82,7 +100,7 @@ func (s *Service) Finance(ctx context.Context, a Actor, id, beforeID int64) (Mem
 			return MemberFinance{}, err
 		}
 	}
-	out := MemberFinance{Membership: s.membershipView(row), Withdrawals: []WithdrawBrief{}}
+	out := MemberFinance{Membership: s.membershipView(row), Withdrawals: []WithdrawBrief{}, Recharges: []RechargeBrief{}}
 	totals, err := s.st.UserGiftTotals(ctx, row.UserID)
 	if err != nil {
 		return MemberFinance{}, wrap("gift totals", err)
@@ -92,6 +110,30 @@ func (s *Service) Finance(ctx context.Context, a Actor, id, beforeID int64) (Mem
 		SentCoins: totals.SentCoins, SentCount: totals.SentCount,
 	}
 	const page = 20
+	if out.Recharge, err = s.st.UserRechargeTotals(ctx, row.UserID); err != nil {
+		return MemberFinance{}, wrap("recharge totals", err)
+	}
+	recharges, err := s.st.UserRecharges(ctx, row.UserID, rechargeBeforeID, page)
+	if err != nil {
+		return MemberFinance{}, wrap("recharges", err)
+	}
+	for _, r := range recharges {
+		coins := r.Coins
+		if r.Status == store.RechargeApproved {
+			coins = r.CreditedCoins
+		}
+		b := RechargeBrief{
+			ID: r.ID, Package: r.PackageTitle, Currency: r.Currency, Price: minorString(r.PriceMinor), Coins: coins,
+			Method: r.MethodName, Status: r.Status, Note: r.Note, CreatedAt: r.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
+		}
+		if r.DecidedAt != nil {
+			b.DecidedAt = r.DecidedAt.UTC().Format("2006-01-02T15:04:05Z")
+		}
+		out.Recharges = append(out.Recharges, b)
+	}
+	if len(recharges) == page {
+		out.RechargesNext = strconv.FormatInt(recharges[len(recharges)-1].ID, 10)
+	}
 	withdraws, err := s.st.UserWithdraws(ctx, row.UserID, beforeID, page)
 	if err != nil {
 		return MemberFinance{}, wrap("withdrawals", err)
@@ -110,6 +152,16 @@ func (s *Service) Finance(ctx context.Context, a Actor, id, beforeID int64) (Mem
 		out.Next = strconv.FormatInt(withdraws[len(withdraws)-1].ID, 10)
 	}
 	return out, nil
+}
+
+// minorString renders minor units as a plain decimal ("1000.00").
+func minorString(minor int64) string {
+	frac := minor % 100
+	s := strconv.FormatInt(minor/100, 10) + "."
+	if frac < 10 {
+		s += "0"
+	}
+	return s + strconv.FormatInt(frac, 10)
 }
 
 // maskAccount keeps only the tail of a payout account: the upline can match

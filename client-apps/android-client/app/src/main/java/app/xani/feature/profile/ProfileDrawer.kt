@@ -1,10 +1,11 @@
 package app.xani.feature.profile
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,13 +24,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import app.xani.core.net.Xani
 import app.xani.i18n.Copy
 import app.xani.ui.brand.LocalBrand
@@ -48,24 +58,35 @@ internal fun ProfileDrawer(
     onSettings: () -> Unit,
     onAction: (String) -> Unit,
 ) {
-    if (!visible) return
-    BackHandler(onBack = onClose)
-    val slide by animateFloatAsState(
-        targetValue = if (visible) 0f else 1f,
-        animationSpec = tween(320, easing = FastOutSlowInEasing),
-        label = "drawer",
-    )
-    val scrim by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(300),
-        label = "scrim",
-    )
+    // slide: 1 = parked off-screen right, 0 = open. Driven by [visible] so the
+    // panel animates both in and out; the composable stays mounted until the
+    // close animation has finished rather than vanishing on the first frame.
+    val slide = remember { Animatable(if (visible) 0f else 1f) }
+    // drag: how far the finger has pulled the open panel back to the right.
+    val drag = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(visible) {
+        if (visible) {
+            drag.snapTo(0f)
+            slide.animateTo(0f, tween(320, easing = FastOutSlowInEasing))
+        } else {
+            slide.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
+            drag.snapTo(0f)
+        }
+    }
+    if (!visible && slide.value >= 0.999f) return
+    if (visible) BackHandler(onBack = onClose)
+
+    var panelWidth by remember { mutableFloatStateOf(0f) }
+    // How much of the panel is showing, 0..1, counting both the slide and the
+    // finger drag: the scrim fades with it so the two never disagree.
+    val shown = ((1f - slide.value) * (1f - (if (panelWidth > 0f) drag.value / panelWidth else 0f))).coerceIn(0f, 1f)
     val brand = LocalBrand.current
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(ProfileTokens.Scrim.copy(alpha = 0.4f * scrim))
+                .background(ProfileTokens.Scrim.copy(alpha = 0.4f * shown))
                 .pressable(onClick = onClose),
         )
         Column(
@@ -73,8 +94,40 @@ internal fun ProfileDrawer(
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
                 .fillMaxWidth(0.78f)
-                .graphicsLayer { translationX = size.width * slide }
+                .onSizeChanged { panelWidth = it.width.toFloat() }
+                .graphicsLayer { translationX = size.width * slide.value + drag.value }
                 .background(Color.White)
+                // Pull right to close: the panel follows the finger; past a
+                // third of its width (or a quick flick) it goes, otherwise it
+                // springs back. Rows underneath still take taps because a tap
+                // never crosses the drag slop.
+                .pointerInput(visible) {
+                    if (!visible) return@pointerInput
+                    val tracker = VelocityTracker()
+                    detectHorizontalDragGestures(
+                        onDragStart = { tracker.resetTracking() },
+                        onHorizontalDrag = { change, delta ->
+                            tracker.addPosition(change.uptimeMillis, change.position)
+                            val next = (drag.value + delta).coerceAtLeast(0f)
+                            if (next != drag.value) {
+                                change.consume()
+                                scope.launch { drag.snapTo(next) }
+                            }
+                        },
+                        onDragEnd = {
+                            val fling = tracker.calculateVelocity().x
+                            val w = panelWidth.takeIf { it > 0f } ?: size.width.toFloat()
+                            if (drag.value > w * 0.33f || fling > 1_200f) {
+                                onClose()
+                            } else {
+                                scope.launch { drag.animateTo(0f, tween(220, easing = FastOutSlowInEasing)) }
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch { drag.animateTo(0f, tween(220, easing = FastOutSlowInEasing)) }
+                        },
+                    )
+                }
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
@@ -114,6 +167,9 @@ internal fun ProfileDrawer(
                 SectionLabel(copy.t(Copy.ProfileDrawerAccount))
                 DrawerRow(copy.t(Copy.ProfileBalance), copy.t(Copy.ProfileCoins).let { "${snapshot.balanceCoins} coins" }, onClick = { onAction("balance") }) {
                     ProfileIco.Path("M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z", Color(0xFF555555))
+                }
+                DrawerRow(copy.t(Copy.BalanceRecharge), onClick = { onAction("recharge") }) {
+                    ProfileIco.Path("M12 4v16m8-8H4", Color(0xFF555555))
                 }
                 DrawerRow(copy.t(Copy.ProfileWallet), onClick = { onAction("wallet") }) {
                     ProfileIco.Path("M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z", Color(0xFF555555))

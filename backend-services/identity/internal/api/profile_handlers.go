@@ -153,7 +153,7 @@ func (h *handlers) profileUsernameCheck(w http.ResponseWriter, r *http.Request, 
 // walletMove applies one idempotent wallet movement. Gated on
 // `finance.adjust_wallet`: coins and diamonds are money, and no client may
 // price or mint them.
-func (h *handlers) walletMove(w http.ResponseWriter, r *http.Request, _ principal) {
+func (h *handlers) walletMove(w http.ResponseWriter, r *http.Request, p principal) {
 	var req struct {
 		UserID   string `json:"user_id"` // int64 as string
 		Kind     int16  `json:"kind"`
@@ -161,6 +161,7 @@ func (h *handlers) walletMove(w http.ResponseWriter, r *http.Request, _ principa
 		Diamonds int64  `json:"diamonds"`
 		Beans    int64  `json:"beans"`
 		Ref      string `json:"ref"` // idempotency key
+		Note     string `json:"note"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
@@ -176,9 +177,14 @@ func (h *handlers) walletMove(w http.ResponseWriter, r *http.Request, _ principa
 	if kind == 0 {
 		kind = store.WalletAdjust
 	}
+	note := strings.TrimSpace(req.Note)
+	if note == "" {
+		note = "Staff adjustment"
+	}
 	balance, err := h.profile.Move(r.Context(), profile.EntryInput{
 		UserID: userID, Kind: kind,
 		Coins: req.Coins, Diamonds: req.Diamonds, Beans: req.Beans, Ref: req.Ref,
+		ActorID: p.UserID, Note: note,
 	})
 	if err != nil {
 		httpx.WriteError(w, err)

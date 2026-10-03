@@ -307,8 +307,10 @@ func (h *handlers) membershipGet(w http.ResponseWriter, r *http.Request, p princ
 	httpx.WriteJSON(w, http.StatusOK, "OK", out)
 }
 
-// membershipFinance: GET /v1/memberships/{id}/finance?before= — read-only gift
-// totals + withdrawal history for a downline member, membership-view gated.
+// membershipFinance: GET /v1/memberships/{id}/finance?before=&rc_before= —
+// read-only gift totals + recharge and withdrawal history for a downline
+// member, membership-view gated. `before` pages withdrawals, `rc_before`
+// pages recharges; each list is newest-first.
 func (h *handlers) membershipFinance(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)
 	if err != nil {
@@ -316,7 +318,8 @@ func (h *handlers) membershipFinance(w http.ResponseWriter, r *http.Request, p p
 		return
 	}
 	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
-	out, err := h.roles.Finance(r.Context(), h.actor(p), id, before)
+	rcBefore, _ := strconv.ParseInt(r.URL.Query().Get("rc_before"), 10, 64)
+	out, err := h.roles.Finance(r.Context(), h.actor(p), id, before, rcBefore)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return

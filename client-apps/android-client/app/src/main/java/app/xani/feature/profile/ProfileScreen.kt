@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -49,6 +50,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -263,7 +265,40 @@ fun ProfileScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(ProfileTokens.Bg)) {
+    // Nothing else is open on top of the grid: the only time a swipe in from
+    // the right edge means "open the menu".
+    val homeIdle = route == ProfileRoute.Home && !drawer && !statusSheet && !photoSheet && !accountSheet &&
+        !pictureOpen && viewing == null && acting == null && editing == null
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(ProfileTokens.Bg)
+            // Edge swipe opens the drawer, the same gesture that closes it.
+            // The grid takes vertical drags first; a horizontal pull that
+            // starts inside the right-edge band reaches here untouched.
+            .pointerInput(homeIdle) {
+                if (!homeIdle) return@pointerInput
+                val edge = 28.dp.toPx()
+                val trigger = 40.dp.toPx()
+                var armed = false
+                var pulled = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { start ->
+                        armed = start.x >= size.width - edge
+                        pulled = 0f
+                    },
+                    onHorizontalDrag = { change, delta ->
+                        if (!armed) return@detectHorizontalDragGestures
+                        change.consume()
+                        pulled += delta
+                        if (pulled <= -trigger) {
+                            armed = false
+                            drawer = true
+                        }
+                    },
+                )
+            },
+    ) {
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(3),
@@ -306,6 +341,7 @@ fun ProfileScreen(
                         statsKind = it
                         route = ProfileRoute.Stats
                     },
+                    onBalance = { route = ProfileRoute.Balance },
                 )
             }
             val loaded = tab?.loaded ?: mine.loaded
@@ -362,7 +398,9 @@ fun ProfileScreen(
                     "frames" -> route = ProfileRoute.Frames
                     "gifting" -> route = ProfileRoute.GiftRecord
                     "txn" -> route = ProfileRoute.Transactions
-                    "diamonds", "wallet" -> route = ProfileRoute.Withdraw
+                    "balance", "wallet", "coins" -> route = ProfileRoute.Balance
+                    "recharge" -> route = ProfileRoute.Recharge
+                    "diamonds" -> route = ProfileRoute.Withdraw
                     "help" -> {
                         helpTicketId = 0L
                         route = ProfileRoute.Help
@@ -447,6 +485,17 @@ fun ProfileScreen(
             ProfileRoute.Withdraw -> WithdrawScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
+            )
+            ProfileRoute.Balance -> BalanceScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
+                onRecharge = { route = ProfileRoute.Recharge },
+                onWithdraw = { route = ProfileRoute.Withdraw },
+                onHistory = { route = ProfileRoute.Transactions },
+            )
+            ProfileRoute.Recharge -> RechargeScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Balance },
             )
             ProfileRoute.Share -> ProfileShareScreen(
                 copy = copy,
@@ -620,6 +669,7 @@ private fun ProfileHeader(
     onSwitchAccounts: () -> Unit,
     onCopied: () -> Unit,
     onStats: (ProfileStatsKind) -> Unit,
+    onBalance: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
         // Figma: foot · @handle · share + hamburger
@@ -780,10 +830,10 @@ private fun ProfileHeader(
                     .padding(top = rdp(10)),
                 horizontalArrangement = Arrangement.spacedBy(rdp(10)),
             ) {
-                Wallet(snapshot.coins, copy.t(Copy.ProfileCoins)) {
+                Wallet(snapshot.coins, copy.t(Copy.ProfileCoins), onBalance) {
                     ProfileIco.Coin(ProfileTokens.AccentDeep, rdp(20))
                 }
-                Wallet(snapshot.diamonds, copy.t(Copy.ProfileDiamonds)) {
+                Wallet(snapshot.diamonds, copy.t(Copy.ProfileDiamonds), onBalance) {
                     ProfileIco.Diamond(ProfileTokens.AccentDeep, rdp(20))
                 }
             }
@@ -1032,13 +1082,14 @@ private fun RowScope.Stat(value: String, label: String, divider: Boolean, onClic
 }
 
 @Composable
-private fun RowScope.Wallet(value: String, label: String, icon: @Composable () -> Unit) {
+private fun RowScope.Wallet(value: String, label: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .weight(1f)
             .clip(RoundedCornerShape(rdp(12)))
             .background(ProfileTokens.Bg2)
             .border(rdp(1), ProfileTokens.Border, RoundedCornerShape(rdp(12)))
+            .pressable(onClick = onClick)
             .padding(vertical = rdp(10)),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

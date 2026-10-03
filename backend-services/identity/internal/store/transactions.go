@@ -87,6 +87,9 @@ type LedgerEntryRow struct {
 	Diamonds  int64
 	Beans     int64
 	Ref       string
+	PeerID    int64 // 0 = none
+	ActorID   int64 // 0 = the owner
+	Note      string
 	CreatedAt time.Time
 }
 
@@ -100,7 +103,7 @@ func (s *Store) LedgerEntries(ctx context.Context, userID int64, kinds []int16, 
 		beforeID = 1<<63 - 1
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, kind, coins, diamonds, beans, ref, created_at
+		`SELECT id, kind, coins, diamonds, beans, ref, coalesce(peer_id,0), coalesce(actor_id,0), note, created_at
 		 FROM wallet_entries
 		 WHERE user_id = $1 AND created_at >= $2 AND created_at < $3 AND id < $4
 		   AND (cardinality($5::smallint[]) = 0 OR kind = ANY($5::smallint[]))
@@ -112,10 +115,32 @@ func (s *Store) LedgerEntries(ctx context.Context, userID int64, kinds []int16, 
 	out := make([]LedgerEntryRow, 0, limit)
 	for rows.Next() {
 		var e LedgerEntryRow
-		if err := rows.Scan(&e.ID, &e.Kind, &e.Coins, &e.Diamonds, &e.Beans, &e.Ref, &e.CreatedAt); err != nil {
+		if err := rows.Scan(&e.ID, &e.Kind, &e.Coins, &e.Diamonds, &e.Beans, &e.Ref, &e.PeerID, &e.ActorID, &e.Note, &e.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// LedgerLifetime sums the whole ledger by kind — the all-time picture an
+// auditor opens first. Bounded by the user's index prefix.
+func (s *Store) LedgerLifetime(ctx context.Context, userID int64) ([]KindTotal, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT kind, count(*), coalesce(sum(coins),0), coalesce(sum(diamonds),0), coalesce(sum(beans),0)
+		 FROM wallet_entries WHERE user_id = $1
+		 GROUP BY kind ORDER BY kind`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]KindTotal, 0, 8)
+	for rows.Next() {
+		var t KindTotal
+		if err := rows.Scan(&t.Kind, &t.Count, &t.Coins, &t.Diamonds, &t.Beans); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
 	}
 	return out, rows.Err()
 }

@@ -390,6 +390,12 @@ func New(d Deps) http.Handler {
 	get("/v1/me/withdraw", readLimit, h.authed(h.myWithdrawHome))
 	post("/v1/me/withdraw", loginLimit, h.authed(h.myWithdrawCreate))
 	get("/v1/me/withdraw/requests", readLimit, h.authed(h.myWithdraws))
+	// Coin recharge: packages + receiving accounts for this country, proof
+	// upload, submit a claim, and my claims with their status.
+	get("/v1/me/recharge", readLimit, h.authed(h.myRechargeHome))
+	put("/v1/me/recharge/proof", partLimit, h.authed(h.myRechargeProof))
+	post("/v1/me/recharge", loginLimit, h.authed(h.myRechargeCreate))
+	get("/v1/me/recharge/requests", readLimit, h.authed(h.myRecharges))
 	// Frames shop: browse, buy a duration package (idempotent on client_id),
 	// list what you own, wear one.
 	get("/v1/store/frames", readLimit, h.authed(h.framesCatalog))
@@ -615,6 +621,29 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/withdrawals", readLimit, h.authed(h.requirePerm(permWithdrawals, h.adminWithdraws)))
 	post("/v1/admin/withdrawals/{id}/approve", loginLimit, h.authed(h.requirePerm(permWithdrawals, h.adminWithdrawDecide(true))))
 	post("/v1/admin/withdrawals/{id}/reject", loginLimit, h.authed(h.requirePerm(permWithdrawals, h.adminWithdrawDecide(false))))
+
+	// Admin: recharge — packages (price → coins), receiving accounts, and the
+	// proof queue (approve credits coins, reject carries a reason).
+	get("/v1/admin/recharge/packages", readLimit, h.authed(h.requirePerm(permRecharge, h.adminRechargePackages)))
+	post("/v1/admin/recharge/packages", loginLimit, h.authed(h.requirePerm(permRecharge, h.adminRechargePackageCreate)))
+	patch("/v1/admin/recharge/packages/{id}", loginLimit, h.authed(h.requirePerm(permRecharge, h.adminRechargePackageUpdate)))
+	del("/v1/admin/recharge/packages/{id}", loginLimit, h.authed(h.requirePerm(permRecharge, h.adminRechargePackageDelete)))
+	get("/v1/admin/recharge/methods", readLimit, h.authed(h.requirePerm(permRecharge, h.adminRechargeMethods)))
+	post("/v1/admin/recharge/methods", loginLimit, h.authed(h.requirePerm(permRecharge, h.adminRechargeMethodCreate)))
+	patch("/v1/admin/recharge/methods/{id}", loginLimit, h.authed(h.requirePerm(permRecharge, h.adminRechargeMethodUpdate)))
+	del("/v1/admin/recharge/methods/{id}", loginLimit, h.authed(h.requirePerm(permRecharge, h.adminRechargeMethodDelete)))
+	get("/v1/admin/recharge/stats", readLimit, h.authed(h.requirePerm(permRecharge, h.adminRechargeStats)))
+	get("/v1/admin/recharge/requests", readLimit, h.authed(h.requirePerm(permRecharge, h.adminRecharges)))
+	post("/v1/admin/recharge/requests/{id}/approve", loginLimit, h.authed(h.requirePerm(permRecharge, h.adminRechargeDecide(true))))
+	post("/v1/admin/recharge/requests/{id}/reject", loginLimit, h.authed(h.requirePerm(permRecharge, h.adminRechargeDecide(false))))
+
+	// Admin: any account's statement — the same shape the owner sees, so an
+	// auditor can answer "where did these coins come from / go" per entry.
+	get("/v1/admin/users/{id}/transactions", readLimit, h.authed(h.requirePerm(permLedger, h.adminUserTransactions)))
+	get("/v1/admin/users/{id}/transactions/entries", readLimit, h.authed(h.requirePerm(permLedger, h.adminUserTransactionEntries)))
+	get("/v1/admin/users/{id}/transactions/gifts", readLimit, h.authed(h.requirePerm(permLedger, h.adminUserTransactionGifts)))
+	get("/v1/admin/users/{id}/transactions/gifts/{other}", readLimit, h.authed(h.requirePerm(permLedger, h.adminUserTransactionGiftsWith)))
+	get("/v1/admin/users/{id}/transactions/store", readLimit, h.authed(h.requirePerm(permLedger, h.adminUserTransactionStore)))
 
 	// Admin: banners (nested categories + images for splash / promo)
 	get("/v1/admin/banner-categories", readLimit, h.authed(h.requirePerm("finance.manage_banners", h.bannerCategoriesList)))

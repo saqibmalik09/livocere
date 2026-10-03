@@ -65,8 +65,12 @@ func (s *Service) SubmitFlow(ctx context.Context, userID int64, betAmount int64,
 			"type must be 1 (debit) or 2 (credit).")
 	}
 
+	note := "Game"
+	if g := strings.TrimSpace(gameName); g != "" {
+		note = "Game: " + g
+	}
 	_, err := s.Profiles.Move(ctx, profile.EntryInput{
-		UserID: userID, Kind: kind, Coins: coins, Ref: ref,
+		UserID: userID, Kind: kind, Coins: coins, Ref: ref, Note: note,
 	})
 	if err != nil {
 		return Player{}, err

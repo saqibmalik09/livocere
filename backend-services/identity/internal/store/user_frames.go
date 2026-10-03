@@ -148,12 +148,12 @@ func (s *Store) PurchaseFrame(ctx context.Context, in PurchaseFrameInput) (Purch
 	var days int
 	var price int64
 	var status int16
-	var kind string
+	var kind, itemTitle string
 	err = tx.QueryRow(ctx,
-		`SELECT p.days, p.coin_price, i.status, i.kind
+		`SELECT p.days, p.coin_price, i.status, i.kind, coalesce(i.title,'')
 		 FROM store_item_prices p JOIN store_items i ON i.id = p.item_id
 		 WHERE p.id = $1 AND p.item_id = $2`, in.PriceID, in.ItemID,
-	).Scan(&days, &price, &status, &kind)
+	).Scan(&days, &price, &status, &kind, &itemTitle)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && status != GiftStatusActive) {
 		return PurchaseFrameResult{}, ErrFrameUnavailable
 	}
@@ -193,16 +193,20 @@ func (s *Store) PurchaseFrame(ctx context.Context, in PurchaseFrameInput) (Purch
 			`INSERT INTO wallets (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, in.UserID); err != nil {
 			return PurchaseFrameResult{}, err
 		}
+		note := "Store: " + itemTitle
+		if itemTitle == "" {
+			note = "Store purchase"
+		}
 		err = tx.QueryRow(ctx,
 			`WITH ins AS (
-			     INSERT INTO wallet_entries (id, user_id, kind, coins, ref)
-			     VALUES ($1, $2, $3, $4, $5)
+			     INSERT INTO wallet_entries (id, user_id, kind, coins, ref, note)
+			     VALUES ($1, $2, $3, $4, $5, $6)
 			     RETURNING user_id
 			 )
 			 UPDATE wallets w SET coins = w.coins + $4, rev = w.rev + 1, updated_at = now()
 			 FROM ins WHERE w.user_id = ins.user_id
 			 RETURNING w.coins, w.diamonds, w.beans, w.rev`,
-			in.EntryIDs[0], in.UserID, WalletFramePurchase, -price, "frame:"+in.IdemKey,
+			in.EntryIDs[0], in.UserID, WalletFramePurchase, -price, "frame:"+in.IdemKey, note,
 		).Scan(&bal.Coins, &bal.Diamonds, &bal.Beans, &bal.Rev)
 		if err != nil {
 			if CheckViolation(err) {
@@ -212,9 +216,9 @@ func (s *Store) PurchaseFrame(ctx context.Context, in PurchaseFrameInput) (Purch
 		}
 		if in.PlatformID > 0 {
 			if _, err = tx.Exec(ctx,
-				`INSERT INTO wallet_entries (id, user_id, kind, coins, ref)
-				 VALUES ($1, $2, $3, $4, $5)`,
-				in.EntryIDs[1], in.PlatformID, WalletPlatformCut, price, "framep:"+in.IdemKey,
+				`INSERT INTO wallet_entries (id, user_id, kind, coins, ref, peer_id, note)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+				in.EntryIDs[1], in.PlatformID, WalletPlatformCut, price, "framep:"+in.IdemKey, in.UserID, note,
 			); err != nil {
 				return PurchaseFrameResult{}, err
 			}

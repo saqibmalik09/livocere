@@ -44,6 +44,12 @@ type WalletEntry struct {
 	Diamonds int64
 	Beans    int64
 	Ref      string
+	// Audit trail (all optional). PeerID: the account on the other side of
+	// the move. ActorID: who caused it when not the owner (an admin). Note:
+	// a short human label shown in statements.
+	PeerID  int64
+	ActorID int64
+	Note    string
 }
 
 // CheckViolation reports whether a write was rejected by a CHECK constraint.
@@ -92,8 +98,8 @@ func (s *Store) ApplyEntry(ctx context.Context, e WalletEntry) (Balance, bool, e
 	var applied bool
 	err := s.pool.QueryRow(ctx,
 		`WITH ins AS (
-		     INSERT INTO wallet_entries (id, user_id, kind, coins, diamonds, beans, ref)
-		     VALUES ($1, $2, $3, $4, $5, $6, $7)
+		     INSERT INTO wallet_entries (id, user_id, kind, coins, diamonds, beans, ref, peer_id, actor_id, note)
+		     VALUES ($1, $2, $3, $4, $5, $6, $7, nullif($8::bigint, 0), nullif($9::bigint, 0), $10)
 		     ON CONFLICT (ref) DO NOTHING
 		     RETURNING user_id
 		 ), moved AS (
@@ -114,7 +120,7 @@ func (s *Store) ApplyEntry(ctx context.Context, e WalletEntry) (Balance, bool, e
 		 FROM users u LEFT JOIN wallets w ON w.user_id = u.id
 		 WHERE u.id = $2 AND NOT EXISTS (SELECT 1 FROM ins)
 		 LIMIT 1`,
-		e.ID, e.UserID, e.Kind, e.Coins, e.Diamonds, e.Beans, e.Ref,
+		e.ID, e.UserID, e.Kind, e.Coins, e.Diamonds, e.Beans, e.Ref, e.PeerID, e.ActorID, e.Note,
 	).Scan(&b.Coins, &b.Diamonds, &b.Beans, &b.Rev, &applied)
 	if noRows(err) {
 		return Balance{}, false, ErrNotFound

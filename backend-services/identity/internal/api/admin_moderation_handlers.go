@@ -228,7 +228,7 @@ func (h *handlers) adminUserScreenshots(w http.ResponseWriter, r *http.Request, 
 	})
 }
 
-func (h *handlers) adminUserWallet(w http.ResponseWriter, r *http.Request, _ principal) {
+func (h *handlers) adminUserWallet(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)
 	if err != nil {
 		httpx.WriteError(w, err)
@@ -256,9 +256,16 @@ func (h *handlers) adminUserWallet(w http.ResponseWriter, r *http.Request, _ pri
 	if len(ref) > 80 {
 		ref = ref[:80]
 	}
+	note := strings.TrimSpace(req.Note)
+	if note == "" {
+		note = "Admin adjustment"
+	} else {
+		note = "Admin: " + note
+	}
 	balance, err := h.profile.Move(r.Context(), profile.EntryInput{
 		UserID: id, Kind: store.WalletAdjust,
 		Coins: req.Coins, Diamonds: req.Diamonds, Beans: req.Beans, Ref: ref,
+		ActorID: p.UserID, Note: note,
 	})
 	if err != nil {
 		httpx.WriteError(w, err)
