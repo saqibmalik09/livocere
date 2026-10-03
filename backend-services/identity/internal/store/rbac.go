@@ -346,7 +346,7 @@ func (s *Store) AssignDefaultRole(ctx context.Context, userID int64) error {
 func (s *Store) SetDirectPermission(ctx context.Context, userID int64, permissionID, scopeType int16, scopeID int64, allow bool, grantedBy int64, expires *time.Time) error {
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO user_permissions (user_id, permission_id, scope_type, scope_id, allow, granted_by, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, nullif($6,0), $7)
+		 VALUES ($1, $2, $3, $4, $5, nullif($6::bigint, 0), $7)
 		 ON CONFLICT (user_id, permission_id, scope_type, scope_id)
 		 DO UPDATE SET allow = EXCLUDED.allow, granted_by = EXCLUDED.granted_by, expires_at = EXCLUDED.expires_at`,
 		userID, permissionID, scopeType, scopeID, allow, grantedBy, expires,

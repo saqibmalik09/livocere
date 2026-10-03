@@ -36,9 +36,14 @@ type featureDef struct {
 
 var featureCatalog = []featureDef{
 	{
+		Slug:  permHomeView,
+		Title: "Home tab",
+		Note:  "The Home tab in the bottom bar. Hiding it removes Home entirely.",
+	},
+	{
 		Slug:  permLiveView,
 		Title: "See Live",
-		Note:  "The Live tab in Home, and watching any broadcast.",
+		Note:  "The Live lane inside Home, and watching any broadcast.",
 	},
 	{
 		Slug:  permGoLive,
@@ -46,9 +51,24 @@ var featureCatalog = []featureDef{
 		Note:  "The Go Live option in Create, and starting a broadcast.",
 	},
 	{
+		Slug:  permCreateUse,
+		Title: "Create tab",
+		Note:  "The Create (+) tab in the bottom bar.",
+	},
+	{
+		Slug:  permPostCreate,
+		Title: "Posts",
+		Note:  "The Post lane inside Create (camera and upload).",
+	},
+	{
+		Slug:  permInboxView,
+		Title: "Inbox tab",
+		Note:  "The Inbox tab in the bottom bar. Hiding it removes Inbox entirely.",
+	},
+	{
 		Slug:  permChatUse,
 		Title: "Chat & messages",
-		Note:  "The chat module: inbox, direct messages, sending.",
+		Note:  "The Chats lane inside Inbox: direct messages and sending.",
 	},
 	{
 		Slug:  permCapture,
@@ -267,6 +287,26 @@ func (h *handlers) featureAccessUserSet(w http.ResponseWriter, r *http.Request, 
 func featureNotice(feature, mode string) (title, body string) {
 	allowed := mode == "allow"
 	switch feature {
+	case permHomeView:
+		if allowed {
+			return "Home unlocked", "The Home tab is now available in the app."
+		}
+		return "Home unavailable", "The Home tab has been turned off for your account."
+	case permCreateUse:
+		if allowed {
+			return "Create unlocked", "You can now use the Create tab."
+		}
+		return "Create unavailable", "The Create tab has been turned off for your account."
+	case permPostCreate:
+		if allowed {
+			return "Posting unlocked", "You can now create and upload posts."
+		}
+		return "Posting unavailable", "Creating posts has been turned off for your account."
+	case permInboxView:
+		if allowed {
+			return "Inbox unlocked", "The Inbox tab is now available in the app."
+		}
+		return "Inbox unavailable", "The Inbox tab has been turned off for your account."
 	case permLiveView:
 		if allowed {
 			return "Live unlocked", "You can now see and watch Live in the app."

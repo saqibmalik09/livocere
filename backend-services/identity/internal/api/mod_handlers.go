@@ -38,6 +38,10 @@ const (
 	permGoLive        = "live.go_live"
 	permChatUse       = "chat.use"
 	permManageFeature = "access.manage_features"
+	permHomeView      = "home.view"
+	permCreateUse     = "create.use"
+	permPostCreate    = "post.create"
+	permInboxView     = "inbox.view"
 )
 
 // liveReach gates reads and joins on a specific room: watching Live, or owning

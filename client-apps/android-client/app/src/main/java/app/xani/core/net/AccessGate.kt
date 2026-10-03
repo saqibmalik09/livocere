@@ -28,13 +28,25 @@ fun can(permission: String): Boolean = rememberAccess().can(permission)
 
 /** Permission slugs the client gates a surface on. Server-side is the real gate. */
 object Perm {
-    /** The Live tab in Home and watching any broadcast. */
+    /** The Home tab in the bottom bar. */
+    const val HomeView = "home.view"
+
+    /** The Live lane in Home and watching any broadcast. */
     const val LiveView = "live.view"
 
     /** The Go Live option in Create. */
     const val GoLive = "live.go_live"
 
-    /** The chat module: inbox lane, direct messages, the Message button. */
+    /** The Create (+) tab in the bottom bar. */
+    const val CreateUse = "create.use"
+
+    /** The Post lane inside Create (camera / upload). */
+    const val PostCreate = "post.create"
+
+    /** The Inbox tab in the bottom bar. */
+    const val InboxView = "inbox.view"
+
+    /** The chat module: Chats lane, direct messages, the Message button. */
     const val Chat = "chat.use"
 
     /** Screenshots and screen recording (otherwise the window stays secure). */

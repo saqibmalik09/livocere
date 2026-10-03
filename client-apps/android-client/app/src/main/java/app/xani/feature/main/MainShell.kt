@@ -71,14 +71,22 @@ fun MainShell() {
     val reserve = feedBottomReserve()
     val pinOff = device.pinHomeOffTab
 
-    // Home (feed + Live) is gated on live.view, same as the Live tab inside it.
-    // A plain account without the permission never sees the Home tab at all, and
-    // one sitting on Home when it is revoked is moved off it — the grant lands on
-    // the realtime stream, so this flips while the app is open. Games is the
-    // fallback landing tab when Home is not available.
-    val canHome = can(Perm.LiveView)
-    val homeTab = if (canHome) MainTab.Home else MainTab.Games
-    LaunchedEffect(canHome) { if (!canHome && tab == MainTab.Home) tab = MainTab.Games }
+    // Each bottom-nav surface is its own permission, so an admin can hide any of
+    // them per role from the dashboard. live.view is NOT one of these — it gates
+    // only the Live lane inside Home (HomeScreen), so turning Live off never
+    // takes the Home tab away. Games and Profile are always present as anchors,
+    // and are the fallback when the current tab is revoked while the app is open.
+    val canHome = can(Perm.HomeView)
+    val canInbox = can(Perm.InboxView)
+    // Create needs at least one usable lane, or the tab would open empty.
+    val canCreate = can(Perm.CreateUse) && (can(Perm.PostCreate) || can(Perm.GoLive))
+    val fallbackTab = if (canHome) MainTab.Home else MainTab.Games
+    LaunchedEffect(canHome, canCreate, canInbox) {
+        val blocked = (tab == MainTab.Home && !canHome) ||
+            (tab == MainTab.Create && !canCreate) ||
+            (tab == MainTab.Inbox && !canInbox)
+        if (blocked) tab = fallbackTab
+    }
 
     // Somebody else's profile, opened from a feed card, a search hit or a list.
     // It lives here rather than inside a tab because every tab can raise it and
@@ -104,16 +112,24 @@ fun MainShell() {
     SystemBarIcons(lightBackground = if (person != null) true else chromeLight)
     MatchWindowTo(if (person != null || chromeLight) Colors.Background else Dark.Background)
 
-    BackHandler(enabled = tab != homeTab && !inboxImmersive && person == null) {
-        tab = homeTab
+    BackHandler(enabled = tab != fallbackTab && !inboxImmersive && person == null) {
+        tab = fallbackTab
     }
 
     fun go(next: MainTab) {
-        if (tab == next) return
+        // Never land on a hidden surface (push route, deep link): clamp to the
+        // fallback so a revoked tab can't strand the user on a blank pane.
+        val target = when {
+            next == MainTab.Home && !canHome -> fallbackTab
+            next == MainTab.Create && !canCreate -> fallbackTab
+            next == MainTab.Inbox && !canInbox -> fallbackTab
+            else -> next
+        }
+        if (tab == target) return
         inboxImmersive = false
         profileImmersive = false
-        visited = visited + next
-        tab = next
+        visited = visited + target
+        tab = target
     }
 
     // "Message" on a profile: the shell owns the tab, so it is the one that can
@@ -172,10 +188,10 @@ fun MainShell() {
             }
             is PushRoute.Live -> {
                 PersonRouter.clear()
-                go(homeTab)
+                go(fallbackTab)
                 PushRouter.liveRequest.value = route.roomId
             }
-            PushRoute.Home -> go(homeTab)
+            PushRoute.Home -> go(fallbackTab)
         }
     }
 
@@ -236,18 +252,18 @@ fun MainShell() {
                     }
                 }
             }
-            if (keep(MainTab.Create)) {
+            if (keep(MainTab.Create) && canCreate) {
                 AlivePane(active = tab == MainTab.Create) {
                     FeatureGate(name = "create", light = chromeLight) {
                         CreateScreen(
                             copy = copy,
                             active = tab == MainTab.Create,
-                            onClose = { go(homeTab) },
+                            onClose = { go(fallbackTab) },
                         )
                     }
                 }
             }
-            if (keep(MainTab.Inbox)) {
+            if (keep(MainTab.Inbox) && canInbox) {
                 AlivePane(active = tab == MainTab.Inbox) {
                     FeatureGate(name = "inbox", light = chromeLight) {
                         InboxScreen(
@@ -300,6 +316,8 @@ fun MainShell() {
                     onTab = { go(it) },
                     copy = copy,
                     showHome = canHome,
+                    showCreate = canCreate,
+                    showInbox = canInbox,
                     inboxUnread = inboxUnread,
                     modifier = Modifier.align(Alignment.BottomCenter).zIndex(2f),
                 )

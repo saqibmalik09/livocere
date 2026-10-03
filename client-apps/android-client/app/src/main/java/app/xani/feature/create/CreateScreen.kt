@@ -101,11 +101,14 @@ fun CreateScreen(
 ) {
     var lane by rememberSaveable { mutableStateOf(CreateLane.Post) }
     var closing by remember { mutableStateOf(false) }
-    // Going live is a permission: without it the Go Live tab is not drawn, and
-    // a revoke mid-session drops whoever is in the setup flow back to Post.
+    // Going live and posting are each a permission: without Go Live the Live
+    // lane is not drawn, without Posts the Post lane is not, and a revoke
+    // mid-session moves whoever is in that flow to the lane they still hold.
     val canGoLive = can(Perm.GoLive)
-    LaunchedEffect(canGoLive) {
+    val canPost = can(Perm.PostCreate)
+    LaunchedEffect(canGoLive, canPost) {
         if (!canGoLive && lane == CreateLane.Live) lane = CreateLane.Post
+        if (!canPost && canGoLive && lane == CreateLane.Post) lane = CreateLane.Live
     }
     val slide = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
@@ -129,7 +132,7 @@ fun CreateScreen(
     }
 
     BackHandler(enabled = active && !closing) {
-        if (lane == CreateLane.Live) lane = CreateLane.Post else dismiss()
+        if (lane == CreateLane.Live && canPost) lane = CreateLane.Post else dismiss()
     }
 
     Box(
@@ -144,7 +147,7 @@ fun CreateScreen(
             CreateLiveFlow(
                 copy = copy,
                 active = active && !closing,
-                onPost = { lane = CreateLane.Post },
+                onPost = { if (canPost) lane = CreateLane.Post },
             )
         } else {
             PostStudio(

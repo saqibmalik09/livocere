@@ -57,6 +57,8 @@ fun MainBottomBar(
     copy: Copy,
     modifier: Modifier = Modifier,
     showHome: Boolean = true,
+    showCreate: Boolean = true,
+    showInbox: Boolean = true,
     inboxUnread: Int = 0,
 ) {
     val density = LocalDensity.current
@@ -100,20 +102,24 @@ fun MainBottomBar(
                 onClick = { onTab(MainTab.Games) },
             ) { tint, _ -> GamesGlyph(tint) }
 
-            CreateItem(
-                label = copy.t(Copy.TabCreate),
-                active = tab == MainTab.Create,
-                light = light,
-                onClick = { onTab(MainTab.Create) },
-            )
+            if (showCreate) {
+                CreateItem(
+                    label = copy.t(Copy.TabCreate),
+                    active = tab == MainTab.Create,
+                    light = light,
+                    onClick = { onTab(MainTab.Create) },
+                )
+            }
 
-            NavItem(
-                label = copy.t(Copy.TabInbox),
-                active = tab == MainTab.Inbox,
-                light = light,
-                onClick = { onTab(MainTab.Inbox) },
-                badge = inboxUnread,
-            ) { tint, _ -> InboxGlyph(tint) }
+            if (showInbox) {
+                NavItem(
+                    label = copy.t(Copy.TabInbox),
+                    active = tab == MainTab.Inbox,
+                    light = light,
+                    onClick = { onTab(MainTab.Inbox) },
+                    badge = inboxUnread,
+                ) { tint, _ -> InboxGlyph(tint) }
+            }
 
             NavItem(
                 label = copy.t(Copy.TabProfile),
