@@ -250,6 +250,9 @@ func (h *handlers) liveStart(w http.ResponseWriter, r *http.Request, p principal
 		// requests open (default yes).
 		Seats    int   `json:"seats"`
 		Requests *bool `json:"requests"`
+		// ClientID: the device's key for this go-live; a retry returns the
+		// same room instead of restarting (and losing verified time).
+		ClientID string `json:"client_id"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
@@ -258,6 +261,7 @@ func (h *handlers) liveStart(w http.ResponseWriter, r *http.Request, p principal
 	res, err := h.live.Start(r.Context(), p.UserID, broadcast.StartInput{
 		Kind: req.Kind, Title: req.Title, CoverURL: req.CoverURL, Tint: req.Tint,
 		Audience: req.Audience, Password: req.Password, Seats: req.Seats, Requests: req.Requests,
+		ClientID: req.ClientID,
 	})
 	if err != nil {
 		httpx.WriteError(w, err)
@@ -377,7 +381,9 @@ func (h *handlers) liveLeave(w http.ResponseWriter, r *http.Request, p principal
 }
 
 // liveEnd closes the host's room and answers with the summary card numbers.
-// Body (optional): {"reason": "host_ended"|"lost"}.
+// Body (optional): {"reason": "host_ended"|"lost"|"battery"|"background"|"app_closed"}.
+// The reason is recorded; the time credited never depends on it (the ledger
+// ends at the last server-observed proof, whatever the device says).
 func (h *handlers) liveEnd(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)
 	if err != nil {
@@ -395,7 +401,7 @@ func (h *handlers) liveEnd(w http.ResponseWriter, r *http.Request, p principal) 
 	}
 	reason := ""
 	switch req.Reason {
-	case "host_ended", "lost", "battery", "background":
+	case "host_ended", "lost", "battery", "background", "app_closed":
 		reason = req.Reason
 	}
 	sum, err := h.live.End(r.Context(), p.UserID, id, reason)

@@ -63,6 +63,13 @@
             android:exported="false"
             android:foregroundServiceType="phoneCall|microphone|camera" />
 
+        <!-- Hosting / on stage: capture stays alive off-screen; a swiped task ends the room as app_closed. -->
+        <service
+            android:name=".feature.call.LiveHostService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="microphone|camera" />
+
         <service
             android:name=".feature.call.XaniMessagingService"
             android:exported="false">

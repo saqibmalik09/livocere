@@ -43,7 +43,16 @@ const NAV: NavEntry[] = [
       { to: '/restrictions', label: 'Restrictions', perm: 'admin.manage_users' },
     ],
   },
-  { kind: 'link', to: '/live', label: 'Live', perm: 'admin.manage_live' },
+  {
+    kind: 'group',
+    id: 'live',
+    label: 'Live',
+    children: [
+      { to: '/live', label: 'Rooms', perm: 'admin.manage_live' },
+      { to: '/live-time', label: 'Live time', perm: 'live.view_time', end: true },
+      { to: '/live-time/audit', label: 'Time audit', perm: 'live.view_time' },
+    ],
+  },
   {
     kind: 'group',
     id: 'catalog',
@@ -277,6 +286,7 @@ export function Shell() {
                 <NavLink
                   key={child.to}
                   to={child.to}
+                  end={child.end}
                   title={child.label}
                   onClick={closeMobile}
                   className={({ isActive }) => (isActive ? 'admin-nav-link is-active' : 'admin-nav-link')}
@@ -303,6 +313,7 @@ export function Shell() {
                       <NavLink
                         key={child.to}
                         to={child.to}
+                        end={child.end}
                         title={child.label}
                         onClick={closeMobile}
                         className={({ isActive }) =>

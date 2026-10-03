@@ -29,6 +29,9 @@ type LiveRoom struct {
 	HeartbeatAt   time.Time
 	GiftCoins     int64
 	GiftCount     int
+	// ClientID is the host's go-live idempotency key (reload keeps it so a
+	// retried start after a deploy still resumes).
+	ClientID string
 }
 
 // LiveRoomStats is the periodic flush and the final write.
@@ -112,7 +115,7 @@ func (s *Store) OpenLiveRooms(ctx context.Context) ([]LiveRoom, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, host_id, kind, title, started_at, cover_url, tint, audience, password_hash,
 		        peak_viewers, total_joins, unique_viewers, coalesce(heartbeat_at, started_at), gift_coins, gift_count,
-		        seats, stage_requests
+		        seats, stage_requests, coalesce(client_id, '')
 		 FROM live_rooms WHERE ended_at IS NULL
 		 ORDER BY started_at DESC LIMIT 5000`)
 	if err != nil {
@@ -124,7 +127,7 @@ func (s *Store) OpenLiveRooms(ctx context.Context) ([]LiveRoom, error) {
 		var r LiveRoom
 		if err := rows.Scan(&r.ID, &r.HostID, &r.Kind, &r.Title, &r.StartedAt, &r.CoverURL, &r.Tint, &r.Audience, &r.PasswordHash,
 			&r.PeakViewers, &r.TotalJoins, &r.UniqueViewers, &r.HeartbeatAt, &r.GiftCoins, &r.GiftCount,
-			&r.Seats, &r.StageRequests); err != nil {
+			&r.Seats, &r.StageRequests, &r.ClientID); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

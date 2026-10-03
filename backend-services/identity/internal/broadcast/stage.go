@@ -9,6 +9,8 @@ import (
 
 	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/live"
+	"xani.dev/identity/internal/livetime"
+	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
 )
 
@@ -310,7 +312,7 @@ func (s *Service) AcceptStage(ctx context.Context, host, roomID, user int64) err
 	}, s.cfg.TokenTTL)
 	if err != nil {
 		slog.Error("live: guest token", "err", err)
-		s.stand(r, user)
+		s.stand(r, user, livetime.ReasonStand)
 		return errUnavailable()
 	}
 	s.hub.Publish(user, live.Event{Kind: KindGuest, Rev: time.Now().UnixMilli(), Data: map[string]any{
@@ -350,7 +352,7 @@ func (s *Service) DropStage(host, roomID, user int64) error {
 	if r.host != host {
 		return httpx.E(http.StatusForbidden, "not_host", "Only the host can remove co-hosts.")
 	}
-	if !s.stand(r, user) {
+	if !s.stand(r, user, livetime.ReasonKicked) {
 		return nil
 	}
 	s.hub.Publish(user, live.Event{Kind: KindStageOff, Rev: time.Now().UnixMilli(), Data: map[string]any{
@@ -393,7 +395,7 @@ func (s *Service) TakeSeat(ctx context.Context, user, roomID int64, want int) (S
 	}, s.cfg.TokenTTL)
 	if err != nil {
 		slog.Error("live: seat token", "err", err)
-		s.stand(r, user)
+		s.stand(r, user, livetime.ReasonStand)
 		return StageSeat{}, errUnavailable()
 	}
 	return StageSeat{Seat: n, SFU: call.RoomJoin{URL: url, Token: token, Room: r.name}}, nil
@@ -409,7 +411,7 @@ func (s *Service) LeaveStage(user, roomID int64) (call.RoomJoin, error) {
 	if user == r.host {
 		return call.RoomJoin{}, httpx.E(http.StatusBadRequest, "is_host", "End the live to leave.")
 	}
-	s.stand(r, user)
+	s.stand(r, user, livetime.ReasonStand)
 	return s.viewerSeat(r, user), nil
 }
 
@@ -486,28 +488,62 @@ func (s *Service) sit(r *room, user int64, want int) (int, error) {
 		}
 	}
 	row := s.ids()
+	// Reserve the seat first so a second sit in flight sees it taken; the
+	// seat row and the co-host's time row then commit together. If that
+	// fails the reservation is released and the caller gets the error.
 	r.guests[user] = &seat{seat: n, satAt: now.UnixMilli(), row: row}
 	delete(r.pending, user)
+	r.pmu.Unlock()
+
+	wctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	opened, err := s.lt.Open(wctx, livetime.OpenInput{
+		UserID: user, RoomID: r.id, Role: livetime.RoleCohost, Kind: r.kind, RoomStart: r.started, Now: now, SeatRow: row,
+	}, func(ctx context.Context, db store.DB) error {
+		return s.st.OpenSeatSessionTx(ctx, db, row, r.id, user, n, now)
+	})
+	cancel()
+	if err != nil {
+		r.pmu.Lock()
+		if st, ok := r.guests[user]; ok && st.row == row {
+			delete(r.guests, user)
+		}
+		r.pmu.Unlock()
+		if livetime.IsConflict(err) {
+			return 0, err // hosting_elsewhere: their own live is still open
+		}
+		slog.Error("live: seat open", "room", r.id, "user", user, "err", err)
+		return 0, errUnavailable()
+	}
+	if opened.MovedFromRoom != 0 && opened.MovedFromRoom != r.id {
+		// They were on another stage in this process: that seat frees now
+		// (the ledger already closed it in the same transaction).
+		if other := s.get(opened.MovedFromRoom); other != nil {
+			other.pmu.Lock()
+			_, was := other.guests[user]
+			delete(other.guests, user)
+			other.pmu.Unlock()
+			if was {
+				s.pushStage(other)
+				s.hub.Publish(user, live.Event{Kind: KindStageOff, Rev: now.UnixMilli(), Data: map[string]any{
+					"room_id": id64(other.id), "reason": "moved", "sfu": s.viewerSeat(other, user),
+				}})
+			}
+		}
+	}
+	r.pmu.Lock()
 	// Sitting is a publishing seat on the SFU whatever door they came in by.
 	if p, ok := r.present[user]; ok && p.mode != "sfu" {
 		p.mode = "sfu"
 		r.sfuSeats.Add(1)
 	}
 	r.pmu.Unlock()
-
-	go func() {
-		wctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		if err := s.st.OpenSeatSession(wctx, row, r.id, user, n, now); err != nil {
-			slog.Warn("live: seat row", "room", r.id, "user", user, "err", err)
-		}
-	}()
 	s.pushStage(r)
 	return n, nil
 }
 
-// stand takes user off the stage. False when they were not on it.
-func (s *Service) stand(r *room, user int64) bool {
+// stand takes user off the stage. False when they were not on it. reason is
+// the ledger's end reason (stand · kicked · cohost_lost).
+func (s *Service) stand(r *room, user int64, reason string) bool {
 	r.pmu.Lock()
 	st, up := r.guests[user]
 	if up {
@@ -517,14 +553,18 @@ func (s *Service) stand(r *room, user int64) bool {
 	if !up {
 		return false
 	}
-	if st.row != 0 {
-		go func() {
-			wctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			if err := s.st.CloseSeatSession(wctx, st.row, time.Now()); err != nil {
-				slog.Warn("live: seat row close", "room", r.id, "user", user, "err", err)
-			}
-		}()
+	now := time.Now()
+	wctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := s.lt.CloseUser(wctx, user, r.id, reason, now, func(ctx context.Context, db store.DB) error {
+		if st.row == 0 {
+			return nil
+		}
+		return s.st.CloseSeatSessionTx(ctx, db, st.row, now)
+	}); err != nil {
+		// The time row stays open and the reconciler / room end closes it
+		// under the presence rule; the seat itself is free now.
+		slog.Error("live: seat close", "room", r.id, "user", user, "err", err)
 	}
 	s.pushStage(r)
 	return true
@@ -632,11 +672,3 @@ func (s *Service) stageView(ctx context.Context, r *room) StageView {
 	}
 }
 
-// closeStage ends every open sitting when the room closes.
-func (s *Service) closeStage(r *room, at time.Time) {
-	wctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := s.st.CloseRoomSeatSessions(wctx, r.id, at); err != nil {
-		slog.Warn("live: seat rows close", "room", r.id, "err", err)
-	}
-}

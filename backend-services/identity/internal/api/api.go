@@ -58,6 +58,8 @@ type handlers struct {
 	// reconnectGrace is the one "Reconnecting…" budget every call and live
 	// viewer shares, so no side gives up before the other.
 	reconnectGrace time.Duration
+	// metricsToken guards GET /metrics (empty: the route answers 404).
+	metricsToken string
 }
 
 // Deps is everything the router needs.
@@ -82,6 +84,8 @@ type Deps struct {
 	MediaBase      string
 	WebBase        string
 	ReconnectGrace time.Duration
+	// MetricsToken is the bearer a scraper presents on GET /metrics.
+	MetricsToken string
 }
 
 // New builds the router with rate limits on the abuse-prone routes.
@@ -93,7 +97,7 @@ func New(d Deps) http.Handler {
 		gifts: d.GiftAssets, levels: d.Levels, roles: d.Roles, store: d.Store, hub: d.Hub,
 		contacts: d.Contacts, ids: d.IDs,
 		mediaBase: d.MediaBase, webBase: strings.TrimRight(d.WebBase, "/"),
-		reconnectGrace: d.ReconnectGrace,
+		reconnectGrace: d.ReconnectGrace, metricsToken: strings.TrimSpace(d.MetricsToken),
 	}
 
 	// Limits are per IP+route. Codes and password attempts are the cheapest
@@ -610,6 +614,27 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/live/rooms/{id}/people", readLimit, h.authed(h.requirePerm("admin.manage_live", h.adminLivePeople)))
 	post("/v1/admin/live/rooms/{id}/end", loginLimit, h.authed(h.requirePerm("live.end_any", h.adminLiveEnd)))
 
+	// Admin: verified live time — search by username / email / phone / id,
+	// a host's days and sessions, a room's proof timeline, platform days,
+	// who is counting right now, reconciliation findings, rebuilds, health.
+	get("/v1/admin/live-time/search", readLimit, h.authed(h.requirePerm("live.view_time", h.adminLiveTimeSearch)))
+	get("/v1/admin/live-time/users/{id}", readLimit, h.authed(h.requirePerm("live.view_time", h.adminLiveTimeUser)))
+	get("/v1/admin/live-time/users/{id}/sessions", readLimit, h.authed(h.requirePerm("live.view_time", h.adminLiveTimeSessions)))
+	get("/v1/admin/live-time/rooms/{id}", readLimit, h.authed(h.requirePerm("live.view_time", h.adminLiveTimeRoom)))
+	get("/v1/admin/live-time/days", readLimit, h.authed(h.requirePerm("live.view_time", h.adminLiveTimeDays)))
+	get("/v1/admin/live-time/live", readLimit, h.authed(h.requirePerm("live.view_time", h.adminLiveTimeLive)))
+	get("/v1/admin/live-time/findings", readLimit, h.authed(h.requirePerm("live.view_time", h.adminLiveTimeFindings)))
+	get("/v1/admin/live-time/health", readLimit, h.authed(h.requirePerm("live.view_time", h.adminLiveTimeHealth)))
+	post("/v1/admin/live-time/findings/{id}/resolve", loginLimit, h.authed(h.requirePerm("live.manage_time", h.adminLiveTimeResolve)))
+	post("/v1/admin/live-time/users/{id}/rebuild", loginLimit, h.authed(h.requirePerm("live.manage_time", h.adminLiveTimeRebuildUser)))
+	post("/v1/admin/live-time/rebuild", loginLimit, h.authed(h.requirePerm("live.manage_time", h.adminLiveTimeRebuildAll)))
+	// Host: My Live — today / week / month / lifetime, day records, sessions.
+	get("/v1/me/live-time", readLimit, h.authed(h.myLiveTime))
+	get("/v1/me/live-time/days", readLimit, h.authed(h.myLiveTimeDays))
+	get("/v1/me/live-time/sessions", readLimit, h.authed(h.myLiveTimeSessions))
+	// Process counters for a scraper (bearer from METRICS_TOKEN; 404 otherwise).
+	get("/metrics", readLimit, h.metrics)
+
 	// Admin: withdrawals — payment methods, policy (min/max/window), queue by
 	// country, approve / reject
 	get("/v1/admin/payment-methods", readLimit, h.authed(h.requirePerm(permWithdrawals, h.adminPaymentMethods)))
@@ -679,6 +704,9 @@ func New(d Deps) http.Handler {
 	put("/v1/admin/settings/firebase/web", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFirebaseWebPut)))
 	del("/v1/admin/settings/firebase/web", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFirebaseWebDelete)))
 	post("/v1/admin/settings/firebase/test", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFirebaseTest)))
+	// Accounting day for live time: timezone, day start, week start.
+	get("/v1/admin/settings/live-time", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminLiveTimeSettingsGet)))
+	put("/v1/admin/settings/live-time", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminLiveTimeSettingsPut)))
 	get("/v1/admin/push/jobs", readLimit, h.authed(h.requirePerm("admin.send_push", h.adminPushJobsList)))
 	get("/v1/admin/push/types", readLimit, h.authed(h.requirePerm("admin.send_push", h.adminPushTypes)))
 	get("/v1/admin/push/stats", readLimit, h.authed(h.requirePerm("admin.send_push", h.adminPushStats)))

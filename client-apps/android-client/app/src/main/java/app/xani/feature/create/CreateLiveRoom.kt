@@ -197,13 +197,21 @@ internal fun CreateLiveRoom(
     val giftOverlay = rememberGiftOverlayState(live?.roomId ?: 0L)
     val chat = live?.chat ?: emptyList()
 
-    // The clock is the server's: what the summary will say, not how long this
-    // screen has been composed. It stops when the room is over.
-    LaunchedEffect(live?.syncAtMs, over) {
+    // The clock is the ledger's: verified seconds from the last server ack,
+    // advanced on the monotonic clock while the server is counting and frozen
+    // by itself once the last ack is older than the allowance. It is the
+    // number the end card, My Live and the dashboard all show — never how
+    // long this screen has been composed. Ticks land on second boundaries so
+    // the digits never skip or stutter.
+    var counting by remember { mutableStateOf(true) }
+    LaunchedEffect(live?.timeAtMs, live?.time?.counting, over) {
         if (over) return@LaunchedEffect
         while (true) {
-            elapsed = (live?.elapsedSeconds() ?: 0L).toInt()
-            delay(1000)
+            val ui = live
+            val ms = ui?.verifiedMs() ?: 0L
+            elapsed = (ms / 1000L).toInt()
+            counting = ui?.time == null || ui.timeCounting()
+            delay(1000L - (ms % 1000L))
         }
     }
     LaunchedEffect(chat.size) {
@@ -289,7 +297,30 @@ internal fun CreateLiveRoom(
                     Spacer(Modifier.width(rdp(8)))
                     Column(Modifier.weight(1f)) {
                         XaniText(config.title, Type.LabelBold, color = ink, fontSizeOverride = 12f, maxLines = 1)
-                        XaniText(formatLiveClock(elapsed), Type.Micro, color = sub, fontSizeOverride = 10f)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            // Amber and still while the server is not crediting:
+                            // the host sees the exact number the record holds.
+                            if (!counting) {
+                                Box(Modifier.size(rdp(6)).clip(CircleShape).background(Color(0xFFF59E0B)))
+                                Spacer(Modifier.width(rdp(4)))
+                            }
+                            XaniText(
+                                formatLiveClock(elapsed),
+                                Type.Micro,
+                                color = if (counting) sub else Color(0xFFF59E0B),
+                                fontSizeOverride = 10f,
+                            )
+                            if (!counting) {
+                                Spacer(Modifier.width(rdp(4)))
+                                XaniText(
+                                    copy.t(Copy.LiveTimeNotCounting),
+                                    Type.Micro,
+                                    color = Color(0xFFF59E0B),
+                                    fontSizeOverride = 10f,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                     }
                     CreateIco.Chevron(sub, rdp(12))
                 }
@@ -810,7 +841,12 @@ internal fun CreateLiveRoom(
                     .background(Color(0xE6F59E0B))
                     .padding(horizontal = rdp(14), vertical = rdp(6)),
             ) {
-                XaniText(copy.t(Copy.CallReconnecting), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+                XaniText(
+                    if (counting) copy.t(Copy.CallReconnecting) else copy.t(Copy.LiveTimeNotCounting),
+                    Type.LabelBold,
+                    color = Color.White,
+                    fontSizeOverride = 12f,
+                )
             }
         }
 
@@ -836,7 +872,14 @@ private fun LiveEndCard(copy: Copy, isVideo: Boolean, ui: LiveUi, onOk: () -> Un
     val summary = ui.summary
     val settled = ui.phase == LivePhase.Ended
     val failed = ui.roomId == 0L
-    val seconds = summary?.durationSeconds?.toLong() ?: ui.elapsedSeconds()
+    // The headline is the ledger's figure: the server's when it answered,
+    // else the last verified number this screen was showing. Wall time
+    // (start → end) is secondary and only shown when it differs.
+    val verifiedMs = summary?.verifiedMs?.takeIf { it >= 0L } ?: ui.verifiedMs()
+    val seconds = verifiedMs / 1000L
+    val wallSeconds = summary?.durationSeconds?.toLong() ?: ui.elapsedSeconds()
+    val pausedMs = summary?.pausedMs ?: ui.pausedMs
+    val todayMs = summary?.todayMs ?: -1L
     BackHandler(enabled = settled, onBack = onOk)
     Box(
         Modifier
@@ -897,11 +940,34 @@ private fun LiveEndCard(copy: Copy, isVideo: Boolean, ui: LiveUi, onOk: () -> Un
                     modifier = Modifier.padding(top = rdp(16)),
                 )
                 XaniText(
-                    copy.t(Copy.LiveSummaryDuration),
+                    copy.t(Copy.LiveSummaryVerified),
                     Type.Caption,
                     color = Color.White.copy(alpha = 0.55f),
                     fontSizeOverride = 12f,
                 )
+                // Why the number may be smaller than the time on air, and the
+                // day's running total — the same lines My Live shows.
+                val lines = buildList {
+                    if (wallSeconds - seconds > 1L) add(copy.t(Copy.LiveSummaryWall, "t" to formatLiveClock(wallSeconds.toInt())))
+                    if (pausedMs >= 1000L) add(copy.t(Copy.LiveSummaryPaused, "t" to formatLiveClock((pausedMs / 1000L).toInt())))
+                    if (todayMs >= 0L) add(copy.t(Copy.LiveSummaryToday, "t" to formatLiveClock((todayMs / 1000L).toInt())))
+                }
+                if (lines.isNotEmpty()) {
+                    Column(
+                        Modifier.padding(top = rdp(10)),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        lines.forEach { line ->
+                            XaniText(
+                                line,
+                                Type.Caption,
+                                color = Color.White.copy(alpha = 0.7f),
+                                fontSizeOverride = 12f,
+                                align = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                        }
+                    }
+                }
                 Row(
                     Modifier
                         .padding(top = rdp(18))

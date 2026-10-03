@@ -40,6 +40,7 @@ import (
 	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/levels"
 	"xani.dev/identity/internal/live"
+	"xani.dev/identity/internal/livetime"
 	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/store"
@@ -128,6 +129,9 @@ type Deps struct {
 	Levels *levels.Resolver
 	// Push tells followers a host went live (nil: no push).
 	Push *push.Dispatcher
+	// Time is the verified live-time ledger. Every room and seat write
+	// shares a transaction with it; a live cannot exist without its time row.
+	Time *livetime.Service
 }
 
 // Service is the live use-case layer.
@@ -137,10 +141,19 @@ type Service struct {
 	ids   func() int64
 	rooms call.RoomTokens
 	cfg   Config
+	lt    *livetime.Service
 
 	mu     sync.RWMutex
 	open   map[int64]*room
 	byHost map[int64]int64
+	// hostLocks serialises Start / End per host so two taps cannot race
+	// between the open-room lookup and the insert.
+	hostLocks [64]sync.Mutex
+
+	// closeRetry: room closes whose ledger transaction failed (DB blip).
+	// Retried every sweep; the registry keeps their proofs meanwhile.
+	cmu        sync.Mutex
+	closeRetry map[int64]*pendingClose
 
 	wmu      sync.RWMutex
 	watchers map[int64]int64 // user → expiry unix ms
@@ -177,6 +190,15 @@ type presence struct {
 	mode   string
 }
 
+// pendingClose is a room end whose database half has not landed yet.
+type pendingClose struct {
+	room   *room
+	reason string
+	ended  time.Time
+	stats  store.LiveRoomStats
+	tries  int
+}
+
 type room struct {
 	id       int64
 	host     int64
@@ -184,6 +206,7 @@ type room struct {
 	title    string
 	name     string // SFU room
 	started  time.Time
+	clientID string // the host's go-live idempotency key
 	coverURL string
 	tint     string
 	audience string // AudiencePublic | AudienceFriends | AudiencePrivate
@@ -255,9 +278,13 @@ func New(d Deps) *Service {
 		d.Config.TokenTTL = 6 * time.Hour
 	}
 	d.Config.HLSBase = strings.TrimRight(d.Config.HLSBase, "/")
+	if d.Time == nil {
+		panic("broadcast: Deps.Time is required")
+	}
 	return &Service{
-		st: d.Store, hub: d.Hub, ids: d.IDs, rooms: d.Rooms, cfg: d.Config,
+		st: d.Store, hub: d.Hub, ids: d.IDs, rooms: d.Rooms, cfg: d.Config, lt: d.Time,
 		open: make(map[int64]*room), byHost: make(map[int64]int64),
+		closeRetry: map[int64]*pendingClose{},
 		watchers:  make(map[int64]int64),
 		passTries: httpx.NewRateLimiter(10, 5, 200_000),
 		chatTries: httpx.NewRateLimiter(30, 6, 200_000),
@@ -280,6 +307,9 @@ func (s *Service) Run(ctx context.Context) {
 	s.reload(ctx)
 	go s.loop()
 }
+
+// Time is the verified live-time ledger the rooms write to.
+func (s *Service) Time() *livetime.Service { return s.lt }
 
 // ─── views ───────────────────────────────────────────────────────────────────
 
@@ -420,6 +450,25 @@ type Summary struct {
 	GiftCoins       int64  `json:"gift_coins"`
 	GiftCount       int    `json:"gift_count"`
 	Reason          string `json:"reason"`
+	// VerifiedMs is the ledger's number for this room: what the host is
+	// credited. PausedMs is silence inside the room that was not counted.
+	// DurationSeconds above is wall time (start → end) and may be larger.
+	VerifiedMs int64 `json:"verified_ms"`
+	PausedMs   int64 `json:"paused_ms"`
+	// TodayMs is the host's accounting-day total after this room.
+	TodayMs int64 `json:"today_ms"`
+}
+
+// TimeView is the verified-time HUD contract carried on start / heartbeat.
+type TimeView struct {
+	VerifiedMs int64 `json:"verified_ms"`
+	Counting   bool  `json:"counting"`
+	PausedMs   int64 `json:"paused_ms"`
+	SegmentNo  int   `json:"segment_no"`
+	// ServerNowMs lets the device render smoothly between acks without ever
+	// trusting its own clock for the number.
+	ServerNowMs      int64 `json:"server_now_ms"`
+	AllowanceSeconds int   `json:"allowance_seconds"`
 }
 
 // StartResult is the host's publish door.
@@ -433,6 +482,11 @@ type StartResult struct {
 	HeartbeatSeconds      int `json:"heartbeat_seconds"`
 	// Stage: the seats as they open (the host alone on seat 0).
 	Stage StageView `json:"stage"`
+	// Time: the HUD starts from the ledger's zero, not the device clock.
+	Time TimeView `json:"time"`
+	// Resumed: the same go-live was already open (same client_id) and the
+	// existing room is returned instead of a new one.
+	Resumed bool `json:"resumed,omitempty"`
 }
 
 // StartRoom is RoomView plus the previous room this start replaced, if any.
@@ -462,6 +516,9 @@ type JoinResult struct {
 type Heartbeat struct {
 	Room RoomView `json:"room"`
 	Live bool     `json:"live"`
+	// Time: for the host and co-hosts, the ledger's running figure (nil for
+	// viewers). The device HUD shows this and only this.
+	Time *TimeView `json:"time,omitempty"`
 }
 
 // StartInput is the host's go-live form.
@@ -470,6 +527,9 @@ type StartInput struct {
 	Title    string
 	CoverURL string
 	Tint     string
+	// ClientID is the device's idempotency key for this go-live: a retry of
+	// the same tap returns the same room instead of restarting.
+	ClientID string
 	// Audience: public (default) | friends | private.
 	Audience string
 	// Password is required for a private room; viewers must present it to join.
@@ -537,10 +597,44 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 		passHash = string(h)
 	}
 
+	clientID := strings.TrimSpace(in.ClientID)
+	if len(clientID) > 64 {
+		clientID = clientID[:64]
+	}
+
+	// One start at a time per host: the open-room check and the insert
+	// below are one critical section, so two taps cannot both open a room.
+	lock := &s.hostLocks[uint64(host)%uint64(len(s.hostLocks))]
+	lock.Lock()
+	defer lock.Unlock()
+
 	var replaced string
 	if prev := s.roomByHost(host); prev != nil {
+		if clientID != "" && prev.clientID == clientID && !prev.ended.Load() {
+			// The same go-live, retried (timeout, app relaunch inside the
+			// grace): hand back the room that is already open. Nothing is
+			// restarted, no second is lost.
+			return s.resumeStart(ctx, prev)
+		}
 		replaced = id64(prev.id)
 		s.close(prev, "host_restarted")
+	} else if openID, openClient, _, err := s.st.OpenLiveRoomOfHost(ctx, host); err != nil {
+		return StartResult{}, mapErr(err)
+	} else if openID != 0 {
+		// A row this process does not hold (crash before reload finished,
+		// or a previous process): finalise it under the ledger's rule so
+		// the one-open-room index lets the new start through.
+		_ = openClient
+		replaced = id64(openID)
+		if err := s.lt.CloseRoom(ctx, openID, livetime.ReasonHostRestarted, time.Now(), func(ctx context.Context, db store.DB) error {
+			if err := s.st.EndLiveRoomTx(ctx, db, openID, time.Now(), store.LiveRoomStats{}, "host_restarted"); err != nil {
+				return err
+			}
+			return s.st.CloseRoomSeatSessionsTx(ctx, db, openID, time.Now())
+		}); err != nil {
+			slog.Error("live: close stray open room", "room", openID, "err", err)
+			return StartResult{}, errUnavailable()
+		}
 	}
 	s.mu.RLock()
 	n := len(s.open)
@@ -557,6 +651,7 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 	r := newRoom(s.ids(), host, in.Kind, title, now, cover, tint, brief)
 	r.audience = audience
 	r.passHash = passHash
+	r.clientID = clientID
 	r.hostSeen.Store(now.UnixMilli())
 	if in.Kind == "audio" {
 		if in.Seats >= 2 && in.Seats <= maxAudioSeats {
@@ -569,18 +664,38 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 		r.stageReq = *in.Requests
 	}
 
-	if err := s.st.InsertLiveRoom(ctx, store.LiveRoom{
-		ID: r.id, HostID: host, Kind: in.Kind, Title: title, StartedAt: now, CoverURL: cover, Tint: tint,
-		Audience: audience, PasswordHash: passHash, Seats: r.seats, StageRequests: r.stageReq,
-	}); err != nil {
-		slog.Error("live: insert room", "err", err)
+	// The room row and the host's time row commit together. The ledger owns
+	// the transaction; the unique one-open-room index is the last arbiter.
+	opened, err := s.lt.Open(ctx, livetime.OpenInput{
+		UserID: host, RoomID: r.id, Role: livetime.RoleHost, Kind: in.Kind, RoomStart: now, Now: now,
+		RequestID: clientID,
+	}, func(ctx context.Context, db store.DB) error {
+		return s.st.InsertLiveRoomTx(ctx, db, store.LiveRoom{
+			ID: r.id, HostID: host, Kind: in.Kind, Title: title, StartedAt: now, CoverURL: cover, Tint: tint,
+			Audience: audience, PasswordHash: passHash, Seats: r.seats, StageRequests: r.stageReq,
+		}, clientID)
+	})
+	if err != nil {
+		if livetime.IsUniqueOpenRoom(err) {
+			return StartResult{}, httpx.E(http.StatusConflict, "already_live", "You already have a live open. End it first.")
+		}
+		if livetime.IsConflict(err) {
+			return StartResult{}, err
+		}
+		slog.Error("live: open room", "err", err)
 		return StartResult{}, mapErr(err)
+	}
+	if opened.Replayed {
+		// The ledger says this host already holds this very segment: only
+		// possible if the registry and the DB disagree. Fail closed.
+		slog.Error("live: start replayed an open segment", "host", host, "room", r.id)
 	}
 	token, url, err := s.rooms.Token(call.RoomGrant{
 		Room: r.name, Identity: id64(host), Name: "host", Publish: true, Subscribe: true,
 	}, s.cfg.TokenTTL)
 	if err != nil {
 		slog.Error("live: host token", "err", err)
+		r.ended.Store(true)
 		s.endRow(r, "failed")
 		return StartResult{}, errUnavailable()
 	}
@@ -614,25 +729,75 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 		ReconnectGraceSeconds: int(hostGrace / time.Second),
 		HeartbeatSeconds:      15,
 		Stage:                 s.stageView(ctx, r),
+		Time:                  s.timeView(host, r.id, now),
 	}, nil
+}
+
+// resumeStart answers a retried go-live with the room already open.
+func (s *Service) resumeStart(ctx context.Context, r *room) (StartResult, error) {
+	token, url, err := s.rooms.Token(call.RoomGrant{
+		Room: r.name, Identity: id64(r.host), Name: "host", Publish: true, Subscribe: true,
+	}, s.cfg.TokenTTL)
+	if err != nil {
+		return StartResult{}, errUnavailable()
+	}
+	now := time.Now()
+	s.lt.Beat(r.host, r.id, now)
+	r.hostSeen.Store(now.UnixMilli())
+	return StartResult{
+		Room: StartRoom{RoomView: s.view(r)},
+		SFU:  call.RoomJoin{URL: url, Token: token, Room: r.name},
+		HLS:  s.hls(r),
+		ReconnectGraceSeconds: int(hostGrace / time.Second),
+		HeartbeatSeconds:      15,
+		Stage:                 s.stageView(ctx, r),
+		Time:                  s.timeView(r.host, r.id, now),
+		Resumed:               true,
+	}, nil
+}
+
+// timeView is the HUD figure for one participant in one room.
+func (s *Service) timeView(user, roomID int64, now time.Time) TimeView {
+	run := s.lt.Running(user, roomID, now)
+	role := livetime.RoleHost
+	if r := s.get(roomID); r != nil && r.host != user {
+		role = livetime.RoleCohost
+	}
+	return TimeView{
+		VerifiedMs: run.VerifiedMs, Counting: run.Counting, PausedMs: run.PausedMs, SegmentNo: run.SegmentNo,
+		ServerNowMs: now.UnixMilli(), AllowanceSeconds: int(s.lt.Allowance(role) / time.Second),
+	}
 }
 
 // End closes the host's room and returns the summary. Idempotent: a second
 // End answers with the stored numbers.
 func (s *Service) End(ctx context.Context, host, roomID int64, reason string) (Summary, error) {
+	lock := &s.hostLocks[uint64(host)%uint64(len(s.hostLocks))]
+	lock.Lock()
+	defer lock.Unlock()
 	r := s.get(roomID)
 	if r == nil {
 		d, err := s.st.LiveRoomDuration(ctx, roomID)
 		if err != nil {
 			d = 0
 		}
-		return Summary{RoomID: id64(roomID), DurationSeconds: d, Reason: "ended"}, nil
+		sum := Summary{RoomID: id64(roomID), DurationSeconds: d, Reason: "ended"}
+		if ms, paused, _, err := s.st.LiveTimeClosedInRoom(ctx, roomID, host, time.Time{}); err == nil {
+			sum.VerifiedMs, sum.PausedMs = ms, paused
+		}
+		if un, err := s.lt.UserNow(ctx, host, time.Now()); err == nil {
+			sum.TodayMs = un.TodayMs
+		}
+		return sum, nil
 	}
 	if r.host != host {
 		return Summary{}, httpx.E(http.StatusForbidden, "not_host", "Only the host can end this live.")
 	}
 	reason = firstNonEmpty(reason, "host_ended")
 	sum := s.close(r, reason)
+	if un, err := s.lt.UserNow(ctx, host, time.Now()); err == nil {
+		sum.TodayMs = un.TodayMs
+	}
 	return sum, nil
 }
 
@@ -669,10 +834,19 @@ func (s *Service) Heartbeat(user, roomID int64, mode string) Heartbeat {
 	if r == nil {
 		return Heartbeat{Room: RoomView{ID: id64(roomID), Live: false}, Live: false}
 	}
-	now := time.Now().UnixMilli()
+	at := time.Now()
+	now := at.UnixMilli()
+	var tv *TimeView
 	if user == r.host {
 		r.hostSeen.Store(now)
 		r.dirty.Store(true)
+		// The ledger stamps the server receipt time; the HUD gets its number
+		// from the same call so the two can never drift.
+		run := s.lt.Beat(user, r.id, at)
+		tv = &TimeView{
+			VerifiedMs: run.VerifiedMs, Counting: run.Counting, PausedMs: run.PausedMs, SegmentNo: run.SegmentNo,
+			ServerNowMs: now, AllowanceSeconds: int(s.lt.Allowance(livetime.RoleHost) / time.Second),
+		}
 		// Back from a gap: tell the room the picture is coming back before
 		// anything else, then relist if the gap was long enough to delist.
 		if r.quiet.CompareAndSwap(true, false) && !r.ended.Load() {
@@ -694,9 +868,17 @@ func (s *Service) Heartbeat(user, roomID int64, mode string) Heartbeat {
 			r.present[user] = &presence{seen: now, joined: now, mode: mode}
 			r.viewers.Store(int64(len(r.present)))
 		}
+		_, onStage := r.guests[user]
 		r.pmu.Unlock()
+		if onStage {
+			run := s.lt.Beat(user, r.id, at)
+			tv = &TimeView{
+				VerifiedMs: run.VerifiedMs, Counting: run.Counting, PausedMs: run.PausedMs, SegmentNo: run.SegmentNo,
+				ServerNowMs: now, AllowanceSeconds: int(s.lt.Allowance(livetime.RoleCohost) / time.Second),
+			}
+		}
 	}
-	return Heartbeat{Room: s.view(r), Live: !r.ended.Load()}
+	return Heartbeat{Room: s.view(r), Live: !r.ended.Load(), Time: tv}
 }
 
 // Guest lets host pull a viewer on stage: they receive a publish token on
@@ -882,7 +1064,7 @@ func (s *Service) Leave(user, roomID int64) {
 	n := int64(len(r.present))
 	r.pmu.Unlock()
 	// Walking out of the room is leaving the stage too; the seat frees.
-	s.stand(r, user)
+	s.stand(r, user, livetime.ReasonStand)
 	if asked {
 		s.requestGone(r, user)
 	}
@@ -1044,13 +1226,15 @@ func (s *Service) sweep() {
 		r.pmu.Unlock()
 		// A seat whose owner's app died frees with their presence.
 		for _, id := range gone {
-			s.stand(r, id)
+			s.stand(r, id, livetime.ReasonDropped)
 		}
 		if changed {
 			r.viewers.Store(n)
 			s.pushViewers(r, false)
 		}
 	}
+
+	s.retryCloses()
 
 	// Expired directory watchers.
 	s.wmu.Lock()
@@ -1098,20 +1282,23 @@ func (s *Service) reload(ctx context.Context) {
 	}
 	briefs := s.hostBriefs(ctx, ids)
 	now := time.Now()
+	var dups []*room
+	var adopted []*room
 	s.mu.Lock()
 	for _, lr := range rows {
+		r := newRoom(lr.ID, lr.HostID, lr.Kind, lr.Title, lr.StartedAt, lr.CoverURL, lr.Tint, briefs[lr.HostID])
 		if _, dup := s.byHost[lr.HostID]; dup {
 			// Two open rows for one host can only be a crash between close
 			// steps; keep the newest (rows are newest first) and finalise the rest.
-			go s.endRow(newRoom(lr.ID, lr.HostID, lr.Kind, lr.Title, lr.StartedAt, lr.CoverURL, lr.Tint, briefs[lr.HostID]), "host_restarted")
+			dups = append(dups, r)
 			continue
 		}
-		r := newRoom(lr.ID, lr.HostID, lr.Kind, lr.Title, lr.StartedAt, lr.CoverURL, lr.Tint, briefs[lr.HostID])
 		r.audience = lr.Audience
 		if r.audience == "" {
 			r.audience = AudiencePublic
 		}
 		r.passHash = lr.PasswordHash
+		r.clientID = lr.ClientID
 		if lr.Kind == "audio" && lr.Seats >= 2 && lr.Seats <= maxAudioSeats {
 			r.seats = lr.Seats
 		}
@@ -1120,12 +1307,69 @@ func (s *Service) reload(ctx context.Context) {
 		r.joins.Store(int64(lr.TotalJoins))
 		r.giftCoins.Store(lr.GiftCoins)
 		r.giftCount.Store(int64(lr.GiftCount))
+		// The host gets a full grace window to heartbeat again; the ledger
+		// keeps its own, persisted last-seen and is not affected by this.
 		r.hostSeen.Store(now.UnixMilli())
 		s.open[r.id] = r
 		s.byHost[r.host] = r.id
+		adopted = append(adopted, r)
 	}
 	s.mu.Unlock()
-	slog.Info("live: reloaded open rooms", "n", len(rows))
+	for _, r := range dups {
+		r.ended.Store(true)
+		s.endRow(r, "host_restarted")
+	}
+	// Tell the ledger each room's facts and rebuild the stage from the open
+	// seat rows + open time rows, so a co-host mid-sitting across a deploy
+	// keeps counting and keeps their seat.
+	for _, r := range adopted {
+		s.lt.SetRoom(r.id, r.started, r.kind)
+		opens := s.lt.OpenInRoom(r.id)
+		seatRows, err := s.st.OpenSeatRows(ctx, r.id)
+		if err != nil {
+			slog.Warn("live: reload seats", "room", r.id, "err", err)
+		}
+		bySeatRow := make(map[int64]store.OpenSeatRow, len(seatRows))
+		for _, sr := range seatRows {
+			bySeatRow[sr.ID] = sr
+		}
+		hostLastSeen := time.Time{}
+		r.pmu.Lock()
+		for _, o := range opens {
+			if o.Role == livetime.RoleHost {
+				hostLastSeen = o.LastSeenAt
+				continue
+			}
+			st := &seat{satAt: o.StartedAt.UnixMilli(), row: o.SeatRow}
+			if sr, ok := bySeatRow[o.SeatRow]; ok {
+				st.seat, st.satAt = sr.Seat, sr.SatAt.UnixMilli()
+			} else {
+				// Seat number unknown (row missing): first free seat.
+				taken := map[int]bool{}
+				for _, g := range r.guests {
+					taken[g.seat] = true
+				}
+				for i := 1; i <= r.stageCap(); i++ {
+					if !taken[i] {
+						st.seat = i
+						break
+					}
+				}
+			}
+			r.guests[o.UserID] = st
+		}
+		r.pmu.Unlock()
+		// A host silent since before the restart is not listed until they
+		// beat again; the room itself stays open for the grace window.
+		if !hostLastSeen.IsZero() && now.Sub(hostLastSeen) > hostAway {
+			r.hidden.Store(true)
+			r.quiet.Store(true)
+		}
+	}
+	// Open time rows whose room is not open anywhere: finalise at their
+	// last proof + allowance.
+	s.lt.CloseOrphans(ctx, func(roomID int64) bool { return s.get(roomID) != nil }, now)
+	slog.Info("live: reloaded open rooms", "n", len(adopted), "duplicates", len(dups))
 }
 
 // ─── internals ───────────────────────────────────────────────────────────────
@@ -1191,12 +1435,63 @@ func (s *Service) forget(r *room) {
 	s.mu.Unlock()
 }
 
-// endRow finalises a room's row without any fan-out (never went live to anyone).
+// endRow finalises a room's row without any fan-out (never went live to
+// anyone): the ledger closes whatever time rows the room has in the same
+// transaction.
 func (s *Service) endRow(r *room, reason string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := s.st.EndLiveRoom(ctx, r.id, time.Now(), r.stats(), reason); err != nil {
+	now := time.Now()
+	if err := s.endRoomTx(ctx, r, reason, now, r.stats()); err != nil {
 		slog.Error("live: end write", "room", r.id, "err", err)
+		s.queueClose(r, reason, now, r.stats())
+	}
+}
+
+// endRoomTx is the one database transition of a room end: every open time
+// row of the room closes under the ledger's rules, the room row and the open
+// seat rows are finalised, all in one commit.
+func (s *Service) endRoomTx(ctx context.Context, r *room, reason string, ended time.Time, st store.LiveRoomStats) error {
+	return s.lt.CloseRoom(ctx, r.id, reason, ended, func(ctx context.Context, db store.DB) error {
+		if err := s.st.EndLiveRoomTx(ctx, db, r.id, ended, st, reason); err != nil {
+			return err
+		}
+		return s.st.CloseRoomSeatSessionsTx(ctx, db, r.id, ended)
+	})
+}
+
+func (s *Service) queueClose(r *room, reason string, ended time.Time, st store.LiveRoomStats) {
+	s.cmu.Lock()
+	if _, dup := s.closeRetry[r.id]; !dup && len(s.closeRetry) < maxOpenRooms {
+		s.closeRetry[r.id] = &pendingClose{room: r, reason: reason, ended: ended, stats: st}
+	}
+	s.cmu.Unlock()
+}
+
+// retryCloses lands room ends whose transaction failed. Runs every sweep.
+func (s *Service) retryCloses() {
+	s.cmu.Lock()
+	if len(s.closeRetry) == 0 {
+		s.cmu.Unlock()
+		return
+	}
+	batch := make([]*pendingClose, 0, len(s.closeRetry))
+	for _, pc := range s.closeRetry {
+		batch = append(batch, pc)
+	}
+	s.cmu.Unlock()
+	for _, pc := range batch {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := s.endRoomTx(ctx, pc.room, pc.reason, pc.ended, pc.stats)
+		cancel()
+		s.cmu.Lock()
+		if err == nil {
+			delete(s.closeRetry, pc.room.id)
+		} else {
+			pc.tries++
+			slog.Error("live: end write retry", "room", pc.room.id, "tries", pc.tries, "err", err)
+		}
+		s.cmu.Unlock()
 	}
 }
 
@@ -1210,12 +1505,15 @@ func (s *Service) close(r *room, reason string) Summary {
 	s.forget(r)
 	ended := time.Now()
 	st := r.stats()
+	// The host's verified figure as the ledger will close it: read before
+	// the transaction, which drops the registry entry after commit.
+	run := s.lt.Running(r.host, r.id, ended)
 	wctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	if err := s.st.EndLiveRoom(wctx, r.id, ended, st, reason); err != nil {
+	if err := s.endRoomTx(wctx, r, reason, ended, st); err != nil {
 		slog.Error("live: end write", "room", r.id, "err", err)
+		s.queueClose(r, reason, ended, st)
 	}
 	cancel()
-	go s.closeStage(r, ended)
 	s.closePk(r)
 
 	sum := Summary{
@@ -1223,6 +1521,7 @@ func (s *Service) close(r *room, reason string) Summary {
 		DurationSeconds: int(ended.Sub(r.started) / time.Second),
 		PeakViewers:     st.PeakViewers, TotalJoins: st.TotalJoins, UniqueViewers: st.UniqueViewers,
 		GiftCoins:       st.GiftCoins, GiftCount: st.GiftCount,
+		VerifiedMs:      run.VerifiedMs, PausedMs: run.PausedMs,
 	}
 	frame := live.Event{Kind: KindEnded, Rev: ended.UnixMilli(), Data: map[string]any{
 		"room_id": id64(r.id), "reason": reason, "summary": sum,

@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.view.View
 import androidx.compose.runtime.Immutable
 import app.xani.core.isolate.runFeature
+import app.xani.core.net.AuthState
 import app.xani.core.net.CallEvent
 import app.xani.core.net.GiftData
 import app.xani.core.net.LiveChatData
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import app.xani.core.net.LivePersonData
 import app.xani.core.net.LiveRoomData
 import app.xani.core.net.LiveSummaryData
+import app.xani.core.net.LiveTimeView
 import app.xani.core.net.PkData
 import app.xani.core.net.PkInviteData
 import app.xani.core.net.PkStartData
@@ -43,6 +45,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -108,6 +111,13 @@ data class LiveUi(
     val mutedUntilMs: Long = 0L,
     /** The host's moderators in this room, by user id. */
     val mods: Set<Long> = emptySet(),
+    /**
+     * Host / co-host: the server's verified-time figure from the last ack,
+     * and the monotonic instant it landed. Null for viewers and before the
+     * first ack. The HUD shows [verifiedMs], never the wall clock.
+     */
+    val time: LiveTimeView? = null,
+    val timeAtMs: Long = 0L,
 ) {
     /** Am I publishing (host or on stage)? */
     val onStage: Boolean get() = role != LiveRole.Viewer
@@ -129,6 +139,29 @@ data class LiveUi(
         if (syncAtMs == 0L) return 0L
         return syncDurationSeconds + ((nowMs - syncAtMs) / 1000L).coerceAtLeast(0L)
     }
+
+    /**
+     * Verified milliseconds in this room — the ledger's figure. Between acks
+     * it advances on the monotonic clock while the server is counting, and
+     * stops by itself once the last ack is older than the allowance: that is
+     * the exact moment the server stops crediting, so the host never watches
+     * a number the record will not back. Before the first ack: 0.
+     */
+    fun verifiedMs(nowMs: Long = SystemClock.elapsedRealtime()): Long {
+        val t = time ?: return 0L
+        if (!t.counting) return t.verifiedMs
+        val since = (nowMs - timeAtMs).coerceAtLeast(0L)
+        return t.verifiedMs + minOf(since, t.allowanceSeconds * 1000L)
+    }
+
+    /** Is verified time moving right now (last ack fresh, server counting)? */
+    fun timeCounting(nowMs: Long = SystemClock.elapsedRealtime()): Boolean {
+        val t = time ?: return false
+        return t.counting && nowMs - timeAtMs <= t.allowanceSeconds * 1000L
+    }
+
+    /** Silence inside this room the server did not count, so far. */
+    val pausedMs: Long get() = time?.pausedMs ?: 0L
 
     companion object {
         const val ChatCap = 40
@@ -265,6 +298,17 @@ object LiveSession {
         attached = true
         app = context.applicationContext
         scope.launch { LiveFeed.call.collect { runFeature(Unit) { onEvent(it) } } }
+        // A room this device was hosting when the process died (swiped away,
+        // battery pulled, OS kill): tell the server why. Its clock already
+        // stopped at the last heartbeat + allowance; this only names the end
+        // so the host's record reads "app closed", not "lost".
+        scope.launch {
+            // Wait for a signed-in session: the request must speak for the
+            // host. Signed out for good, the id simply waits for a later launch.
+            Xani.session.state.first { it is AuthState.SignedIn }
+            val stale = LiveHostService.takeHostingRoom(app)
+            if (stale != 0L) runFeature(Unit) { Xani.calls.liveEnd(stale, "app_closed") }
+        }
     }
 
     /**
@@ -290,11 +334,24 @@ object LiveSession {
         _state.value = LiveUi(0L, LiveRole.Host, LivePhase.Connecting, LiveRoomData(0, 0, kind, title, 0, true), "sfu")
         hold = scope.launch { LiveFeed.hold() }
         warmEngine()
+        // One key per go-live. If the reply is lost on the way back, the retry
+        // carries the same key and the server returns the room it already
+        // opened — the seconds verified in between are kept, not restarted.
+        val clientId = UUID.randomUUID().toString()
         scope.launch {
-            val r = Xani.calls.liveStart(
+            var r = Xani.calls.liveStart(
                 kind, title, tint, coverUrl = coverUrl, audience = audience, password = password,
-                seats = if (video) 0 else seats, requests = requests,
+                seats = if (video) 0 else seats, requests = requests, clientId = clientId,
             )
+            if (!r.ok && r.isTransport && mine == session) {
+                delay(1_500)
+                if (mine == session) {
+                    r = Xani.calls.liveStart(
+                        kind, title, tint, coverUrl = coverUrl, audience = audience, password = password,
+                        seats = if (video) 0 else seats, requests = requests, clientId = clientId,
+                    )
+                }
+            }
             val data = r.value
             if (mine != session) {
                 // The host left before the server answered: the room it just
@@ -307,7 +364,15 @@ object LiveSession {
             }
             heartbeatSeconds = data.heartbeatSeconds.coerceIn(5, 60)
             graceSeconds = data.reconnectGraceSeconds.coerceIn(30, 600)
-            update { it.copy(roomId = data.room.id, room = data.room, hlsUrl = data.hlsUrl, stage = data.stage, pk = data.room.pk).synced(data.room) }
+            update {
+                it.copy(roomId = data.room.id, room = data.room, hlsUrl = data.hlsUrl, stage = data.stage, pk = data.room.pk)
+                    .synced(data.room)
+                    .timed(data.time)
+            }
+            // Hosting outlives the screen: the typed foreground service keeps
+            // capture alive in the background and names the end if the task
+            // is swiped away.
+            LiveHostService.ensureRunning(app, data.room.id)
             join(data.sfu, publish = true, video = video)
             startHeartbeat(mine, "sfu")
             openRoomStream(mine, data.room.id)
@@ -555,6 +620,8 @@ object LiveSession {
                         totalJoins = 0,
                         uniqueViewers = 0,
                         reason = reason,
+                        verifiedMs = it.verifiedMs(),
+                        pausedMs = it.pausedMs,
                     ),
                 )
             }
@@ -741,8 +808,12 @@ object LiveSession {
             it.copy(
                 role = LiveRole.Guest, transport = "sfu", phase = LivePhase.Connecting,
                 seat = seat, requested = false, stageBusy = false, muted = false,
+                // My co-host clock starts at the server's zero on the first ack.
+                time = null, timeAtMs = 0L,
             )
         }
+        // On stage I am being counted: keep capture alive off-screen too.
+        LiveHostService.ensureRunning(app, 0L)
         join(sfu, publish = true, video = ui.room.kind == "video")
     }
 
@@ -764,6 +835,7 @@ object LiveSession {
                 role = LiveRole.Viewer, phase = LivePhase.Connecting, seat = 0, muted = false, cameraOff = false,
                 stageBusy = false, requested = false,
                 stage = it.stage.copy(members = it.stage.members.filterNot { m -> m.user.id == ProfileStore.currentUserId }),
+                time = null, timeAtMs = 0L,
             )
         }
         if (reason == "host_dropped") _notices.tryEmit(LiveNotice("host_dropped"))
@@ -1256,13 +1328,26 @@ object LiveSession {
     private fun startHeartbeat(mine: Int, mode: String) {
         heartbeat?.cancel()
         heartbeat = scope.launch {
+            // A beat the server never saw is silence on the ledger. After a
+            // miss the next beat goes out in a few seconds, not a full
+            // interval, so one dropped packet on a weak link does not cost
+            // the host a split; a dead link backs off to the normal cadence.
+            var wait = heartbeatSeconds * 1000L
+            var misses = 0
             while (mine == session) {
-                delay(heartbeatSeconds * 1000L)
+                delay(wait)
                 val ui = _state.value ?: return@launch
                 if (mine != session || ui.over || ui.roomId == 0L) return@launch
                 val r = Xani.calls.liveHeartbeat(ui.roomId, if (ui.role == LiveRole.Viewer) mode else "sfu")
                 if (mine != session) return@launch
                 val data = r.value
+                if (r.ok || !r.isTransport) {
+                    misses = 0
+                    wait = heartbeatSeconds * 1000L
+                } else {
+                    misses++
+                    wait = if (misses <= QUICK_RETRIES) QUICK_RETRY_MS * misses else heartbeatSeconds * 1000L
+                }
                 when {
                     r.ok && data != null && !data.live -> {
                         stopMedia()
@@ -1280,13 +1365,15 @@ object LiveSession {
                                     totalJoins = 0,
                                     uniqueViewers = 0,
                                     reason = if (it.role == LiveRole.Host) "lost" else "host_ended",
+                                    verifiedMs = it.verifiedMs(),
+                                    pausedMs = it.pausedMs,
                                 ),
                                 hostAway = false,
                             )
                         }
                         return@launch
                     }
-                    r.ok && data != null -> update { it.synced(data.room) }
+                    r.ok && data != null -> update { it.synced(data.room).timed(data.time) }
                     r.statusCode == 404 || r.statusCode == 410 -> {
                         stopMedia()
                         update {
@@ -1324,6 +1411,13 @@ object LiveSession {
         pk = room.pk ?: pk,
     )
 
+    /** A verified-time ack landed (host / co-host); viewers get none and keep null. */
+    private fun LiveUi.timed(t: LiveTimeView?): LiveUi =
+        if (t == null) this else copy(time = t, timeAtMs = SystemClock.elapsedRealtime())
+
+    private const val QUICK_RETRIES = 3
+    private const val QUICK_RETRY_MS = 2_500L
+
     private fun fail(reason: String, message: String = "") {
         teardown()
         update { it.copy(phase = LivePhase.Ended, endReason = reason, error = message, hostAway = false) }
@@ -1341,6 +1435,8 @@ object LiveSession {
         closePkRoom()
         seat = null
         lostAtMs = 0L
+        // Ending on purpose: the next launch must not report an "app closed".
+        if (attached) LiveHostService.clearHostingRoom(app)
     }
 
     private fun teardown() {

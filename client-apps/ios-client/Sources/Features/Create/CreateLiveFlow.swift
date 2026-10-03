@@ -463,7 +463,11 @@ private struct LiveRoomView: View {
     var onEnd: () -> Void
     @Environment(\.uiScale) private var scale
     @Environment(\.systemSafeInsets) private var insets
+    /// Verified seconds from the ledger (see `LiveUi.verifiedMs`), and whether
+    /// the server is crediting right now. Never how long this view has existed.
     @State private var elapsed = 0
+    @State private var counting = true
+    @State private var endCard = false
     // The broadcast itself: the session owns the room, the SFU seat and the
     // camera once it publishes; this screen renders it.
     @ObservedObject private var live = LiveSession.shared
@@ -524,7 +528,17 @@ private struct LiveRoomView: View {
                             .overlay(CreateIco.users(.white, side: 16 * scale))
                         VStack(alignment: .leading, spacing: 1) {
                             AppText(config.title, style: Type.labelBold, color: ink, lineLimit: 1, sizeOverride: 12)
-                            AppText(clock(elapsed), style: Type.micro, color: sub, sizeOverride: 10)
+                            HStack(spacing: 4 * scale) {
+                                // Amber and still while the server is not crediting:
+                                // the host sees the exact number the record holds.
+                                if !counting {
+                                    Circle().fill(Color(rgb: 0xF59E0B)).frame(width: 6 * scale, height: 6 * scale)
+                                }
+                                AppText(clock(elapsed), style: Type.micro, color: counting ? sub : Color(rgb: 0xF59E0B), sizeOverride: 10)
+                                if !counting {
+                                    AppText(Copy.t(.liveTimeNotCounting), style: Type.micro, color: Color(rgb: 0xF59E0B), lineLimit: 1, sizeOverride: 10)
+                                }
+                            }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         CreateIco.chevron(sub, side: 12 * scale)
@@ -549,7 +563,7 @@ private struct LiveRoomView: View {
                     .clipShape(Capsule())
                     .overlay(Capsule().stroke(pillBorder, lineWidth: 1))
 
-                    Button(action: onEnd) {
+                    Button(action: { LiveSession.shared.endLive() }) {
                         CreateIco.close(ink, side: 14 * scale)
                             .frame(width: 36 * scale, height: 36 * scale)
                             .background(pill)
@@ -694,12 +708,44 @@ private struct LiveRoomView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(2)
             }
+
+            // Reconnecting: the room is still open for viewers while the
+            // server's grace runs; the host sees that — and whether the clock
+            // is still being credited — not an ending.
+            if live.state?.phase == .reconnecting {
+                VStack {
+                    AppText(Copy.t(counting ? .callReconnecting : .liveTimeNotCounting), style: Type.labelBold, color: .white, sizeOverride: 12)
+                        .padding(.horizontal, 14 * scale)
+                        .padding(.vertical, 6 * scale)
+                        .background(Color(rgb: 0xF59E0B).opacity(0.9))
+                        .clipShape(Capsule())
+                        .padding(.top, insets.top + 64 * scale)
+                    Spacer()
+                }
+                .zIndex(3)
+            }
+
+            // The end card: the ledger's number and the server's counters.
+            if endCard, let ui = live.state {
+                LiveEndCard(isVideo: config.isVideo, ui: ui) {
+                    LiveSession.shared.dismiss()
+                    onEnd()
+                }
+                .zIndex(4)
+            }
         }
-        .task {
-            let start = Date()
+        // The clock is the ledger's: verified seconds from the last server ack,
+        // advanced on the monotonic clock while the server is counting and
+        // frozen by itself once the last ack is older than the allowance. Ticks
+        // land on second boundaries so the digits never skip or stutter.
+        .task(id: live.state?.timeAtMs) {
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                elapsed = Int(Date().timeIntervalSince(start))
+                let ui = live.state
+                let ms = ui?.verifiedMs() ?? 0
+                elapsed = Int(ms / 1000)
+                counting = ui.map { $0.time == nil || $0.timeCounting() } ?? true
+                if ui?.over == true { return }
+                try? await Task.sleep(nanoseconds: UInt64(1000 - (ms % 1000)) * 1_000_000)
             }
         }
         // Hosting holds the screen awake: a sleeping phone stops the camera
@@ -710,8 +756,17 @@ private struct LiveRoomView: View {
             LiveSession.shared.leave()
             LensStore.live.reset()
         }
-        // The server ended the room (or the media stack is missing): leave the surface.
-        .onChange(of: live.state?.phase) { phase in if phase == .ended { onEnd() } }
+        // Over: a start that never opened a room just leaves; a room that ran
+        // shows its card first, whichever side ended it.
+        .onChange(of: live.state?.phase) { phase in
+            guard phase == .ended || phase == .ending else { return }
+            if (live.state?.roomId ?? 0) == 0 && phase == .ended && live.state?.endReason == "host_ended" {
+                LiveSession.shared.dismiss()
+                onEnd()
+            } else {
+                endCard = true
+            }
+        }
     }
 
     private func toolBtn(active: Bool, action: @escaping () -> Void, @ViewBuilder icon: () -> some View) -> some View {
@@ -729,12 +784,109 @@ private struct LiveRoomView: View {
         viewers >= 1000 ? String(format: "%.1fK", Double(viewers) / 1000) : "\(viewers)"
     }
 
-    private func clock(_ sec: Int) -> String {
-        let h = sec / 3600
-        let m = (sec % 3600) / 60
-        let s = sec % 60
-        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
-        return String(format: "%02d:%02d", m, s)
+    private func clock(_ sec: Int) -> String { liveClock(sec) }
+}
+
+private func liveClock(_ sec: Int) -> String {
+    let h = sec / 3600
+    let m = (sec % 3600) / 60
+    let s = sec % 60
+    if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
+    return String(format: "%02d:%02d", m, s)
+}
+
+/// The host's end card. The headline is the ledger's figure — the server's
+/// when it answered, else the last verified number the HUD showed. Wall time
+/// and silence not counted are secondary lines, shown only when they differ;
+/// the day's running total closes it. The same lines My Live and the
+/// dashboard show, so nothing here can be argued with later.
+private struct LiveEndCard: View {
+    var isVideo: Bool
+    var ui: LiveUi
+    var onOk: () -> Void
+    @Environment(\.uiScale) private var scale
+
+    var body: some View {
+        let summary = ui.summary
+        let settled = ui.phase == .ended
+        let failed = ui.roomId == 0
+        let verifiedMs = summary.flatMap { $0.verifiedMs >= 0 ? $0.verifiedMs : nil } ?? ui.verifiedMs()
+        let seconds = Int(verifiedMs / 1000)
+        let wallSeconds = summary?.durationSeconds ?? 0
+        let pausedMs = summary?.pausedMs ?? ui.pausedMs
+        let todayMs = summary?.todayMs ?? -1
+        let reason = summary?.reason ?? ui.endReason
+        ZStack {
+            Color.black.opacity(0.66).ignoresSafeArea()
+            VStack(spacing: 0) {
+                Circle()
+                    .fill(CreateTokens.liveCta)
+                    .frame(width: 64 * scale, height: 64 * scale)
+                    .overlay(isVideo ? AnyView(CreateIco.cam(.white, side: 28 * scale)) : AnyView(CreateIco.mic(.white, side: 28 * scale)))
+                AppText(Copy.t(failed ? .callFailed : .liveSummaryTitle), style: Type.labelBold, color: .white, sizeOverride: 18)
+                    .padding(.top, 14 * scale)
+                if !failed, reason == "lost" || reason == "host_lost" {
+                    AppText(Copy.t(.liveSummaryLost), style: Type.caption, color: Color.white.opacity(0.6), alignment: .center, sizeOverride: 12)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 6 * scale)
+                }
+                if !failed {
+                    AppText(liveClock(seconds), style: Type.wordmark, color: .white, sizeOverride: 40)
+                        .padding(.top, 16 * scale)
+                    AppText(Copy.t(.liveSummaryVerified), style: Type.caption, color: Color.white.opacity(0.55), sizeOverride: 12)
+                    VStack(spacing: 2 * scale) {
+                        if wallSeconds - seconds > 1 {
+                            AppText(Copy.t(.liveSummaryWall, ["t": liveClock(wallSeconds)]), style: Type.caption, color: Color.white.opacity(0.7), sizeOverride: 12)
+                        }
+                        if pausedMs >= 1000 {
+                            AppText(Copy.t(.liveSummaryPaused, ["t": liveClock(Int(pausedMs / 1000))]), style: Type.caption, color: Color.white.opacity(0.7), alignment: .center, sizeOverride: 12)
+                                .multilineTextAlignment(.center)
+                        }
+                        if todayMs >= 0 {
+                            AppText(Copy.t(.liveSummaryToday, ["t": liveClock(Int(todayMs / 1000))]), style: Type.caption, color: Color.white.opacity(0.7), sizeOverride: 12)
+                        }
+                    }
+                    .padding(.top, 10 * scale)
+                    HStack(spacing: 10 * scale) {
+                        stat(Copy.t(.liveSummaryPeak), "\(summary?.peakViewers ?? Int(ui.peakViewers))")
+                        stat(Copy.t(.liveSummaryJoins), "\(summary?.totalJoins ?? 0)")
+                    }
+                    .padding(.top, 18 * scale)
+                }
+                Button(action: onOk) {
+                    AppText(settled ? Copy.t(.liveOk) : "…", style: Type.labelBold, color: .white, sizeOverride: 15)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46 * scale)
+                        .background(
+                            settled
+                                ? AnyShapeStyle(LinearGradient(colors: [Color(rgb: 0x8B5CF6), Color(rgb: 0xEC4899)], startPoint: .leading, endPoint: .trailing))
+                                : AnyShapeStyle(Color.white.opacity(0.12))
+                        )
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(!settled)
+                .padding(.top, 22 * scale)
+            }
+            .padding(.horizontal, 22 * scale)
+            .padding(.vertical, 24 * scale)
+            .background(Color(rgb: 0x17112B))
+            .clipShape(RoundedRectangle(cornerRadius: 24 * scale, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24 * scale, style: .continuous).stroke(Color(rgb: 0x8B5CF6).opacity(0.25), lineWidth: 1))
+            .padding(.horizontal, 28 * scale)
+        }
+    }
+
+    private func stat(_ label: String, _ value: String) -> some View {
+        VStack(spacing: 2 * scale) {
+            AppText(value, style: Type.labelBold, color: .white, sizeOverride: 20)
+            AppText(label, style: Type.caption, color: Color.white.opacity(0.5), sizeOverride: 11)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12 * scale)
+        .background(Color.white.opacity(0.06))
+        .clipShape(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14 * scale, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
     }
 }
 

@@ -265,6 +265,45 @@ class Copy(private val lang: String) {
         const val LiveSummaryPeak = "live.summary_peak"
         const val LiveSummaryJoins = "live.summary_joins"
         const val LiveSummaryFailed = "live.summary_failed"
+        const val LiveSummaryVerified = "live.summary_verified"
+        const val LiveSummaryPaused = "live.summary_paused"
+        const val LiveSummaryToday = "live.summary_today"
+        const val LiveSummaryWall = "live.summary_wall"
+        const val LiveTimeNotCounting = "live.time_not_counting"
+        const val LiveTimeCountingNote = "live.time_counting_note"
+        const val LiveChannel = "live.channel"
+        const val LiveNotifHosting = "live.notif_hosting"
+        const val LiveNotifOnStage = "live.notif_on_stage"
+        const val LiveNotifCounted = "live.notif_counted"
+        const val LiveNotifPaused = "live.notif_paused"
+        const val MyLiveTitle = "mylive.title"
+        const val MyLiveToday = "mylive.today"
+        const val MyLiveLiveNow = "mylive.live_now"
+        const val MyLiveCounting = "mylive.counting"
+        const val MyLivePaused = "mylive.paused"
+        const val MyLiveWeek = "mylive.week"
+        const val MyLiveMonth = "mylive.month"
+        const val MyLiveLifetime = "mylive.lifetime"
+        const val MyLiveDays = "mylive.days"
+        const val MyLiveDaysEmpty = "mylive.days_empty"
+        const val MyLiveSessions = "mylive.sessions"
+        const val MyLiveSessionsEmpty = "mylive.sessions_empty"
+        const val MyLiveSessionsCount = "mylive.sessions_count"
+        const val MyLiveCohost = "mylive.cohost"
+        const val MyLiveAudio = "mylive.audio"
+        const val MyLiveDropsOnce = "mylive.drops_once"
+        const val MyLiveDrops = "mylive.drops"
+        const val MyLivePausedFor = "mylive.paused_for"
+        const val MyLiveDayNote = "mylive.day_note"
+        const val MyLiveEndedBy = "mylive.ended_by"
+        const val MyLiveReasonHost = "mylive.reason_host"
+        const val MyLiveReasonLost = "mylive.reason_lost"
+        const val MyLiveReasonAppClosed = "mylive.reason_app_closed"
+        const val MyLiveReasonMax = "mylive.reason_max"
+        const val MyLiveReasonStand = "mylive.reason_stand"
+        const val MyLiveReasonOther = "mylive.reason_other"
+        const val MyLiveLoadFailed = "mylive.load_failed"
+        const val MyLiveOlder = "mylive.older"
         const val LiveNoneLive = "live.none_live"
         const val LiveNoneLiveSub = "live.none_live_sub"
         const val LiveWatching = "live.watching"
@@ -1264,6 +1303,45 @@ private val En = mapOf(
     Copy.LiveSummaryPeak to "Peak viewers",
     Copy.LiveSummaryJoins to "Joins",
     Copy.LiveSummaryFailed to "Couldn't start the live. Check your connection and try again.",
+    Copy.LiveSummaryVerified to "Time counted",
+    Copy.LiveSummaryPaused to "{t} not counted while you were offline",
+    Copy.LiveSummaryToday to "Today so far: {t}",
+    Copy.LiveSummaryWall to "On air {t}",
+    Copy.LiveTimeNotCounting to "Not counting — reconnecting",
+    Copy.LiveTimeCountingNote to "counted",
+    Copy.LiveChannel to "Live",
+    Copy.LiveNotifHosting to "You're live",
+    Copy.LiveNotifOnStage to "You're on stage",
+    Copy.LiveNotifCounted to "{t} counted",
+    Copy.LiveNotifPaused to "Time paused — reconnecting",
+    Copy.MyLiveTitle to "My Live",
+    Copy.MyLiveToday to "Today",
+    Copy.MyLiveLiveNow to "Live now",
+    Copy.MyLiveCounting to "Counting",
+    Copy.MyLivePaused to "Paused — reconnecting",
+    Copy.MyLiveWeek to "This week",
+    Copy.MyLiveMonth to "This month",
+    Copy.MyLiveLifetime to "All time",
+    Copy.MyLiveDays to "By day",
+    Copy.MyLiveDaysEmpty to "No live time in this period yet.",
+    Copy.MyLiveSessions to "Sessions",
+    Copy.MyLiveSessionsEmpty to "You did not go live this day.",
+    Copy.MyLiveSessionsCount to "{n} sessions",
+    Copy.MyLiveCohost to "Co-host",
+    Copy.MyLiveAudio to "Audio",
+    Copy.MyLiveDropsOnce to "1 reconnect",
+    Copy.MyLiveDrops to "{n} reconnects",
+    Copy.MyLivePausedFor to "{t} offline, not counted",
+    Copy.MyLiveDayNote to "Days run from {start} in {tz}. Only time your phone was connected is counted; the record is the same one support sees.",
+    Copy.MyLiveEndedBy to "Ended: {r}",
+    Copy.MyLiveReasonHost to "you ended it",
+    Copy.MyLiveReasonLost to "connection lost",
+    Copy.MyLiveReasonAppClosed to "app closed",
+    Copy.MyLiveReasonMax to "maximum length",
+    Copy.MyLiveReasonStand to "left the stage",
+    Copy.MyLiveReasonOther to "{r}",
+    Copy.MyLiveLoadFailed to "Couldn't load your live time.",
+    Copy.MyLiveOlder to "Earlier days",
     Copy.LiveNoneLive to "Nobody is live right now",
     Copy.LiveNoneLiveSub to "Go live and you'll show up here instantly.",
     Copy.LiveWatching to "{n} watching",

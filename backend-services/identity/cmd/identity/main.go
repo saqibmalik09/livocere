@@ -31,6 +31,7 @@ import (
 	"xani.dev/identity/internal/games"
 	"xani.dev/identity/internal/levels"
 	"xani.dev/identity/internal/live"
+	"xani.dev/identity/internal/livetime"
 	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/migrations"
 	"xani.dev/identity/internal/notify"
@@ -276,8 +277,32 @@ func serve() error {
 		},
 	})
 	callSvc.Run(ctx)
+	// Verified live time: the ledger every room and seat write shares a
+	// transaction with. Boots first (adopts open segments from before this
+	// process), then the room layer rebuilds its stage from it; stops last,
+	// after the room layer, with a final checkpoint of every open proof.
+	timeSvc := livetime.New(livetime.Deps{
+		Store: st, IDs: ids.Next, Settings: cache,
+		Config: livetime.Config{HostBeat: 15 * time.Second, CohostBeat: 20 * time.Second, MaxLength: 12 * time.Hour},
+	})
+	timeSvc.Boot(ctx, time.Now())
+	if _, err := timeSvc.Reload(ctx, time.Now()); err != nil {
+		return fmt.Errorf("live time reload: %w", err)
+	}
+	workersCtx, stopWorkers := context.WithCancel(context.Background())
+	go timeSvc.RunCheckpoints(workersCtx)
+	go timeSvc.RunAggregator(workersCtx)
+	go timeSvc.RunReconciler(workersCtx)
+	go timeSvc.RunPartitionMaintainer(workersCtx)
+	defer func() {
+		stopWorkers()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		timeSvc.Shutdown(shutdownCtx, time.Now())
+	}()
+
 	liveSvc := broadcast.New(broadcast.Deps{
-		Store: st, Hub: hub, IDs: ids.Next, Rooms: callSvc.Rooms(),
+		Store: st, Hub: hub, IDs: ids.Next, Rooms: callSvc.Rooms(), Time: timeSvc,
 		Wallets: profiles, Policy: cache, MediaBase: cfg.Media.PublicBase, Levels: levelSvc, Push: pushes,
 		Config: broadcast.Config{
 			HLSBase: rtc.LiveHLSBase, SFUViewers: rtc.LiveSFUSeats, MaxGuests: rtc.LiveMaxGuests,
@@ -321,6 +346,7 @@ func serve() error {
 			Roles:          rolesSvc,
 			Contacts:       contactsSvc,
 			ReconnectGrace: time.Duration(rtc.ReconnectGraceSec) * time.Second,
+			MetricsToken:   os.Getenv("METRICS_TOKEN"),
 		}),
 		// Header read stays tight so slowloris cannot hold sockets open.
 		// Body and response deadlines are per-handler: JSON endpoints use the

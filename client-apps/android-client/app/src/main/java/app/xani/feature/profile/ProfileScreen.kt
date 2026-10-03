@@ -413,6 +413,7 @@ fun ProfileScreen(
                     }
                     "moderation" -> route = ProfileRoute.Moderation
                     "find_friends" -> route = ProfileRoute.FindFriends
+                    "live" -> route = ProfileRoute.MyLive
                 }
             },
         )
@@ -492,6 +493,10 @@ fun ProfileScreen(
                 onRecharge = { route = ProfileRoute.Recharge },
                 onWithdraw = { route = ProfileRoute.Withdraw },
                 onHistory = { route = ProfileRoute.Transactions },
+            )
+            ProfileRoute.MyLive -> MyLiveScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
             )
             ProfileRoute.Recharge -> RechargeScreen(
                 copy = copy,

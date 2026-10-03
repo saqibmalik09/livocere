@@ -5,6 +5,7 @@ import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 import { Field, TextArea } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
+import { SettingsLiveTime } from './SettingsLiveTime'
 
 type FcmStatus = {
   configured: boolean
@@ -73,6 +74,7 @@ export function SettingsPage() {
       <Route path="branding" element={<SettingsBranding />} />
       <Route path="firebase" element={<SettingsFirebase />} />
       <Route path="referrals" element={<SettingsReferrals />} />
+      <Route path="live-time" element={<SettingsLiveTime />} />
       <Route path="*" element={<SettingsHub />} />
     </Routes>
   )
@@ -82,6 +84,7 @@ function SettingsHub() {
   const [fcmOn, setFcmOn] = useState(false)
   const [webOn, setWebOn] = useState(false)
   const [appName, setAppName] = useState('')
+  const [liveDay, setLiveDay] = useState('')
 
   useEffect(() => {
     void (async () => {
@@ -90,6 +93,10 @@ function SettingsHub() {
       setAppName(r.data.app_name || '')
       setFcmOn(!!r.data.fcm?.configured)
       setWebOn(!!r.data.firebase_web?.configured)
+    })()
+    void (async () => {
+      const r = await get<{ day_tz: string; day_start: string }>('/v1/admin/settings/live-time')
+      if (r.ok) setLiveDay(`${r.data.day_tz} · ${r.data.day_start}`)
     })()
   }, [])
 
@@ -118,6 +125,11 @@ function SettingsHub() {
           <strong>Referral codes</strong>
           <span>How many digits new member codes have.</span>
           <em>Open →</em>
+        </Link>
+        <Link to="/settings/live-time" className="settings-hub-card">
+          <strong>Live time day</strong>
+          <span>Timezone and start time of the accounting day for hosts&apos; live time.</span>
+          <em>{liveDay || 'UTC · 00:00'}</em>
         </Link>
       </div>
     </div>

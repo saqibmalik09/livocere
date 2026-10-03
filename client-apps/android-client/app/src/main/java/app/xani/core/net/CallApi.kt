@@ -472,6 +472,15 @@ data class LiveSummaryData(
     val reason: String,
     val giftCoins: Long = 0L,
     val giftCount: Int = 0,
+    /**
+     * The ledger's number for this room — what the host is credited. Wall
+     * time ([durationSeconds]) may be larger: silence inside the room
+     * ([pausedMs]) is never counted. -1 when the server did not answer.
+     */
+    val verifiedMs: Long = -1L,
+    val pausedMs: Long = 0L,
+    /** The host's accounting-day total after this room; -1 when unknown. */
+    val todayMs: Long = -1L,
 ) {
     companion object {
         fun from(json: JSONObject?) = LiveSummaryData(
@@ -483,7 +492,41 @@ data class LiveSummaryData(
             reason = json?.str("reason") ?: "",
             giftCoins = json?.long("gift_coins") ?: 0L,
             giftCount = json?.int("gift_count") ?: 0,
+            verifiedMs = json?.long("verified_ms", -1L) ?: -1L,
+            pausedMs = json?.long("paused_ms") ?: 0L,
+            todayMs = json?.long("today_ms", -1L) ?: -1L,
         )
+    }
+}
+
+/**
+ * The verified-time HUD contract, carried on start and on every host /
+ * co-host heartbeat. The device shows this and only this: [verifiedMs] is the
+ * ledger's figure as of [serverNowMs]; the screen advances it locally while
+ * [counting] and stops once the last ack is older than [allowanceSeconds] —
+ * exactly when the server stops too.
+ */
+@Immutable
+data class LiveTimeView(
+    val verifiedMs: Long,
+    val counting: Boolean,
+    val pausedMs: Long,
+    val segmentNo: Int,
+    val serverNowMs: Long,
+    val allowanceSeconds: Int,
+) {
+    companion object {
+        fun from(json: JSONObject?): LiveTimeView? {
+            json ?: return null
+            return LiveTimeView(
+                verifiedMs = json.long("verified_ms"),
+                counting = json.bool("counting"),
+                pausedMs = json.long("paused_ms"),
+                segmentNo = json.int("segment_no"),
+                serverNowMs = json.long("server_now_ms"),
+                allowanceSeconds = json.int("allowance_seconds", 30).coerceAtLeast(1),
+            )
+        }
     }
 }
 
@@ -497,6 +540,10 @@ data class LiveStartData(
     /** A stale room this start replaced (the previous End never arrived). */
     val replacedRoomId: Long,
     val stage: StageData = StageData.Empty,
+    /** The HUD's starting point: the ledger's zero, or its figure on a resume. */
+    val time: LiveTimeView? = null,
+    /** The same go-live (client_id) was already open; this is that room, not a new one. */
+    val resumed: Boolean = false,
 )
 
 @Immutable
@@ -516,7 +563,12 @@ data class LiveJoinData(
 )
 
 @Immutable
-data class LiveHeartbeatData(val room: LiveRoomData, val live: Boolean)
+data class LiveHeartbeatData(
+    val room: LiveRoomData,
+    val live: Boolean,
+    /** Host / co-host: the ledger's running figure. Null for viewers. */
+    val time: LiveTimeView? = null,
+)
 
 /** One call or live frame off the stream, already typed. */
 sealed class CallEvent {
@@ -694,6 +746,12 @@ class CallApi internal constructor(private val api: ApiClient) {
         seats: Int = 0,
         /** Video: may viewers ask to co-host. */
         requests: Boolean = true,
+        /**
+         * This device's key for this one go-live. A retry after a transport
+         * failure sends the same key and gets the same room back — the time
+         * already verified is kept, not restarted.
+         */
+        clientId: String = "",
     ): ApiResponse<LiveStartData> =
         api.post(
             "/v1/live/rooms",
@@ -701,6 +759,7 @@ class CallApi internal constructor(private val api: ApiClient) {
                 "kind" to kind, "title" to title, "tint" to tint, "cover_url" to coverUrl,
                 "audience" to audience, "password" to password,
                 "seats" to seats, "requests" to requests,
+                "client_id" to clientId.ifBlank { null },
             ),
             authenticated = true,
         ) { d ->
@@ -713,6 +772,8 @@ class CallApi internal constructor(private val api: ApiClient) {
                 heartbeatSeconds = d.int("heartbeat_seconds", 15),
                 replacedRoomId = room.id("replaced_room_id"),
                 stage = StageData.from(d.obj("stage")),
+                time = LiveTimeView.from(d.obj("time")),
+                resumed = d.bool("resumed"),
             )
         }
 
@@ -835,7 +896,11 @@ class CallApi internal constructor(private val api: ApiClient) {
 
     suspend fun liveHeartbeat(roomId: Long, mode: String): ApiResponse<LiveHeartbeatData> =
         api.post("/v1/live/rooms/$roomId/heartbeat", jsonOf("mode" to mode), authenticated = true) { d ->
-            LiveHeartbeatData(room = LiveRoomData.from(d.obj("room") ?: JSONObject()), live = d.bool("live", false))
+            LiveHeartbeatData(
+                room = LiveRoomData.from(d.obj("room") ?: JSONObject()),
+                live = d.bool("live", false),
+                time = LiveTimeView.from(d.obj("time")),
+            )
         }
 
     suspend fun liveOpen(limit: Int = 50): ApiResponse<List<LiveRoomData>> =
