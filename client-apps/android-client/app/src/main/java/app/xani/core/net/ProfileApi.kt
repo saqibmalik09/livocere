@@ -216,6 +216,7 @@ class ProfileApi internal constructor(private val api: ApiClient) {
         onNotice: (NoticeData) -> Unit = {},
         onAccess: () -> Unit = {},
         onVersion: () -> Unit = {},
+        onReward: (RewardToast) -> Unit = {},
     ) = api.stream("/v1/profile/stream") { name, json ->
         val data = json.obj("data") ?: JSONObject()
         when (name) {
@@ -224,6 +225,8 @@ class ProfileApi internal constructor(private val api: ApiClient) {
             "activity" -> onActivity(ActivityData.from(data))
             "notice" -> onNotice(NoticeData.from(data))
             "wallet" -> onBalance(Balance.from(data))
+            // A live-time reward landed or became claimable: the HUD toast.
+            "reward_toast" -> RewardToast.from(data)?.let(onReward)
             "post" -> onPost(PostData.from(data))
             "post_gone" -> data.id("post_id").takeIf { it > 0 }?.let(onPostGone)
             // Someone engaged with one of my posts. This arrives on my own

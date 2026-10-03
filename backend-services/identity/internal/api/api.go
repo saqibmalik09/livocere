@@ -22,6 +22,7 @@ import (
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/profile"
+	"xani.dev/identity/internal/rewards"
 	"xani.dev/identity/internal/roles"
 	"xani.dev/identity/internal/settings"
 	"xani.dev/identity/internal/store"
@@ -45,6 +46,7 @@ type handlers struct {
 	gifts    *media.GiftAssets // nil: gift uploads answer 503
 	levels   *levels.Resolver  // nil: level routes answer 503
 	roles    *roles.Service
+	rewards  *rewards.Service // nil: reward routes answer 503
 	store    *store.Store
 	hub      *live.Hub
 	contacts *contacts.Service // nil: find-friends routes answer 503
@@ -77,6 +79,7 @@ type Deps struct {
 	GiftAssets     *media.GiftAssets
 	Levels         *levels.Resolver
 	Roles          *roles.Service
+	Rewards        *rewards.Service
 	Store          *store.Store
 	Hub            *live.Hub
 	Contacts       *contacts.Service
@@ -94,7 +97,7 @@ func New(d Deps) http.Handler {
 	h := &handlers{
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
 		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, stories: d.Stories, covers: d.LiveCovers,
-		gifts: d.GiftAssets, levels: d.Levels, roles: d.Roles, store: d.Store, hub: d.Hub,
+		gifts: d.GiftAssets, levels: d.Levels, roles: d.Roles, rewards: d.Rewards, store: d.Store, hub: d.Hub,
 		contacts: d.Contacts, ids: d.IDs,
 		mediaBase: d.MediaBase, webBase: strings.TrimRight(d.WebBase, "/"),
 		reconnectGrace: d.ReconnectGrace, metricsToken: strings.TrimSpace(d.MetricsToken),
@@ -632,6 +635,36 @@ func New(d Deps) http.Handler {
 	get("/v1/me/live-time", readLimit, h.authed(h.myLiveTime))
 	get("/v1/me/live-time/days", readLimit, h.authed(h.myLiveTimeDays))
 	get("/v1/me/live-time/sessions", readLimit, h.authed(h.myLiveTimeSessions))
+
+	// ─── live rewards: My Rewards, eligibility, claims; dashboard section ──
+	get("/v1/me/rewards", readLimit, h.authed(h.myRewards))
+	get("/v1/me/rewards/history", readLimit, h.authed(h.myRewardHistory))
+	get("/v1/me/rewards/eligibility", readLimit, h.authed(h.myRewardEligibility))
+	get("/v1/me/rewards/{id}", readLimit, h.authed(h.myRewardDetail))
+	post("/v1/me/rewards/claim", loginLimit, h.authed(h.myRewardClaim))
+	get("/v1/admin/rewards/health", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardHealth)))
+	get("/v1/admin/rewards/stats", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardStats)))
+	get("/v1/admin/rewards/payouts", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardPayouts)))
+	get("/v1/admin/rewards/payouts/{id}", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardDetail)))
+	get("/v1/admin/rewards/search", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardSearch)))
+	get("/v1/admin/rewards/users/{id}", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardUser)))
+	get("/v1/admin/rewards/users/{id}/history", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardUserHistory)))
+	post("/v1/admin/rewards/users/{id}/reevaluate", loginLimit, h.authed(h.requirePerm("reward.reconcile", h.adminRewardReevaluate)))
+	get("/v1/admin/rewards/campaigns", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardCampaigns)))
+	post("/v1/admin/rewards/campaigns", loginLimit, h.authed(h.requirePerm("reward.manage_policy", h.adminRewardCampaignCreate)))
+	get("/v1/admin/rewards/campaigns/{id}", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardCampaign)))
+	patch("/v1/admin/rewards/campaigns/{id}", loginLimit, h.authed(h.requirePerm("reward.manage_policy", h.adminRewardCampaignUpdate)))
+	post("/v1/admin/rewards/campaigns/{id}/versions", loginLimit, h.authed(h.requirePerm("reward.manage_policy", h.adminRewardVersionCreate)))
+	post("/v1/admin/rewards/campaigns/{id}/versions/validate", loginLimit, h.authed(h.requirePerm("reward.manage_policy", h.adminRewardVersionValidate)))
+	del("/v1/admin/rewards/versions/{id}", loginLimit, h.authed(h.requirePerm("reward.manage_policy", h.adminRewardVersionDelete)))
+	post("/v1/admin/rewards/versions/{id}/activate", loginLimit, h.authed(h.requirePerm("reward.manage_policy", h.adminRewardVersionActivate)))
+	post("/v1/admin/rewards/manual", loginLimit, h.authed(h.requirePerm("reward.issue_manual", h.adminRewardManual)))
+	post("/v1/admin/rewards/payouts/{id}/reverse", loginLimit, h.authed(h.requirePerm("reward.issue_manual", h.adminRewardReverse)))
+	get("/v1/admin/rewards/findings", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardFindings)))
+	post("/v1/admin/rewards/findings/{id}/resolve", loginLimit, h.authed(h.requirePerm("reward.resolve", h.adminRewardResolve)))
+	post("/v1/admin/rewards/rebuild", loginLimit, h.authed(h.requirePerm("reward.reconcile", h.adminRewardRebuild)))
+	get("/v1/admin/settings/rewards", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminRewardSettingsGet)))
+	put("/v1/admin/settings/rewards", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminRewardSettingsPut)))
 	// Process counters for a scraper (bearer from METRICS_TOKEN; 404 otherwise).
 	get("/metrics", readLimit, h.metrics)
 

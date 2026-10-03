@@ -132,6 +132,20 @@ type Deps struct {
 	// Time is the verified live-time ledger. Every room and seat write
 	// shares a transaction with it; a live cannot exist without its time row.
 	Time *livetime.Service
+	// Rewards hears "something about this user's live changed" (nil: none).
+	// Hints are fire-and-forget; the reward engine's own sweeper covers a
+	// missed one. Nothing here is on the live-time write path.
+	Rewards Rewards
+}
+
+// Rewards is the narrow surface the room layer needs from the reward
+// engine: a non-blocking hint and the gift-condition inputs for the gift
+// transaction.
+type Rewards interface {
+	Hint(userID int64)
+	// GiftTx returns the business day and dirty settings for a gift at
+	// `now`; day.IsZero() means the engine is off.
+	GiftTx(now time.Time) (day time.Time, mask int, debounce time.Duration)
 }
 
 // Service is the live use-case layer.
@@ -176,6 +190,7 @@ type Service struct {
 	mediaBase string
 	levels    *levels.Resolver
 	push      *push.Dispatcher
+	rewards   Rewards
 	// pk: open battles and pending invites (see pk.go).
 	pk *pkState
 
@@ -188,6 +203,19 @@ type presence struct {
 	seen   int64 // unix ms
 	joined int64 // unix ms, first join — orders the room's people list
 	mode   string
+}
+
+// rewardHint tells the reward engine to look at a user now. Non-blocking;
+// nil-safe; never on the ledger transaction.
+func (s *Service) rewardHint(users ...int64) {
+	if s.rewards == nil {
+		return
+	}
+	for _, u := range users {
+		if u != 0 {
+			s.rewards.Hint(u)
+		}
+	}
 }
 
 // pendingClose is a room end whose database half has not landed yet.
@@ -296,6 +324,7 @@ func New(d Deps) *Service {
 		mediaBase: strings.TrimRight(d.MediaBase, "/"),
 		levels:    d.Levels,
 		push:      d.Push,
+		rewards:   d.Rewards,
 		pk:        newPkState(),
 		stop:      make(chan struct{}), stopped: make(chan struct{}),
 	}
@@ -702,6 +731,7 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 	s.open[r.id] = r
 	s.byHost[host] = r.id
 	s.mu.Unlock()
+	s.rewardHint(host)
 
 	view := s.view(r)
 	s.directory("upsert", view)
@@ -1459,12 +1489,27 @@ func (s *Service) endRow(r *room, reason string) {
 // row of the room closes under the ledger's rules, the room row and the open
 // seat rows are finalised, all in one commit.
 func (s *Service) endRoomTx(ctx context.Context, r *room, reason string, ended time.Time, st store.LiveRoomStats) error {
-	return s.lt.CloseRoom(ctx, r.id, reason, ended, func(ctx context.Context, db store.DB) error {
+	// Who was on the clock, captured before the rows close so the reward
+	// engine is told about every participant (host + seated co-hosts).
+	var users []int64
+	if s.rewards != nil {
+		users = append(users, r.host)
+		for _, o := range s.lt.OpenInRoom(r.id) {
+			if o.UserID != r.host {
+				users = append(users, o.UserID)
+			}
+		}
+	}
+	err := s.lt.CloseRoom(ctx, r.id, reason, ended, func(ctx context.Context, db store.DB) error {
 		if err := s.st.EndLiveRoomTx(ctx, db, r.id, ended, st, reason); err != nil {
 			return err
 		}
 		return s.st.CloseRoomSeatSessionsTx(ctx, db, r.id, ended)
 	})
+	if err == nil {
+		s.rewardHint(users...)
+	}
+	return err
 }
 
 // clearHostOpenRoom finalises a DB-open room so Start can open a new one.

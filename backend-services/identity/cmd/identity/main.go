@@ -36,6 +36,7 @@ import (
 	"xani.dev/identity/internal/migrations"
 	"xani.dev/identity/internal/notify"
 	"xani.dev/identity/internal/profile"
+	"xani.dev/identity/internal/rewards"
 	"xani.dev/identity/internal/roles"
 	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/refdata"
@@ -313,8 +314,20 @@ func serve() error {
 		timeSvc.Shutdown(shutdownCtx, time.Now())
 	}()
 
+	// Live rewards: reads the time ledger, never writes it. Hints from the
+	// room layer are an accelerator; its own sweeper is the guarantee.
+	rewardSvc, err := rewards.New(ctx, rewards.Deps{
+		Store: st, IDs: ids.Next, Settings: cache, Time: timeSvc, Wallets: profiles,
+		Notifier: &rewards.HubNotifier{Store: st, Hub: hub, FCM: pushes, IDs: ids.Next},
+		Instance: timeSvc.InstanceID(),
+	})
+	if err != nil {
+		return fmt.Errorf("live rewards: %w", err)
+	}
+	go rewardSvc.Run(workersCtx)
+
 	liveSvc := broadcast.New(broadcast.Deps{
-		Store: st, Hub: hub, IDs: ids.Next, Rooms: callSvc.Rooms(), Time: timeSvc,
+		Store: st, Hub: hub, IDs: ids.Next, Rooms: callSvc.Rooms(), Time: timeSvc, Rewards: rewardSvc,
 		Wallets: profiles, Policy: cache, MediaBase: cfg.Media.PublicBase, Levels: levelSvc, Push: pushes,
 		Config: broadcast.Config{
 			HLSBase: rtc.LiveHLSBase, SFUViewers: rtc.LiveSFUSeats, MaxGuests: rtc.LiveMaxGuests,
@@ -356,6 +369,7 @@ func serve() error {
 			Games: gamesSvc, Calls: callSvc, Live: liveSvc, Stories: storySvc, LiveCovers: covers, GiftAssets: giftAssets,
 			Store: st, IDs: ids.Next, Hub: hub, MediaBase: cfg.Media.PublicBase, WebBase: cfg.WebBase, Levels: levelSvc,
 			Roles:          rolesSvc,
+			Rewards:        rewardSvc,
 			Contacts:       contactsSvc,
 			ReconnectGrace: time.Duration(rtc.ReconnectGraceSec) * time.Second,
 			MetricsToken:   os.Getenv("METRICS_TOKEN"),

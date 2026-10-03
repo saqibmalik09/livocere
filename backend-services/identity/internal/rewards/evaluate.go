@@ -1,0 +1,758 @@
+package rewards
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"xani.dev/identity/internal/livetime"
+	"xani.dev/identity/internal/store"
+)
+
+// EvalResult is what one evaluation of one user produced.
+type EvalResult struct {
+	At        time.Time
+	Live      bool
+	Counting  bool
+	NextDue   time.Time // earliest projected threshold across campaigns (zero = none)
+	Issued    []store.RewardLedgerRow
+	Blocked   int
+	Reached   int
+	Campaigns []CampaignView
+
+	// Role/mode to presume for a user who is not live right now (the
+	// pre-live sheet asks "if I go live as audio host, am I eligible?").
+	// Zero = host/video.
+	assumeRole, assumeMode int16
+}
+
+// CampaignView is the per-campaign outcome, reused by progress / explain / debugger.
+type CampaignView struct {
+	Campaign    store.RewardCampaign
+	Version     *Policy
+	Period      Period
+	Verified    Verified
+	NextMs      int64
+	RemainingMs int64
+	NextAmount  int64
+	NextAsset   string
+	NextDueAt   time.Time
+	Eligible    bool   // role/mode/conditions pass right now
+	Reason      string // why not, when !Eligible
+	Trail       []LeafState
+	Pending     []store.RewardThreshold
+	Count       int
+	MaxTotal    int
+}
+
+type target struct {
+	campaignID int64
+	per        Period
+}
+
+// EvaluateUser is the single evaluation path for every driver. One
+// authoritative `at` (database clock), one TimeSnapshot, one
+// ConditionSnapshot; every campaign and pending threshold of the user is
+// judged against the same numbers. dryRun computes views without writing.
+func (s *Service) EvaluateUser(ctx context.Context, userID int64, source string, dryRun bool) (*EvalResult, error) {
+	return s.evaluateUser(ctx, userID, source, dryRun, 0, 0)
+}
+
+// EvaluateUserAs is EvaluateUser for a user who is not live yet: the view
+// presumes they go live with assumeRole/assumeMode (0 = host/video). Live
+// users ignore the presumption; the open segment decides.
+func (s *Service) EvaluateUserAs(ctx context.Context, userID int64, source string, dryRun bool, assumeRole, assumeMode int16) (*EvalResult, error) {
+	return s.evaluateUser(ctx, userID, source, dryRun, assumeRole, assumeMode)
+}
+
+func (s *Service) evaluateUser(ctx context.Context, userID int64, source string, dryRun bool, assumeRole, assumeMode int16) (*EvalResult, error) {
+	at, err := s.st.DBNow(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cal := s.time.Calendar()
+	res := &EvalResult{At: at, assumeRole: assumeRole, assumeMode: assumeMode}
+
+	pending, err := s.st.UserPendingThresholds(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	// Targets: the current period of every active campaign plus every
+	// period that still holds an unresolved row. Session campaigns get one
+	// target per session touching today.
+	targets := map[string]target{}
+	spanStart := at
+	addTarget := func(cid int64, per Period) {
+		k := fmt.Sprintf("%d|%s", cid, per.Key)
+		if _, ok := targets[k]; ok {
+			return
+		}
+		targets[k] = target{campaignID: cid, per: per}
+		if per.Start.Before(spanStart) {
+			spanStart = per.Start
+		}
+	}
+	active := s.set.ActiveCampaigns(at)
+	needSessions := false
+	for _, cid := range active {
+		cur := s.set.Current(cid, at)
+		if cur == nil {
+			continue
+		}
+		if cur.PeriodKind == PeriodSession {
+			needSessions = true
+			d := cal.DayOf(at)
+			if dayStart := cal.Start(d.Prev()); dayStart.Before(spanStart) {
+				spanStart = dayStart
+			}
+			continue
+		}
+		addTarget(cid, periodFor(cal, cur.PeriodKind, cur.RollingDays, at))
+	}
+	for _, row := range pending {
+		per, err := ParsePeriodKey(cal, row.PeriodKey)
+		if err != nil {
+			continue
+		}
+		if per.Kind == PeriodSession {
+			needSessions = true
+			continue
+		}
+		addTarget(row.CampaignID, per)
+	}
+	// Lifetime periods read the whole ledger; everything else is bounded.
+	snap, err := buildSnapshot(ctx, s.st, cal, userID, spanStart, at, at)
+	if err != nil {
+		return nil, err
+	}
+	if snap.Overlaps > 0 && !dryRun {
+		s.finding(ctx, store.RewardFinding{Kind: FindSegmentOverlap, Severity: 2, UserID: userID,
+			Detail: jsonb(map[string]any{"clips": snap.Overlaps, "at": at})})
+	}
+	if needSessions {
+		for _, cid := range active {
+			cur := s.set.Current(cid, at)
+			if cur == nil || cur.PeriodKind != PeriodSession {
+				continue
+			}
+			for key, start := range snap.SessionStart {
+				end := snap.SessionEnd[key]
+				if end.Before(cal.Start(cal.DayOf(at).Prev())) {
+					continue
+				}
+				addTarget(cid, sessionPeriod(cal, key, start, end))
+			}
+		}
+		for _, row := range pending {
+			if per, err := ParsePeriodKey(cal, row.PeriodKey); err == nil && per.Kind == PeriodSession {
+				start, ok := snap.SessionStart[per.SessionKey]
+				if !ok {
+					continue
+				}
+				addTarget(row.CampaignID, sessionPeriod(cal, per.SessionKey, start, snap.SessionEnd[per.SessionKey]))
+			}
+		}
+	}
+	res.Live, res.Counting = snap.Open != nil, snap.Counting
+	cs := newConditionSnapshot(s.st, cal, userID, at)
+
+	var liveKey string
+	var liveStart time.Time
+	if snap.Open != nil {
+		liveKey = SessionKey(snap.Open.Role, snap.Open.RoomID, snap.Open.SeatRow)
+		liveStart = snap.SessionStart[liveKey]
+	}
+
+	for _, t := range targets {
+		sessionStart := liveStart
+		if t.per.Kind == PeriodSession {
+			sessionStart = snap.SessionStart[t.per.SessionKey]
+		}
+		v := s.set.Resolve(t.campaignID, t.per.Start, sessionStart, at)
+		view, err := s.evaluateTarget(ctx, snap, cs, t, v, at, source, dryRun, res)
+		if err != nil {
+			return nil, err
+		}
+		if view != nil {
+			res.Campaigns = append(res.Campaigns, *view)
+			if !view.NextDueAt.IsZero() && (res.NextDue.IsZero() || view.NextDueAt.Before(res.NextDue)) {
+				res.NextDue = view.NextDueAt
+			}
+		}
+	}
+	return res, nil
+}
+
+// evaluateTarget judges one campaign in one period.
+func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *ConditionSnapshot, t target, v *Policy, at time.Time, source string, dryRun bool, res *EvalResult) (*CampaignView, error) {
+	cal := cs.cal
+	userID := snap.UserID
+	camp, _ := s.campaign(t.campaignID)
+	view := &CampaignView{Campaign: camp, Version: v, Period: t.per}
+	if v == nil {
+		// No version can decide now: park pending rows with a reason so
+		// nothing is silent, then stop.
+		view.Reason = ReasonPolicyDisabled
+		if dryRun {
+			return view, nil
+		}
+		return view, s.blockPending(ctx, userID, t, ReasonPolicyDisabled, at)
+	}
+	ver := snap.Verified(v, t.per)
+	view.Verified = ver
+	view.MaxTotal = v.MaxTotal
+
+	// Role / mode of the current moment (display + conditions on the open piece).
+	role, mode, live := snap.CurrentRoleMode()
+	if !live {
+		role, mode = RoleHost, ModeVideo
+		if res.assumeRole == RoleHost || res.assumeRole == RoleCohost {
+			role = res.assumeRole
+		}
+		if res.assumeMode == ModeAudio || res.assumeMode == ModeVideo {
+			mode = res.assumeMode
+		}
+	}
+
+	if dryRun {
+		return s.dryRunView(ctx, snap, cs, v, t.per, ver, role, mode, view, at)
+	}
+
+	tx, err := s.st.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	prog, err := s.st.LockRewardProgress(ctx, tx, t.campaignID, userID, t.per.Key)
+	if err != nil {
+		return nil, err
+	}
+	consumed, err := s.st.ConsumedMaxThreshold(ctx, tx, t.campaignID, userID, t.per.Key)
+	if err != nil {
+		return nil, err
+	}
+
+	// 1. Project reached thresholds into state rows (version-owned).
+	deadline := s.deadline(cal, v, t.per, snap)
+	for _, th := range v.ReachedThresholds(consumed, ver.Ms) {
+		reach := snap.ReachedAt(v, t.per, th)
+		if !reach.OK {
+			continue
+		}
+		ins, err := s.st.InsertRewardThreshold(ctx, tx, store.RewardThreshold{
+			ID: s.ids(), CampaignID: t.campaignID, VersionID: v.ID, UserID: userID, PeriodKey: t.per.Key, ThresholdMs: th,
+			LevelNo: v.LevelNo(th), SessionKey: t.per.SessionKey, Status: StReached, FirstReachedAt: reach.At, LastEvaluatedAt: at,
+			VerifiedMsAtReach: ver.Ms, QualificationDeadline: deadline,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if ins {
+			res.Reached++
+			s.metrics.thresholds.WithLabelValues(StReached).Inc()
+		}
+	}
+
+	// 2. Decide every pending row of this period (any version).
+	rows, err := s.st.PendingRewardThresholds(ctx, tx, t.campaignID, userID, t.per.Key)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row.NextEvalAt != nil && row.NextEvalAt.After(at) && (row.QualificationDeadline == nil || row.QualificationDeadline.After(at)) {
+			view.Pending = append(view.Pending, row)
+			continue
+		}
+		pv := s.set.Version(row.VersionID)
+		if pv == nil || (pv.ID != v.ID && v.ChangeBehavior == BehaviorImmediate) {
+			if _, err := s.st.TransitionRewardThreshold(ctx, tx, row.ID, pendingStates, StSuperseded, ReasonVersionSuperseded, nil, nil, nil, at); err != nil {
+				return nil, err
+			}
+			s.metrics.thresholds.WithLabelValues(StSuperseded).Inc()
+			continue
+		}
+		reach := snap.ReachedAt(pv, t.per, row.ThresholdMs)
+		if !reach.OK {
+			// Verified time shrank below the threshold (a corrected
+			// segment). Leave the row pending; the reconciler reports it.
+			view.Pending = append(view.Pending, row)
+			continue
+		}
+		condCS := cs
+		asOf := at
+		if row.QualificationDeadline != nil && at.After(*row.QualificationDeadline) {
+			// Final judgement "as of the deadline": conditions may not use
+			// anything newer than the deadline.
+			asOf = *row.QualificationDeadline
+			condCS = newConditionSnapshot(s.st, cal, userID, asOf)
+		}
+		pass, trail, reason, err := pv.Cond.evaluate(evalInput{ctx: ctx, snap: snap, cs: condCS, pol: pv, per: t.per, ver: ver, role: reach.Role, mode: reach.Mode})
+		if err != nil {
+			return nil, err
+		}
+		state := jsonb(trail)
+		if !pass {
+			if asOf != at {
+				if _, err := s.st.TransitionRewardThreshold(ctx, tx, row.ID, pendingStates, StExpired, ReasonConditionExpired, nil, state, nil, at); err != nil {
+					return nil, err
+				}
+				s.metrics.thresholds.WithLabelValues(StExpired).Inc()
+				continue
+			}
+			if _, err := s.st.TransitionRewardThreshold(ctx, tx, row.ID, pendingStates, StBlocked, reason, row.QualificationDeadline, state, nil, at); err != nil {
+				return nil, err
+			}
+			res.Blocked++
+			s.metrics.thresholds.WithLabelValues(StBlocked).Inc()
+			view.Pending = append(view.Pending, row)
+			continue
+		}
+		out, err := s.issue(ctx, tx, &prog, row, pv, t.per, ver, reach, state, at, source, cal)
+		if err != nil {
+			return nil, err
+		}
+		switch out.kind {
+		case outBlocked:
+			res.Blocked++
+			view.Pending = append(view.Pending, row)
+		case outIssued:
+			res.Issued = append(res.Issued, out.ledger)
+		}
+	}
+	if err := s.st.SaveRewardProgressCounters(ctx, tx, prog); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+
+	// 3. Realtime hint (outside the lock; never evidence).
+	consumedNow := consumed
+	for _, l := range res.Issued {
+		if l.CampaignID == t.campaignID && l.PeriodKey == t.per.Key && l.RequiredMs > consumedNow {
+			consumedNow = l.RequiredMs
+		}
+	}
+	above := ver.Ms
+	if consumedNow > above {
+		above = consumedNow
+	}
+	view.Count = prog.TotalCount
+	view.NextMs = v.NextThreshold(above)
+	if view.NextMs > 0 {
+		view.RemainingMs = view.NextMs - ver.Ms
+		if view.RemainingMs < 0 {
+			view.RemainingMs = 0
+		}
+		view.NextAsset, view.NextAmount, _ = v.Amount(view.NextMs, role)
+		if live && snap.Counting && qualifies(v, piece{Role: role, Mode: mode}) && (v.MaxTotal == 0 || prog.TotalCount < v.MaxTotal) {
+			view.NextDueAt = at.Add(time.Duration(view.RemainingMs) * time.Millisecond)
+		}
+	}
+	var due *time.Time
+	if !view.NextDueAt.IsZero() {
+		d := view.NextDueAt
+		due = &d
+	}
+	var sessStart *time.Time
+	if sessionStart, ok := snap.SessionStart[t.per.SessionKey]; ok {
+		sessStart = &sessionStart
+	}
+	if err := s.st.UpsertRewardProgressHint(ctx, t.campaignID, userID, t.per.Key, v.ID, t.per.SessionKey, sessStart, view.NextMs, due, at); err != nil {
+		slog.Warn("rewards: progress hint", "user", userID, "err", err)
+	}
+	view.Eligible, view.Reason, view.Trail = s.eligibleNow(ctx, snap, cs, v, t.per, ver, role, mode, live)
+	return view, nil
+}
+
+// deadline is the instant after which a blocked threshold gets its final
+// judgement: period end + the version's qualification extension. Open
+// sessions have none yet.
+func (s *Service) deadline(cal livetime.Calendar, v *Policy, per Period, snap *TimeSnapshot) *time.Time {
+	var end time.Time
+	switch per.Kind {
+	case PeriodSession:
+		if snap.Open != nil && SessionKey(snap.Open.Role, snap.Open.RoomID, snap.Open.SeatRow) == per.SessionKey {
+			return nil
+		}
+		end = snap.SessionEnd[per.SessionKey]
+	case PeriodLifetime:
+		return nil
+	default:
+		end = per.End
+	}
+	if end.IsZero() {
+		return nil
+	}
+	d := end.Add(time.Duration(v.QualificationExtensionMs) * time.Millisecond)
+	return &d
+}
+
+func (s *Service) blockPending(ctx context.Context, userID int64, t target, reason string, at time.Time) error {
+	tx, err := s.st.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	rows, err := s.st.PendingRewardThresholds(ctx, tx, t.campaignID, userID, t.per.Key)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if _, err := s.st.TransitionRewardThreshold(ctx, tx, row.ID, pendingStates, StBlocked, reason, nil, nil, nil, at); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// eligibleNow answers "if this person keeps going as they are, will the
+// next threshold pay?" for the HUD and the pre-live sheet.
+func (s *Service) eligibleNow(ctx context.Context, snap *TimeSnapshot, cs *ConditionSnapshot, v *Policy, per Period, ver Verified, role, mode int16, live bool) (bool, string, []LeafState) {
+	if !v.roleAllowed(role) {
+		return false, ReasonRoleNotAllowed, nil
+	}
+	if !qualifies(v, piece{Role: role, Mode: mode}) {
+		return false, ReasonModeNotAllowed, nil
+	}
+	pass, trail, reason, err := v.Cond.evaluate(evalInput{ctx: ctx, snap: snap, cs: cs, pol: v, per: per, ver: ver, role: role, mode: mode})
+	if err != nil {
+		return false, "", nil
+	}
+	return pass, reason, trail
+}
+
+func (s *Service) dryRunView(ctx context.Context, snap *TimeSnapshot, cs *ConditionSnapshot, v *Policy, per Period, ver Verified, role, mode int16, view *CampaignView, at time.Time) (*CampaignView, error) {
+	consumed, err := s.st.ConsumedMaxThreshold(ctx, s.st.Pool(), v.CampaignID, snap.UserID, per.Key)
+	if err != nil {
+		return nil, err
+	}
+	above := ver.Ms
+	if consumed > above {
+		above = consumed
+	}
+	view.NextMs = v.NextThreshold(above)
+	if view.NextMs > 0 {
+		view.RemainingMs = view.NextMs - ver.Ms
+		if view.RemainingMs < 0 {
+			view.RemainingMs = 0
+		}
+		view.NextAsset, view.NextAmount, _ = v.Amount(view.NextMs, role)
+	}
+	rows, err := s.st.RewardThresholdsIn(ctx, v.CampaignID, snap.UserID, per.Key)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		if !terminal(r.Status) && r.Status != StIssued && r.Status != StClaimed && r.Status != StClaimable {
+			view.Pending = append(view.Pending, r)
+		}
+	}
+	if ps, err := s.st.RewardProgressForUser(ctx, snap.UserID); err == nil {
+		for _, p := range ps {
+			if p.CampaignID == v.CampaignID && p.PeriodKey == per.Key {
+				view.Count = p.TotalCount
+			}
+		}
+	}
+	live := snap.Open != nil
+	view.Eligible, view.Reason, view.Trail = s.eligibleNow(ctx, snap, cs, v, per, ver, role, mode, live)
+	return view, nil
+}
+
+type outcomeKind int
+
+const (
+	outBlocked outcomeKind = iota
+	outIssued
+	outDuplicate
+)
+
+type outcome struct {
+	kind   outcomeKind
+	ledger store.RewardLedgerRow
+}
+
+// issue is the only place money is decided. Two valid committed outcomes:
+// the BLOCKED state persisted, or the financial write (ledger + wallet +
+// projections + outbox) persisted. The caller holds the progress row FOR
+// UPDATE; the threshold row is locked here.
+func (s *Service) issue(ctx context.Context, tx store.DB, prog *store.RewardProgress, row store.RewardThreshold, v *Policy, per Period, ver Verified, reach Reach, condState json.RawMessage, at time.Time, source string, cal livetime.Calendar) (outcome, error) {
+	// Counters roll over under the lock: no midnight worker.
+	today := cal.DayOf(at)
+	week := cal.WeekOf(today)
+	month := livetime.MonthOf(today)
+	if prog.DayKey == nil || livetime.DayFromDate(*prog.DayKey) != today {
+		d := today.Date()
+		prog.DayKey, prog.DayCount = &d, 0
+	}
+	if prog.WeekKey == nil || livetime.DayFromDate(*prog.WeekKey) != week {
+		w := week.Date()
+		prog.WeekKey, prog.WeekCount = &w, 0
+	}
+	if prog.MonthKey == nil || livetime.DayFromDate(*prog.MonthKey) != month {
+		m := month.Date()
+		prog.MonthKey, prog.MonthCount = &m, 0
+	}
+
+	block := func(reason string, next time.Time) (outcome, error) {
+		var np *time.Time
+		if !next.IsZero() {
+			np = &next
+		}
+		if row.QualificationDeadline != nil && (np == nil || np.After(*row.QualificationDeadline)) {
+			np = row.QualificationDeadline
+		}
+		if _, err := s.st.TransitionRewardThreshold(ctx, tx, row.ID, pendingStates, StBlocked, reason, np, condState, nil, at); err != nil {
+			return outcome{}, err
+		}
+		s.metrics.thresholds.WithLabelValues(StBlocked).Inc()
+		return outcome{kind: outBlocked}, nil
+	}
+	if v.MaxTotal > 0 && prog.TotalCount >= v.MaxTotal {
+		return block(ReasonMaxTotal, time.Time{})
+	}
+	if v.MaxPerDay > 0 && prog.DayCount >= v.MaxPerDay {
+		return block(ReasonMaxPerDay, cal.End(today))
+	}
+	if v.MaxPerWeek > 0 && prog.WeekCount >= v.MaxPerWeek {
+		return block(ReasonMaxPerWeek, cal.Start(week.AddDays(7)))
+	}
+	if v.MaxPerMonth > 0 && prog.MonthCount >= v.MaxPerMonth {
+		return block(ReasonMaxPerMonth, cal.Start(livetime.NextMonth(month)))
+	}
+	if v.MinIntervalMs > 0 && prog.LastRewardAt != nil {
+		if nxt := prog.LastRewardAt.Add(time.Duration(v.MinIntervalMs) * time.Millisecond); nxt.After(at) {
+			return block(ReasonMinInterval, nxt)
+		}
+	}
+
+	asset, amount, _ := v.Amount(row.ThresholdMs, reach.Role)
+	if amount <= 0 || !validAsset(asset) {
+		return block(ReasonRoleNotAllowed, time.Time{})
+	}
+
+	// reached/blocked → eligible → issued: both steps in this transaction.
+	if row.Status != StEligible {
+		if _, err := s.st.TransitionRewardThreshold(ctx, tx, row.ID, pendingStates, StEligible, "", nil, condState, nil, at); err != nil {
+			return outcome{}, err
+		}
+	}
+
+	evidence := jsonb(map[string]any{
+		"verified_ms": ver.Ms, "required_ms": row.ThresholdMs, "audio_ms": ver.AudioMs, "video_ms": ver.VideoMs,
+		"host_ms": ver.HostMs, "cohost_ms": ver.CohostMs, "historical_ms": ver.HistMs, "session": ver.Session,
+		"reached_at": reach.At.UTC().Format(time.RFC3339Nano), "role": roleName(reach.Role), "mode": modeName(reach.Mode),
+		"mode_rule": v.ModeRule, "time_requirement": v.TimeRequirement, "version_no": v.VersionNo, "period": per.Key,
+		"source": source, "evaluated_at": at.UTC().Format(time.RFC3339Nano),
+	})
+	var periodStart, periodEnd *time.Time
+	if !per.Start.IsZero() {
+		ps := per.Start
+		periodStart = &ps
+	}
+	if !per.End.IsZero() {
+		pe := per.End
+		periodEnd = &pe
+	}
+	ledger := store.RewardLedgerRow{
+		ID: s.ids(), EntryKind: EntryEarn, CampaignID: v.CampaignID, VersionID: v.ID, UserID: row.UserID, ThresholdID: &row.ID,
+		PeriodKind: per.Kind, PeriodKey: per.Key, PeriodStart: periodStart, PeriodEnd: periodEnd, RewardDay: cal.DayOf(reach.At).Date(),
+		SessionKey: per.SessionKey, LevelNo: v.LevelNo(row.ThresholdMs), OccurrenceNo: prog.TotalCount + 1, Role: reach.Role, Mode: v.ModeRule,
+		RequiredMs: row.ThresholdMs, VerifiedMs: ver.Ms, Asset: asset, Amount: amount, Delivery: v.Delivery, Status: LedEarned,
+		IdemKey: IdemKey(v.CampaignID, row.UserID, per.Key, row.ThresholdMs), Evidence: evidence, ConditionsSnapshot: condState,
+		Source: source, EvaluatedAt: at, ThresholdReachedAt: reach.At, EarnedAt: at,
+	}
+	inserted, existing, err := s.st.InsertRewardLedger(ctx, tx, ledger)
+	if err != nil {
+		return outcome{}, err
+	}
+	if !inserted {
+		// Paid under another version or by a racing worker: align the
+		// state row with the money and stop. Never a second credit.
+		s.metrics.duplicates.Inc()
+		to := ledgerToThreshold(existing.Status)
+		if _, err := s.st.TransitionRewardThreshold(ctx, tx, row.ID, []string{StEligible}, to, ReasonDuplicatePrevented, nil, nil, &existing.ID, at); err != nil {
+			return outcome{}, err
+		}
+		return outcome{kind: outDuplicate, ledger: existing}, nil
+	}
+
+	if v.Delivery == DeliveryDirect {
+		bal, applied, err := s.st.ApplyEntryTx(ctx, tx, walletEntry(s.ids(), ledger, "reward:"+fmtID(ledger.ID), store.WalletReward, amount))
+		if err != nil {
+			return outcome{}, err
+		}
+		after := assetBalance(bal, asset)
+		before := after - amount
+		if !applied {
+			before = after
+		}
+		if _, err := s.st.MarkRewardIssued(ctx, tx, ledger.ID, "reward:"+fmtID(ledger.ID), before, after, at); err != nil {
+			return outcome{}, err
+		}
+		ledger.Status, ledger.IssuedAt, ledger.BalanceBefore, ledger.BalanceAfter = LedIssued, &at, &before, &after
+		ref := "reward:" + fmtID(ledger.ID)
+		ledger.WalletEntryRef = &ref
+		if _, err := s.st.TransitionRewardThreshold(ctx, tx, row.ID, []string{StEligible}, StIssued, "", nil, nil, &ledger.ID, at); err != nil {
+			return outcome{}, err
+		}
+		s.metrics.thresholds.WithLabelValues(StIssued).Inc()
+		if err := s.st.BumpRewardDaily(ctx, tx, row.UserID, ledger.RewardDay, asset, store.RewardDailyDelta{Earned: amount, Issued: amount, Count: 1}); err != nil {
+			return outcome{}, err
+		}
+		if err := s.st.BumpRewardPlatformDaily(ctx, tx, ledger.RewardDay, v.CampaignID, asset, store.RewardDailyDelta{Earned: amount, Issued: amount, Count: 1}, 1, 0); err != nil {
+			return outcome{}, err
+		}
+		s.metrics.issueDelay.Observe(at.Sub(reach.At).Seconds())
+	} else {
+		from, until := claimWindow(v, cal, at)
+		if err := s.st.MarkRewardClaimable(ctx, tx, ledger.ID, from, until); err != nil {
+			return outcome{}, err
+		}
+		ledger.Status, ledger.ClaimableFrom, ledger.ClaimableUntil = LedClaimable, from, until
+		if _, err := s.st.TransitionRewardThreshold(ctx, tx, row.ID, []string{StEligible}, StClaimable, "", nil, nil, &ledger.ID, at); err != nil {
+			return outcome{}, err
+		}
+		s.metrics.thresholds.WithLabelValues(StClaimable).Inc()
+		if err := s.st.BumpRewardDaily(ctx, tx, row.UserID, ledger.RewardDay, asset, store.RewardDailyDelta{Earned: amount, Claimable: amount, Count: 1}); err != nil {
+			return outcome{}, err
+		}
+		if err := s.st.BumpRewardPlatformDaily(ctx, tx, ledger.RewardDay, v.CampaignID, asset, store.RewardDailyDelta{Earned: amount, Claimable: amount, Count: 1}, 1, 0); err != nil {
+			return outcome{}, err
+		}
+	}
+	for _, ch := range channelsFor(v) {
+		if err := s.st.InsertRewardOutbox(ctx, tx, s.ids(), ledger.ID, ch); err != nil {
+			return outcome{}, err
+		}
+	}
+	prog.TotalCount++
+	prog.DayCount++
+	prog.WeekCount++
+	prog.MonthCount++
+	prog.LastRewardAt = &at
+	s.metrics.issued.WithLabelValues(source, asset).Inc()
+	return outcome{kind: outIssued, ledger: ledger}, nil
+}
+
+func ledgerToThreshold(ledgerStatus string) string {
+	switch ledgerStatus {
+	case LedIssued:
+		return StIssued
+	case LedClaimable:
+		return StClaimable
+	case LedClaimed:
+		return StClaimed
+	case LedExpired:
+		return StExpired
+	case LedCancelled:
+		return StCancelled
+	}
+	return StIssued
+}
+
+func walletEntry(id int64, l store.RewardLedgerRow, ref string, kind int16, amount int64) store.WalletEntry {
+	e := store.WalletEntry{ID: id, UserID: l.UserID, Kind: kind, Ref: ref, Note: "Live reward"}
+	switch l.Asset {
+	case AssetCoins:
+		e.Coins = amount
+	case AssetDiamonds:
+		e.Diamonds = amount
+	case AssetBeans:
+		e.Beans = amount
+	}
+	return e
+}
+
+func assetBalance(b store.Balance, asset string) int64 {
+	switch asset {
+	case AssetCoins:
+		return b.Coins
+	case AssetDiamonds:
+		return b.Diamonds
+	case AssetBeans:
+		return b.Beans
+	}
+	return 0
+}
+
+func channelsFor(v *Policy) []string {
+	var out []string
+	if v.NotifyPush {
+		out = append(out, ChanPush)
+	}
+	if v.NotifyNotice {
+		out = append(out, ChanNotic)
+	}
+	if v.NotifyLiveToast {
+		out = append(out, ChanToast)
+	}
+	return out
+}
+
+// claimWindow computes [from, until) in the business calendar.
+func claimWindow(v *Policy, cal livetime.Calendar, at time.Time) (*time.Time, *time.Time) {
+	var from, until time.Time
+	switch v.ClaimRule {
+	case ClaimRelative:
+		from = at.Add(time.Duration(v.ClaimAfterMs) * time.Millisecond)
+	case ClaimCalendarDays:
+		d := cal.DayOf(at)
+		for i := 0; i < 62; i++ {
+			if containsDay(v.ClaimDaysOfMonth, int16(d.D)) {
+				break
+			}
+			d = d.Next()
+		}
+		from = cal.Start(d)
+		if from.Before(at) {
+			from = at
+		}
+		until = cal.End(d)
+	case ClaimFixedDates:
+		if v.ClaimFrom != nil {
+			from = *v.ClaimFrom
+		} else {
+			from = at
+		}
+		if v.ClaimUntil != nil {
+			until = *v.ClaimUntil
+		}
+	default:
+		from = at
+	}
+	if v.ClaimExpiresMs > 0 && until.IsZero() {
+		until = from.Add(time.Duration(v.ClaimExpiresMs) * time.Millisecond)
+	}
+	var u *time.Time
+	if !until.IsZero() {
+		u = &until
+	}
+	return &from, u
+}
+
+func containsDay(days []int16, d int16) bool {
+	for _, x := range days {
+		if x == d {
+			return true
+		}
+	}
+	return false
+}
+
+func jsonb(v any) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil || len(b) == 0 {
+		return json.RawMessage(`{}`)
+	}
+	return b
+}
+
+func fmtID(id int64) string { return fmt.Sprintf("%d", id) }
+
+var errNotLive = errors.New("rewards: not live")

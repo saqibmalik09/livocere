@@ -89,6 +89,15 @@ object LiveFeed {
     /** Inbox notifications tab: moderation and product notices. */
     val notices: SharedFlow<NoticeData> = _notices
 
+    private val _rewards = MutableSharedFlow<RewardToast>(
+        replay = 0,
+        extraBufferCapacity = 16,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /** A live-time reward landed: the HUD toast and My Rewards refresh. Dedupe on ledgerId. */
+    val rewards: SharedFlow<RewardToast> = _rewards
+
     /** Connection state, so the thread header can say "Connecting…" honestly. */
     private val _connected = kotlinx.coroutines.flow.MutableStateFlow(false)
     val connected: kotlinx.coroutines.flow.StateFlow<Boolean> = _connected
@@ -184,6 +193,7 @@ object LiveFeed {
                         onAccess = { scope.launch { Xani.session.resync() } },
                         // Admin toggled a released version: re-check this build's gate.
                         onVersion = { scope.launch { AppGate.refresh() } },
+                        onReward = { _rewards.tryEmit(it) },
                     )
                 } finally {
                     _connected.value = false

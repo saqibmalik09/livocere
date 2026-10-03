@@ -6,6 +6,7 @@ import { Button } from '../ui/Button'
 import { Field, TextArea } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
 import { SettingsLiveTime } from './SettingsLiveTime'
+import { SettingsRewards } from './SettingsRewards'
 
 type FcmStatus = {
   configured: boolean
@@ -75,6 +76,7 @@ export function SettingsPage() {
       <Route path="firebase" element={<SettingsFirebase />} />
       <Route path="referrals" element={<SettingsReferrals />} />
       <Route path="live-time" element={<SettingsLiveTime />} />
+      <Route path="rewards" element={<SettingsRewards />} />
       <Route path="*" element={<SettingsHub />} />
     </Routes>
   )
@@ -85,6 +87,7 @@ function SettingsHub() {
   const [webOn, setWebOn] = useState(false)
   const [appName, setAppName] = useState('')
   const [liveDay, setLiveDay] = useState('')
+  const [rewardsOn, setRewardsOn] = useState<boolean | null>(null)
 
   useEffect(() => {
     void (async () => {
@@ -97,6 +100,10 @@ function SettingsHub() {
     void (async () => {
       const r = await get<{ day_tz: string; day_start: string }>('/v1/admin/settings/live-time')
       if (r.ok) setLiveDay(`${r.data.day_tz} · ${r.data.day_start}`)
+    })()
+    void (async () => {
+      const r = await get<{ enabled: boolean }>('/v1/admin/settings/rewards')
+      if (r.ok) setRewardsOn(!!r.data.enabled)
     })()
   }, [])
 
@@ -130,6 +137,11 @@ function SettingsHub() {
           <strong>Live time day</strong>
           <span>Timezone and start time of the accounting day for hosts&apos; live time.</span>
           <em>{liveDay || 'UTC · 00:00'}</em>
+        </Link>
+        <Link to="/settings/rewards" className="settings-hub-card">
+          <strong>Live rewards engine</strong>
+          <span>Master switch and worker timings for live-time rewards. Rules live in Live rewards → Campaigns.</span>
+          <em>{rewardsOn === null ? 'Open →' : rewardsOn ? 'Enabled' : 'Disabled'}</em>
         </Link>
       </div>
     </div>

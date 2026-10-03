@@ -48,6 +48,13 @@ type SendGiftInput struct {
 	// PlatformID receives the remainder as a ledger row; 0 = record the cut
 	// on the gift row only (no account to book it to yet).
 	PlatformID int64
+	// RewardDay is the live-reward business day of this gift (zero: the
+	// reward engine is off and nothing extra is written). RewardDirtyMask
+	// marks which condition fields changed; RewardDebounce delays the
+	// re-evaluation so a gift storm is one evaluation.
+	RewardDay       time.Time
+	RewardDirtyMask int
+	RewardDebounce  time.Duration
 }
 
 // SendGiftResult is what the caller renders and broadcasts.
@@ -195,6 +202,23 @@ func (s *Store) SendGift(ctx context.Context, in SendGiftInput) (SendGiftResult,
 	totals, err := bumpGiftTotals(ctx, tx, in.SenderID, in.ReceiverID, total, g.CreatedAt)
 	if err != nil {
 		return SendGiftResult{}, err
+	}
+
+	// 6. Live-reward gift conditions: the day cache and the dirty marker ride
+	// the same transaction so a gift can never be counted without being
+	// paid, or paid without the reward engine hearing about it. RewardDay is
+	// the business-calendar day supplied by the caller; zero = not enabled.
+	if !in.RewardDay.IsZero() && total > 0 {
+		if err := BumpRewardGiftMetrics(ctx, tx, in.SenderID, in.ReceiverID, total, in.RewardDay); err != nil {
+			return SendGiftResult{}, err
+		}
+		if in.RewardDirtyMask != 0 {
+			for _, uid := range []int64{in.ReceiverID, in.SenderID} {
+				if err := MarkRewardDirty(ctx, tx, uid, in.RewardDirtyMask, in.RewardDebounce); err != nil {
+					return SendGiftResult{}, err
+				}
+			}
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {

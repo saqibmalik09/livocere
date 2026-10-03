@@ -1,0 +1,437 @@
+package rewards
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"xani.dev/identity/internal/store"
+)
+
+// ValidationError is returned for a policy the editor must fix. Field is
+// the editor control, Msg the sentence shown beside it.
+type ValidationError struct {
+	Field string `json:"field"`
+	Msg   string `json:"msg"`
+}
+
+func (e ValidationError) Error() string { return e.Field + ": " + e.Msg }
+
+func verr(field, format string, a ...any) error {
+	return ValidationError{Field: field, Msg: fmt.Sprintf(format, a...)}
+}
+
+// Validate checks a version against the vocabulary and the operator
+// limits in settings. It is the only gate between the editor and the
+// engine: an active version is always valid under the code running.
+func (s *Service) Validate(v *store.RewardVersion) error {
+	if len(v.EligibleRoles) == 0 {
+		return verr("eligible_roles", "choose at least one role")
+	}
+	for _, r := range v.EligibleRoles {
+		if r != RoleHost && r != RoleCohost {
+			return verr("eligible_roles", "unknown role %d", r)
+		}
+	}
+	switch v.ModeRule {
+	case ModeRuleAudio, ModeRuleVideo, ModeRuleCombined, ModeRuleEither, ModeRuleEach:
+	default:
+		return verr("mode_rule", "unknown mode rule %q", v.ModeRule)
+	}
+	switch v.TimeRequirement {
+	case TimeAccumulated, TimeSingleSession:
+	case TimeAccumulatedMinSes:
+		if v.MinSessionMs < 60_000 {
+			return verr("min_session_ms", "minimum session must be at least 1 minute")
+		}
+	default:
+		return verr("time_requirement", "unknown time requirement %q", v.TimeRequirement)
+	}
+	switch v.PeriodKind {
+	case PeriodSession, PeriodDay, PeriodWeek, PeriodMonth, PeriodLifetime:
+	case PeriodRolling:
+		maxDays := s.settings.Int(KeyRollingMaxDays, 30)
+		if v.RollingDays < 2 || v.RollingDays > maxDays {
+			return verr("rolling_days", "rolling window must be 2..%d days", maxDays)
+		}
+	default:
+		return verr("period_kind", "unknown period %q", v.PeriodKind)
+	}
+	if v.TimeRequirement == TimeSingleSession && v.PeriodKind != PeriodSession {
+		return verr("time_requirement", "single_session requires the session period")
+	}
+	if v.PeriodKind == PeriodSession && v.TimeRequirement != TimeSingleSession {
+		return verr("period_kind", "the session period requires single_session")
+	}
+	if v.IncludeHistorical && v.PeriodKind == PeriodSession {
+		return verr("include_historical", "historical time has no meaning for session rewards")
+	}
+	switch v.RewardMode {
+	case RewardFixedLevels:
+		if len(v.Levels) == 0 {
+			return verr("levels", "add at least one level")
+		}
+		if max := s.settings.Int(KeyMaxLevels, 20); len(v.Levels) > max {
+			return verr("levels", "at most %d levels", max)
+		}
+		sort.Slice(v.Levels, func(i, j int) bool { return v.Levels[i].ThresholdMs < v.Levels[j].ThresholdMs })
+		for i := range v.Levels {
+			l := &v.Levels[i]
+			l.LevelNo = i + 1
+			if l.ThresholdMs < 60_000 {
+				return verr(fmt.Sprintf("levels[%d].threshold_ms", i), "threshold must be at least 1 minute")
+			}
+			if i > 0 && l.ThresholdMs == v.Levels[i-1].ThresholdMs {
+				return verr(fmt.Sprintf("levels[%d].threshold_ms", i), "duplicate threshold")
+			}
+			if !validAsset(l.Asset) {
+				return verr(fmt.Sprintf("levels[%d].asset", i), "unknown asset %q", l.Asset)
+			}
+			if l.Amount <= 0 {
+				return verr(fmt.Sprintf("levels[%d].amount", i), "amount must be positive")
+			}
+			if l.AmountCohost != nil && *l.AmountCohost < 0 {
+				return verr(fmt.Sprintf("levels[%d].amount_cohost", i), "co-host amount cannot be negative")
+			}
+		}
+		v.RepeatIntervalMs, v.RepeatAmount, v.RepeatAsset, v.RepeatAmountCohost = 0, 0, "", nil
+	case RewardRepeating:
+		if v.RepeatIntervalMs < 60_000 {
+			return verr("repeat_interval_ms", "interval must be at least 1 minute")
+		}
+		if !validAsset(v.RepeatAsset) {
+			return verr("repeat_asset", "unknown asset %q", v.RepeatAsset)
+		}
+		if v.RepeatAmount <= 0 {
+			return verr("repeat_amount", "amount must be positive")
+		}
+		if v.MaxTotal == 0 && v.MaxPerDay == 0 && v.PeriodKind == PeriodLifetime {
+			return verr("max_total", "a lifetime repeating reward needs a total or daily cap")
+		}
+		v.Levels = nil
+	default:
+		return verr("reward_mode", "unknown reward mode %q", v.RewardMode)
+	}
+	for f, n := range map[string]int{"max_total": v.MaxTotal, "max_per_day": v.MaxPerDay, "max_per_week": v.MaxPerWeek, "max_per_month": v.MaxPerMonth, "claim_max_per_day": v.ClaimMaxPerDay} {
+		if n < 0 {
+			return verr(f, "cannot be negative")
+		}
+	}
+	if v.MinIntervalMs < 0 || v.QualificationExtensionMs < 0 || v.ClaimAfterMs < 0 || v.ClaimExpiresMs < 0 {
+		return verr("min_interval_ms", "durations cannot be negative")
+	}
+	if v.QualificationExtensionMs > 7*24*3600*1000 {
+		return verr("qualification_extension_ms", "extension is at most 7 days")
+	}
+	switch v.Delivery {
+	case DeliveryDirect:
+		v.ClaimRule = ClaimImmediate
+	case DeliveryClaim:
+		switch v.ClaimRule {
+		case ClaimImmediate, ClaimRelative:
+		case ClaimCalendarDays:
+			if len(v.ClaimDaysOfMonth) == 0 {
+				return verr("claim_days_of_month", "choose at least one day")
+			}
+			for _, d := range v.ClaimDaysOfMonth {
+				if d < 1 || d > 31 {
+					return verr("claim_days_of_month", "days are 1..31")
+				}
+			}
+		case ClaimFixedDates:
+			if v.ClaimFrom == nil {
+				return verr("claim_from", "a start date is required")
+			}
+			if v.ClaimUntil != nil && !v.ClaimUntil.After(*v.ClaimFrom) {
+				return verr("claim_until", "must be after the start")
+			}
+		default:
+			return verr("claim_rule", "unknown claim rule %q", v.ClaimRule)
+		}
+	default:
+		return verr("delivery", "unknown delivery %q", v.Delivery)
+	}
+	switch v.ChangeBehavior {
+	case "":
+		v.ChangeBehavior = BehaviorNewPeriods
+	case BehaviorNewPeriods, BehaviorNewSessions, BehaviorImmediate:
+	default:
+		return verr("change_behavior", "unknown behaviour %q", v.ChangeBehavior)
+	}
+	cond, err := parseConditions(v.Conditions)
+	if err != nil {
+		return verr("conditions", "%s", err.Error())
+	}
+	types := map[string]bool{}
+	cond.typesIn(types)
+	v.ConditionTypes = v.ConditionTypes[:0]
+	for t := range types {
+		v.ConditionTypes = append(v.ConditionTypes, t)
+	}
+	sort.Strings(v.ConditionTypes)
+	if len(v.Conditions) == 0 {
+		v.Conditions = json.RawMessage(`{}`)
+	}
+	v.NotifyTitle = strings.TrimSpace(v.NotifyTitle)
+	v.NotifyBody = strings.TrimSpace(v.NotifyBody)
+	return nil
+}
+
+// CreateCampaign makes a disabled campaign shell. Versions are added separately.
+func (s *Service) CreateCampaign(ctx context.Context, actor int64, name, description string) (store.RewardCampaign, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 80 {
+		return store.RewardCampaign{}, verr("name", "1..80 characters")
+	}
+	c := store.RewardCampaign{ID: s.ids(), Name: name, Description: strings.TrimSpace(description), Status: "disabled", CreatedBy: actor}
+	if err := s.st.InsertRewardCampaign(ctx, c); err != nil {
+		return store.RewardCampaign{}, err
+	}
+	s.audit(ctx, actor, c.ID, 0, "campaign.create", nil, c)
+	return c, s.Reload(ctx)
+}
+
+// UpdateCampaign renames / describes. Status changes go through
+// SetCampaignStatus so the version window closes correctly.
+func (s *Service) UpdateCampaign(ctx context.Context, actor, id int64, name, description string) error {
+	before, err := s.st.GetRewardCampaign(ctx, id)
+	if err != nil {
+		return err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 80 {
+		return verr("name", "1..80 characters")
+	}
+	if err := s.st.UpdateRewardCampaign(ctx, s.st.Pool(), id, name, strings.TrimSpace(description), before.Status); err != nil {
+		return err
+	}
+	s.audit(ctx, actor, id, 0, "campaign.update", before, map[string]string{"name": name, "description": description})
+	return s.Reload(ctx)
+}
+
+// SetCampaignStatus: active ↔ disabled, → archived. Disabling closes the
+// active version's window at the database clock so periods already
+// started keep their version and new ones get POLICY_DISABLED.
+func (s *Service) SetCampaignStatus(ctx context.Context, actor, id int64, status string) error {
+	before, err := s.st.GetRewardCampaign(ctx, id)
+	if err != nil {
+		return err
+	}
+	switch status {
+	case "disabled", "archived":
+	case "active":
+		return verr("status", "activate a version to enable the campaign")
+	default:
+		return verr("status", "unknown status %q", status)
+	}
+	if before.Status == "archived" {
+		return verr("status", "archived campaigns are read-only")
+	}
+	at, err := s.st.DBNow(ctx)
+	if err != nil {
+		return err
+	}
+	tx, err := s.st.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := s.st.RetireActiveRewardVersion(ctx, tx, id, at); err != nil {
+		return err
+	}
+	if err := s.st.UpdateRewardCampaign(ctx, tx, id, before.Name, before.Description, status); err != nil {
+		return err
+	}
+	if err := s.st.InsertRewardAudit(ctx, tx, s.ids(), actor, id, 0, "campaign.status", before.Status, status); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	return s.Reload(ctx)
+}
+
+// SaveDraft validates and stores a new draft version (drafts are
+// immutable once activated; editing means a new draft).
+func (s *Service) SaveDraft(ctx context.Context, actor int64, v store.RewardVersion) (store.RewardVersion, error) {
+	if _, err := s.st.GetRewardCampaign(ctx, v.CampaignID); err != nil {
+		return store.RewardVersion{}, err
+	}
+	if err := s.Validate(&v); err != nil {
+		return store.RewardVersion{}, err
+	}
+	no, err := s.st.NextRewardVersionNo(ctx, v.CampaignID)
+	if err != nil {
+		return store.RewardVersion{}, err
+	}
+	v.ID, v.VersionNo, v.Status, v.CreatedBy = s.ids(), no, "validated", actor
+	v.EffectiveFrom, v.EffectiveTo, v.ActivatedAt, v.ActivatedBy = nil, nil, nil, nil
+	for i := range v.Levels {
+		v.Levels[i].ID = s.ids()
+		v.Levels[i].VersionID = v.ID
+	}
+	tx, err := s.st.Begin(ctx)
+	if err != nil {
+		return store.RewardVersion{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := s.st.InsertRewardVersion(ctx, tx, v); err != nil {
+		return store.RewardVersion{}, err
+	}
+	if err := s.st.InsertRewardAudit(ctx, tx, s.ids(), actor, v.CampaignID, v.ID, "version.draft", nil, v); err != nil {
+		return store.RewardVersion{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return store.RewardVersion{}, err
+	}
+	return v, nil
+}
+
+// DeleteDraft removes a never-activated version.
+func (s *Service) DeleteDraft(ctx context.Context, actor, id int64) error {
+	v, err := s.st.GetRewardVersion(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := s.st.DeleteRewardDraftVersion(ctx, id); err != nil {
+		return err
+	}
+	s.audit(ctx, actor, v.CampaignID, id, "version.delete", v, nil)
+	return nil
+}
+
+// Activate makes a validated version the campaign's active one from the
+// database clock (or a future instant). Behaviour and reset are chosen at
+// activation. The campaign becomes active. Limits are enforced here.
+func (s *Service) Activate(ctx context.Context, actor, versionID int64, from *time.Time, behavior string, reset bool) error {
+	v, err := s.st.GetRewardVersion(ctx, versionID)
+	if err != nil {
+		return err
+	}
+	if v.Status != "validated" && v.Status != "draft" {
+		return verr("status", "only a validated draft can be activated")
+	}
+	// Re-validate under the running vocabulary: the draft may predate a deploy.
+	if err := s.Validate(&v); err != nil {
+		return err
+	}
+	switch behavior {
+	case "":
+		behavior = BehaviorNewPeriods
+	case BehaviorNewPeriods, BehaviorNewSessions, BehaviorImmediate:
+	default:
+		return verr("change_behavior", "unknown behaviour %q", behavior)
+	}
+	camp, err := s.st.GetRewardCampaign(ctx, v.CampaignID)
+	if err != nil {
+		return err
+	}
+	if camp.Status == "archived" {
+		return verr("status", "archived campaigns are read-only")
+	}
+	if camp.Status != "active" {
+		n, err := s.st.CountActiveRewardCampaigns(ctx)
+		if err != nil {
+			return err
+		}
+		if max := s.settings.Int(KeyMaxActiveCampaigns, 50); n >= max {
+			return verr("campaign", "at most %d active campaigns", max)
+		}
+	}
+	at, err := s.st.DBNow(ctx)
+	if err != nil {
+		return err
+	}
+	eff := at
+	if from != nil && from.After(at) {
+		eff = *from
+	}
+	tx, err := s.st.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := s.st.ActivateRewardVersion(ctx, tx, v.CampaignID, versionID, actor, eff, behavior, reset); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return verr("status", "version is no longer activatable")
+		}
+		return err
+	}
+	if err := s.st.InsertRewardAudit(ctx, tx, s.ids(), actor, v.CampaignID, versionID, "version.activate",
+		map[string]any{"campaign_status": camp.Status}, map[string]any{"effective_from": eff, "behavior": behavior, "reset": reset}); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	return s.Reload(ctx)
+}
+
+func (s *Service) audit(ctx context.Context, actor, campaign, version int64, action string, before, after any) {
+	if err := s.st.InsertRewardAudit(ctx, s.st.Pool(), s.ids(), actor, campaign, version, action, before, after); err != nil {
+		// Audit is append-only evidence; a failure is logged by the store caller.
+		_ = err
+	}
+}
+
+// Simulate judges a hypothetical input against a version without touching
+// the database: the editor's "what would this pay?" panel.
+type SimInput struct {
+	Role        int16 `json:"role"`
+	AudioMs     int64 `json:"audio_ms"`
+	VideoMs     int64 `json:"video_ms"`
+	SessionMs   int64 `json:"session_ms"`
+	AlreadyPaid int64 `json:"already_paid_ms"` // consumed max
+}
+
+type SimOutput struct {
+	Verified   int64   `json:"verified_ms"`
+	Thresholds []int64 `json:"thresholds_reached"`
+	Amounts    []struct {
+		ThresholdMs int64  `json:"threshold_ms"`
+		Asset       string `json:"asset"`
+		Amount      int64  `json:"amount"`
+	} `json:"amounts"`
+	NextMs int64  `json:"next_threshold_ms"`
+	Reason string `json:"reason,omitempty"`
+}
+
+func Simulate(v store.RewardVersion, in SimInput) (SimOutput, error) {
+	p, err := newPolicy(v, store.RewardCampaign{Status: "active"})
+	if err != nil {
+		return SimOutput{}, err
+	}
+	var out SimOutput
+	if !p.roleAllowed(in.Role) {
+		out.Reason = ReasonRoleNotAllowed
+		return out, nil
+	}
+	ver := Verified{AudioMs: in.AudioMs, VideoMs: in.VideoMs}
+	ver.Ms = p.scalar(in.AudioMs, in.VideoMs)
+	if v.TimeRequirement == TimeSingleSession {
+		ver.Ms = in.SessionMs
+	}
+	out.Verified = ver.Ms
+	out.Thresholds = p.ReachedThresholds(in.AlreadyPaid, ver.Ms)
+	for _, th := range out.Thresholds {
+		asset, amt, _ := p.Amount(th, in.Role)
+		out.Amounts = append(out.Amounts, struct {
+			ThresholdMs int64  `json:"threshold_ms"`
+			Asset       string `json:"asset"`
+			Amount      int64  `json:"amount"`
+		}{th, asset, amt})
+	}
+	above := ver.Ms
+	if in.AlreadyPaid > above {
+		above = in.AlreadyPaid
+	}
+	out.NextMs = p.NextThreshold(above)
+	if len(out.Thresholds) == 0 && out.NextMs > 0 {
+		out.Reason = ReasonTimeNotReached
+	}
+	return out, nil
+}

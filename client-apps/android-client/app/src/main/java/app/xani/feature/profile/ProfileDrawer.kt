@@ -204,6 +204,9 @@ internal fun ProfileDrawer(
                 DrawerRow(copy.t(Copy.MyLiveTitle), copy.t(Copy.ProfileLiveCenter), iconTint = ProfileTokens.Accent, iconBg = ProfileTokens.AccentSoft, onClick = { onAction("live") }) {
                     ProfileIco.Path("M15 10l4.553-2.069A1 1 0 0121 8.845v6.31a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z", ProfileTokens.Accent)
                 }
+                DrawerRow(copy.t(Copy.RewardsTitle), copy.t(Copy.RewardsLiveTime), iconTint = Color(0xFFD97706), iconBg = Color(0x14F59E0B), onClick = { onAction("rewards") }) {
+                    ProfileIco.Path("M12 15l-3.5 2 .9-4L6 10.3l4.1-.4L12 6l1.9 3.9 4.1.4-3.4 2.7.9 4zM4 4h16v3H4zM5 7h14v13H5z", Color(0xFFD97706))
+                }
 
                 Box(Modifier.fillMaxWidth().padding(top = rdp(4)).height(rdp(1)).background(ProfileTokens.RowLine))
                 SectionLabel(copy.t(Copy.ProfileDrawerSettings))

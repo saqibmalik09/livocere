@@ -244,7 +244,7 @@ export function fmtMs(ms: number, opts: { seconds?: boolean } = {}): string {
   return `${m}m`
 }
 
-function fmtClock(iso?: string): string {
+export function fmtClock(iso?: string): string {
   if (!iso) return '—'
   const d = new Date(iso)
   return d.toLocaleString(undefined, { hour12: false })
@@ -262,7 +262,7 @@ function fmtAgo(iso: string, now: number): string {
   return `${Math.floor(d / 3_600_000)}h ago`
 }
 
-function displayName(h: { full_name?: string; username?: string }): string {
+export function displayName(h: { full_name?: string; username?: string }): string {
   return h.full_name || (h.username ? `@${h.username}` : '')
 }
 
@@ -285,7 +285,7 @@ function liveMs(verified: number, counting: boolean, asOf: string, serverNow: nu
 
 // ─── shared bits ─────────────────────────────────────────────────────────────
 
-function Avatar({ url, name, size = 28 }: { url?: string; name: string; size?: number }) {
+export function Avatar({ url, name, size = 28 }: { url?: string; name: string; size?: number }) {
   const { mediaBase } = useAuth()
   const src = url ? mediaUrl(mediaBase, url) : ''
   return src ? (
@@ -310,7 +310,7 @@ function Avatar({ url, name, size = 28 }: { url?: string; name: string; size?: n
   )
 }
 
-function Stat({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: 'live' | 'warn' }) {
+export function Stat({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: 'live' | 'warn' }) {
   return (
     <div
       style={{
@@ -387,7 +387,7 @@ function CalendarLine({ cal }: { cal?: Calendar }) {
 }
 
 /** Date range picker driven by ?from=&to= in the URL. */
-function RangeBar({ from, to, today }: { from: string; to: string; today?: string }) {
+export function RangeBar({ from, to, today }: { from: string; to: string; today?: string }) {
   const [params, setParams] = useSearchParams()
   const [f, setF] = useState(from)
   const [t, setT] = useState(to)

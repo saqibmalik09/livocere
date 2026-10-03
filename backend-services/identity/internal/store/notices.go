@@ -16,6 +16,16 @@ type UserNotice struct {
 	CreatedAt time.Time
 }
 
+// InsertUserNoticeIdem writes one notice; a row with the same id already
+// present is left alone (retry-safe for outbox deliveries).
+func (s *Store) InsertUserNoticeIdem(ctx context.Context, n UserNotice) error {
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO user_notices (id, user_id, kind, title, body, ref_id) VALUES ($1, $2, $3, $4, $5, $6)
+		 ON CONFLICT (id) DO NOTHING`,
+		n.ID, n.UserID, n.Kind, n.Title, n.Body, n.RefID)
+	return err
+}
+
 // InsertUserNotice writes one notice.
 func (s *Store) InsertUserNotice(ctx context.Context, n UserNotice) error {
 	_, err := s.pool.Exec(ctx,

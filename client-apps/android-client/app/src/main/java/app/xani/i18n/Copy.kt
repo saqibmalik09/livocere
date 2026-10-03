@@ -304,6 +304,61 @@ class Copy(private val lang: String) {
         const val MyLiveReasonOther = "mylive.reason_other"
         const val MyLiveLoadFailed = "mylive.load_failed"
         const val MyLiveOlder = "mylive.older"
+        const val MyLiveRewards = "mylive.rewards"
+        const val RewardsTitle = "rewards.title"
+        const val RewardsToday = "rewards.today"
+        const val RewardsWeek = "rewards.week"
+        const val RewardsMonth = "rewards.month"
+        const val RewardsAll = "rewards.all"
+        const val RewardsLiveTime = "rewards.live_time"
+        const val RewardsAdded = "rewards.added"
+        const val RewardsPending = "rewards.pending"
+        const val RewardsClaimable = "rewards.claimable"
+        const val RewardsClaim = "rewards.claim"
+        const val RewardsClaimed = "rewards.claimed"
+        const val RewardsClaimWaiting = "rewards.claim_waiting"
+        const val RewardsClaimOpens = "rewards.claim_opens"
+        const val RewardsByDay = "rewards.by_day"
+        const val RewardsHistory = "rewards.history"
+        const val RewardsEmpty = "rewards.empty"
+        const val RewardsEmptyRange = "rewards.empty_range"
+        const val RewardsLoadFailed = "rewards.load_failed"
+        const val RewardsOlder = "rewards.older"
+        const val RewardsFilterAll = "rewards.filter_all"
+        const val RewardsStatusPending = "rewards.status_pending"
+        const val RewardsStatusAdded = "rewards.status_added"
+        const val RewardsStatusClaimable = "rewards.status_claimable"
+        const val RewardsStatusClaimed = "rewards.status_claimed"
+        const val RewardsStatusExpired = "rewards.status_expired"
+        const val RewardsStatusCancelled = "rewards.status_cancelled"
+        const val RewardsCompletedAt = "rewards.completed_at"
+        const val RewardsAddedAt = "rewards.added_at"
+        const val RewardsBalance = "rewards.balance"
+        const val RewardsRequired = "rewards.required"
+        const val RewardsVerified = "rewards.verified"
+        const val RewardsDay = "rewards.day"
+        const val RewardsRole = "rewards.role"
+        const val RewardsTimeline = "rewards.timeline"
+        const val RewardsDetail = "rewards.detail"
+        const val RewardsNoRewardsDay = "rewards.no_rewards_day"
+        const val RewardsDayNote = "rewards.day_note"
+        const val RewardsOff = "rewards.off"
+        const val RewardsEligible = "rewards.eligible"
+        const val RewardsEligibleNext = "rewards.eligible_next"
+        const val RewardsEligibleDone = "rewards.eligible_done"
+        const val RewardsNotEligible = "rewards.not_eligible"
+        const val RewardsNotEligibleRole = "rewards.not_eligible_role"
+        const val RewardsNotEligibleCondition = "rewards.not_eligible_condition"
+        const val RewardsNotEligibleLimit = "rewards.not_eligible_limit"
+        const val RewardsNotEligibleNone = "rewards.not_eligible_none"
+        const val RewardsHudNext = "rewards.hud_next"
+        const val RewardsHudEarned = "rewards.hud_earned"
+        const val RewardsToastAdded = "rewards.toast_added"
+        const val RewardsToastClaimable = "rewards.toast_claimable"
+        const val RewardsToastPending = "rewards.toast_pending"
+        const val RewardsLevels = "rewards.levels"
+        const val RewardsConditions = "rewards.conditions"
+        const val RewardsPendingWhy = "rewards.pending_why"
         const val LiveNoneLive = "live.none_live"
         const val LiveNoneLiveSub = "live.none_live_sub"
         const val LiveWatching = "live.watching"
@@ -1342,6 +1397,61 @@ private val En = mapOf(
     Copy.MyLiveReasonOther to "{r}",
     Copy.MyLiveLoadFailed to "Couldn't load your live time.",
     Copy.MyLiveOlder to "Earlier days",
+    Copy.MyLiveRewards to "Rewards",
+    Copy.RewardsTitle to "My Rewards",
+    Copy.RewardsToday to "Today",
+    Copy.RewardsWeek to "Week",
+    Copy.RewardsMonth to "Month",
+    Copy.RewardsAll to "All",
+    Copy.RewardsLiveTime to "Live time",
+    Copy.RewardsAdded to "Added to balance",
+    Copy.RewardsPending to "Pending",
+    Copy.RewardsClaimable to "Ready to claim",
+    Copy.RewardsClaim to "Claim {amt}",
+    Copy.RewardsClaimed to "{amt} added to your balance",
+    Copy.RewardsClaimWaiting to "{amt} waiting for its claim window",
+    Copy.RewardsClaimOpens to "opens {t}",
+    Copy.RewardsByDay to "By day",
+    Copy.RewardsHistory to "History",
+    Copy.RewardsEmpty to "No rewards yet. Go live and your time on air earns them.",
+    Copy.RewardsEmptyRange to "No rewards in this period.",
+    Copy.RewardsLoadFailed to "Couldn't load your rewards.",
+    Copy.RewardsOlder to "Earlier rewards",
+    Copy.RewardsFilterAll to "All",
+    Copy.RewardsStatusPending to "Pending",
+    Copy.RewardsStatusAdded to "Added",
+    Copy.RewardsStatusClaimable to "Claimable",
+    Copy.RewardsStatusClaimed to "Claimed",
+    Copy.RewardsStatusExpired to "Expired",
+    Copy.RewardsStatusCancelled to "Cancelled",
+    Copy.RewardsCompletedAt to "Completed at",
+    Copy.RewardsAddedAt to "Added at",
+    Copy.RewardsBalance to "Balance",
+    Copy.RewardsRequired to "Required",
+    Copy.RewardsVerified to "Verified",
+    Copy.RewardsDay to "Reward day",
+    Copy.RewardsRole to "As",
+    Copy.RewardsTimeline to "Timeline",
+    Copy.RewardsDetail to "Reward",
+    Copy.RewardsNoRewardsDay to "Live time, no reward reached",
+    Copy.RewardsDayNote to "Reward days run from {start} in {tz}, the same calendar as your live time. Times shown are in {tz}.",
+    Copy.RewardsOff to "Live rewards are paused right now.",
+    Copy.RewardsEligible to "Eligible for rewards",
+    Copy.RewardsEligibleNext to "{amt} after {t} live",
+    Copy.RewardsEligibleDone to "Today's rewards all earned",
+    Copy.RewardsNotEligible to "Not eligible for rewards",
+    Copy.RewardsNotEligibleRole to "Your role isn't included in this campaign",
+    Copy.RewardsNotEligibleCondition to "A campaign condition isn't met yet",
+    Copy.RewardsNotEligibleLimit to "Reward limit reached for this period",
+    Copy.RewardsNotEligibleNone to "No reward campaign is running",
+    Copy.RewardsHudNext to "{amt} in {t}",
+    Copy.RewardsHudEarned to "{amt} earned",
+    Copy.RewardsToastAdded to "+{amt} added · {b} → {a}",
+    Copy.RewardsToastClaimable to "+{amt} ready to claim",
+    Copy.RewardsToastPending to "{amt} reached · checking",
+    Copy.RewardsLevels to "Levels",
+    Copy.RewardsConditions to "Conditions",
+    Copy.RewardsPendingWhy to "Reached {t}, waiting: {r}",
     Copy.LiveNoneLive to "Nobody is live right now",
     Copy.LiveNoneLiveSub to "Go live and you'll show up here instantly.",
     Copy.LiveWatching to "{n} watching",

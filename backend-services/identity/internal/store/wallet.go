@@ -24,6 +24,12 @@ const (
 	// leave the buyer here and land on the platform account as a
 	// WalletPlatformCut ledger row, same shape as the gift cut.
 	WalletFramePurchase int16 = 9
+	// WalletReward is a live reward credited by the reward service
+	// (ref "reward:{ledger_id}" or "claim:{claim_id}").
+	WalletReward int16 = 10
+	// WalletRewardReversal takes a previously issued reward back
+	// (ref "reward_rev:{ledger_id}"); the original entry is never touched.
+	WalletRewardReversal int16 = 11
 )
 
 // Balance is the wallet row clients render.
@@ -88,7 +94,15 @@ func (s *Store) GetBalance(ctx context.Context, userID int64) (Balance, error) {
 // the balance. The row is seeded separately (idempotent, harmless if the move
 // then fails); the CHECK on the updated row remains the overdraft rule.
 func (s *Store) ApplyEntry(ctx context.Context, e WalletEntry) (Balance, bool, error) {
-	if _, err := s.pool.Exec(ctx,
+	return s.ApplyEntryTx(ctx, s.pool, e)
+}
+
+// ApplyEntryTx is ApplyEntry inside the caller's transaction, so a domain
+// record (a reward ledger row, a claim) and the balance move commit or roll
+// back together. The returned balance is the post-move row read under the
+// same row lock, so "balance after" recorded by the caller is exact.
+func (s *Store) ApplyEntryTx(ctx context.Context, db DB, e WalletEntry) (Balance, bool, error) {
+	if _, err := db.Exec(ctx,
 		`INSERT INTO wallets (user_id) SELECT id FROM users WHERE id = $1
 		 ON CONFLICT (user_id) DO NOTHING`, e.UserID,
 	); err != nil {
@@ -96,7 +110,7 @@ func (s *Store) ApplyEntry(ctx context.Context, e WalletEntry) (Balance, bool, e
 	}
 	var b Balance
 	var applied bool
-	err := s.pool.QueryRow(ctx,
+	err := db.QueryRow(ctx,
 		`WITH ins AS (
 		     INSERT INTO wallet_entries (id, user_id, kind, coins, diamonds, beans, ref, peer_id, actor_id, note)
 		     VALUES ($1, $2, $3, $4, $5, $6, $7, nullif($8::bigint, 0), nullif($9::bigint, 0), $10)

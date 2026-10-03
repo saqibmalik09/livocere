@@ -107,6 +107,9 @@ object Xani {
     /** The caller's verified live-time record: today / week / month, days, sessions. */
     val liveTime: LiveTimeApi get() = LiveTimeApi(api)
 
+    /** Live-time rewards: summary, history, eligibility before going live, claims. */
+    val rewards: RewardsApi get() = RewardsApi(api)
+
     /** Public promotional banners by placement. */
     val banners: BannerApi get() = BannerApi(api)
 

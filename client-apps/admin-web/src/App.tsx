@@ -79,6 +79,7 @@ const LevelUserDetailPage = lazy(() =>
 )
 const LivePage = lazy(() => import('./pages/Live').then((m) => ({ default: m.LivePage })))
 const LiveTimePage = lazy(() => import('./pages/LiveTime').then((m) => ({ default: m.LiveTimePage })))
+const LiveRewardsPage = lazy(() => import('./pages/LiveRewards').then((m) => ({ default: m.LiveRewardsPage })))
 const WithdrawalsPage = lazy(() => import('./pages/Withdrawals').then((m) => ({ default: m.WithdrawalsPage })))
 const PaymentMethodsPage = lazy(() =>
   import('./pages/PaymentMethods').then((m) => ({ default: m.PaymentMethodsPage })),
@@ -305,6 +306,14 @@ function AppRoutes() {
             element={
               <RequirePerm perm="live.view_time">
                 <LiveTimePage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="live-rewards/*"
+            element={
+              <RequirePerm perm="reward.view">
+                <LiveRewardsPage />
               </RequirePerm>
             }
           />

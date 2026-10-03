@@ -1,0 +1,349 @@
+// Package rewards is the live reward domain: it reads verified live time
+// (never writes it), evaluates deployment-wide campaigns composed from the
+// vocabulary in this file, and issues rewards into the wallet ledger exactly
+// once.
+//
+// Five concepts are kept strictly apart and never merged:
+//
+//	LiveTime            how much verified time a person actually spent
+//	policy version      what should happen if time and conditions qualify
+//	reward_thresholds   has this particular threshold been reached and satisfied
+//	reward_ledger       what reward we actually decided and issued
+//	wallet_entries      did the asset actually move
+//
+// reward_progress is a disposable realtime hint. It MUST NOT be consulted to
+// determine financial eligibility.
+//
+// The vocabulary here is owned by the developer and versioned with the code.
+// Admins compose campaigns from it in the dashboard; they never write
+// expressions. A new primitive is a code change; a new policy never is.
+package rewards
+
+import "xani.dev/identity/internal/livetime"
+
+// Roles and modes mirror the time ledger's encoding.
+const (
+	RoleHost   = livetime.RoleHost
+	RoleCohost = livetime.RoleCohost
+	ModeAudio  = livetime.ModeAudio
+	ModeVideo  = livetime.ModeVideo
+)
+
+// Assets are a closed enum: nothing from admin JSON ever reaches SQL.
+const (
+	AssetCoins    = "coins"
+	AssetDiamonds = "diamonds"
+	AssetBeans    = "beans"
+)
+
+func validAsset(a string) bool { return a == AssetCoins || a == AssetDiamonds || a == AssetBeans }
+
+// Mode rules decide which minutes count toward a threshold.
+//
+//	audio     audio minutes only
+//	video     video minutes only
+//	combined  audio + video
+//	either    audio >= t OR video >= t   (one reward per threshold)
+//	each      audio >= t AND video >= t  (one reward per threshold)
+const (
+	ModeRuleAudio    = "audio"
+	ModeRuleVideo    = "video"
+	ModeRuleCombined = "combined"
+	ModeRuleEither   = "either"
+	ModeRuleEach     = "each"
+)
+
+// Time requirements.
+//
+//	accumulated                  period total
+//	single_session               total of one session identity (reconnects inside a broadcast count)
+//	accumulated_with_min_session period total counting only sessions >= min_session_ms
+const (
+	TimeAccumulated       = "accumulated"
+	TimeSingleSession     = "single_session"
+	TimeAccumulatedMinSes = "accumulated_with_min_session"
+)
+
+// Period kinds (keys in periods.go).
+const (
+	PeriodSession  = "session"
+	PeriodDay      = "day"
+	PeriodWeek     = "week"
+	PeriodMonth    = "month"
+	PeriodLifetime = "lifetime"
+	PeriodRolling  = "rolling_days"
+)
+
+const (
+	RewardFixedLevels = "fixed_levels"
+	RewardRepeating   = "repeating"
+)
+
+const (
+	DeliveryDirect = "direct"
+	DeliveryClaim  = "claim"
+)
+
+const (
+	ClaimImmediate    = "immediate"
+	ClaimRelative     = "relative"
+	ClaimCalendarDays = "calendar_days"
+	ClaimFixedDates   = "fixed_dates"
+)
+
+// Change behaviours decide which version a period is judged under.
+//
+//	new_periods   version active at the period start (default)
+//	new_sessions  version active when the session started (MIN segment start)
+//	immediate     version active at evaluation time; unresolved thresholds
+//	              under the old version are superseded
+const (
+	BehaviorNewPeriods  = "new_periods"
+	BehaviorNewSessions = "new_sessions"
+	BehaviorImmediate   = "immediate"
+)
+
+// Threshold states (reward_thresholds.status).
+const (
+	StReached    = "reached"    // verified >= threshold; conditions/limits not yet decided
+	StBlocked    = "blocked"    // reached, cannot issue now (reason_code, next_eval_at)
+	StEligible   = "eligible"   // conditions + limits passed; issuance not yet completed
+	StIssued     = "issued"     // direct wallet credit completed
+	StClaimable  = "claimable"  // ledger exists; user must claim
+	StClaimed    = "claimed"    // claim wallet transaction completed
+	StExpired    = "expired"    // no longer payable
+	StSuperseded = "superseded" // unresolved row replaced by a new version
+	StCancelled  = "cancelled"  // earned-but-not-issued ledger cancelled by admin
+	StReversed   = "reversed"   // financially issued reward reversed
+)
+
+// Ledger statuses (reward_ledger.status).
+const (
+	LedEarned    = "earned"
+	LedIssued    = "issued"
+	LedClaimable = "claimable"
+	LedClaimed   = "claimed"
+	LedExpired   = "expired"
+	LedCancelled = "cancelled"
+)
+
+const (
+	EntryEarn     = "earn"
+	EntryReversal = "reversal"
+	EntryManual   = "manual"
+)
+
+// Sources: which driver decided.
+const (
+	SrcHint      = "hint"
+	SrcScheduler = "scheduler"
+	SrcSweeper   = "sweeper"
+	SrcRepair    = "repair"
+	SrcEvent     = "event"
+	SrcDirty     = "dirty"
+	SrcReconcile = "reconcile"
+	SrcManual    = "manual"
+	SrcClaim     = "claim"
+	SrcAPI       = "api"
+)
+
+// Reason codes: every non-reward outcome for a reached threshold carries one.
+const (
+	ReasonTimeNotReached      = "TIME_NOT_REACHED"
+	ReasonRoleNotAllowed      = "ROLE_NOT_ALLOWED"
+	ReasonModeNotAllowed      = "MODE_NOT_ALLOWED"
+	ReasonMinSessionNotMet    = "MIN_SESSION_NOT_MET"
+	ReasonGiftValueNotMet     = "GIFT_VALUE_NOT_MET"
+	ReasonGiftCountNotMet     = "GIFT_COUNT_NOT_MET"
+	ReasonUniqueGiftersNotMet = "UNIQUE_GIFTERS_NOT_MET"
+	ReasonSentNotMet          = "SENT_NOT_MET"
+	ReasonQualifiedDaysNotMet = "QUALIFIED_DAYS_NOT_MET"
+	ReasonAccountAge          = "ACCOUNT_AGE"
+	ReasonUserRole            = "USER_ROLE"
+	ReasonConditionFailed     = "CONDITION_FAILED"
+	ReasonMaxTotal            = "MAX_TOTAL"
+	ReasonMaxPerDay           = "MAX_PER_DAY"
+	ReasonMaxPerWeek          = "MAX_PER_WEEK"
+	ReasonMaxPerMonth         = "MAX_PER_MONTH"
+	ReasonMinInterval         = "MIN_INTERVAL"
+	ReasonPolicyDisabled      = "POLICY_DISABLED"
+	ReasonVersionSuperseded   = "VERSION_SUPERSEDED"
+	ReasonHistoricalExcluded  = "HISTORICAL_EXCLUDED"
+	ReasonHistoricalNoPolicy  = "HISTORICAL_NO_POLICY"
+	ReasonConditionExpired    = "CONDITION_EXPIRED"
+	ReasonClaimNotOpen        = "CLAIM_WINDOW_NOT_OPEN"
+	ReasonClaimExpired        = "CLAIM_WINDOW_EXPIRED"
+	ReasonWalletFailed        = "WALLET_FAILED"
+	ReasonDuplicatePrevented  = "DUPLICATE_PREVENTED"
+)
+
+// Condition types. Each declares the operators, windows and dirty mask it
+// uses; the validator rejects anything else.
+const (
+	CondSessionTime      = "SESSION_TIME"
+	CondLiveRole         = "LIVE_ROLE"
+	CondLiveMode         = "LIVE_MODE"
+	CondUserRole         = "USER_ROLE"
+	CondAccountAge       = "ACCOUNT_AGE"
+	CondReceivedValue    = "RECEIVED_GIFT_VALUE"
+	CondReceivedCount    = "RECEIVED_GIFT_COUNT"
+	CondUniqueGifters    = "UNIQUE_GIFTERS"
+	CondSentValue        = "SENT_GIFT_VALUE"
+	CondSentCount        = "SENT_GIFT_COUNT"
+	CondUniqueRecipients = "UNIQUE_RECIPIENTS"
+	CondQualifiedDays    = "QUALIFIED_DAYS"
+)
+
+// Operators.
+const (
+	OpGte = "gte"
+	OpLte = "lte"
+	OpEq  = "eq"
+	OpIn  = "in"
+)
+
+// Windows a condition can look at.
+const (
+	WinPeriod        = "period"
+	WinCurrentDay    = "current_day"
+	WinCalendarWeek  = "calendar_week"
+	WinCalendarMonth = "calendar_month"
+	WinLifetime      = "lifetime"
+	WinRollingHours  = "rolling_hours"
+	WinRollingDays   = "rolling_days"
+)
+
+// Dirty masks: which condition family changed for a user.
+const (
+	DirtyGiftsReceived = 1 << 0
+	DirtyGiftsSent     = 1 << 1
+	DirtyRole          = 1 << 2
+	DirtyPolicy        = 1 << 3
+	DirtyTime          = 1 << 4
+	DirtyAll           = DirtyGiftsReceived | DirtyGiftsSent | DirtyRole | DirtyPolicy | DirtyTime
+)
+
+// condSpec is the registry row for one condition type.
+type condSpec struct {
+	ops        []string
+	windows    []string
+	dirty      int
+	numeric    bool // value is a number
+	reason     string
+	needsGifts bool
+}
+
+var condRegistry = map[string]condSpec{
+	CondSessionTime:      {ops: []string{OpGte}, windows: []string{WinPeriod}, dirty: DirtyTime, numeric: true, reason: ReasonMinSessionNotMet},
+	CondLiveRole:         {ops: []string{OpIn, OpEq}, windows: []string{WinPeriod}, dirty: DirtyTime, reason: ReasonRoleNotAllowed},
+	CondLiveMode:         {ops: []string{OpIn, OpEq}, windows: []string{WinPeriod}, dirty: DirtyTime, reason: ReasonModeNotAllowed},
+	CondUserRole:         {ops: []string{OpIn, OpEq}, windows: []string{WinPeriod}, dirty: DirtyRole, reason: ReasonUserRole},
+	CondAccountAge:       {ops: []string{OpGte, OpLte}, windows: []string{WinPeriod}, dirty: DirtyTime, numeric: true, reason: ReasonAccountAge},
+	CondReceivedValue:    {ops: []string{OpGte, OpLte}, windows: allGiftWindows, dirty: DirtyGiftsReceived, numeric: true, reason: ReasonGiftValueNotMet, needsGifts: true},
+	CondReceivedCount:    {ops: []string{OpGte, OpLte}, windows: allGiftWindows, dirty: DirtyGiftsReceived, numeric: true, reason: ReasonGiftCountNotMet, needsGifts: true},
+	CondUniqueGifters:    {ops: []string{OpGte}, windows: allGiftWindows, dirty: DirtyGiftsReceived, numeric: true, reason: ReasonUniqueGiftersNotMet, needsGifts: true},
+	CondSentValue:        {ops: []string{OpGte, OpLte}, windows: allGiftWindows, dirty: DirtyGiftsSent, numeric: true, reason: ReasonSentNotMet, needsGifts: true},
+	CondSentCount:        {ops: []string{OpGte, OpLte}, windows: allGiftWindows, dirty: DirtyGiftsSent, numeric: true, reason: ReasonSentNotMet, needsGifts: true},
+	CondUniqueRecipients: {ops: []string{OpGte}, windows: allGiftWindows, dirty: DirtyGiftsSent, numeric: true, reason: ReasonSentNotMet, needsGifts: true},
+	CondQualifiedDays:    {ops: []string{OpGte}, windows: []string{WinPeriod, WinCalendarWeek, WinCalendarMonth}, dirty: DirtyTime, numeric: true, reason: ReasonQualifiedDaysNotMet},
+}
+
+var allGiftWindows = []string{WinPeriod, WinCurrentDay, WinCalendarWeek, WinCalendarMonth, WinLifetime, WinRollingHours, WinRollingDays}
+
+// ConditionTypes lists the registry for the dashboard editor.
+func ConditionTypes() []map[string]any {
+	out := make([]map[string]any, 0, len(condRegistry))
+	for _, t := range []string{CondSessionTime, CondLiveRole, CondLiveMode, CondUserRole, CondAccountAge, CondReceivedValue, CondReceivedCount, CondUniqueGifters, CondSentValue, CondSentCount, CondUniqueRecipients, CondQualifiedDays} {
+		sp := condRegistry[t]
+		out = append(out, map[string]any{"type": t, "ops": sp.ops, "windows": sp.windows, "numeric": sp.numeric})
+	}
+	return out
+}
+
+// Vocabulary is everything the dashboard editor needs to render its
+// controls: the words come from code, never typed by an operator.
+func Vocabulary() map[string]any {
+	return map[string]any{
+		"roles":             []map[string]any{{"id": RoleHost, "name": "host"}, {"id": RoleCohost, "name": "cohost"}},
+		"assets":            []string{AssetCoins, AssetDiamonds, AssetBeans},
+		"mode_rules":        []string{ModeRuleAudio, ModeRuleVideo, ModeRuleCombined, ModeRuleEither, ModeRuleEach},
+		"time_requirements": []string{TimeAccumulated, TimeSingleSession, TimeAccumulatedMinSes},
+		"period_kinds":      []string{PeriodSession, PeriodDay, PeriodWeek, PeriodMonth, PeriodLifetime, PeriodRolling},
+		"reward_modes":      []string{RewardFixedLevels, RewardRepeating},
+		"deliveries":        []string{DeliveryDirect, DeliveryClaim},
+		"claim_rules":       []string{ClaimImmediate, ClaimRelative, ClaimCalendarDays, ClaimFixedDates},
+		"change_behaviors":  []string{BehaviorNewPeriods, BehaviorNewSessions, BehaviorImmediate},
+		"threshold_states":  []string{StReached, StBlocked, StEligible, StIssued, StClaimable, StClaimed, StExpired, StSuperseded, StCancelled, StReversed},
+		"ledger_statuses":   []string{LedEarned, LedIssued, LedClaimable, LedClaimed, LedExpired, LedCancelled},
+		"sources":           []string{SrcHint, SrcScheduler, SrcSweeper, SrcEvent, SrcDirty, SrcReconcile, SrcRepair, SrcManual, SrcClaim, SrcAPI},
+		"conditions":        ConditionTypes(),
+		"condition_limits":  map[string]int{"depth": maxCondDepth, "groups": maxCondGroups, "leaves": maxCondLeaves},
+		"finding_kinds": []string{FindTimePassNoThreshold, FindEligibleNotIssued, FindLateIssue, FindLedgerNoWallet, FindWalletNoLedger,
+			FindClaimedNoClaim, FindAmountMismatch, FindVersionMismatch, FindOverLimit, FindCounterDrift, FindProjectionDrift,
+			FindSegmentOverlap, FindStuckOutbox, FindStuckPending, FindClaimExpired, FindRewardBeforeReach},
+		"sla_ms": map[string]int64{"realtime": RealtimeSLAms, "worst_case": WorstCaseSLAms},
+	}
+}
+
+// Limits on the condition tree: an editor, not a programming language.
+const (
+	maxCondDepth  = 3
+	maxCondGroups = 10
+	maxCondLeaves = 20
+)
+
+// Settings keys (developer defaults seeded by migration 00058).
+const (
+	KeyEnabled            = "reward.enabled"
+	KeyEventLagSec        = "reward.event_lag_sec"
+	KeySweeperIntervalSec = "reward.sweeper_interval_sec"
+	KeyDirtyDebounceMs    = "reward.dirty_debounce_ms"
+	KeySchedulerBackoff   = "reward.scheduler_backoff_sec"
+	KeyProcessingGraceMs  = "reward.processing_grace_ms"
+	KeyReconcileRecent    = "reward.reconcile_recent_days"
+	KeyReconcileDeep      = "reward.reconcile_deep_days"
+	KeyRepairPerSec       = "reward.repair_per_sec"
+	KeyRepairMaxBatch     = "reward.repair_max_batch"
+	KeyMaxActiveCampaigns = "reward.max_active_campaigns"
+	KeyMaxLevels          = "reward.max_levels"
+	KeyRollingMaxDays     = "reward.rolling_window_max_days"
+	KeyMetricsMode        = "reward.metrics_mode"
+	KeyRetentionDirtyDays = "reward.retention_dirty_days"
+	KeyHintChannelSize    = "reward.hint_channel_size"
+	KeyReconcileIntervalSec = "reward.reconcile_interval_sec"
+)
+
+// Finding kinds (reconciler).
+const (
+	FindTimePassNoThreshold = "TIME_PASS_NO_THRESHOLD"
+	FindEligibleNotIssued   = "ELIGIBLE_NOT_ISSUED"
+	FindLateIssue           = "LATE_ISSUE"
+	FindLedgerNoWallet      = "LEDGER_NO_WALLET"
+	FindWalletNoLedger      = "WALLET_NO_LEDGER"
+	FindClaimedNoClaim      = "CLAIMED_NO_CLAIM"
+	FindAmountMismatch      = "AMOUNT_MISMATCH"
+	FindVersionMismatch     = "VERSION_MISMATCH"
+	FindOverLimit           = "OVER_LIMIT"
+	FindCounterDrift        = "COUNTER_DRIFT"
+	FindProjectionDrift     = "PROJECTION_DRIFT"
+	FindSegmentOverlap      = "SEGMENT_OVERLAP"
+	FindStuckOutbox         = "STUCK_OUTBOX"
+	FindStuckPending        = "STUCK_PENDING"
+	FindClaimExpired        = "CLAIM_EXPIRED"
+	FindRewardBeforeReach   = "REWARD_BEFORE_THRESHOLD"
+)
+
+// Outbox channels.
+const (
+	ChanPush  = "push"
+	ChanNotic = "notice"
+	ChanToast = "live_toast"
+)
+
+// Timing SLA: a direct reward is credited within RealtimeSLA of the verified
+// threshold in the normal path and never later than WorstCaseSLA while the
+// session is open. Anything slower is a LATE_ISSUE finding.
+const (
+	RealtimeSLAms  = 5_000
+	WorstCaseSLAms = 60_000
+)

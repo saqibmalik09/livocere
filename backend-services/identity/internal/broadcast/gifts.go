@@ -473,13 +473,18 @@ func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGif
 	giftID, _ := strconv.ParseInt(gift.ID, 10, 64)
 	idem := id64(roomID) + ":" + id64(sender) + ":" + clientID
 	bps, platformID := s.split(ctx)
-	res, err := s.st.SendGift(ctx, store.SendGiftInput{
+	gin := store.SendGiftInput{
 		ID: s.ids(), EntryIDs: [3]int64{s.ids(), s.ids(), s.ids()},
 		RoomID: roomID, SenderID: sender, ReceiverID: receiver,
 		GiftID: giftID, GiftTitle: gift.Title, UnitCoins: gift.CoinPrice,
 		Count: count, Combo: combo, IdemKey: idem,
 		ReceiverBps: bps, PlatformID: platformID,
-	})
+	}
+	if s.rewards != nil {
+		// Business-calendar day + dirty marker ride the gift transaction.
+		gin.RewardDay, gin.RewardDirtyMask, gin.RewardDebounce = s.rewards.GiftTx(time.Now())
+	}
+	res, err := s.st.SendGift(ctx, gin)
 	if err != nil {
 		if errors.Is(err, store.ErrInsufficientFunds) {
 			return SendGiftResult{}, httpx.E(http.StatusConflict, "insufficient_funds",

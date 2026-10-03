@@ -61,7 +61,7 @@ import java.util.Locale
  * and freezes if the server cannot be reached, exactly as the HUD does.
  */
 @Composable
-internal fun MyLiveScreen(copy: Copy, onBack: () -> Unit) {
+internal fun MyLiveScreen(copy: Copy, onBack: () -> Unit, onRewards: () -> Unit = {}) {
     var now by remember { mutableStateOf<LiveTimeNow?>(null) }
     var calendar by remember { mutableStateOf(LiveTimeCalendar.Empty) }
     // When the last `now` landed (monotonic), so today can tick between fetches.
@@ -169,6 +169,12 @@ internal fun MyLiveScreen(copy: Copy, onBack: () -> Unit) {
                 Spacer(Modifier.width(rdp(12)))
                 XaniText(copy.t(Copy.MyLiveTitle), Type.H2, color = ProfileTokens.Text, fontSizeOverride = 18f, modifier = Modifier.weight(1f))
                 if (loading) Spinner(rdp(18), ProfileTokens.Accent)
+                Spacer(Modifier.width(rdp(10)))
+                // The rewards this time earned live one tap away: same days, same calendar.
+                Box(
+                    Modifier.clip(RoundedCornerShape(rdp(14))).background(Color(0x14F59E0B)).pressable(onClick = onRewards)
+                        .padding(horizontal = rdp(12), vertical = rdp(6)),
+                ) { XaniText(copy.t(Copy.MyLiveRewards), Type.LabelBold, color = Color(0xFFD97706), fontSizeOverride = 12f) }
             }
 
             LazyColumn(

@@ -538,6 +538,7 @@ func (s *Service) sit(r *room, user int64, want int) (int, error) {
 	}
 	r.pmu.Unlock()
 	s.pushStage(r)
+	s.rewardHint(user)
 	return n, nil
 }
 
@@ -565,6 +566,8 @@ func (s *Service) stand(r *room, user int64, reason string) bool {
 		// The time row stays open and the reconciler / room end closes it
 		// under the presence rule; the seat itself is free now.
 		slog.Error("live: seat close", "room", r.id, "user", user, "err", err)
+	} else {
+		s.rewardHint(user)
 	}
 	s.pushStage(r)
 	return true

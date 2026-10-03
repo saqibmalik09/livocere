@@ -1,0 +1,1144 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { get, post } from '../lib/api'
+import { Button } from '../ui/Button'
+import { Card, Field } from '../ui/Field'
+import { PageLoader } from '../ui/Loader'
+import { Avatar, RangeBar, Stat, displayName, fmtClock, fmtMs } from './LiveTime'
+import { LiveRewardCampaigns } from './LiveRewardCampaigns'
+
+/**
+ * Live rewards: what hosts were paid for verified live time, when, and why.
+ * Every day label here is the Live Time business day (same tz + day start
+ * as the Live time pages), and every reward carries the instant its
+ * threshold was crossed, the instant the wallet moved, and the balance
+ * before → after, so a question about any payout has one answer.
+ */
+
+export type CalendarInfo = { tz: string; day_start: string; week_start: string; today: string; now: string }
+
+export type Message = {
+  title: string
+  body: string
+  detail: string
+  day: string
+  reached_at: string
+  added_at: string
+  before?: number | null
+  after?: number | null
+  tz: string
+  status: string
+  status_label: string
+}
+
+export type LedgerView = {
+  id: string
+  kind: 'earn' | 'reversal' | 'manual'
+  campaign_id: string
+  campaign: string
+  version_no: number
+  user_id: string
+  day: string
+  period_kind: string
+  period_key: string
+  role: string
+  mode_rule: string
+  required_ms: number
+  verified_ms: number
+  asset: string
+  amount: number
+  status: string
+  status_label: string
+  delivery: string
+  source: string
+  reached_at: string
+  evaluated_at: string
+  earned_at: string
+  issued_at?: string
+  claimable_from?: string
+  claimable_until?: string
+  claimed_at?: string
+  balance_before?: number
+  balance_after?: number
+  wallet_ref?: string
+  delay_ms: number
+  message: Message
+  note?: string
+}
+
+type Hit = { id: string; username: string; full_name: string; avatar_url?: string; state: number; banned: boolean; email?: string; phone?: string }
+
+type Totals = { Asset: string; Earned: number; Issued: number; Claimed: number; Reversed: number; Count: number }
+
+type PayoutsResp = { items: LedgerView[]; people: Record<string, Hit>; totals: Totals[]; cursor: string; calendar: CalendarInfo }
+
+type Bucket = {
+  key: string
+  label: string
+  earned: Record<string, number>
+  issued: Record<string, number>
+  claimed: Record<string, number>
+  reversed: Record<string, number>
+  count: number
+  users: number
+  thresholds_reached: number
+  blocked: number
+}
+
+type Health = {
+  enabled: boolean
+  score: number
+  status: string
+  counts_24h: Record<string, number>
+  open_findings: Record<string, number>
+  dirty_backlog: number
+  repair_backlog: number
+  stuck_outbox: number
+  event_lag_ms: number
+  scheduler_size: number
+  process: Record<string, number>
+  active_campaigns: number
+  calendar: CalendarInfo
+  uptime: string
+}
+
+type LeafState = { type: string; op: string; window: string; window_n?: number; required: unknown; actual: unknown; pass: boolean; reason?: string }
+
+type CampaignStatus = {
+  campaign_id: string
+  campaign: string
+  period_kind: string
+  period_key: string
+  eligible: boolean
+  reason?: string
+  verified_ms: number
+  next_threshold_ms: number
+  remaining_ms: number
+  next_amount: number
+  next_asset: string
+  next_due_at?: string
+  rewards_in_period: number
+  max_total: number
+  levels: { threshold_ms: number; asset: string; amount: number; amount_cohost?: number; label?: string; reached: boolean; paid: boolean }[]
+  roles: string[]
+  mode_rule: string
+  delivery: string
+  conditions?: LeafState[]
+  pending?: { threshold_ms: number; status: string; reason?: string; reached_at: string; next_eval_at?: string; deadline?: string }[]
+}
+
+type Explain = {
+  live: boolean
+  counting: boolean
+  campaigns: CampaignStatus[]
+  calendar: CalendarInfo
+  claimable: { asset: string; amount: number; count: number; waiting_amount: number; next_opens_at?: string }[]
+  at: string
+  snapshot: { pieces: number; overlap_clips: number; open_room: string; open_since?: string; open_counted_until?: string; sessions: Record<string, string> }
+  progress: Record<string, unknown>[]
+  thresholds: Record<string, unknown>[]
+  recent: LedgerView[]
+}
+
+type DaySummary = { day: string; label: string; live_ms: number; added: Record<string, number>; count: number }
+type Summary = {
+  range: string
+  from: string
+  to: string
+  live_ms: number
+  earned: Record<string, number>
+  added: Record<string, number>
+  claimable: Record<string, number>
+  pending: Record<string, number>
+  count: number
+  days: DaySummary[]
+}
+
+type UserResp = { user: Hit | null; explain: Explain; summary: Summary; time: Record<string, unknown> | null }
+
+type DayGroup = { day: string; label: string; live_ms: number; audio_ms: number; video_ms: number; totals: Record<string, number>; rewards: LedgerView[] }
+
+type Finding = {
+  ID: string
+  Kind: string
+  Severity: number
+  UserID: string
+  CampaignID: string
+  PeriodKey: string
+  ThresholdMs: number
+  LedgerID?: string
+  Detail: Record<string, unknown>
+  FoundAt: string
+  RepairedAt?: string
+  RepairAttempts: number
+  ResolvedAt?: string
+}
+
+type Detail = LedgerView & {
+  timeline: { at: string; local: string; what: string }[]
+  threshold?: Record<string, unknown>
+  evidence: Record<string, unknown>
+  conditions: unknown
+  calendar: CalendarInfo
+}
+
+// ─── formatting ──────────────────────────────────────────────────────────────
+
+export function fmtAmounts(m?: Record<string, number>): string {
+  if (!m) return '—'
+  const parts = Object.entries(m)
+    .filter(([, v]) => v !== 0)
+    .map(([k, v]) => `${v.toLocaleString()} ${k}`)
+  return parts.length ? parts.join(' · ') : '0'
+}
+
+export function StatusPill({ status, label }: { status: string; label?: string }) {
+  const style: React.CSSProperties =
+    status === 'added' || status === 'claimed'
+      ? { background: 'var(--accent-soft)', color: 'var(--accent-hover)' }
+      : status === 'claimable'
+        ? { background: '#dbeafe', color: '#1e3a8a' }
+        : status === 'pending'
+          ? { background: '#fef3c7', color: '#92400e' }
+          : { background: '#fee2e2', color: '#991b1b' }
+  return (
+    <span className="status-pill" style={{ ...style, fontSize: 10 }}>
+      {label || status}
+    </span>
+  )
+}
+
+function CalendarLine({ cal }: { cal?: CalendarInfo }) {
+  if (!cal) return null
+  return (
+    <span className="muted" style={{ fontSize: 12 }}>
+      Reward day: {cal.tz} · starts {cal.day_start} · week from {cal.week_start} · today {cal.today}
+    </span>
+  )
+}
+
+/** One payout row: the same words the host sees, plus the audit numbers. */
+export function RewardRow({ r, person, showUser, to }: { r: LedgerView; person?: Hit; showUser?: boolean; to: string }) {
+  return (
+    <tr>
+      <td style={{ whiteSpace: 'nowrap' }}>
+        <div style={{ fontWeight: 600 }}>{r.day}</div>
+        <div className="muted" style={{ fontSize: 11 }}>
+          {r.message.reached_at || fmtClock(r.earned_at)}
+        </div>
+      </td>
+      {showUser ? (
+        <td>
+          {person ? (
+            <Link to={`/live-rewards/users/${r.user_id}`} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Avatar url={person.avatar_url} name={displayName(person)} size={24} />
+              <span>
+                <span style={{ fontWeight: 600 }}>{displayName(person)}</span>
+                <span className="muted" style={{ fontSize: 11, display: 'block' }}>
+                  @{person.username}
+                </span>
+              </span>
+            </Link>
+          ) : (
+            <Link to={`/live-rewards/users/${r.user_id}`}>#{r.user_id}</Link>
+          )}
+        </td>
+      ) : null}
+      <td>
+        <div style={{ fontWeight: 600 }}>{r.message.title}</div>
+        <div className="muted" style={{ fontSize: 11 }}>
+          {r.campaign} · v{r.version_no} · {r.role} · {r.mode_rule}
+        </div>
+      </td>
+      <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+        {fmtMs(r.required_ms, { seconds: false })}
+        <div className="muted" style={{ fontSize: 11 }}>
+          verified {fmtMs(r.verified_ms, { seconds: false })}
+        </div>
+      </td>
+      <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+        {r.message.added_at || '—'}
+        {r.balance_before != null && r.balance_after != null ? (
+          <div className="muted" style={{ fontSize: 11 }}>
+            {r.balance_before.toLocaleString()} → {r.balance_after.toLocaleString()} {r.asset}
+          </div>
+        ) : null}
+      </td>
+      <td>
+        <StatusPill status={r.status} label={r.status_label} />
+        {r.delay_ms > 0 ? (
+          <div className="muted" style={{ fontSize: 11 }} title="Threshold reached → added">
+            {r.delay_ms < 1000 ? `${r.delay_ms}ms` : fmtMs(r.delay_ms)} late
+          </div>
+        ) : null}
+      </td>
+      <td>
+        <Link to={to} className="muted" style={{ fontSize: 12 }}>
+          Details
+        </Link>
+      </td>
+    </tr>
+  )
+}
+
+// ─── routes ──────────────────────────────────────────────────────────────────
+
+export function LiveRewardsPage() {
+  return (
+    <Routes>
+      <Route index element={<RewardsHome />} />
+      <Route path="payouts" element={<RewardsPayouts />} />
+      <Route path="payouts/:id" element={<RewardDetailPage />} />
+      <Route path="stats" element={<RewardsStats />} />
+      <Route path="users/:id" element={<RewardsUser />} />
+      <Route path="findings" element={<RewardsFindings />} />
+      <Route path="campaigns/*" element={<LiveRewardCampaigns />} />
+      <Route path="*" element={<RewardsHome />} />
+    </Routes>
+  )
+}
+
+function SectionNav() {
+  const items = [
+    ['/live-rewards', 'Health'],
+    ['/live-rewards/payouts', 'Payouts'],
+    ['/live-rewards/stats', 'Daily · Weekly · Monthly'],
+    ['/live-rewards/campaigns', 'Campaigns'],
+    ['/live-rewards/findings', 'Findings'],
+    ['/settings/rewards', 'Settings'],
+  ]
+  return (
+    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '8px 0 16px' }}>
+      {items.map(([to, label]) => (
+        <Link key={to} to={to} className="status-pill" style={{ textDecoration: 'none', fontSize: 12 }}>
+          {label}
+        </Link>
+      ))}
+    </div>
+  )
+}
+
+function UserSearch() {
+  const navigate = useNavigate()
+  const [q, setQ] = useState('')
+  const [hits, setHits] = useState<(Hit & { month?: { added: Record<string, number>; live_ms: number; count: number } })[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const inflight = useRef<AbortController | null>(null)
+  const search = async (e?: FormEvent) => {
+    e?.preventDefault()
+    const term = q.trim()
+    if (!term) return
+    inflight.current?.abort()
+    const ac = new AbortController()
+    inflight.current = ac
+    setBusy(true)
+    const r = await get<{ items: typeof hits }>(`/v1/admin/rewards/search?q=${encodeURIComponent(term)}`, { signal: ac.signal })
+    setBusy(false)
+    if (r.ok) setHits((r.data as unknown as { items?: typeof hits }).items ?? (r.data as unknown as typeof hits))
+  }
+  return (
+    <Card title="Find a host">
+      <form onSubmit={search} style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+        <Field label="Username, name, email, phone or id" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: 1 }} />
+        <Button type="submit" size="sm" disabled={busy}>
+          Search
+        </Button>
+      </form>
+      {hits ? (
+        <table className="table" style={{ marginTop: 12 }}>
+          <thead>
+            <tr>
+              <th>Host</th>
+              <th>This month</th>
+              <th>Live time</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {hits.length === 0 ? (
+              <tr>
+                <td colSpan={4} className="muted">
+                  No accounts match.
+                </td>
+              </tr>
+            ) : (
+              hits.map((h) => (
+                <tr key={h.id} style={{ cursor: 'pointer' }} onClick={() => navigate(`/live-rewards/users/${h.id}`)}>
+                  <td>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <Avatar url={h.avatar_url} name={displayName(h)} />
+                      <span>
+                        <span style={{ fontWeight: 600 }}>{displayName(h)}</span>
+                        <span className="muted" style={{ display: 'block', fontSize: 11 }}>
+                          @{h.username} · #{h.id}
+                        </span>
+                      </span>
+                    </span>
+                  </td>
+                  <td>{fmtAmounts(h.month?.added)}</td>
+                  <td>{h.month ? fmtMs(h.month.live_ms, { seconds: false }) : '—'}</td>
+                  <td className="muted">Open →</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      ) : null}
+    </Card>
+  )
+}
+
+// ─── Health (home) ───────────────────────────────────────────────────────────
+
+function RewardsHome() {
+  const [h, setH] = useState<Health | null>(null)
+  const [error, setError] = useState('')
+  const load = useCallback(async () => {
+    const r = await get<Health>('/v1/admin/rewards/health')
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setError('')
+    setH(r.data)
+  }, [])
+  useEffect(() => {
+    void load()
+    const id = window.setInterval(() => void load(), 10_000)
+    return () => window.clearInterval(id)
+  }, [load])
+
+  return (
+    <div>
+      <div className="page-head">
+        <h1>Live rewards</h1>
+        <p>Payouts for verified live time. Every reward is paid at the minute it is earned, with the proof beside it.</p>
+      </div>
+      <SectionNav />
+      {error ? <div className="form-error">{error}</div> : null}
+      {!h ? (
+        <PageLoader />
+      ) : (
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
+            <Stat
+              label="Status"
+              value={h.enabled ? `${h.status} · ${h.score}` : 'Disabled'}
+              sub={h.enabled ? 'health score /100' : 'Turn on in Settings → Live rewards'}
+              tone={h.enabled && h.score < 60 ? 'warn' : h.enabled ? 'live' : undefined}
+            />
+            <Stat label="Issued 24h" value={String(h.counts_24h.Issued ?? 0)} sub={`${h.counts_24h.Claimable ?? 0} claimable · ${h.counts_24h.Claimed ?? 0} claimed`} />
+            <Stat label="Pending now" value={String((h.counts_24h.Reached ?? 0) + (h.counts_24h.Blocked ?? 0) + (h.counts_24h.Eligible ?? 0))} sub={`${h.counts_24h.Blocked ?? 0} blocked by limits/conditions`} />
+            <Stat
+              label="Worst delay"
+              value={fmtMs(h.process.worst_issue_delay_ms ?? 0)}
+              sub={`${h.process.late_issues ?? 0} over 5s · target ≤ 60s`}
+              tone={(h.process.worst_issue_delay_ms ?? 0) > 60_000 ? 'warn' : undefined}
+            />
+            <Stat label="Open findings" value={String(Object.values(h.open_findings || {}).reduce((a, b) => a + b, 0))} tone={Object.keys(h.open_findings || {}).length ? 'warn' : undefined} />
+            <Stat label="Queues" value={`${h.dirty_backlog} · ${h.repair_backlog} · ${h.stuck_outbox}`} sub="dirty · repair · stuck outbox" />
+            <Stat label="Event lag" value={fmtMs(h.event_lag_ms)} sub={`${h.scheduler_size} scheduled wakes`} />
+            <Stat label="Campaigns" value={String(h.active_campaigns)} sub={`up ${h.uptime}`} />
+          </div>
+          <div style={{ marginTop: 8 }}>
+            <CalendarLine cal={h.calendar} />
+          </div>
+          <div style={{ marginTop: 16 }}>
+            <UserSearch />
+          </div>
+          <Card title="Process counters">
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 6, fontSize: 12 }}>
+              {Object.entries(h.process).map(([k, v]) => (
+                <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <span className="muted">{k}</span>
+                  <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v.toLocaleString()}</span>
+                </div>
+              ))}
+            </div>
+          </Card>
+        </>
+      )}
+    </div>
+  )
+}
+
+// ─── Payouts ─────────────────────────────────────────────────────────────────
+
+function RewardsPayouts() {
+  const [params, setParams] = useSearchParams()
+  const [resp, setResp] = useState<PayoutsResp | null>(null)
+  const [more, setMore] = useState<LedgerView[]>([])
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const from = params.get('from') || ''
+  const to = params.get('to') || ''
+  const status = params.get('status') || ''
+  const asset = params.get('asset') || ''
+  const kind = params.get('kind') || ''
+  const campaign = params.get('campaign_id') || ''
+  const userID = params.get('user_id') || ''
+
+  const query = useCallback(
+    (cursor?: string) => {
+      const p = new URLSearchParams()
+      if (from) p.set('from', from)
+      if (to) p.set('to', to)
+      if (status) p.set('status', status)
+      if (asset) p.set('asset', asset)
+      if (kind) p.set('kind', kind)
+      if (campaign) p.set('campaign_id', campaign)
+      if (userID) p.set('user_id', userID)
+      if (cursor) p.set('cursor', cursor)
+      p.set('limit', '100')
+      return p
+    },
+    [from, to, status, asset, kind, campaign, userID],
+  )
+
+  useEffect(() => {
+    let alive = true
+    setBusy(true)
+    void (async () => {
+      const r = await get<PayoutsResp>(`/v1/admin/rewards/payouts?${query()}`)
+      if (!alive) return
+      setBusy(false)
+      if (!r.ok) {
+        setError(r.message)
+        return
+      }
+      setError('')
+      setResp(r.data)
+      setMore([])
+    })()
+    return () => {
+      alive = false
+    }
+  }, [query])
+
+  const loadMore = async () => {
+    if (!resp?.cursor) return
+    const last = more.length ? more[more.length - 1] : resp.items[resp.items.length - 1]
+    const cursor = `${new Date(last.earned_at).toISOString()}|${last.id}`
+    const r = await get<PayoutsResp>(`/v1/admin/rewards/payouts?${query(cursor)}`)
+    if (r.ok) {
+      setMore((m) => [...m, ...r.data.items])
+      setResp((p) => (p ? { ...p, cursor: r.data.cursor, people: { ...p.people, ...r.data.people } } : p))
+    }
+  }
+
+  const setFilter = (k: string, v: string) => {
+    const next = new URLSearchParams(params)
+    if (v) next.set(k, v)
+    else next.delete(k)
+    setParams(next)
+  }
+  const items = useMemo(() => [...(resp?.items || []), ...more], [resp, more])
+
+  return (
+    <div>
+      <div className="page-head">
+        <h1>Payouts</h1>
+        <p>Every reward in the ledger: when the time was completed, when it was added, and the balance before and after.</p>
+      </div>
+      <SectionNav />
+      <Card>
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <RangeBar from={from || resp?.calendar.today || ''} to={to || resp?.calendar.today || ''} today={resp?.calendar.today} />
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span className="muted" style={{ fontSize: 11 }}>
+              Status
+            </span>
+            <select className="admin-context-select" value={status} onChange={(e) => setFilter('status', e.target.value)}>
+              <option value="">All</option>
+              {['issued', 'claimable', 'claimed', 'earned', 'expired', 'cancelled'].map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span className="muted" style={{ fontSize: 11 }}>
+              Asset
+            </span>
+            <select className="admin-context-select" value={asset} onChange={(e) => setFilter('asset', e.target.value)}>
+              <option value="">All</option>
+              {['coins', 'diamonds', 'beans'].map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span className="muted" style={{ fontSize: 11 }}>
+              Kind
+            </span>
+            <select className="admin-context-select" value={kind} onChange={(e) => setFilter('kind', e.target.value)}>
+              <option value="">All</option>
+              <option value="earn">Earned</option>
+              <option value="manual">Manual</option>
+              <option value="reversal">Reversal</option>
+            </select>
+          </label>
+          <Field label="User id" value={userID} onChange={(e) => setFilter('user_id', e.target.value.trim())} style={{ width: 160 }} />
+        </div>
+        <div style={{ marginTop: 8 }}>
+          <CalendarLine cal={resp?.calendar} />
+        </div>
+      </Card>
+      {error ? <div className="form-error">{error}</div> : null}
+      {resp?.totals?.length ? (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10, margin: '12px 0' }}>
+          {resp.totals.map((t) => (
+            <Stat key={t.Asset} label={`${t.Asset} in range`} value={`${t.Issued.toLocaleString()} added`} sub={`${t.Earned.toLocaleString()} earned · ${t.Claimed.toLocaleString()} claimed · ${t.Reversed.toLocaleString()} reversed · ${t.Count} rewards`} />
+          ))}
+        </div>
+      ) : null}
+      <Card>
+        {busy && !resp ? (
+          <PageLoader />
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Day · completed</th>
+                <th>Host</th>
+                <th>Reward</th>
+                <th>Required</th>
+                <th>Added · balance</th>
+                <th>Status</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {items.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="muted">
+                    No rewards in this range.
+                  </td>
+                </tr>
+              ) : (
+                items.map((r) => <RewardRow key={r.id} r={r} person={resp?.people[r.user_id]} showUser to={`/live-rewards/payouts/${r.id}`} />)
+              )}
+            </tbody>
+          </table>
+        )}
+        {resp?.cursor ? (
+          <div style={{ marginTop: 12 }}>
+            <Button size="sm" variant="secondary" onClick={() => void loadMore()}>
+              Load more
+            </Button>
+          </div>
+        ) : null}
+      </Card>
+    </div>
+  )
+}
+
+// ─── Daily / Weekly / Monthly ────────────────────────────────────────────────
+
+function RewardsStats() {
+  const [params, setParams] = useSearchParams()
+  const bucket = params.get('bucket') || 'day'
+  const from = params.get('from') || ''
+  const to = params.get('to') || ''
+  const campaign = params.get('campaign_id') || ''
+  const [resp, setResp] = useState<{ buckets: Bucket[]; calendar: CalendarInfo } | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    void (async () => {
+      const p = new URLSearchParams({ bucket })
+      if (from) p.set('from', from)
+      if (to) p.set('to', to)
+      if (campaign) p.set('campaign_id', campaign)
+      const r = await get<{ buckets: Bucket[]; calendar: CalendarInfo }>(`/v1/admin/rewards/stats?${p}`)
+      if (!r.ok) {
+        setError(r.message)
+        return
+      }
+      setError('')
+      setResp(r.data)
+    })()
+  }, [bucket, from, to, campaign])
+  const setBucket = (b: string) => {
+    const next = new URLSearchParams(params)
+    next.set('bucket', b)
+    setParams(next)
+  }
+  return (
+    <div>
+      <div className="page-head">
+        <h1>Rewards by day, week and month</h1>
+        <p>Totals per business day in the Live Time calendar, so each figure lines up with the Live time pages.</p>
+      </div>
+      <SectionNav />
+      <Card>
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {(['day', 'week', 'month'] as const).map((b) => (
+              <Button key={b} size="sm" variant={bucket === b ? 'primary' : 'ghost'} onClick={() => setBucket(b)}>
+                {b === 'day' ? 'Daily' : b === 'week' ? 'Weekly' : 'Monthly'}
+              </Button>
+            ))}
+          </div>
+          <RangeBar from={from || resp?.calendar.today || ''} to={to || resp?.calendar.today || ''} today={resp?.calendar.today} />
+        </div>
+        <div style={{ marginTop: 8 }}>
+          <CalendarLine cal={resp?.calendar} />
+        </div>
+      </Card>
+      {error ? <div className="form-error">{error}</div> : null}
+      <Card>
+        {!resp ? (
+          <PageLoader />
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{bucket === 'day' ? 'Day' : bucket === 'week' ? 'Week' : 'Month'}</th>
+                <th>Added</th>
+                <th>Earned</th>
+                <th>Claimed</th>
+                <th>Reversed</th>
+                <th>Rewards</th>
+                <th>Reached · blocked</th>
+              </tr>
+            </thead>
+            <tbody>
+              {resp.buckets.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="muted">
+                    Nothing paid in this range.
+                  </td>
+                </tr>
+              ) : (
+                resp.buckets.map((b) => (
+                  <tr key={b.key}>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{b.label}</div>
+                      <div className="muted" style={{ fontSize: 11 }}>
+                        {b.key}
+                      </div>
+                    </td>
+                    <td style={{ fontWeight: 600 }}>{fmtAmounts(b.issued)}</td>
+                    <td>{fmtAmounts(b.earned)}</td>
+                    <td>{fmtAmounts(b.claimed)}</td>
+                    <td>{fmtAmounts(b.reversed)}</td>
+                    <td>{b.count}</td>
+                    <td className="muted">
+                      {b.thresholds_reached} · {b.blocked}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        )}
+      </Card>
+    </div>
+  )
+}
+
+// ─── User debugger ───────────────────────────────────────────────────────────
+
+function RewardsUser() {
+  const { id = '' } = useParams()
+  const [params] = useSearchParams()
+  const range = params.get('range') || 'month'
+  const [resp, setResp] = useState<UserResp | null>(null)
+  const [history, setHistory] = useState<{ days: DayGroup[]; cursor: string } | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+
+  const load = useCallback(async () => {
+    const p = new URLSearchParams({ range })
+    const [u, h] = await Promise.all([
+      get<UserResp>(`/v1/admin/rewards/users/${id}?${p}`),
+      get<{ days: DayGroup[]; cursor: string }>(`/v1/admin/rewards/users/${id}/history?limit=100`),
+    ])
+    if (!u.ok) {
+      setError(u.message)
+      return
+    }
+    setError('')
+    setResp(u.data)
+    if (h.ok) setHistory(h.data)
+  }, [id, range])
+  useEffect(() => {
+    void load()
+    const t = window.setInterval(() => void load(), 15_000)
+    return () => window.clearInterval(t)
+  }, [load])
+
+  const reevaluate = async () => {
+    setBusy(true)
+    const r = await post<{ issued: LedgerView[]; blocked: number; reached: number }>(`/v1/admin/rewards/users/${id}/reevaluate`, {})
+    setBusy(false)
+    setMsg(r.ok ? `${r.message} ${r.data.issued.length} issued · ${r.data.reached} reached · ${r.data.blocked} blocked.` : r.message)
+    void load()
+  }
+
+  if (error) return <div className="form-error">{error}</div>
+  if (!resp) return <PageLoader />
+  const ex = resp.explain
+  const u = resp.user
+  return (
+    <div>
+      <div className="page-head" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        {u ? <Avatar url={u.avatar_url} name={displayName(u)} size={44} /> : null}
+        <div style={{ flex: 1 }}>
+          <h1 style={{ margin: 0 }}>{u ? displayName(u) : `#${id}`}</h1>
+          <p style={{ margin: 0 }}>
+            {u ? `@${u.username} · #${u.id}` : ''} {ex.live ? (ex.counting ? '· Live, counting' : '· Live, not counting') : '· Not live'}
+          </p>
+        </div>
+        <Link to={`/live-time/users/${id}`} className="muted" style={{ fontSize: 13 }}>
+          Live time →
+        </Link>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => void reevaluate()}>
+          Re-evaluate now
+        </Button>
+      </div>
+      <SectionNav />
+      {msg ? <div className="muted" style={{ marginBottom: 8 }}>{msg}</div> : null}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+        <Stat label={`Added · ${resp.summary.range}`} value={fmtAmounts(resp.summary.added)} sub={`${resp.summary.from} → ${resp.summary.to}`} />
+        <Stat label="Live time in range" value={fmtMs(resp.summary.live_ms, { seconds: false })} />
+        <Stat label="Pending" value={fmtAmounts(resp.summary.pending)} sub="earned, not yet in wallet" />
+        <Stat label="Claimable" value={fmtAmounts(resp.summary.claimable)} />
+        <Stat label="Rewards" value={String(resp.summary.count)} />
+      </div>
+      <div style={{ marginTop: 8 }}>
+        <CalendarLine cal={ex.calendar} />
+      </div>
+
+      <Card title="Eligibility right now">
+        {ex.campaigns.length === 0 ? (
+          <p className="muted">No active campaign applies.</p>
+        ) : (
+          ex.campaigns.map((c) => (
+            <div key={c.campaign_id} style={{ borderTop: '1px solid var(--line)', padding: '10px 0' }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <strong>{c.campaign}</strong>
+                <span className="muted" style={{ fontSize: 12 }}>
+                  {c.period_kind} · {c.period_key} · {c.roles.join('/')} · {c.mode_rule} · {c.delivery}
+                </span>
+                <StatusPill status={c.eligible ? 'added' : 'expired'} label={c.eligible ? 'Eligible' : c.reason || 'Not eligible'} />
+              </div>
+              <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                Verified {fmtMs(c.verified_ms, { seconds: false })}
+                {c.next_threshold_ms ? (
+                  <>
+                    {' '}
+                    · next {fmtMs(c.next_threshold_ms, { seconds: false })} → {c.next_amount} {c.next_asset} in {fmtMs(c.remaining_ms, { seconds: false })}
+                    {c.next_due_at ? ` (due ${fmtClock(c.next_due_at)})` : ''}
+                  </>
+                ) : (
+                  ' · all levels reached'
+                )}
+                {c.max_total ? ` · ${c.rewards_in_period}/${c.max_total} this period` : ''}
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+                {c.levels.map((l) => (
+                  <span
+                    key={l.threshold_ms}
+                    className="status-pill"
+                    style={{
+                      fontSize: 11,
+                      background: l.paid ? 'var(--accent-soft)' : l.reached ? '#fef3c7' : 'var(--wash-deep)',
+                      color: l.paid ? 'var(--accent-hover)' : l.reached ? '#92400e' : 'var(--ink-soft)',
+                    }}
+                  >
+                    {fmtMs(l.threshold_ms, { seconds: false })} → {l.amount} {l.asset}
+                    {l.paid ? ' ✓' : l.reached ? ' · pending' : ''}
+                  </span>
+                ))}
+              </div>
+              {c.conditions?.length ? (
+                <ul style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 12 }}>
+                  {c.conditions.map((s, i) => (
+                    <li key={i} style={{ color: s.pass ? 'var(--ink)' : '#991b1b' }}>
+                      {s.type} {s.op} {String(s.required)} (actual {String(s.actual)}) {s.window !== 'period' ? `· ${s.window}${s.window_n ? ' ' + s.window_n : ''}` : ''} — {s.pass ? 'pass' : s.reason}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {c.pending?.length ? (
+                <ul style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 12 }}>
+                  {c.pending.map((p) => (
+                    <li key={p.threshold_ms}>
+                      {fmtMs(p.threshold_ms, { seconds: false })} · {p.status} {p.reason ? `(${p.reason})` : ''} · reached {fmtClock(p.reached_at)}
+                      {p.next_eval_at ? ` · retry ${fmtClock(p.next_eval_at)}` : ''}
+                      {p.deadline ? ` · deadline ${fmtClock(p.deadline)}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ))
+        )}
+      </Card>
+
+      <Card title="History by business day">
+        {!history ? (
+          <PageLoader />
+        ) : history.days.length === 0 ? (
+          <p className="muted">No rewards yet.</p>
+        ) : (
+          history.days.map((d) => (
+            <div key={d.day} style={{ marginBottom: 14 }}>
+              <div style={{ display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
+                <strong>{d.label}</strong>
+                <span className="muted" style={{ fontSize: 12 }}>
+                  {d.day} · live {fmtMs(d.live_ms, { seconds: false })} · {fmtAmounts(d.totals)}
+                </span>
+              </div>
+              <table className="table" style={{ marginTop: 6 }}>
+                <tbody>
+                  {d.rewards.map((r) => (
+                    <RewardRow key={r.id} r={r} to={`/live-rewards/payouts/${r.id}`} />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ))
+        )}
+      </Card>
+
+      <Card title="Snapshot (debug)">
+        <div className="muted" style={{ fontSize: 12 }}>
+          As of {fmtClock(ex.at)} · {ex.snapshot.pieces} day-pieces · {ex.snapshot.overlap_clips} overlap clips
+          {ex.snapshot.open_room && ex.snapshot.open_room !== '0' ? ` · open room #${ex.snapshot.open_room} since ${fmtClock(ex.snapshot.open_since)} counted until ${fmtClock(ex.snapshot.open_counted_until)}` : ''}
+        </div>
+        {Object.keys(ex.snapshot.sessions || {}).length ? (
+          <ul style={{ fontSize: 12, paddingLeft: 18 }}>
+            {Object.entries(ex.snapshot.sessions).map(([k, v]) => (
+              <li key={k}>
+                <code>{k}</code> {v}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <details style={{ marginTop: 8 }}>
+          <summary className="muted" style={{ fontSize: 12, cursor: 'pointer' }}>
+            Progress hints ({ex.progress?.length ?? 0}) · threshold rows ({ex.thresholds?.length ?? 0})
+          </summary>
+          <pre style={{ fontSize: 11, overflow: 'auto', maxHeight: 320 }}>{JSON.stringify({ progress: ex.progress, thresholds: ex.thresholds }, null, 2)}</pre>
+        </details>
+      </Card>
+    </div>
+  )
+}
+
+// ─── Detail ──────────────────────────────────────────────────────────────────
+
+function RewardDetailPage() {
+  const { id = '' } = useParams()
+  const [d, setD] = useState<Detail | null>(null)
+  const [error, setError] = useState('')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const load = useCallback(async () => {
+    const r = await get<Detail>(`/v1/admin/rewards/payouts/${id}`)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setD(r.data)
+  }, [id])
+  useEffect(() => {
+    void load()
+  }, [load])
+  const reverse = async () => {
+    if (!window.confirm('Reverse this reward? The amount is taken back from the balance and a reversal line is written.')) return
+    setBusy(true)
+    const r = await post<LedgerView>(`/v1/admin/rewards/payouts/${id}/reverse`, { note })
+    setBusy(false)
+    setMsg(r.message)
+    if (r.ok) void load()
+  }
+  if (error) return <div className="form-error">{error}</div>
+  if (!d) return <PageLoader />
+  return (
+    <div>
+      <div className="page-head">
+        <h1>{d.message.title}</h1>
+        <p>{d.message.body}</p>
+      </div>
+      <SectionNav />
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+        <Stat label="Reward day" value={d.day} sub={`${d.calendar.tz} · day starts ${d.calendar.day_start}`} />
+        <Stat label="Completed at" value={d.message.reached_at || '—'} sub={`required ${fmtMs(d.required_ms, { seconds: false })} · verified ${fmtMs(d.verified_ms, { seconds: false })}`} />
+        <Stat label="Added at" value={d.message.added_at || '—'} sub={d.delay_ms ? `${fmtMs(d.delay_ms)} after completion` : undefined} tone={d.delay_ms > 60_000 ? 'warn' : undefined} />
+        <Stat
+          label="Balance"
+          value={d.balance_before != null && d.balance_after != null ? `${d.balance_before.toLocaleString()} → ${d.balance_after.toLocaleString()}` : '—'}
+          sub={d.asset}
+        />
+        <Stat label="Status" value={d.status_label} sub={`${d.kind} · ${d.source} · ${d.delivery}`} />
+      </div>
+      <Card title="Timeline">
+        <ol style={{ paddingLeft: 18, fontSize: 13 }}>
+          {d.timeline.map((s, i) => (
+            <li key={i}>
+              <strong>{s.local}</strong> — {s.what}
+            </li>
+          ))}
+        </ol>
+        <pre style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{d.message.detail}</pre>
+      </Card>
+      <Card title="Host">
+        <Link to={`/live-rewards/users/${d.user_id}`}>Open host #{d.user_id} →</Link>
+        <span className="muted" style={{ marginLeft: 12, fontSize: 12 }}>
+          {d.campaign} · version {d.version_no} · {d.period_kind} {d.period_key} · {d.role} · {d.mode_rule}
+          {d.wallet_ref ? ` · wallet ref ${d.wallet_ref}` : ''}
+        </span>
+      </Card>
+      <Card title="Evidence">
+        <pre style={{ fontSize: 11, overflow: 'auto', maxHeight: 360 }}>{JSON.stringify({ evidence: d.evidence, conditions: d.conditions, threshold: d.threshold }, null, 2)}</pre>
+      </Card>
+      {(d.status === 'added' || d.status === 'claimed') && d.kind !== 'reversal' ? (
+        <Card title="Reverse">
+          <Field label="Reason (recorded in the audit trail)" value={note} onChange={(e) => setNote(e.target.value)} />
+          <div style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center' }}>
+            <Button size="sm" variant="danger" disabled={busy || note.trim().length < 3} onClick={() => void reverse()}>
+              Reverse this reward
+            </Button>
+            {msg ? <span className="muted">{msg}</span> : null}
+          </div>
+        </Card>
+      ) : null}
+    </div>
+  )
+}
+
+// ─── Findings ────────────────────────────────────────────────────────────────
+
+function RewardsFindings() {
+  const [params, setParams] = useSearchParams()
+  const resolved = params.get('resolved') === '1'
+  const kind = params.get('kind') || ''
+  const [resp, setResp] = useState<{ items: Finding[]; open: Record<string, number>; cursor: string } | null>(null)
+  const [error, setError] = useState('')
+  const load = useCallback(async () => {
+    const p = new URLSearchParams()
+    if (resolved) p.set('resolved', '1')
+    if (kind) p.set('kind', kind)
+    const r = await get<{ items: Finding[]; open: Record<string, number>; cursor: string }>(`/v1/admin/rewards/findings?${p}`)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setError('')
+    setResp(r.data)
+  }, [resolved, kind])
+  useEffect(() => {
+    void load()
+  }, [load])
+  const resolve = async (id: string) => {
+    const r = await post(`/v1/admin/rewards/findings/${id}/resolve`, {})
+    if (r.ok) void load()
+  }
+  const rebuild = async () => {
+    if (!window.confirm('Rebuild the daily projections from the ledger?')) return
+    await post('/v1/admin/rewards/rebuild', {})
+    void load()
+  }
+  return (
+    <div>
+      <div className="page-head">
+        <h1>Findings</h1>
+        <p>Facts the reconciler found: time passed with no reward, ledger without a wallet entry, late issues. Repairs run through the normal path.</p>
+      </div>
+      <SectionNav />
+      <Card>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <Button size="sm" variant={resolved ? 'ghost' : 'primary'} onClick={() => setParams({ kind })}>
+            Open
+          </Button>
+          <Button size="sm" variant={resolved ? 'primary' : 'ghost'} onClick={() => setParams({ resolved: '1', kind })}>
+            Resolved
+          </Button>
+          <select className="admin-context-select" value={kind} onChange={(e) => setParams({ ...(resolved ? { resolved: '1' } : {}), kind: e.target.value })}>
+            <option value="">All kinds</option>
+            {Object.keys(resp?.open || {}).map((k) => (
+              <option key={k} value={k}>
+                {k} ({resp?.open[k]})
+              </option>
+            ))}
+          </select>
+          <span style={{ flex: 1 }} />
+          <Button size="sm" variant="secondary" onClick={() => void rebuild()}>
+            Rebuild projections
+          </Button>
+        </div>
+      </Card>
+      {error ? <div className="form-error">{error}</div> : null}
+      <Card>
+        {!resp ? (
+          <PageLoader />
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Found</th>
+                <th>Kind</th>
+                <th>Host</th>
+                <th>Where</th>
+                <th>Detail</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {resp.items.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="muted">
+                    Nothing here.
+                  </td>
+                </tr>
+              ) : (
+                resp.items.map((f) => (
+                  <tr key={f.ID}>
+                    <td style={{ whiteSpace: 'nowrap' }}>{fmtClock(f.FoundAt)}</td>
+                    <td>
+                      <StatusPill status={f.Severity >= 3 ? 'expired' : 'pending'} label={f.Kind} />
+                      {f.RepairedAt ? <div className="muted" style={{ fontSize: 11 }}>repaired {fmtClock(f.RepairedAt)}</div> : f.RepairAttempts ? <div className="muted" style={{ fontSize: 11 }}>{f.RepairAttempts} repair attempts</div> : null}
+                    </td>
+                    <td>{f.UserID && f.UserID !== '0' ? <Link to={`/live-rewards/users/${f.UserID}`}>#{f.UserID}</Link> : '—'}</td>
+                    <td className="muted" style={{ fontSize: 12 }}>
+                      {f.CampaignID !== '0' ? `campaign ${f.CampaignID} · ` : ''}
+                      {f.PeriodKey} {f.ThresholdMs ? `· ${fmtMs(f.ThresholdMs, { seconds: false })}` : ''}
+                      {f.LedgerID ? (
+                        <>
+                          {' · '}
+                          <Link to={`/live-rewards/payouts/${f.LedgerID}`}>ledger</Link>
+                        </>
+                      ) : null}
+                    </td>
+                    <td>
+                      <code style={{ fontSize: 11 }}>{JSON.stringify(f.Detail)}</code>
+                    </td>
+                    <td>
+                      {!f.ResolvedAt ? (
+                        <Button size="sm" variant="ghost" onClick={() => void resolve(f.ID)}>
+                          Resolve
+                        </Button>
+                      ) : (
+                        <span className="muted" style={{ fontSize: 11 }}>
+                          {fmtClock(f.ResolvedAt)}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        )}
+      </Card>
+    </div>
+  )
+}
