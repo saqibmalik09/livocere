@@ -31,7 +31,8 @@ type UserAccess = Hit & {
   from_role: Record<string, boolean>
 }
 
-const scopeLabel = (s: number) => (['', 'Platform', 'Live room', 'Agency', 'Country'][s] ?? 'Platform')
+const scopeLabel = (s: number) =>
+  (['', 'Platform', 'Live room', 'Agency', 'Country'][s] ?? 'Platform')
 
 /**
  * Who may see Live, go live, use chat and capture the screen — by role, and by
@@ -81,7 +82,7 @@ export function FeatureAccessPage() {
   }
 
   return (
-    <div className="rates-page">
+    <div className="rates-page feature-access-page">
       <div className="page-head">
         <h1>Feature access</h1>
         <p>
@@ -94,21 +95,18 @@ export function FeatureAccessPage() {
       {error ? <div className="err-banner">{error}</div> : null}
       {ok ? <div className="ok-banner">{ok}</div> : null}
 
-      <Card>
-        <header style={{ marginBottom: 12 }}>
-          <h2 style={{ margin: 0, fontSize: 16 }}>By role</h2>
-          <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
-            Every active role on the platform. Ticking a feature adds that one permission to the role and
-            leaves the rest of its set alone.
-          </p>
-        </header>
-        <div className="table-wrap">
-          <table>
+      <Card title="By role">
+        <p className="feature-access-lead">
+          Every active role on the platform. Toggling a feature adds or removes that one permission and
+          leaves the rest of the role alone.
+        </p>
+        <div className="table-wrap feature-access-matrix-wrap">
+          <table className="data-table feature-access-matrix">
             <thead>
               <tr>
-                <th>Role</th>
+                <th className="feature-access-role-col">Role</th>
                 {matrix.features.map((f) => (
-                  <th key={f.slug} title={f.note}>
+                  <th key={f.slug} className="feature-access-toggle-col" title={f.note}>
                     {f.title}
                   </th>
                 ))}
@@ -117,18 +115,20 @@ export function FeatureAccessPage() {
             <tbody>
               {matrix.roles.map((role) => (
                 <tr key={role.id}>
-                  <td>
-                    <strong>{role.title}</strong>
-                    <div className="muted" style={{ fontSize: 12 }}>
-                      {role.slug} · {scopeLabel(role.scope)}
-                      {role.is_system ? ' · system' : ''}
+                  <td className="feature-access-role-col">
+                    <div className="feature-access-role">
+                      <strong>{role.title}</strong>
+                      <span className="muted">
+                        {role.slug} · {scopeLabel(role.scope)}
+                        {role.is_system ? ' · system' : ''}
+                      </span>
                     </div>
                   </td>
                   {matrix.features.map((f) => {
                     const on = role.features[f.slug]
                     const key = `${role.slug}:${f.slug}`
                     return (
-                      <td key={f.slug}>
+                      <td key={f.slug} className="feature-access-toggle-col">
                         <Button
                           size="sm"
                           variant={on ? 'primary' : 'secondary'}
@@ -147,11 +147,7 @@ export function FeatureAccessPage() {
         </div>
       </Card>
 
-      <UserOverrides
-        features={matrix.features}
-        onError={setError}
-        onOk={setOk}
-      />
+      <UserOverrides features={matrix.features} onError={setError} onOk={setOk} />
     </div>
   )
 }
@@ -192,21 +188,27 @@ function UserOverrides({
     setHits(r.data.items || [])
   }
 
-  const open = useCallback(async (id: string) => {
-    const r = await get<UserAccess>(`/v1/admin/feature-access/users/${id}`)
-    if (!r.ok) {
-      onError(r.message)
-      return
-    }
-    setPicked(r.data)
-  }, [onError])
+  const open = useCallback(
+    async (id: string) => {
+      const r = await get<UserAccess>(`/v1/admin/feature-access/users/${id}`)
+      if (!r.ok) {
+        onError(r.message)
+        return
+      }
+      setPicked(r.data)
+    },
+    [onError],
+  )
 
   const setMode = async (feature: Feature, mode: 'allow' | 'revoke' | 'inherit') => {
     if (!picked) return
     setBusy(feature.slug)
     onError('')
     onOk('')
-    const r = await post(`/v1/admin/feature-access/users/${picked.id}`, { feature: feature.slug, mode })
+    const r = await post(`/v1/admin/feature-access/users/${picked.id}`, {
+      feature: feature.slug,
+      mode,
+    })
     setBusy('')
     if (!r.ok) {
       onError(r.message)
@@ -217,18 +219,15 @@ function UserOverrides({
   }
 
   return (
-    <Card>
-      <header style={{ marginBottom: 12 }}>
-        <h2 style={{ margin: 0, fontSize: 16 }}>One account</h2>
-        <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
-          Search a user id, username or name to allow a feature their role does not carry — or to revoke
-          one their role does. Revoke always wins.
-        </p>
-      </header>
+    <Card title="One account">
+      <p className="feature-access-lead">
+        Search a user id, username or name to allow a feature their role does not carry — or to revoke
+        one their role does. Revoke always wins.
+      </p>
 
-      <div style={{ display: 'flex', gap: 8, marginBottom: 12, maxWidth: 480 }}>
+      <div className="feature-access-search">
         <input
-          className="accounts-search-input"
+          className="feature-access-search-input"
           placeholder="User id, @username or name"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -241,73 +240,79 @@ function UserOverrides({
         </Button>
       </div>
 
-      {searched && hits.length === 0 ? <p className="muted">No accounts match that.</p> : null}
+      {searched && hits.length === 0 ? (
+        <p className="muted feature-access-empty">No accounts match that.</p>
+      ) : null}
 
       {hits.length > 0 ? (
-        <div className="accounts-devices" style={{ marginBottom: 12 }}>
+        <ul className="feature-access-hits">
           {hits.map((h) => (
-            <div key={h.id} className="accounts-device">
-              <div>
+            <li key={h.id} className="feature-access-hit">
+              <div className="feature-access-hit-meta">
                 <strong>{h.full_name || `@${h.username}`}</strong>
-                <div className="muted">
+                <span className="muted">
                   @{h.username} · {h.id}
-                </div>
+                </span>
               </div>
               <Button
                 size="sm"
                 variant={picked?.id === h.id ? 'primary' : 'secondary'}
                 onClick={() => void open(h.id)}
               >
-                {picked?.id === h.id ? 'Open' : 'Manage'}
+                {picked?.id === h.id ? 'Selected' : 'Manage'}
               </Button>
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       ) : null}
 
       {picked ? (
-        <div>
-          <h3 style={{ margin: '0 0 8px', fontSize: 14 }}>
-            {picked.full_name || `@${picked.username}`}{' '}
-            <span className="muted" style={{ fontWeight: 400 }}>
+        <div className="feature-access-picked">
+          <div className="feature-access-picked-head">
+            <strong>{picked.full_name || `@${picked.username}`}</strong>
+            <span className="muted">
               @{picked.username} · {picked.id}
             </span>
-          </h3>
+          </div>
           <div className="table-wrap">
-            <table>
+            <table className="data-table feature-access-user-table">
               <thead>
                 <tr>
                   <th>Feature</th>
-                  <th>Now</th>
-                  <th>This account</th>
+                  <th className="feature-access-status-col">Now</th>
+                  <th className="feature-access-actions-col">This account</th>
                 </tr>
               </thead>
               <tbody>
                 {features.map((f) => {
                   const mode = picked.overrides[f.slug] || 'inherit'
                   const on = picked.effective[f.slug]
+                  const source =
+                    mode === 'allow'
+                      ? 'allowed here'
+                      : mode === 'deny'
+                        ? 'revoked here'
+                        : picked.from_role[f.slug]
+                          ? 'from their role'
+                          : 'no role grants it'
                   return (
                     <tr key={f.slug}>
                       <td>
-                        <strong>{f.title}</strong>
-                        <div className="muted" style={{ fontSize: 12 }}>
-                          {f.note}
+                        <div className="feature-access-feature">
+                          <strong>{f.title}</strong>
+                          <span className="muted">{f.note}</span>
                         </div>
                       </td>
-                      <td>
-                        <span className={`status-pill ${on ? 'on' : 'off'}`}>{on ? 'Allowed' : 'Blocked'}</span>
-                        <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-                          {mode === 'allow'
-                            ? 'allowed here'
-                            : mode === 'deny'
-                              ? 'revoked here'
-                              : picked.from_role[f.slug]
-                                ? 'from their role'
-                                : 'no role grants it'}
+                      <td className="feature-access-status-col">
+                        <div className="feature-access-status">
+                          <span className={`status-pill ${on ? 'on' : 'off'}`}>
+                            {on ? 'Allowed' : 'Blocked'}
+                          </span>
+                          <span className="muted">{source}</span>
                         </div>
                       </td>
-                      <td>
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <td className="feature-access-actions-col">
+                        <div className="feature-access-actions">
                           <Button
                             size="sm"
                             variant={mode === 'allow' ? 'primary' : 'secondary'}
