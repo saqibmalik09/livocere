@@ -24,7 +24,9 @@ import app.xani.core.isolate.FeatureGate
 import app.xani.core.isolate.runFeature
 import app.xani.core.net.AppForeground
 import app.xani.core.net.LiveFeed
+import app.xani.core.net.Perm
 import app.xani.core.net.Xani
+import app.xani.core.net.can
 import kotlinx.coroutines.flow.collectLatest
 import app.xani.feature.call.CallHost
 import app.xani.feature.create.CreateScreen
@@ -69,6 +71,15 @@ fun MainShell() {
     val reserve = feedBottomReserve()
     val pinOff = device.pinHomeOffTab
 
+    // Home (feed + Live) is gated on live.view, same as the Live tab inside it.
+    // A plain account without the permission never sees the Home tab at all, and
+    // one sitting on Home when it is revoked is moved off it — the grant lands on
+    // the realtime stream, so this flips while the app is open. Games is the
+    // fallback landing tab when Home is not available.
+    val canHome = can(Perm.LiveView)
+    val homeTab = if (canHome) MainTab.Home else MainTab.Games
+    LaunchedEffect(canHome) { if (!canHome && tab == MainTab.Home) tab = MainTab.Games }
+
     // Somebody else's profile, opened from a feed card, a search hit or a list.
     // It lives here rather than inside a tab because every tab can raise it and
     // it has to cover the bottom bar while it is up.
@@ -93,8 +104,8 @@ fun MainShell() {
     SystemBarIcons(lightBackground = if (person != null) true else chromeLight)
     MatchWindowTo(if (person != null || chromeLight) Colors.Background else Dark.Background)
 
-    BackHandler(enabled = tab != MainTab.Home && !inboxImmersive && person == null) {
-        tab = MainTab.Home
+    BackHandler(enabled = tab != homeTab && !inboxImmersive && person == null) {
+        tab = homeTab
     }
 
     fun go(next: MainTab) {
@@ -161,10 +172,10 @@ fun MainShell() {
             }
             is PushRoute.Live -> {
                 PersonRouter.clear()
-                go(MainTab.Home)
+                go(homeTab)
                 PushRouter.liveRequest.value = route.roomId
             }
-            PushRoute.Home -> go(MainTab.Home)
+            PushRoute.Home -> go(homeTab)
         }
     }
 
@@ -201,12 +212,12 @@ fun MainShell() {
         (tab == MainTab.Games && gamesImmersive) ||
         (tab == MainTab.Home && homeImmersive) ||
         person != null
-    val showHome = pinOff || tab == MainTab.Home
+    val homeAlive = canHome && (pinOff || tab == MainTab.Home)
     fun keep(t: MainTab) = tab == t || (pinOff && t in visited)
 
     CompositionLocalProvider(LocalFeedBottomReserve provides reserve) {
         Box(Modifier.fillMaxSize()) {
-            if (showHome) {
+            if (homeAlive) {
                 AlivePane(active = tab == MainTab.Home) {
                     FeatureGate(name = "home") {
                         HomeScreen(
@@ -231,7 +242,7 @@ fun MainShell() {
                         CreateScreen(
                             copy = copy,
                             active = tab == MainTab.Create,
-                            onClose = { go(MainTab.Home) },
+                            onClose = { go(homeTab) },
                         )
                     }
                 }
@@ -288,6 +299,7 @@ fun MainShell() {
                     tab = tab,
                     onTab = { go(it) },
                     copy = copy,
+                    showHome = canHome,
                     inboxUnread = inboxUnread,
                     modifier = Modifier.align(Alignment.BottomCenter).zIndex(2f),
                 )

@@ -331,7 +331,8 @@ func (s *Service) UpdateRole(ctx context.Context, a Actor, ref string, in Update
 // The escalation rule still holds — nobody grants what they do not hold
 // platform-wide themselves.
 func (s *Service) SetFeaturePermission(ctx context.Context, a Actor, ref, slug string, allow bool) (RoleView, error) {
-	if !a.Grants.Platform("access.manage_features") &&
+	manageFeatures := a.Grants.Platform("access.manage_features")
+	if !manageFeatures &&
 		!a.Grants.Platform("roles.manage_permissions") &&
 		!a.Grants.Platform("admin.manage_roles") {
 		return RoleView{}, errForbidden
@@ -347,7 +348,12 @@ func (s *Service) SetFeaturePermission(ctx context.Context, a Actor, ref, slug s
 	if r.Status == store.RoleRetired {
 		return RoleView{}, httpx.E(http.StatusConflict, "role_retired", "A retired role cannot be edited.")
 	}
-	if allow && !a.Grants.Can(perm.ID, store.ScopeGlobal, 0) {
+	// The escalation rule stops an actor granting a permission they do not hold
+	// themselves — but access.manage_features IS the authority over these four
+	// switches, so its holder may flip any of them back on for any role even
+	// after removing it from their own role. Without this, turning a feature off
+	// for Administrator would lock the admin out of ever turning it on again.
+	if allow && !manageFeatures && !a.Grants.Can(perm.ID, store.ScopeGlobal, 0) {
 		return RoleView{}, httpx.E(http.StatusForbidden, "escalation",
 			"You cannot grant "+perm.Slug+" because you do not hold it platform-wide yourself.")
 	}

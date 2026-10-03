@@ -56,6 +56,7 @@ fun MainBottomBar(
     onTab: (MainTab) -> Unit,
     copy: Copy,
     modifier: Modifier = Modifier,
+    showHome: Boolean = true,
     inboxUnread: Int = 0,
 ) {
     val density = LocalDensity.current
@@ -83,12 +84,14 @@ fun MainBottomBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceAround,
         ) {
-            NavItem(
-                label = copy.t(Copy.TabHome),
-                active = tab == MainTab.Home,
-                light = light,
-                onClick = { onTab(MainTab.Home) },
-            ) { tint, on -> HomeGlyph(tint, on) }
+            if (showHome) {
+                NavItem(
+                    label = copy.t(Copy.TabHome),
+                    active = tab == MainTab.Home,
+                    light = light,
+                    onClick = { onTab(MainTab.Home) },
+                ) { tint, on -> HomeGlyph(tint, on) }
+            }
 
             NavItem(
                 label = copy.t(Copy.TabGames),
