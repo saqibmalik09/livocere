@@ -17,7 +17,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
 )
@@ -124,6 +126,15 @@ func (h *handlers) featureAccessRole(w http.ResponseWriter, r *http.Request, p p
 	if _, err := h.roles.SetFeaturePermission(r.Context(), h.actor(p), role, feature, req.Allow); err != nil {
 		httpx.WriteError(w, err)
 		return
+	}
+	// A role's feature moved, which can touch any account that holds it — up to
+	// the whole platform for the default User role. Nudge every connected
+	// session to re-read /v1/auth/me so its gates flip without a restart; the
+	// rest refresh on their next foreground. SetFeaturePermission already
+	// reloaded reference data and invalidated the grants cache, so the re-read
+	// sees the new state.
+	if h.hub != nil {
+		h.hub.PublishAllUsers(live.Event{Kind: live.KindAccess, Rev: time.Now().UnixMilli()})
 	}
 	msg := "Removed from that role."
 	if req.Allow {

@@ -265,6 +265,44 @@ func (h *Hub) Publish(topic int64, ev Event) {
 	}
 }
 
+// PublishAllUsers delivers one event to every connected user stream. Post
+// topics are negative and skipped; room streams live in a separate map and are
+// untouched. It is the honest fan-out for a change whose target set is "every
+// account at once" — a role's feature permissions moving — where naming the
+// affected users would mean the default role, i.e. everyone.
+//
+// Only sessions currently holding a stream get the nudge; the rest pick the
+// change up on their next /v1/auth/me (app foreground or restart). Delivery is
+// the same non-blocking shed-oldest as [Publish], so a stalled device cannot
+// hold up an admin's toggle, and the whole fan-out is bounded by `total`.
+func (h *Hub) PublishAllUsers(ev Event) {
+	h.mu.RLock()
+	targets := make([]*Sub, 0, int(h.count.Load()))
+	for topic, subs := range h.topics {
+		if topic <= 0 {
+			continue
+		}
+		targets = append(targets, subs...)
+	}
+	h.mu.RUnlock()
+
+	for _, s := range targets {
+		select {
+		case s.ch <- ev:
+		default:
+			select {
+			case <-s.ch:
+			default:
+			}
+			select {
+			case s.ch <- ev:
+			default:
+			}
+			s.dropped.Add(1)
+		}
+	}
+}
+
 // Subscribers reports the live stream count for a topic (metrics, tests).
 func (h *Hub) Subscribers(topic int64) int {
 	h.mu.RLock()
