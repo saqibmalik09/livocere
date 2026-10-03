@@ -182,6 +182,8 @@ object LiveFeed {
                         // A moderator changed this account's permissions: pull
                         // /v1/auth/me now so FLAG_SECURE and mic gates flip live.
                         onAccess = { scope.launch { Xani.session.resync() } },
+                        // Admin toggled a released version: re-check this build's gate.
+                        onVersion = { scope.launch { AppGate.refresh() } },
                     )
                 } finally {
                     _connected.value = false

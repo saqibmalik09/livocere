@@ -48,6 +48,10 @@ func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 // ErrNotFound is the store-level missing-row error.
 var ErrNotFound = errors.New("store: not found")
 
+// ErrConflict is a unique-key clash the handler can turn into a 409 (e.g. a
+// second app-version row with the same version string).
+var ErrConflict = errors.New("store: conflict")
+
 // UniqueViolation reports which unique constraint a write violated, if any.
 func UniqueViolation(err error) (constraint string, ok bool) {
 	var pgErr *pgconn.PgError

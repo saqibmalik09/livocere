@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -464,6 +466,10 @@ private fun LaneTab(
             .padding(horizontal = rdp(14), vertical = rdp(6)),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        // Balances the underline band below the label so the text — not the
+        // whole column — is the tab's vertical centre. That keeps the search /
+        // bell icon (centred in the bar) on the same line as "For you".
+        Spacer(Modifier.height(rdp(6.5f)))
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(rdp(5)),

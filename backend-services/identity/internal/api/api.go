@@ -132,6 +132,10 @@ func New(d Deps) http.Handler {
 
 	// ─── public: bootstrap and reference data ──────────────────────────────
 	get("/v1/config", readLimit, h.config)
+	// App version gate: the build reports itself (X-App-Version) and learns
+	// whether it is blocked. Public so it works before sign-in and on an
+	// expired session; the device shows the block card over everything.
+	get("/v1/app/version", readLimit, h.appVersionCheck)
 	get("/v1/banners", readLimit, h.publicBanners)
 	get("/v1/countries", readLimit, h.countries)
 	get("/v1/countries/resolve", readLimit, h.resolveCountry)
@@ -513,6 +517,12 @@ func New(d Deps) http.Handler {
 	post("/v1/admin/feature-access/users/{id}", loginLimit, h.authed(h.requirePerm("access.manage_features", h.featureAccessUserSet)))
 	// Find-friends directory: status and counts only, never contacts.
 	get("/v1/admin/contact-sync", readLimit, h.authed(h.requirePerm("contacts.view_sync", h.contactSyncAdminList)))
+
+	// App versions: list / create / edit / delete / toggle released builds.
+	get("/v1/admin/app-versions", readLimit, h.authed(h.requirePerm("app.manage_versions", h.appVersionsList)))
+	post("/v1/admin/app-versions", loginLimit, h.authed(h.requirePerm("app.manage_versions", h.appVersionCreate)))
+	post("/v1/admin/app-versions/{id}", loginLimit, h.authed(h.requirePerm("app.manage_versions", h.appVersionUpdate)))
+	del("/v1/admin/app-versions/{id}", loginLimit, h.authed(h.requirePerm("app.manage_versions", h.appVersionDelete)))
 	post("/v1/admin/users/{id}/wallet", loginLimit, h.authed(h.requirePerm("finance.adjust_wallet", h.adminUserWallet)))
 	get("/v1/admin/users/{id}/devices", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserDevices)))
 	get("/v1/admin/users/{id}/posts", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserPosts)))

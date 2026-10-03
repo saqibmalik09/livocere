@@ -138,7 +138,7 @@ object Xani {
             CrashLog.install(app)
             deviceKey = DeviceIdentity.key(app)
             google = googleProvider
-            api = ApiClient(baseUrl = baseUrl(), userAgent = userAgent())
+            api = ApiClient(baseUrl = baseUrl(), userAgent = userAgent(), appVersion = BuildConfig.VERSION_NAME.trim())
             session = SessionManager(app, api)
             api.tokens = session
             ProfileStore.attach(app)

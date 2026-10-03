@@ -29,11 +29,13 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -239,8 +241,31 @@ fun ProfileScreen(
     // Which list a tapped cell comes from, so the viewer opens with no re-read.
     val cells = tab?.raw ?: mine.raw
 
+    // One grid scroller, kept across recompositions. Pagination reads its
+    // layout here rather than from inside the last cell, so the next page is
+    // asked for while rows are still below the fold — the scroll never stalls
+    // at the bottom waiting for a fetch, then jumps.
+    val gridState = rememberLazyGridState()
+    val nearEnd by remember {
+        derivedStateOf {
+            val info = gridState.layoutInfo
+            val total = info.totalItemsCount
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            total > 0 && last >= total - 7
+        }
+    }
+    LaunchedEffect(nearEnd, filter) {
+        if (!nearEnd) return@LaunchedEffect
+        when (filter) {
+            ProfileFilter.Liked -> ReactedPosts.Liked.loadMore()
+            ProfileFilter.Saved -> ReactedPosts.Saved.loadMore()
+            else -> MyPosts.loadMore()
+        }
+    }
+
     Box(Modifier.fillMaxSize().background(ProfileTokens.Bg)) {
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Fixed(3),
             modifier = Modifier
                 .fillMaxSize()
@@ -308,17 +333,7 @@ fun ProfileScreen(
                     )
                 }
             }
-            items(posts, key = { it.id }) { post ->
-                // Ask for the next page while the last row is still off-screen.
-                if (post.id == posts.lastOrNull()?.id) {
-                    LaunchedEffect(post.id, filter) {
-                        when (filter) {
-                            ProfileFilter.Liked -> ReactedPosts.Liked.loadMore()
-                            ProfileFilter.Saved -> ReactedPosts.Saved.loadMore()
-                            else -> MyPosts.loadMore()
-                        }
-                    }
-                }
+            items(posts, key = { it.id }, contentType = { "post" }) { post ->
                 PostCell(
                     post = post,
                     device = device,

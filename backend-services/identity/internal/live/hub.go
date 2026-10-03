@@ -48,6 +48,10 @@ const (
 	// KindProfileViews is "somebody opened your profile": the new visit count on
 	// the owner's topic, so the header moves while they are looking at it.
 	KindProfileViews = "profile_views"
+	// KindVersion: a released app version was turned on or off. Broadcast to
+	// every connected device; each re-checks its own build against /v1/app/version
+	// so an old build is blocked (or released) without a restart.
+	KindVersion = "version"
 )
 
 // PostTopic maps a post id into the topic space. User topics are positive ids;

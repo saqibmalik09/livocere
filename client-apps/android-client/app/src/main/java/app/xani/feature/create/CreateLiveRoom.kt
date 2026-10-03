@@ -170,6 +170,9 @@ internal fun CreateLiveRoom(
     var coHostSheet by remember { mutableStateOf(false) }
     var seatsSheet by remember { mutableStateOf(false) }
     var pkSheet by remember { mutableStateOf(false) }
+    // Overflow menu for the video bar's secondary tools (stickers, games,
+    // beauty, PK) so the bar never overflows on narrow phones.
+    var toolsMenu by remember { mutableStateOf(false) }
     var stagePerson by remember { mutableStateOf<StageMemberData?>(null) }
     // Who the gift sheet opens on (a seat tap → gift that person).
     var giftTo by remember { mutableStateOf(0L) }
@@ -207,8 +210,9 @@ internal fun CreateLiveRoom(
         if (chat.isNotEmpty()) listState.animateScrollToItem(chat.lastIndex)
     }
 
-    BackHandler(enabled = peopleSheet || giftSheet || stickerSheet || coHostSheet || seatsSheet || pkSheet || stagePerson != null || composing || lensOpen) {
-        if (lensOpen) lensOpen = false
+    BackHandler(enabled = peopleSheet || giftSheet || stickerSheet || coHostSheet || seatsSheet || pkSheet || toolsMenu || stagePerson != null || composing || lensOpen) {
+        if (toolsMenu) toolsMenu = false
+        else if (lensOpen) lensOpen = false
         else {
             peopleSheet = false; giftSheet = false; stickerSheet = false; coHostSheet = false; seatsSheet = false; pkSheet = false
             stagePerson = null; composing = false
@@ -597,32 +601,36 @@ internal fun CreateLiveRoom(
                         MessageMark(Color.White, rdp(19))
                     }
                     Spacer(Modifier.weight(1f))
-                    // Stickers: a pick lands in chat at once.
-                    LiveTool(active = true, onClick = { if ((live?.roomId ?: 0L) != 0L) stickerSheet = true }) {
-                        StickerMark(size = rdp(20), tint = Color.White)
-                    }
-                    LiveTool(active = true, onClick = { gamesState.showSheet = true }) {
-                        GamesMark(size = rdp(20), tint = Color.White)
-                    }
-                    LiveTool(active = true, onClick = { if ((live?.roomId ?: 0L) != 0L) { giftTo = 0L; giftSheet = true } }) {
-                        XaniText("💎", Type.Label, fontSizeOverride = 16f)
-                    }
-                    LiveTool(active = micOn, onClick = { LiveSession.toggleMute() }) {
-                        CreateIco.Mic(if (micOn) Color.White else Color.White.copy(alpha = 0.35f), rdp(18), off = !micOn)
-                    }
                     if (config.isVideo) {
+                        // Video has more controls than fit the bar, so only the
+                        // primaries stay inline — gift, mic, cam — and the rest
+                        // (stickers, games, beauty, PK) live behind the "…".
+                        LiveTool(active = true, onClick = { if ((live?.roomId ?: 0L) != 0L) { giftTo = 0L; giftSheet = true } }) {
+                            XaniText("💎", Type.Label, fontSizeOverride = 16f)
+                        }
+                        LiveTool(active = micOn, onClick = { LiveSession.toggleMute() }) {
+                            CreateIco.Mic(if (micOn) Color.White else Color.White.copy(alpha = 0.35f), rdp(18), off = !micOn)
+                        }
                         LiveTool(active = camOn, onClick = { LiveSession.toggleCamera() }) {
                             CreateIco.Cam(if (camOn) Color.White else Color.White.copy(alpha = 0.35f), rdp(18), off = !camOn)
                         }
-                        LiveTool(active = lensOpen, onClick = { lensOpen = !lensOpen }) {
-                            CreateIco.Beauty(if (lensOpen) Color.White else Color.White.copy(alpha = 0.85f), rdp(18))
-                        }
-                        LiveTool(active = true, onClick = {
-                            if ((live?.roomId ?: 0L) != 0L && !inPk) pkSheet = true
-                        }) {
-                            PkMark(Color.White, rdp(22))
+                        LiveTool(active = toolsMenu, onClick = { toolsMenu = !toolsMenu }) {
+                            MoreMark(Color.White, rdp(18))
                         }
                     } else {
+                        // Stickers: a pick lands in chat at once.
+                        LiveTool(active = true, onClick = { if ((live?.roomId ?: 0L) != 0L) stickerSheet = true }) {
+                            StickerMark(size = rdp(20), tint = Color.White)
+                        }
+                        LiveTool(active = true, onClick = { gamesState.showSheet = true }) {
+                            GamesMark(size = rdp(20), tint = Color.White)
+                        }
+                        LiveTool(active = true, onClick = { if ((live?.roomId ?: 0L) != 0L) { giftTo = 0L; giftSheet = true } }) {
+                            XaniText("💎", Type.Label, fontSizeOverride = 16f)
+                        }
+                        LiveTool(active = micOn, onClick = { LiveSession.toggleMute() }) {
+                            CreateIco.Mic(if (micOn) Color.White else Color.White.copy(alpha = 0.35f), rdp(18), off = !micOn)
+                        }
                         // "…": seats grow from here while live.
                         LiveTool(active = true, onClick = { if ((live?.roomId ?: 0L) != 0L) seatsSheet = true }) {
                             MoreMark(Color.White, rdp(18))
@@ -735,6 +743,48 @@ internal fun CreateLiveRoom(
             )
         }
         if (modsSheet) LiveModeratorsSheet(copy = copy, onClose = { modsSheet = false })
+
+        // Overflow for the video bar's secondary tools: a tap-away scrim and a
+        // small card anchored above the "…" — not a full sheet, so a quick pick
+        // (sticker, game, beauty, PK) is one tap and a tap outside closes it.
+        if (toolsMenu && config.isVideo) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pressable(pressedScale = 1f, onClick = { toolsMenu = false }),
+            )
+            Column(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(end = rdp(14), bottom = rdp(68))
+                    .width(rdp(186))
+                    .clip(RoundedCornerShape(rdp(16)))
+                    .background(Color(0xF017112B))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(rdp(16)))
+                    .padding(vertical = rdp(6)),
+            ) {
+                LiveToolMenuItem(label = copy.t(Copy.LiveStickers), onClick = {
+                    toolsMenu = false
+                    if ((live?.roomId ?: 0L) != 0L) stickerSheet = true
+                }) { StickerMark(size = rdp(20), tint = Color.White) }
+                LiveToolMenuItem(label = copy.t(Copy.TabGames), onClick = {
+                    toolsMenu = false
+                    gamesState.showSheet = true
+                }) { GamesMark(size = rdp(20), tint = Color.White) }
+                LiveToolMenuItem(label = copy.t(Copy.CreateBeauty), active = lensOpen, onClick = {
+                    toolsMenu = false
+                    lensOpen = !lensOpen
+                }) { CreateIco.Beauty(Color.White, rdp(18)) }
+                if (!inPk) {
+                    LiveToolMenuItem(label = copy.t(Copy.PkTitle), onClick = {
+                        toolsMenu = false
+                        if ((live?.roomId ?: 0L) != 0L) pkSheet = true
+                    }) { PkMark(Color.White, rdp(20)) }
+                }
+            }
+        }
 
         if (stickerSheet) {
             val id = live?.roomId ?: 0L
@@ -923,6 +973,33 @@ private fun LiveTool(active: Boolean, onClick: () -> Unit, icon: @Composable () 
             .pressable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { icon() }
+}
+
+/** One row in the video bar's overflow card: icon · label, full-width tap. */
+@Composable
+private fun LiveToolMenuItem(
+    label: String,
+    active: Boolean = false,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(rdp(10)))
+            .pressable(onClick = onClick)
+            .padding(horizontal = rdp(14), vertical = rdp(10)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(rdp(12)),
+    ) {
+        Box(Modifier.size(rdp(22)), contentAlignment = Alignment.Center) { icon() }
+        XaniText(
+            label,
+            Type.LabelBold,
+            color = if (active) Color(0xFFB794F6) else Color.White,
+            fontSizeOverride = 13f,
+        )
+    }
 }
 
 private fun formatViewers(n: Int): String =

@@ -215,6 +215,7 @@ class ProfileApi internal constructor(private val api: ApiClient) {
         onActivity: (ActivityData) -> Unit = {},
         onNotice: (NoticeData) -> Unit = {},
         onAccess: () -> Unit = {},
+        onVersion: () -> Unit = {},
     ) = api.stream("/v1/profile/stream") { name, json ->
         val data = json.obj("data") ?: JSONObject()
         when (name) {
@@ -235,6 +236,8 @@ class ProfileApi internal constructor(private val api: ApiClient) {
             // Permissions changed (capture granted/revoked, mic disabled): the
             // session re-reads /v1/auth/me so every gate updates while open.
             "access" -> onAccess()
+            // A released app version was turned on/off: re-check this build's gate.
+            "version" -> onVersion()
             "session_end" -> onSessionEnd(data.str("message").ifBlank { data.str("reason") })
             // Chat rides the same connection: one socket per device.
             else -> when {

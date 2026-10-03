@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,9 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,10 +68,8 @@ private val PkBlue = Color(0xFF3B82F6)
 private val PkOrange = Color(0xFFF97316)
 private val PkInk = Color(0xFF0B0818)
 
-/** Results list in the invite sheet: resting height and the drag bounds, dp. */
-private const val PkListDefaultDp = 340f
-private const val PkListMinDp = 160f
-private const val PkListMaxDp = 520f
+/** Results list height in the invite sheet, dp — tall enough for six hosts. */
+private const val PkListDp = 340f
 
 /**
  * Host sheet: pick a duration, search a live host, tap to invite.
@@ -93,11 +87,6 @@ internal fun PkInviteSheet(
     var hits by remember { mutableStateOf<List<PkHostHitData>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var sentTo by remember { mutableStateOf(0L) }
-    // Height of the results list, in dp. Starts tall enough for six hosts
-    // and follows the grip between the field and the list: pull up for
-    // more rows, down for fewer. Bounded so the sheet never leaves the screen.
-    var listDp by remember { mutableFloatStateOf(PkListDefaultDp) }
-    val density = LocalDensity.current
 
     LaunchedEffect(query, roomId) {
         delay(280)
@@ -201,28 +190,11 @@ internal fun PkInviteSheet(
                 )
             }
 
-            // The grip: a vertical pull here resizes the list. It consumes the
-            // drag itself, so the sheet underneath does not slide with it.
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(rdp(22))
-                    .pointerInput(Unit) {
-                        detectVerticalDragGestures { change, dy ->
-                            change.consume()
-                            listDp = (listDp - dy / density.density).coerceIn(PkListMinDp, PkListMaxDp)
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    Modifier
-                        .size(width = rdp(36), height = rdp(4))
-                        .clip(RoundedCornerShape(rdp(2)))
-                        .background(Color.White.copy(alpha = 0.22f)),
-                )
-            }
-            val listHeight = rdp(listDp)
+            Spacer(Modifier.height(rdp(14)))
+            // Fixed height: the sheet itself is what the thumb drags up and
+            // down (LiveSheet owns that gesture), and this list scrolls its
+            // rows, so the two never fight for the same vertical pull.
+            val listHeight = rdp(PkListDp)
             when {
                 searching && hits.isEmpty() -> Box(
                     Modifier.fillMaxWidth().height(listHeight),

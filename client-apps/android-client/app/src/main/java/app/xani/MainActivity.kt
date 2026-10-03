@@ -17,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.xani.core.isolate.CrashLog
 import app.xani.core.net.AppForeground
+import app.xani.core.net.AppGate
 import app.xani.core.net.AuthState
 import app.xani.core.net.CredentialGoogleSignIn
 import app.xani.core.net.Xani
@@ -29,6 +30,7 @@ import app.xani.feature.call.IncomingCallNotifier
 import app.xani.feature.call.PushRegistrar
 import app.xani.feature.notify.PushRouter
 import app.xani.feature.social.FrameStore
+import app.xani.feature.system.VersionWall
 import app.xani.feature.upload.UploadManager
 import app.xani.ui.brand.Brand
 import app.xani.ui.brand.LocalBrand
@@ -55,6 +57,10 @@ class MainActivity : ComponentActivity() {
         // that follows — runs on a background dispatcher, so the splash still draws
         // immediately and the network never sits between process start and frame one.
         Xani.init(this, googleProvider = CredentialGoogleSignIn())
+
+        // App-version gate: check this build against the dashboard's released
+        // list and keep it live. A retired build is walled off over everything.
+        AppGate.start()
 
         // Screenshots and screen recording are blocked for everyone by default.
         // FLAG_SECURE comes off only while the signed-in session actually holds
@@ -90,14 +96,18 @@ class MainActivity : ComponentActivity() {
         setContent {
             CompositionLocalProvider(LocalBrand provides brand) {
                 XaniTheme {
-                    // Wraps everything: a session that dies while the user is deep in
-                    // the app raises the sign-in sheet in place, rather than throwing
-                    // them back to the auth flow and losing where they were.
-                    SessionExpiredGate {
-                        AuthFlow(
-                            onInteractive = ::reportInteractive,
-                            onAuthenticated = { },
-                        )
+                    // Outermost: a retired build is walled off above everything,
+                    // including the sign-in sheet, and cannot be navigated past.
+                    VersionWall {
+                        // Wraps everything: a session that dies while the user is deep in
+                        // the app raises the sign-in sheet in place, rather than throwing
+                        // them back to the auth flow and losing where they were.
+                        SessionExpiredGate {
+                            AuthFlow(
+                                onInteractive = ::reportInteractive,
+                                onAuthenticated = { },
+                            )
+                        }
                     }
                 }
             }
