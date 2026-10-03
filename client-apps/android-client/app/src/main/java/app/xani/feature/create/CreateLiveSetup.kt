@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.xani.core.net.RewardEligibility
 import app.xani.core.net.StageData
 import app.xani.feature.call.rememberCallPermissions
 import app.xani.i18n.Copy
@@ -145,6 +146,8 @@ internal fun CreateLiveFlow(
     val passwordOk = audience != LiveAudience.Private || password.isNotBlank()
     val canGoVideo = broadcast == LiveBroadcast.Video && passwordOk
     val canNextAudio = audioReady && passwordOk
+    // "Will this live earn rewards?" — asked per broadcast type, shown under the button.
+    val rewards = rememberRewardEligibility(isVideo = broadcast == LiveBroadcast.Video, live = false)
 
     fun buildConfig(isVideo: Boolean) = LiveRoomConfig(
         isVideo = isVideo,
@@ -210,6 +213,7 @@ internal fun CreateLiveFlow(
                 },
                 canGoVideo = canGoVideo,
                 canNextAudio = canNextAudio,
+                rewards = rewards,
                 onClose = onPost,
                 onFlipCam = { frontCam = !frontCam },
                 onGoLive = { permissions(true) { step = 2 } },
@@ -241,6 +245,7 @@ private fun LiveSetupForm(
     onPickCover: (Uri) -> Unit,
     canGoVideo: Boolean,
     canNextAudio: Boolean,
+    rewards: RewardEligibility?,
     onClose: () -> Unit,
     onFlipCam: () -> Unit,
     onGoLive: () -> Unit,
@@ -572,12 +577,13 @@ private fun LiveSetupForm(
                 Spacer(Modifier.height(rdp(72)))
             }
 
-            Box(
+            Column(
                 Modifier
                     .fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Transparent, CreateTokens.LiveSetupBg)))
                     .padding(horizontal = rdp(18), vertical = rdp(14)),
             ) {
+                RewardEligibilityChip(copy, rewards)
                 val enabled = if (isVideo) canGoVideo else canNextAudio
                 Box(
                     Modifier

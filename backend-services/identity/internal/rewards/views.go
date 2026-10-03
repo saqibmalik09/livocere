@@ -384,7 +384,12 @@ type PendingView struct {
 }
 
 func (s *Service) UserEligibility(ctx context.Context, userID int64, now time.Time) (Eligibility, error) {
-	res, err := s.EvaluateUser(ctx, userID, SrcAPI, true)
+	return s.UserEligibilityAs(ctx, userID, now, 0, 0)
+}
+
+// UserEligibilityAs presumes role/mode for a user who is not live (see EvaluateUserAs).
+func (s *Service) UserEligibilityAs(ctx context.Context, userID int64, now time.Time, assumeRole, assumeMode int16) (Eligibility, error) {
+	res, err := s.EvaluateUserAs(ctx, userID, SrcAPI, true, assumeRole, assumeMode)
 	if err != nil {
 		return Eligibility{}, err
 	}

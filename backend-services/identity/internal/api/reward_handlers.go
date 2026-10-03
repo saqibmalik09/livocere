@@ -109,13 +109,27 @@ func (h *handlers) myRewardDetail(w http.ResponseWriter, r *http.Request, p prin
 	httpx.WriteJSON(w, http.StatusOK, "OK", d)
 }
 
-// myRewardEligibility: GET /v1/me/rewards/eligibility — the pre-live sheet
-// and the HUD chip: per campaign, am I eligible, what is next, when.
+// myRewardEligibility: GET /v1/me/rewards/eligibility?role=host|cohost&mode=audio|video
+// — the pre-live sheet and the HUD chip: per campaign, am I eligible, what is
+// next, when. role/mode are the presumption for a user who is not live yet.
 func (h *handlers) myRewardEligibility(w http.ResponseWriter, r *http.Request, p principal) {
 	if !h.rewardsOn(w) {
 		return
 	}
-	el, err := h.rewards.UserEligibility(r.Context(), p.UserID, time.Now())
+	var role, mode int16
+	switch r.URL.Query().Get("role") {
+	case "host":
+		role = rewards.RoleHost
+	case "cohost":
+		role = rewards.RoleCohost
+	}
+	switch r.URL.Query().Get("mode") {
+	case "audio":
+		mode = rewards.ModeAudio
+	case "video":
+		mode = rewards.ModeVideo
+	}
+	el, err := h.rewards.UserEligibilityAs(r.Context(), p.UserID, time.Now(), role, mode)
 	if err != nil {
 		rewardErr(w, err)
 		return

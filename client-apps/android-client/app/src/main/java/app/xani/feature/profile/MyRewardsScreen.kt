@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +45,7 @@ import app.xani.core.net.RewardDetail
 import app.xani.core.net.RewardLedger
 import app.xani.core.net.RewardSummary
 import app.xani.core.net.Xani
+import app.xani.feature.call.LiveSession
 import app.xani.i18n.Copy
 import app.xani.ui.components.Spinner
 import app.xani.ui.components.XaniText
@@ -119,9 +121,12 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
     LaunchedEffect(Unit) {
         LiveFeed.rewards.collect { key++ }
     }
-    // Live right now: the range's live time is moving on the server; refresh
-    // the header every 10 s so the figure beside the rewards keeps pace.
-    LaunchedEffect(summary.liveMs > 0L) {
+    // On stage right now (this device is the host / a co-host): the range's
+    // live time is moving on the server, so re-read the header every 10 s
+    // while this screen is open. Off stage nothing moves without a hub event.
+    val onStage by LiveSession.state.collectAsState()
+    LaunchedEffect(onStage?.onStage == true, range) {
+        if (onStage?.onStage != true) return@LaunchedEffect
         while (true) {
             delay(10_000)
             val r = Xani.rewards.me(range).value ?: continue

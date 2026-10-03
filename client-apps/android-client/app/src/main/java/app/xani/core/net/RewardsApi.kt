@@ -578,9 +578,17 @@ class RewardsApi internal constructor(private val api: ApiClient) {
     suspend fun detail(id: Long): ApiResponse<RewardDetail> =
         api.get("/v1/me/rewards/$id", authenticated = true) { d -> RewardDetail.from(d) }
 
-    /** Pre-live sheet and HUD: per campaign, am I eligible, what is next and when. */
-    suspend fun eligibility(): ApiResponse<RewardEligibility> =
-        api.get("/v1/me/rewards/eligibility", authenticated = true) { d -> RewardEligibility.from(d) }
+    /**
+     * Pre-live sheet and HUD: per campaign, am I eligible, what is next and
+     * when. [role] (host|cohost) and [mode] (audio|video) are the presumption
+     * for a user who is not live yet; a live user's open segment decides.
+     */
+    suspend fun eligibility(role: String = "", mode: String = ""): ApiResponse<RewardEligibility> {
+        val q = HashMap<String, String>(2)
+        if (role.isNotEmpty()) q["role"] = role
+        if (mode.isNotEmpty()) q["mode"] = mode
+        return api.get("/v1/me/rewards/eligibility", q, authenticated = true) { d -> RewardEligibility.from(d) }
+    }
 
     /**
      * Pays every claimable reward of [asset] whose window is open, once.

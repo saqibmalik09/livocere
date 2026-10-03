@@ -33,6 +33,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
 import app.xani.core.lens.Lens
 import app.xani.core.lens.LensCatalog
@@ -217,6 +218,13 @@ internal fun CreateLiveRoom(
     LaunchedEffect(chat.size) {
         if (chat.isNotEmpty()) listState.animateScrollToItem(chat.lastIndex)
     }
+    // Rewards: the server's projection of the next threshold (re-read when a
+    // reward lands and every minute), the countdown beside the clock derived
+    // from the same verified figure the clock shows, and the landing toast.
+    val onAir = !over && (live?.roomId ?: 0L) > 0L
+    val rewardEl = rememberRewardEligibility(isVideo = config.isVideo, live = onAir)
+    val rewardLine = if (onAir) rewardHudText(copy, rewardEl, elapsed * 1000L) else null
+    val rewardToast = rememberRewardToasts(live = onAir)
 
     BackHandler(enabled = peopleSheet || giftSheet || stickerSheet || coHostSheet || seatsSheet || pkSheet || toolsMenu || stagePerson != null || composing || lensOpen) {
         if (toolsMenu) toolsMenu = false
@@ -320,6 +328,16 @@ internal fun CreateLiveRoom(
                                     maxLines = 1,
                                 )
                             }
+                        }
+                        if (rewardLine != null) {
+                            XaniText(
+                                rewardLine,
+                                Type.Micro,
+                                color = if (light) Color(0xFFB45309) else Color(0xFFFBBF24),
+                                fontSizeOverride = 10f,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                     CreateIco.Chevron(sub, rdp(12))
@@ -682,6 +700,11 @@ internal fun CreateLiveRoom(
 
         // Gifts landing in the room, over the picture and chrome.
         GiftOverlay(state = giftOverlay, copy = copy)
+
+        // A live-time reward just landed: one toast per ledger row, over the chrome.
+        rewardToast?.let { t ->
+            RewardToastView(copy, t, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = rdp(62), start = rdp(16), end = rdp(16)))
+        }
 
         // Someone with an entrance effect walking in — same layer as gifts.
         EntranceOverlay(roomId = live?.roomId ?: 0L, copy = copy)
