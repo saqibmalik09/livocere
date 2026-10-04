@@ -1,3 +1,5 @@
+-- +goose Up
+
 -- Reward time resets: an operator clears what a host's live time counts
 -- for REWARDS on one business day, from one instant. The live-time ledger
 -- itself is never touched (it stays the truthful record of when the host
@@ -21,3 +23,8 @@ CREATE TABLE IF NOT EXISTS reward_time_resets (
 );
 CREATE INDEX IF NOT EXISTS reward_time_resets_user ON reward_time_resets (user_id, day DESC) WHERE revoked_at IS NULL;
 CREATE INDEX IF NOT EXISTS reward_time_resets_user_all ON reward_time_resets (user_id, created_at DESC);
+
+-- +goose Down
+DROP INDEX IF EXISTS reward_time_resets_user_all;
+DROP INDEX IF EXISTS reward_time_resets_user;
+DROP TABLE IF EXISTS reward_time_resets;
