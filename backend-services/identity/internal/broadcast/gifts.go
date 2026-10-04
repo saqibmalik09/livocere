@@ -105,6 +105,12 @@ type GiftEvent struct {
 	TotalCoins int64    `json:"total_coins"`
 	// ReceiverDiamonds is what landed in the receiver's wallet.
 	ReceiverDiamonds int64 `json:"receiver_diamonds"`
+	// ReceiverTodayDiamonds is the receiver's business-day total after this
+	// gift; ReceiverLiveCoins their seat total in this live; CashbackCoins
+	// what the sender got back (engine path; zero on the legacy split).
+	ReceiverTodayDiamonds int64 `json:"receiver_today_diamonds,omitempty"`
+	ReceiverLiveCoins     int64 `json:"receiver_live_coins,omitempty"`
+	CashbackCoins         int64 `json:"cashback_coins,omitempty"`
 	// RoomCoins is the room's running total after this gift.
 	RoomCoins int64 `json:"room_coins"`
 	AtMs      int64 `json:"at_ms"`
@@ -279,6 +285,9 @@ func (s *Service) InvalidateGiftCatalog() {
 	s.gifts.mu.Lock()
 	s.gifts.cat = nil
 	s.gifts.mu.Unlock()
+	if s.gifting != nil {
+		s.gifting.Invalidate()
+	}
 }
 
 func (s *Service) catalog(ctx context.Context) (*giftCatalog, error) {
@@ -444,11 +453,6 @@ func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGif
 	if !s.gifts.tries.Allow(id64(sender)) {
 		return SendGiftResult{}, httpx.E(http.StatusTooManyRequests, "too_fast", "Slow down a moment.")
 	}
-
-	gift, ok := s.giftByID(ctx, in.GiftID)
-	if !ok {
-		return SendGiftResult{}, httpx.E(http.StatusNotFound, "gift_unavailable", "That gift is not available right now.")
-	}
 	if receiver != r.host && receiver != sender {
 		// The door already checked the host; a viewer-to-viewer gift checks
 		// the pair once here.
@@ -459,6 +463,14 @@ func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGif
 		if blocked {
 			return SendGiftResult{}, httpx.E(http.StatusForbidden, "blocked", "You cannot send gifts to this account.")
 		}
+	}
+	if s.gifting != nil {
+		return s.sendEngine(ctx, r, roomID, sender, receiver, in.GiftID, count, combo, clientID)
+	}
+
+	gift, ok := s.giftByID(ctx, in.GiftID)
+	if !ok {
+		return SendGiftResult{}, httpx.E(http.StatusNotFound, "gift_unavailable", "That gift is not available right now.")
 	}
 
 	// Sender and receiver briefs before the money moves: the frame must be

@@ -38,6 +38,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"xani.dev/identity/internal/call"
+	"xani.dev/identity/internal/gifting"
 	"xani.dev/identity/internal/levels"
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/livetime"
@@ -136,6 +137,9 @@ type Deps struct {
 	// Hints are fire-and-forget; the reward engine's own sweeper covers a
 	// missed one. Nothing here is on the live-time write path.
 	Rewards Rewards
+	// Gifting is the gifting engine (eligibility, distribution, record).
+	// nil: the legacy fixed split in SendGift stays in force.
+	Gifting *gifting.Service
 }
 
 // Rewards is the narrow surface the room layer needs from the reward
@@ -191,6 +195,7 @@ type Service struct {
 	levels    *levels.Resolver
 	push      *push.Dispatcher
 	rewards   Rewards
+	gifting   *gifting.Service
 	// pk: open battles and pending invites (see pk.go).
 	pk *pkState
 
@@ -325,6 +330,7 @@ func New(d Deps) *Service {
 		levels:    d.Levels,
 		push:      d.Push,
 		rewards:   d.Rewards,
+		gifting:   d.Gifting,
 		pk:        newPkState(),
 		stop:      make(chan struct{}), stopped: make(chan struct{}),
 	}

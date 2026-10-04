@@ -121,6 +121,30 @@ class Copy(private val lang: String) {
         const val LiveGiftHost = "live.gift_host"
         const val LiveGiftCombo = "live.gift_combo"
         const val LiveGiftLuckyHint = "live.gift_lucky_hint"
+        const val LiveGiftLocked = "live.gift_locked"
+        const val LiveGiftLockedTitle = "live.gift_locked_title"
+        const val GiftingTabProfile = "gifting.tab_profile"
+        const val GiftingTabGifting = "gifting.tab_gifting"
+        const val GiftingThisLive = "gifting.this_live"
+        const val GiftingToday = "gifting.today"
+        const val GiftingWeek = "gifting.week"
+        const val GiftingMonth = "gifting.month"
+        const val GiftingDates = "gifting.dates"
+        const val GiftingTopSenders = "gifting.top_senders"
+        const val GiftingTopReceivers = "gifting.top_receivers"
+        const val GiftingLatest = "gifting.latest"
+        const val GiftingReceived = "gifting.received"
+        const val GiftingSent = "gifting.sent"
+        const val GiftingDiamonds = "gifting.diamonds"
+        const val GiftingCoins = "gifting.coins"
+        const val GiftingGiftsN = "gifting.gifts_n"
+        const val GiftingEmpty = "gifting.empty"
+        const val GiftingPrivate = "gifting.private"
+        const val GiftingLoadFailed = "gifting.load_failed"
+        const val GiftingRetry = "gifting.retry"
+        const val GiftingShow = "gifting.show"
+        const val GiftingLive = "gifting.live"
+        const val GiftingCashback = "gifting.cashback"
         const val LiveStickers = "live.stickers"
         const val LiveStickerTo = "live.sticker_to"
         const val LiveStickerEveryone = "live.sticker_everyone"
@@ -1216,6 +1240,30 @@ private val En = mapOf(
     Copy.LiveGiftHost to "Host",
     Copy.LiveGiftCombo to "Combo",
     Copy.LiveGiftLuckyHint to "Tap again to keep sending",
+    Copy.LiveGiftLocked to "Locked",
+    Copy.LiveGiftLockedTitle to "Not available right now",
+    Copy.GiftingTabProfile to "Profile",
+    Copy.GiftingTabGifting to "Gifting",
+    Copy.GiftingThisLive to "This LIVE",
+    Copy.GiftingToday to "Today",
+    Copy.GiftingWeek to "This week",
+    Copy.GiftingMonth to "This month",
+    Copy.GiftingDates to "Dates",
+    Copy.GiftingTopSenders to "Top senders",
+    Copy.GiftingTopReceivers to "Top receivers",
+    Copy.GiftingLatest to "Latest",
+    Copy.GiftingReceived to "Received",
+    Copy.GiftingSent to "Sent",
+    Copy.GiftingDiamonds to "diamonds",
+    Copy.GiftingCoins to "coins",
+    Copy.GiftingGiftsN to "{n} gifts",
+    Copy.GiftingEmpty to "No gifts in this period yet.",
+    Copy.GiftingPrivate to "This person's gifting is private.",
+    Copy.GiftingLoadFailed to "Could not load gifting.",
+    Copy.GiftingRetry to "Try again",
+    Copy.GiftingShow to "Show",
+    Copy.GiftingLive to "LIVE",
+    Copy.GiftingCashback to "+{n} back",
     Copy.LiveStickers to "Stickers",
     Copy.LiveStickerTo to "To",
     Copy.LiveStickerEveryone to "Everyone",

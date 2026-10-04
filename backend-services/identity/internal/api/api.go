@@ -22,6 +22,8 @@ import (
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/profile"
+	"xani.dev/identity/internal/gifting"
+	gstore "xani.dev/identity/internal/gifting/store"
 	"xani.dev/identity/internal/rewards"
 	"xani.dev/identity/internal/roles"
 	"xani.dev/identity/internal/settings"
@@ -47,6 +49,8 @@ type handlers struct {
 	levels   *levels.Resolver  // nil: level routes answer 503
 	roles    *roles.Service
 	rewards  *rewards.Service // nil: reward routes answer 503
+	gifting  *gifting.Service // nil: gifting routes answer 503
+	gstore   *gstore.Store
 	store    *store.Store
 	hub      *live.Hub
 	contacts *contacts.Service // nil: find-friends routes answer 503
@@ -80,6 +84,7 @@ type Deps struct {
 	Levels         *levels.Resolver
 	Roles          *roles.Service
 	Rewards        *rewards.Service
+	Gifting        *gifting.Service
 	Store          *store.Store
 	Hub            *live.Hub
 	Contacts       *contacts.Service
@@ -98,9 +103,12 @@ func New(d Deps) http.Handler {
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
 		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, stories: d.Stories, covers: d.LiveCovers,
 		gifts: d.GiftAssets, levels: d.Levels, roles: d.Roles, rewards: d.Rewards, store: d.Store, hub: d.Hub,
-		contacts: d.Contacts, ids: d.IDs,
+		contacts: d.Contacts, ids: d.IDs, gifting: d.Gifting,
 		mediaBase: d.MediaBase, webBase: strings.TrimRight(d.WebBase, "/"),
 		reconnectGrace: d.ReconnectGrace, metricsToken: strings.TrimSpace(d.MetricsToken),
+	}
+	if d.Gifting != nil {
+		h.gstore = d.Gifting.Store()
 	}
 
 	// Limits are per IP+route. Codes and password attempts are the cheapest
@@ -381,6 +389,22 @@ func New(d Deps) http.Handler {
 	get("/v1/live/rooms/{id}/gifts", readLimit, h.authed(h.liveGifts))
 	get("/v1/live/rooms/{id}/stream", streamLimit, h.authed(h.requireAnyPerm(liveReach, h.liveStream)))
 	get("/v1/me/gifts", readLimit, h.authed(h.myGifts))
+	// Gifting engine: the category tree with every gift's lock state for this
+	// sender → receiver, statements (this live / today / week / month / dates;
+	// top senders or latest), summaries, the money trail of one gift, and the
+	// vocabulary (every code with its English text).
+	get("/v1/gifting/catalog", readLimit, h.authed(h.giftingCatalog))
+	get("/v1/gifting/vocab", readLimit, h.authed(h.giftingVocab))
+	get("/v1/gifting/gifts/{id}", readLimit, h.authed(h.giftingDetail))
+	get("/v1/users/{id}/gifting/received", readLimit, h.authed(h.userGiftingReceived))
+	get("/v1/users/{id}/gifting/sent", readLimit, h.authed(h.userGiftingSent))
+	get("/v1/users/{id}/gifting/summary", readLimit, h.authed(h.userGiftingSummary))
+	get("/v1/users/{id}/gifting/series", readLimit, h.authed(h.userGiftingSeries))
+	get("/v1/users/{id}/gifting/peers/{peer}", readLimit, h.authed(h.userGiftingPeer))
+	get("/v1/me/gifting/received", readLimit, h.authed(h.myGiftingReceived))
+	get("/v1/me/gifting/sent", readLimit, h.authed(h.myGiftingSent))
+	get("/v1/me/gifting/summary", readLimit, h.authed(h.myGiftingSummary))
+	get("/v1/me/gifting/shares", readLimit, h.authed(h.myGiftingShares))
 	// Gifting levels: both ladders for the progress screen, and the caller's
 	// own record (lifetime totals, current rungs, day rows for a date range).
 	get("/v1/levels/catalog", readLimit, h.authed(h.levelsCatalog))
@@ -668,6 +692,35 @@ func New(d Deps) http.Handler {
 	post("/v1/admin/rewards/rebuild", loginLimit, h.authed(h.requirePerm("reward.reconcile", h.adminRewardRebuild)))
 	get("/v1/admin/settings/rewards", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminRewardSettingsGet)))
 	put("/v1/admin/settings/rewards", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminRewardSettingsPut)))
+
+	// ─── gifting engine: policies, catalog tree, records, health; dashboard ──
+	get("/v1/admin/gifting/vocab", readLimit, h.authed(h.requirePerm(permGiftView, h.giftingVocab)))
+	get("/v1/admin/gifting/policies", readLimit, h.authed(h.requirePerm(permGiftView, h.adminGiftPolicies)))
+	post("/v1/admin/gifting/policies", loginLimit, h.authed(h.requirePerm(permGiftManage, h.adminGiftPolicyCreate)))
+	post("/v1/admin/gifting/policies/validate", typeLimit, h.authed(h.requirePerm(permGiftView, h.adminGiftPolicyValidate)))
+	get("/v1/admin/gifting/policies/{id}", readLimit, h.authed(h.requirePerm(permGiftView, h.adminGiftPolicy)))
+	patch("/v1/admin/gifting/policies/{id}", loginLimit, h.authed(h.requirePerm(permGiftManage, h.adminGiftPolicyUpdate)))
+	post("/v1/admin/gifting/policies/{id}/status", loginLimit, h.authed(h.requirePerm(permGiftManage, h.adminGiftPolicyStatus)))
+	post("/v1/admin/gifting/policies/{id}/versions", loginLimit, h.authed(h.requirePerm(permGiftManage, h.adminGiftVersionCreate)))
+	put("/v1/admin/gifting/versions/{id}", loginLimit, h.authed(h.requirePerm(permGiftManage, h.adminGiftVersionUpdate)))
+	post("/v1/admin/gifting/versions/{id}/activate", loginLimit, h.authed(h.requirePerm(permGiftManage, h.adminGiftVersionActivate)))
+	post("/v1/admin/gifting/simulate", typeLimit, h.authed(h.requirePerm(permGiftView, h.adminGiftSimulate)))
+	get("/v1/admin/gifting/explain/{id}", readLimit, h.authed(h.requirePerm(permGiftView, h.adminGiftExplain)))
+	get("/v1/admin/gifting/catalog", readLimit, h.authed(h.requirePerm(permGiftView, h.adminGiftTree)))
+	put("/v1/admin/gifting/categories/{id}/parent", loginLimit, h.authed(h.requirePerm(permGiftManage, h.adminGiftCategoryParent)))
+	post("/v1/admin/gifting/gifts/{id}/links", loginLimit, h.authed(h.requirePerm(permGiftManage, h.adminGiftLink)))
+	del("/v1/admin/gifting/gifts/{id}/links/{cat}", loginLimit, h.authed(h.requirePerm(permGiftManage, h.adminGiftUnlink)))
+	get("/v1/admin/gifting/conversion", readLimit, h.authed(h.requirePerm(permGiftView, h.adminGiftConversion)))
+	post("/v1/admin/gifting/conversion", loginLimit, h.authed(h.requirePerm(permGiftManage, h.adminGiftConversionPut)))
+	get("/v1/admin/gifting/records", readLimit, h.authed(h.requirePerm(permGiftView, h.adminGiftRecords)))
+	get("/v1/admin/gifting/records/{id}", readLimit, h.authed(h.requirePerm(permGiftView, h.adminGiftRecord)))
+	post("/v1/admin/gifting/records/{id}/repair", loginLimit, h.authed(h.requirePerm(permGiftRepair, h.adminGiftRepair)))
+	get("/v1/admin/gifting/users/{id}", readLimit, h.authed(h.requirePerm(permGiftView, h.adminGiftUser)))
+	get("/v1/admin/gifting/stats", readLimit, h.authed(h.requirePerm(permGiftView, h.adminGiftStats)))
+	get("/v1/admin/gifting/health", readLimit, h.authed(h.requirePerm(permGiftView, h.adminGiftHealth)))
+	get("/v1/admin/gifting/audit", readLimit, h.authed(h.requirePerm(permGiftView, h.adminGiftAudit)))
+	get("/v1/admin/settings/gifting", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminGiftSettingsGet)))
+	put("/v1/admin/settings/gifting", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminGiftSettingsPut)))
 	// Process counters for a scraper (bearer from METRICS_TOKEN; 404 otherwise).
 	get("/metrics", readLimit, h.metrics)
 

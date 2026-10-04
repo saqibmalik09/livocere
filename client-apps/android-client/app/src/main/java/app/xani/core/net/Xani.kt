@@ -104,6 +104,9 @@ object Xani {
     /** Typed live gift catalog, send and ledger endpoints. */
     val gifts: GiftApi get() = GiftApi(api)
 
+    /** Gifting engine: the rule-aware catalog tree and received / sent statements. */
+    val gifting: GiftingApi get() = GiftingApi(api)
+
     /** The caller's verified live-time record: today / week / month, days, sessions. */
     val liveTime: LiveTimeApi get() = LiveTimeApi(api)
 

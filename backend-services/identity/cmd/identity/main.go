@@ -29,6 +29,8 @@ import (
 	"xani.dev/identity/internal/config"
 	"xani.dev/identity/internal/contacts"
 	"xani.dev/identity/internal/games"
+	"xani.dev/identity/internal/gifting"
+	gstore "xani.dev/identity/internal/gifting/store"
 	"xani.dev/identity/internal/levels"
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/livetime"
@@ -326,8 +328,36 @@ func serve() error {
 	}
 	go rewardSvc.Run(workersCtx)
 
+	// Gifting engine: its own pool on the same database (a gift storm cannot
+	// starve login or chat), its own schema, and only interfaces between it
+	// and the rest of the service. Levels and live-reward gift conditions
+	// ride the gift transaction as hooks supplied here.
+	giftStore, err := gstore.New(ctx, cfg.DBURL, gstore.Options{MaxConns: int32(cfg.GiftingPoolMax)})
+	if err != nil {
+		return fmt.Errorf("gifting db connect: %w", err)
+	}
+	defer giftStore.Close()
+	giftRel := &gifting.StoreRelations{St: st, GSt: giftStore, Settings: cache}
+	giftSvc, err := gifting.New(gifting.Deps{
+		Store: giftStore, Ledger: st, Relations: giftRel, Levels: giftLevels{levelSvc}, Settings: cache,
+		Roles: giftRoles{ref}, Calendar: giftCalendar{timeSvc}, Publisher: giftPublisher{hub}, IDs: ids.Next,
+		Hooks:     []gstore.TxHook{broadcast.LevelsHook(), broadcast.RewardsHook(rewardSvc)},
+		MediaBase: cfg.Media.PublicBase,
+	})
+	if err != nil {
+		return fmt.Errorf("gifting: %w", err)
+	}
+	giftSvc.SetBriefs(giftRel)
+	if err := giftSvc.Warm(ctx); err != nil {
+		// Rules load lazily on the first gift; a cold start is not fatal.
+		slog.Warn("gifting: rules not warmed", "err", err)
+	}
+	if cfg.HasRole("gifting-worker") {
+		go gifting.NewWorkers(giftSvc, giftNotifier{st: st, hub: hub, fcm: pushes}).Run(workersCtx)
+	}
+
 	liveSvc := broadcast.New(broadcast.Deps{
-		Store: st, Hub: hub, IDs: ids.Next, Rooms: callSvc.Rooms(), Time: timeSvc, Rewards: rewardSvc,
+		Store: st, Hub: hub, IDs: ids.Next, Rooms: callSvc.Rooms(), Time: timeSvc, Rewards: rewardSvc, Gifting: giftSvc,
 		Wallets: profiles, Policy: cache, MediaBase: cfg.Media.PublicBase, Levels: levelSvc, Push: pushes,
 		Config: broadcast.Config{
 			HLSBase: rtc.LiveHLSBase, SFUViewers: rtc.LiveSFUSeats, MaxGuests: rtc.LiveMaxGuests,
@@ -370,6 +400,7 @@ func serve() error {
 			Store: st, IDs: ids.Next, Hub: hub, MediaBase: cfg.Media.PublicBase, WebBase: cfg.WebBase, Levels: levelSvc,
 			Roles:          rolesSvc,
 			Rewards:        rewardSvc,
+			Gifting:        giftSvc,
 			Contacts:       contactsSvc,
 			ReconnectGrace: time.Duration(rtc.ReconnectGraceSec) * time.Second,
 			MetricsToken:   os.Getenv("METRICS_TOKEN"),
@@ -387,12 +418,16 @@ func serve() error {
 	}
 
 	errCh := make(chan error, 1)
-	go func() {
-		slog.Info("identity listening", "addr", cfg.Addr, "app", cache.AppName(), "cell", cfg.CellID)
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-		}
-	}()
+	if cfg.HasRole("api") {
+		go func() {
+			slog.Info("identity listening", "addr", cfg.Addr, "app", cache.AppName(), "cell", cfg.CellID, "roles", cfg.Roles)
+			if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+			}
+		}()
+	} else {
+		slog.Info("identity worker only", "roles", cfg.Roles, "cell", cfg.CellID)
+	}
 
 	select {
 	case err := <-errCh:

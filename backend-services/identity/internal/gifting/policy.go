@@ -1,0 +1,518 @@
+package gifting
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// Condition is one check. Value/Values/From/To are used by type:
+//
+//	SENDER_ROLE, RECEIVER_ROLE, UPLINE_ROLE, GIFT_CATEGORY, GIFT_ID: op in, Values = ids
+//	SENDER_LEVEL, RECEIVER_LEVEL, ACCOUNT_AGE, MIN_GIFT_VALUE, MIN_COUNT, UPLINE_DEPTH,
+//	SENT_TODAY, RECEIVED_TODAY: op gte|lte|eq, Value
+//	LIVE_ROLE, LIVE_MODE, ROOM_TYPE, PK_SIDE: op in, Texts = codes
+//	TIME_WINDOW: From/To "HH:MM" (UTC business clock), wraps midnight when To < From
+type Condition struct {
+	Type   string   `json:"type"`
+	Op     string   `json:"op,omitempty"`
+	Value  int64    `json:"value,omitempty"`
+	Values []int64  `json:"values,omitempty"`
+	Texts  []string `json:"texts,omitempty"`
+	From   string   `json:"from,omitempty"`
+	To     string   `json:"to,omitempty"`
+}
+
+// RolePair allows senders holding any of SenderRoles to gift receivers
+// holding any of ReceiverRoles. Empty side = any role (including none).
+type RolePair struct {
+	SenderRoles   []int16 `json:"sender_roles"`
+	ReceiverRoles []int16 `json:"receiver_roles"`
+}
+
+// Notify is where a gift is announced. Nil fields inherit.
+type Notify struct {
+	Chat         *bool `json:"chat,omitempty"`
+	System       *bool `json:"system,omitempty"`
+	PushSender   *bool `json:"push_sender,omitempty"`
+	PushReceiver *bool `json:"push_receiver,omitempty"`
+}
+
+// EligibilityBody is "who may send this to whom, when". Every field is a
+// pointer: nil inherits from the next wider scope (gift → categories →
+// parent categories → global → built-in default).
+type EligibilityBody struct {
+	Pairs          *[]RolePair  `json:"pairs,omitempty"`            // empty list = anyone to anyone
+	AllowSelf      *bool        `json:"allow_self,omitempty"`       // default true (legacy behaviour)
+	LiveModes      *[]string    `json:"live_modes,omitempty"`       // audio · video; empty = any
+	LiveRoles      *[]string    `json:"live_roles,omitempty"`       // host · guest · viewer; empty = any
+	RoomTypes      *[]string    `json:"room_types,omitempty"`       // live · pk; empty = any
+	Conditions     *[]Condition `json:"conditions,omitempty"`       // all must pass
+	MaxCount       *int         `json:"max_count,omitempty"`        // per send
+	DailyCapCoins  *int64       `json:"daily_cap_coins,omitempty"`  // sender, this gift, business day; 0 = none
+	HideWhenLocked *bool        `json:"hide_when_locked,omitempty"` // false = show locked with reason
+	Notify         *Notify      `json:"notify,omitempty"`
+}
+
+// Allocation is one slice of a gift's distributable value.
+//
+//	Bps or Fixed (value units) — one of them. Asset defaults: diamonds, except
+//	target sender which pays coins. RoleID for upline_by_role, Depth for
+//	upline_by_depth, BpsByDepth for any_upline (index 0 = direct upline).
+//	Qualify: conditions the beneficiary must meet; Fallback when nobody
+//	qualifies (platform · receiver · skip).
+type Allocation struct {
+	Target     string      `json:"target"`
+	Label      string      `json:"label,omitempty"`
+	Bps        int         `json:"bps,omitempty"`
+	Fixed      int64       `json:"fixed,omitempty"`
+	Asset      string      `json:"asset,omitempty"`
+	RoleID     int16       `json:"role_id,omitempty"`
+	Depth      int         `json:"depth,omitempty"`
+	BpsByDepth []int       `json:"bps_by_depth,omitempty"`
+	Fallback   string      `json:"fallback,omitempty"`
+	Qualify    []Condition `json:"qualify,omitempty"`
+	// MaxDiamonds caps one allocation per gift (0 = none).
+	MaxDiamonds int64 `json:"max_diamonds,omitempty"`
+}
+
+// DistributionBody is "what happens to the value, immediately".
+type DistributionBody struct {
+	Allocations *[]Allocation `json:"allocations,omitempty"`
+	Remainder   *string       `json:"remainder,omitempty"` // platform · receiver (default platform)
+}
+
+// ParseEligibility decodes and validates a body.
+func ParseEligibility(raw json.RawMessage) (EligibilityBody, error) {
+	var b EligibilityBody
+	if len(raw) == 0 {
+		return b, nil
+	}
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&b); err != nil {
+		return b, fmt.Errorf("eligibility: %w", err)
+	}
+	return b, ValidateEligibility(b)
+}
+
+// ParseDistribution decodes and validates a body.
+func ParseDistribution(raw json.RawMessage) (DistributionBody, error) {
+	var b DistributionBody
+	if len(raw) == 0 {
+		return b, nil
+	}
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&b); err != nil {
+		return b, fmt.Errorf("distribution: %w", err)
+	}
+	return b, ValidateDistribution(b)
+}
+
+var (
+	validModes  = map[string]bool{"audio": true, "video": true}
+	validLRoles = map[string]bool{"host": true, "guest": true, "viewer": true}
+	validRooms  = map[string]bool{"live": true, "pk": true}
+	validSides  = map[string]bool{"left": true, "right": true}
+)
+
+// ValidateEligibility rejects bodies the engine cannot evaluate.
+func ValidateEligibility(b EligibilityBody) error {
+	if b.LiveModes != nil {
+		for _, m := range *b.LiveModes {
+			if !validModes[m] {
+				return fmt.Errorf("live_modes: unknown %q", m)
+			}
+		}
+	}
+	if b.LiveRoles != nil {
+		for _, r := range *b.LiveRoles {
+			if !validLRoles[r] {
+				return fmt.Errorf("live_roles: unknown %q", r)
+			}
+		}
+	}
+	if b.RoomTypes != nil {
+		for _, r := range *b.RoomTypes {
+			if !validRooms[r] {
+				return fmt.Errorf("room_types: unknown %q", r)
+			}
+		}
+	}
+	if b.MaxCount != nil && (*b.MaxCount < 1 || *b.MaxCount > 9999) {
+		return errors.New("max_count: 1–9999")
+	}
+	if b.DailyCapCoins != nil && *b.DailyCapCoins < 0 {
+		return errors.New("daily_cap_coins: must be ≥ 0")
+	}
+	if b.Conditions != nil {
+		for i, c := range *b.Conditions {
+			if err := validateCondition(c); err != nil {
+				return fmt.Errorf("conditions[%d]: %w", i, err)
+			}
+		}
+	}
+	return nil
+}
+
+func validateCondition(c Condition) error {
+	switch c.Type {
+	case CondSenderRole, CondReceiverRole, CondUplineRole, CondGiftCategory, CondGiftID:
+		if len(c.Values) == 0 {
+			return fmt.Errorf("%s: needs values", c.Type)
+		}
+	case CondSenderLevel, CondReceiverLevel, CondAccountAge, CondMinGiftValue, CondMinCount, CondUplineDepth, CondSentToday, CondReceivedToday:
+		if c.Op != OpGte && c.Op != OpLte && c.Op != OpEq {
+			return fmt.Errorf("%s: op must be gte, lte or eq", c.Type)
+		}
+		if c.Value < 0 {
+			return fmt.Errorf("%s: value must be ≥ 0", c.Type)
+		}
+	case CondLiveRole:
+		return validTexts(c, validLRoles)
+	case CondLiveMode:
+		return validTexts(c, validModes)
+	case CondRoomType:
+		return validTexts(c, validRooms)
+	case CondPkSide:
+		return validTexts(c, validSides)
+	case CondTimeWindow:
+		if _, ok := parseHHMM(c.From); !ok {
+			return errors.New("TIME_WINDOW: from must be HH:MM")
+		}
+		if _, ok := parseHHMM(c.To); !ok {
+			return errors.New("TIME_WINDOW: to must be HH:MM")
+		}
+	default:
+		return fmt.Errorf("unknown condition %q", c.Type)
+	}
+	return nil
+}
+
+func validTexts(c Condition, ok map[string]bool) error {
+	if len(c.Texts) == 0 {
+		return fmt.Errorf("%s: needs texts", c.Type)
+	}
+	for _, t := range c.Texts {
+		if !ok[t] {
+			return fmt.Errorf("%s: unknown %q", c.Type, t)
+		}
+	}
+	return nil
+}
+
+func parseHHMM(s string) (int, bool) {
+	if len(s) != 5 || s[2] != ':' {
+		return 0, false
+	}
+	h := int(s[0]-'0')*10 + int(s[1]-'0')
+	m := int(s[3]-'0')*10 + int(s[4]-'0')
+	if s[0] < '0' || s[0] > '9' || s[1] < '0' || s[1] > '9' || s[3] < '0' || s[3] > '9' || s[4] < '0' || s[4] > '9' {
+		return 0, false
+	}
+	if h > 23 || m > 59 {
+		return 0, false
+	}
+	return h*60 + m, true
+}
+
+// ValidateDistribution rejects plans that cannot sum, pay, or settle.
+func ValidateDistribution(b DistributionBody) error {
+	if b.Remainder != nil && *b.Remainder != FallbackPlatform && *b.Remainder != FallbackReceiver {
+		return errors.New("remainder: platform or receiver")
+	}
+	if b.Allocations == nil {
+		return nil
+	}
+	total := 0
+	seenReceiver := false
+	for i, a := range *b.Allocations {
+		pfx := fmt.Sprintf("allocations[%d] (%s)", i, a.Target)
+		switch a.Target {
+		case TargetReceiver:
+			seenReceiver = true
+		case TargetSender, TargetPlatform, TargetDirectUpline, TargetPkWinner, TargetPkLoser:
+		case TargetUplineRole:
+			if a.RoleID <= 0 {
+				return errors.New(pfx + ": needs role_id")
+			}
+		case TargetUplineDepth:
+			if a.Depth < 1 || a.Depth > 32 {
+				return errors.New(pfx + ": depth 1–32")
+			}
+		case TargetAnyUpline:
+			if len(a.BpsByDepth) == 0 || len(a.BpsByDepth) > 32 {
+				return errors.New(pfx + ": bps_by_depth 1–32 entries")
+			}
+			for _, v := range a.BpsByDepth {
+				if v < 0 || v > 10_000 {
+					return errors.New(pfx + ": bps_by_depth entries 0–10000")
+				}
+				total += v
+			}
+		default:
+			return fmt.Errorf("%s: unknown target", pfx)
+		}
+		if a.Target != TargetAnyUpline {
+			if a.Bps < 0 || a.Bps > 10_000 {
+				return errors.New(pfx + ": bps 0–10000")
+			}
+			if a.Fixed < 0 {
+				return errors.New(pfx + ": fixed must be ≥ 0")
+			}
+			if a.Bps == 0 && a.Fixed == 0 {
+				return errors.New(pfx + ": needs bps or fixed")
+			}
+			if a.Bps > 0 && a.Fixed > 0 {
+				return errors.New(pfx + ": bps or fixed, not both")
+			}
+			total += a.Bps
+		}
+		if a.Asset != "" && a.Asset != AssetDiamonds && a.Asset != AssetCoins {
+			return errors.New(pfx + ": asset diamonds or coins")
+		}
+		if a.Target == TargetSender && a.Asset == AssetDiamonds {
+			return errors.New(pfx + ": sender cashback pays coins")
+		}
+		if a.Fallback != "" && a.Fallback != FallbackPlatform && a.Fallback != FallbackReceiver && a.Fallback != FallbackSkip {
+			return errors.New(pfx + ": fallback platform, receiver or skip")
+		}
+		if a.MaxDiamonds < 0 {
+			return errors.New(pfx + ": max_diamonds must be ≥ 0")
+		}
+		for j, q := range a.Qualify {
+			if err := validateCondition(q); err != nil {
+				return fmt.Errorf("%s qualify[%d]: %w", pfx, j, err)
+			}
+		}
+	}
+	if total > 10_000 {
+		return fmt.Errorf("allocations sum to %d bps; the maximum is 10000 (100%%)", total)
+	}
+	if !seenReceiver {
+		return errors.New("a receiver allocation is required (it may be 0 bps only if you really mean it: add it explicitly)")
+	}
+	return nil
+}
+
+// RoleNamer resolves role ids to titles for summaries (refdata).
+type RoleNamer interface {
+	RoleTitle(id int16) string
+}
+
+// CategoryNamer resolves catalog ids for summaries.
+type CategoryNamer interface {
+	CategoryTitle(id int64) string
+	GiftTitle(id int64) string
+}
+
+// Summarize renders a policy body as plain English. The admin saves this
+// sentence with the version so history reads without the JSON.
+func Summarize(kind string, raw json.RawMessage, roles RoleNamer, cats CategoryNamer) (string, error) {
+	switch kind {
+	case KindEligibility:
+		b, err := ParseEligibility(raw)
+		if err != nil {
+			return "", err
+		}
+		return summarizeEligibility(b, roles, cats), nil
+	case KindDistribution:
+		b, err := ParseDistribution(raw)
+		if err != nil {
+			return "", err
+		}
+		return summarizeDistribution(b, roles), nil
+	case KindProgram:
+		return "Program (progress, levels and bonuses).", nil
+	}
+	return "", fmt.Errorf("unknown policy kind %q", kind)
+}
+
+func pct(bps int) string {
+	if bps%100 == 0 {
+		return fmt.Sprintf("%d%%", bps/100)
+	}
+	return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", float64(bps)/100), "0"), ".") + "%"
+}
+
+func roleList(ids []int16, roles RoleNamer) string {
+	if len(ids) == 0 {
+		return "anyone"
+	}
+	names := make([]string, 0, len(ids))
+	for _, id := range ids {
+		n := ""
+		if roles != nil {
+			n = roles.RoleTitle(id)
+		}
+		if n == "" {
+			n = fmt.Sprintf("role #%d", id)
+		}
+		names = append(names, n)
+	}
+	return strings.Join(names, " or ")
+}
+
+func summarizeEligibility(b EligibilityBody, roles RoleNamer, cats CategoryNamer) string {
+	parts := make([]string, 0, 8)
+	if b.Pairs != nil {
+		if len(*b.Pairs) == 0 {
+			parts = append(parts, "Anyone can send it to anyone.")
+		} else {
+			ps := make([]string, 0, len(*b.Pairs))
+			for _, p := range *b.Pairs {
+				ps = append(ps, roleList(p.SenderRoles, roles)+" → "+roleList(p.ReceiverRoles, roles))
+			}
+			parts = append(parts, "Allowed: "+strings.Join(ps, "; ")+".")
+		}
+	}
+	if b.AllowSelf != nil && !*b.AllowSelf {
+		parts = append(parts, "Not to yourself.")
+	}
+	if b.LiveModes != nil && len(*b.LiveModes) > 0 {
+		parts = append(parts, "Only in "+strings.Join(*b.LiveModes, " or ")+" lives.")
+	}
+	if b.LiveRoles != nil && len(*b.LiveRoles) > 0 {
+		parts = append(parts, "Only to the "+strings.Join(*b.LiveRoles, " or ")+".")
+	}
+	if b.RoomTypes != nil && len(*b.RoomTypes) > 0 {
+		parts = append(parts, "Only during "+strings.Join(*b.RoomTypes, " or ")+".")
+	}
+	if b.Conditions != nil {
+		for _, c := range *b.Conditions {
+			parts = append(parts, DescribeCondition(c, roles, cats)+".")
+		}
+	}
+	if b.MaxCount != nil {
+		parts = append(parts, fmt.Sprintf("Up to %d at once.", *b.MaxCount))
+	}
+	if b.DailyCapCoins != nil && *b.DailyCapCoins > 0 {
+		parts = append(parts, fmt.Sprintf("Each sender up to %d coins of it per day.", *b.DailyCapCoins))
+	}
+	if b.HideWhenLocked != nil && *b.HideWhenLocked {
+		parts = append(parts, "Hidden from people who cannot send it.")
+	}
+	if b.Notify != nil {
+		on := make([]string, 0, 4)
+		if b.Notify.Chat != nil && *b.Notify.Chat {
+			on = append(on, "chat")
+		}
+		if b.Notify.System != nil && *b.Notify.System {
+			on = append(on, "system notice")
+		}
+		if b.Notify.PushSender != nil && *b.Notify.PushSender {
+			on = append(on, "push to sender")
+		}
+		if b.Notify.PushReceiver != nil && *b.Notify.PushReceiver {
+			on = append(on, "push to receiver")
+		}
+		if len(on) > 0 {
+			parts = append(parts, "Announced in "+strings.Join(on, ", ")+".")
+		}
+	}
+	if len(parts) == 0 {
+		return "No changes: everything inherits from the wider scope."
+	}
+	return strings.Join(parts, " ")
+}
+
+// DescribeCondition is one condition as a sentence fragment.
+func DescribeCondition(c Condition, roles RoleNamer, cats CategoryNamer) string {
+	switch c.Type {
+	case CondSenderRole, CondReceiverRole, CondUplineRole:
+		ids := make([]int16, 0, len(c.Values))
+		for _, v := range c.Values {
+			ids = append(ids, int16(v))
+		}
+		return Describe(c.Type) + " is " + roleList(ids, roles)
+	case CondGiftCategory, CondGiftID:
+		names := make([]string, 0, len(c.Values))
+		for _, v := range c.Values {
+			n := ""
+			if cats != nil {
+				if c.Type == CondGiftCategory {
+					n = cats.CategoryTitle(v)
+				} else {
+					n = cats.GiftTitle(v)
+				}
+			}
+			if n == "" {
+				n = fmt.Sprintf("#%d", v)
+			}
+			names = append(names, n)
+		}
+		return Describe(c.Type) + " is " + strings.Join(names, " or ")
+	case CondLiveRole, CondLiveMode, CondRoomType, CondPkSide:
+		return Describe(c.Type) + " is " + strings.Join(c.Texts, " or ")
+	case CondTimeWindow:
+		return "Between " + c.From + " and " + c.To
+	default:
+		return fmt.Sprintf("%s %s %d", Describe(c.Type), Describe(c.Op), c.Value)
+	}
+}
+
+func summarizeDistribution(b DistributionBody, roles RoleNamer) string {
+	if b.Allocations == nil {
+		if b.Remainder != nil {
+			return "Whatever is left " + Describe("fallback:"+*b.Remainder) + "."
+		}
+		return "No changes: everything inherits from the wider scope."
+	}
+	parts := make([]string, 0, len(*b.Allocations)+1)
+	for _, a := range *b.Allocations {
+		amount := pct(a.Bps)
+		if a.Fixed > 0 {
+			amount = fmt.Sprintf("%d value", a.Fixed)
+		}
+		who := Describe(a.Target)
+		switch a.Target {
+		case TargetUplineRole:
+			who = "the receiver's upline who is " + roleList([]int16{a.RoleID}, roles)
+		case TargetUplineDepth:
+			who = fmt.Sprintf("the receiver's upline %d level%s up", a.Depth, plural(a.Depth))
+		case TargetAnyUpline:
+			segs := make([]string, 0, len(a.BpsByDepth))
+			for i, v := range a.BpsByDepth {
+				if v > 0 {
+					segs = append(segs, fmt.Sprintf("%s to level %d", pct(v), i+1))
+				}
+			}
+			amount = strings.Join(segs, ", ")
+			who = "the receiver's upline chain"
+		}
+		s := amount + " to " + who
+		if a.Asset == AssetCoins && a.Target != TargetSender {
+			s += " (in coins)"
+		}
+		if a.MaxDiamonds > 0 {
+			s += fmt.Sprintf(", at most %d per gift", a.MaxDiamonds)
+		}
+		if len(a.Qualify) > 0 {
+			qs := make([]string, 0, len(a.Qualify))
+			for _, q := range a.Qualify {
+				qs = append(qs, strings.ToLower(DescribeCondition(q, roles, nil)))
+			}
+			s += " if " + strings.Join(qs, " and ")
+		}
+		if a.Fallback != "" && a.Target != TargetReceiver && a.Target != TargetSender && a.Target != TargetPlatform {
+			s += "; otherwise it " + Describe("fallback:"+a.Fallback)
+		}
+		parts = append(parts, s)
+	}
+	rem := FallbackPlatform
+	if b.Remainder != nil {
+		rem = *b.Remainder
+	}
+	parts = append(parts, "whatever is left "+Describe("fallback:"+rem))
+	out := strings.Join(parts, "; ") + "."
+	return strings.ToUpper(out[:1]) + out[1:]
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}

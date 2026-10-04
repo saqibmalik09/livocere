@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,6 +53,8 @@ import app.xani.core.net.StageMemberData
 import app.xani.core.net.StageRequestData
 import app.xani.core.net.Xani
 import app.xani.feature.create.CreateIco
+import app.xani.feature.gift.CardTabs
+import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.gift.formatCoins
 import app.xani.feature.profile.ProfileStore
 import app.xani.feature.social.FollowStore
@@ -369,11 +372,18 @@ internal fun StagePersonSheet(
             FrameStore.learnBadge(it.id, it.badgeUrl, it.badgeMime)
         }
     }
+    var tab by remember { mutableIntStateOf(0) }
+    val roomId = LiveSession.state.collectAsState().value?.roomId ?: 0L
     LiveSheet(onClose = onClose) { close ->
         val name = person?.fullName?.takeIf { it.isNotBlank() } ?: p.fullName.ifBlank { p.username }
         val handle = (person?.username ?: p.username).takeIf { it.isNotBlank() }?.let { "@$it" } ?: ""
+        CardTabs(tab, copy, onSelect = { tab = it }, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = rdp(10)))
+        if (tab == 1) {
+            GiftingPanel(userId = p.id, copy = copy, roomId = roomId, modifier = Modifier.padding(top = rdp(10), bottom = rdp(12)))
+            return@LiveSheet
+        }
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = rdp(20)).padding(bottom = rdp(18)),
+            Modifier.fillMaxWidth().padding(horizontal = rdp(20)).padding(top = rdp(12), bottom = rdp(18)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(Modifier.border(rdp(2), Brush.linearGradient(listOf(Color(0xFFA78BFA), Color(0xFFF472B6))), CircleShape).padding(rdp(3))) {

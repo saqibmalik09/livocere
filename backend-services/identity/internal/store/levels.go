@@ -202,6 +202,12 @@ func (s *Store) GiftTotalsByIDs(ctx context.Context, ids []int64) (map[int64]Gif
 // them on the level ladders without a second read. A self-gift is one row
 // (Postgres refuses to upsert the same key twice in one statement).
 func bumpGiftTotals(ctx context.Context, tx pgx.Tx, sender, receiver, coins int64, at time.Time) (map[int64]GiftTotals, error) {
+	return BumpGiftTotals(ctx, tx, sender, receiver, coins, at)
+}
+
+// BumpGiftTotals is bumpGiftTotals for callers outside the package (the
+// gifting engine runs it as a hook inside its own gift transaction).
+func BumpGiftTotals(ctx context.Context, tx DB, sender, receiver, coins int64, at time.Time) (map[int64]GiftTotals, error) {
 	day := at.UTC().Truncate(24 * time.Hour)
 	values := `($1, $3, 1, 0, 0), ($2, 0, 0, $3, 1)`
 	dayValues := `($1, $4, $3, 1, 0, 0), ($2, $4, 0, 0, $3, 1)`

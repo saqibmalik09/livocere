@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,6 +42,8 @@ import androidx.compose.ui.unit.sp
 import app.xani.core.net.LiveChatData
 import app.xani.core.net.LiveModeratorData
 import app.xani.core.net.LivePersonData
+import app.xani.feature.gift.CardTabs
+import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.inbox.EmojiPickSheet
 import app.xani.feature.inbox.QuickReactions
 import app.xani.feature.profile.ProfileStore
@@ -89,11 +92,17 @@ internal fun LiveUserSheet(
     val relations by FollowStore.relations.collectAsState()
     val following = relations[user.id]?.following ?: false
     var pick by remember { mutableStateOf<String?>(null) } // mute | block | mod
+    var tab by remember { mutableIntStateOf(0) }
     val name = user.fullName.ifBlank { user.username }.ifBlank { "…" }
 
     LiveSheet(onClose = onClose) { close ->
+        CardTabs(tab, copy, onSelect = { tab = it }, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = rdp(10)))
+        if (tab == 1) {
+            GiftingPanel(userId = user.id, copy = copy, roomId = ui?.roomId ?: 0L, modifier = Modifier.padding(top = rdp(10), bottom = rdp(12)))
+            return@LiveSheet
+        }
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = rdp(20)).padding(bottom = rdp(18)),
+            Modifier.fillMaxWidth().padding(horizontal = rdp(20)).padding(top = rdp(12), bottom = rdp(18)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(

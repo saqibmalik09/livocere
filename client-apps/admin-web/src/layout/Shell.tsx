@@ -67,6 +67,18 @@ const NAV: NavEntry[] = [
   },
   {
     kind: 'group',
+    id: 'gifting',
+    label: 'Gifting',
+    children: [
+      { to: '/gifting', label: 'Overview', perm: 'gift.view', end: true },
+      { to: '/gifting/policies', label: 'Policies', perm: 'gift.view' },
+      { to: '/gifting/catalog', label: 'Catalog tree', perm: 'gift.view' },
+      { to: '/gifting/records', label: 'Records', perm: 'gift.view' },
+      { to: '/settings/gifting', label: 'Settings', perm: 'admin.manage_settings' },
+    ],
+  },
+  {
+    kind: 'group',
     id: 'catalog',
     label: 'My Bag',
     children: [

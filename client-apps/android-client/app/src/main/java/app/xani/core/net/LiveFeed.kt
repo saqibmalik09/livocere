@@ -98,6 +98,15 @@ object LiveFeed {
     /** A live-time reward landed: the HUD toast and My Rewards refresh. Dedupe on ledgerId. */
     val rewards: SharedFlow<RewardToast> = _rewards
 
+    private val _gifting = MutableSharedFlow<GiftingUserEvent>(
+        replay = 0,
+        extraBufferCapacity = 32,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /** A gift reached or left this account: statements and totals move at once. */
+    val gifting: SharedFlow<GiftingUserEvent> = _gifting
+
     /** Connection state, so the thread header can say "Connecting…" honestly. */
     private val _connected = kotlinx.coroutines.flow.MutableStateFlow(false)
     val connected: kotlinx.coroutines.flow.StateFlow<Boolean> = _connected
@@ -194,6 +203,7 @@ object LiveFeed {
                         // Admin toggled a released version: re-check this build's gate.
                         onVersion = { scope.launch { AppGate.refresh() } },
                         onReward = { _rewards.tryEmit(it) },
+                        onGifting = { _gifting.tryEmit(it) },
                     )
                 } finally {
                     _connected.value = false

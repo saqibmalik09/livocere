@@ -217,6 +217,7 @@ class ProfileApi internal constructor(private val api: ApiClient) {
         onAccess: () -> Unit = {},
         onVersion: () -> Unit = {},
         onReward: (RewardToast) -> Unit = {},
+        onGifting: (GiftingUserEvent) -> Unit = {},
     ) = api.stream("/v1/profile/stream") { name, json ->
         val data = json.obj("data") ?: JSONObject()
         when (name) {
@@ -242,6 +243,9 @@ class ProfileApi internal constructor(private val api: ApiClient) {
             // A released app version was turned on/off: re-check this build's gate.
             "version" -> onVersion()
             "session_end" -> onSessionEnd(data.str("message").ifBlank { data.str("reason") })
+            // A gift reached me / left me: the engine's per-user frame with
+            // the new day totals, so statements move without a re-read.
+            "gift_received", "gift_sent" -> onGifting(GiftingUserEvent.from(name, data))
             // Chat rides the same connection: one socket per device.
             else -> when {
                 name.startsWith("chat_") -> onChat(name, data)

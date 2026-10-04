@@ -7,6 +7,7 @@ import { Field, TextArea } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
 import { SettingsLiveTime } from './SettingsLiveTime'
 import { SettingsRewards } from './SettingsRewards'
+import { SettingsGifting } from './SettingsGifting'
 
 type FcmStatus = {
   configured: boolean
@@ -77,6 +78,7 @@ export function SettingsPage() {
       <Route path="referrals" element={<SettingsReferrals />} />
       <Route path="live-time" element={<SettingsLiveTime />} />
       <Route path="rewards" element={<SettingsRewards />} />
+      <Route path="gifting" element={<SettingsGifting />} />
       <Route path="*" element={<SettingsHub />} />
     </Routes>
   )
@@ -88,8 +90,13 @@ function SettingsHub() {
   const [appName, setAppName] = useState('')
   const [liveDay, setLiveDay] = useState('')
   const [rewardsOn, setRewardsOn] = useState<boolean | null>(null)
+  const [giftingOn, setGiftingOn] = useState<boolean | null>(null)
 
   useEffect(() => {
+    void (async () => {
+      const r = await get<{ enabled: boolean }>('/v1/admin/settings/gifting')
+      if (r.ok) setGiftingOn(!!r.data.enabled)
+    })()
     void (async () => {
       const r = await get<Branding>('/v1/admin/settings')
       if (!r.ok) return
@@ -142,6 +149,11 @@ function SettingsHub() {
           <strong>Live rewards engine</strong>
           <span>Master switch and worker timings for live-time rewards. Rules live in Live rewards → Campaigns.</span>
           <em>{rewardsOn === null ? 'Open →' : rewardsOn ? 'Enabled' : 'Disabled'}</em>
+        </Link>
+        <Link to="/settings/gifting" className="settings-hub-card">
+          <strong>Gifting engine</strong>
+          <span>Master switch, built-in defaults, platform account, coin → diamond rate and worker timings. Rules live in Gifting → Policies.</span>
+          <em>{giftingOn === null ? 'Open →' : giftingOn ? 'Enabled' : 'Disabled'}</em>
         </Link>
       </div>
     </div>

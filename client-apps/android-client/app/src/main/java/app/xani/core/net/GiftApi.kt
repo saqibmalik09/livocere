@@ -100,6 +100,12 @@ data class LiveGiftEvent(
     /** The room's running gift total after this one. */
     val roomCoins: Long,
     val atMs: Long,
+    /** Receiver's diamonds today after this gift (engine frames); 0 on legacy / optimistic frames. */
+    val receiverTodayDiamonds: Long = 0L,
+    /** Coins this receiver has been given in this live so far (engine frames). */
+    val receiverLiveCoins: Long = 0L,
+    /** Coins the sender got back on this gift, when a rule pays cashback. */
+    val cashbackCoins: Long = 0L,
 ) {
     companion object {
         fun from(json: JSONObject) = LiveGiftEvent(
@@ -114,6 +120,9 @@ data class LiveGiftEvent(
             totalCoins = json.long("total_coins"),
             roomCoins = json.long("room_coins"),
             atMs = json.long("at_ms"),
+            receiverTodayDiamonds = json.long("receiver_today_diamonds"),
+            receiverLiveCoins = json.long("receiver_live_coins"),
+            cashbackCoins = json.long("cashback_coins"),
         )
     }
 }

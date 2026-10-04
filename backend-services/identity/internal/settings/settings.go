@@ -151,6 +151,15 @@ func (c *Cache) DefaultAvatarKey() string { return c.str(KeyDefaultAvatarKey, ""
 // String reads an arbitrary string setting, for keys without a named accessor.
 func (c *Cache) String(key, def string) string { return c.str(key, def) }
 
+// JSON decodes an object/array setting into v; false when absent or unreadable.
+func (c *Cache) JSON(key string, v any) bool {
+	raw, ok := c.raw(key)
+	if !ok || len(raw) == 0 {
+		return false
+	}
+	return json.Unmarshal(raw, v) == nil
+}
+
 // StringList reads a JSON string-array setting.
 func (c *Cache) StringList(key string) []string {
 	if v, ok := c.raw(key); ok {

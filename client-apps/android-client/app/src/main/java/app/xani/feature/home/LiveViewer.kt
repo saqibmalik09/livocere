@@ -93,8 +93,10 @@ import app.xani.core.net.PersonData
 import app.xani.core.net.Xani
 import app.xani.feature.games.LiveGamesOverlay
 import app.xani.feature.games.rememberLiveGamesState
+import app.xani.feature.gift.CardTabs
 import app.xani.feature.gift.EntranceOverlay
 import app.xani.feature.gift.GiftOverlay
+import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.gift.LiveGiftSheet
 import app.xani.feature.gift.LiveStickerSheet
 import app.xani.feature.gift.StickerMark
@@ -892,6 +894,7 @@ internal fun LiveViewerScreen(
                 onMessage = { composing = true },
                 onGift = { if (stream.roomId != 0L) giftSheet = true },
                 onClose = { hostSheet = false },
+                roomId = stream.roomId,
             )
         }
 
@@ -1231,15 +1234,23 @@ private fun LiveHostSheet(
     onMessage: () -> Unit,
     onGift: () -> Unit,
     onClose: () -> Unit,
+    /** The room, for the Gifting tab's "This LIVE" window. */
+    roomId: Long = 0L,
 ) {
+    var tab by remember { mutableIntStateOf(0) }
     LiveSheet(onClose = onClose) { close ->
         val name = person?.fullName?.takeIf { it.isNotBlank() } ?: stream.name
         val handle = person?.username?.takeIf { it.isNotBlank() }?.let { "@$it" } ?: stream.host
+        CardTabs(tab, copy, onSelect = { tab = it }, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = rdp(10)))
+        if (tab == 1) {
+            GiftingPanel(userId = stream.hostId, copy = copy, roomId = roomId, modifier = Modifier.padding(top = rdp(10), bottom = rdp(12)))
+            return@LiveSheet
+        }
         Column(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = rdp(20))
-                .padding(bottom = rdp(18)),
+                .padding(top = rdp(12), bottom = rdp(18)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(

@@ -1,0 +1,254 @@
+package broadcast
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"xani.dev/identity/internal/gifting"
+	gstore "xani.dev/identity/internal/gifting/store"
+	"xani.dev/identity/internal/live"
+	"xani.dev/identity/internal/store"
+	"xani.dev/pkg/httpx"
+)
+
+// The gifting engine owns eligibility, distribution and the gift record.
+// The room layer stays what it is: presence, seats, PK score, the room
+// stream. When Deps.Gifting is set every send goes through the engine;
+// when nil the legacy fixed split in SendGift stays in force.
+
+func (s *Service) giftViewFromEngine(ctx context.Context, g gstore.Gift) GiftView {
+	return GiftView{
+		ID: id64(g.ID), CategoryID: id64(g.CategoryID), Title: g.Title, CoinPrice: g.CoinPrice,
+		ListingURL: s.mediaURL(g.ListingKey), AnimationURL: s.mediaURL(g.AnimationKey), AnimationMime: g.AnimationMime,
+		SoundURL: s.mediaURL(g.SoundKey), SoundMime: g.SoundMime, DurationMs: g.DurationMs, Lucky: s.gifting.Lucky(ctx, g),
+	}
+}
+
+func liveRoleCode(role string) int16 {
+	switch role {
+	case "host":
+		return gifting.LiveRoleHost
+	case "guest":
+		return gifting.LiveRoleGuest
+	case "viewer":
+		return gifting.LiveRoleViewer
+	}
+	return gifting.LiveRoleNone
+}
+
+func liveModeCode(kind string) int16 {
+	if kind == "audio" {
+		return gifting.ModeAudio
+	}
+	return gifting.ModeVideo
+}
+
+// pkContext is the receiver's PK position, if a battle is fighting.
+func pkContext(r *room, receiver int64) (inPk bool, match int64, side int16) {
+	b := r.pk.Load()
+	if b == nil {
+		return false, 0, 0
+	}
+	b.mu.Lock()
+	fighting := b.phase == pkFighting
+	b.mu.Unlock()
+	if !fighting {
+		return false, 0, 0
+	}
+	switch receiver {
+	case b.leftHost:
+		return true, b.id, 1
+	case b.rightHost:
+		return true, b.id, 2
+	}
+	return true, b.id, 0
+}
+
+// sendEngine is SendGift's body once the room checks have passed. The
+// engine decides and commits; this function turns the outcome into the room
+// frame, the seat / PK counters and the balance pushes.
+func (s *Service) sendEngine(ctx context.Context, r *room, roomID, sender, receiver, giftID int64, count, combo int, clientID string) (SendGiftResult, error) {
+	g, ok := s.gifting.GiftByID(ctx, giftID)
+	if !ok {
+		return SendGiftResult{}, httpx.E(http.StatusNotFound, "gift_unavailable", "That gift is not available right now.")
+	}
+	gift := s.giftViewFromEngine(ctx, g)
+
+	// Briefs before the money moves: the frame must be complete the instant
+	// the transaction commits.
+	people, err := s.peopleBriefs(ctx, r, []int64{sender, receiver})
+	if err != nil {
+		return SendGiftResult{}, mapErr(err)
+	}
+	from, to := people[sender], people[receiver]
+	from.Role, to.Role = r.roleOf(sender), r.roleOf(receiver)
+	inPk, match, side := pkContext(r, receiver)
+
+	idem := id64(roomID) + ":" + id64(sender) + ":" + clientID
+	out, err := s.gifting.Send(ctx, gifting.SendRequest{
+		SenderID: sender, ReceiverID: receiver, RoomID: roomID, GiftID: g.ID, Count: count, Combo: combo, ClientKey: idem,
+		LiveRole: liveRoleCode(to.Role), LiveMode: liveModeCode(r.kind), InPk: inPk, PkMatch: match, PkSide: side,
+		// The door checked the host; a viewer-to-viewer pair was checked by
+		// SendGift before reaching here.
+		BlockChecked: true,
+	})
+	if err != nil {
+		var denied *gifting.Denied
+		switch {
+		case errors.As(err, &denied):
+			return SendGiftResult{}, httpx.E(http.StatusForbidden, "gift_"+denied.Code, denied.Text)
+		case errors.Is(err, gifting.ErrInsufficientFunds):
+			return SendGiftResult{}, httpx.E(http.StatusConflict, "insufficient_funds", gifting.Describe(gifting.ReasonInsufficient))
+		case errors.Is(err, gifting.ErrGiftUnavailable):
+			return SendGiftResult{}, httpx.E(http.StatusNotFound, "gift_unavailable", "That gift is not available right now.")
+		}
+		slog.Error("live: send gift (engine)", "room", roomID, "sender", sender, "err", err)
+		return SendGiftResult{}, mapErr(err)
+	}
+	f := out.Fact
+
+	if out.Applied && s.levels != nil {
+		// Lifetime totals moved inside the gift transaction (levels hook);
+		// one primary-key probe places both sides on the ladders.
+		if totals, err := s.st.GiftTotalsByIDs(ctx, []int64{sender, receiver}); err == nil {
+			s.levelsMoved(ctx, r, totals)
+			if t, ok := totals[sender]; ok {
+				from.SenderLevel, from.ReceiverLevel = s.levelsOf(ctx, t.SentCoins, t.ReceivedCoins)
+			}
+			if t, ok := totals[receiver]; ok {
+				to.SenderLevel, to.ReceiverLevel = s.levelsOf(ctx, t.SentCoins, t.ReceivedCoins)
+			}
+		}
+	}
+
+	bal := WalletView{Coins: out.Sender.Coins, Diamonds: out.Sender.Diamonds, Beans: out.Sender.Beans, Rev: out.Sender.Rev}
+	ev := GiftEvent{
+		ID: id64(f.ID), RoomID: id64(roomID), ClientID: clientID, Gift: gift,
+		Sender: from, Receiver: to, Count: f.Count, Combo: f.Combo,
+		TotalCoins: f.TotalCoins, ReceiverDiamonds: f.ReceiverDiamonds,
+		ReceiverTodayDiamonds: out.ReceiverTodayDiamonds, CashbackCoins: f.CashbackCoins,
+		AtMs: f.CreatedAt.UnixMilli(),
+	}
+	if !out.Applied {
+		ev.RoomCoins = r.giftCoins.Load()
+		return SendGiftResult{Gift: ev, Balance: bal, Replayed: true}, nil
+	}
+
+	ev.RoomCoins = r.giftCoins.Add(f.TotalCoins)
+	r.giftCount.Add(1)
+	r.dirty.Store(true)
+	s.stageCoins(r, receiver, f.TotalCoins)
+	s.pkCoins(r, receiver, f.TotalCoins)
+	ev.ReceiverLiveCoins = s.receiverLiveCoins(r, receiver)
+
+	if out.Notify.Chat {
+		s.hub.PublishRoom(roomID, live.Event{Kind: KindGift, Rev: ev.AtMs, Data: ev})
+	}
+
+	if s.wallets != nil {
+		s.wallets.BalanceMoved(sender, out.Sender)
+		if receiver != sender {
+			s.wallets.BalanceMoved(receiver, out.Receiver)
+		}
+	}
+	return SendGiftResult{Gift: ev, Balance: bal}, nil
+}
+
+// receiverLiveCoins is the receiver's seat total in this live.
+func (s *Service) receiverLiveCoins(r *room, receiver int64) int64 {
+	if receiver == r.host {
+		return r.hostCoins.Load()
+	}
+	r.pmu.Lock()
+	defer r.pmu.Unlock()
+	if st, ok := r.guests[receiver]; ok {
+		return st.coins
+	}
+	return 0
+}
+
+// GiftCatalogFor is the sheet for one viewer in one room: every gift carries
+// whether this sender may send it to this receiver and why not.
+func (s *Service) GiftCatalogFor(ctx context.Context, viewer, roomID, receiver int64) (gifting.CatalogTree, error) {
+	if s.gifting == nil {
+		return gifting.CatalogTree{}, httpx.E(http.StatusNotImplemented, "gifting_off", "Gifting engine is not enabled.")
+	}
+	cc := gifting.CatalogContext{SenderID: viewer, ReceiverID: receiver}
+	if roomID > 0 {
+		if r := s.get(roomID); r != nil {
+			if receiver <= 0 {
+				cc.ReceiverID = r.host
+			}
+			cc.RoomID = roomID
+			cc.LiveMode = liveModeCode(r.kind)
+			cc.LiveRole = liveRoleCode(r.roleOf(cc.ReceiverID))
+			cc.InPk, _, _ = pkContext(r, cc.ReceiverID)
+		}
+	}
+	t, err := s.gifting.CatalogFor(ctx, cc)
+	if err != nil {
+		return gifting.CatalogTree{}, mapErr(err)
+	}
+	return t, nil
+}
+
+// Gifting exposes the engine to the API layer (nil when off).
+func (s *Service) Gifting() *gifting.Service { return s.gifting }
+
+// LiveRoleOf reports a user's seat in a room ("" when not open).
+func (s *Service) LiveRoleOf(roomID, user int64) string {
+	r := s.get(roomID)
+	if r == nil {
+		return ""
+	}
+	return r.roleOf(user)
+}
+
+// RoomHost is the host of an open room (0 when not open).
+func (s *Service) RoomHost(roomID int64) int64 {
+	r := s.get(roomID)
+	if r == nil {
+		return 0
+	}
+	return r.host
+}
+
+// LevelsHook returns the gift-transaction hook that moves lifetime totals
+// (the level ladders read them). Supplied to the engine by main.
+func LevelsHook() gstore.TxHook {
+	return func(ctx context.Context, tx pgx.Tx, f gstore.Fact) error {
+		_, err := store.BumpGiftTotals(ctx, tx, f.SenderID, f.ReceiverID, f.TotalCoins, f.CreatedAt)
+		return err
+	}
+}
+
+// RewardsHook returns the gift-transaction hook that feeds the live-reward
+// gift conditions (day cache + dirty marker) on the same transaction.
+func RewardsHook(rw Rewards) gstore.TxHook {
+	return func(ctx context.Context, tx pgx.Tx, f gstore.Fact) error {
+		if rw == nil || f.TotalCoins <= 0 {
+			return nil
+		}
+		day, mask, debounce := rw.GiftTx(time.Now())
+		if day.IsZero() {
+			return nil
+		}
+		if err := store.BumpRewardGiftMetrics(ctx, tx, f.SenderID, f.ReceiverID, f.TotalCoins, day); err != nil {
+			return err
+		}
+		if mask == 0 {
+			return nil
+		}
+		for _, uid := range []int64{f.ReceiverID, f.SenderID} {
+			if err := store.MarkRewardDirty(ctx, tx, uid, mask, debounce); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}

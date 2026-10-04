@@ -38,8 +38,29 @@ type Config struct {
 	// it is deployment truth, never a constant in a client.
 	WebBase string
 
+	// Roles is what this process runs (IDENTITY_ROLES, comma-separated).
+	// "api" serves HTTP; "gifting-worker" runs the gifting settler / outbox /
+	// partition loops. Default: both, for a single-binary deployment. A
+	// dedicated worker fleet sets IDENTITY_ROLES=gifting-worker and the API
+	// fleet IDENTITY_ROLES=api.
+	Roles []string
+
+	// GiftingPoolMax bounds the gifting engine's own connection pool
+	// (IDENTITY_GIFTING_POOL_MAX; 0 = package default).
+	GiftingPoolMax int
+
 	Media MediaConfig
 	RTC   RTCConfig
+}
+
+// HasRole reports whether this process runs a role.
+func (c Config) HasRole(role string) bool {
+	for _, r := range c.Roles {
+		if r == role {
+			return true
+		}
+	}
+	return false
 }
 
 // RTCConfig is the calling and live media plane: STUN/TURN we run, the SFU
@@ -111,6 +132,8 @@ func Load() (Config, error) {
 		GoogleClientIDs: os.Getenv("GOOGLE_CLIENT_IDS"),
 		EchoCodes:      os.Getenv("AUTH_ECHO_CODES") == "1",
 		WebBase:        strings.TrimRight(os.Getenv("APP_WEB_URL"), "/"),
+		Roles:          getlist("IDENTITY_ROLES", "api,gifting-worker"),
+		GiftingPoolMax: getint("IDENTITY_GIFTING_POOL_MAX", 0),
 
 		Media: MediaConfig{
 			Store:           getenv("MEDIA_STORE", "fs"),
