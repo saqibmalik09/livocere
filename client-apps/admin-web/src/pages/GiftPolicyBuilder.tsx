@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { Card, Field } from '../ui/Field'
 import { Select } from '../ui/Org'
-import { rolesApi, type RoleView } from '../lib/roles'
+import { ROLE_STATUS, rolesApi, type RoleView } from '../lib/roles'
 import {
   giftingApi,
   pct,
@@ -67,12 +67,13 @@ export function flattenTree(tree: Tree | null): { id: string; label: string; dep
   return out
 }
 
+/** Active roles only — the ones a policy may name as a party or an upline. */
 export function useRoles() {
   const [roles, setRoles] = useState<RoleView[]>([])
   useEffect(() => {
     void (async () => {
       const r = await rolesApi.list()
-      if (r.ok) setRoles(r.data.items ?? [])
+      if (r.ok) setRoles((r.data.items ?? []).filter((x) => x.status === ROLE_STATUS.active))
     })()
   }, [])
   return roles
@@ -194,7 +195,7 @@ export function ConditionEditor({
           </div>
           {ROLE_CONDS.includes(c.type) ? (
             <ChipPicker
-              options={roles.filter((r) => r.status === 1).map((r) => ({ value: r.id, label: r.title }))}
+              options={roles.map((r) => ({ value: r.id, label: r.title }))}
               value={c.values || []}
               onChange={(values) => set(i, { ...c, op: 'in', values })}
               empty="Pick at least one role."
@@ -368,8 +369,7 @@ function Tri({ label, value, onChange, hint }: { label: string; value: boolean |
 }
 
 function EligibilityCards({ body, onChange, roles, vocab, tree }: { body: EligibilityBody; onChange: (b: EligibilityBody) => void; roles: RoleView[]; vocab: Vocabulary | null; tree: Tree | null }) {
-  const active = roles.filter((r) => r.status === 1)
-  const roleOpts = active.map((r) => ({ value: r.id, label: r.title }))
+  const roleOpts = roles.map((r) => ({ value: r.id, label: r.title }))
   const pairs = body.pairs
   const setField = <K extends keyof EligibilityBody>(k: K, v: EligibilityBody[K]) => {
     const next = { ...body }
@@ -613,13 +613,11 @@ function AllocationCard({ a, onChange, onRemove, roles, vocab, tree }: { a: Allo
         {a.target === 'upline_by_role' ? (
           <Select label="Upline who is" value={String(a.role_id || 0)} onChange={(e) => onChange({ ...a, role_id: Number(e.target.value) })}>
             <option value="0">Choose a role…</option>
-            {roles
-              .filter((r) => r.status === 1)
-              .map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.title}
-                </option>
-              ))}
+            {roles.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.title}
+              </option>
+            ))}
           </Select>
         ) : null}
         {a.target === 'upline_by_depth' ? <Field label="Levels up" type="number" min={1} max={32} value={String(a.depth || 1)} onChange={(e) => onChange({ ...a, depth: Number(e.target.value) })} /> : null}
