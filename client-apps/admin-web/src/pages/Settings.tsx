@@ -46,10 +46,14 @@ function formatConfigValue(v: unknown): string {
   }
 }
 
+type BrandImage = 'favicon' | 'logo' | 'avatar'
+
 type Branding = {
   app_name: string
   web_url: string
   favicon_key: string
+  logo_key?: string
+  tagline?: string
   default_avatar_key: string
   referral_code_length: number
   max_accounts_per_device: number
@@ -126,7 +130,7 @@ function SettingsHub() {
       <div className="settings-hub">
         <Link to="/settings/branding" className="settings-hub-card">
           <strong>App branding</strong>
-          <span>App name, website URL, favicon, default profile image.</span>
+          <span>App name, logo, tagline, website URL, favicon, default profile image.</span>
           <em>{appName || 'Open →'}</em>
         </Link>
         <Link to="/settings/firebase" className="settings-hub-card">
@@ -178,11 +182,14 @@ function SettingsBranding() {
   const [appName, setAppName] = useState('')
   const [webUrl, setWebUrl] = useState('')
   const [faviconKey, setFaviconKey] = useState('')
+  const [logoKey, setLogoKey] = useState('')
+  const [tagline, setTagline] = useState('')
   const [avatarKey, setAvatarKey] = useState('')
   const [androidPackage, setAndroidPackage] = useState('')
   const [androidCerts, setAndroidCerts] = useState('')
   const [appLinkScheme, setAppLinkScheme] = useState('')
   const faviconRef = useRef<HTMLInputElement>(null)
+  const logoRef = useRef<HTMLInputElement>(null)
   const avatarRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback(async () => {
@@ -195,6 +202,8 @@ function SettingsBranding() {
     setAppName(r.data.app_name || '')
     setWebUrl(r.data.web_url || '')
     setFaviconKey(r.data.favicon_key || '')
+    setLogoKey(r.data.logo_key || '')
+    setTagline(r.data.tagline || '')
     setAvatarKey(r.data.default_avatar_key || '')
     setAndroidPackage(r.data.android_package_name || '')
     setAndroidCerts((r.data.android_sha256_certs || []).join('\n'))
@@ -212,6 +221,7 @@ function SettingsBranding() {
     setOk('')
     const r = await put<Branding>('/v1/admin/settings', {
       app_name: appName.trim(),
+      tagline: tagline.trim(),
       web_url: webUrl.trim(),
       android_package_name: androidPackage.trim(),
       android_sha256_certs: androidCerts,
@@ -223,6 +233,7 @@ function SettingsBranding() {
       return
     }
     setAppName(r.data.app_name || '')
+    setTagline(r.data.tagline || '')
     setWebUrl(r.data.web_url || '')
     setAndroidPackage(r.data.android_package_name || '')
     setAndroidCerts((r.data.android_sha256_certs || []).join('\n'))
@@ -231,7 +242,14 @@ function SettingsBranding() {
     setOk('Branding saved.')
   }
 
-  const uploadBrand = async (kind: 'favicon' | 'avatar', file: File | null) => {
+  const imageLabel: Record<BrandImage, string> = { favicon: 'Favicon', logo: 'App logo', avatar: 'Default profile' }
+  const setImageKey = (kind: BrandImage, key: string) => {
+    if (kind === 'favicon') setFaviconKey(key)
+    else if (kind === 'logo') setLogoKey(key)
+    else setAvatarKey(key)
+  }
+
+  const uploadBrand = async (kind: BrandImage, file: File | null) => {
     if (!file) return
     setBusy(true)
     setError('')
@@ -247,31 +265,30 @@ function SettingsBranding() {
       setError(r.message)
       return
     }
-    if (kind === 'favicon') setFaviconKey(r.data.key || r.data.favicon_key)
-    else setAvatarKey(r.data.key || r.data.default_avatar_key)
+    setImageKey(kind, r.data.key || '')
     await refreshConfig()
-    setOk(kind === 'favicon' ? 'Favicon updated.' : 'Default profile updated.')
+    setOk(`${imageLabel[kind]} updated.`)
   }
 
-  const clearImage = async (kind: 'favicon' | 'avatar') => {
+  const clearImage = async (kind: BrandImage) => {
     setBusy(true)
     setError('')
     setOk('')
-    const body = kind === 'favicon' ? { favicon_key: '' } : { default_avatar_key: '' }
-    const r = await put<Branding>('/v1/admin/settings', body)
+    const field = kind === 'favicon' ? 'favicon_key' : kind === 'logo' ? 'logo_key' : 'default_avatar_key'
+    const r = await put<Branding>('/v1/admin/settings', { [field]: '' })
     setBusy(false)
     if (!r.ok) {
       setError(r.message)
       return
     }
-    if (kind === 'favicon') setFaviconKey('')
-    else setAvatarKey('')
+    setImageKey(kind, '')
     await refreshConfig()
-    setOk(kind === 'favicon' ? 'Favicon cleared.' : 'Default profile cleared.')
+    setOk(`${imageLabel[kind]} cleared.`)
   }
 
   if (loading) return <PageLoader label="Loading branding…" />
 
+  const logoUrl = mediaUrl(mediaBase, logoKey)
   const faviconUrl = mediaUrl(mediaBase, faviconKey)
   const avatarUrl = mediaUrl(mediaBase, avatarKey)
 
@@ -280,13 +297,24 @@ function SettingsBranding() {
       <div className="page-head">
         <BackLink />
         <h1>App branding</h1>
-        <p>Name, website, favicon, and default profile used across the product.</p>
+        <p>
+          Name, logo, website, favicon, and default profile used across the product. The app reads these at
+          launch: splash, sign-in screens and notifications follow without a new release. The phone&apos;s home-screen
+          name and icon are part of the installed APK and change on the next build.
+        </p>
       </div>
       {error ? <div className="err-banner">{error}</div> : null}
       {ok ? <div className="ok-banner">{ok}</div> : null}
       <section className="settings-card settings-card-wide">
         <form className="settings-form" onSubmit={(e) => void save(e)}>
           <Field label="App name" value={appName} onChange={(e) => setAppName(e.target.value)} maxLength={64} required />
+          <Field
+            label="Tagline"
+            hint="Optional line under the name on the app's splash screen."
+            value={tagline}
+            onChange={(e) => setTagline(e.target.value)}
+            maxLength={80}
+          />
           <Field
             label="Website URL"
             hint="Public site for shared join and profile links (from this dashboard — not baked into the APK). Change domain here anytime."
@@ -322,6 +350,30 @@ function SettingsBranding() {
             style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12, whiteSpace: 'pre-wrap' }}
           />
           <div className="brand-row">
+            <div className="brand-pick">
+              <span className="brand-label">App logo</span>
+              <button
+                type="button"
+                className="brand-thumb brand-thumb-lg"
+                onClick={() => logoRef.current?.click()}
+                disabled={busy}
+                title="Square PNG, 512×512 or larger. Used on the splash, sign-in screens and notifications."
+              >
+                {logoUrl ? <img src={logoUrl} alt="" /> : <span>Click to set</span>}
+              </button>
+              <input
+                ref={logoRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                hidden
+                onChange={(e) => void uploadBrand('logo', e.target.files?.[0] || null)}
+              />
+              {logoKey ? (
+                <Button type="button" size="sm" variant="ghost" onClick={() => void clearImage('logo')} disabled={busy}>
+                  Clear
+                </Button>
+              ) : null}
+            </div>
             <div className="brand-pick">
               <span className="brand-label">Favicon</span>
               <button type="button" className="brand-thumb" onClick={() => faviconRef.current?.click()} disabled={busy}>

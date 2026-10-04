@@ -203,7 +203,11 @@ func serve() error {
 	))
 	mediaPublic := strings.TrimRight(cfg.Media.PublicBase, "/")
 	fcmSender.BrandImageURL = func() string {
-		key := strings.TrimSpace(cache.FaviconKey())
+		// The product logo when the dashboard set one; the favicon otherwise.
+		key := strings.TrimSpace(cache.LogoKey())
+		if key == "" {
+			key = strings.TrimSpace(cache.FaviconKey())
+		}
 		if key == "" || mediaPublic == "" {
 			return ""
 		}

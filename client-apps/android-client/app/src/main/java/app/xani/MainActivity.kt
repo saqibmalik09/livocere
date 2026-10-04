@@ -32,8 +32,10 @@ import app.xani.feature.notify.PushRouter
 import app.xani.feature.social.FrameStore
 import app.xani.feature.system.VersionWall
 import app.xani.feature.upload.UploadManager
-import app.xani.ui.brand.Brand
+import app.xani.ui.brand.BrandStore
 import app.xani.ui.brand.LocalBrand
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import app.xani.ui.theme.XaniTheme
 
 class MainActivity : ComponentActivity() {
@@ -47,10 +49,6 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
-
-        // Resolved eagerly: three BuildConfig string reads, no IO, nothing that can
-        // push work between process start and the first frame.
-        val brand = Brand.fromBuildConfig()
 
         // Cheap on the main thread: one SharedPreferences read for the device key and
         // object construction. The session restore it kicks off — and the /v1/auth/me
@@ -94,6 +92,10 @@ class MainActivity : ComponentActivity() {
         routeIntent(intent)
 
         setContent {
+            // The dashboard brand, cached on disk by MediaConfig.attach (inside
+            // Xani.init) so the first frame already carries it; a refresh that
+            // renames or re-logos the app recomposes every branded surface.
+            val brand by BrandStore.brand.collectAsState()
             CompositionLocalProvider(LocalBrand provides brand) {
                 XaniTheme {
                     // Outermost: a retired build is walled off above everything,

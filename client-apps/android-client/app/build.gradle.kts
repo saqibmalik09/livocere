@@ -18,8 +18,22 @@ if (googleServicesFile.exists()) {
  */
 fun brand(key: String, fallback: String): String =
     providers.environmentVariable(key).orNull?.takeIf { it.isNotBlank() }
+        ?: syncedBrand[key]?.takeIf { it.isNotBlank() }
         ?: providers.gradleProperty(key).orNull?.takeIf { it.isNotBlank() }
         ?: fallback
+
+/**
+ * What `sync-brand.ps1` last pulled from the dashboard (Settings → Branding):
+ * the launcher label. The home-screen name and icon live in the APK manifest,
+ * so they follow the dashboard only on a rebuild; everything inside the app
+ * follows it live through `/v1/config`.
+ */
+val syncedBrand: Map<String, String> = run {
+    val text = providers.fileContents(layout.projectDirectory.file("brand/brand.properties"))
+        .asText.orNull.orEmpty()
+    val props = java.util.Properties().apply { load(java.io.StringReader(text)) }
+    props.stringPropertyNames().associateWith { props.getProperty(it) }
+}
 
 val rtcEnabled = brand("XANI_RTC", "0") == "1"
 val googleWebClientIdDebug = brand("GOOGLE_WEB_CLIENT_ID", "")
@@ -61,6 +75,11 @@ android {
     // the libwebrtc + SFU client adapter from src/rtc; otherwise src/rtc-stub reports
     // calling as unavailable and the build needs no native artifacts.
     sourceSets["main"].kotlin.srcDir(if (rtcEnabled) "src/rtc/java" else "src/rtc-stub/java")
+
+    // Dashboard launcher icon from sync-brand.ps1. A build-type source set wins
+    // the resource merge over main, so the synced foreground replaces the
+    // shipped one without a duplicate-resource clash; absent = shipped icon.
+    listOf("debug", "release", "benchmark").forEach { sourceSets.maybeCreate(it).res.srcDir("brand/res") }
 
     buildTypes {
         debug {

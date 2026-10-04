@@ -253,6 +253,10 @@ data class AppConfig(
     val maxCaption: Int = 2200,
     /** Relative media key for the product favicon (Settings → Branding). */
     val faviconKey: String = "",
+    /** Relative media key for the product logo: splash, sign-in, notifications. */
+    val logoKey: String = "",
+    /** Splash line under the wordmark; empty = none. */
+    val tagline: String = "",
     /**
      * Public Firebase web SDK config from Settings → Firebase. Apps use it to
      * initialise Messaging without shipping `google-services.json`.
@@ -273,6 +277,8 @@ data class AppConfig(
             maxImageMb = json.int("media_max_image_mb", 25),
             maxCaption = json.int("media_max_caption", 2200),
             faviconKey = json.str("favicon_key"),
+            logoKey = json.str("logo_key"),
+            tagline = json.str("tagline"),
             firebaseWeb = json.obj("firebase_web")?.let(FirebaseWebConfig::from),
         )
     }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import app.xani.core.media.AssetCache
 import app.xani.feature.call.PushRegistrar
+import app.xani.ui.brand.BrandStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,8 +31,13 @@ object MediaConfig {
     private const val KEY_CAPTION = "caption"
     private const val KEY_FIREBASE = "firebase_web"
     private const val KEY_FAVICON = "favicon"
+    private const val KEY_LOGO = "logo"
+    private const val KEY_APP_NAME = "app_name"
+    private const val KEY_TAGLINE = "tagline"
     private const val KEY_AT = "at"
-    private const val REFRESH_MS = 6 * 60 * 60 * 1000L
+    // Short enough that a dashboard rebrand reaches devices on their next cold
+    // start within the half hour; the read is one small public, cached GET.
+    private const val REFRESH_MS = 30 * 60 * 1000L
     private const val DEFAULT_MB = 500L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -77,6 +83,19 @@ object MediaConfig {
     var faviconKey: String = ""
         private set
 
+    /** Relative key for the dashboard logo; resolve with [logoUrl]. */
+    @Volatile
+    var logoKey: String = ""
+        private set
+
+    /** Dashboard app name, or empty until `/v1/config` has answered once. */
+    @Volatile
+    var appName: String = ""
+        private set
+
+    @Volatile
+    private var tagline: String = ""
+
     @Volatile
     var firebaseWeb: FirebaseWebConfig? = null
         private set
@@ -92,10 +111,16 @@ object MediaConfig {
         maxImageBytes = p.getInt(KEY_IMAGE_MB, DEFAULT_MB.toInt()).toLong() shl 20
         maxCaption = p.getInt(KEY_CAPTION, 2200)
         faviconKey = p.getString(KEY_FAVICON, "").orEmpty()
+        logoKey = p.getString(KEY_LOGO, "").orEmpty()
+        appName = p.getString(KEY_APP_NAME, "").orEmpty()
+        tagline = p.getString(KEY_TAGLINE, "").orEmpty()
         firebaseWeb = p.getString(KEY_FIREBASE, null)
             ?.takeIf { it.isNotBlank() }
             ?.let { runCatching { JSONObject(it) }.getOrNull() }
             ?.let(FirebaseWebConfig::from)
+        // The last brand the server gave, before the first frame: a cold start
+        // never flashes the build's name after the dashboard changed it.
+        if (appName.isNotEmpty()) publishBrand()
         if (baseUrl.isEmpty() || System.currentTimeMillis() - p.getLong(KEY_AT, 0L) > REFRESH_MS) {
             scope.launch { refresh() }
         } else {
@@ -114,6 +139,11 @@ object MediaConfig {
 
     /** Absolute URL for the product favicon, or empty when unset. */
     fun faviconUrl(): String = url(faviconKey.ifEmpty { null })
+
+    /** Absolute URL for the product logo, or empty when unset. */
+    fun logoUrl(): String = url(logoKey.ifEmpty { null })
+
+    private fun publishBrand() = BrandStore.learn(appName, tagline, logoUrl())
 
     /** The public link to a profile, or empty when the server has not said. */
     fun profileLink(username: String): String {
@@ -147,6 +177,9 @@ object MediaConfig {
         if (cfg.faviconKey.isNotEmpty() || faviconKey.isNotEmpty()) {
             faviconKey = cfg.faviconKey
         }
+        logoKey = cfg.logoKey
+        tagline = cfg.tagline
+        if (cfg.appName.isNotBlank()) appName = cfg.appName
         if (cfg.firebaseWeb != null) firebaseWeb = cfg.firebaseWeb
         val fbJson = cfg.firebaseWeb?.let {
             JSONObject()
@@ -162,6 +195,9 @@ object MediaConfig {
             ?.putString(KEY_BASE, baseUrl)
             ?.putString(KEY_WEB, webBaseUrl)
             ?.putString(KEY_FAVICON, faviconKey)
+            ?.putString(KEY_LOGO, logoKey)
+            ?.putString(KEY_APP_NAME, appName)
+            ?.putString(KEY_TAGLINE, tagline)
             ?.putInt(KEY_VIDEO_SEC, cfg.maxVideoSeconds)
             ?.putInt(KEY_VIDEO_MB, cfg.maxVideoMb)
             ?.putInt(KEY_IMAGE_MB, cfg.maxImageMb)
@@ -169,12 +205,13 @@ object MediaConfig {
             ?.putLong(KEY_AT, System.currentTimeMillis())
         if (fbJson != null) ed?.putString(KEY_FIREBASE, fbJson)
         ed?.apply()
+        publishBrand()
         warmBrand()
         if (firebaseWeb != null) PushRegistrar.sync()
     }
 
     private fun warmBrand() {
-        val u = faviconUrl()
-        if (u.isNotEmpty()) AssetCache.prefetch(u)
+        logoUrl().takeIf { it.isNotEmpty() }?.let(AssetCache::prefetch)
+        faviconUrl().takeIf { it.isNotEmpty() }?.let(AssetCache::prefetch)
     }
 }

@@ -25,6 +25,8 @@ func (h *handlers) adminBrandingGet(w http.ResponseWriter, _ *http.Request, _ pr
 		"app_name":                h.settings.AppName(),
 		"web_url":                 h.publicWeb(),
 		"favicon_key":             h.settings.FaviconKey(),
+		"logo_key":                h.settings.LogoKey(),
+		"tagline":                 h.settings.Tagline(),
 		"default_avatar_key":      h.settings.DefaultAvatarKey(),
 		"referral_code_length":    h.settings.ReferralCodeLength(),
 		"max_accounts_per_device": h.settings.MaxAccountsPerDevice(),
@@ -46,6 +48,8 @@ type brandingPutReq struct {
 	// APP_WEB_URL.
 	WebURL             *string `json:"web_url"`
 	FaviconKey         *string `json:"favicon_key"`
+	LogoKey            *string `json:"logo_key"`
+	Tagline            *string `json:"tagline"`
 	DefaultAvatarKey   *string `json:"default_avatar_key"`
 	ReferralCodeLength *int    `json:"referral_code_length"`
 	// MaxAccountsPerDevice caps how many different accounts may sign in from
@@ -113,6 +117,28 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 			return
 		}
 		h.settings.Put(settings.KeyFaviconKey, raw)
+	}
+	if req.LogoKey != nil {
+		raw, _ := json.Marshal(strings.TrimSpace(*req.LogoKey))
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyLogoKey, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyLogoKey, raw)
+	}
+	if req.Tagline != nil {
+		line := strings.TrimSpace(*req.Tagline)
+		if len([]rune(line)) > 80 {
+			httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_tagline",
+				"Tagline must be at most 80 characters."))
+			return
+		}
+		raw, _ := json.Marshal(line)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyTagline, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyTagline, raw)
 	}
 	if req.DefaultAvatarKey != nil {
 		key := strings.TrimSpace(*req.DefaultAvatarKey)
@@ -284,6 +310,8 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 		"app_name":                h.settings.AppName(),
 		"web_url":                 h.publicWeb(),
 		"favicon_key":             h.settings.FaviconKey(),
+		"logo_key":                h.settings.LogoKey(),
+		"tagline":                 h.settings.Tagline(),
 		"default_avatar_key":      h.settings.DefaultAvatarKey(),
 		"referral_code_length":    h.settings.ReferralCodeLength(),
 		"max_accounts_per_device": h.settings.MaxAccountsPerDevice(),
@@ -298,8 +326,8 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 	})
 }
 
-// adminBrandUpload stores a favicon or default avatar image and returns its key.
-// Query: kind=favicon|avatar
+// adminBrandUpload stores a favicon, app logo or default avatar image and
+// returns its key. Query: kind=favicon|logo|avatar
 func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ principal) {
 	if h.gifts == nil || h.ids == nil {
 		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "storage_unavailable",
@@ -308,10 +336,10 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 	}
 	kind := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("kind")))
 	switch kind {
-	case "favicon", "avatar":
+	case "favicon", "logo", "avatar":
 	default:
 		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_kind",
-			"kind must be favicon or avatar."))
+			"kind must be favicon, logo or avatar."))
 		return
 	}
 	mime := r.Header.Get("Content-Type")
@@ -324,8 +352,11 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 		return
 	}
 	settingKey := settings.KeyFaviconKey
-	if kind == "avatar" {
+	switch kind {
+	case "avatar":
 		settingKey = settings.KeyDefaultAvatarKey
+	case "logo":
+		settingKey = settings.KeyLogoKey
 	}
 	raw, _ := json.Marshal(key)
 	if err := h.store.UpsertSetting(r.Context(), settingKey, raw); err != nil {
@@ -337,6 +368,7 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 		"key": key, "mime": outMime, "kind": kind,
 		"app_name":           h.settings.AppName(),
 		"favicon_key":        h.settings.FaviconKey(),
+		"logo_key":           h.settings.LogoKey(),
 		"default_avatar_key": h.settings.DefaultAvatarKey(),
 	})
 }

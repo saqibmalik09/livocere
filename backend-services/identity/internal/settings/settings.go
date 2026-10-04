@@ -22,6 +22,12 @@ const (
 	KeyAppWebURL            = "app.web_url"
 	KeyFaviconKey           = "app.favicon_key"
 	KeyDefaultAvatarKey     = "app.default_avatar_key"
+	// KeyLogoKey is the product logo (square, full colour): the app's splash,
+	// sign-in screens and notification large icon. Distinct from the favicon,
+	// which is sized for a browser tab.
+	KeyLogoKey = "app.logo_key"
+	// KeyTagline is the line under the wordmark on the splash ("" = none).
+	KeyTagline = "app.tagline"
 	// Android App Links (Digital Asset Links). Served at /.well-known/assetlinks.json
 	// on the public website host so https://host/join/... opens the installed APK.
 	KeyAndroidPackageName = "android.package_name"
@@ -147,6 +153,12 @@ func (c *Cache) AppName() string { return c.str(KeyAppName, "Xani") }
 
 // FaviconKey is the relative media key for the product favicon (empty = unset).
 func (c *Cache) FaviconKey() string { return c.str(KeyFaviconKey, "") }
+
+// LogoKey is the relative media key for the product logo (empty = unset).
+func (c *Cache) LogoKey() string { return c.str(KeyLogoKey, "") }
+
+// Tagline is the splash line under the wordmark (empty = none).
+func (c *Cache) Tagline() string { return c.str(KeyTagline, "") }
 
 // DefaultAvatarKey is the relative media key used when a profile has no photo.
 func (c *Cache) DefaultAvatarKey() string { return c.str(KeyDefaultAvatarKey, "") }
