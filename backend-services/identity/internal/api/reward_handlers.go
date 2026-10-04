@@ -337,7 +337,7 @@ func (h *handlers) adminRewardUser(w http.ResponseWriter, r *http.Request, _ pri
 	if un, err := h.live.Time().UserNow(r.Context(), id, now); err == nil {
 		timeNow = userNowJSON(un)
 	}
-	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"user": person, "explain": ex, "summary": sum, "time": timeNow})
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"user": person, "explain": ex, "summary": sum, "time": timeNow, "enabled": h.rewards.Enabled()})
 }
 
 func (h *handlers) adminRewardUserHistory(w http.ResponseWriter, r *http.Request, _ principal) {
@@ -432,7 +432,7 @@ func (h *handlers) adminRewardCampaigns(w http.ResponseWriter, r *http.Request, 
 		}
 		out = append(out, j)
 	}
-	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"campaigns": out, "vocab": rewards.Vocabulary(), "calendar": h.rewards.CalendarInfo(now)})
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"campaigns": out, "vocab": rewards.Vocabulary(), "calendar": h.rewards.CalendarInfo(now), "enabled": h.rewards.Enabled()})
 }
 
 func (h *handlers) adminRewardCampaignCreate(w http.ResponseWriter, r *http.Request, p principal) {
@@ -478,7 +478,7 @@ func (h *handlers) adminRewardCampaign(w http.ResponseWriter, r *http.Request, _
 	for _, v := range versions {
 		vs = append(vs, versionJSON(v))
 	}
-	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"campaign": campaignJSON(c), "versions": vs, "vocab": rewards.Vocabulary()})
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"campaign": campaignJSON(c), "versions": vs, "vocab": rewards.Vocabulary(), "enabled": h.rewards.Enabled()})
 }
 
 func (h *handlers) adminRewardCampaignUpdate(w http.ResponseWriter, r *http.Request, p principal) {
@@ -728,7 +728,15 @@ func (h *handlers) adminRewardVersionActivate(w http.ResponseWriter, r *http.Req
 		rewardErr(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, "Version activated.", versionJSON(v))
+	msg := "Version activated."
+	if !h.rewards.Enabled() {
+		// The most common "why did nobody get paid": a live campaign under a
+		// switched-off engine. Say it in the reply the dashboard shows.
+		msg = "Version activated — but the live rewards engine is OFF, so nothing will be paid. Turn it on in Settings → Live rewards engine."
+	}
+	out := versionJSON(v)
+	out["engine_enabled"] = h.rewards.Enabled()
+	httpx.WriteJSON(w, http.StatusOK, msg, out)
 }
 
 // ─── admin: manual / reverse / findings / settings ───────────────────────────
@@ -797,7 +805,34 @@ func (h *handlers) adminRewardFindings(w http.ResponseWriter, r *http.Request, _
 		cursor = strconv.FormatInt(rows[len(rows)-1].ID, 10)
 	}
 	counts, _ := h.store.OpenRewardFindingCounts(r.Context())
-	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"items": rows, "open": counts, "cursor": cursor})
+	if counts == nil {
+		counts = map[string]int{}
+	}
+	items := make([]map[string]any, 0, len(rows))
+	for _, f := range rows {
+		items = append(items, rewardFindingJSON(f))
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"items": items, "open": counts, "cursor": cursor})
+}
+
+// rewardFindingJSON: snowflake ids as strings (a JS number loses them past 2^53),
+// an empty list instead of null, nullable times as null.
+func rewardFindingJSON(f store.RewardFinding) map[string]any {
+	var ledger any
+	if f.LedgerID != nil && *f.LedgerID != 0 {
+		ledger = strconv.FormatInt(*f.LedgerID, 10)
+	}
+	var resolvedBy any
+	if f.ResolvedBy != nil && *f.ResolvedBy != 0 {
+		resolvedBy = strconv.FormatInt(*f.ResolvedBy, 10)
+	}
+	return map[string]any{
+		"id": strconv.FormatInt(f.ID, 10), "kind": f.Kind, "severity": f.Severity,
+		"user_id": strconv.FormatInt(f.UserID, 10), "campaign_id": strconv.FormatInt(f.CampaignID, 10),
+		"period_key": f.PeriodKey, "threshold_ms": f.ThresholdMs, "ledger_id": ledger, "detail": rawOrEmpty(f.Detail),
+		"found_at": f.FoundAt, "repaired_at": f.RepairedAt, "repair_attempts": f.RepairAttempts, "next_retry_at": f.NextRetryAt,
+		"resolved_at": f.ResolvedAt, "resolved_by": resolvedBy,
+	}
 }
 
 func (h *handlers) adminRewardResolve(w http.ResponseWriter, r *http.Request, p principal) {

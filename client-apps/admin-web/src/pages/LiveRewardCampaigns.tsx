@@ -6,7 +6,7 @@ import { Button } from '../ui/Button'
 import { Card, Field, TextArea } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
 import { fmtClock, fmtMs } from './LiveTime'
-import { StatusPill } from './LiveRewards'
+import { EngineBanner, StatusPill } from './LiveRewards'
 
 /**
  * Campaign editor. The vocabulary (roles, modes, periods, conditions,
@@ -641,6 +641,7 @@ function CampaignList() {
           ← Live rewards
         </Link>
       </div>
+      <EngineBanner />
       {error ? <div className="form-error">{error}</div> : null}
       <QuickSetup vocab={vocab} userRoles={userRoles} onDone={() => void load()} />
       <Card title="New campaign (full editor)">
@@ -797,6 +798,7 @@ function CampaignDetail() {
           Daily · Weekly · Monthly
         </Link>
       </div>
+      <EngineBanner />
       {msg ? <div className="muted" style={{ marginBottom: 8 }}>{msg}</div> : null}
       {(() => {
         const active = versions.find((x) => x.status === 'active')
@@ -961,6 +963,7 @@ function VersionEditor() {
           ← Campaign
         </Link>
       </div>
+      <EngineBanner />
       {error ? <div className="form-error">{error}</div> : null}
       {ok ? <div className="muted" style={{ marginBottom: 8 }}>{ok}</div> : null}
 

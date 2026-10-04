@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { get, post } from '../lib/api'
+import { get, post, put } from '../lib/api'
 import { Button } from '../ui/Button'
 import { Card, Field } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
@@ -159,19 +159,19 @@ type UserResp = { user: Hit | null; explain: Explain; summary: Summary; time: Re
 type DayGroup = { day: string; label: string; live_ms: number; audio_ms: number; video_ms: number; totals: Record<string, number>; rewards: LedgerView[] }
 
 type Finding = {
-  ID: string
-  Kind: string
-  Severity: number
-  UserID: string
-  CampaignID: string
-  PeriodKey: string
-  ThresholdMs: number
-  LedgerID?: string
-  Detail: Record<string, unknown>
-  FoundAt: string
-  RepairedAt?: string
-  RepairAttempts: number
-  ResolvedAt?: string
+  id: string
+  kind: string
+  severity: number
+  user_id: string
+  campaign_id: string
+  period_key: string
+  threshold_ms: number
+  ledger_id?: string | null
+  detail: Record<string, unknown>
+  found_at: string
+  repaired_at?: string | null
+  repair_attempts: number
+  resolved_at?: string | null
 }
 
 type Detail = LedgerView & {
@@ -308,12 +308,64 @@ function SectionNav() {
     ['/settings/rewards', 'Settings'],
   ]
   return (
-    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '8px 0 16px' }}>
-      {items.map(([to, label]) => (
-        <Link key={to} to={to} className="status-pill" style={{ textDecoration: 'none', fontSize: 12 }}>
-          {label}
-        </Link>
-      ))}
+    <>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '8px 0 16px' }}>
+        {items.map(([to, label]) => (
+          <Link key={to} to={to} className="status-pill" style={{ textDecoration: 'none', fontSize: 12 }}>
+            {label}
+          </Link>
+        ))}
+      </div>
+      <EngineBanner />
+    </>
+  )
+}
+
+/**
+ * The one state that makes every other page look broken: campaigns active,
+ * hosts counting, nothing paid — because the global switch is off (the
+ * migration seeds it off). Shown on every Live Rewards page until it is on.
+ */
+export function EngineBanner() {
+  const [enabled, setEnabled] = useState<boolean | null>(null)
+  const [active, setActive] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const load = useCallback(async () => {
+    const r = await get<{ enabled: boolean; active_campaigns?: number }>('/v1/admin/rewards/health')
+    if (r.ok) {
+      setEnabled(!!r.data.enabled)
+      setActive(r.data.active_campaigns || 0)
+    }
+  }, [])
+  useEffect(() => {
+    void load()
+  }, [load])
+  const turnOn = async () => {
+    setBusy(true)
+    const r = await put<{ enabled: boolean }>('/v1/admin/settings/rewards', { enabled: true })
+    setBusy(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setError('')
+    void load()
+  }
+  if (enabled !== false) return null
+  return (
+    <div className="form-error" style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginBottom: 16 }}>
+      <div style={{ flex: 1 }}>
+        <strong>Live rewards engine is OFF.</strong> {active ? `${active} campaign${active === 1 ? ' is' : 's are'} active and hosts are counting time, but nothing is being paid and no toast is sent.` : 'No campaign pays until it is on.'}{' '}
+        When it is turned on, live time already counted in the current period is re-read, so levels crossed today are paid then — with their real completed-at time.
+        {error ? <div style={{ marginTop: 4 }}>{error}</div> : null}
+      </div>
+      <Button size="sm" loading={busy} onClick={() => void turnOn()}>
+        Turn on now
+      </Button>
+      <Link to="/settings/rewards" className="status-pill" style={{ textDecoration: 'none', fontSize: 12 }}>
+        Settings
+      </Link>
     </div>
   )
 }
@@ -1093,42 +1145,42 @@ function RewardsFindings() {
               </tr>
             </thead>
             <tbody>
-              {resp.items.length === 0 ? (
+              {(resp.items || []).length === 0 ? (
                 <tr>
                   <td colSpan={6} className="muted">
-                    Nothing here.
+                    Nothing here. The reconciler found no gap between live time, thresholds, the ledger and wallets.
                   </td>
                 </tr>
               ) : (
-                resp.items.map((f) => (
-                  <tr key={f.ID}>
-                    <td style={{ whiteSpace: 'nowrap' }}>{fmtClock(f.FoundAt)}</td>
+                (resp.items || []).map((f) => (
+                  <tr key={f.id}>
+                    <td style={{ whiteSpace: 'nowrap' }}>{fmtClock(f.found_at)}</td>
                     <td>
-                      <StatusPill status={f.Severity >= 3 ? 'expired' : 'pending'} label={f.Kind} />
-                      {f.RepairedAt ? <div className="muted" style={{ fontSize: 11 }}>repaired {fmtClock(f.RepairedAt)}</div> : f.RepairAttempts ? <div className="muted" style={{ fontSize: 11 }}>{f.RepairAttempts} repair attempts</div> : null}
+                      <StatusPill status={f.severity >= 3 ? 'expired' : 'pending'} label={f.kind} />
+                      {f.repaired_at ? <div className="muted" style={{ fontSize: 11 }}>repaired {fmtClock(f.repaired_at)}</div> : f.repair_attempts ? <div className="muted" style={{ fontSize: 11 }}>{f.repair_attempts} repair attempts</div> : null}
                     </td>
-                    <td>{f.UserID && f.UserID !== '0' ? <Link to={`/live-rewards/users/${f.UserID}`}>#{f.UserID}</Link> : '—'}</td>
+                    <td>{f.user_id && f.user_id !== '0' ? <Link to={`/live-rewards/users/${f.user_id}`}>#{f.user_id}</Link> : '—'}</td>
                     <td className="muted" style={{ fontSize: 12 }}>
-                      {f.CampaignID !== '0' ? `campaign ${f.CampaignID} · ` : ''}
-                      {f.PeriodKey} {f.ThresholdMs ? `· ${fmtMs(f.ThresholdMs, { seconds: false })}` : ''}
-                      {f.LedgerID ? (
+                      {f.campaign_id && f.campaign_id !== '0' ? `campaign ${f.campaign_id} · ` : ''}
+                      {f.period_key} {f.threshold_ms ? `· ${fmtMs(f.threshold_ms, { seconds: false })}` : ''}
+                      {f.ledger_id ? (
                         <>
                           {' · '}
-                          <Link to={`/live-rewards/payouts/${f.LedgerID}`}>ledger</Link>
+                          <Link to={`/live-rewards/payouts/${f.ledger_id}`}>ledger</Link>
                         </>
                       ) : null}
                     </td>
                     <td>
-                      <code style={{ fontSize: 11 }}>{JSON.stringify(f.Detail)}</code>
+                      <code style={{ fontSize: 11 }}>{JSON.stringify(f.detail ?? {})}</code>
                     </td>
                     <td>
-                      {!f.ResolvedAt ? (
-                        <Button size="sm" variant="ghost" onClick={() => void resolve(f.ID)}>
+                      {!f.resolved_at ? (
+                        <Button size="sm" variant="ghost" onClick={() => void resolve(f.id)}>
                           Resolve
                         </Button>
                       ) : (
                         <span className="muted" style={{ fontSize: 11 }}>
-                          {fmtClock(f.ResolvedAt)}
+                          {fmtClock(f.resolved_at)}
                         </span>
                       )}
                     </td>
