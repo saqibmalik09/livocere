@@ -49,6 +49,8 @@ struct CreateLiveFlow: View {
     @State private var hostSeat = 0
     @State private var frontCam = true
     @State private var suggestions: [String] = Array(TitleSuggestions.shuffled().prefix(5))
+    /// What going live earns, for the role/mode the host is about to pick.
+    @StateObject private var rewards = LiveRewardModel()
 
     private var resolvedSeats: Int {
         if seats == -1 {
@@ -107,6 +109,7 @@ struct CreateLiveFlow: View {
                     banner: $banner,
                     canGoVideo: canGoVideo,
                     canNextAudio: canNextAudio,
+                    rewards: rewards.eligibility,
                     onClose: onPost,
                     onFlipCam: { frontCam.toggle() },
                     onGoLive: { CallPermissions.request(video: true) { withAnimation(.easeInOut(duration: 0.32)) { step = 2 } } },
@@ -119,6 +122,9 @@ struct CreateLiveFlow: View {
             }
         }
         .animation(.easeInOut(duration: 0.34), value: step)
+        .onAppear { if active { rewards.start(isVideo: broadcast == .video, live: false) } }
+        .onChange(of: active) { on in if on && step == 0 { rewards.start(isVideo: broadcast == .video, live: false) } }
+        .onChange(of: broadcast) { b in rewards.update(isVideo: b == .video) }
     }
 }
 
@@ -133,6 +139,7 @@ private struct LiveSetupForm: View {
     @Binding var banner: Int
     var canGoVideo: Bool
     var canNextAudio: Bool
+    var rewards: RewardEligibility?
     var onClose: () -> Void
     var onFlipCam: () -> Void
     var onGoLive: () -> Void
@@ -334,6 +341,9 @@ private struct LiveSetupForm: View {
                 }
 
                 let enabled = isVideo ? canGoVideo : canNextAudio
+                RewardEligibilityChip(el: rewards)
+                    .padding(.horizontal, 18 * scale)
+                    .padding(.bottom, 10 * scale)
                 Button(action: { if isVideo { onGoLive() } else { onNextSeats() } }) {
                     AppText(
                         isVideo ? Copy.t(.createGoLiveBtn) : (canNextAudio ? Copy.t(.createNextSeats) : Copy.t(.createSelectSeats)),
@@ -493,6 +503,8 @@ private struct LiveRoomView: View {
     @StateObject private var giftOverlay = GiftOverlayModel(roomId: 0)
     @State private var giftSheet = false
     @State private var lensOpen = false
+    /// Next reward on the verified clock, plus the toast when one lands.
+    @StateObject private var rewards = LiveRewardModel()
 
     var body: some View {
         ZStack {
@@ -538,6 +550,9 @@ private struct LiveRoomView: View {
                                 if !counting {
                                     AppText(Copy.t(.liveTimeNotCounting), style: Type.micro, color: Color(rgb: 0xF59E0B), lineLimit: 1, sizeOverride: 10)
                                 }
+                            }
+                            if (live.state?.roomId ?? 0) != 0, let line = rewardHudText(rewards.eligibility, verifiedMs: Int64(elapsed) * 1000) {
+                                AppText(line, style: Type.micro, color: Color(rgb: 0xD97706), lineLimit: 1, sizeOverride: 10)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -698,6 +713,18 @@ private struct LiveRoomView: View {
             // Gifts landing in the room, over the picture and chrome.
             GiftOverlay(model: giftOverlay)
 
+            // A reward landed: once per ledger id, over the HUD.
+            if let t = rewards.toast {
+                VStack {
+                    RewardToastView(t: t)
+                        .padding(.horizontal, 16 * scale)
+                        .padding(.top, insets.top + 62 * scale)
+                    Spacer()
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .zIndex(3)
+            }
+
             // Half-mode games layer over the broadcast — catalog sheet + game sheet.
             LiveGamesOverlay(model: games)
 
@@ -751,8 +778,13 @@ private struct LiveRoomView: View {
         // Hosting holds the screen awake: a sleeping phone stops the camera
         // and freezes the broadcast for everyone watching.
         .keepScreenAwake()
-        .onAppear { LiveSession.shared.goLive(video: config.isVideo, title: config.title, seats: config.seats) }
+        .animation(.easeInOut(duration: 0.24), value: rewards.toast)
+        .onAppear {
+            LiveSession.shared.goLive(video: config.isVideo, title: config.title, seats: config.seats)
+            rewards.start(isVideo: config.isVideo, live: true)
+        }
         .onDisappear {
+            rewards.stop()
             LiveSession.shared.leave()
             LensStore.live.reset()
         }

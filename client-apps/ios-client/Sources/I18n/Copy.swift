@@ -98,6 +98,13 @@ enum CopyKey: String {
     case inboxDeleteMsg, inboxRemove, inboxFromYou, inboxCreatePoll, inboxAskQuestion, inboxLeavePoll, inboxMultiple
     case inboxCreateEvent, inboxEventName, inboxEventDesc, inboxEventWhen, inboxReminder
     case inboxHourBefore, inboxMinBefore, inboxDayBefore, inboxNever, inboxAddCalendar, inboxEditEvent, inboxLeaveEvent, inboxEventSoon
+    case rewardsTitle, rewardsToday, rewardsWeek, rewardsMonth, rewardsAll, rewardsLiveTime, rewardsAdded, rewardsPending, rewardsClaimable
+    case rewardsClaim, rewardsClaimed, rewardsClaimWaiting, rewardsClaimOpens, rewardsByDay, rewardsEmpty, rewardsEmptyRange, rewardsLoadFailed, rewardsOlder
+    case rewardsFilterAll, rewardsStatusPending, rewardsStatusAdded, rewardsStatusClaimable, rewardsStatusClaimed, rewardsStatusExpired, rewardsStatusCancelled
+    case rewardsCompletedAt, rewardsAddedAt, rewardsBalance, rewardsRequired, rewardsVerified, rewardsDay, rewardsRole, rewardsTimeline, rewardsDetail
+    case rewardsNoRewardsDay, rewardsDayNote, rewardsOff, rewardsEligible, rewardsEligibleNext, rewardsEligibleDone, rewardsNotEligible
+    case rewardsNotEligibleRole, rewardsNotEligibleCondition, rewardsNotEligibleLimit, rewardsNotEligibleNone, rewardsHudNext, rewardsHudEarned
+    case rewardsToastAdded, rewardsToastClaimable, rewardsToastPending, rewardsCohost, rewardsHost, rewardsRetry
     case rolesTitle, rolesTabMine, rolesTabRequests, rolesTabApprovals, rolesMineEmpty
     case rolesJoinTitle, rolesJoinHint, rolesCodePlaceholder, rolesCodeOwner, rolesPickRole, rolesNotePlaceholder
     case rolesApply, rolesApplied, rolesMyCodes, rolesCodeOpens, rolesCopied, rolesShareCode
@@ -363,6 +370,24 @@ private let En: [CopyKey: String] = [
     .inboxNever: "Never", .inboxAddCalendar: "Add to calendar",
     .inboxEditEvent: "Edit event", .inboxLeaveEvent: "Leave event",
     .inboxEventSoon: "Pick a time at least 15 minutes from now",
+    .rewardsTitle: "My Rewards", .rewardsToday: "Today", .rewardsWeek: "Week", .rewardsMonth: "Month", .rewardsAll: "All",
+    .rewardsLiveTime: "Live time", .rewardsAdded: "Added to balance", .rewardsPending: "Pending", .rewardsClaimable: "Ready to claim",
+    .rewardsClaim: "Claim {amt}", .rewardsClaimed: "{amt} added to your balance", .rewardsClaimWaiting: "{amt} waiting for its claim window",
+    .rewardsClaimOpens: "opens {t}", .rewardsByDay: "By day", .rewardsEmpty: "No rewards yet. Go live and your time on air earns them.",
+    .rewardsEmptyRange: "No rewards in this period.", .rewardsLoadFailed: "Couldn't load your rewards.", .rewardsOlder: "Earlier rewards",
+    .rewardsFilterAll: "All", .rewardsStatusPending: "Pending", .rewardsStatusAdded: "Added", .rewardsStatusClaimable: "Claimable",
+    .rewardsStatusClaimed: "Claimed", .rewardsStatusExpired: "Expired", .rewardsStatusCancelled: "Cancelled",
+    .rewardsCompletedAt: "Completed at", .rewardsAddedAt: "Added at", .rewardsBalance: "Balance", .rewardsRequired: "Required",
+    .rewardsVerified: "Verified", .rewardsDay: "Reward day", .rewardsRole: "As", .rewardsTimeline: "Timeline", .rewardsDetail: "Reward",
+    .rewardsNoRewardsDay: "Live time, no reward reached",
+    .rewardsDayNote: "Reward days run from {start} in {tz}, the same calendar as your live time. Times shown are in {tz}.",
+    .rewardsOff: "Live rewards are paused right now.", .rewardsEligible: "Eligible for rewards", .rewardsEligibleNext: "{amt} after {t} live",
+    .rewardsEligibleDone: "Today's rewards all earned", .rewardsNotEligible: "Not eligible for rewards",
+    .rewardsNotEligibleRole: "Your role isn't included in this campaign", .rewardsNotEligibleCondition: "A campaign condition isn't met yet",
+    .rewardsNotEligibleLimit: "Reward limit reached for this period", .rewardsNotEligibleNone: "No reward campaign is running",
+    .rewardsHudNext: "{amt} in {t}", .rewardsHudEarned: "{amt} earned", .rewardsToastAdded: "+{amt} added · {b} → {a}",
+    .rewardsToastClaimable: "+{amt} ready to claim", .rewardsToastPending: "{amt} reached · checking", .rewardsCohost: "Co-host", .rewardsHost: "Host",
+    .rewardsRetry: "Retry",
     .rolesTitle: "My roles", .rolesTabMine: "Roles", .rolesTabRequests: "Requests", .rolesTabApprovals: "Approvals",
     .rolesMineEmpty: "You don't hold a role yet. Got a referral code? Enter it below.",
     .rolesJoinTitle: "Join with a referral code",

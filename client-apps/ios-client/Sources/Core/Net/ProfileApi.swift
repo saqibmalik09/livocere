@@ -143,6 +143,7 @@ struct ProfileApi {
         onCall: @escaping @Sendable (CallEvent) -> Void = { _ in },
         onProfileViews: @escaping @Sendable (Int64) -> Void = { _ in },
         onNotice: @escaping @Sendable (NoticeData) -> Void = { _ in },
+        onReward: @escaping @Sendable (RewardToast) -> Void = { _ in },
         onOpen: @escaping @Sendable () -> Void = {},
         onResync: @escaping @Sendable () -> Void
     ) async {
@@ -193,6 +194,11 @@ struct ProfileApi {
             case "notice":
                 if let frame = try? decoder.decode(Frame<NoticeData>.self, from: data) {
                     onNotice(frame.data)
+                }
+            // A live-time reward landed or became claimable: the HUD toast.
+            case "reward_toast":
+                if let frame = try? decoder.decode(Frame<RewardToast>.self, from: data), frame.data.ledgerId > 0 {
+                    onReward(frame.data)
                 }
             default:
                 break
