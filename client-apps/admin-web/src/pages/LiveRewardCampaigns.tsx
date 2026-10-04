@@ -223,30 +223,31 @@ function condWords(node: CondNode, userRoles: UserRole[], depth = 0): string {
     return depth > 0 ? `(${joined})` : joined
   }
   const leaf = node as CondLeaf
+  // Anything not set yet reads as a {placeholder}, never as "undefined".
+  if (!leaf.type) return '{condition}'
   const w = COND_WORDS[leaf.type] || { what: leaf.type }
+  const op = leaf.op ? OP_WORDS[leaf.op] || leaf.op : '{operator}'
   const win = leaf.window && leaf.window !== 'period' ? ' ' + (WINDOW_WORDS[leaf.window] || (() => leaf.window))(leaf.window_n) : ''
-  if (leaf.type === 'LIVE_ROLE') {
-    const vals = (Array.isArray(leaf.value) ? (leaf.value as string[]) : [String(leaf.value ?? '')]).map((x) => (x === 'cohost' ? 'co-host' : x))
-    return `the user is live as ${list(vals, 'or')}`
+  const setVals = (): string[] => {
+    const raw = Array.isArray(leaf.value) ? (leaf.value as unknown[]) : leaf.value == null || leaf.value === '' ? [] : [leaf.value]
+    const vals = raw.map(String).filter(Boolean)
+    return vals.length ? vals : ['{value}']
   }
-  if (leaf.type === 'LIVE_MODE') {
-    const vals = Array.isArray(leaf.value) ? (leaf.value as string[]) : [String(leaf.value ?? '')]
-    return `the live is ${list(vals, 'or')}`
-  }
-  if (leaf.type === 'USER_ROLE') {
-    const vals = (Array.isArray(leaf.value) ? (leaf.value as string[]) : [String(leaf.value ?? '')]).map((s) => userRoles.find((r) => r.slug === s)?.title || s)
-    return `the user holds the platform role ${list(vals, 'or')}`
-  }
-  const n = Number(leaf.value) || 0
-  if (leaf.type === 'SESSION_TIME') return `one live session lasts at least ${mins(n)}`
-  if (leaf.type === 'ACCOUNT_AGE') return `the account is ${OP_WORDS[leaf.op] || leaf.op} ${n} days old`
-  return `${w.what} ${OP_WORDS[leaf.op] || leaf.op} ${w.unit ? w.unit(n) : n}${win}`
+  if (leaf.type === 'LIVE_ROLE') return `the user is live as ${list(setVals().map((x) => (x === 'cohost' ? 'co-host' : x)), 'or')}`
+  if (leaf.type === 'LIVE_MODE') return `the live is ${list(setVals(), 'or')}`
+  if (leaf.type === 'USER_ROLE') return `the user holds the platform role ${list(setVals().map((s) => userRoles.find((r) => r.slug === s)?.title || s), 'or')}`
+  const hasNum = leaf.value != null && leaf.value !== '' && !Number.isNaN(Number(leaf.value))
+  const n = hasNum ? Number(leaf.value) : 0
+  const num = (f?: (n: number) => string) => (hasNum ? (f ? f(n) : String(n)) : '{value}')
+  if (leaf.type === 'SESSION_TIME') return `one live session lasts at least ${num(mins)}`
+  if (leaf.type === 'ACCOUNT_AGE') return `the account is ${op} ${num()} days old`
+  return `${w.what} ${op} ${num(w.unit)}${win}`
 }
 
 /** The rule as a manager reads it: who, doing what, for how long, gets what, how, with which limits. */
 function describePolicy(v: Version, vocab: Vocab | null, userRoles: UserRole[]): { verdict: string; lines: string[] } {
   const roleWord = (id: number) => (id === 2 ? 'co-host' : id === 1 ? 'host' : vocab?.roles.find((r) => r.id === id)?.name || String(id))
-  const who = list(v.eligible_roles.map(roleWord), 'or')
+  const who = v.eligible_roles.length ? list(v.eligible_roles.map(roleWord), 'or') : '{role}'
   const mode = MODE_WORDS[v.mode_rule] || v.mode_rule
   const period = (PERIOD_WORDS[v.period_kind] || (() => v.period_kind))(v)
   const timeReq =
@@ -258,13 +259,16 @@ function describePolicy(v: Version, vocab: Vocab | null, userRoles: UserRole[]):
   const hist = v.include_historical ? ' Time backfilled from before the rule went live counts too.' : ''
 
   const cohostNote = (host: number, co: number | null | undefined) => (co != null && co !== host ? ` (co-host ${co})` : '')
+  const amt = (n: number | null | undefined, asset: string) => (n ? `${n} ${asset || '{asset}'}` : `{amount} ${asset || '{asset}'}`)
   const reward =
     v.reward_mode === 'repeating'
-      ? `${v.repeat_amount} ${v.repeat_asset}${cohostNote(v.repeat_amount, v.repeat_amount_cohost)} every ${mins(v.repeat_interval_ms)} of live time`
-      : list(
-          [...v.levels].sort((a, b) => a.threshold_ms - b.threshold_ms).map((l) => `${l.amount} ${l.asset}${cohostNote(l.amount, l.amount_cohost)} at ${mins(l.threshold_ms)}${l.label ? ` (${l.label})` : ''}`),
-          'and',
-        )
+      ? `${amt(v.repeat_amount, v.repeat_asset)}${cohostNote(v.repeat_amount, v.repeat_amount_cohost)} every ${v.repeat_interval_ms ? mins(v.repeat_interval_ms) : '{minutes}'} of live time`
+      : v.levels.length === 0
+        ? '{levels not set}'
+        : list(
+            [...v.levels].sort((a, b) => a.threshold_ms - b.threshold_ms).map((l) => `${amt(l.amount, l.asset)}${cohostNote(l.amount, l.amount_cohost)} at ${l.threshold_ms ? mins(l.threshold_ms) : '{minutes}'}${l.label ? ` (${l.label})` : ''}`),
+            'and',
+          )
 
   const limits: string[] = []
   if (v.max_total) limits.push(`at most ${v.max_total} reward${v.max_total === 1 ? '' : 's'} per ${v.period_kind === 'rolling_days' ? 'window' : v.period_kind}`)
@@ -360,10 +364,246 @@ function simWords(v: Version, sim: { role: number; audio_ms: number; video_ms: n
   return `A ${role} with ${input} counts as ${mins(out.verified_ms)} verified${already} and receives ${list(paid)}.${next}`
 }
 
+// ─── set up by live type ─────────────────────────────────────────────────────
+
+/**
+ * One rule = one campaign in the engine (one way of counting time, one ladder
+ * of levels). An org that wants "video: 1000 at 1h, 3000 at 2h; audio: only
+ * co-hosts, 200 at 30m" therefore needs separate campaigns. This screen lets
+ * them write all of it once and creates the campaigns together, each
+ * independently readable, pausable and auditable.
+ */
+type TrackLevel = { minutes: number; host: number; cohost: number | null }
+type Track = { key: 'video' | 'audio'; label: string; on: boolean; host: boolean; cohost: boolean; levels: TrackLevel[] }
+
+const freshTracks = (): Track[] => [
+  { key: 'video', label: 'Video live', on: true, host: true, cohost: true, levels: [{ minutes: 60, host: 1000, cohost: null }] },
+  { key: 'audio', label: 'Audio live', on: false, host: true, cohost: true, levels: [{ minutes: 60, host: 500, cohost: null }] },
+]
+
+/** The version this track becomes — the same payload the full editor would send. */
+function trackVersion(t: Track, base: { period: string; asset: string; delivery: string }): Version {
+  const roles = [t.host ? 1 : 0, t.cohost ? 2 : 0].filter(Boolean)
+  const levels: Level[] = t.levels
+    .filter((l) => l.minutes > 0)
+    .map((l) => {
+      // Co-host-only tracks take their amount from the co-host column.
+      const amount = t.host ? l.host : (l.cohost ?? l.host)
+      const amount_cohost = t.host && t.cohost && l.cohost != null && l.cohost !== l.host ? l.cohost : null
+      return { threshold_ms: l.minutes * MIN, asset: base.asset, amount, amount_cohost, label: '' }
+    })
+  return { ...blank(), eligible_roles: roles, mode_rule: t.key, period_kind: base.period, delivery: base.delivery, claim_rule: 'immediate', levels }
+}
+
+function trackProblem(t: Track): string {
+  if (!t.host && !t.cohost) return 'choose host, co-host or both'
+  if (t.levels.length === 0) return 'add at least one level'
+  for (const l of t.levels) {
+    if (l.minutes < 1) return 'every level needs at least 1 minute'
+    const amount = t.host ? l.host : (l.cohost ?? l.host)
+    if (!(amount > 0)) return 'every level needs an amount above 0'
+    const seen = t.levels.filter((x) => x.minutes === l.minutes).length
+    if (seen > 1) return `two levels at ${l.minutes} minutes`
+  }
+  return ''
+}
+
+function QuickSetup({ vocab, userRoles, onDone }: { vocab: Vocab | null; userRoles: UserRole[]; onDone: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [name, setName] = useState('')
+  const [period, setPeriod] = useState('day')
+  const [asset, setAsset] = useState('coins')
+  const [delivery, setDelivery] = useState('direct')
+  const [activate, setActivate] = useState(false)
+  const [tracks, setTracks] = useState<Track[]>(freshTracks)
+  const [busy, setBusy] = useState(false)
+  const [results, setResults] = useState<{ label: string; ok: boolean; message: string; id?: string }[]>([])
+
+  const setTrack = (k: Track['key'], f: (t: Track) => Track) => setTracks((ts) => ts.map((t) => (t.key === k ? f(t) : t)))
+  const enabled = tracks.filter((t) => t.on)
+  const problems = enabled.map((t) => ({ t, p: trackProblem(t) })).filter((x) => x.p)
+  const canCreate = name.trim().length > 0 && enabled.length > 0 && problems.length === 0 && !busy
+
+  const create = async () => {
+    setBusy(true)
+    const out: typeof results = []
+    for (const t of enabled) {
+      const label = `${name.trim()} · ${t.label}${t.host && t.cohost ? '' : t.host ? ' · host' : ' · co-host'}`
+      const c = await post<Campaign>('/v1/admin/rewards/campaigns', { name: label.slice(0, 80), description: `Created from “set up by live type”: ${t.label.toLowerCase()} time only.` })
+      if (!c.ok) {
+        out.push({ label, ok: false, message: c.message })
+        continue
+      }
+      const ver = trackVersion(t, { period, asset, delivery })
+      const payload = { ...ver, levels: ver.levels.map((l) => ({ ...l, amount_cohost: l.amount_cohost ?? null })) }
+      const v = await post<Version>(`/v1/admin/rewards/campaigns/${c.data.id}/versions`, payload)
+      if (!v.ok) {
+        out.push({ label, ok: false, message: `Campaign created but the rule was refused: ${v.message}`, id: c.data.id })
+        continue
+      }
+      if (activate) {
+        const a = await post(`/v1/admin/rewards/versions/${v.data.id}/activate`, { change_behavior: 'new_periods', reset_progress: false })
+        out.push({ label, ok: a.ok, message: a.ok ? 'Created and active.' : `Created as draft; activation failed: ${a.message}`, id: c.data.id })
+      } else {
+        out.push({ label, ok: true, message: 'Created as a validated draft. Activate it from the campaign page.', id: c.data.id })
+      }
+    }
+    setResults(out)
+    setBusy(false)
+    onDone()
+  }
+
+  if (!open) {
+    return (
+      <Card title="Set up rewards by live type">
+        <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
+          Different reward for video than for audio? A reward only for co-hosts in audio rooms? Write every track on one screen; each live type becomes its own campaign so it can be read, paused and audited on its own.
+        </p>
+        <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>
+          Set up by live type
+        </Button>
+      </Card>
+    )
+  }
+
+  return (
+    <Card title="Set up rewards by live type">
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
+        <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. October host rewards" />
+        <Select label="Period" value={period} options={['day', 'week', 'month']} onChange={setPeriod} hint="Time adds up across this period, then resets." />
+        <Select label="Asset" value={asset} options={vocab?.assets || ['coins', 'diamonds', 'beans']} onChange={setAsset} />
+        <Select label="Delivery" value={delivery} options={['direct', 'claim']} onChange={setDelivery} hint="direct = added the second it is earned" />
+      </div>
+
+      {tracks.map((t) => {
+        const problem = t.on ? trackProblem(t) : ''
+        return (
+          <div key={t.key} style={{ border: '1px solid var(--line)', borderRadius: 'var(--radius-sm)', padding: 12, marginTop: 12, opacity: t.on ? 1 : 0.6 }}>
+            <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+              <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontWeight: 600 }}>
+                <input type="checkbox" checked={t.on} onChange={(e) => setTrack(t.key, (x) => ({ ...x, on: e.target.checked }))} /> {t.label}
+              </label>
+              {t.on ? (
+                <>
+                  <span className="muted" style={{ fontSize: 11 }}>
+                    who earns:
+                  </span>
+                  <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <input type="checkbox" checked={t.host} onChange={(e) => setTrack(t.key, (x) => ({ ...x, host: e.target.checked }))} /> Host
+                  </label>
+                  <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <input type="checkbox" checked={t.cohost} onChange={(e) => setTrack(t.key, (x) => ({ ...x, cohost: e.target.checked }))} /> Co-host
+                  </label>
+                </>
+              ) : (
+                <span className="muted" style={{ fontSize: 11 }}>
+                  no reward for {t.label.toLowerCase()}
+                </span>
+              )}
+            </div>
+            {t.on ? (
+              <>
+                <table className="table" style={{ marginTop: 8 }}>
+                  <thead>
+                    <tr>
+                      <th>After (minutes of {t.key} live)</th>
+                      {t.host ? <th>Host gets</th> : null}
+                      {t.cohost ? <th>Co-host gets{t.host ? ' (blank = same as host)' : ''}</th> : null}
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {t.levels.map((l, i) => (
+                      <tr key={i}>
+                        <td>
+                          <input className="admin-context-select" type="number" min={1} value={l.minutes} onChange={(e) => setTrack(t.key, (x) => ({ ...x, levels: x.levels.map((y, j) => (j === i ? { ...y, minutes: Math.max(0, Math.round(Number(e.target.value) || 0)) } : y)) }))} />
+                        </td>
+                        {t.host ? (
+                          <td>
+                            <input className="admin-context-select" type="number" min={1} value={l.host} onChange={(e) => setTrack(t.key, (x) => ({ ...x, levels: x.levels.map((y, j) => (j === i ? { ...y, host: Number(e.target.value) || 0 } : y)) }))} />
+                          </td>
+                        ) : null}
+                        {t.cohost ? (
+                          <td>
+                            <input
+                              className="admin-context-select"
+                              type="number"
+                              min={1}
+                              placeholder={t.host ? 'same' : ''}
+                              value={l.cohost ?? ''}
+                              onChange={(e) => setTrack(t.key, (x) => ({ ...x, levels: x.levels.map((y, j) => (j === i ? { ...y, cohost: e.target.value === '' ? null : Number(e.target.value) || 0 } : y)) }))}
+                            />
+                          </td>
+                        ) : null}
+                        <td>
+                          <Button size="sm" variant="ghost" onClick={() => setTrack(t.key, (x) => ({ ...x, levels: x.levels.filter((_, j) => j !== i) }))}>
+                            Remove
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <Button size="sm" variant="ghost" style={{ marginTop: 6 }} onClick={() => setTrack(t.key, (x) => ({ ...x, levels: [...x.levels, { minutes: (x.levels.at(-1)?.minutes || 0) + 60, host: (x.levels.at(-1)?.host || 0) * 2 || 1000, cohost: null }] }))}>
+                  + next level
+                </Button>
+                {problem ? (
+                  <div className="form-error" style={{ marginTop: 8 }}>
+                    {problem}
+                  </div>
+                ) : (
+                  <div style={{ marginTop: 8, fontSize: 12 }}>
+                    <span className="muted">Reads as: </span>
+                    {describePolicy(trackVersion(t, { period, asset, delivery }), vocab, userRoles).verdict}
+                  </div>
+                )}
+              </>
+            ) : null}
+          </div>
+        )
+      })}
+
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginTop: 14, flexWrap: 'wrap' }}>
+        <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <input type="checkbox" checked={activate} onChange={(e) => setActivate(e.target.checked)} /> Activate now (starts paying from the next {period})
+        </label>
+        <span style={{ flex: 1 }} />
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => setOpen(false)}>
+          Close
+        </Button>
+        <Button disabled={!canCreate} loading={busy} onClick={() => void create()}>
+          Create {enabled.length || ''} campaign{enabled.length === 1 ? '' : 's'}
+        </Button>
+      </div>
+      {!name.trim() && enabled.length ? (
+        <div className="muted" style={{ fontSize: 11, marginTop: 6 }}>
+          Give the set a name; each campaign is named “{'{name}'} · Video live”, “{'{name}'} · Audio live · co-host”…
+        </div>
+      ) : null}
+      {results.length ? (
+        <ul style={{ marginTop: 12, paddingLeft: 18, fontSize: 12 }}>
+          {results.map((r, i) => (
+            <li key={i} style={{ color: r.ok ? undefined : 'var(--danger, #b91c1c)' }}>
+              <strong>{r.label}</strong> — {r.message}{' '}
+              {r.id ? (
+                <Link to={`/live-rewards/campaigns/${r.id}`} style={{ fontSize: 12 }}>
+                  Open
+                </Link>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </Card>
+  )
+}
+
 // ─── list ────────────────────────────────────────────────────────────────────
 
 function CampaignList() {
   const navigate = useNavigate()
+  const vocab = useVocab()
+  const userRoles = useUserRoles()
   const [list, setList] = useState<Campaign[] | null>(null)
   const [error, setError] = useState('')
   const [name, setName] = useState('')
@@ -402,7 +642,11 @@ function CampaignList() {
         </Link>
       </div>
       {error ? <div className="form-error">{error}</div> : null}
-      <Card title="New campaign">
+      <QuickSetup vocab={vocab} userRoles={userRoles} onDone={() => void load()} />
+      <Card title="New campaign (full editor)">
+        <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
+          One rule with every option: conditions, limits, claim windows, repeating rewards, rolling windows.
+        </p>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr auto', gap: 8, alignItems: 'end' }}>
           <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} />
           <Field label="Description" value={desc} onChange={(e) => setDesc(e.target.value)} />
@@ -737,7 +981,13 @@ function VersionEditor() {
               </label>
             ))}
           </div>
-          <Select label="Mode rule" value={v.mode_rule} options={vocab.mode_rules} onChange={(x) => set('mode_rule', x)} hint="either = audio OR video reaches; each = both must; combined = sum" />
+          <Select
+            label="Which live time counts"
+            value={v.mode_rule}
+            options={vocab.mode_rules}
+            onChange={(x) => set('mode_rule', x)}
+            hint="audio / video = only that kind; combined = both added together; either = whichever kind reaches first; each = both kinds must reach. One campaign counts time one way — for a different reward per live type, create one campaign per type (Campaigns → Set up by live type)."
+          />
           <Select
             label="Time requirement"
             value={v.time_requirement}
