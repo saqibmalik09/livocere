@@ -126,6 +126,12 @@ func (s *Service) Sent(ctx context.Context, userID int64, p Period, roomID int64
 	return s.statement(ctx, userID, DirSent, p, roomID, sort, cursor, limit)
 }
 
+// RoomDiamonds is the credited-diamonds total for one room — the broadcast
+// service's 💎 counter seed when it adopts an open room after a restart.
+func (s *Service) RoomDiamonds(ctx context.Context, roomID int64) (int64, error) {
+	return s.st.RoomDiamonds(ctx, roomID)
+}
+
 func (s *Service) statement(ctx context.Context, userID int64, dir int16, p Period, roomID int64, sort, cursor string, limit int) (Statement, error) {
 	if sort != "latest" {
 		sort = "top"

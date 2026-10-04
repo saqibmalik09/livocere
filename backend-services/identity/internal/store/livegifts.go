@@ -329,6 +329,16 @@ func (s *Store) UserGiftTotals(ctx context.Context, userID int64) (LiveGiftTotal
 	return t, err
 }
 
+// LiveRoomGiftDiamonds sums the diamonds credited for one room's gifts — the
+// broadcast service's in-memory 💎 counter seed on reload when the legacy
+// gift path (no engine) is active. Indexed by room_id.
+func (s *Store) LiveRoomGiftDiamonds(ctx context.Context, roomID int64) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx,
+		`SELECT coalesce(sum(receiver_diamonds),0) FROM live_gifts WHERE room_id = $1`, roomID).Scan(&n)
+	return n, err
+}
+
 // PlatformGiftTotals is the platform's take: sum of every cut ever booked
 // plus the count of gifts it came from. One aggregate over an indexed table;
 // the dashboard reads it, no request path does.

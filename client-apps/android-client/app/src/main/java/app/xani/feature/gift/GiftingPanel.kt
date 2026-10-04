@@ -223,11 +223,15 @@ internal fun GiftingPanel(
                 horizontalArrangement = Arrangement.spacedBy(rdp(10)),
             ) {
                 if (received) {
+                    // Received shows only what was credited after the split —
+                    // the senders' coin spend next to it reads like a second,
+                    // bigger "earning" and confuses every host.
                     XaniText("💎 " + formatCoins(s.totals.diamonds), Type.LabelBold, color = ink, fontSizeOverride = 16f)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(4))) {
-                    CoinGlyph(rdp(11))
-                    XaniText(formatCoins(s.totals.coins), Type.LabelBold, color = if (received) sub else ink, fontSizeOverride = if (received) 12f else 16f)
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(4))) {
+                        CoinGlyph(rdp(11))
+                        XaniText(formatCoins(s.totals.coins), Type.LabelBold, color = ink, fontSizeOverride = 16f)
+                    }
                 }
                 XaniText(copy.t(Copy.GiftingGiftsN, "n" to formatCoins(s.totals.count)), Type.Caption, color = sub, fontSizeOverride = 12f)
                 if (!received && s.totals.cashbackCoins > 0L) {
@@ -237,8 +241,9 @@ internal fun GiftingPanel(
         }
         Box(Modifier.fillMaxWidth().padding(horizontal = rdp(16)).height(1.dp).background(line))
 
-        // List
-        Box(Modifier.fillMaxWidth().height(rdp(250))) {
+        // List — tall enough that a record is readable without a fight with
+        // the sheet's drag; the sheet grows with it.
+        Box(Modifier.fillMaxWidth().height(rdp(380))) {
             when {
                 isPrivate -> Centered(copy.t(Copy.GiftingPrivate), sub)
                 error.isNotEmpty() && s == null -> Column(

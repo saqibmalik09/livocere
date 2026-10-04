@@ -162,6 +162,9 @@ internal fun LiveViewerScreen(
     // The host as a person: card sheet from the top pill, follow state shared
     // with every other surface through FollowStore.
     var hostSheet by remember { mutableStateOf(false) }
+    // Which tab the host card opens on: 0 profile (pill, Following chip),
+    // 1 gifting — the 💎 pill goes straight to the live's gift record.
+    var hostSheetTab by remember { mutableIntStateOf(0) }
     var hostPerson by remember { mutableStateOf<PersonData?>(null) }
     // The stage: the co-host list, one person's card, and who a gift opens on.
     var coHostSheet by remember { mutableStateOf(false) }
@@ -418,7 +421,7 @@ internal fun LiveViewerScreen(
                         .clip(RoundedCornerShape(rdp(28)))
                         .background(Color.Black.copy(alpha = 0.42f))
                         .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(rdp(28)))
-                        .pressable(pressedScale = 0.98f, onClick = { hostSheet = true })
+                        .pressable(pressedScale = 0.98f, onClick = { hostSheetTab = 0; hostSheet = true })
                         .padding(start = rdp(6), end = rdp(10), top = rdp(6), bottom = rdp(6)),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(rdp(8)),
@@ -478,7 +481,7 @@ internal fun LiveViewerScreen(
                                 .clip(RoundedCornerShape(rdp(14)))
                                 .background(Color.White.copy(alpha = 0.1f))
                                 .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(rdp(14)))
-                                .pressable(pressedScale = 0.92f, onClick = { hostSheet = true })
+                                .pressable(pressedScale = 0.92f, onClick = { hostSheetTab = 0; hostSheet = true })
                                 .padding(horizontal = rdp(12), vertical = rdp(6)),
                         ) {
                             XaniText("✓ " + copy.t(Copy.LiveFollowing), Type.LabelBold, color = Color.White.copy(alpha = 0.9f), fontSizeOverride = 11f)
@@ -510,11 +513,13 @@ internal fun LiveViewerScreen(
                     Spacer(Modifier.width(rdp(5)))
                     XaniText(viewersLabel, Type.LabelBold, color = Color.White, fontSizeOverride = 11f)
                 }
-                StatPill {
+                // Diamonds credited to the host after the split, never the
+                // coin spend. Tapping opens the host's gift record for this live.
+                StatPill(onClick = { hostSheetTab = 1; hostSheet = true }) {
                     XaniText("💎", Type.Caption, fontSizeOverride = 12f)
                     Spacer(Modifier.width(rdp(5)))
                     XaniText(
-                        if (session != null) formatCoins(session.roomCoins) else stream.diamonds,
+                        if (session != null) formatCoins(session.roomDiamonds) else stream.diamonds,
                         Type.LabelBold,
                         color = Color(0xFFC4B5FD),
                         fontSizeOverride = 11f,
@@ -887,7 +892,7 @@ internal fun LiveViewerScreen(
                 stream = stream,
                 person = hostPerson,
                 following = following,
-                diamonds = session?.roomCoins ?: 0L,
+                diamonds = session?.roomDiamonds ?: 0L,
                 viewers = viewerCount,
                 copy = copy,
                 onFollowToggle = { if (hostUid != 0L) FollowStore.set(hostUid, !following) },
@@ -895,6 +900,7 @@ internal fun LiveViewerScreen(
                 onGift = { if (stream.roomId != 0L) giftSheet = true },
                 onClose = { hostSheet = false },
                 roomId = stream.roomId,
+                initialTab = hostSheetTab,
             )
         }
 
@@ -1236,8 +1242,10 @@ private fun LiveHostSheet(
     onClose: () -> Unit,
     /** The room, for the Gifting tab's "This LIVE" window. */
     roomId: Long = 0L,
+    /** 0 profile, 1 gifting — the 💎 pill opens straight onto the record. */
+    initialTab: Int = 0,
 ) {
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by remember(initialTab) { mutableIntStateOf(initialTab) }
     LiveSheet(onClose = onClose) { close ->
         val name = person?.fullName?.takeIf { it.isNotBlank() } ?: stream.name
         val handle = person?.username?.takeIf { it.isNotBlank() }?.let { "@$it" } ?: stream.host

@@ -90,8 +90,14 @@ data class LiveUi(
     val hostAway: Boolean = false,
     /** Bounded room chat; newest last. Never grows past [ChatCap]. */
     val chat: List<LiveChatData> = emptyList(),
-    /** Coins gifted into this room so far — the room's 💎 pill, the host's earnings. */
+    /** Coins gifted into this room so far (the senders' spend). */
     val roomCoins: Long = 0L,
+    /**
+     * Diamonds actually credited to receivers here after the gift split —
+     * the room's 💎 pill and the host's earnings. Never [roomCoins]: a 70%
+     * policy must show 70 for a 100-coin gift.
+     */
+    val roomDiamonds: Long = 0L,
     /** The stage: seats, policy, who is up. Replaced wholesale on every `live_stage`. */
     val stage: StageData = StageData.Empty,
     /** My seat when on stage (guest); 0 otherwise. */
@@ -265,6 +271,7 @@ object LiveSession {
      * themselves; the pill reads this.
      */
     private val coinsSeen = java.util.concurrent.atomic.AtomicLong(0L)
+    private val diamondsSeen = java.util.concurrent.atomic.AtomicLong(0L)
     private var coinsFlush: Job? = null
 
     init {
@@ -281,18 +288,29 @@ object LiveSession {
         }
     }
 
-    private fun noteRoomCoins(total: Long) {
-        if (total <= 0L) return
+    private fun noteRoomCoins(total: Long, diamonds: Long = -1L) {
+        if (total <= 0L && diamonds <= 0L) return
         var cur = coinsSeen.get()
         while (total > cur) {
             if (coinsSeen.compareAndSet(cur, total)) break
             cur = coinsSeen.get()
         }
+        var curD = diamondsSeen.get()
+        while (diamonds > curD) {
+            if (diamondsSeen.compareAndSet(curD, diamonds)) break
+            curD = diamondsSeen.get()
+        }
         if (coinsFlush?.isActive == true) return
         coinsFlush = scope.launch {
             delay(COINS_TICK_MS)
             val v = coinsSeen.get()
-            update { if (v > it.roomCoins) it.copy(roomCoins = v) else it }
+            val d = diamondsSeen.get()
+            update {
+                var ui = it
+                if (v > ui.roomCoins) ui = ui.copy(roomCoins = v)
+                if (d > ui.roomDiamonds) ui = ui.copy(roomDiamonds = d)
+                ui
+            }
         }
     }
 
@@ -474,6 +492,9 @@ object LiveSession {
             combo = combo,
             totalCoins = price,
             roomCoins = ui.roomCoins + price,
+            // No optimistic diamonds: the split is server policy; the pill
+            // moves on the acked frame, a beat later.
+            roomDiamonds = ui.roomDiamonds,
             atMs = System.currentTimeMillis(),
         )
         _gifts.tryEmit(optimistic)
@@ -508,6 +529,7 @@ object LiveSession {
         seenGifts.clear()
         coinsFlush?.cancel(); coinsFlush = null
         coinsSeen.set(_state.value?.roomCoins ?: 0L)
+        diamondsSeen.set(_state.value?.roomDiamonds ?: 0L)
         roomStream = scope.launch {
             Xani.gifts.stream(roomId) { name, frame ->
                 if (mine != session) return@stream
@@ -522,7 +544,7 @@ object LiveSession {
                             _entrances.tryEmit(ev)
                         }
                     }
-                    "live_room" -> noteRoomCoins(data.long("gift_coins", -1L))
+                    "live_room" -> noteRoomCoins(data.long("gift_coins", -1L), data.long("gift_diamonds", -1L))
                     // Hearts from someone else: float them and move the total.
                     // Mine are already on screen (and counted on the reply).
                     "live_like" -> if (data.id("room_id") == roomId) {
@@ -595,7 +617,7 @@ object LiveSession {
             }
         }
         _gifts.tryEmit(ev)
-        noteRoomCoins(ev.roomCoins)
+        noteRoomCoins(ev.roomCoins, ev.roomDiamonds)
     }
 
     private const val SEEN_CAP = 2048
@@ -1424,6 +1446,7 @@ object LiveSession {
         room = if (room.id != 0L) room else this.room,
         viewers = room.viewers,
         roomCoins = maxOf(roomCoins, room.giftCoins),
+        roomDiamonds = maxOf(roomDiamonds, room.giftDiamonds),
         peakViewers = maxOf(peakViewers, room.viewers, room.peakViewers),
         syncDurationSeconds = room.durationSeconds,
         syncAtMs = SystemClock.elapsedRealtime(),
@@ -1451,6 +1474,7 @@ object LiveSession {
         roomStream?.cancel(); roomStream = null
         coinsFlush?.cancel(); coinsFlush = null
         coinsSeen.set(0L)
+        diamondsSeen.set(0L)
         room?.let { runFeature(Unit) { it.close() } }
         room = null
         closePkRoom()

@@ -148,6 +148,8 @@ data class LiveRoomData(
     val hostAway: Boolean = false,
     /** Coins gifted into the room so far. */
     val giftCoins: Long = 0L,
+    /** Diamonds actually credited to receivers here — the 💎 pill's number. */
+    val giftDiamonds: Long = 0L,
     /** Audio seats, host included (0 on a video room). */
     val seats: Int = 0,
     /** Video: viewers may ask to co-host. */
@@ -164,6 +166,7 @@ data class LiveRoomData(
             peakViewers = json.long("peak_viewers"), guests = json.int("guests"),
             audience = json.str("audience", "public"), locked = json.bool("locked"),
             hostAway = json.bool("host_away"), giftCoins = json.long("gift_coins"),
+            giftDiamonds = json.long("gift_diamonds"),
             seats = json.int("seats"), requests = json.bool("requests", true),
             pk = json.obj("pk")?.let(PkData::from),
         )
@@ -471,6 +474,8 @@ data class LiveSummaryData(
     val uniqueViewers: Int,
     val reason: String,
     val giftCoins: Long = 0L,
+    /** Diamonds credited to receivers after the split — the end card's 💎. */
+    val giftDiamonds: Long = 0L,
     val giftCount: Int = 0,
     /**
      * The ledger's number for this room — what the host is credited. Wall
@@ -491,6 +496,7 @@ data class LiveSummaryData(
             uniqueViewers = json?.int("unique_viewers") ?: 0,
             reason = json?.str("reason") ?: "",
             giftCoins = json?.long("gift_coins") ?: 0L,
+            giftDiamonds = json?.long("gift_diamonds") ?: 0L,
             giftCount = json?.int("gift_count") ?: 0,
             verifiedMs = json?.long("verified_ms", -1L) ?: -1L,
             pausedMs = json?.long("paused_ms") ?: 0L,

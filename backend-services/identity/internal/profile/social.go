@@ -41,6 +41,11 @@ type PersonView struct {
 	// SenderLevel / ReceiverLevel: gifting rungs reached (nil: none yet).
 	SenderLevel   *levels.View `json:"sender_level,omitempty"`
 	ReceiverLevel *levels.View `json:"receiver_level,omitempty"`
+	// SentCoins / ReceivedCoins: lifetime gifting totals (coins gifted out,
+	// coins received as gifts). Already on the Author row the levels read
+	// from, so a follower list shows them at zero extra query cost.
+	SentCoins     int64 `json:"sent_coins"`
+	ReceivedCoins int64 `json:"received_coins"`
 }
 
 // FollowView is the ack for a follow toggle: the caller's and the target's
@@ -129,6 +134,7 @@ func (s *Service) Person(ctx context.Context, viewerID, id int64) (PersonView, e
 			return PersonView{}, err
 		}
 		t := totals[id]
+		out.SentCoins, out.ReceivedCoins = t.SentCoins, t.ReceivedCoins
 		out.SenderLevel, out.ReceiverLevel = s.levels.Sender(ctx, t.SentCoins), s.levels.Receiver(ctx, t.ReceivedCoins)
 	}
 	return out, nil
@@ -194,6 +200,7 @@ func (s *Service) people(ctx context.Context, viewerID int64, list []store.Autho
 			Following: following[a.ID], FollowsYou: followsYou[a.ID], Status: a.Status,
 			FrameURL: a.FrameKey, FrameMime: a.FrameMime,
 			BadgeURL: a.BadgeKey, BadgeMime: a.BadgeMime,
+			SentCoins: a.SentCoins, ReceivedCoins: a.ReceivedCoins,
 		}
 		if s.levels != nil {
 			v.SenderLevel, v.ReceiverLevel = s.levels.Sender(ctx, a.SentCoins), s.levels.Receiver(ctx, a.ReceivedCoins)

@@ -257,6 +257,10 @@ type room struct {
 	// Gifts into the room so far: shown on every card, flushed with the counters.
 	giftCoins atomic.Int64
 	giftCount atomic.Int64
+	// giftDiamonds: what receivers in this room were actually credited after
+	// the split — the host's 💎 counter. In memory only (re-seeded from the
+	// gift projections on reload); the persisted row keeps coins and count.
+	giftDiamonds atomic.Int64
 	quiet    atomic.Bool  // host missed a beat: the room is told the picture froze
 	hidden   atomic.Bool  // host away: out of the listing until the next beat
 	lastPush atomic.Int64 // unix ms, host frame
@@ -408,8 +412,11 @@ type RoomView struct {
 	// watching is frozen on their side. Carried on the view as well as the
 	// live_host event, so someone who joins mid-gap is told the same thing.
 	HostAway bool `json:"host_away"`
-	// GiftCoins: coins gifted into this room so far (the 💎 pill).
+	// GiftCoins: coins gifted into this room so far.
 	GiftCoins int64 `json:"gift_coins"`
+	// GiftDiamonds: what receivers here were credited after the split — the
+	// 💎 pill. Never the coin total: a 70% policy must read 70, not 100.
+	GiftDiamonds int64 `json:"gift_diamonds"`
 	// Seats: audio seat count, host included (0 on video). Requests: viewers
 	// may ask to co-host. The stage itself rides live_stage and Stage().
 	Seats    int  `json:"seats"`
@@ -483,6 +490,7 @@ type Summary struct {
 	TotalJoins      int    `json:"total_joins"`
 	UniqueViewers   int    `json:"unique_viewers"`
 	GiftCoins       int64  `json:"gift_coins"`
+	GiftDiamonds    int64  `json:"gift_diamonds"`
 	GiftCount       int    `json:"gift_count"`
 	Reason          string `json:"reason"`
 	// VerifiedMs is the ledger's number for this room: what the host is
@@ -1341,6 +1349,15 @@ func (s *Service) reload(ctx context.Context) {
 		r.joins.Store(int64(lr.TotalJoins))
 		r.giftCoins.Store(lr.GiftCoins)
 		r.giftCount.Store(int64(lr.GiftCount))
+		// The diamonds counter is memory-only; re-read what this room's
+		// receivers were already credited so the pill survives a restart.
+		if lr.GiftCoins > 0 {
+			if d, err := s.roomDiamondsSeed(ctx, lr.ID); err == nil {
+				r.giftDiamonds.Store(d)
+			} else {
+				slog.Warn("live: reload room diamonds", "room", lr.ID, "err", err)
+			}
+		}
 		// The host gets a full grace window to heartbeat again; the ledger
 		// keeps its own, persisted last-seen and is not affected by this.
 		r.hostSeen.Store(now.UnixMilli())
@@ -1407,6 +1424,17 @@ func (s *Service) reload(ctx context.Context) {
 }
 
 // ─── internals ───────────────────────────────────────────────────────────────
+
+// roomDiamondsSeed re-reads what receivers in this room were already credited
+// after the split — the in-memory 💎 counter's seed when an open room is
+// adopted after a restart. The engine's room projection when the engine is
+// on; the legacy gift rows otherwise.
+func (s *Service) roomDiamondsSeed(ctx context.Context, roomID int64) (int64, error) {
+	if s.gifting != nil {
+		return s.gifting.RoomDiamonds(ctx, roomID)
+	}
+	return s.st.LiveRoomGiftDiamonds(ctx, roomID)
+}
 
 func newRoom(id, host int64, kind, title string, started time.Time, cover, tint string, brief HostBrief) *room {
 	return &room{
@@ -1628,7 +1656,7 @@ func (s *Service) close(r *room, reason string) Summary {
 		RoomID: id64(r.id), Reason: reason,
 		DurationSeconds: int(ended.Sub(r.started) / time.Second),
 		PeakViewers:     st.PeakViewers, TotalJoins: st.TotalJoins, UniqueViewers: st.UniqueViewers,
-		GiftCoins:       st.GiftCoins, GiftCount: st.GiftCount,
+		GiftCoins:       st.GiftCoins, GiftDiamonds: r.giftDiamonds.Load(), GiftCount: st.GiftCount,
 		VerifiedMs:      run.VerifiedMs, PausedMs: run.PausedMs,
 	}
 	frame := live.Event{Kind: KindEnded, Rev: ended.UnixMilli(), Data: map[string]any{
@@ -1673,7 +1701,7 @@ func (s *Service) summaryOf(r *room, reason string) Summary {
 		RoomID: id64(r.id), Reason: reason,
 		DurationSeconds: int(time.Since(r.started) / time.Second),
 		PeakViewers:     st.PeakViewers, TotalJoins: st.TotalJoins, UniqueViewers: st.UniqueViewers,
-		GiftCoins:       st.GiftCoins, GiftCount: st.GiftCount,
+		GiftCoins:       st.GiftCoins, GiftDiamonds: r.giftDiamonds.Load(), GiftCount: st.GiftCount,
 	}
 }
 
@@ -1778,7 +1806,7 @@ func (s *Service) view(r *room) RoomView {
 		DurationSeconds: int64(time.Since(r.started) / time.Second),
 		Viewers: r.viewers.Load(), PeakViewers: r.peak.Load(), Guests: guests, Live: !r.ended.Load(),
 		Audience: r.audience, Locked: r.passHash != "", HostAway: r.quiet.Load(),
-		GiftCoins: r.giftCoins.Load(), Seats: seats, Requests: req,
+		GiftCoins: r.giftCoins.Load(), GiftDiamonds: r.giftDiamonds.Load(), Seats: seats, Requests: req,
 		Pk: s.pkOf(r),
 	}
 }

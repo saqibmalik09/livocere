@@ -136,10 +136,12 @@ func (s *Service) sendEngine(ctx context.Context, r *room, roomID, sender, recei
 	}
 	if !out.Applied {
 		ev.RoomCoins = r.giftCoins.Load()
+		ev.RoomDiamonds = r.giftDiamonds.Load()
 		return SendGiftResult{Gift: ev, Balance: bal, Replayed: true}, nil
 	}
 
 	ev.RoomCoins = r.giftCoins.Add(f.TotalCoins)
+	ev.RoomDiamonds = r.giftDiamonds.Add(f.ReceiverDiamonds)
 	r.giftCount.Add(1)
 	r.dirty.Store(true)
 	s.stageCoins(r, receiver, f.TotalCoins)

@@ -88,6 +88,7 @@ import app.xani.feature.games.LiveGamesOverlay
 import app.xani.feature.games.rememberLiveGamesState
 import app.xani.feature.gift.EntranceOverlay
 import app.xani.feature.gift.GiftOverlay
+import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.gift.LiveGiftSheet
 import app.xani.feature.gift.LiveStickerSheet
 import app.xani.feature.gift.StickerMark
@@ -98,6 +99,7 @@ import app.xani.feature.main.GamesMark
 import app.xani.feature.social.NameBadge
 import app.xani.i18n.Copy
 import app.xani.ui.components.KeepScreenOn
+import app.xani.ui.components.LiveSheet
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
@@ -167,6 +169,8 @@ internal fun CreateLiveRoom(
     val keyboard = LocalSoftwareKeyboardController.current
     var peopleSheet by remember { mutableStateOf(false) }
     var giftSheet by remember { mutableStateOf(false) }
+    // The host's own gift record for this live: opens from the 💎 counter.
+    var giftRecords by remember { mutableStateOf(false) }
     var stickerSheet by remember { mutableStateOf(false) }
     var coHostSheet by remember { mutableStateOf(false) }
     var seatsSheet by remember { mutableStateOf(false) }
@@ -342,23 +346,20 @@ internal fun CreateLiveRoom(
                     }
                     CreateIco.Chevron(sub, rdp(12))
                 }
+                // Diamonds credited to the host after the gift split — never the
+                // senders' coin total. Tapping opens the live's gift record.
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(rdp(20)))
                         .background(pill)
                         .border(1.dp, pillBorder, RoundedCornerShape(rdp(20)))
+                        .pressable(onClick = { if ((live?.roomId ?: 0L) != 0L) giftRecords = true })
                         .padding(horizontal = rdp(10), vertical = rdp(6)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(
-                        Modifier
-                            .size(rdp(12))
-                            .clip(CircleShape)
-                            .background(Color(0xFFF59E0B))
-                            .border(rdp(2), Color(0xFFD97706), CircleShape),
-                    )
+                    XaniText("💎", Type.Label, fontSizeOverride = 12f)
                     Spacer(Modifier.width(rdp(4)))
-                    XaniText(formatCoins(live?.roomCoins ?: 0L), Type.LabelBold, color = Color(0xFFD97706), fontSizeOverride = 12f)
+                    XaniText(formatCoins(live?.roomDiamonds ?: 0L), Type.LabelBold, color = Color(0xFF7C3AED), fontSizeOverride = 12f)
                 }
                 Box(
                     Modifier
@@ -663,6 +664,11 @@ internal fun CreateLiveRoom(
                         LiveTool(active = camOn, onClick = { LiveSession.toggleCamera() }) {
                             CreateIco.Cam(if (camOn) Color.White else Color.White.copy(alpha = 0.35f), rdp(18), off = !camOn)
                         }
+                        // Front/back flip, inline: a host mid-broadcast must not
+                        // dig through a menu to turn the camera around.
+                        LiveTool(active = camOn, onClick = { if (camOn) LiveSession.switchCamera() }) {
+                            CreateIco.FlipCam(if (camOn) Color.White else Color.White.copy(alpha = 0.35f), rdp(18))
+                        }
                         LiveTool(active = toolsMenu, onClick = { toolsMenu = !toolsMenu }) {
                             MoreMark(Color.White, rdp(18))
                         }
@@ -840,6 +846,23 @@ internal fun CreateLiveRoom(
             }
         }
 
+        // The host's gift record, scoped to this live: who sent, what landed,
+        // in diamonds — the same panel a viewer sees on the host card.
+        if (giftRecords) {
+            val hostId = live?.room?.hostId ?: 0L
+            val roomId = live?.roomId ?: 0L
+            if (hostId != 0L && roomId != 0L) {
+                LiveSheet(onClose = { giftRecords = false }) { _ ->
+                    GiftingPanel(
+                        userId = hostId,
+                        copy = copy,
+                        roomId = roomId,
+                        modifier = Modifier.padding(top = rdp(16), bottom = rdp(12)),
+                    )
+                }
+            }
+        }
+
         if (stickerSheet) {
             val id = live?.roomId ?: 0L
             if (id != 0L) {
@@ -1005,6 +1028,13 @@ private fun LiveEndCard(copy: Copy, isVideo: Boolean, ui: LiveUi, onOk: () -> Un
                     SummaryStat(
                         label = copy.t(Copy.LiveSummaryJoins),
                         value = "${summary?.totalJoins ?: 0}",
+                        modifier = Modifier.weight(1f),
+                    )
+                    // What the host was actually credited after the split,
+                    // not the senders' coin total.
+                    SummaryStat(
+                        label = copy.t(Copy.LiveHostDiamonds),
+                        value = "💎 " + formatCoins(summary?.giftDiamonds ?: ui.roomDiamonds),
                         modifier = Modifier.weight(1f),
                     )
                 }

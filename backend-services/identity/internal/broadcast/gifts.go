@@ -111,9 +111,12 @@ type GiftEvent struct {
 	ReceiverTodayDiamonds int64 `json:"receiver_today_diamonds,omitempty"`
 	ReceiverLiveCoins     int64 `json:"receiver_live_coins,omitempty"`
 	CashbackCoins         int64 `json:"cashback_coins,omitempty"`
-	// RoomCoins is the room's running total after this gift.
+	// RoomCoins is the room's running coin total after this gift.
 	RoomCoins int64 `json:"room_coins"`
-	AtMs      int64 `json:"at_ms"`
+	// RoomDiamonds is the room's running credited-diamonds total after this
+	// gift — what the 💎 pill shows. Coins are the spend; this is the earn.
+	RoomDiamonds int64 `json:"room_diamonds"`
+	AtMs         int64 `json:"at_ms"`
 }
 
 // WalletView is the sender's balance after the debit.
@@ -527,10 +530,12 @@ func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGif
 	}
 	if !res.Applied {
 		ev.RoomCoins = r.giftCoins.Load()
+		ev.RoomDiamonds = r.giftDiamonds.Load()
 		return SendGiftResult{Gift: ev, Balance: bal, Replayed: true}, nil
 	}
 
 	ev.RoomCoins = r.giftCoins.Add(res.Gift.TotalCoins)
+	ev.RoomDiamonds = r.giftDiamonds.Add(res.Gift.ReceiverDiamonds)
 	r.giftCount.Add(1)
 	r.dirty.Store(true)
 	// The receiver's seat box counts along (coalesced with everything else

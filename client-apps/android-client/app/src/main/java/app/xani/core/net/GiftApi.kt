@@ -99,6 +99,8 @@ data class LiveGiftEvent(
     val totalCoins: Long,
     /** The room's running gift total after this one. */
     val roomCoins: Long,
+    /** Diamonds credited to receivers in this room so far — the 💎 pill. */
+    val roomDiamonds: Long = 0L,
     val atMs: Long,
     /** Receiver's diamonds today after this gift (engine frames); 0 on legacy / optimistic frames. */
     val receiverTodayDiamonds: Long = 0L,
@@ -119,6 +121,7 @@ data class LiveGiftEvent(
             combo = json.int("combo", 1),
             totalCoins = json.long("total_coins"),
             roomCoins = json.long("room_coins"),
+            roomDiamonds = json.long("room_diamonds"),
             atMs = json.long("at_ms"),
             receiverTodayDiamonds = json.long("receiver_today_diamonds"),
             receiverLiveCoins = json.long("receiver_live_coins"),

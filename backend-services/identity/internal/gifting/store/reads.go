@@ -324,6 +324,15 @@ func (s *Store) RoomTop(ctx context.Context, roomID, receiverID int64, sort stri
 	return out, t, rows.Err()
 }
 
+// RoomDiamonds sums what every receiver in one room was credited after the
+// split — the broadcast service's in-memory 💎 counter seed on reload.
+func (s *Store) RoomDiamonds(ctx context.Context, roomID int64) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx,
+		`SELECT COALESCE(sum(diamonds),0) FROM gifting.room_contrib WHERE room_id = $1`, roomID).Scan(&n)
+	return n, err
+}
+
 // PlatformTotals sums the shard rows over a window.
 type PlatformTotals struct {
 	Coins            int64 `json:"coins"`
