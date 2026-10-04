@@ -2,7 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { get } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
-import { rolesApi, type ReferralCodeView } from '../lib/roles'
+import {
+  childRoleViews,
+  rolesApi,
+  visibleRolesForContext,
+  type ReferralCodeView,
+  type RoleView,
+} from '../lib/roles'
 import { Button } from '../ui/Button'
 import { Card } from '../ui/Field'
 import { Loader } from '../ui/Loader'
@@ -215,6 +221,8 @@ export function DashboardPage() {
         ) : null}
       </div>
 
+      <RolesDirectory />
+
       {codes.length > 0 ? (
         <Card title="Share your invite">
           <p className="muted" style={{ margin: '0 0 12px', fontSize: 13 }}>
@@ -361,5 +369,95 @@ export function DashboardPage() {
         </div>
       ) : null}
     </div>
+  )
+}
+
+/**
+ * Roles directory: one card per role within the current context (all roles for a
+ * platform admin, else the active role's allowed sublines), showing its live
+ * member count and the child roles it may manage. Every card links into the
+ * filtered Members list, which already carries search, view and suspend/revoke.
+ * A user holding several roles is counted under each, so totals stay per-role.
+ */
+function RolesDirectory() {
+  const { can, canPlatform, active } = useAuth()
+  const navigate = useNavigate()
+  const [roles, setRoles] = useState<RoleView[]>([])
+  const [loading, setLoading] = useState(true)
+  // Needs roles.view to fetch the catalog and memberships.view so each card's
+  // link into the Members list actually resolves.
+  const canBrowse = can('roles.view') && can('memberships.view')
+
+  useEffect(() => {
+    if (!canBrowse) {
+      setRoles([])
+      setLoading(false)
+      return
+    }
+    let cancelled = false
+    setLoading(true)
+    void (async () => {
+      const r = await rolesApi.list()
+      if (cancelled) return
+      setLoading(false)
+      if (r.ok) setRoles(r.data.items || [])
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [canBrowse, active?.membership_id])
+
+  if (!canBrowse) return null
+
+  const visible = visibleRolesForContext(roles, active, canPlatform)
+  const openRole = (slug: string) => navigate(`/members?role=${encodeURIComponent(slug)}`)
+
+  return (
+    <Card title="Roles">
+      {loading ? (
+        <Loader size={18} />
+      ) : visible.length === 0 ? (
+        <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+          No roles to show for your context yet.
+        </p>
+      ) : (
+        <div className="roles-dir">
+          {visible.map((r) => {
+            const subs = childRoleViews(r, roles)
+            return (
+              <div className="roles-dir-card" key={r.id}>
+                <button
+                  type="button"
+                  className="roles-dir-head"
+                  onClick={() => openRole(r.slug)}
+                  title={`View ${r.title} members`}
+                >
+                  <span className="roles-dir-name">{r.title}</span>
+                  <span className="roles-dir-count">{(r.member_count || 0).toLocaleString()}</span>
+                </button>
+                {subs.length > 0 ? (
+                  <div>
+                    <div className="roles-dir-subs-label">Can manage</div>
+                    <div className="roles-dir-subs">
+                      {subs.map((c) => (
+                        <button
+                          type="button"
+                          key={c.id}
+                          className="roles-dir-sub"
+                          onClick={() => openRole(c.slug)}
+                          title={`View ${c.title} members`}
+                        >
+                          {c.title} <b>{(c.member_count || 0).toLocaleString()}</b>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </Card>
   )
 }

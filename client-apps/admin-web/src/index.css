@@ -2419,6 +2419,100 @@ button.overview-stat--link:hover {
   max-width: 640px;
 }
 
+.roles-dir {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.roles-dir-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 14px;
+}
+
+.roles-dir-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+}
+
+.roles-dir-head:hover .roles-dir-name {
+  color: var(--accent, #6366f1);
+}
+
+.roles-dir-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.roles-dir-count {
+  flex: none;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--ink);
+  background: var(--accent-soft, #eef2ff);
+  border-radius: 999px;
+  padding: 2px 12px;
+  min-width: 40px;
+  text-align: center;
+}
+
+.roles-dir-subs-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 6px;
+}
+
+.roles-dir-subs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.roles-dir-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface-2, #f4f4f7);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 9px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.roles-dir-sub:hover {
+  border-color: var(--accent, #6366f1);
+  color: var(--accent, #6366f1);
+}
+
+.roles-dir-sub b {
+  color: var(--ink);
+  font-weight: 800;
+}
+
 .notify-page {
   display: flex;
   flex-direction: column;

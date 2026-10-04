@@ -407,3 +407,33 @@ export function when(iso?: string): string {
   const d = new Date(iso)
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString()
 }
+
+/**
+ * Roles the current console context may browse, for the overview cards and the
+ * dynamic sidebar: every active role for a platform admin, otherwise only the
+ * active role's allowed child roles (its "sublines"). Returned roles keep their
+ * member_count so cards/badges can show live, per-role totals.
+ */
+export function visibleRolesForContext(
+  all: RoleView[],
+  active: { role_id: number } | null,
+  canPlatform: (slug: string) => boolean,
+): RoleView[] {
+  const live = all.filter((r) => r.status === ROLE_STATUS.active)
+  if (canPlatform('roles.view') || canPlatform('admin.view_dashboard')) return live
+  if (!active) return []
+  const self = live.find((r) => r.id === active.role_id)
+  if (!self) return []
+  const ids = new Set(self.child_role_ids || [])
+  const out = live.filter((r) => ids.has(r.id))
+  if (self.allow_same_role_child && !out.some((r) => r.id === self.id)) out.unshift(self)
+  return out
+}
+
+/** Resolve a role's child-role briefs to their full views (for member counts). */
+export function childRoleViews(role: RoleView, all: RoleView[]): RoleView[] {
+  const byId = new Map(all.map((r) => [r.id, r]))
+  return (role.child_role_ids || [])
+    .map((id) => byId.get(id))
+    .filter((r): r is RoleView => !!r && r.status === ROLE_STATUS.active)
+}

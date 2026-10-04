@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { mediaUrl, useAuth } from '../lib/auth'
-import { rolesApi } from '../lib/roles'
+import { rolesApi, visibleRolesForContext, type RoleView } from '../lib/roles'
 
 type NavLeaf = {
   to: string
@@ -153,6 +153,7 @@ export function Shell() {
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(loadOpenGroups)
   const [accountOpen, setAccountOpen] = useState(false)
   const [pending, setPending] = useState(0)
+  const [roles, setRoles] = useState<RoleView[]>([])
   const accountRef = useRef<HTMLDivElement>(null)
   const user = session?.user
   const face = mediaUrl(mediaBase, user?.avatar_url || '')
@@ -179,6 +180,24 @@ export function Shell() {
       window.clearInterval(id)
     }
   }, [canApprove, active?.membership_id, location.pathname])
+
+  // Dynamic "Roles" nav: one entry per role in the current context, refreshed
+  // when the acting membership changes. Only loaded for people who can browse
+  // members, since each entry opens the (perm-gated) Members list.
+  const canBrowseRoles = can('roles.view') && can('memberships.view')
+  useEffect(() => {
+    if (!canBrowseRoles) {
+      setRoles([])
+      return
+    }
+    let cancelled = false
+    void rolesApi.list().then((r) => {
+      if (!cancelled && r.ok) setRoles(r.data.items || [])
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [canBrowseRoles, active?.membership_id])
 
   useEffect(() => {
     localStorage.setItem(COLLAPSE_KEY, collapsed ? '1' : '0')
@@ -219,7 +238,7 @@ export function Shell() {
   }, [accountOpen])
 
   const entries = useMemo(() => {
-    return NAV.map((entry) => {
+    const base = NAV.map((entry) => {
       if (entry.kind === 'link') {
         return leafVisible(entry, can, hasMembership) ? entry : null
       }
@@ -227,7 +246,26 @@ export function Shell() {
       if (children.length === 0) return null
       return { ...entry, children }
     }).filter(Boolean) as NavEntry[]
-  }, [can, hasMembership])
+
+    if (canBrowseRoles) {
+      const visible = visibleRolesForContext(roles, active, canPlatform)
+      if (visible.length > 0) {
+        const group: NavEntry = {
+          kind: 'group',
+          id: 'roles-directory',
+          label: 'Roles',
+          children: visible.map((r) => ({
+            to: `/members?role=${encodeURIComponent(r.slug)}`,
+            label: `${r.title} · ${(r.member_count || 0).toLocaleString()}`,
+          })),
+        }
+        const idx = base.findIndex((e) => e.kind === 'group' && e.id === 'organization')
+        if (idx < 0) base.push(group)
+        else base.splice(idx + 1, 0, group)
+      }
+    }
+    return base
+  }, [can, hasMembership, canBrowseRoles, roles, active, canPlatform])
 
   const renderLabel = (leaf: NavLeaf) => (
     <span className="admin-nav-label">
@@ -287,8 +325,10 @@ export function Shell() {
               )
             }
 
-            const childActive = entry.children.some(
-              (c) => location.pathname === c.to || location.pathname.startsWith(c.to + '/'),
+            const childActive = entry.children.some((c) =>
+              c.to.includes('?')
+                ? location.pathname + location.search === c.to
+                : location.pathname === c.to || location.pathname.startsWith(c.to + '/'),
             )
             const expanded = childActive || !!openGroups[entry.id]
 
@@ -301,7 +341,11 @@ export function Shell() {
                   end={child.end}
                   title={child.label}
                   onClick={closeMobile}
-                  className={({ isActive }) => (isActive ? 'admin-nav-link is-active' : 'admin-nav-link')}
+                  className={({ isActive }) =>
+                    (child.to.includes('?') ? location.pathname + location.search === child.to : isActive)
+                      ? 'admin-nav-link is-active'
+                      : 'admin-nav-link'
+                  }
                 >
                   {renderLabel(child)}
                 </NavLink>
@@ -329,7 +373,9 @@ export function Shell() {
                         title={child.label}
                         onClick={closeMobile}
                         className={({ isActive }) =>
-                          isActive ? 'admin-nav-link admin-nav-child is-active' : 'admin-nav-link admin-nav-child'
+                          (child.to.includes('?') ? location.pathname + location.search === child.to : isActive)
+                            ? 'admin-nav-link admin-nav-child is-active'
+                            : 'admin-nav-link admin-nav-child'
                         }
                       >
                         {renderLabel(child)}
