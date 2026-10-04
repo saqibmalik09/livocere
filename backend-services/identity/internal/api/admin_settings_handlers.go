@@ -28,6 +28,7 @@ func (h *handlers) adminBrandingGet(w http.ResponseWriter, _ *http.Request, _ pr
 		"default_avatar_key":      h.settings.DefaultAvatarKey(),
 		"referral_code_length":    h.settings.ReferralCodeLength(),
 		"max_accounts_per_device": h.settings.MaxAccountsPerDevice(),
+		"username_change_days":    h.settings.UsernameChangeDays(),
 		"gift_receiver_bps":       h.settings.Int(broadcast.KeyReceiverBps, 9_000),
 		"gift_platform_user_id":   h.settings.String(broadcast.KeyPlatformUserID, ""),
 		"android_package_name":    h.settings.String(settings.KeyAndroidPackageName, ""),
@@ -50,6 +51,9 @@ type brandingPutReq struct {
 	// MaxAccountsPerDevice caps how many different accounts may sign in from
 	// one physical device (login + signup, enforced server-side).
 	MaxAccountsPerDevice *int `json:"max_accounts_per_device"`
+	// UsernameChangeDays is how many days a user waits between username
+	// changes (enforced in the profile service, read live).
+	UsernameChangeDays *int `json:"username_change_days"`
 	// GiftReceiverBps is the receiver's share of a gift in basis points
 	// (9000 = 90 %); the platform keeps the rest.
 	GiftReceiverBps *int `json:"gift_receiver_bps"`
@@ -146,6 +150,20 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 			return
 		}
 		h.settings.Put(settings.KeyMaxAccountsPerDevice, raw)
+	}
+	if req.UsernameChangeDays != nil {
+		n := *req.UsernameChangeDays
+		if n < 1 || n > 365 {
+			httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_days",
+				"Username change wait must be between 1 and 365 days."))
+			return
+		}
+		raw, _ := json.Marshal(n)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyUsernameChangeDays, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyUsernameChangeDays, raw)
 	}
 	if req.GiftReceiverBps != nil {
 		n := *req.GiftReceiverBps
@@ -269,6 +287,7 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 		"default_avatar_key":      h.settings.DefaultAvatarKey(),
 		"referral_code_length":    h.settings.ReferralCodeLength(),
 		"max_accounts_per_device": h.settings.MaxAccountsPerDevice(),
+		"username_change_days":    h.settings.UsernameChangeDays(),
 		"gift_receiver_bps":       h.settings.Int(broadcast.KeyReceiverBps, 9_000),
 		"gift_platform_user_id":   h.settings.String(broadcast.KeyPlatformUserID, ""),
 		"android_package_name":    h.settings.String(settings.KeyAndroidPackageName, ""),

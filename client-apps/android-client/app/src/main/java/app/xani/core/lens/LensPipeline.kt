@@ -140,11 +140,23 @@ internal class LensPipeline(
     /**
      * Compile the programs and size the targets before the first effect frame,
      * so switching from passthrough to a look costs one frame, not a compile.
+     *
+     * Every program, not just the common three: a lazily compiled shader runs
+     * on the frame thread at the exact moment the user taps the filter that
+     * needs it — the beauty composite alone is a few hundred milliseconds on a
+     * mid chip, which reads as the whole phone hanging mid-broadcast. Paying
+     * all of them here moves that cost behind the camera-open / connect phase,
+     * where nobody is watching frames yet.
      */
     fun prewarm(aspect: Float) {
         runFeature(Unit) { oes() }
         runFeature(Unit) { twoD() }
         runFeature(Unit) { beautyProg() }
+        runFeature(Unit) { bilateral() }
+        runFeature(Unit) { blur() }
+        runFeature(Unit) { mix() }
+        runFeature(Unit) { sticker() }
+        runFeature(Unit) { bgPrep() }
         val (w, h) = workSize(aspect)
         runFeature(Unit) { ensureTargets(w, h) }
     }

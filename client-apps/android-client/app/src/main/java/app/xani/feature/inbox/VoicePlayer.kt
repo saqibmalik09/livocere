@@ -4,6 +4,7 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import app.xani.core.isolate.runFeature
 import app.xani.core.media.AssetCache
+import app.xani.core.net.AppForeground
 import app.xani.core.net.MediaConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +28,15 @@ internal object VoicePlayer {
     private var player: MediaPlayer? = null
     private var job: Job? = null
     private var generation = 0
+
+    init {
+        // A voice note is listened to, not left running: when the app goes to
+        // the background the note stops rather than playing on over whatever
+        // the user switched to. Tapping the bubble again replays it.
+        scope.launch {
+            AppForeground.visible.collect { visible -> if (!visible) stop() }
+        }
+    }
 
     private val _playingId = MutableStateFlow(0L)
     val playingId: StateFlow<Long> = _playingId.asStateFlow()

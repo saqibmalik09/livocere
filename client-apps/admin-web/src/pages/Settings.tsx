@@ -53,6 +53,7 @@ type Branding = {
   default_avatar_key: string
   referral_code_length: number
   max_accounts_per_device: number
+  username_change_days: number
   android_package_name?: string
   android_sha256_certs?: string[]
   android_assetlinks_path?: string
@@ -144,7 +145,7 @@ function SettingsHub() {
         </Link>
         <Link to="/settings/accounts" className="settings-hub-card">
           <strong>Sign-in &amp; accounts</strong>
-          <span>How many accounts may sign in from one device.</span>
+          <span>Accounts per device and the username change window.</span>
           <em>Open →</em>
         </Link>
         <Link to="/settings/live-time" className="settings-hub-card">
@@ -716,7 +717,7 @@ function SettingsFirebase() {
   )
 }
 
-/** Sign-in limits: how many different accounts one physical device may use. */
+/** Sign-in & account rules: device limits and the username change window. */
 function SettingsAccounts() {
   const navigate = useNavigate()
   const [loading, setLoading] = useState(true)
@@ -724,6 +725,7 @@ function SettingsAccounts() {
   const [error, setError] = useState('')
   const [ok, setOk] = useState('')
   const [limit, setLimit] = useState(3)
+  const [renameDays, setRenameDays] = useState(30)
 
   useEffect(() => {
     void (async () => {
@@ -734,6 +736,7 @@ function SettingsAccounts() {
         return
       }
       setLimit(r.data.max_accounts_per_device || 3)
+      setRenameDays(r.data.username_change_days || 30)
     })()
   }, [])
 
@@ -742,14 +745,21 @@ function SettingsAccounts() {
     setBusy(true)
     setError('')
     setOk('')
-    const r = await put<Branding>('/v1/admin/settings', { max_accounts_per_device: limit })
+    const r = await put<Branding>('/v1/admin/settings', {
+      max_accounts_per_device: limit,
+      username_change_days: renameDays,
+    })
     setBusy(false)
     if (!r.ok) {
       setError(r.message)
       return
     }
     setLimit(r.data.max_accounts_per_device || 3)
-    setOk(`Saved. A device can now sign in with up to ${r.data.max_accounts_per_device || 3} accounts.`)
+    setRenameDays(r.data.username_change_days || 30)
+    setOk(
+      `Saved. Up to ${r.data.max_accounts_per_device || 3} accounts per device; ` +
+        `usernames can change every ${r.data.username_change_days || 30} days.`,
+    )
   }
 
   if (loading) return <PageLoader label="Loading…" />
@@ -760,8 +770,8 @@ function SettingsAccounts() {
         <BackLink />
         <h1>Sign-in &amp; accounts</h1>
         <p>
-          Limits how many different accounts can log in or sign up from one physical device. The server enforces it on
-          every login and signup; a device at the limit gets a clear &quot;maximum accounts reached&quot; message.
+          Limits how many different accounts can log in or sign up from one physical device, and how often a user may
+          change their username. Both are enforced server-side; a device or user at the limit gets a clear message.
         </p>
       </div>
       {error ? <div className="err-banner">{error}</div> : null}
@@ -776,6 +786,16 @@ function SettingsAccounts() {
             value={limit}
             onChange={(e) => setLimit(Number(e.target.value) || 3)}
             hint="Between 1 and 50. Accounts already linked to a device keep working; the limit applies to new sign-ins. Default 3."
+            required
+          />
+          <Field
+            label="Days between username changes"
+            type="number"
+            min={1}
+            max={365}
+            value={renameDays}
+            onChange={(e) => setRenameDays(Number(e.target.value) || 30)}
+            hint="Between 1 and 365. After changing their username, a user waits this many days before changing it again. Default 30."
             required
           />
           <div className="form-actions">

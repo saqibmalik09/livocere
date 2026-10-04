@@ -110,7 +110,16 @@ internal class LensRtcProcessor(
         val tb = frame.buffer as? VideoFrame.TextureBuffer ?: return null
         val looper = Looper.myLooper() ?: return null
         if (toI420 == null) toI420 = Handler(looper)
-        val pipe = pipeline ?: LensPipeline(app, controller, caps).also { pipeline = it }
+        val pipe = pipeline ?: LensPipeline(app, controller, caps).also {
+            pipeline = it
+            // Compile every shader and allocate the render targets now, on the
+            // very first captured frame — the broadcast is still in its connect
+            // phase, so the one-time cost is invisible. Without this the first
+            // filter tap mid-broadcast pays the compiles on this same capture
+            // thread, stalling both the encoder and the host's self-view: the
+            // "phone hangs when I change filters" report.
+            runFeature(Unit) { it.prewarm(Portrait) }
+        }
         val converter = yuv ?: YuvConverter().also { yuv = it }
         val handler = toI420 ?: Handler(looper).also { toI420 = it }
         val oes = tb.type == VideoFrame.TextureBuffer.Type.OES

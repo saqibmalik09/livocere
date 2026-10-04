@@ -41,6 +41,9 @@ const (
 	KeyFirebaseWebConfig = "push.firebase_web"
 	// KeyReferralCodeLength is how many characters each referral code has.
 	KeyReferralCodeLength = "referral.code_length"
+	// KeyUsernameChangeDays is how many days an account waits between
+	// username changes. Dashboard-set; the profile service reads it live.
+	KeyUsernameChangeDays = "profile.username_change_days"
 )
 
 const refreshEvery = 30 * time.Second
@@ -179,6 +182,9 @@ func (c *Cache) Bool(key string, def bool) bool { return c.boolean(key, def) }
 
 // MaxAccountsPerDevice caps distinct accounts per physical device.
 func (c *Cache) MaxAccountsPerDevice() int { return c.num(KeyMaxAccountsPerDevice, 3) }
+
+// UsernameChangeDays is how many days an account waits between username changes.
+func (c *Cache) UsernameChangeDays() int { return c.num(KeyUsernameChangeDays, 30) }
 
 // SignupEnabled is the global signup kill switch.
 func (c *Cache) SignupEnabled() bool { return c.boolean(KeySignupEnabled, true) }

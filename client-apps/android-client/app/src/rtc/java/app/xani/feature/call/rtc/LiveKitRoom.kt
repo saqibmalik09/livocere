@@ -19,6 +19,7 @@ import io.livekit.android.events.collect
 import io.livekit.android.renderer.TextureViewRenderer
 import io.livekit.android.room.Room
 import io.livekit.android.room.participant.AudioTrackPublishDefaults
+import io.livekit.android.room.track.AudioTrack
 import io.livekit.android.room.participant.RemoteParticipant
 import io.livekit.android.room.participant.VideoTrackPublishDefaults
 import io.livekit.android.room.participant.VideoTrackPublishOptions
@@ -76,6 +77,12 @@ internal class LiveKitRoom(
     private var front = true
     private var closed = false
     private var lensProc: LensRtcProcessor? = null
+
+    /**
+     * Local playback mute (viewer backgrounded the app). Volatile because the
+     * flag is read on the event thread when a late track subscribes.
+     */
+    @Volatile private var playbackMuted = false
 
     init {
         scope.launch {
@@ -204,6 +211,11 @@ internal class LiveKitRoom(
             is RoomEvent.Disconnected -> if (!closed) listener.onLink(RtcLink.Closed)
             is RoomEvent.ParticipantConnected, is RoomEvent.ParticipantDisconnected -> publishParticipants()
             is RoomEvent.TrackSubscribed -> {
+                // A track that arrives while playback is muted (viewer in the
+                // background, host re-published) must land silent too.
+                (e.track as? AudioTrack)?.let { a ->
+                    if (playbackMuted) runFeature(Unit) { a.rtcTrack.setEnabled(false) }
+                }
                 val id = e.participant.userId() ?: return
                 val t = e.track as? VideoTrack ?: return
                 attach(id, t)
@@ -241,6 +253,19 @@ internal class LiveKitRoom(
     override fun setMuted(muted: Boolean) {
         if (!publish) return
         scope.launch { runFeature(Unit) { room.localParticipant.setMicrophoneEnabled(!muted) } }
+    }
+
+    override fun setPlaybackMuted(muted: Boolean) {
+        playbackMuted = muted
+        scope.launch {
+            runFeature(Unit) {
+                room.remoteParticipants.values.forEach { p ->
+                    p.trackPublications.values.forEach { pub ->
+                        (pub.track as? AudioTrack)?.rtcTrack?.setEnabled(!muted)
+                    }
+                }
+            }
+        }
     }
 
     override fun setVideoEnabled(enabled: Boolean) {

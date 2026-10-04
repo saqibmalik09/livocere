@@ -39,14 +39,15 @@ func TestMultiLineKeepsParagraphs(t *testing.T) {
 }
 
 func TestCooldownDaysRoundsUp(t *testing.T) {
-	if days := cooldownDays(time.Time{}); days != 0 {
+	window := 30 * 24 * time.Hour
+	if days := cooldownDays(time.Time{}, window); days != 0 {
 		t.Errorf("never changed = %d, want 0", days)
 	}
-	if days := cooldownDays(time.Now().Add(-UsernameWindow)); days != 0 {
+	if days := cooldownDays(time.Now().Add(-window), window); days != 0 {
 		t.Errorf("window elapsed = %d, want 0", days)
 	}
 	// A partial day still blocks the change, so 29d12h must read as 30, not 29.
-	if days := cooldownDays(time.Now().Add(-12 * time.Hour)); days != 30 {
+	if days := cooldownDays(time.Now().Add(-12*time.Hour), window); days != 30 {
 		t.Errorf("12h into a 30d window = %d, want 30", days)
 	}
 }

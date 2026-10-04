@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.view.View
 import androidx.compose.runtime.Immutable
 import app.xani.core.isolate.runFeature
+import app.xani.core.net.AppForeground
 import app.xani.core.net.AuthState
 import app.xani.core.net.CallEvent
 import app.xani.core.net.GiftData
@@ -265,6 +266,20 @@ object LiveSession {
      */
     private val coinsSeen = java.util.concurrent.atomic.AtomicLong(0L)
     private var coinsFlush: Job? = null
+
+    init {
+        // A viewer who backgrounds the app keeps their seat — chat, hearts and
+        // the reconnect clock all survive a quick app switch — but the room
+        // goes silent until they come back. Hosts and on-stage guests are a
+        // call: their audio is kept alive on purpose by the foreground service,
+        // so only off-stage playback is gated here.
+        scope.launch {
+            AppForeground.visible.collect { visible ->
+                val ui = _state.value ?: return@collect
+                if (!ui.onStage) room?.setPlaybackMuted(!visible)
+            }
+        }
+    }
 
     private fun noteRoomCoins(total: Long) {
         if (total <= 0L) return
@@ -1266,6 +1281,10 @@ object LiveSession {
             })
         }
         if (room == null) { fail("failed"); return }
+        // A viewer whose connection flapped while the app was in the background
+        // rejoins here with nobody watching: the fresh room must come up silent,
+        // the same way the foreground collector left the old one.
+        if (!publish && !AppForeground.visible.value) room?.setPlaybackMuted(true)
         update { it.copy(mediaRev = it.mediaRev + 1) }
     }
 

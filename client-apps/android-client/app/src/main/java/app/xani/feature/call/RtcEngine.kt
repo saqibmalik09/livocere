@@ -79,6 +79,15 @@ interface RtcRoom {
     fun setMuted(muted: Boolean)
     fun setVideoEnabled(enabled: Boolean)
     fun switchCamera()
+
+    /**
+     * Locally silence everything this room plays out loud (remote audio). The
+     * mic and the connection are untouched, so a viewer who backgrounds the app
+     * keeps their seat and resumes instantly. Default no-op: the stub engine
+     * has no audio to silence.
+     */
+    fun setPlaybackMuted(muted: Boolean) {}
+
     fun localView(context: Context): View?
     fun remoteView(context: Context, userId: Long): View?
     fun close()

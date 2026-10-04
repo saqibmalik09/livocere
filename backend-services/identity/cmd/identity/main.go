@@ -241,7 +241,11 @@ func serve() error {
 	}
 	// Gifting ladders: cached in memory, looked up on every name a client sees.
 	levelSvc := levels.New(st, cfg.Media.PublicBase)
-	profiles := profile.New(profile.Deps{Store: st, Hub: hub, IDs: ids.Next, Avatars: avatarsOrNil(avatars), Levels: levelSvc})
+	profiles := profile.New(profile.Deps{
+		Store: st, Hub: hub, IDs: ids.Next, Avatars: avatarsOrNil(avatars), Levels: levelSvc,
+		// Dashboard-set wait between username changes, read live on each call.
+		UsernameWindow: func() time.Duration { return time.Duration(cache.UsernameChangeDays()) * 24 * time.Hour },
+	})
 	// Live covers ride the same tiny inline pipeline under their own prefix.
 	covers, err := media.NewLiveCovers(media.AvatarConfig{Blob: objects, Tools: tools, WorkDir: cfg.Media.WorkDir})
 	if err != nil {
