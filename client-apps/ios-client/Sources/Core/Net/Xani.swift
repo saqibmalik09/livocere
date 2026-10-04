@@ -68,6 +68,9 @@ enum Xani {
     /// Typed live gift endpoints (catalog, send, room stream).
     static var gifts: GiftApi { GiftApi(api: api) }
 
+    /// Gifting engine: rule-aware catalog tree and per-user statements.
+    static var gifting: GiftingApi { GiftingApi(api: api) }
+
     /// Public promotional banners by placement.
     static var banners: BannerApi { BannerApi(api: api) }
 

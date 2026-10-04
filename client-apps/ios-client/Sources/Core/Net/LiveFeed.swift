@@ -29,6 +29,7 @@ final class LiveFeed {
     private var onResync: [Token: () -> Void] = [:]
     private var onNotice: [Token: (NoticeData) -> Void] = [:]
     private var onReward: [Token: (RewardToast) -> Void] = [:]
+    private var onGifting: [Token: (GiftingUserEvent) -> Void] = [:]
     private var nextToken = 0
 
     private var holders = 0
@@ -86,6 +87,10 @@ final class LiveFeed {
     @discardableResult
     func listenRewards(_ f: @escaping (RewardToast) -> Void) -> Token { let t = token(); onReward[t] = f; return t }
 
+    /// A gift the signed-in account received or sent, with today's running totals.
+    @discardableResult
+    func listenGifting(_ f: @escaping (GiftingUserEvent) -> Void) -> Token { let t = token(); onGifting[t] = f; return t }
+
     /// A post state learned from a direct response (text post, complete call)
     /// rather than the stream, fanned out on the same bus so the feed, the grid
     /// and the posting strip update from one event whichever path it took.
@@ -111,6 +116,7 @@ final class LiveFeed {
         onResync[t] = nil
         onNotice[t] = nil
         onReward[t] = nil
+        onGifting[t] = nil
     }
 
     // MARK: - Holding
@@ -148,6 +154,7 @@ final class LiveFeed {
                 onProfileViews: { v in Task { @MainActor in self?.onProfileViews.values.forEach { $0(v) } } },
                 onNotice: { n in Task { @MainActor in self?.onNotice.values.forEach { $0(n) } } },
                 onReward: { r in Task { @MainActor in self?.onReward.values.forEach { $0(r) } } },
+                onGifting: { g in Task { @MainActor in self?.onGifting.values.forEach { $0(g) } } },
                 onOpen: { Task { @MainActor in self?.onConnected.values.forEach { $0() } } },
                 onResync: { Task { @MainActor in self?.onResync.values.forEach { $0() } } }
             )

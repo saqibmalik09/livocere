@@ -16,6 +16,11 @@ enum CopyKey: String {
     case liveGiftsTitle, liveGiftSend, liveGiftSendTo, liveGiftBalance, liveGiftRecharge, liveGiftNotEnough, liveGiftFailed
     case liveGiftNotEnoughTitle, liveGiftNotEnoughBody, liveGiftFailedTitle, liveGiftDismiss, liveGiftRetry, liveGiftTooFast
     case liveGiftEmpty, liveGiftLoading, liveGiftSentLine, liveGiftHost, liveGiftCombo, liveGiftLuckyHint
+    case liveGiftLocked, liveGiftLockedTitle
+    case giftingTabProfile, giftingTabGifting, giftingThisLive, giftingToday, giftingWeek, giftingMonth, giftingDates
+    case giftingTopSenders, giftingTopReceivers, giftingLatest, giftingReceived, giftingSent, giftingDiamonds, giftingCoins
+    case giftingGiftsN, giftingEmpty, giftingPrivate, giftingLoadFailed, giftingRetry, giftingShow, giftingLive, giftingCashback
+    case giftingViewProfile, giftingFrom, giftingTo
     case gamesTitle, gamesBody, gamesRefresh, gamesLoading, gamesUnavailable, gamesRetry, gamesEmpty, comingSoon
     case createTitle, createBody
     case createAddSound, createPost, createGoLive, createGoLiveTitle, createGoLiveBtn
@@ -177,6 +182,15 @@ private let En: [CopyKey: String] = [
     .liveGiftTooFast: "You are sending very fast. Take a breath and try again.",
     .liveGiftEmpty: "No gifts yet.", .liveGiftLoading: "Loading gifts…", .liveGiftSentLine: "sent {gift} to {to}",
     .liveGiftHost: "Host", .liveGiftCombo: "Combo", .liveGiftLuckyHint: "Tap again to keep sending",
+    .liveGiftLocked: "Locked", .liveGiftLockedTitle: "This gift is locked",
+    .giftingTabProfile: "Profile", .giftingTabGifting: "Gifting",
+    .giftingThisLive: "This live", .giftingToday: "Today", .giftingWeek: "This week", .giftingMonth: "This month", .giftingDates: "Dates",
+    .giftingTopSenders: "Top senders", .giftingTopReceivers: "Top receivers", .giftingLatest: "Latest",
+    .giftingReceived: "Received", .giftingSent: "Sent", .giftingDiamonds: "Diamonds", .giftingCoins: "Coins",
+    .giftingGiftsN: "{n} gifts", .giftingEmpty: "No gifts in this period.",
+    .giftingPrivate: "This person keeps their gifts private.", .giftingLoadFailed: "Couldn't load gifts.",
+    .giftingRetry: "Retry", .giftingShow: "Show", .giftingLive: "LIVE", .giftingCashback: "+{n} back",
+    .giftingViewProfile: "View profile", .giftingFrom: "From", .giftingTo: "To",
     .gamesTitle: "Games",
     .gamesBody: "Play full-mode games with your coin balance.",
     .gamesRefresh: "Refresh",
