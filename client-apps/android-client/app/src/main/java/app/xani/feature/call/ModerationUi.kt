@@ -392,6 +392,7 @@ internal fun LiveChatReactOverlay(
                 corner = rdp(12),
                 badgeSize = rdp(14),
                 onUser = { onClose(); onUser() },
+                likeLabel = copy.t(Copy.LiveSentLike),
             )
             Pill(copy.t(Copy.LiveViewProfile), Modifier.fillMaxWidth().padding(top = rdp(10)), fill = Color.White.copy(alpha = 0.08f), outline = Color.White.copy(alpha = 0.16f)) {
                 onClose(); onUser()

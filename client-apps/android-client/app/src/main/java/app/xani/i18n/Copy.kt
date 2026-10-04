@@ -412,6 +412,10 @@ class Copy(private val lang: String) {
         const val LiveCoHostNone = "live.cohost_none"
         const val LiveRequestsOn = "live.requests_on"
         const val LiveRequestsOff = "live.requests_off"
+        const val LiveGuestCamOn = "live.guest_cam_on"
+        const val LiveGuestCamOff = "live.guest_cam_off"
+        const val LiveSentLike = "live.sent_like"
+        const val ProfileSending = "profile.sending"
         const val LiveStageRemove = "live.stage_remove"
         const val LiveStageLeave = "live.stage_leave"
         const val LiveStageDenied = "live.stage_denied"
@@ -1531,6 +1535,10 @@ private val En = mapOf(
     Copy.LiveCoHostNone to "No co-hosts yet",
     Copy.LiveRequestsOn to "Co-host requests on",
     Copy.LiveRequestsOff to "Co-host requests off",
+    Copy.LiveGuestCamOn to "Co-host camera on",
+    Copy.LiveGuestCamOff to "Co-host camera off",
+    Copy.LiveSentLike to "sent a like ❤️",
+    Copy.ProfileSending to "Sending",
     Copy.LiveStageRemove to "Remove",
     Copy.LiveStageLeave to "Leave stage",
     Copy.LiveStageDenied to "The host declined your request.",

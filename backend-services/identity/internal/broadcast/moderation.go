@@ -326,10 +326,46 @@ func (s *Service) Like(user, roomID int64, n int) (int64, error) {
 		return r.likes.Load(), nil // silently coalesced; the device keeps its own hearts
 	}
 	total := r.likes.Add(int64(n))
-	s.hub.PublishRoom(r.id, live.Event{Kind: KindLike, Rev: time.Now().UnixMilli(), Data: map[string]any{
+	now := time.Now().UnixMilli()
+	s.hub.PublishRoom(r.id, live.Event{Kind: KindLike, Rev: now, Data: map[string]any{
 		"room_id": id64(r.id), "user_id": id64(user), "n": n, "likes": total,
 	}})
+	if r.takeLikeLine(user, now) {
+		go s.likeLine(r, user, now)
+	}
 	return total, nil
+}
+
+const (
+	likeLineGap = 60 * time.Second
+	maxLikeLine = 4096
+)
+
+// takeLikeLine reports whether user's hearts earn a chat line now.
+func (r *room) takeLikeLine(user, now int64) bool {
+	r.pmu.Lock()
+	defer r.pmu.Unlock()
+	if r.likeLines == nil || len(r.likeLines) >= maxLikeLine {
+		r.likeLines = make(map[int64]int64, 64)
+	}
+	if last, ok := r.likeLines[user]; ok && now-last < likeLineGap.Milliseconds() {
+		return false
+	}
+	r.likeLines[user] = now
+	return true
+}
+
+// likeLine puts "<name> sent a like" into the room's chat. Same ephemeral
+// fan-out as a typed line; the device words it from Event.
+func (s *Service) likeLine(r *room, user, now int64) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	person, err := s.personOf(ctx, r, user)
+	if err != nil {
+		return
+	}
+	line := ChatLine{ID: id64(s.ids()), RoomID: id64(r.id), User: person, Event: "like", AtMs: now}
+	s.fanoutRoom(r, live.Event{Kind: KindChat, Rev: now, Data: line}, 0)
 }
 
 // ─── chat reactions ──────────────────────────────────────────────────────────

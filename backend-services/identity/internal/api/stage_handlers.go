@@ -28,8 +28,8 @@ func (h *handlers) liveStage(w http.ResponseWriter, r *http.Request, p principal
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"stage": v})
 }
 
-// liveStageSettings: host policy. Body: {"seats": n, "requests": bool} —
-// either may be omitted.
+// liveStageSettings: host policy. Body: {"seats": n, "requests": bool,
+// "guest_cam": bool} — any may be omitted.
 func (h *handlers) liveStageSettings(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)
 	if err != nil {
@@ -39,12 +39,13 @@ func (h *handlers) liveStageSettings(w http.ResponseWriter, r *http.Request, p p
 	var req struct {
 		Seats    *int  `json:"seats"`
 		Requests *bool `json:"requests"`
+		GuestCam *bool `json:"guest_cam"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	v, err := h.live.SetStage(r.Context(), p.UserID, id, broadcast.StageInput{Seats: req.Seats, Requests: req.Requests})
+	v, err := h.live.SetStage(r.Context(), p.UserID, id, broadcast.StageInput{Seats: req.Seats, Requests: req.Requests, GuestCam: req.GuestCam})
 	if err != nil {
 		httpx.WriteError(w, err)
 		return

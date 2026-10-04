@@ -232,6 +232,18 @@ internal object ProfileIco {
         modifier = Modifier.size(size),
     )
 
+    /** History: a clock face wound back by an arrow — "what happened before". */
+    @Composable
+    fun History(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D("M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", stroke(tint, 1.7f)),
+            VShape.D("M3 3v5h5", stroke(tint, 1.7f)),
+            VShape.D("M12 7v5l4 2", stroke(tint, 1.7f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
     /** Transaction history: a receipt — rounded slip, zigzag foot, three lines. */
     @Composable
     fun Receipt(tint: Color, size: Dp = rdp(18)) = VectorCanvas(

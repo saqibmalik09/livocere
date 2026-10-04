@@ -18,6 +18,9 @@ type RoomGrant struct {
 	Subscribe bool
 	// Hidden participants (recorders, moderators) are not listed to others.
 	Hidden bool
+	// Sources limits what a publisher may send ("camera", "microphone");
+	// empty means every source. Enforced by the SFU, not the device.
+	Sources []string
 }
 
 // RoomTokens mints join tokens for the media plane. This is the whole SFU
@@ -56,6 +59,8 @@ type lkVideoGrant struct {
 	CanSubscribe   bool   `json:"canSubscribe"`
 	CanPublishData bool   `json:"canPublishData"`
 	Hidden         bool   `json:"hidden,omitempty"`
+	// CanPublishSources: LiveKit's per-source publish allow-list.
+	CanPublishSources []string `json:"canPublishSources,omitempty"`
 }
 
 type lkClaims struct {
@@ -81,7 +86,7 @@ func (l *livekitTokens) Token(g RoomGrant, ttl time.Duration) (string, string, e
 		Video: lkVideoGrant{
 			Room: g.Room, RoomJoin: true,
 			CanPublish: g.Publish, CanSubscribe: g.Subscribe, CanPublishData: g.Publish,
-			Hidden: g.Hidden,
+			Hidden: g.Hidden, CanPublishSources: g.Sources,
 		},
 	}
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))

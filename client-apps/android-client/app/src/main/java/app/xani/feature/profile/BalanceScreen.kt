@@ -159,7 +159,7 @@ internal fun BalanceScreen(
                         ProfileIco.Path("M12 4v12m0 0l-4-4m4 4l4-4M4 20h16", ProfileTokens.Text)
                     }
                     ActionTile(copy.t(Copy.BalanceHistory), Modifier.weight(1f), onHistory) {
-                        ProfileIco.Path("M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z", ProfileTokens.Text)
+                        ProfileIco.History(ProfileTokens.Text, rdp(19))
                     }
                 }
 

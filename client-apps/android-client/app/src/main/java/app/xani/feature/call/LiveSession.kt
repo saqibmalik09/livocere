@@ -789,6 +789,26 @@ object LiveSession {
         }
     }
 
+    /**
+     * Host (video): let co-hosts turn their camera on, or keep them to the mic.
+     * The server re-issues every co-host's seat under the new rule.
+     */
+    fun setGuestCam(on: Boolean) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over || ui.room.kind != "video") return
+        update { it.copy(stage = it.stage.copy(guestCam = on)) }
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.stageSettings(ui.roomId, guestCam = on)
+            if (mine != session) return@launch
+            val st = r.value
+            if (r.ok && st != null) onStage(st) else if (!r.ok) {
+                update { it.copy(stage = it.stage.copy(guestCam = !on)) }
+                _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            }
+        }
+    }
+
     /** Host (audio): grow (or shrink to the last occupied) the seat count. Nobody moves. */
     fun setSeats(n: Int) {
         val ui = _state.value ?: return
@@ -853,7 +873,23 @@ object LiveSession {
         }
         // On stage I am being counted: keep capture alive off-screen too.
         LiveHostService.ensureRunning(app, 0L)
-        join(sfu, publish = true, video = ui.room.kind == "video")
+        // The camera only when the host allows it; the seat token says the same.
+        join(sfu, publish = true, video = ui.room.kind == "video" && ui.stage.guestCam)
+    }
+
+    /** Still on stage, new door: the host changed the co-host camera rule. */
+    private fun regrant(sfu: RoomJoinData, guestCam: Boolean) {
+        val ui = _state.value ?: return
+        if (ui.over || ui.role != LiveRole.Guest) return
+        room?.let { runFeature(Unit) { it.close() } }
+        room = null
+        update {
+            it.copy(
+                phase = LivePhase.Connecting, cameraOff = false,
+                stage = it.stage.copy(guestCam = guestCam),
+            )
+        }
+        join(sfu, publish = true, video = ui.room.kind == "video" && guestCam)
     }
 
     /**
@@ -980,6 +1016,7 @@ object LiveSession {
     fun toggleCamera() {
         val ui = _state.value ?: return
         if (ui.role == LiveRole.Viewer) return
+        if (ui.role == LiveRole.Guest && !ui.stage.guestCam) return
         update { it.copy(cameraOff = !ui.cameraOff) }
         room?.setVideoEnabled(ui.cameraOff)
     }
@@ -997,7 +1034,8 @@ object LiveSession {
         if (ui.role == LiveRole.Viewer || ui.over) return
         val r = room ?: return
         r.setMuted(ui.muted)
-        if (ui.room.kind == "video") r.setVideoEnabled(!ui.cameraOff)
+        val camAllowed = ui.role == LiveRole.Host || ui.stage.guestCam
+        if (ui.room.kind == "video" && camAllowed) r.setVideoEnabled(!ui.cameraOff)
     }
 
     /** Host invites a viewer up as a guest (they get `live_guest` with an SFU seat). */
@@ -1107,9 +1145,13 @@ object LiveSession {
                     )
                 }
             }
-            is CallEvent.LiveGuest -> if (e.roomId == ui.roomId && ui.role == LiveRole.Viewer) {
-                // Promoted (accepted or invited): swap the viewer seat for a publishing one.
-                goUp(e.sfu, e.seat)
+            is CallEvent.LiveGuest -> if (e.roomId == ui.roomId) {
+                when {
+                    // Promoted (accepted or invited): swap the viewer seat for a publishing one.
+                    ui.role == LiveRole.Viewer && !e.regrant -> goUp(e.sfu, e.seat)
+                    ui.role == LiveRole.Guest && e.regrant -> regrant(e.sfu, e.guestCam)
+                    else -> Unit
+                }
             }
             is CallEvent.LiveStageRequest -> if (e.roomId == ui.roomId && ui.role == LiveRole.Host) update {
                 val rest = it.requests.filterNot { q -> q.user.id == e.user.id }

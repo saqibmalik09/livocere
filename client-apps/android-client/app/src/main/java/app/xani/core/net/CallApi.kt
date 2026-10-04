@@ -328,6 +328,8 @@ data class StageData(
     val requests: Boolean,
     val members: List<StageMemberData>,
     val rev: Long,
+    /** Video: co-hosts may turn their camera on. Host's choice, default off. */
+    val guestCam: Boolean = false,
 ) {
     /** Everyone but the host, by seat. */
     val guests: List<StageMemberData> get() = members.filter { it.seat != 0 }
@@ -346,6 +348,7 @@ data class StageData(
             requests = json.bool("requests", true),
             members = json.objects("members").map(StageMemberData::from).sortedBy { it.seat },
             rev = json.long("rev"),
+            guestCam = json.bool("guest_cam"),
         )
     }
 }
@@ -449,6 +452,8 @@ data class LiveChatData(
     val reactions: Map<String, Int> = emptyMap(),
     /** The emoji I put on this line, or empty. */
     val myReaction: String = "",
+    /** A system line the device words itself ("like": sent hearts); empty for typed lines. */
+    val event: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = LiveChatData(
@@ -460,6 +465,7 @@ data class LiveChatData(
             atMs = json.long("at_ms"),
             sticker = json.obj("sticker")?.let(StickerData::from)?.takeIf { it.id != 0L },
             to = json.obj("to")?.let(LivePersonData::from)?.takeIf { it.id != 0L },
+            event = json.str("event"),
         )
     }
 }
@@ -595,7 +601,14 @@ sealed class CallEvent {
     data class Participant(val callId: Long, val userId: Long, val state: String) : CallEvent()
     data class Room(val room: RoomJoinData) : CallEvent()
     data class LiveViewers(val roomId: Long, val viewers: Long) : CallEvent()
-    data class LiveGuest(val roomId: Long, val sfu: RoomJoinData, val seat: Int = 0) : CallEvent()
+    /** [regrant]: already on stage — a fresh door because the host changed the camera rule. */
+    data class LiveGuest(
+        val roomId: Long,
+        val sfu: RoomJoinData,
+        val seat: Int = 0,
+        val regrant: Boolean = false,
+        val guestCam: Boolean = false,
+    ) : CallEvent()
     data class LiveEnded(val roomId: Long, val reason: String, val summary: LiveSummaryData?) : CallEvent()
     /** Host only: someone asked to co-host (`add`) or is no longer asking (`remove`). */
     data class LiveStageRequest(val roomId: Long, val op: String, val user: LivePersonData, val atMs: Long) : CallEvent()
@@ -645,7 +658,7 @@ sealed class CallEvent {
             "call_participant" -> Participant(data.id("call_id"), data.id("user_id"), data.str("state"))
             "call_room" -> Room(RoomJoinData.from(data))
             "live_viewers" -> LiveViewers(data.id("room_id"), data.long("viewers"))
-            "live_guest" -> LiveGuest(data.id("room_id"), RoomJoinData.from(data.obj("sfu") ?: JSONObject()), data.int("seat"))
+            "live_guest" -> LiveGuest(data.id("room_id"), RoomJoinData.from(data.obj("sfu") ?: JSONObject()), data.int("seat"), data.bool("regrant"), data.bool("guest_cam"))
             "live_stage_request" -> LiveStageRequest(
                 data.id("room_id"), data.str("op", "add"),
                 LivePersonData.from(data.obj("user") ?: JSONObject()), data.long("at_ms"),
@@ -789,12 +802,13 @@ class CallApi internal constructor(private val api: ApiClient) {
         api.get("/v1/live/rooms/$roomId/stage", authenticated = true) { StageData.from(it.obj("stage")) }
 
     /** Host policy: pass only what changes. */
-    suspend fun stageSettings(roomId: Long, seats: Int? = null, requests: Boolean? = null): ApiResponse<StageData> =
+    suspend fun stageSettings(roomId: Long, seats: Int? = null, requests: Boolean? = null, guestCam: Boolean? = null): ApiResponse<StageData> =
         api.post(
             "/v1/live/rooms/$roomId/stage/settings",
             JSONObject().apply {
                 if (seats != null) put("seats", seats)
                 if (requests != null) put("requests", requests)
+                if (guestCam != null) put("guest_cam", guestCam)
             },
             authenticated = true,
         ) { StageData.from(it.obj("stage")) }

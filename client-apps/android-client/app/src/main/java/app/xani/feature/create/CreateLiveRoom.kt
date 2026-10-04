@@ -45,7 +45,10 @@ import app.xani.core.net.StageMemberData
 import app.xani.feature.call.AudioStage
 import app.xani.feature.call.CoHostRail
 import app.xani.feature.call.CoHostSheet
+import app.xani.feature.call.GiftBoxMark
 import app.xani.feature.call.HangUpMark
+import app.xani.feature.call.RaiseHandMark
+import app.xani.feature.inbox.ChatIco
 import app.xani.feature.call.LiveChatLine
 import app.xani.feature.call.LiveChatReactOverlay
 import app.xani.feature.call.LiveHeartsLayer
@@ -432,29 +435,7 @@ internal fun CreateLiveRoom(
                 }
                 Spacer(Modifier.weight(1f))
                 if (config.isVideo) {
-                    // Co-host requests: on / off. Off clears the queue for everyone.
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(rdp(14)))
-                            .background(pill)
-                            .border(1.dp, pillBorder, RoundedCornerShape(rdp(14)))
-                            .pressable(onClick = { if ((live?.roomId ?: 0L) != 0L) LiveSession.setStageRequests(!requestsOpen) })
-                            .padding(horizontal = rdp(10), vertical = rdp(5)),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(rdp(6)),
-                    ) {
-                        Box(
-                            Modifier
-                                .size(rdp(8))
-                                .clip(CircleShape)
-                                .background(if (requestsOpen) Color(0xFF34D399) else Color(0xFFEF4444)),
-                        )
-                        XaniText(
-                            copy.t(if (requestsOpen) Copy.LiveRequestsOn else Copy.LiveRequestsOff),
-                            Type.LabelBold, color = ink, fontSizeOverride = 10f,
-                        )
-                    }
-                    Spacer(Modifier.width(rdp(6)))
+                    // Co-host request and camera rules live in the "…" menu.
                     Row(
                         Modifier
                             .clip(RoundedCornerShape(rdp(14)))
@@ -574,6 +555,7 @@ internal fun CreateLiveRoom(
                         onUser = { chatUser = m.user },
                         onHold = { reactLine = m },
                         onReact = { LiveSession.reactChat(m, it) },
+                        likeLabel = copy.t(Copy.LiveSentLike),
                     )
                 }
             }
@@ -643,7 +625,7 @@ internal fun CreateLiveRoom(
                         if (t.isNotEmpty()) { LiveSession.sendChat(t); draft = "" }
                         composing = false
                     }) {
-                        CreateIco.Music(Color.White, rdp(16))
+                        ChatIco.Send(Color.White, rdp(17))
                     }
                 } else {
                     // Resting: a message icon and the tools, same as the viewer's bar.
@@ -654,9 +636,9 @@ internal fun CreateLiveRoom(
                     if (config.isVideo) {
                         // Video has more controls than fit the bar, so only the
                         // primaries stay inline — gift, mic, cam — and the rest
-                        // (stickers, games, beauty, PK) live behind the "…".
+                        // (stickers, games, beauty, PK, co-host rules) live behind the "…".
                         LiveTool(active = true, onClick = { if ((live?.roomId ?: 0L) != 0L) { giftTo = 0L; giftSheet = true } }) {
-                            XaniText("💎", Type.Label, fontSizeOverride = 16f)
+                            GiftBoxMark(Color.White, rdp(19))
                         }
                         LiveTool(active = micOn, onClick = { LiveSession.toggleMute() }) {
                             CreateIco.Mic(if (micOn) Color.White else Color.White.copy(alpha = 0.35f), rdp(18), off = !micOn)
@@ -681,7 +663,7 @@ internal fun CreateLiveRoom(
                             GamesMark(size = rdp(20), tint = Color.White)
                         }
                         LiveTool(active = true, onClick = { if ((live?.roomId ?: 0L) != 0L) { giftTo = 0L; giftSheet = true } }) {
-                            XaniText("💎", Type.Label, fontSizeOverride = 16f)
+                            GiftBoxMark(Color.White, rdp(19))
                         }
                         LiveTool(active = micOn, onClick = { LiveSession.toggleMute() }) {
                             CreateIco.Mic(if (micOn) Color.White else Color.White.copy(alpha = 0.35f), rdp(18), off = !micOn)
@@ -819,7 +801,7 @@ internal fun CreateLiveRoom(
                     .navigationBarsPadding()
                     .imePadding()
                     .padding(end = rdp(14), bottom = rdp(68))
-                    .width(rdp(186))
+                    .width(rdp(224))
                     .clip(RoundedCornerShape(rdp(16)))
                     .background(Color(0xF017112B))
                     .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(rdp(16)))
@@ -843,6 +825,22 @@ internal fun CreateLiveRoom(
                         if ((live?.roomId ?: 0L) != 0L) pkSheet = true
                     }) { PkMark(Color.White, rdp(20)) }
                 }
+                Box(Modifier.fillMaxWidth().padding(horizontal = rdp(12), vertical = rdp(4)).height(1.dp).background(Color.White.copy(alpha = 0.1f)))
+                // Co-host rules: toggles stay open so the host sees the new state.
+                // Requests off clears the queue for everyone.
+                LiveToolMenuItem(
+                    label = copy.t(if (requestsOpen) Copy.LiveRequestsOn else Copy.LiveRequestsOff),
+                    on = requestsOpen,
+                    onClick = { if ((live?.roomId ?: 0L) != 0L) LiveSession.setStageRequests(!requestsOpen) },
+                ) { RaiseHandMark(Color.White, rdp(20)) }
+                // Whether co-hosts may turn their camera on; off by default,
+                // enforced by the seat token the server mints.
+                val guestCam = stage.guestCam
+                LiveToolMenuItem(
+                    label = copy.t(if (guestCam) Copy.LiveGuestCamOn else Copy.LiveGuestCamOff),
+                    on = guestCam,
+                    onClick = { if ((live?.roomId ?: 0L) != 0L) LiveSession.setGuestCam(!guestCam) },
+                ) { CreateIco.Cam(Color.White, rdp(18), off = !guestCam) }
             }
         }
 
@@ -1099,6 +1097,8 @@ private fun LiveTool(active: Boolean, onClick: () -> Unit, icon: @Composable () 
 private fun LiveToolMenuItem(
     label: String,
     active: Boolean = false,
+    /** A toggle row: green dot on, red off. Null: a plain action. */
+    on: Boolean? = null,
     onClick: () -> Unit,
     icon: @Composable () -> Unit,
 ) {
@@ -1117,7 +1117,17 @@ private fun LiveToolMenuItem(
             Type.LabelBold,
             color = if (active) Color(0xFFB794F6) else Color.White,
             fontSizeOverride = 13f,
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
         )
+        if (on != null) {
+            Box(
+                Modifier
+                    .size(rdp(8))
+                    .clip(CircleShape)
+                    .background(if (on) Color(0xFF34D399) else Color(0xFFEF4444)),
+            )
+        }
     }
 }
 

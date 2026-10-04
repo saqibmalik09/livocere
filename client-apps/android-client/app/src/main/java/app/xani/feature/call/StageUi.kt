@@ -681,14 +681,28 @@ private fun SeatBox(
 @Composable
 internal fun RaiseHandMark(tint: Color, size: Dp) = VectorCanvas(
     shapes = listOf(
-        // head + shoulders
-        VShape.D("M9.5 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7z", stroke(tint, 1.7f)),
-        VShape.D("M2.5 20a7 7 0 0114 0", stroke(tint, 1.7f)),
-        // plus badge, top right
-        VShape.Line(18.5f, 5.5f, 18.5f, 11.5f, stroke(tint, 1.8f)),
-        VShape.Line(15.5f, 8.5f, 21.5f, 8.5f, stroke(tint, 1.8f)),
+        // A video camera with a plus on its body: "ask to join on camera",
+        // which is what the request is — not "add a friend".
+        VShape.Box(2.5f, 6.5f, 13.5f, 11f, 2.6f, stroke(tint, 1.7f)),
+        VShape.D("M16 10.5l5-3v9l-5-3z", stroke(tint, 1.7f)),
+        VShape.Line(9.25f, 9.25f, 9.25f, 14.75f, stroke(tint, 1.8f)),
+        VShape.Line(6.5f, 12f, 12f, 12f, stroke(tint, 1.8f)),
     ),
     viewport = 24f,
+    modifier = Modifier.size(size),
+)
+
+/** Gift box: what a sender taps to give. The diamond is the receiver's counter. */
+@Composable
+internal fun GiftBoxMark(tint: Color = Color.White, size: Dp = rdp(20)) = VectorCanvas(
+    shapes = listOf(
+        VShape.D("M2.5 5.5h11V8h-11z", stroke(tint, 1.5f)),
+        VShape.D("M3.5 8v5.5h9V8", stroke(tint, 1.5f)),
+        VShape.Line(8f, 5.5f, 8f, 13.5f, stroke(tint, 1.5f)),
+        VShape.D("M8 5.5C8 3.8 6.7 2.4 5.6 3 4.5 3.6 6 5.5 8 5.5z", stroke(tint, 1.5f)),
+        VShape.D("M8 5.5c0-1.7 1.3-3.1 2.4-2.5 1.1.6-.4 2.5-2.4 2.5z", stroke(tint, 1.5f)),
+    ),
+    viewport = 16f,
     modifier = Modifier.size(size),
 )
 

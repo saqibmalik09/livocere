@@ -50,6 +50,7 @@ import app.xani.core.net.StageMemberData
 import app.xani.feature.call.AudioStage
 import app.xani.feature.call.CoHostRail
 import app.xani.feature.call.CoHostSheet
+import app.xani.feature.call.GiftBoxMark
 import app.xani.feature.call.HangUpMark
 import app.xani.feature.call.HlsPlayerView
 import app.xani.feature.call.LiveChatReactOverlay
@@ -637,6 +638,7 @@ internal fun LiveViewerScreen(
                         onUser = { chatUser = m.user },
                         onHold = { reactLine = m },
                         onReact = { LiveSession.reactChat(m, it) },
+                        likeLabel = copy.t(Copy.LiveSentLike),
                     )
                 }
             }
@@ -1203,23 +1205,6 @@ private fun ThreeDots() {
         ),
         viewport = 16f,
         modifier = Modifier.size(rdp(16)),
-    )
-}
-
-/** A wrapped present: lid, box, ribbon and bow, all strokes. */
-@Composable
-private fun GiftBoxMark() {
-    val s = stroke(Color.White, 1.5f)
-    VectorCanvas(
-        shapes = listOf(
-            VShape.D("M2.5 5.5h11V8h-11z", s),
-            VShape.D("M3.5 8v5.5h9V8", s),
-            VShape.Line(8f, 5.5f, 8f, 13.5f, s),
-            VShape.D("M8 5.5C8 3.8 6.7 2.4 5.6 3 4.5 3.6 6 5.5 8 5.5z", s),
-            VShape.D("M8 5.5c0-1.7 1.3-3.1 2.4-2.5 1.1.6-.4 2.5-2.4 2.5z", s),
-        ),
-        viewport = 16f,
-        modifier = Modifier.size(rdp(20)),
     )
 }
 

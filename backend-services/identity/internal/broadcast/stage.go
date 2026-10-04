@@ -78,7 +78,10 @@ type StageView struct {
 	// rooms: 1 + the co-host cap.
 	Seats int `json:"seats"`
 	// Requests: viewers may ask to join (video). Audio seats are open doors.
-	Requests bool          `json:"requests"`
+	Requests bool `json:"requests"`
+	// GuestCam: video co-hosts may turn their camera on (host's choice,
+	// default off). Off means their seat token can publish the mic only.
+	GuestCam bool          `json:"guest_cam"`
 	Members  []StageMember `json:"members"`
 	Rev      int64         `json:"rev"`
 }
@@ -99,6 +102,23 @@ type StageSeat struct {
 type StageInput struct {
 	Seats    *int
 	Requests *bool
+	GuestCam *bool
+}
+
+// guestGrant is a co-host's publishing door: the mic always, the camera only
+// in a video room whose host allows it. The SFU enforces the list, so a
+// patched app cannot turn a camera on that the host kept off.
+func (s *Service) guestGrant(r *room, user int64) call.RoomGrant {
+	g := call.RoomGrant{Room: r.name, Identity: id64(user), Name: "guest", Publish: true, Subscribe: true}
+	r.pmu.Lock()
+	cam := r.kind == "video" && r.guestCam
+	r.pmu.Unlock()
+	if cam {
+		g.Sources = []string{"microphone", "camera"}
+	} else {
+		g.Sources = []string{"microphone"}
+	}
+	return g
 }
 
 // stageCap: how many people besides the host may be up.
@@ -151,8 +171,21 @@ func (s *Service) SetStage(ctx context.Context, host, roomID int64, in StageInpu
 			}
 		}
 	}
+	// Co-hosts already up hold tokens minted under the old camera rule:
+	// they get a fresh door so the SFU enforces the new one at once.
+	var regrant []int64
+	if in.GuestCam != nil && r.kind == "video" && r.guestCam != *in.GuestCam {
+		r.guestCam = *in.GuestCam
+		for u := range r.guests {
+			regrant = append(regrant, u)
+		}
+	}
 	seats, req := r.seats, r.stageReq
 	r.pmu.Unlock()
+
+	if len(regrant) > 0 {
+		go s.regrantGuests(r, regrant)
+	}
 
 	go func() {
 		wctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -163,6 +196,37 @@ func (s *Service) SetStage(ctx context.Context, host, roomID int64, in StageInpu
 	}()
 	s.pushStage(r)
 	return s.stageView(ctx, r), nil
+}
+
+// regrantGuests sends each co-host still on stage a door minted under the
+// room's current camera rule. Off the host's path: one sign + one publish each,
+// bounded by maxVideoStage.
+func (s *Service) regrantGuests(r *room, users []int64) {
+	if s.rooms == nil {
+		return
+	}
+	for _, u := range users {
+		r.pmu.Lock()
+		st, up := r.guests[u]
+		n := 0
+		if up {
+			n = st.seat
+		}
+		cam := r.guestCam
+		r.pmu.Unlock()
+		if !up {
+			continue
+		}
+		token, url, err := s.rooms.Token(s.guestGrant(r, u), s.cfg.TokenTTL)
+		if err != nil {
+			slog.Warn("live: guest regrant", "room", r.id, "user", u, "err", err)
+			continue
+		}
+		s.hub.Publish(u, live.Event{Kind: KindGuest, Rev: time.Now().UnixMilli(), Data: map[string]any{
+			"room_id": id64(r.id), "seat": n, "regrant": true, "guest_cam": cam,
+			"sfu": call.RoomJoin{URL: url, Token: token, Room: r.name},
+		}})
+	}
 }
 
 // Stage is the resume read.
@@ -307,9 +371,7 @@ func (s *Service) AcceptStage(ctx context.Context, host, roomID, user int64) err
 	if err != nil {
 		return err
 	}
-	token, url, err := s.rooms.Token(call.RoomGrant{
-		Room: r.name, Identity: id64(user), Name: "guest", Publish: true, Subscribe: true,
-	}, s.cfg.TokenTTL)
+	token, url, err := s.rooms.Token(s.guestGrant(r, user), s.cfg.TokenTTL)
 	if err != nil {
 		slog.Error("live: guest token", "err", err)
 		s.stand(r, user, livetime.ReasonStand)
@@ -390,9 +452,7 @@ func (s *Service) TakeSeat(ctx context.Context, user, roomID int64, want int) (S
 	if err != nil {
 		return StageSeat{}, err
 	}
-	token, url, err := s.rooms.Token(call.RoomGrant{
-		Room: r.name, Identity: id64(user), Name: "guest", Publish: true, Subscribe: true,
-	}, s.cfg.TokenTTL)
+	token, url, err := s.rooms.Token(s.guestGrant(r, user), s.cfg.TokenTTL)
 	if err != nil {
 		slog.Error("live: seat token", "err", err)
 		s.stand(r, user, livetime.ReasonStand)
@@ -643,7 +703,7 @@ func (s *Service) stageView(ctx context.Context, r *room) StageView {
 		ids = append(ids, u)
 		seats[u] = *st
 	}
-	total, req, hostMuted := r.seats, r.stageReq, r.hostMuted
+	total, req, hostMuted, guestCam := r.seats, r.stageReq, r.hostMuted, r.guestCam
 	r.pmu.Unlock()
 	if r.kind != "audio" {
 		total = 1 + maxVideoStage
@@ -670,7 +730,7 @@ func (s *Service) stageView(ctx context.Context, r *room) StageView {
 	}
 	sort.Slice(members, func(i, j int) bool { return members[i].Seat < members[j].Seat })
 	return StageView{
-		RoomID: id64(r.id), Kind: r.kind, Seats: total, Requests: req, Members: members,
+		RoomID: id64(r.id), Kind: r.kind, Seats: total, Requests: req, GuestCam: guestCam, Members: members,
 		Rev: time.Now().UnixMilli(),
 	}
 }

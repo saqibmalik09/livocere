@@ -275,9 +275,15 @@ type room struct {
 	guests map[int64]*seat
 	// seats: audio-room seat count, host included. stageReq: viewers may ask
 	// to co-host (video). pending: who asked, by the moment they did.
-	seats     int
-	stageReq  bool
+	seats    int
+	stageReq bool
+	// guestCam: video co-hosts may publish their camera. Off by default and
+	// after a restart (fail closed): the host turns it on per room.
+	guestCam  bool
 	hostMuted bool
+	// likeLines: when each user last put a "sent a like" line in chat, so a
+	// burst of hearts is one line per likeLineGap, not a flood. Bounded.
+	likeLines map[int64]int64
 	pending   map[int64]int64
 	// hostCoins: coins gifted to the host in this room (their seat box).
 	hostCoins atomic.Int64
@@ -469,8 +475,11 @@ type ChatLine struct {
 	// Sticker: the line is a picture from the tray (Text may be empty).
 	Sticker *StickerView `json:"sticker,omitempty"`
 	// To: who the line is aimed at ("@name" above the sticker); nil = the room.
-	To   *Person `json:"to,omitempty"`
-	AtMs int64   `json:"at_ms"`
+	To *Person `json:"to,omitempty"`
+	// Event marks a system line the device words itself ("like": the user
+	// sent hearts). Empty for a typed line.
+	Event string `json:"event,omitempty"`
+	AtMs  int64  `json:"at_ms"`
 }
 
 // ChatInput is one line as the app posts it: text, a sticker, or both,
