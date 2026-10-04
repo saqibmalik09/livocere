@@ -337,7 +337,74 @@ func (h *handlers) adminRewardUser(w http.ResponseWriter, r *http.Request, _ pri
 	if un, err := h.live.Time().UserNow(r.Context(), id, now); err == nil {
 		timeNow = userNowJSON(un)
 	}
-	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"user": person, "explain": ex, "summary": sum, "time": timeNow, "enabled": h.rewards.Enabled()})
+	resets, _ := h.rewards.UserTimeResets(r.Context(), id)
+	rs := make([]map[string]any, 0, len(resets))
+	for _, x := range resets {
+		rs = append(rs, timeResetJSON(x))
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"user": person, "explain": ex, "summary": sum, "time": timeNow, "enabled": h.rewards.Enabled(), "resets": rs})
+}
+
+func timeResetJSON(r store.RewardTimeReset) map[string]any {
+	var revokedBy any
+	if r.RevokedBy != nil {
+		revokedBy = strconv.FormatInt(*r.RevokedBy, 10)
+	}
+	return map[string]any{
+		"id": strconv.FormatInt(r.ID, 10), "user_id": strconv.FormatInt(r.UserID, 10), "day": r.Day.Format("2006-01-02"),
+		"from_at": r.FromAt, "to_at": r.ToAt, "cleared_ms": r.ToAt.Sub(r.FromAt).Milliseconds(), "reason": r.Reason,
+		"removed_pending": r.RemovedPending, "created_by": strconv.FormatInt(r.CreatedBy, 10), "created_at": r.CreatedAt,
+		"revoked_by": revokedBy, "revoked_at": r.RevokedAt,
+	}
+}
+
+// adminRewardTimeReset: POST /v1/admin/rewards/users/{id}/time-reset {day?: YYYY-MM-DD, reason}
+// Clears what the user's live time counts for rewards on that business day
+// (today: from the day start until now). The time ledger is not touched.
+func (h *handlers) adminRewardTimeReset(w http.ResponseWriter, r *http.Request, p principal) {
+	if !h.rewardsOn(w) {
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		Day    string `json:"day"`
+		Reason string `json:"reason"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	res, err := h.rewards.ResetUserTime(r.Context(), p.UserID, id, req.Day, req.Reason)
+	if err != nil {
+		rewardErr(w, err)
+		return
+	}
+	msg := "Time cleared for rewards. Counting restarts from now."
+	if res.RemovedPending > 0 {
+		msg = "Time cleared for rewards; " + strconv.Itoa(res.RemovedPending) + " unpaid pending level(s) removed. Counting restarts from now."
+	}
+	httpx.WriteJSON(w, http.StatusOK, msg, timeResetJSON(res))
+}
+
+// adminRewardTimeResetRevoke: DELETE /v1/admin/rewards/time-resets/{id} — put the window back.
+func (h *handlers) adminRewardTimeResetRevoke(w http.ResponseWriter, r *http.Request, p principal) {
+	if !h.rewardsOn(w) {
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if err := h.rewards.RevokeUserTimeReset(r.Context(), p.UserID, id); err != nil {
+		rewardErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Reset revoked; the time counts again.", map[string]any{"id": strconv.FormatInt(id, 10)})
 }
 
 func (h *handlers) adminRewardUserHistory(w http.ResponseWriter, r *http.Request, _ principal) {

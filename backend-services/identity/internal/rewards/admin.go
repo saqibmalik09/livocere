@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"xani.dev/identity/internal/livetime"
 	"xani.dev/identity/internal/store"
 )
 
@@ -198,6 +199,90 @@ func (s *Service) Reverse(ctx context.Context, actor, ledgerID int64, note strin
 // ResolveFinding closes a finding by hand (with the actor recorded).
 func (s *Service) ResolveFinding(ctx context.Context, actor, id int64) error {
 	return s.st.ResolveRewardFinding(ctx, id, actor)
+}
+
+// ResetUserTime clears what a host's live time counts for rewards on one
+// business day. The window is [day start, now) for today — the host keeps
+// going and earns again from this instant — and the whole day for a past
+// day. Unpaid threshold rows reached inside the window are removed so the
+// ladder restarts; paid rewards are untouched (reverse them separately).
+// The live-time ledger is never written.
+func (s *Service) ResetUserTime(ctx context.Context, actor, userID int64, day string, reason string) (store.RewardTimeReset, error) {
+	if userID == 0 {
+		return store.RewardTimeReset{}, verr("user_id", "a user is required")
+	}
+	reason = strings.TrimSpace(reason)
+	if len(reason) < 3 {
+		return store.RewardTimeReset{}, verr("reason", "say why (at least 3 characters); it is shown to support beside every reward")
+	}
+	now, err := s.st.DBNow(ctx)
+	if err != nil {
+		return store.RewardTimeReset{}, err
+	}
+	cal := s.Calendar()
+	today := cal.DayOf(now)
+	d := today
+	if strings.TrimSpace(day) != "" {
+		if d, err = livetime.ParseDay(day); err != nil {
+			return store.RewardTimeReset{}, verr("day", "use YYYY-MM-DD")
+		}
+	}
+	if today.Before(d) {
+		return store.RewardTimeReset{}, verr("day", "that day has not started yet")
+	}
+	from, to := cal.Start(d), cal.End(d)
+	if d == today {
+		to = now
+	}
+	if !to.After(from) {
+		return store.RewardTimeReset{}, verr("day", "nothing to clear yet on this day")
+	}
+	r := store.RewardTimeReset{ID: s.ids(), UserID: userID, Day: d.Date(), FromAt: from, ToAt: to, Reason: reason, CreatedBy: actor}
+
+	tx, err := s.st.Begin(ctx)
+	if err != nil {
+		return store.RewardTimeReset{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	removed, err := s.st.DeleteUnpaidRewardThresholdsReachedBetween(ctx, tx, userID, from, to)
+	if err != nil {
+		return store.RewardTimeReset{}, err
+	}
+	r.RemovedPending = len(removed)
+	if err := s.st.InsertRewardTimeReset(ctx, tx, r); err != nil {
+		return store.RewardTimeReset{}, err
+	}
+	if err := s.st.InsertRewardAudit(ctx, tx, s.ids(), actor, 0, 0, "user.time_reset",
+		map[string]any{"user_id": userID, "removed_pending": removed},
+		map[string]any{"reset_id": r.ID, "day": d.String(), "from": from, "to": to, "reason": reason}); err != nil {
+		return store.RewardTimeReset{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return store.RewardTimeReset{}, err
+	}
+	// Re-judge now so the HUD and the debugger show the new count at once.
+	s.Hint(userID)
+	return r, nil
+}
+
+// RevokeUserTimeReset puts the cleared window back; the next evaluation
+// re-counts it (already-paid rows still never pay twice).
+func (s *Service) RevokeUserTimeReset(ctx context.Context, actor, id int64) error {
+	r, err := s.st.GetRewardTimeReset(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := s.st.RevokeRewardTimeReset(ctx, id, actor); err != nil {
+		return err
+	}
+	s.audit(ctx, actor, 0, 0, "user.time_reset_revoke", r, nil)
+	s.Hint(r.UserID)
+	return nil
+}
+
+// UserTimeResets lists a user's resets (newest first) for the debugger.
+func (s *Service) UserTimeResets(ctx context.Context, userID int64) ([]store.RewardTimeReset, error) {
+	return s.st.RewardTimeResetsForUser(ctx, userID, 50)
 }
 
 // Reevaluate forces a full evaluation of a user (debugger "Re-run").

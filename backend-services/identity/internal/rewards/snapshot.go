@@ -29,6 +29,10 @@ type TimeSnapshot struct {
 	SessionStart map[string]time.Time
 	SessionEnd   map[string]time.Time
 	Overlaps     int // defensive clips applied (each is a finding)
+	// Resets are the operator-cleared windows subtracted from Pieces
+	// (reward_time_resets); ResetMs is how much verified time they removed.
+	Resets  []store.RewardTimeReset
+	ResetMs int64
 }
 
 // piece is the part of one segment that falls inside one business day.
@@ -82,7 +86,65 @@ func buildSnapshot(ctx context.Context, st *store.Store, cal livetime.Calendar, 
 	}
 	sort.SliceStable(snap.Pieces, func(i, j int) bool { return snap.Pieces[i].Start.Before(snap.Pieces[j].Start) })
 	snap.clipOverlaps()
+	resets, err := st.ActiveRewardTimeResets(ctx, userID, spanStart, at)
+	if err != nil {
+		return nil, err
+	}
+	snap.applyResets(resets)
 	return snap, nil
+}
+
+// applyResets subtracts operator-cleared windows: a piece inside a window
+// is dropped, one straddling it is cut to the part outside. Sessions keep
+// their anchors (the host was on air; only the reward count changes).
+func (s *TimeSnapshot) applyResets(resets []store.RewardTimeReset) {
+	if len(resets) == 0 {
+		return
+	}
+	s.Resets = resets
+	out := make([]piece, 0, len(s.Pieces)+len(resets)) // a split yields two pieces; never write over unread input
+	for _, p := range s.Pieces {
+		parts := []piece{p}
+		for _, r := range resets {
+			var next []piece
+			for _, q := range parts {
+				next = append(next, cutPiece(q, r.FromAt, r.ToAt, &s.ResetMs)...)
+			}
+			parts = next
+		}
+		out = append(out, parts...)
+	}
+	s.Pieces = out
+}
+
+// cutPiece removes [from, to) from q, returning what is left (0, 1 or 2 pieces).
+func cutPiece(q piece, from, to time.Time, removed *int64) []piece {
+	if !q.End.After(from) || !q.Start.Before(to) {
+		return []piece{q}
+	}
+	var keep []piece
+	if q.Start.Before(from) {
+		a := q
+		a.End = from
+		a.Ms = a.End.Sub(a.Start).Milliseconds()
+		if a.Ms > 0 {
+			keep = append(keep, a)
+		}
+	}
+	if q.End.After(to) {
+		b := q
+		b.Start = to
+		b.Ms = b.End.Sub(b.Start).Milliseconds()
+		if b.Ms > 0 {
+			keep = append(keep, b)
+		}
+	}
+	var kept int64
+	for _, k := range keep {
+		kept += k.Ms
+	}
+	*removed += q.Ms - kept
+	return keep
 }
 
 func (s *TimeSnapshot) noteSession(key string, start, end time.Time) {

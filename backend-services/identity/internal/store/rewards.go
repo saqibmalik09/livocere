@@ -1708,5 +1708,118 @@ func (s *Store) UserCreatedAt(ctx context.Context, userID int64) (time.Time, err
 	return t, err
 }
 
+// ─── Reward time resets ──────────────────────────────────────────────────────
+
+// RewardTimeReset: live time in [FromAt, ToAt) on business day Day does not
+// count for rewards. The time ledger is untouched.
+type RewardTimeReset struct {
+	ID             int64
+	UserID         int64
+	Day            time.Time // date at UTC midnight
+	FromAt, ToAt   time.Time
+	Reason         string
+	RemovedPending int
+	CreatedBy      int64
+	CreatedAt      time.Time
+	RevokedBy      *int64
+	RevokedAt      *time.Time
+}
+
+const rewardTimeResetCols = `id, user_id, day, from_at, to_at, reason, removed_pending, created_by, created_at, revoked_by, revoked_at`
+
+func scanRewardTimeReset(row rowScanner) (RewardTimeReset, error) {
+	var r RewardTimeReset
+	err := row.Scan(&r.ID, &r.UserID, &r.Day, &r.FromAt, &r.ToAt, &r.Reason, &r.RemovedPending, &r.CreatedBy, &r.CreatedAt, &r.RevokedBy, &r.RevokedAt)
+	if noRows(err) {
+		return RewardTimeReset{}, ErrNotFound
+	}
+	return r, err
+}
+
+func (s *Store) InsertRewardTimeReset(ctx context.Context, db DB, r RewardTimeReset) error {
+	_, err := db.Exec(ctx,
+		`INSERT INTO reward_time_resets (id, user_id, day, from_at, to_at, reason, removed_pending, created_by)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		r.ID, r.UserID, r.Day, r.FromAt, r.ToAt, r.Reason, r.RemovedPending, r.CreatedBy)
+	return err
+}
+
+// ActiveRewardTimeResets returns the un-revoked windows of a user that
+// touch [from, to) — what the snapshot subtracts.
+func (s *Store) ActiveRewardTimeResets(ctx context.Context, userID int64, from, to time.Time) ([]RewardTimeReset, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT `+rewardTimeResetCols+` FROM reward_time_resets
+		 WHERE user_id = $1 AND revoked_at IS NULL AND to_at > $2 AND from_at < $3
+		 ORDER BY from_at`, userID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	return collectRewardTimeResets(rows)
+}
+
+// RewardTimeResetsForUser lists every reset (revoked too) newest first, for the debugger.
+func (s *Store) RewardTimeResetsForUser(ctx context.Context, userID int64, limit int) ([]RewardTimeReset, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT `+rewardTimeResetCols+` FROM reward_time_resets WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2`, userID, limit)
+	if err != nil {
+		return nil, err
+	}
+	return collectRewardTimeResets(rows)
+}
+
+func (s *Store) GetRewardTimeReset(ctx context.Context, id int64) (RewardTimeReset, error) {
+	return scanRewardTimeReset(s.pool.QueryRow(ctx, `SELECT `+rewardTimeResetCols+` FROM reward_time_resets WHERE id = $1`, id))
+}
+
+func (s *Store) RevokeRewardTimeReset(ctx context.Context, id, actor int64) error {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE reward_time_resets SET revoked_by = $2, revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`, id, actor)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func collectRewardTimeResets(rows pgx.Rows) ([]RewardTimeReset, error) {
+	defer rows.Close()
+	out := []RewardTimeReset{}
+	for rows.Next() {
+		r, err := scanRewardTimeReset(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// DeleteUnpaidRewardThresholdsReachedBetween removes unresolved threshold
+// rows (never ones that carry a ledger id) whose reach instant lies inside
+// the cleared window, so the period's ladder can be re-projected from the
+// time that still counts. Returns the removed rows for the audit record.
+func (s *Store) DeleteUnpaidRewardThresholdsReachedBetween(ctx context.Context, db DB, userID int64, from, to time.Time) ([]RewardThreshold, error) {
+	rows, err := db.Query(ctx,
+		`DELETE FROM reward_thresholds
+		 WHERE user_id = $1 AND ledger_id IS NULL AND status IN ('reached','blocked','eligible')
+		   AND first_reached_at >= $2 AND first_reached_at < $3
+		 RETURNING `+rewardThresholdCols, userID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RewardThreshold
+	for rows.Next() {
+		t, err := scanRewardThreshold(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
 // ErrRewardConflict marks a write lost to a concurrent transition.
 var ErrRewardConflict = errors.New("reward: concurrent transition")

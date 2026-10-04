@@ -650,6 +650,8 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/rewards/users/{id}", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardUser)))
 	get("/v1/admin/rewards/users/{id}/history", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardUserHistory)))
 	post("/v1/admin/rewards/users/{id}/reevaluate", loginLimit, h.authed(h.requirePerm("reward.reconcile", h.adminRewardReevaluate)))
+	post("/v1/admin/rewards/users/{id}/time-reset", loginLimit, h.authed(h.requirePerm("reward.issue_manual", h.adminRewardTimeReset)))
+	del("/v1/admin/rewards/time-resets/{id}", loginLimit, h.authed(h.requirePerm("reward.issue_manual", h.adminRewardTimeResetRevoke)))
 	get("/v1/admin/rewards/campaigns", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardCampaigns)))
 	post("/v1/admin/rewards/campaigns", loginLimit, h.authed(h.requirePerm("reward.manage_policy", h.adminRewardCampaignCreate)))
 	get("/v1/admin/rewards/campaigns/{id}", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardCampaign)))

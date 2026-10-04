@@ -457,6 +457,8 @@ type Explain struct {
 type SnapshotView struct {
 	Pieces     int               `json:"pieces"`
 	Overlaps   int               `json:"overlap_clips"`
+	ResetMs    int64             `json:"reset_ms"`      // time removed by operator resets in the last 7 days
+	ResetCount int               `json:"reset_windows"` // active reset windows applied
 	OpenRoom   int64             `json:"open_room,string"`
 	OpenSince  *time.Time        `json:"open_since,omitempty"`
 	OpenEnd    *time.Time        `json:"open_counted_until,omitempty"`
@@ -473,7 +475,7 @@ func (s *Service) ExplainUser(ctx context.Context, userID int64, now time.Time) 
 	ex := Explain{Eligibility: el, At: at}
 	snap, err := buildSnapshot(ctx, s.st, cal, userID, cal.Start(cal.DayOf(at).AddDays(-7)), at, at)
 	if err == nil {
-		ex.Snapshot = SnapshotView{Pieces: len(snap.Pieces), Overlaps: snap.Overlaps, Sessions: map[string]string{}}
+		ex.Snapshot = SnapshotView{Pieces: len(snap.Pieces), Overlaps: snap.Overlaps, ResetMs: snap.ResetMs, ResetCount: len(snap.Resets), Sessions: map[string]string{}}
 		if snap.Open != nil {
 			ex.Snapshot.OpenRoom = snap.Open.RoomID
 			st := snap.Open.StartedAt

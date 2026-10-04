@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { get, post, put } from '../lib/api'
+import { del, get, post, put } from '../lib/api'
 import { Button } from '../ui/Button'
 import { Card, Field } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
@@ -134,7 +134,16 @@ type Explain = {
   calendar: CalendarInfo
   claimable: { asset: string; amount: number; count: number; waiting_amount: number; next_opens_at?: string }[]
   at: string
-  snapshot: { pieces: number; overlap_clips: number; open_room: string; open_since?: string; open_counted_until?: string; sessions: Record<string, string> }
+  snapshot: {
+    pieces: number
+    overlap_clips: number
+    reset_ms?: number
+    reset_windows?: number
+    open_room: string
+    open_since?: string
+    open_counted_until?: string
+    sessions: Record<string, string>
+  }
   progress: Record<string, unknown>[]
   thresholds: Record<string, unknown>[]
   recent: LedgerView[]
@@ -154,7 +163,20 @@ type Summary = {
   days: DaySummary[]
 }
 
-type UserResp = { user: Hit | null; explain: Explain; summary: Summary; time: Record<string, unknown> | null }
+type TimeReset = {
+  id: string
+  day: string
+  from_at: string
+  to_at: string
+  cleared_ms: number
+  reason: string
+  removed_pending: number
+  created_by: string
+  created_at: string
+  revoked_by: string | null
+  revoked_at: string | null
+}
+type UserResp = { user: Hit | null; explain: Explain; summary: Summary; time: Record<string, unknown> | null; resets?: TimeReset[] }
 
 type DayGroup = { day: string; label: string; live_ms: number; audio_ms: number; video_ms: number; totals: Record<string, number>; rewards: LedgerView[] }
 
@@ -959,9 +981,12 @@ function RewardsUser() {
         )}
       </Card>
 
+      <TimeResetCard userId={id} today={ex.calendar?.today} resets={resp.resets || []} onChanged={() => void load()} />
+
       <Card title="Snapshot (debug)">
         <div className="muted" style={{ fontSize: 12 }}>
           As of {fmtClock(ex.at)} · {ex.snapshot.pieces} day-pieces · {ex.snapshot.overlap_clips} overlap clips
+          {ex.snapshot.reset_windows ? ` · ${fmtMs(ex.snapshot.reset_ms || 0, { seconds: false })} cleared by ${ex.snapshot.reset_windows} reset(s)` : ''}
           {ex.snapshot.open_room && ex.snapshot.open_room !== '0' ? ` · open room #${ex.snapshot.open_room} since ${fmtClock(ex.snapshot.open_since)} counted until ${fmtClock(ex.snapshot.open_counted_until)}` : ''}
         </div>
         {Object.keys(ex.snapshot.sessions || {}).length ? (
@@ -981,6 +1006,114 @@ function RewardsUser() {
         </details>
       </Card>
     </div>
+  )
+}
+
+// ─── Clear counted time ──────────────────────────────────────────────────────
+
+/**
+ * Operator reset: live time on one business day stops counting for rewards.
+ * Today → from the day start until this instant (the host keeps streaming and
+ * earns again from now). A past day → the whole day. Only the reward count is
+ * affected: the live-time ledger stays as recorded and paid rewards stay paid.
+ */
+function TimeResetCard({ userId, today, resets, onChanged }: { userId: string; today?: string; resets: TimeReset[]; onChanged: () => void }) {
+  const [day, setDay] = useState('')
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
+  const target = day || today || ''
+  const isToday = !today || target === today
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    const what = isToday ? `today (${target}) from the day start until now` : `the whole business day ${target}`
+    if (!window.confirm(`Clear this user's counted live time for ${what}?\n\nRewards count restarts from that point. Unpaid pending levels in that window are removed; rewards already paid stay paid. Live-time records are not changed.`)) return
+    setBusy(true)
+    setErr('')
+    setMsg('')
+    const r = await post<TimeReset>(`/v1/admin/rewards/users/${userId}/time-reset`, { day: day || undefined, reason })
+    setBusy(false)
+    if (!r.ok) {
+      setErr(r.message)
+      return
+    }
+    setMsg(r.message)
+    setReason('')
+    onChanged()
+  }
+
+  const revoke = async (id: string) => {
+    if (!window.confirm('Put this time back? It will count for rewards again at the next evaluation.')) return
+    setBusy(true)
+    const r = await del<{ id: string }>(`/v1/admin/rewards/time-resets/${id}`)
+    setBusy(false)
+    setMsg(r.ok ? r.message : '')
+    setErr(r.ok ? '' : r.message)
+    onChanged()
+  }
+
+  return (
+    <Card title="Clear counted time (rewards only)">
+      <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
+        Use when a host's live time on a day must not count towards rewards — the count restarts from that point. Today clears from the day start until now; a past day clears the whole day. The live-time
+        ledger is untouched and rewards already paid stay paid (reverse those from the payout page).
+      </p>
+      <form onSubmit={(e) => void submit(e)} style={{ display: 'grid', gridTemplateColumns: 'minmax(160px, 200px) 1fr auto', gap: 10, alignItems: 'end' }}>
+        <Field label="Business day">
+          <input type="date" value={day} max={today} onChange={(e) => setDay(e.target.value)} placeholder={today} />
+        </Field>
+        <Field label="Reason (shown with the reset)">
+          <input value={reason} required minLength={3} maxLength={300} placeholder="e.g. idle stream, agency request #123" onChange={(e) => setReason(e.target.value)} />
+        </Field>
+        <Button type="submit" variant="danger" loading={busy} disabled={reason.trim().length < 3}>
+          {isToday ? 'Clear today until now' : `Clear ${target}`}
+        </Button>
+      </form>
+      {err ? <div className="form-error">{err}</div> : null}
+      {msg ? <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>{msg}</div> : null}
+      {resets.length ? (
+        <table className="table" style={{ marginTop: 10 }}>
+          <thead>
+            <tr>
+              <th>Day</th>
+              <th>Cleared window</th>
+              <th>Reason</th>
+              <th>Pending removed</th>
+              <th>By</th>
+              <th>Status</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {resets.map((r) => (
+              <tr key={r.id} style={r.revoked_at ? { opacity: 0.55 } : undefined}>
+                <td>{r.day}</td>
+                <td style={{ fontSize: 12 }}>
+                  {fmtClock(r.from_at)} → {fmtClock(r.to_at)} <span className="muted">({fmtMs(r.cleared_ms, { seconds: false })})</span>
+                </td>
+                <td style={{ fontSize: 12 }}>{r.reason}</td>
+                <td>{r.removed_pending}</td>
+                <td style={{ fontSize: 12 }}>
+                  #{r.created_by} · {fmtClock(r.created_at)}
+                </td>
+                <td>
+                  {r.revoked_at ? <StatusPill status="expired" label={`Revoked ${fmtClock(r.revoked_at)}`} /> : <StatusPill status="added" label="Active" />}
+                </td>
+                <td>
+                  {!r.revoked_at ? (
+                    <Button size="sm" variant="secondary" disabled={busy} onClick={() => void revoke(r.id)}>
+                      Put time back
+                    </Button>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+    </Card>
   )
 }
 

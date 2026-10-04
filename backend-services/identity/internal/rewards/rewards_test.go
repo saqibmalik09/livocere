@@ -210,6 +210,47 @@ func TestSnapshotOverlapClipsAndCounts(t *testing.T) {
 	}
 }
 
+func TestSnapshotResetWindowsCutTime(t *testing.T) {
+	cal := karachi(t)
+	base := at(cal, 2026, time.March, 5, 10, 0)
+	day := dayPeriod(cal, cal.DayOf(base))
+	p := fixedPolicy(t, 25*minute)
+	mk := func() *TimeSnapshot {
+		return snapWith(cal,
+			piece{SegmentID: 1, RoomID: 1, SessionKey: "r:1", Role: RoleHost, Mode: ModeVideo, Start: base, End: base.Add(30 * time.Minute)},
+			piece{SegmentID: 2, RoomID: 2, SessionKey: "r:2", Role: RoleHost, Mode: ModeVideo, Start: base.Add(40 * time.Minute), End: base.Add(50 * time.Minute)},
+		)
+	}
+	// Today-style reset: from day start until 10:35 — the first session is
+	// gone, the second (after the reset instant) still counts in full.
+	s := mk()
+	s.applyResets([]store.RewardTimeReset{{FromAt: cal.Start(cal.DayOf(base)), ToAt: base.Add(35 * time.Minute)}})
+	if v := s.Verified(p, day); v.Ms != 10*minute {
+		t.Fatalf("after reset verified = %d, want 10m", v.Ms)
+	}
+	if s.ResetMs != 30*minute || len(s.Pieces) != 1 {
+		t.Fatalf("reset_ms=%d pieces=%d", s.ResetMs, len(s.Pieces))
+	}
+	if r := s.ReachedAt(p, day, 25*minute); r.OK {
+		t.Fatalf("25m must not be reached after reset")
+	}
+	// Window strictly inside a piece splits it in two and removes exactly the window.
+	s = mk()
+	s.applyResets([]store.RewardTimeReset{{FromAt: base.Add(5 * time.Minute), ToAt: base.Add(12 * time.Minute)}})
+	if v := s.Verified(p, day); v.Ms != 33*minute {
+		t.Fatalf("split verified = %d, want 33m", v.Ms)
+	}
+	if s.ResetMs != 7*minute || len(s.Pieces) != 3 {
+		t.Fatalf("split reset_ms=%d pieces=%d", s.ResetMs, len(s.Pieces))
+	}
+	// Revoked windows are never passed in; an unrelated window changes nothing.
+	s = mk()
+	s.applyResets([]store.RewardTimeReset{{FromAt: base.Add(-2 * time.Hour), ToAt: base.Add(-time.Hour)}})
+	if v := s.Verified(p, day); v.Ms != 40*minute || s.ResetMs != 0 {
+		t.Fatalf("unrelated window verified = %d reset_ms=%d", v.Ms, s.ResetMs)
+	}
+}
+
 func TestModeRulesAndSingleSession(t *testing.T) {
 	cal := karachi(t)
 	base := at(cal, 2026, time.March, 5, 10, 0)
