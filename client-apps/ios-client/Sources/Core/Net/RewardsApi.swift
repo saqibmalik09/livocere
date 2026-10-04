@@ -272,6 +272,35 @@ struct RewardLevel: Decodable, Equatable, Identifiable {
     }
 }
 
+/// One campaign condition and whether this account passes it now.
+struct RewardCondition: Decodable, Equatable {
+    var type = ""
+    var op = ""
+    var required = ""
+    var actual = ""
+    var pass = false
+    var reason = ""
+
+    private enum CodingKeys: String, CodingKey { case type, op, required, actual, pass, reason }
+    init() {}
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = c.str(.type); op = c.str(.op); pass = c.bool(.pass); reason = c.str(.reason)
+        required = Self.anyString(c, .required)
+        actual = Self.anyString(c, .actual)
+    }
+    /// required/actual may be a string, number, or array — flatten for the chip.
+    private static func anyString(_ c: KeyedDecodingContainer<CodingKeys>, _ k: CodingKeys) -> String {
+        if let s = try? c.decodeIfPresent(String.self, forKey: k) { return s }
+        if let n = try? c.decodeIfPresent(Double.self, forKey: k) {
+            return n.truncatingRemainder(dividingBy: 1) == 0 ? String(Int64(n)) : String(n)
+        }
+        if let a = try? c.decodeIfPresent([String].self, forKey: k) { return a.joined(separator: ", ") }
+        if let a = try? c.decodeIfPresent([Int64].self, forKey: k) { return a.map(String.init).joined(separator: ", ") }
+        return ""
+    }
+}
+
 /// Where I stand on one campaign right now: eligible, how far, what is next and when.
 struct RewardCampaignStatus: Decodable, Equatable, Identifiable {
     var campaignId: Int64 = 0
@@ -292,6 +321,7 @@ struct RewardCampaignStatus: Decodable, Equatable, Identifiable {
     var roles: [String] = []
     var modeRule = ""
     var delivery = "direct"
+    var conditions: [RewardCondition] = []
     var id: Int64 { campaignId }
 
     /// All paid levels reached for this period: nothing more until it rolls.
@@ -299,7 +329,7 @@ struct RewardCampaignStatus: Decodable, Equatable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case campaignId, campaign, periodKind, eligible, reason, verifiedMs, nextThresholdMs, remainingMs, nextAmount, nextAsset, nextDueAt
-        case rewardsInPeriod, maxTotal, levels, roles, modeRule, delivery
+        case rewardsInPeriod, maxTotal, levels, roles, modeRule, delivery, conditions
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -309,6 +339,7 @@ struct RewardCampaignStatus: Decodable, Equatable, Identifiable {
         nextAsset = c.str(.nextAsset, "coins"); nextDueAt = c.epoch(.nextDueAt); rewardsInPeriod = Int(c.int64(.rewardsInPeriod))
         maxTotal = Int(c.int64(.maxTotal)); levels = (try? c.decodeIfPresent([RewardLevel].self, forKey: .levels)) ?? []
         roles = (try? c.decodeIfPresent([String].self, forKey: .roles)) ?? []; modeRule = c.str(.modeRule); delivery = c.str(.delivery, "direct")
+        conditions = (try? c.decodeIfPresent([RewardCondition].self, forKey: .conditions)) ?? []
     }
 }
 

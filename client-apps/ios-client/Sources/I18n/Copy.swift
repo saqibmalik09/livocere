@@ -103,7 +103,7 @@ enum CopyKey: String {
     case rewardsFilterAll, rewardsStatusPending, rewardsStatusAdded, rewardsStatusClaimable, rewardsStatusClaimed, rewardsStatusExpired, rewardsStatusCancelled
     case rewardsCompletedAt, rewardsAddedAt, rewardsBalance, rewardsRequired, rewardsVerified, rewardsDay, rewardsRole, rewardsTimeline, rewardsDetail
     case rewardsNoRewardsDay, rewardsDayNote, rewardsOff, rewardsEligible, rewardsEligibleNext, rewardsEligibleDone, rewardsNotEligible
-    case rewardsNotEligibleRole, rewardsNotEligibleCondition, rewardsNotEligibleLimit, rewardsNotEligibleNone, rewardsHudNext, rewardsHudEarned
+    case rewardsNotEligibleRole, rewardsNotEligibleCondition, rewardsNotEligibleNeed, rewardsNotEligibleLimit, rewardsNotEligibleNone, rewardsNotEligibleTime, rewardsHudNext, rewardsHudEarned
     case rewardsToastAdded, rewardsToastClaimable, rewardsToastPending, rewardsCohost, rewardsHost, rewardsRetry
     case rolesTitle, rolesTabMine, rolesTabRequests, rolesTabApprovals, rolesMineEmpty
     case rolesJoinTitle, rolesJoinHint, rolesCodePlaceholder, rolesCodeOwner, rolesPickRole, rolesNotePlaceholder
@@ -384,6 +384,7 @@ private let En: [CopyKey: String] = [
     .rewardsOff: "Live rewards are paused right now.", .rewardsEligible: "Eligible for rewards", .rewardsEligibleNext: "{amt} after {t} live",
     .rewardsEligibleDone: "Today's rewards all earned", .rewardsNotEligible: "Not eligible for rewards",
     .rewardsNotEligibleRole: "Your role isn't included in this campaign", .rewardsNotEligibleCondition: "A campaign condition isn't met yet",
+    .rewardsNotEligibleNeed: "Need {which}", .rewardsNotEligibleTime: "{t} more live time",
     .rewardsNotEligibleLimit: "Reward limit reached for this period", .rewardsNotEligibleNone: "No reward campaign is running",
     .rewardsHudNext: "{amt} in {t}", .rewardsHudEarned: "{amt} earned", .rewardsToastAdded: "+{amt} added · {b} → {a}",
     .rewardsToastClaimable: "+{amt} ready to claim", .rewardsToastPending: "{amt} reached · checking", .rewardsCohost: "Co-host", .rewardsHost: "Host",

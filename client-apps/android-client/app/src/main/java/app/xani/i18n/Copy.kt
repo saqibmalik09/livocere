@@ -349,8 +349,10 @@ class Copy(private val lang: String) {
         const val RewardsNotEligible = "rewards.not_eligible"
         const val RewardsNotEligibleRole = "rewards.not_eligible_role"
         const val RewardsNotEligibleCondition = "rewards.not_eligible_condition"
+        const val RewardsNotEligibleNeed = "rewards.not_eligible_need"
         const val RewardsNotEligibleLimit = "rewards.not_eligible_limit"
         const val RewardsNotEligibleNone = "rewards.not_eligible_none"
+        const val RewardsNotEligibleTime = "rewards.not_eligible_time"
         const val RewardsHudNext = "rewards.hud_next"
         const val RewardsHudEarned = "rewards.hud_earned"
         const val RewardsToastAdded = "rewards.toast_added"
@@ -1442,8 +1444,10 @@ private val En = mapOf(
     Copy.RewardsNotEligible to "Not eligible for rewards",
     Copy.RewardsNotEligibleRole to "Your role isn't included in this campaign",
     Copy.RewardsNotEligibleCondition to "A campaign condition isn't met yet",
+    Copy.RewardsNotEligibleNeed to "Need {which}",
     Copy.RewardsNotEligibleLimit to "Reward limit reached for this period",
     Copy.RewardsNotEligibleNone to "No reward campaign is running",
+    Copy.RewardsNotEligibleTime to "{t} more live time",
     Copy.RewardsHudNext to "{amt} in {t}",
     Copy.RewardsHudEarned to "{amt} earned",
     Copy.RewardsToastAdded to "+{amt} added · {b} → {a}",

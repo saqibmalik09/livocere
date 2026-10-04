@@ -114,7 +114,7 @@ struct RewardEligibilityChip: View {
             return Copy.t(.rewardsEligible) + " · " + Copy.t(.rewardsEligibleNext, ["amt": RewardFormat.amount(n.nextAsset, n.nextAmount), "t": RewardFormat.short(n.nextThresholdMs)])
         }
         if allDone { return Copy.t(.rewardsEligibleDone) }
-        return Copy.t(.rewardsNotEligible) + " · " + reasonText(el.campaigns.first?.reason ?? "")
+        return Copy.t(.rewardsNotEligible) + " · " + notEligibleWhy(el.campaigns.first { !$0.eligible })
     }
 }
 
@@ -164,11 +164,50 @@ struct RewardToastView: View {
     }
 }
 
-func reasonText(_ reason: String) -> String {
-    switch reason {
-    case "ROLE_NOT_ALLOWED", "MODE_NOT_ALLOWED", "USER_ROLE": return Copy.t(.rewardsNotEligibleRole)
+/// Prefer the first failed condition (type + required vs yours); else the reason code.
+func notEligibleWhy(_ c: RewardCampaignStatus?) -> String {
+    guard let c else { return Copy.t(.rewardsNotEligibleNone) }
+    if let failed = c.conditions.first(where: { !$0.pass }) {
+        return Copy.t(.rewardsNotEligibleNeed, ["which": failedConditionWhich(failed)])
+    }
+    switch c.reason {
+    case "ROLE_NOT_ALLOWED", "MODE_NOT_ALLOWED": return Copy.t(.rewardsNotEligibleRole)
+    case "USER_ROLE": return Copy.t(.rewardsNotEligibleNeed, ["which": "platform role"])
+    case "TIME_NOT_REACHED": return Copy.t(.rewardsNotEligibleTime, ["t": RewardFormat.short(max(0, c.remainingMs))])
     case "MAX_TOTAL", "MAX_PER_DAY", "MAX_PER_WEEK", "MAX_PER_MONTH", "MIN_INTERVAL": return Copy.t(.rewardsNotEligibleLimit)
     case "", "POLICY_DISABLED", "NO_CAMPAIGN": return Copy.t(.rewardsNotEligibleNone)
     default: return Copy.t(.rewardsNotEligibleCondition)
     }
+}
+
+func failedConditionWhich(_ c: RewardCondition) -> String {
+    let need = prettyVal(c.required)
+    let have = prettyVal(c.actual)
+    let label: String = {
+        switch c.type {
+        case "USER_ROLE": return "platform role"
+        case "LIVE_ROLE": return "live role"
+        case "LIVE_MODE": return "live type"
+        case "SESSION_TIME": return "session live time"
+        case "ACCOUNT_AGE": return "account age (days)"
+        case "RECEIVED_GIFT_VALUE": return "gift value received"
+        case "RECEIVED_GIFT_COUNT": return "gifts received"
+        case "UNIQUE_GIFTERS": return "different gifters"
+        case "SENT_GIFT_VALUE": return "gift value sent"
+        case "SENT_GIFT_COUNT": return "gifts sent"
+        case "UNIQUE_RECIPIENTS": return "different recipients"
+        case "QUALIFIED_DAYS": return "qualifying days"
+        default: return c.type.lowercased().replacingOccurrences(of: "_", with: " ")
+        }
+    }()
+    let needPart = need.isEmpty ? label : "\(label) \(need)"
+    if have.isEmpty || have == need { return needPart }
+    return "\(needPart) (yours: \(have))"
+}
+
+private func prettyVal(_ raw: String) -> String {
+    var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if s.isEmpty || s == "null" || s == "[]" { return "" }
+    if s.hasPrefix("[") { s = String(s.dropFirst().dropLast()) }
+    return s.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) }.filter { !$0.isEmpty && $0 != "null" }.joined(separator: ", ")
 }

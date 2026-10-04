@@ -23,6 +23,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import app.xani.core.net.LiveFeed
+import app.xani.core.net.RewardCampaignStatus
+import app.xani.core.net.RewardCondition
 import app.xani.core.net.RewardEligibility
 import app.xani.core.net.RewardToast
 import app.xani.core.net.Xani
@@ -75,8 +77,8 @@ internal fun RewardEligibilityChip(copy: Copy, el: RewardEligibility?) {
         )
         el.campaigns.all { it.complete } -> Color(0xFF16A34A) to copy.t(Copy.RewardsEligibleDone)
         else -> {
-            val why = el.campaigns.firstOrNull { !it.eligible }?.reason.orEmpty()
-            Color(0xFFD97706) to copy.t(Copy.RewardsNotEligible) + " · " + reasonText(copy, why)
+            val bad = el.campaigns.firstOrNull { !it.eligible }
+            Color(0xFFD97706) to copy.t(Copy.RewardsNotEligible) + " · " + notEligibleWhy(copy, bad)
         }
     }
     Row(
@@ -174,11 +176,52 @@ internal fun RewardToastView(copy: Copy, t: RewardToast, modifier: Modifier = Mo
     }
 }
 
-private fun reasonText(copy: Copy, reason: String): String = when (reason) {
-    "ROLE_NOT_ALLOWED", "MODE_NOT_ALLOWED", "USER_ROLE" -> copy.t(Copy.RewardsNotEligibleRole)
-    "MAX_TOTAL", "MAX_PER_DAY", "MAX_PER_WEEK", "MAX_PER_MONTH", "MIN_INTERVAL" -> copy.t(Copy.RewardsNotEligibleLimit)
-    "POLICY_DISABLED", "" -> copy.t(Copy.RewardsNotEligibleNone)
-    else -> copy.t(Copy.RewardsNotEligibleCondition)
+/** Prefer the first failed condition (type + required vs actual); else the reason code. */
+private fun notEligibleWhy(copy: Copy, c: RewardCampaignStatus?): String {
+    c ?: return copy.t(Copy.RewardsNotEligibleNone)
+    val failed = c.conditions.firstOrNull { !it.pass }
+    if (failed != null) {
+        return copy.t(Copy.RewardsNotEligibleNeed, "which" to failedConditionWhich(failed))
+    }
+    return when (c.reason) {
+        "ROLE_NOT_ALLOWED", "MODE_NOT_ALLOWED" -> copy.t(Copy.RewardsNotEligibleRole)
+        "USER_ROLE" -> copy.t(Copy.RewardsNotEligibleNeed, "which" to "platform role")
+        "TIME_NOT_REACHED" -> copy.t(Copy.RewardsNotEligibleTime, "t" to fmtShort(c.remainingMs.coerceAtLeast(0L)))
+        "MAX_TOTAL", "MAX_PER_DAY", "MAX_PER_WEEK", "MAX_PER_MONTH", "MIN_INTERVAL" -> copy.t(Copy.RewardsNotEligibleLimit)
+        "POLICY_DISABLED", "" -> copy.t(Copy.RewardsNotEligibleNone)
+        else -> copy.t(Copy.RewardsNotEligibleCondition)
+    }
+}
+
+/** "platform role host (yours: moderator)" — short enough for the chip. */
+private fun failedConditionWhich(c: RewardCondition): String {
+    val need = prettyVal(c.required)
+    val have = prettyVal(c.actual)
+    val label = when (c.type) {
+        "USER_ROLE" -> "platform role"
+        "LIVE_ROLE" -> "live role"
+        "LIVE_MODE" -> "live type"
+        "SESSION_TIME" -> "session live time"
+        "ACCOUNT_AGE" -> "account age (days)"
+        "RECEIVED_GIFT_VALUE" -> "gift value received"
+        "RECEIVED_GIFT_COUNT" -> "gifts received"
+        "UNIQUE_GIFTERS" -> "different gifters"
+        "SENT_GIFT_VALUE" -> "gift value sent"
+        "SENT_GIFT_COUNT" -> "gifts sent"
+        "UNIQUE_RECIPIENTS" -> "different recipients"
+        "QUALIFIED_DAYS" -> "qualifying days"
+        else -> c.type.lowercase().replace('_', ' ')
+    }
+    val needPart = if (need.isEmpty()) label else "$label $need"
+    return if (have.isEmpty() || have == need) needPart else "$needPart (yours: $have)"
+}
+
+/** JSON arrays / quotes → "host, cohost". */
+private fun prettyVal(raw: String): String {
+    var s = raw.trim()
+    if (s.isEmpty() || s == "null" || s == "[]") return ""
+    if (s.startsWith("[")) s = s.removePrefix("[").removeSuffix("]")
+    return s.split(',').map { it.trim().trim('"').trim('\'') }.filter { it.isNotEmpty() && it != "null" }.joinToString(", ")
 }
 
 /** "30m" / "1h 30m" for thresholds. */
