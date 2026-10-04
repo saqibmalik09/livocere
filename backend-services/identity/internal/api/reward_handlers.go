@@ -345,6 +345,55 @@ func (h *handlers) adminRewardUser(w http.ResponseWriter, r *http.Request, _ pri
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"user": person, "explain": ex, "summary": sum, "time": timeNow, "enabled": h.rewards.Enabled(), "resets": rs})
 }
 
+// adminRewardRoster: GET /v1/admin/rewards/roster?day=YYYY-MM-DD — everyone
+// who was live on a business day with their time, rewards and gifts. Reads the
+// source tables so it never shows empty because a projection is behind.
+func (h *handlers) adminRewardRoster(w http.ResponseWriter, r *http.Request, _ principal) {
+	if !h.rewardsOn(w) {
+		return
+	}
+	res, err := h.rewards.OnlineRoster(r.Context(), r.URL.Query().Get("day"))
+	if err != nil {
+		rewardErr(w, err)
+		return
+	}
+	ids := make([]int64, 0, len(res.Entries))
+	for _, e := range res.Entries {
+		ids = append(ids, e.UserID)
+	}
+	hits, _ := h.store.LoadAdminSearchHits(r.Context(), ids)
+	byID := make(map[int64]store.AdminSearchHit, len(hits))
+	for _, hit := range hits {
+		byID[hit.ID] = hit
+	}
+	items := make([]map[string]any, 0, len(res.Entries))
+	for _, e := range res.Entries {
+		j := rosterEntryJSON(e)
+		if hit, ok := byID[e.UserID]; ok {
+			j["user"] = modHitJSON(hit)
+		}
+		items = append(items, j)
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
+		"day": res.Day, "calendar": res.Calendar, "entries": items,
+		"hosts": res.Hosts, "live_now": res.LiveNow, "total_ms": res.TotalMs,
+	})
+}
+
+func rosterEntryJSON(e rewards.RosterEntry) map[string]any {
+	rw := make([]map[string]any, 0, len(e.Rewards))
+	for _, a := range e.Rewards {
+		rw = append(rw, map[string]any{"asset": a.Asset, "amount": a.Amount, "count": a.Count})
+	}
+	return map[string]any{
+		"user_id": strconv.FormatInt(e.UserID, 10),
+		"live_ms": e.LiveMs, "live": e.Live, "role": e.Role, "mode": e.Mode,
+		"room_id": strconv.FormatInt(e.RoomID, 10), "start": e.Start, "end": e.End,
+		"rewards": rw, "reward_last_at": e.RewardLast,
+		"gift_coins": e.GiftCoins, "gift_count": e.GiftCount,
+	}
+}
+
 func timeResetJSON(r store.RewardTimeReset) map[string]any {
 	var revokedBy any
 	if r.RevokedBy != nil {

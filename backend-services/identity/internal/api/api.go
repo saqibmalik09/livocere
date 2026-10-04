@@ -647,6 +647,7 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/rewards/payouts", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardPayouts)))
 	get("/v1/admin/rewards/payouts/{id}", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardDetail)))
 	get("/v1/admin/rewards/search", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardSearch)))
+	get("/v1/admin/rewards/roster", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardRoster)))
 	get("/v1/admin/rewards/users/{id}", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardUser)))
 	get("/v1/admin/rewards/users/{id}/history", readLimit, h.authed(h.requirePerm("reward.view", h.adminRewardUserHistory)))
 	post("/v1/admin/rewards/users/{id}/reevaluate", loginLimit, h.authed(h.requirePerm("reward.reconcile", h.adminRewardReevaluate)))

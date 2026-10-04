@@ -555,6 +555,162 @@ function UserSearch() {
   )
 }
 
+// ─── Online today roster ──────────────────────────────────────────────────────
+
+type RosterEntry = {
+  user_id: string
+  user?: Hit
+  live_ms: number
+  start?: string
+  end?: string
+  live: boolean
+  role?: string
+  mode?: string
+  room_id: string
+  rewards: { asset: string; amount: number; count: number }[]
+  reward_last_at?: string
+  gift_coins: number
+  gift_count: number
+}
+type RosterResp = { day: string; calendar: CalendarInfo; entries: RosterEntry[]; hosts: number; live_now: number; total_ms: number }
+
+/**
+ * Who was live on a business day (default today) — closed and still live —
+ * with their verified time, what they were paid and when, and gifts received.
+ * Reads the source tables directly, so it is populated even when the daily
+ * projection is behind.
+ */
+function OnlineRoster() {
+  const navigate = useNavigate()
+  const [day, setDay] = useState('')
+  const [resp, setResp] = useState<RosterResp | null>(null)
+  const [error, setError] = useState('')
+  const load = useCallback(async () => {
+    const q = day ? `?day=${day}` : ''
+    const r = await get<RosterResp>(`/v1/admin/rewards/roster${q}`)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setError('')
+    setResp(r.data)
+  }, [day])
+  useEffect(() => {
+    void load()
+    const t = window.setInterval(() => void load(), 15_000)
+    return () => window.clearInterval(t)
+  }, [load])
+
+  const today = resp?.calendar?.today
+  const isToday = !day || day === today
+  return (
+    <Card
+      title="Online today"
+      actions={
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <input type="date" value={day || today || ''} max={today} onChange={(e) => setDay(e.target.value)} />
+          {!isToday ? (
+            <Button size="sm" variant="ghost" onClick={() => setDay('')}>
+              Today
+            </Button>
+          ) : null}
+        </div>
+      }
+    >
+      <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
+        Every host who went live {isToday ? 'today' : `on ${day}`} — still live or ended — with their verified time, rewards paid (and when), and gifts received. Live time read from the ledger, so it shows
+        even if the daily rollup is behind.
+      </p>
+      {error ? <div className="form-error">{error}</div> : null}
+      {!resp ? (
+        <PageLoader />
+      ) : (
+        <>
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 12, marginBottom: 8 }}>
+            <span className="muted">
+              <strong>{resp.hosts}</strong> hosts
+            </span>
+            <span className="muted">
+              <strong>{resp.live_now}</strong> live now
+            </span>
+            <span className="muted">
+              total <strong>{fmtMs(resp.total_ms, { seconds: false })}</strong>
+            </span>
+          </div>
+          {resp.entries.length === 0 ? (
+            <p className="muted">Nobody went live {isToday ? 'today' : `on ${day}`}.</p>
+          ) : (
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Host</th>
+                  <th>Live time</th>
+                  <th>When</th>
+                  <th>Reward got</th>
+                  <th>Added at</th>
+                  <th>Gifts received</th>
+                </tr>
+              </thead>
+              <tbody>
+                {resp.entries.map((e) => (
+                  <tr key={e.user_id} className="row-link" style={{ cursor: 'pointer' }} onClick={() => navigate(`/live-rewards/users/${e.user_id}`)}>
+                    <td>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                        <Avatar url={e.user?.avatar_url} name={e.user ? displayName(e.user) : e.user_id} />
+                        <span>
+                          <strong>{e.user ? displayName(e.user) : `#${e.user_id}`}</strong>
+                          <span className="muted" style={{ display: 'block', fontSize: 11 }}>
+                            {e.user ? `@${e.user.username} · ` : ''}#{e.user_id}
+                          </span>
+                        </span>
+                      </span>
+                    </td>
+                    <td style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 700 }}>
+                      {fmtMs(e.live_ms)}
+                      {e.live ? (
+                        <>
+                          {' '}
+                          <StatusPill status="added" label={`live${e.role ? ' · ' + e.role : ''}${e.mode ? ' · ' + e.mode : ''}`} />
+                        </>
+                      ) : null}
+                    </td>
+                    <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                      {e.start ? fmtClock(e.start) : '—'}
+                      {!e.live && e.end ? ` → ${fmtClock(e.end)}` : e.live ? ' → now' : ''}
+                    </td>
+                    <td style={{ fontSize: 12 }}>
+                      {e.rewards.length === 0 ? (
+                        <span className="muted">—</span>
+                      ) : (
+                        e.rewards.map((r) => (
+                          <div key={r.asset}>
+                            <strong>{r.amount.toLocaleString()}</strong> {r.asset}
+                            {r.count > 1 ? <span className="muted"> · {r.count}×</span> : null}
+                          </div>
+                        ))
+                      )}
+                    </td>
+                    <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{e.reward_last_at ? fmtClock(e.reward_last_at) : '—'}</td>
+                    <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                      {e.gift_count ? (
+                        <>
+                          <strong>{e.gift_coins.toLocaleString()}</strong> coins <span className="muted">· {e.gift_count} gifts</span>
+                        </>
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </>
+      )}
+    </Card>
+  )
+}
+
 // ─── Health (home) ───────────────────────────────────────────────────────────
 
 function RewardsHome() {
@@ -609,6 +765,9 @@ function RewardsHome() {
           </div>
           <div style={{ marginTop: 8 }}>
             <CalendarLine cal={h.calendar} />
+          </div>
+          <div style={{ marginTop: 16 }}>
+            <OnlineRoster />
           </div>
           <div style={{ marginTop: 16 }}>
             <UserSearch />

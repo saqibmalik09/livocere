@@ -1821,5 +1821,129 @@ func (s *Store) DeleteUnpaidRewardThresholdsReachedBetween(ctx context.Context, 
 	return out, rows.Err()
 }
 
+// ─── Admin "online today" roster ─────────────────────────────────────────────
+//
+// These reads power the roster that shows every host who was live on a day
+// with their time, rewards and gifts. They read the source tables directly
+// (segments, open, reward_ledger, live_gifts) so the roster never shows
+// empty just because a daily projection is behind. The live-time tables are
+// read-only here, as the domain boundary requires.
+
+type RosterTimeRow struct {
+	UserID int64
+	Ms     int64
+	Start  time.Time
+	End    time.Time
+}
+
+// RosterTimeForDay sums verified segment time for every host whose session
+// started in [from, to).
+func (s *Store) RosterTimeForDay(ctx context.Context, from, to time.Time) ([]RosterTimeRow, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT user_id, coalesce(sum(duration_ms),0), min(started_at), max(ended_at)
+		 FROM live_time_segments
+		 WHERE agg_state = 2 AND started_at >= $1 AND started_at < $2
+		 GROUP BY user_id`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RosterTimeRow{}
+	for rows.Next() {
+		var r RosterTimeRow
+		if err := rows.Scan(&r.UserID, &r.Ms, &r.Start, &r.End); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+type RosterOpenRow struct {
+	UserID    int64
+	RoomID    int64
+	Role      int16
+	Mode      int16
+	StartedAt time.Time
+}
+
+// RosterOpenNow is everyone with an open segment right now (live this moment).
+func (s *Store) RosterOpenNow(ctx context.Context) ([]RosterOpenRow, error) {
+	rows, err := s.pool.Query(ctx, `SELECT user_id, room_id, role, mode, started_at FROM live_time_open`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RosterOpenRow{}
+	for rows.Next() {
+		var r RosterOpenRow
+		if err := rows.Scan(&r.UserID, &r.RoomID, &r.Role, &r.Mode, &r.StartedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+type RosterRewardRow struct {
+	UserID int64
+	Asset  string
+	Amount int64
+	Count  int
+	LastAt *time.Time
+}
+
+// RosterRewardsForDay totals what each host was paid (net of reversals) on a
+// business day, per asset, with the most recent add time.
+func (s *Store) RosterRewardsForDay(ctx context.Context, day time.Time) ([]RosterRewardRow, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT user_id, asset, coalesce(sum(amount),0), count(*), max(coalesce(issued_at, earned_at))
+		 FROM reward_ledger
+		 WHERE reward_day = $1 AND status IN ('issued','claimable','claimed','earned')
+		 GROUP BY user_id, asset`, day)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RosterRewardRow{}
+	for rows.Next() {
+		var r RosterRewardRow
+		if err := rows.Scan(&r.UserID, &r.Asset, &r.Amount, &r.Count, &r.LastAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+type RosterGiftRow struct {
+	UserID int64
+	Coins  int64
+	Count  int
+}
+
+// RosterGiftsForDay is gifts received per host in [from, to), read from the
+// gift ledger directly.
+func (s *Store) RosterGiftsForDay(ctx context.Context, from, to time.Time) ([]RosterGiftRow, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT receiver_id, coalesce(sum(total_coins),0), coalesce(sum(count),0)
+		 FROM live_gifts
+		 WHERE created_at >= $1 AND created_at < $2
+		 GROUP BY receiver_id`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RosterGiftRow{}
+	for rows.Next() {
+		var r RosterGiftRow
+		if err := rows.Scan(&r.UserID, &r.Coins, &r.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // ErrRewardConflict marks a write lost to a concurrent transition.
 var ErrRewardConflict = errors.New("reward: concurrent transition")
