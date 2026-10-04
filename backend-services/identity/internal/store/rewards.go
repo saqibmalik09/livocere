@@ -169,6 +169,16 @@ func (s *Store) CountActiveRewardCampaigns(ctx context.Context) (int, error) {
 
 // InsertRewardVersion writes a draft version with its levels in one tx.
 func (s *Store) InsertRewardVersion(ctx context.Context, db DB, v RewardVersion) error {
+	// NOT NULL array columns: a nil Go slice would be sent as SQL NULL.
+	if v.EligibleRoles == nil {
+		v.EligibleRoles = []int16{}
+	}
+	if v.ClaimDaysOfMonth == nil {
+		v.ClaimDaysOfMonth = []int16{}
+	}
+	if v.ConditionTypes == nil {
+		v.ConditionTypes = []string{}
+	}
 	_, err := db.Exec(ctx,
 		`INSERT INTO reward_policy_versions (`+rewardVersionCols+`)
 		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,

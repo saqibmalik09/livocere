@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"xani.dev/identity/internal/livetime"
 	"xani.dev/identity/internal/rewards"
 	"xani.dev/identity/internal/store"
@@ -30,9 +32,14 @@ func (h *handlers) rewardsOn(w http.ResponseWriter) bool {
 
 func rewardErr(w http.ResponseWriter, err error) {
 	var ve rewards.ValidationError
+	var pgErr *pgconn.PgError
 	switch {
 	case errors.As(err, &ve):
 		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_"+ve.Field, ve.Msg))
+	case errors.As(err, &pgErr) && (pgErr.Code == "23514" || pgErr.Code == "23502" || pgErr.Code == "23505"):
+		// A rule the schema refused (check / not-null / unique). The constraint
+		// name is the schema's vocabulary, not SQL text, so the editor can show it.
+		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_rule", "The rule was refused by the database constraint "+pgErr.ConstraintName+". Adjust the rule and try again."))
 	case errors.Is(err, store.ErrNotFound):
 		httpx.WriteError(w, httpx.E(http.StatusNotFound, "not_found", "Not found."))
 	case errors.Is(err, rewards.ErrNothingToClaim):

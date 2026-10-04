@@ -168,12 +168,26 @@ func (s *Service) Validate(v *store.RewardVersion) error {
 	}
 	types := map[string]bool{}
 	cond.typesIn(types)
-	v.ConditionTypes = v.ConditionTypes[:0]
+	// Arrays must be non-nil: pgx writes a nil slice as NULL and the columns
+	// are NOT NULL — a rule with no conditions would fail to save.
+	v.ConditionTypes = make([]string, 0, len(types))
 	for t := range types {
 		v.ConditionTypes = append(v.ConditionTypes, t)
 	}
 	sort.Strings(v.ConditionTypes)
-	if len(v.Conditions) == 0 {
+	if v.ClaimDaysOfMonth == nil {
+		v.ClaimDaysOfMonth = []int16{}
+	}
+	if v.ClaimRule != ClaimCalendarDays {
+		v.ClaimDaysOfMonth = []int16{}
+	}
+	if v.ClaimRule != ClaimFixedDates {
+		v.ClaimFrom, v.ClaimUntil = nil, nil
+	}
+	if v.ClaimRule != ClaimRelative {
+		v.ClaimAfterMs = 0
+	}
+	if len(v.Conditions) == 0 || string(v.Conditions) == "null" {
 		v.Conditions = json.RawMessage(`{}`)
 	}
 	v.NotifyTitle = strings.TrimSpace(v.NotifyTitle)
