@@ -949,8 +949,13 @@ function RewardsUser() {
 
   if (error) return <div className="form-error">{error}</div>
   if (!resp) return <PageLoader />
-  const ex = resp.explain
+  const ex = resp.explain || ({} as Explain)
   const u = resp.user
+  const summary = resp.summary || ({ range: '', from: '', to: '', live_ms: 0, earned: {}, added: {}, claimable: {}, pending: {}, count: 0, days: [] } as Summary)
+  const campaigns = ex.campaigns || []
+  const sessions = ex.sessions || []
+  const snap = ex.snapshot || { pieces: 0, overlap_clips: 0, open_room: '0', sessions: {} }
+  const historyDays = history?.days || []
   return (
     <div>
       <div className="page-head" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -974,50 +979,56 @@ function RewardsUser() {
       <SectionNav />
       {msg ? <div className="muted" style={{ marginBottom: 8 }}>{msg}</div> : null}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
-        <Stat label={`Added · ${resp.summary.range}`} value={fmtAmounts(resp.summary.added)} sub={`${resp.summary.from} → ${resp.summary.to}`} />
-        <Stat label="Live time in range" value={fmtMs(resp.summary.live_ms, { seconds: false })} />
-        <Stat label="Pending" value={fmtAmounts(resp.summary.pending)} sub="earned, not yet in wallet" />
-        <Stat label="Claimable" value={fmtAmounts(resp.summary.claimable)} />
-        <Stat label="Rewards" value={String(resp.summary.count)} />
+        <Stat label={`Added · ${summary.range || '—'}`} value={fmtAmounts(summary.added)} sub={`${summary.from || '—'} → ${summary.to || '—'}`} />
+        <Stat label="Live time in range" value={fmtMs(summary.live_ms || 0, { seconds: false })} />
+        <Stat label="Pending" value={fmtAmounts(summary.pending)} sub="earned, not yet in wallet" />
+        <Stat label="Claimable" value={fmtAmounts(summary.claimable)} />
+        <Stat label="Rewards" value={String(summary.count || 0)} />
       </div>
       <div style={{ marginTop: 8 }}>
         <CalendarLine cal={ex.calendar} />
       </div>
 
       <Card title="Eligibility right now">
-        {ex.campaigns.length === 0 ? (
+        {campaigns.length === 0 ? (
           <p className="muted">No active campaign applies.</p>
         ) : (
-          ex.campaigns.map((c) => (
+          campaigns.map((c) => {
+            const roles = c.roles || []
+            const levels = c.levels || []
+            const conditions = c.conditions || []
+            const pending = c.pending || []
+            const verified = c.verified_ms || 0
+            return (
             <div key={c.campaign_id} style={{ borderTop: '1px solid var(--line)', padding: '10px 0' }}>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 <strong>{c.campaign}</strong>
                 <span className="muted" style={{ fontSize: 12 }}>
-                  {c.period_kind} · {c.period_key} · {c.roles.join('/')} · {c.mode_rule} · {c.delivery}
+                  {c.period_kind} · {c.period_key} · {roles.join('/') || '—'} · {c.mode_rule} · {c.delivery}
                 </span>
                 <StatusPill status={c.eligible ? 'added' : 'expired'} label={c.eligible ? 'Eligible' : 'Not eligible'} />
               </div>
               {!c.eligible ? (
                 <div style={{ fontSize: 12, marginTop: 4, color: '#991b1b' }}>
                   Not met yet: <strong>{reasonText(c.reason) || 'see conditions below'}</strong>
-                  {c.reason === 'TIME_NOT_REACHED' && c.next_threshold_ms ? ` — ${fmtMs(c.remaining_ms, { seconds: false })} more live time needed for the next level.` : ''}
+                  {c.reason === 'TIME_NOT_REACHED' && c.next_threshold_ms ? ` — ${fmtMs(c.remaining_ms || 0, { seconds: false })} more live time needed for the next level.` : ''}
                 </div>
               ) : null}
               <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-                Verified {fmtMs(c.verified_ms, { seconds: false })}
+                Verified {fmtMs(verified, { seconds: false })}
                 {c.next_threshold_ms ? (
                   <>
                     {' '}
-                    · next {fmtMs(c.next_threshold_ms, { seconds: false })} → {c.next_amount} {c.next_asset} in {fmtMs(c.remaining_ms, { seconds: false })}
+                    · next {fmtMs(c.next_threshold_ms, { seconds: false })} → {c.next_amount} {c.next_asset} in {fmtMs(c.remaining_ms || 0, { seconds: false })}
                     {c.next_due_at ? ` (due ${fmtClock(c.next_due_at)})` : ''}
                   </>
                 ) : (
                   ' · all levels reached'
                 )}
-                {c.max_total ? ` · ${c.rewards_in_period}/${c.max_total} this period` : ''}
+                {c.max_total ? ` · ${c.rewards_in_period || 0}/${c.max_total} this period` : ''}
               </div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-                {c.levels.map((l) => (
+                {levels.map((l) => (
                   <span
                     key={l.threshold_ms}
                     className="status-pill"
@@ -1028,15 +1039,15 @@ function RewardsUser() {
                     }}
                   >
                     {fmtMs(l.threshold_ms, { seconds: false })} → {l.amount} {l.asset}
-                    {l.paid ? ' ✓ paid' : l.reached ? ' · reached, pending' : ` · needs ${fmtMs(Math.max(0, l.threshold_ms - c.verified_ms), { seconds: false })} more`}
+                    {l.paid ? ' ✓ paid' : l.reached ? ' · reached, pending' : ` · needs ${fmtMs(Math.max(0, (l.threshold_ms || 0) - verified), { seconds: false })} more`}
                   </span>
                 ))}
               </div>
               <div style={{ fontSize: 12, marginTop: 6 }}>
                 <span className="muted">Conditions:</span>
-                {c.conditions?.length ? (
+                {conditions.length ? (
                   <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
-                    {c.conditions.map((s, i) => (
+                    {conditions.map((s, i) => (
                       <ConditionLine key={i} s={s} />
                     ))}
                   </ul>
@@ -1044,9 +1055,9 @@ function RewardsUser() {
                   <span className="muted"> {c.reason === 'ROLE_NOT_ALLOWED' || c.reason === 'MODE_NOT_ALLOWED' ? 'not checked — the role / live-type rule already fails' : 'none besides time, role and live type — all met'}</span>
                 )}
               </div>
-              {c.pending?.length ? (
+              {pending.length ? (
                 <ul style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 12 }}>
-                  {c.pending.map((p) => (
+                  {pending.map((p) => (
                     <li key={p.threshold_ms}>
                       {fmtMs(p.threshold_ms, { seconds: false })} · {p.status} {p.reason ? `(${reasonText(p.reason)})` : ''} · reached {fmtClock(p.reached_at)}
                       {p.next_eval_at ? ` · retry ${fmtClock(p.next_eval_at)}` : ''}
@@ -1056,7 +1067,8 @@ function RewardsUser() {
                 </ul>
               ) : null}
             </div>
-          ))
+            )
+          })
         )}
       </Card>
 
@@ -1064,7 +1076,7 @@ function RewardsUser() {
         <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
           Every live this host did, as the time ledger recorded it, and what each campaign made of it. This is the record to check when a host ends a live and asks why there was no reward.
         </p>
-        {!ex.sessions?.length ? (
+        {!sessions.length ? (
           <p className="muted">No live sessions in the last 7 days.</p>
         ) : (
           <table className="table">
@@ -1077,7 +1089,10 @@ function RewardsUser() {
               </tr>
             </thead>
             <tbody>
-              {ex.sessions.map((s) => (
+              {sessions.map((s) => {
+                const camp = s.campaigns || []
+                const reached = (c: SessionCampaign) => c.reached_ms || []
+                return (
                 <tr key={s.key}>
                   <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
                     {s.day}
@@ -1096,7 +1111,7 @@ function RewardsUser() {
                     ) : null}
                   </td>
                   <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-                    {fmtMs(s.live_ms + s.reset_ms)}
+                    {fmtMs((s.live_ms || 0) + (s.reset_ms || 0))}
                     {s.reset_ms ? (
                       <>
                         <br />
@@ -1105,19 +1120,19 @@ function RewardsUser() {
                     ) : null}
                   </td>
                   <td style={{ fontSize: 12 }}>
-                    {s.campaigns.length === 0 ? (
+                    {camp.length === 0 ? (
                       <span className="muted">no active campaign</span>
                     ) : (
-                      s.campaigns.map((c) => (
+                      camp.map((c) => (
                         <div key={c.campaign_id} style={{ marginBottom: 3 }}>
                           <strong>{c.campaign}</strong>{' '}
                           {c.counts ? (
                             <>
-                              <span style={{ color: 'var(--accent-hover)' }}>✓ {fmtMs(c.counted_ms)} counted</span>
+                              <span style={{ color: 'var(--accent-hover)' }}>✓ {fmtMs(c.counted_ms || 0)} counted</span>
                               {c.per_session ? (
                                 <span className="muted">
                                   {' '}
-                                  · this session {c.reached_ms.length ? `completed ${c.reached_ms.map((m) => fmtMs(m, { seconds: false })).join(', ')}` : 'completed no level'}
+                                  · this session {reached(c).length ? `completed ${reached(c).map((m) => fmtMs(m, { seconds: false })).join(', ')}` : 'completed no level'}
                                   {c.next_threshold_ms ? ` · next ${fmtMs(c.next_threshold_ms, { seconds: false })}` : ''}
                                 </span>
                               ) : (
@@ -1132,7 +1147,8 @@ function RewardsUser() {
                     )}
                   </td>
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
         )}
@@ -1141,20 +1157,20 @@ function RewardsUser() {
       <Card title="History by business day">
         {!history ? (
           <PageLoader />
-        ) : history.days.length === 0 ? (
+        ) : historyDays.length === 0 ? (
           <p className="muted">No rewards yet.</p>
         ) : (
-          history.days.map((d) => (
+          historyDays.map((d) => (
             <div key={d.day} style={{ marginBottom: 14 }}>
               <div style={{ display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
                 <strong>{d.label}</strong>
                 <span className="muted" style={{ fontSize: 12 }}>
-                  {d.day} · live {fmtMs(d.live_ms, { seconds: false })} · {fmtAmounts(d.totals)}
+                  {d.day} · live {fmtMs(d.live_ms || 0, { seconds: false })} · {fmtAmounts(d.totals)}
                 </span>
               </div>
               <table className="table" style={{ marginTop: 6 }}>
                 <tbody>
-                  {d.rewards.map((r) => (
+                  {(d.rewards || []).map((r) => (
                     <RewardRow key={r.id} r={r} to={`/live-rewards/payouts/${r.id}`} />
                   ))}
                 </tbody>
@@ -1168,13 +1184,13 @@ function RewardsUser() {
 
       <Card title="Snapshot (debug)">
         <div className="muted" style={{ fontSize: 12 }}>
-          As of {fmtClock(ex.at)} · {ex.snapshot.pieces} day-pieces · {ex.snapshot.overlap_clips} overlap clips
-          {ex.snapshot.reset_windows ? ` · ${fmtMs(ex.snapshot.reset_ms || 0, { seconds: false })} cleared by ${ex.snapshot.reset_windows} reset(s)` : ''}
-          {ex.snapshot.open_room && ex.snapshot.open_room !== '0' ? ` · open room #${ex.snapshot.open_room} since ${fmtClock(ex.snapshot.open_since)} counted until ${fmtClock(ex.snapshot.open_counted_until)}` : ''}
+          As of {fmtClock(ex.at)} · {snap.pieces || 0} day-pieces · {snap.overlap_clips || 0} overlap clips
+          {snap.reset_windows ? ` · ${fmtMs(snap.reset_ms || 0, { seconds: false })} cleared by ${snap.reset_windows} reset(s)` : ''}
+          {snap.open_room && snap.open_room !== '0' ? ` · open room #${snap.open_room} since ${fmtClock(snap.open_since)} counted until ${fmtClock(snap.open_counted_until)}` : ''}
         </div>
-        {Object.keys(ex.snapshot.sessions || {}).length ? (
+        {Object.keys(snap.sessions || {}).length ? (
           <ul style={{ fontSize: 12, paddingLeft: 18 }}>
-            {Object.entries(ex.snapshot.sessions).map(([k, v]) => (
+            {Object.entries(snap.sessions || {}).map(([k, v]) => (
               <li key={k}>
                 <code>{k}</code> {v}
               </li>
@@ -1185,7 +1201,7 @@ function RewardsUser() {
           <summary className="muted" style={{ fontSize: 12, cursor: 'pointer' }}>
             Progress hints ({ex.progress?.length ?? 0}) · threshold rows ({ex.thresholds?.length ?? 0})
           </summary>
-          <pre style={{ fontSize: 11, overflow: 'auto', maxHeight: 320 }}>{JSON.stringify({ progress: ex.progress, thresholds: ex.thresholds }, null, 2)}</pre>
+          <pre style={{ fontSize: 11, overflow: 'auto', maxHeight: 320 }}>{JSON.stringify({ progress: ex.progress || [], thresholds: ex.thresholds || [] }, null, 2)}</pre>
         </details>
       </Card>
     </div>

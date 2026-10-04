@@ -360,8 +360,8 @@ type CampaignStatus struct {
 	Roles       []string    `json:"roles"`
 	ModeRule    string      `json:"mode_rule"`
 	Delivery    string      `json:"delivery"`
-	Conditions  []LeafState `json:"conditions,omitempty"`
-	Pending     []PendingView `json:"pending,omitempty"`
+	Conditions  []LeafState   `json:"conditions"`
+	Pending     []PendingView `json:"pending"`
 }
 
 type LevelView struct {
@@ -393,7 +393,7 @@ func (s *Service) UserEligibilityAs(ctx context.Context, userID int64, now time.
 	if err != nil {
 		return Eligibility{}, err
 	}
-	out := Eligibility{Live: res.Live, Counting: res.Counting, Calendar: s.CalendarInfo(res.At)}
+	out := Eligibility{Live: res.Live, Counting: res.Counting, Calendar: s.CalendarInfo(res.At), Campaigns: []CampaignStatus{}, Claimable: []ClaimableSummary{}}
 	paid := map[int64]map[string]int64{}
 	for _, c := range res.Campaigns {
 		if c.Version == nil || !c.Version.campaignLive() {
@@ -402,7 +402,10 @@ func (s *Service) UserEligibilityAs(ctx context.Context, userID int64, now time.
 		cs := CampaignStatus{CampaignID: c.Campaign.ID, Campaign: c.Campaign.Name, PeriodKind: c.Period.Kind, PeriodKey: c.Period.Key,
 			Eligible: c.Eligible, Reason: c.Reason, VerifiedMs: c.Verified.Ms, NextMs: c.NextMs, RemainingMs: c.RemainingMs,
 			NextAmount: c.NextAmount, NextAsset: c.NextAsset, Count: c.Count, MaxTotal: c.MaxTotal, ModeRule: c.Version.ModeRule,
-			Delivery: c.Version.Delivery, Conditions: c.Trail}
+			Delivery: c.Version.Delivery, Conditions: c.Trail, Roles: []string{}, Levels: []LevelView{}, Pending: []PendingView{}}
+		if cs.Conditions == nil {
+			cs.Conditions = []LeafState{}
+		}
 		if !c.NextDueAt.IsZero() {
 			t := c.NextDueAt
 			cs.NextDueAt = &t
@@ -440,6 +443,9 @@ func (s *Service) UserEligibilityAs(ctx context.Context, userID int64, now time.
 	}
 	sort.Slice(out.Campaigns, func(i, j int) bool { return out.Campaigns[i].CampaignID < out.Campaigns[j].CampaignID })
 	out.Claimable, _ = s.ClaimableNow(ctx, userID, res.At)
+	if out.Claimable == nil {
+		out.Claimable = []ClaimableSummary{}
+	}
 	return out, nil
 }
 
@@ -615,8 +621,18 @@ func (s *Service) ExplainUser(ctx context.Context, userID int64, now time.Time) 
 	if ex.Sessions == nil {
 		ex.Sessions = []SessionRecord{}
 	}
+	if ex.Snapshot.Sessions == nil {
+		ex.Snapshot.Sessions = map[string]string{}
+	}
 	ex.Progress, _ = s.st.RewardProgressForUser(ctx, userID)
+	if ex.Progress == nil {
+		ex.Progress = []store.RewardProgress{}
+	}
 	ex.Thresholds, _ = s.st.RewardThresholdsForUser(ctx, userID, at.AddDate(0, 0, -30), at, 200)
+	if ex.Thresholds == nil {
+		ex.Thresholds = []store.RewardThreshold{}
+	}
+	ex.Recent = []LedgerView{}
 	rows, _ := s.st.RewardLedgerPage(ctx, store.RewardLedgerFilter{UserID: userID, Limit: 50})
 	for _, r := range rows {
 		ex.Recent = append(ex.Recent, s.view(r))
