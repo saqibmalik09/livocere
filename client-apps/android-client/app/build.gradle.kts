@@ -31,8 +31,16 @@ fun brand(key: String, fallback: String): String =
 val syncedBrand: Map<String, String> = run {
     val text = providers.fileContents(layout.projectDirectory.file("brand/brand.properties"))
         .asText.orNull.orEmpty()
-    val props = java.util.Properties().apply { load(java.io.StringReader(text)) }
-    props.stringPropertyNames().associateWith { props.getProperty(it) }
+    text.lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains('=') }
+        .associate { line ->
+            val i = line.indexOf('=')
+            line.substring(0, i).trim() to line.substring(i + 1).trim()
+                .replace("\\=", "=")
+                .replace("\\:", ":")
+                .replace("\\\\", "\\")
+        }
 }
 
 val rtcEnabled = brand("XANI_RTC", "0") == "1"
