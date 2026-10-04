@@ -26,8 +26,10 @@ import kotlinx.coroutines.delay
  *
  * Play Services / Credential Manager often isn't fully bound on the first tap
  * after a cold start, which surfaces as [NoCredentialException]. We retry with
- * a short backoff and Google's recommended authorized→any-account ladder so the
- * user does not see a developer SHA-1 message that goes away on the next tap.
+ * a short backoff so the user does not see a developer SHA-1 message that goes
+ * away on the next tap. The picker always lists every Google account on the
+ * device (no authorized-only filter): this app supports multiple accounts per
+ * device and must never hide accounts that have not signed in here yet.
  */
 class CredentialGoogleSignIn(
     private val webClientId: String = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim(),
@@ -44,15 +46,11 @@ class CredentialGoogleSignIn(
             ?: return GoogleTokenResult.Failed("Google sign-in needs an activity.")
         val cm = CredentialManager.create(context)
 
-        // Fast path: accounts that already authorized this app.
-        when (val first = request(cm, activity, authorizedOnly = true)) {
-            is Attempt.Ok -> return GoogleTokenResult.Ok(first.token)
-            Attempt.Cancelled -> return GoogleTokenResult.Cancelled
-            is Attempt.HardFail -> return GoogleTokenResult.Failed(first.message)
-            is Attempt.NoCredential -> { /* fall through */ }
-        }
-
-        // Any Google account on the device, with retries for a cold Credential Manager.
+        // Always ask for every Google account on the device. Filtering to
+        // previously-authorized accounts would pin the picker to the one or
+        // two accounts that ever signed in here and hide the rest — this app
+        // supports several accounts per device, so the user must see them all.
+        // Retries cover a cold Credential Manager after process start.
         var lastMessage = MSG_TRY_AGAIN
         repeat(COLD_RETRIES) { attempt ->
             when (val got = request(cm, activity, authorizedOnly = false)) {

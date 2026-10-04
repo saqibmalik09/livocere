@@ -1089,17 +1089,23 @@ func (s *Service) GetRequest(ctx context.Context, a Actor, id int64) (RequestVie
 	return s.viewOne(ctx, a, req)
 }
 
+// canSee is the read gate: anyone whose requests.view or requests.approve
+// reach covers the request's upline (or the membership it acts on) may open
+// it. Deliberately wider than canDecide — the approval policy (platform mode,
+// self-subject) gates the decision, never the reading, so every row an inbox
+// lists opens instead of answering 403 on tap.
 func (s *Service) canSee(ctx context.Context, a Actor, r store.RoleRequest) (bool, error) {
-	if a.Grants.Platform("requests.view") {
-		return true, nil
+	nodes := []int64{r.ParentID}
+	if r.MembershipID != 0 && r.MembershipID != r.ParentID {
+		nodes = append(nodes, r.MembershipID)
 	}
-	target := r.ParentID
-	if r.Kind == store.RequestRevoke || r.Kind == store.RequestReactivate {
-		target = r.MembershipID
-	}
-	ok, err := s.covers(ctx, a, "requests.view", target)
-	if err != nil || ok {
-		return ok, err
+	for _, slug := range []string{"requests.view", "requests.approve"} {
+		for _, id := range nodes {
+			ok, err := s.covers(ctx, a, slug, id)
+			if err != nil || ok {
+				return ok, err
+			}
+		}
 	}
 	return s.canDecide(ctx, a, r)
 }
@@ -1123,17 +1129,11 @@ type InboxInput struct {
 
 // Inbox pages requests inside the actor's approval scope (server-side).
 func (s *Service) Inbox(ctx context.Context, a Actor, in InboxInput) ([]RequestView, string, error) {
-	roots, platform := s.visibleRoots(a, "requests.view")
-	aroots, aplatform := s.visibleRoots(a, "requests.approve")
-	platform = platform || aplatform
-	roots = append(roots, aroots...)
-	if !platform && len(roots) == 0 {
+	sc := s.requestScope(a, "requests.view", "requests.approve")
+	if sc.Empty() {
 		return nil, "", errForbidden
 	}
-	q := store.RequestQuery{Status: in.Status, Kind: in.Kind, Limit: in.Limit, BeforeID: parseCursor(in.Cursor)}
-	if !platform {
-		q.AncestorIDs = roots
-	}
+	q := store.RequestQuery{Status: in.Status, Kind: in.Kind, Limit: in.Limit, BeforeID: parseCursor(in.Cursor), Scope: &sc}
 	if strings.TrimSpace(in.RoleRef) != "" {
 		r, err := s.roleByRef(in.RoleRef)
 		if err != nil {
@@ -1154,11 +1154,7 @@ func (s *Service) Inbox(ctx context.Context, a Actor, in InboxInput) ([]RequestV
 
 // InboxCount is the pending badge for the actor's scope.
 func (s *Service) InboxCount(ctx context.Context, a Actor) (int64, error) {
-	roots, platform := s.visibleRoots(a, "requests.approve")
-	if !platform && len(roots) == 0 {
-		return 0, nil
-	}
-	return s.st.CountPendingRequests(ctx, roots, platform)
+	return s.st.CountPendingRequests(ctx, s.requestScope(a, "requests.approve"))
 }
 
 // MyRequests pages requests about the caller or raised by the caller.

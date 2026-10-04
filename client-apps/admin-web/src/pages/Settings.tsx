@@ -52,6 +52,7 @@ type Branding = {
   favicon_key: string
   default_avatar_key: string
   referral_code_length: number
+  max_accounts_per_device: number
   android_package_name?: string
   android_sha256_certs?: string[]
   android_assetlinks_path?: string
@@ -76,6 +77,7 @@ export function SettingsPage() {
       <Route path="branding" element={<SettingsBranding />} />
       <Route path="firebase" element={<SettingsFirebase />} />
       <Route path="referrals" element={<SettingsReferrals />} />
+      <Route path="accounts" element={<SettingsAccounts />} />
       <Route path="live-time" element={<SettingsLiveTime />} />
       <Route path="rewards" element={<SettingsRewards />} />
       <Route path="gifting" element={<SettingsGifting />} />
@@ -138,6 +140,11 @@ function SettingsHub() {
         <Link to="/settings/referrals" className="settings-hub-card">
           <strong>Referral codes</strong>
           <span>How many digits new member codes have.</span>
+          <em>Open →</em>
+        </Link>
+        <Link to="/settings/accounts" className="settings-hub-card">
+          <strong>Sign-in &amp; accounts</strong>
+          <span>How many accounts may sign in from one device.</span>
           <em>Open →</em>
         </Link>
         <Link to="/settings/live-time" className="settings-hub-card">
@@ -705,6 +712,82 @@ function SettingsFirebase() {
           ) : null}
         </section>
       </div>
+    </div>
+  )
+}
+
+/** Sign-in limits: how many different accounts one physical device may use. */
+function SettingsAccounts() {
+  const navigate = useNavigate()
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [ok, setOk] = useState('')
+  const [limit, setLimit] = useState(3)
+
+  useEffect(() => {
+    void (async () => {
+      const r = await get<Branding>('/v1/admin/settings')
+      setLoading(false)
+      if (!r.ok) {
+        setError(r.message)
+        return
+      }
+      setLimit(r.data.max_accounts_per_device || 3)
+    })()
+  }, [])
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    setOk('')
+    const r = await put<Branding>('/v1/admin/settings', { max_accounts_per_device: limit })
+    setBusy(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setLimit(r.data.max_accounts_per_device || 3)
+    setOk(`Saved. A device can now sign in with up to ${r.data.max_accounts_per_device || 3} accounts.`)
+  }
+
+  if (loading) return <PageLoader label="Loading…" />
+
+  return (
+    <div className="settings-page">
+      <div className="page-head">
+        <BackLink />
+        <h1>Sign-in &amp; accounts</h1>
+        <p>
+          Limits how many different accounts can log in or sign up from one physical device. The server enforces it on
+          every login and signup; a device at the limit gets a clear &quot;maximum accounts reached&quot; message.
+        </p>
+      </div>
+      {error ? <div className="err-banner">{error}</div> : null}
+      {ok ? <div className="ok-banner">{ok}</div> : null}
+      <section className="settings-card">
+        <form className="settings-form" onSubmit={(e) => void save(e)}>
+          <Field
+            label="Maximum accounts per device"
+            type="number"
+            min={1}
+            max={50}
+            value={limit}
+            onChange={(e) => setLimit(Number(e.target.value) || 3)}
+            hint="Between 1 and 50. Accounts already linked to a device keep working; the limit applies to new sign-ins. Default 3."
+            required
+          />
+          <div className="form-actions">
+            <Button type="button" size="sm" variant="ghost" onClick={() => navigate('/settings')}>
+              Back
+            </Button>
+            <Button type="submit" size="sm" loading={busy}>
+              Save
+            </Button>
+          </div>
+        </form>
+      </section>
     </div>
   )
 }

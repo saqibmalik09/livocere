@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -193,12 +194,60 @@ type RequestQuery struct {
 	Status      int16 // 0 = any
 	Kind        int16 // 0 = any
 	RoleID      int16
-	SubjectID   int64   // "my requests" / a user's history
-	RequestedBy int64   // requests I raised
-	AncestorIDs []int64 // approver scope: parent_id inside these subtrees (or equal)
-	TopLevel    bool    // include requests with no parent (platform approvers only)
+	SubjectID   int64         // "my requests" / a user's history
+	RequestedBy int64         // requests I raised
+	Scope       *RequestScope // approver scope; nil = no scope filter
 	BeforeID    int64
 	Limit       int
+}
+
+// RequestScope bounds an approver's request queries by how far each of their
+// memberships reaches, mirroring the roles engine's covers() node for node:
+// Self covers requests at the node itself, Direct one hop below it,
+// Descendants the whole subtree. Keeping the listing and the per-request
+// authorisation identical means a row shown in an inbox always opens.
+type RequestScope struct {
+	Platform      bool
+	SelfIDs       []int64
+	DirectIDs     []int64
+	DescendantIDs []int64
+}
+
+// Empty reports a scope that may see nothing.
+func (sc RequestScope) Empty() bool {
+	return !sc.Platform && len(sc.SelfIDs) == 0 && len(sc.DirectIDs) == 0 && len(sc.DescendantIDs) == 0
+}
+
+// scopeClause renders a RequestScope as a WHERE fragment over role_requests q.
+// Platform reach adds nothing (sees all); an empty scope fails closed.
+func scopeClause(sc *RequestScope, args []any) (string, []any) {
+	if sc == nil || sc.Platform {
+		return "", args
+	}
+	var ors []string
+	if len(sc.SelfIDs) > 0 {
+		args = append(args, sc.SelfIDs)
+		n := strconv.Itoa(len(args))
+		ors = append(ors, `q.parent_id = ANY($`+n+`)`)
+	}
+	if len(sc.DirectIDs) > 0 {
+		args = append(args, sc.DirectIDs)
+		n := strconv.Itoa(len(args))
+		ors = append(ors,
+			`EXISTS (SELECT 1 FROM membership_paths tp WHERE tp.descendant_id = q.parent_id AND tp.ancestor_id = ANY($`+n+`) AND tp.depth <= 1)`,
+			`EXISTS (SELECT 1 FROM membership_paths tp WHERE tp.descendant_id = q.membership_id AND tp.ancestor_id = ANY($`+n+`) AND tp.depth = 1)`)
+	}
+	if len(sc.DescendantIDs) > 0 {
+		args = append(args, sc.DescendantIDs)
+		n := strconv.Itoa(len(args))
+		ors = append(ors,
+			`EXISTS (SELECT 1 FROM membership_paths tp WHERE tp.descendant_id = q.parent_id AND tp.ancestor_id = ANY($`+n+`))`,
+			`EXISTS (SELECT 1 FROM membership_paths tp WHERE tp.descendant_id = q.membership_id AND tp.ancestor_id = ANY($`+n+`) AND tp.depth > 0)`)
+	}
+	if len(ors) == 0 {
+		return ` AND FALSE`, args
+	}
+	return ` AND (` + strings.Join(ors, " OR ") + `)`, args
 }
 
 // ListRequests pages requests newest first with the approver's scope applied
@@ -229,17 +278,12 @@ func (s *Store) ListRequests(ctx context.Context, q RequestQuery) ([]RoleRequest
 		args = append(args, q.RequestedBy)
 		sql += ` AND q.requested_by = $` + strconv.Itoa(len(args))
 	}
-	if len(q.AncestorIDs) > 0 {
-		args = append(args, q.AncestorIDs)
-		n := strconv.Itoa(len(args))
+	if q.Scope != nil {
 		// A request is visible when its upline (or the membership it acts on)
-		// sits inside one of the approver's subtrees.
-		sql += ` AND (EXISTS (SELECT 1 FROM membership_paths tp WHERE tp.descendant_id = q.parent_id AND tp.ancestor_id = ANY($` + n + `))
-		          OR EXISTS (SELECT 1 FROM membership_paths tp WHERE tp.descendant_id = q.membership_id AND tp.ancestor_id = ANY($` + n + `) AND tp.depth > 0)`
-		if q.TopLevel {
-			sql += ` OR q.parent_id IS NULL`
-		}
-		sql += `)`
+		// sits inside the approver's reach — bounded exactly like covers().
+		var clause string
+		clause, args = scopeClause(q.Scope, args)
+		sql += clause
 	}
 	if q.BeforeID > 0 {
 		args = append(args, q.BeforeID)
@@ -264,19 +308,16 @@ func (s *Store) ListRequests(ctx context.Context, q RequestQuery) ([]RoleRequest
 }
 
 // CountPendingRequests is the inbox badge for an approver's scope.
-func (s *Store) CountPendingRequests(ctx context.Context, ancestorIDs []int64, platform bool) (int64, error) {
-	var n int64
-	if platform {
-		err := s.pool.QueryRow(ctx, `SELECT count(*) FROM role_requests WHERE status = $1`, RequestPending).Scan(&n)
-		return n, err
-	}
-	if len(ancestorIDs) == 0 {
+func (s *Store) CountPendingRequests(ctx context.Context, sc RequestScope) (int64, error) {
+	if sc.Empty() {
 		return 0, nil
 	}
-	err := s.pool.QueryRow(ctx,
-		`SELECT count(*) FROM role_requests q WHERE q.status = $1
-		   AND (EXISTS (SELECT 1 FROM membership_paths tp WHERE tp.descendant_id = q.parent_id AND tp.ancestor_id = ANY($2))
-		     OR EXISTS (SELECT 1 FROM membership_paths tp WHERE tp.descendant_id = q.membership_id AND tp.ancestor_id = ANY($2) AND tp.depth > 0))`,
-		RequestPending, ancestorIDs).Scan(&n)
+	args := []any{RequestPending}
+	sql := `SELECT count(*) FROM role_requests q WHERE q.status = $1`
+	var clause string
+	clause, args = scopeClause(&sc, args)
+	sql += clause
+	var n int64
+	err := s.pool.QueryRow(ctx, sql, args...).Scan(&n)
 	return n, err
 }

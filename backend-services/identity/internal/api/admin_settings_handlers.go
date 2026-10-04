@@ -22,19 +22,20 @@ const maxFCMBody = 64 << 10 // service-account JSON is a few KiB
 // Private keys are never returned — only whether FCM is configured.
 func (h *handlers) adminBrandingGet(w http.ResponseWriter, _ *http.Request, _ principal) {
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
-		"app_name":                 h.settings.AppName(),
-		"web_url":                  h.publicWeb(),
-		"favicon_key":              h.settings.FaviconKey(),
-		"default_avatar_key":       h.settings.DefaultAvatarKey(),
-		"referral_code_length":     h.settings.ReferralCodeLength(),
-		"gift_receiver_bps":        h.settings.Int(broadcast.KeyReceiverBps, 9_000),
-		"gift_platform_user_id":    h.settings.String(broadcast.KeyPlatformUserID, ""),
-		"android_package_name":     h.settings.String(settings.KeyAndroidPackageName, ""),
-		"android_sha256_certs":     h.androidSHA256Certs(),
-		"android_assetlinks_path":  "/.well-known/assetlinks.json",
-		"app_link_scheme":          h.appLinkScheme(),
-		"fcm":                      push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
-		"firebase_web":             firebaseWebView(h.settings.FirebaseWebConfigJSON()),
+		"app_name":                h.settings.AppName(),
+		"web_url":                 h.publicWeb(),
+		"favicon_key":             h.settings.FaviconKey(),
+		"default_avatar_key":      h.settings.DefaultAvatarKey(),
+		"referral_code_length":    h.settings.ReferralCodeLength(),
+		"max_accounts_per_device": h.settings.MaxAccountsPerDevice(),
+		"gift_receiver_bps":       h.settings.Int(broadcast.KeyReceiverBps, 9_000),
+		"gift_platform_user_id":   h.settings.String(broadcast.KeyPlatformUserID, ""),
+		"android_package_name":    h.settings.String(settings.KeyAndroidPackageName, ""),
+		"android_sha256_certs":    h.androidSHA256Certs(),
+		"android_assetlinks_path": "/.well-known/assetlinks.json",
+		"app_link_scheme":         h.appLinkScheme(),
+		"fcm":                     push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
+		"firebase_web":            firebaseWebView(h.settings.FirebaseWebConfigJSON()),
 	})
 }
 
@@ -46,6 +47,9 @@ type brandingPutReq struct {
 	FaviconKey         *string `json:"favicon_key"`
 	DefaultAvatarKey   *string `json:"default_avatar_key"`
 	ReferralCodeLength *int    `json:"referral_code_length"`
+	// MaxAccountsPerDevice caps how many different accounts may sign in from
+	// one physical device (login + signup, enforced server-side).
+	MaxAccountsPerDevice *int `json:"max_accounts_per_device"`
 	// GiftReceiverBps is the receiver's share of a gift in basis points
 	// (9000 = 90 %); the platform keeps the rest.
 	GiftReceiverBps *int `json:"gift_receiver_bps"`
@@ -128,6 +132,20 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 			return
 		}
 		h.settings.Put(settings.KeyReferralCodeLength, raw)
+	}
+	if req.MaxAccountsPerDevice != nil {
+		n := *req.MaxAccountsPerDevice
+		if n < 1 || n > 50 {
+			httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_limit",
+				"Accounts per device must be between 1 and 50."))
+			return
+		}
+		raw, _ := json.Marshal(n)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyMaxAccountsPerDevice, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyMaxAccountsPerDevice, raw)
 	}
 	if req.GiftReceiverBps != nil {
 		n := *req.GiftReceiverBps
@@ -245,18 +263,19 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 		h.settings.Put(settings.KeyAppLinkScheme, raw)
 	}
 	httpx.WriteJSON(w, http.StatusOK, "Settings saved.", map[string]any{
-		"app_name":              h.settings.AppName(),
-		"web_url":               h.publicWeb(),
-		"favicon_key":           h.settings.FaviconKey(),
-		"default_avatar_key":    h.settings.DefaultAvatarKey(),
-		"referral_code_length":  h.settings.ReferralCodeLength(),
-		"gift_receiver_bps":     h.settings.Int(broadcast.KeyReceiverBps, 9_000),
-		"gift_platform_user_id": h.settings.String(broadcast.KeyPlatformUserID, ""),
-		"android_package_name":  h.settings.String(settings.KeyAndroidPackageName, ""),
-		"android_sha256_certs":  h.androidSHA256Certs(),
-		"app_link_scheme":       h.appLinkScheme(),
-		"fcm":                   push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
-		"firebase_web":          firebaseWebView(h.settings.FirebaseWebConfigJSON()),
+		"app_name":                h.settings.AppName(),
+		"web_url":                 h.publicWeb(),
+		"favicon_key":             h.settings.FaviconKey(),
+		"default_avatar_key":      h.settings.DefaultAvatarKey(),
+		"referral_code_length":    h.settings.ReferralCodeLength(),
+		"max_accounts_per_device": h.settings.MaxAccountsPerDevice(),
+		"gift_receiver_bps":       h.settings.Int(broadcast.KeyReceiverBps, 9_000),
+		"gift_platform_user_id":   h.settings.String(broadcast.KeyPlatformUserID, ""),
+		"android_package_name":    h.settings.String(settings.KeyAndroidPackageName, ""),
+		"android_sha256_certs":    h.androidSHA256Certs(),
+		"app_link_scheme":         h.appLinkScheme(),
+		"fcm":                     push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
+		"firebase_web":            firebaseWebView(h.settings.FirebaseWebConfigJSON()),
 	})
 }
 
@@ -297,9 +316,9 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 	h.settings.Put(settingKey, raw)
 	httpx.WriteJSON(w, http.StatusOK, "Uploaded.", map[string]any{
 		"key": key, "mime": outMime, "kind": kind,
-		"app_name":            h.settings.AppName(),
-		"favicon_key":         h.settings.FaviconKey(),
-		"default_avatar_key":  h.settings.DefaultAvatarKey(),
+		"app_name":           h.settings.AppName(),
+		"favicon_key":        h.settings.FaviconKey(),
+		"default_avatar_key": h.settings.DefaultAvatarKey(),
 	})
 }
 

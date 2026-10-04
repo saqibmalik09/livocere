@@ -156,6 +156,25 @@ func (s *Service) require(ctx context.Context, a Actor, slug string, targetID in
 	return nil
 }
 
+// requestScope merges the actor's reach for the given permission slugs into
+// one bucketed scope for request queries. Buckets mirror covers() exactly
+// (self = the node, direct = one hop, descendants = whole subtree), so an
+// inbox never lists a request the detail or decision call would then refuse.
+func (s *Service) requestScope(a Actor, slugs ...string) store.RequestScope {
+	var sc store.RequestScope
+	if a.Grants == nil {
+		return sc
+	}
+	for _, slug := range slugs {
+		rs := a.Grants.ReachFor(slug)
+		sc.Platform = sc.Platform || rs.Platform
+		sc.SelfIDs = append(sc.SelfIDs, rs.Self...)
+		sc.DirectIDs = append(sc.DirectIDs, rs.Direct...)
+		sc.DescendantIDs = append(sc.DescendantIDs, rs.Descendants...)
+	}
+	return sc
+}
+
 // visibleRoots returns the membership ids that bound what the actor may list
 // for slug, and whether the actor sees the whole platform. Used to build
 // scoped queries server-side.
