@@ -1420,12 +1420,16 @@ function TimeResetCard({ userId, today, resets, onChanged }: { userId: string; t
         or use this. Today clears from the day start until now; a past day clears the whole day. The live-time ledger is untouched and rewards already paid stay paid (reverse those from the payout page).
       </p>
       <form onSubmit={(e) => void submit(e)} style={{ display: 'grid', gridTemplateColumns: 'minmax(160px, 200px) 1fr auto', gap: 10, alignItems: 'end' }}>
-        <Field label="Business day">
-          <input type="date" value={day} max={today} onChange={(e) => setDay(e.target.value)} placeholder={today} />
-        </Field>
-        <Field label="Reason (shown with the reset)">
-          <input value={reason} required minLength={3} maxLength={300} placeholder="e.g. idle stream, agency request #123" onChange={(e) => setReason(e.target.value)} />
-        </Field>
+        <Field label="Business day" type="date" value={day} max={today} onChange={(e) => setDay(e.target.value)} />
+        <Field
+          label="Reason (shown with the reset)"
+          value={reason}
+          required
+          minLength={3}
+          maxLength={300}
+          placeholder="e.g. idle stream, agency request #123"
+          onChange={(e) => setReason(e.target.value)}
+        />
         <Button type="submit" variant="danger" loading={busy} disabled={reason.trim().length < 3}>
           {isToday ? 'Clear today until now' : `Clear ${target}`}
         </Button>
