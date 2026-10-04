@@ -147,6 +147,99 @@ type Explain = {
   progress: Record<string, unknown>[]
   thresholds: Record<string, unknown>[]
   recent: LedgerView[]
+  sessions?: SessionRecord[]
+}
+
+type SessionCampaign = {
+  campaign_id: string
+  campaign: string
+  period_kind: string
+  counts: boolean
+  why?: string
+  counted_ms: number
+  per_session: boolean
+  reached_ms: number[]
+  next_threshold_ms: number
+}
+type SessionRecord = {
+  key: string
+  room_id: string
+  role: string
+  mode: string
+  day: string
+  start: string
+  end: string
+  open: boolean
+  historical: boolean
+  live_ms: number
+  reset_ms: number
+  campaigns: SessionCampaign[]
+}
+
+/** Reason codes → what an operator reads. */
+const REASON_TEXT: Record<string, string> = {
+  TIME_NOT_REACHED: 'Required live time not reached yet',
+  ROLE_NOT_ALLOWED: 'Live role is not one this reward pays (host / co-host rule)',
+  MODE_NOT_ALLOWED: 'Live type (audio / video) is not one this reward counts',
+  MIN_SESSION_NOT_MET: 'A single session must be at least the minimum length',
+  GIFT_VALUE_NOT_MET: 'Gift value received is below the required amount',
+  GIFT_COUNT_NOT_MET: 'Gift count received is below the required number',
+  UNIQUE_GIFTERS_NOT_MET: 'Not enough different people have sent gifts',
+  SENT_NOT_MET: 'Gifts sent are below the requirement',
+  QUALIFIED_DAYS_NOT_MET: 'Not enough qualifying days yet',
+  ACCOUNT_AGE: 'Account is too new',
+  USER_ROLE: 'User does not hold a required platform role',
+  CONDITION_FAILED: 'A condition is not met',
+  MAX_TOTAL: 'Reached the maximum rewards for this period',
+  MAX_PER_DAY: 'Reached the daily maximum',
+  MAX_PER_WEEK: 'Reached the weekly maximum',
+  MAX_PER_MONTH: 'Reached the monthly maximum',
+  MIN_INTERVAL: 'Too soon after the previous reward',
+  POLICY_DISABLED: 'No active policy version decides right now',
+  VERSION_SUPERSEDED: 'The version that reached this was replaced',
+  HISTORICAL_EXCLUDED: 'Time before the policy started is not counted',
+  HISTORICAL_NO_POLICY: 'No policy existed at that time',
+  CONDITION_EXPIRED: 'The deadline to meet the conditions passed',
+  CLAIM_WINDOW_NOT_OPEN: 'Claim window has not opened',
+  CLAIM_WINDOW_EXPIRED: 'Claim window closed',
+  WALLET_FAILED: 'Wallet write failed (will retry)',
+  DUPLICATE_PREVENTED: 'Already paid for this level',
+  TIME_RESET: 'Cleared by an operator time reset',
+}
+const reasonText = (code?: string) => (code ? REASON_TEXT[code] || code.replaceAll('_', ' ').toLowerCase() : '')
+
+const COND_NAME: Record<string, string> = {
+  SESSION_TIME: 'Live time',
+  LIVE_ROLE: 'Live role',
+  LIVE_MODE: 'Live type',
+  USER_ROLE: 'Platform role',
+  ACCOUNT_AGE: 'Account age (days)',
+  RECEIVED_GIFT_VALUE: 'Gift value received',
+  RECEIVED_GIFT_COUNT: 'Gifts received',
+  UNIQUE_GIFTERS: 'Different gifters',
+  SENT_GIFT_VALUE: 'Gift value sent',
+  SENT_GIFT_COUNT: 'Gifts sent',
+  UNIQUE_RECIPIENTS: 'Different recipients',
+  QUALIFIED_DAYS: 'Qualifying days',
+}
+const OP_TEXT: Record<string, string> = { gte: 'at least', lte: 'at most', eq: 'exactly', in: 'one of' }
+const condValue = (type: string, v: unknown): string => {
+  if (Array.isArray(v)) return v.map((x) => condValue(type, x)).join(', ')
+  if (v === null || v === undefined || v === '') return '—'
+  if (type === 'SESSION_TIME' && typeof v === 'number') return fmtMs(v, { seconds: false })
+  return String(v)
+}
+
+/** One condition as a sentence: "Live role must be one of host — now: moderator · Not met yet". */
+function ConditionLine({ s }: { s: LeafState }) {
+  const win = s.window && s.window !== 'period' ? ` (${s.window}${s.window_n ? ' ' + s.window_n : ''})` : ''
+  return (
+    <li style={{ color: s.pass ? 'var(--ink)' : '#991b1b', marginBottom: 2 }}>
+      <strong>{s.pass ? '✓' : '✗'}</strong> {COND_NAME[s.type] || s.type}
+      {win} must be {OP_TEXT[s.op] || s.op} <strong>{condValue(s.type, s.required)}</strong> — now: <strong>{condValue(s.type, s.actual)}</strong>
+      {s.pass ? <span className="muted"> · met</span> : <> · <strong>not met yet</strong>{s.reason ? ` (${reasonText(s.reason)})` : ''}</>}
+    </li>
+  )
 }
 
 type DaySummary = { day: string; label: string; live_ms: number; added: Record<string, number>; count: number }
@@ -871,6 +964,9 @@ function RewardsUser() {
         <Link to={`/live-time/users/${id}`} className="muted" style={{ fontSize: 13 }}>
           Live time →
         </Link>
+        <a href="#time-reset" className="muted" style={{ fontSize: 13 }}>
+          Testing: clear time ↓
+        </a>
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => void reevaluate()}>
           Re-evaluate now
         </Button>
@@ -899,8 +995,14 @@ function RewardsUser() {
                 <span className="muted" style={{ fontSize: 12 }}>
                   {c.period_kind} · {c.period_key} · {c.roles.join('/')} · {c.mode_rule} · {c.delivery}
                 </span>
-                <StatusPill status={c.eligible ? 'added' : 'expired'} label={c.eligible ? 'Eligible' : c.reason || 'Not eligible'} />
+                <StatusPill status={c.eligible ? 'added' : 'expired'} label={c.eligible ? 'Eligible' : 'Not eligible'} />
               </div>
+              {!c.eligible ? (
+                <div style={{ fontSize: 12, marginTop: 4, color: '#991b1b' }}>
+                  Not met yet: <strong>{reasonText(c.reason) || 'see conditions below'}</strong>
+                  {c.reason === 'TIME_NOT_REACHED' && c.next_threshold_ms ? ` — ${fmtMs(c.remaining_ms, { seconds: false })} more live time needed for the next level.` : ''}
+                </div>
+              ) : null}
               <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
                 Verified {fmtMs(c.verified_ms, { seconds: false })}
                 {c.next_threshold_ms ? (
@@ -926,24 +1028,27 @@ function RewardsUser() {
                     }}
                   >
                     {fmtMs(l.threshold_ms, { seconds: false })} → {l.amount} {l.asset}
-                    {l.paid ? ' ✓' : l.reached ? ' · pending' : ''}
+                    {l.paid ? ' ✓ paid' : l.reached ? ' · reached, pending' : ` · needs ${fmtMs(Math.max(0, l.threshold_ms - c.verified_ms), { seconds: false })} more`}
                   </span>
                 ))}
               </div>
-              {c.conditions?.length ? (
-                <ul style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 12 }}>
-                  {c.conditions.map((s, i) => (
-                    <li key={i} style={{ color: s.pass ? 'var(--ink)' : '#991b1b' }}>
-                      {s.type} {s.op} {String(s.required)} (actual {String(s.actual)}) {s.window !== 'period' ? `· ${s.window}${s.window_n ? ' ' + s.window_n : ''}` : ''} — {s.pass ? 'pass' : s.reason}
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
+              <div style={{ fontSize: 12, marginTop: 6 }}>
+                <span className="muted">Conditions:</span>
+                {c.conditions?.length ? (
+                  <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                    {c.conditions.map((s, i) => (
+                      <ConditionLine key={i} s={s} />
+                    ))}
+                  </ul>
+                ) : (
+                  <span className="muted"> {c.reason === 'ROLE_NOT_ALLOWED' || c.reason === 'MODE_NOT_ALLOWED' ? 'not checked — the role / live-type rule already fails' : 'none besides time, role and live type — all met'}</span>
+                )}
+              </div>
               {c.pending?.length ? (
                 <ul style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 12 }}>
                   {c.pending.map((p) => (
                     <li key={p.threshold_ms}>
-                      {fmtMs(p.threshold_ms, { seconds: false })} · {p.status} {p.reason ? `(${p.reason})` : ''} · reached {fmtClock(p.reached_at)}
+                      {fmtMs(p.threshold_ms, { seconds: false })} · {p.status} {p.reason ? `(${reasonText(p.reason)})` : ''} · reached {fmtClock(p.reached_at)}
                       {p.next_eval_at ? ` · retry ${fmtClock(p.next_eval_at)}` : ''}
                       {p.deadline ? ` · deadline ${fmtClock(p.deadline)}` : ''}
                     </li>
@@ -952,6 +1057,84 @@ function RewardsUser() {
               ) : null}
             </div>
           ))
+        )}
+      </Card>
+
+      <Card title="Live sessions · last 7 days">
+        <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
+          Every live this host did, as the time ledger recorded it, and what each campaign made of it. This is the record to check when a host ends a live and asks why there was no reward.
+        </p>
+        {!ex.sessions?.length ? (
+          <p className="muted">No live sessions in the last 7 days.</p>
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>When</th>
+                <th>Role · type</th>
+                <th>Live time</th>
+                <th>Counted for rewards</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ex.sessions.map((s) => (
+                <tr key={s.key}>
+                  <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                    {s.day}
+                    <br />
+                    {fmtClock(s.start)} → {s.open ? <StatusPill status="added" label="live now" /> : fmtClock(s.end)}
+                    <br />
+                    <span className="muted">room #{s.room_id}</span>
+                  </td>
+                  <td style={{ fontSize: 12 }}>
+                    {s.role || '—'} · {s.mode || '—'}
+                    {s.historical ? (
+                      <>
+                        <br />
+                        <span className="muted">before policy start</span>
+                      </>
+                    ) : null}
+                  </td>
+                  <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                    {fmtMs(s.live_ms + s.reset_ms)}
+                    {s.reset_ms ? (
+                      <>
+                        <br />
+                        <span style={{ color: '#991b1b' }}>−{fmtMs(s.reset_ms)} cleared by reset</span>
+                      </>
+                    ) : null}
+                  </td>
+                  <td style={{ fontSize: 12 }}>
+                    {s.campaigns.length === 0 ? (
+                      <span className="muted">no active campaign</span>
+                    ) : (
+                      s.campaigns.map((c) => (
+                        <div key={c.campaign_id} style={{ marginBottom: 3 }}>
+                          <strong>{c.campaign}</strong>{' '}
+                          {c.counts ? (
+                            <>
+                              <span style={{ color: 'var(--accent-hover)' }}>✓ {fmtMs(c.counted_ms)} counted</span>
+                              {c.per_session ? (
+                                <span className="muted">
+                                  {' '}
+                                  · this session {c.reached_ms.length ? `completed ${c.reached_ms.map((m) => fmtMs(m, { seconds: false })).join(', ')}` : 'completed no level'}
+                                  {c.next_threshold_ms ? ` · next ${fmtMs(c.next_threshold_ms, { seconds: false })}` : ''}
+                                </span>
+                              ) : (
+                                <span className="muted"> · added to the {c.period_kind} total</span>
+                              )}
+                            </>
+                          ) : (
+                            <span style={{ color: '#991b1b' }}>✗ not counted — {reasonText(c.why)}</span>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
       </Card>
 
@@ -1055,10 +1238,11 @@ function TimeResetCard({ userId, today, resets, onChanged }: { userId: string; t
   }
 
   return (
-    <Card title="Clear counted time (rewards only)">
+    <div id="time-reset">
+    <Card title="Testing tool · Clear counted time (rewards only)">
       <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
-        Use when a host's live time on a day must not count towards rewards — the count restarts from that point. Today clears from the day start until now; a past day clears the whole day. The live-time
-        ledger is untouched and rewards already paid stay paid (reverse those from the payout page).
+        Administrator-only, for testing a policy: the host's live time on the chosen day stops counting towards rewards, so the count restarts from that point and levels can be earned again. Hosts never see
+        or use this. Today clears from the day start until now; a past day clears the whole day. The live-time ledger is untouched and rewards already paid stay paid (reverse those from the payout page).
       </p>
       <form onSubmit={(e) => void submit(e)} style={{ display: 'grid', gridTemplateColumns: 'minmax(160px, 200px) 1fr auto', gap: 10, alignItems: 'end' }}>
         <Field label="Business day">
@@ -1114,6 +1298,7 @@ function TimeResetCard({ userId, today, resets, onChanged }: { userId: string; t
         </table>
       ) : null}
     </Card>
+    </div>
   )
 }
 

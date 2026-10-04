@@ -452,6 +452,130 @@ type Explain struct {
 	Progress   []store.RewardProgress  `json:"progress"`
 	Thresholds []store.RewardThreshold `json:"thresholds"`
 	Recent     []LedgerView            `json:"recent"`
+	// Sessions: one record per live session in the last 7 days — what it
+	// counted for, and why not, per active campaign. Newest first.
+	Sessions []SessionRecord `json:"sessions"`
+}
+
+// SessionRecord is the debugger's answer to "the host just ended a live:
+// did that time count, and for which reward?".
+type SessionRecord struct {
+	Key        string            `json:"key"`
+	RoomID     int64             `json:"room_id,string"`
+	Role       string            `json:"role"`
+	Mode       string            `json:"mode"` // audio | video | mixed
+	Day        string            `json:"day"`
+	Start      time.Time         `json:"start"`
+	End        time.Time         `json:"end"`
+	Open       bool              `json:"open"`
+	Historical bool              `json:"historical"`
+	LiveMs     int64             `json:"live_ms"`      // verified time as the ledger recorded it
+	ResetMs    int64             `json:"reset_ms"`     // removed by an operator reset
+	Campaigns  []SessionCampaign `json:"campaigns"`
+}
+
+// SessionCampaign: how one campaign saw this session.
+type SessionCampaign struct {
+	CampaignID int64   `json:"campaign_id,string"`
+	Campaign   string  `json:"campaign"`
+	PeriodKind string  `json:"period_kind"`
+	Counts     bool    `json:"counts"`
+	Why        string  `json:"why,omitempty"` // reason code when it does not count
+	CountedMs  int64   `json:"counted_ms"`
+	// Reached: levels this session alone completed — filled when the
+	// campaign judges one session at a time (session period or single-session
+	// time rule). For accumulating campaigns the session adds CountedMs to
+	// the period total shown in the eligibility card.
+	PerSession bool    `json:"per_session"`
+	Reached    []int64 `json:"reached_ms"`
+	NextMs     int64   `json:"next_threshold_ms"`
+}
+
+func (s *Service) sessionRecords(snap *TimeSnapshot, cal livetime.Calendar, at time.Time) []SessionRecord {
+	type acc struct {
+		rec    SessionRecord
+		pieces []piece
+		modes  map[int16]bool
+	}
+	byKey := map[string]*acc{}
+	var order []string
+	for _, p := range snap.Pieces {
+		a, ok := byKey[p.SessionKey]
+		if !ok {
+			a = &acc{rec: SessionRecord{Key: p.SessionKey, RoomID: p.RoomID, Role: roleName(p.Role), Start: snap.SessionStart[p.SessionKey], End: snap.SessionEnd[p.SessionKey], Historical: p.Historical}, modes: map[int16]bool{}}
+			a.rec.Day = cal.DayOf(a.rec.Start).String()
+			byKey[p.SessionKey] = a
+			order = append(order, p.SessionKey)
+		}
+		a.pieces = append(a.pieces, p)
+		a.modes[p.Mode] = true
+		a.rec.LiveMs += p.Ms
+		a.rec.Open = a.rec.Open || p.Open
+	}
+	// Sessions wholly removed by a reset still deserve a row.
+	for k := range snap.ResetBySession {
+		if _, ok := byKey[k]; ok {
+			continue
+		}
+		a := &acc{rec: SessionRecord{Key: k, Start: snap.SessionStart[k], End: snap.SessionEnd[k]}, modes: map[int16]bool{}}
+		a.rec.Day = cal.DayOf(a.rec.Start).String()
+		byKey[k] = a
+		order = append(order, k)
+	}
+	active := s.set.ActiveCampaigns(at)
+	out := make([]SessionRecord, 0, len(order))
+	for _, k := range order {
+		a := byKey[k]
+		a.rec.ResetMs = snap.ResetBySession[k]
+		switch {
+		case len(a.modes) > 1:
+			a.rec.Mode = "mixed"
+		case a.modes[ModeAudio]:
+			a.rec.Mode = "audio"
+		case a.modes[ModeVideo]:
+			a.rec.Mode = "video"
+		}
+		a.rec.Campaigns = make([]SessionCampaign, 0, len(active))
+		for _, cid := range active {
+			v := s.set.Current(cid, at)
+			if v == nil {
+				continue
+			}
+			sc := SessionCampaign{CampaignID: cid, Campaign: v.Campaign.Name, PeriodKind: v.PeriodKind,
+				PerSession: v.PeriodKind == PeriodSession || v.TimeRequirement == TimeSingleSession}
+			for _, p := range a.pieces {
+				if qualifies(v, p) {
+					sc.CountedMs += p.Ms
+				}
+			}
+			switch {
+			case sc.CountedMs > 0 && (v.TimeRequirement != TimeAccumulatedMinSes || v.MinSessionMs <= 0 || sc.CountedMs >= v.MinSessionMs):
+				sc.Counts = true
+			case len(a.pieces) == 0:
+				sc.Why = "TIME_RESET"
+			case a.pieces[0].Historical && !v.IncludeHistorical:
+				sc.Why = ReasonHistoricalExcluded
+			case !v.roleAllowed(a.pieces[0].Role):
+				sc.Why = ReasonRoleNotAllowed
+			case sc.CountedMs == 0:
+				sc.Why = ReasonModeNotAllowed
+			default:
+				sc.Why = ReasonMinSessionNotMet
+				sc.CountedMs = 0
+			}
+			if sc.Counts && sc.PerSession {
+				sc.Reached = v.ReachedThresholds(0, sc.CountedMs)
+				sc.NextMs = v.NextThreshold(sc.CountedMs)
+			}
+			if sc.Reached == nil {
+				sc.Reached = []int64{}
+			}
+			a.rec.Campaigns = append(a.rec.Campaigns, sc)
+		}
+		out = append(out, a.rec)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Start.After(out[j].Start) })
+	return out
 }
 
 type SnapshotView struct {
@@ -486,6 +610,10 @@ func (s *Service) ExplainUser(ctx context.Context, userID int64, now time.Time) 
 		for k, st := range snap.SessionStart {
 			ex.Snapshot.Sessions[k] = local(cal, st) + " → " + local(cal, snap.SessionEnd[k])
 		}
+		ex.Sessions = s.sessionRecords(snap, cal, at)
+	}
+	if ex.Sessions == nil {
+		ex.Sessions = []SessionRecord{}
 	}
 	ex.Progress, _ = s.st.RewardProgressForUser(ctx, userID)
 	ex.Thresholds, _ = s.st.RewardThresholdsForUser(ctx, userID, at.AddDate(0, 0, -30), at, 200)

@@ -33,6 +33,8 @@ type TimeSnapshot struct {
 	// (reward_time_resets); ResetMs is how much verified time they removed.
 	Resets  []store.RewardTimeReset
 	ResetMs int64
+	// ResetBySession: ms removed per session key (debugger per-session records).
+	ResetBySession map[string]int64
 }
 
 // piece is the part of one segment that falls inside one business day.
@@ -102,15 +104,21 @@ func (s *TimeSnapshot) applyResets(resets []store.RewardTimeReset) {
 		return
 	}
 	s.Resets = resets
+	s.ResetBySession = map[string]int64{}
 	out := make([]piece, 0, len(s.Pieces)+len(resets)) // a split yields two pieces; never write over unread input
 	for _, p := range s.Pieces {
 		parts := []piece{p}
+		var removed int64
 		for _, r := range resets {
 			var next []piece
 			for _, q := range parts {
-				next = append(next, cutPiece(q, r.FromAt, r.ToAt, &s.ResetMs)...)
+				next = append(next, cutPiece(q, r.FromAt, r.ToAt, &removed)...)
 			}
 			parts = next
+		}
+		if removed > 0 {
+			s.ResetMs += removed
+			s.ResetBySession[p.SessionKey] += removed
 		}
 		out = append(out, parts...)
 	}
