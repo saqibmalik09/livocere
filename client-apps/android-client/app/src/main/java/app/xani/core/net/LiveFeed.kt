@@ -161,6 +161,14 @@ object LiveFeed {
     private var job: Job? = null
 
     /**
+     * Which connection the flows belong to. A cancelled stream finishes after its
+     * replacement has started, so it only clears [connected] while it is still the
+     * current one — otherwise a re-dial would report itself down right after
+     * coming up.
+     */
+    private var generation = 0
+
+    /**
      * Keeps the connection open for as long as the calling coroutine lives.
      * Suspends until cancelled.
      */
@@ -177,6 +185,13 @@ object LiveFeed {
         synchronized(lock) {
             holders++
             if (job?.isActive == true) return
+            launchStream()
+        }
+    }
+
+    private fun launchStream() {
+        synchronized(lock) {
+            val gen = ++generation
             job = scope.launch {
                 try {
                     Xani.profile.stream(
@@ -206,9 +221,27 @@ object LiveFeed {
                         onGifting = { _gifting.tryEmit(it) },
                     )
                 } finally {
-                    _connected.value = false
+                    synchronized(lock) { if (gen == generation) _connected.value = false }
                 }
             }
+        }
+    }
+
+    /**
+     * Drops the socket and dials again for whoever is signed in now.
+     *
+     * The stream carries the account in its bearer, so an account switch has to
+     * re-dial: otherwise every push — profile, balance, chat, calls — still
+     * belongs to the account the user just left. Holders keep their
+     * subscriptions; the first frame of the new connection is the new account's
+     * profile.
+     */
+    fun restart() {
+        synchronized(lock) {
+            job?.cancel()
+            job = null
+            _connected.value = false
+            if (holders > 0) launchStream()
         }
     }
 

@@ -17,19 +17,25 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 @Immutable
 data class Brand(
+    /** Shown everywhere the product is named, including the splash wordmark. */
     val name: String,
-    val wordmark: String,
     val tagline: String,
     /** Absolute URL of the dashboard logo; empty = draw the built-in mark. */
     val logoUrl: String = "",
+    /**
+     * Lowercase, url-safe handle for links and file names. Comes from the build
+     * and never from the dashboard: it is baked into shared links and the deep
+     * link scheme, and a rename must not break links already in the wild.
+     */
+    val slug: String = "app",
 ) {
     companion object {
         fun fromBuildConfig(): Brand {
             val name = BuildConfig.APP_NAME.ifBlank { "App" }
             return Brand(
                 name = name,
-                wordmark = BuildConfig.APP_WORDMARK.ifBlank { name.lowercase() },
                 tagline = BuildConfig.APP_TAGLINE,
+                slug = BuildConfig.APP_WORDMARK.ifBlank { name }.lowercase(),
             )
         }
     }
@@ -60,13 +66,13 @@ object BrandStore {
     fun learn(name: String, tagline: String, logoUrl: String) {
         val n = name.trim()
         val next = Brand(
+            // Spelled exactly as the dashboard typed it: a white-label owner's
+            // capitals are part of their brand, and the wordmark on the splash
+            // is that same name, not a second spelling of it.
             name = n.ifBlank { build.name },
-            // A dashboard rename renames the wordmark too, spelled exactly as it
-            // was typed: a white-label owner's capitals are part of the brand.
-            // An unchanged name keeps the build's styled wordmark.
-            wordmark = if (n.isBlank() || n == build.name) build.wordmark else n,
             tagline = tagline.trim(),
             logoUrl = logoUrl,
+            slug = build.slug,
         )
         if (next != _brand.value) _brand.value = next
         _fromServer.value = true
@@ -83,7 +89,7 @@ object BrandStore {
     }
 }
 
-val LocalBrand = staticCompositionLocalOf { Brand("App", "app", "") }
+val LocalBrand = staticCompositionLocalOf { Brand("App", "") }
 
 object LaunchTiming {
     /** Branding time is dead time; the build can shorten it to zero. */

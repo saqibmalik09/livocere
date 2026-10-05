@@ -112,7 +112,7 @@ internal fun ProfileShareScreen(
         saving = true
         scope.launch {
             val bitmap = runCatching { card.toImageBitmap().asAndroidBitmap() }.getOrNull()
-            val name = "${brand.wordmark}-${snapshot.username.ifBlank { "profile" }}-${System.currentTimeMillis()}.png"
+            val name = "${brand.slug}-${snapshot.username.ifBlank { "profile" }}-${System.currentTimeMillis()}.png"
             val ok = bitmap != null && saveToGallery(context, bitmap, name)
             saving = false
             onToast(copy.t(if (ok) Copy.ProfileShareSaved else Copy.ProfileShareSaveFailed))

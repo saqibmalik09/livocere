@@ -885,7 +885,7 @@ internal fun NewGroupScreen(
     val people = inbox.chats.filter { !it.group && (q.isBlank() || it.name.contains(q, true) || it.handle.contains(q, true)) }
     val brand = LocalBrand.current
     val nextId = (inbox.chats.maxOfOrNull { it.id } ?: 0) + 1
-    val link = "https://${brand.wordmark}.app/g/$nextId"
+    val link = "https://${brand.slug}.app/g/$nextId"
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     Column(
         Modifier

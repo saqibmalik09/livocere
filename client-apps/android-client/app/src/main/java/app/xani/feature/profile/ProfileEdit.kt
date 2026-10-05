@@ -190,7 +190,7 @@ internal fun ProfileEditScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         XaniText(
-                            "${brand.wordmark.lowercase()}.app/@$username",
+                            "${brand.slug}.app/@$username",
                             Type.Caption,
                             color = ProfileTokens.Sub,
                             fontSizeOverride = 13f,
@@ -204,7 +204,7 @@ internal fun ProfileEditScreen(
                                     cm?.setPrimaryClip(
                                         ClipData.newPlainText(
                                             "link",
-                                            "${brand.wordmark.lowercase()}.app/@$username",
+                                            "${brand.slug}.app/@$username",
                                         ),
                                     )
                                     copied = true

@@ -253,7 +253,7 @@ internal fun ProfileDrawer(
 
             Box(Modifier.fillMaxWidth().height(rdp(1)).background(ProfileTokens.Hairline))
             XaniText(
-                copy.t(Copy.ProfileVersion, "app" to brand.wordmark.lowercase()),
+                copy.t(Copy.ProfileVersion, "app" to brand.name),
                 Type.Micro,
                 color = Color(0xFFCCCCCC),
                 fontSizeOverride = 11f,

@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -80,7 +81,12 @@ internal fun AccountSwitcherSheet(
     val auth by Xani.session.state.collectAsState()
     val activeId = (auth as? AuthState.SignedIn)?.user?.id ?: 0L
     val switchError by Xani.session.switchError.collectAsState()
+    val switching by Xani.session.switching.collectAsState()
     var choosing by remember { mutableStateOf(false) }
+    // The row the user tapped. The sheet stays up until the server has agreed,
+    // so a refused switch shows its reason here instead of closing onto the
+    // account the user was trying to leave.
+    var requested by remember { mutableLongStateOf(0L) }
 
     val screenPx = with(LocalDensity.current) {
         LocalConfiguration.current.screenHeightDp.dp.toPx()
@@ -172,6 +178,21 @@ internal fun AccountSwitcherSheet(
         target = SheetRest
     }
 
+    // A switch has come back from the server. Only a switch that took effect
+    // closes the sheet, and it leaves the same way a swipe does; one the server
+    // refused stays up, with the account the user is still on marked active and
+    // the reason above the list.
+    LaunchedEffect(requested, switching, activeId) {
+        if (requested == 0L || switching != 0L) return@LaunchedEffect
+        if (activeId != requested) {
+            requested = 0L
+            return@LaunchedEffect
+        }
+        closing = true
+        dragging = false
+        target = SheetMin
+    }
+
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         Box(
             Modifier
@@ -230,9 +251,14 @@ internal fun AccountSwitcherSheet(
                     accounts = accounts,
                     activeId = activeId,
                     switchError = switchError,
+                    pendingId = requested,
                     onSwitch = { id ->
-                        if (id != activeId) Xani.session.switchTo(id)
-                        onClose()
+                        if (id == activeId) {
+                            onClose()
+                        } else if (requested == 0L) {
+                            requested = id
+                            Xani.session.switchTo(id)
+                        }
                     },
                     onRemove = { id ->
                         Xani.session.removeAccount(id)
@@ -251,6 +277,7 @@ private fun ColumnScope.AccountsPane(
     accounts: List<SavedAccount>,
     activeId: Long,
     switchError: String,
+    pendingId: Long,
     onSwitch: (Long) -> Unit,
     onRemove: (Long) -> Unit,
     onAdd: () -> Unit,
@@ -282,6 +309,8 @@ private fun ColumnScope.AccountsPane(
             AccountRow(
                 account = account,
                 active = account.userId == activeId,
+                pending = account.userId == pendingId,
+                enabled = pendingId == 0L,
                 onClick = { onSwitch(account.userId) },
                 onRemove = { onRemove(account.userId) },
             )
@@ -373,6 +402,8 @@ private fun SwitcherAction(
 private fun AccountRow(
     account: SavedAccount,
     active: Boolean,
+    pending: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -386,7 +417,7 @@ private fun AccountRow(
                 if (active) ProfileTokens.Accent.copy(alpha = 0.35f) else ProfileTokens.Hairline,
                 RoundedCornerShape(rdp(12)),
             )
-            .pressable(onClick = onClick)
+            .then(if (enabled) Modifier.pressable(onClick = onClick) else Modifier)
             .padding(horizontal = rdp(12), vertical = rdp(10)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -425,13 +456,22 @@ private fun AccountRow(
                 fontSizeOverride = 12f,
             )
         }
-        if (active) {
-            XaniText("✓", Type.LabelBold, color = ProfileTokens.Accent, fontSizeOverride = 16f)
-        } else {
-            Box(
+        when {
+            // While the server is being asked, the row says so: the switch is a
+            // round trip and a silent row reads as an ignored tap.
+            pending -> XaniText(
+                "Switching…",
+                Type.Caption,
+                color = ProfileTokens.Accent,
+                fontSizeOverride = 11f,
+            )
+
+            active -> XaniText("✓", Type.LabelBold, color = ProfileTokens.Accent, fontSizeOverride = 16f)
+
+            else -> Box(
                 Modifier
                     .clip(RoundedCornerShape(rdp(8)))
-                    .pressable(onClick = onRemove)
+                    .then(if (enabled) Modifier.pressable(onClick = onRemove) else Modifier)
                     .padding(horizontal = rdp(8), vertical = rdp(6)),
             ) {
                 XaniText("Remove", Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 11f)
