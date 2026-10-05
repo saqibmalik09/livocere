@@ -149,7 +149,7 @@ object Xani {
             CrashLog.install(app)
             deviceKey = DeviceIdentity.key(app)
             google = googleProvider
-            api = ApiClient(baseUrl = baseUrl(), userAgent = userAgent(), appVersion = BuildConfig.VERSION_NAME.trim())
+            api = ApiClient(baseUrl = baseUrl(), userAgent = userAgent(), appVersion = AppGate.version)
             session = SessionManager(app, api)
             api.tokens = session
             ProfileStore.attach(app)
@@ -174,5 +174,5 @@ object Xani {
     private fun baseUrl(): String = BuildConfig.API_BASE_URL.trim().trimEnd('/')
 
     private fun userAgent(): String =
-        "${BuildConfig.APP_NAME}/${BuildConfig.VERSION_NAME} (Android; ${DeviceIdentity.model})"
+        "${BuildConfig.APP_NAME}/${AppGate.version} (Android; ${DeviceIdentity.model})"
 }

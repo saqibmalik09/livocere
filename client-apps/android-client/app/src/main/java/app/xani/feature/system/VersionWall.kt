@@ -92,6 +92,15 @@ private fun BlockSheet(message: String, whatsapp: String) {
                 align = TextAlign.Center,
             )
 
+            // The build that was turned off. Support asks for it first, and a
+            // walled user cannot reach the drawer to read it anywhere else.
+            XaniText(
+                text = "Version ${AppGate.version}",
+                style = Type.Micro,
+                color = Colors.Hint,
+                align = TextAlign.Center,
+            )
+
             if (digits.isNotEmpty()) {
                 Spacer(Modifier.height(rdp(4)))
                 PrimaryCta(

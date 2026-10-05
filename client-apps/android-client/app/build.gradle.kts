@@ -43,6 +43,38 @@ val syncedBrand: Map<String, String> = run {
         }
 }
 
+/**
+ * The version this build reports and shows: `-PAPP_VERSION=9.1.2`, or
+ * `APP_VERSION` in the environment, falling back to gradle.properties.
+ *
+ * It is one string with three jobs, which is why it is set in one place: the
+ * drawer prints it, `X-App-Version` reports it, and the dashboard's App
+ * versions table gates on it. A build whose reported version is not the one
+ * typed on the dashboard cannot be turned off.
+ */
+val appVersion = brand("APP_VERSION", "1.0.0").trim()
+
+/**
+ * One ascending integer from the version, three digits per segment: 9.1.2 is
+ * 9_001_002. Installs are ordered on this, so it has to be monotonic — which it
+ * is as long as minor and patch stay under 1000, checked below.
+ */
+fun versionCodeOf(name: String): Int {
+    val p = name.split('.')
+    return p[0].toInt() * 1_000_000 + p[1].toInt() * 1_000 + p[2].toInt()
+}
+
+// `major.minor.patch` only. Checked here rather than trusted, because a loose
+// string would produce a version code that silently goes backwards and an APK
+// that then refuses to install over the last one. `matches` spans the whole
+// string, so no anchors are needed.
+if (!Regex("""\d{1,4}\.\d{1,3}\.\d{1,3}""").matches(appVersion)) {
+    throw GradleException(
+        "APP_VERSION must be major.minor.patch (for example 9.1.2), got \"$appVersion\". " +
+            "Pass it as -PAPP_VERSION=9.1.2 or set it in gradle.properties.",
+    )
+}
+
 val rtcEnabled = brand("XANI_RTC", "0") == "1"
 val googleWebClientIdDebug = brand("GOOGLE_WEB_CLIENT_ID", "")
 val googleWebClientIdRelease = brand("GOOGLE_WEB_CLIENT_ID_RELEASE", googleWebClientIdDebug)
@@ -55,8 +87,8 @@ android {
         applicationId = brand("APP_ID", "app.xani")
         minSdk = 26
         targetSdk = 37
-        versionCode = 30
-        versionName = "30.0.0"
+        versionCode = versionCodeOf(appVersion)
+        versionName = appVersion
 
         val appName = brand("APP_NAME", "App")
         resValue("string", "app_name", appName)

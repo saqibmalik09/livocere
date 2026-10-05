@@ -40,6 +40,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import app.xani.core.net.AppGate
 import app.xani.core.net.Xani
 import app.xani.i18n.Copy
 import app.xani.ui.brand.LocalBrand
@@ -253,7 +254,7 @@ internal fun ProfileDrawer(
 
             Box(Modifier.fillMaxWidth().height(rdp(1)).background(ProfileTokens.Hairline))
             XaniText(
-                copy.t(Copy.ProfileVersion, "app" to brand.name),
+                copy.t(Copy.ProfileVersion, "app" to brand.name, "version" to AppGate.version),
                 Type.Micro,
                 color = Color(0xFFCCCCCC),
                 fontSizeOverride = 11f,

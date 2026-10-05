@@ -1,6 +1,7 @@
 package app.xani.core.net
 
 import androidx.compose.runtime.Immutable
+import app.xani.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +28,15 @@ import kotlinx.coroutines.launch
  */
 object AppGate {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /**
+     * This build's version, set at build time with `-PAPP_VERSION`.
+     *
+     * The single spelling of it: reported in `X-App-Version`, gated on by the
+     * dashboard's App versions table, and printed in the profile drawer — so
+     * what a user reads out loud is exactly the row an admin has to find.
+     */
+    val version: String = BuildConfig.VERSION_NAME.trim()
 
     @Immutable
     data class Block(val message: String, val whatsapp: String)

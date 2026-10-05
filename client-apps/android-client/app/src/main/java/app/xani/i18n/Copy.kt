@@ -2004,7 +2004,7 @@ private val En = mapOf(
     Copy.RolesActions to "Actions",
     Copy.ProfileSupportLegal to "Support & Legal",
     Copy.ProfileLocationContacts to "Location & Contacts",
-    Copy.ProfileVersion to "{app} v1.0.0",
+    Copy.ProfileVersion to "{app} v{version}",
     Copy.FeatureUnavailable to "This section is temporarily unavailable.",
     Copy.InboxChatOpenFail to "Couldn't open this chat. Please try again.",
     Copy.InboxOk to "OK",
