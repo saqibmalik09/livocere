@@ -357,14 +357,14 @@ function SettingsBranding() {
                 className="brand-thumb brand-thumb-lg"
                 onClick={() => logoRef.current?.click()}
                 disabled={busy}
-                title="Square PNG, 512×512 or larger. Used on the splash, sign-in screens and notifications."
+                title="Square PNG, 512×512 or larger, transparent background. Used on the splash, sign-in screens, notifications, and as the phone's home-screen icon on the next app build."
               >
                 {logoUrl ? <img src={logoUrl} alt="" /> : <span>Click to set</span>}
               </button>
               <input
                 ref={logoRef}
                 type="file"
-                accept="image/png,image/jpeg,image/webp"
+                accept="image/png,image/jpeg"
                 hidden
                 onChange={(e) => void uploadBrand('logo', e.target.files?.[0] || null)}
               />

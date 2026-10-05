@@ -11,6 +11,10 @@ param([string]$ApiBase = $env:API_BASE_URL)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $out = Join-Path $root 'app\brand'
+$resDir = Join-Path $out 'res\drawable'
+$icon = Join-Path $resDir 'ic_launcher_foreground.png'
+$valuesDir = Join-Path $out 'res\values'
+$bgFile = Join-Path $valuesDir 'brand_launcher.xml'
 
 function Read-GradleProp([string]$key) {
     $file = Join-Path $root 'gradle.properties'
@@ -26,7 +30,8 @@ try {
     if (-not $ApiBase) { Write-Host 'sync-brand: no API_BASE_URL, keeping current brand'; exit 0 }
     $ApiBase = $ApiBase.TrimEnd('/')
 
-    $cfg = Invoke-RestMethod -Uri "$ApiBase/v1/config" -TimeoutSec 10
+    # Every endpoint answers inside a {statusCode, message, data} envelope.
+    $cfg = (Invoke-RestMethod -Uri "$ApiBase/v1/config" -TimeoutSec 10).data
     New-Item -ItemType Directory -Force $out | Out-Null
 
     $name = "$($cfg.app_name)".Trim()
@@ -34,17 +39,22 @@ try {
         # Properties escaping: backslash first, then the separators.
         $esc = $name.Replace('\', '\\').Replace('=', '\=').Replace(':', '\:')
         [IO.File]::WriteAllText((Join-Path $out 'brand.properties'), "APP_NAME=$esc`n", [Text.UTF8Encoding]::new($false))
-        Write-Host "sync-brand: launcher name '$name'"
+        Write-Host "sync-brand: home-screen name '$name'"
+    } else {
+        Write-Host 'sync-brand: dashboard app name is empty, keeping gradle.properties APP_NAME'
     }
 
-    $resDir = Join-Path $out 'res\drawable'
-    $icon = Join-Path $resDir 'ic_launcher_foreground.png'
+    # The logo is the launcher icon; a favicon is the fallback so a deployment
+    # that has only ever uploaded one still gets its own icon.
     $key = "$($cfg.logo_key)".Trim()
+    $source = 'logo'
+    if (-not $key) { $key = "$($cfg.favicon_key)".Trim(); $source = 'favicon' }
     $media = "$($cfg.media_base_url)".TrimEnd('/')
     if (-not $key -or -not $media) {
-        # Logo cleared on the dashboard: fall back to the shipped icon.
+        # Nothing uploaded on the dashboard: fall back to the shipped icon.
         if (Test-Path $icon) { Remove-Item $icon -Force }
-        Write-Host 'sync-brand: no dashboard logo, shipped launcher icon'
+        if (Test-Path $bgFile) { Remove-Item $bgFile -Force }
+        Write-Host 'sync-brand: no dashboard logo or favicon, keeping the shipped launcher icon'
         exit 0
     }
 
@@ -55,6 +65,7 @@ try {
     # so the logo is drawn at 66% on a transparent 432px canvas to stay whole.
     Add-Type -AssemblyName System.Drawing
     $src = [Drawing.Image]::FromFile($tmp)
+    $dim = "$($src.Width)x$($src.Height)"
     try {
         $edge = 432
         $box = [int]($edge * 0.66)
@@ -70,11 +81,27 @@ try {
         New-Item -ItemType Directory -Force $resDir | Out-Null
         $bmp.Save($icon, [Drawing.Imaging.ImageFormat]::Png)
         $bmp.Dispose()
+
+        # A logo on a solid plate (most uploads) has to sit on a plate of the
+        # same colour, or the launcher's circular mask shows the app's dark
+        # background in the corners around it. A transparent logo keeps the
+        # shipped colour.
+        $corner = ([Drawing.Bitmap]$src).GetPixel(1, 1)
+        New-Item -ItemType Directory -Force $valuesDir | Out-Null
+        if ($corner.A -gt 250) {
+            $hex = '{0:X2}{1:X2}{2:X2}' -f $corner.R, $corner.G, $corner.B
+            $xml = "<?xml version=`"1.0`" encoding=`"utf-8`"?>`n<resources>`n" +
+                "    <color name=`"brand_launcher_background`">#$hex</color>`n</resources>`n"
+            [IO.File]::WriteAllText($bgFile, $xml, [Text.UTF8Encoding]::new($false))
+            Write-Host "sync-brand: icon plate #$hex, taken from the logo"
+        } elseif (Test-Path $bgFile) {
+            Remove-Item $bgFile -Force
+        }
     } finally {
         $src.Dispose()
         Remove-Item $tmp -Force -ErrorAction SilentlyContinue
     }
-    Write-Host 'sync-brand: launcher icon from dashboard logo'
+    Write-Host "sync-brand: launcher icon from the dashboard $source ($dim source)"
 } catch {
     Write-Host "sync-brand: skipped ($($_.Exception.Message)); keeping current brand"
 }

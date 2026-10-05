@@ -143,7 +143,10 @@ object MediaConfig {
     /** Absolute URL for the product logo, or empty when unset. */
     fun logoUrl(): String = url(logoKey.ifEmpty { null })
 
-    private fun publishBrand() = BrandStore.learn(appName, tagline, logoUrl())
+    // Falls back to the favicon so a deployment that only ever uploaded one is
+    // still its own brand on screen, in the tray and on the home screen — the
+    // launcher sync and the notification icon resolve it the same way.
+    private fun publishBrand() = BrandStore.learn(appName, tagline, logoUrl().ifEmpty { faviconUrl() })
 
     /** The public link to a profile, or empty when the server has not said. */
     fun profileLink(username: String): String {

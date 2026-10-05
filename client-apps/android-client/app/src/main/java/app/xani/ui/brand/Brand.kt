@@ -50,9 +50,10 @@ object BrandStore {
         val n = name.trim()
         val next = Brand(
             name = n.ifBlank { build.name },
-            // A dashboard rename renames the wordmark too; an unchanged name keeps
-            // the build's styled wordmark.
-            wordmark = if (n.isBlank() || n == build.name) build.wordmark else n.lowercase(),
+            // A dashboard rename renames the wordmark too, spelled exactly as it
+            // was typed: a white-label owner's capitals are part of the brand.
+            // An unchanged name keeps the build's styled wordmark.
+            wordmark = if (n.isBlank() || n == build.name) build.wordmark else n,
             tagline = tagline.trim(),
             logoUrl = logoUrl,
         )
