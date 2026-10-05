@@ -39,13 +39,19 @@ func (h *handlers) brandingView() map[string]any {
 		"android_sha1_certs":      h.androidSHA1Certs(),
 		"android_assetlinks_path": "/.well-known/assetlinks.json",
 		"app_link_scheme":         h.appLinkScheme(),
+		// The debug build is a second app to Google: its own package and its own
+		// signing key, so its own Android OAuth client.
+		"android_debug_suffix":       h.settings.AndroidDebugSuffix(),
+		"android_debug_package_name": h.androidDebugPackage(),
+		"android_debug_sha1_certs":   h.androidDebugSHA1Certs(),
 		// Google sign-in. The web client is what the apps present as their
 		// audience; it is served on /v1/config, so rotating the Google project
 		// never needs a client release.
 		"google_enabled":           h.settings.GoogleEnabled(),
 		"google_web_client_id":     h.settings.GoogleWebClientID(),
-		"google_android_client_id": h.settings.GoogleAndroidClientID(),
-		"google_client_ids":        h.settings.GoogleClientIDs(),
+		"google_android_client_id":       h.settings.GoogleAndroidClientID(),
+		"google_android_debug_client_id": h.settings.GoogleAndroidDebugClientID(),
+		"google_client_ids":              h.settings.GoogleClientIDs(),
 		"fcm":                      push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
 		"firebase_web":             firebaseWebView(h.settings.FirebaseWebConfigJSON()),
 	}
@@ -86,6 +92,11 @@ type brandingPutReq struct {
 	// AndroidSHA1Certs is the same list in SHA-1 form, which is what a Google
 	// OAuth Android client takes. Same accepted shapes.
 	AndroidSHA1Certs any `json:"android_sha1_certs"`
+	// AndroidDebugSHA1Certs is the debug/sideload signing key's SHA-1.
+	AndroidDebugSHA1Certs any `json:"android_debug_sha1_certs"`
+	// AndroidDebugSuffix is what the debug build appends to the package name
+	// (AGP applicationIdSuffix, e.g. ".debug").
+	AndroidDebugSuffix *string `json:"android_debug_suffix"`
 	// AppLinkScheme is the custom URL scheme the APK registers (e.g. xani).
 	AppLinkScheme *string `json:"app_link_scheme"`
 	// GoogleEnabled is the Google-login kill switch.
@@ -97,6 +108,8 @@ type brandingPutReq struct {
 	// GoogleAndroidClientID is the Android OAuth client (package + SHA-1),
 	// recorded so a half-finished Google setup is visible on the dashboard.
 	GoogleAndroidClientID *string `json:"google_android_client_id"`
+	// GoogleAndroidDebugClientID is the debug build's Android OAuth client.
+	GoogleAndroidDebugClientID *string `json:"google_android_debug_client_id"`
 }
 
 // googleClientIDSuffix is the only shape Google issues. Checked so a truncated
@@ -330,6 +343,33 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 		}
 		h.settings.Put(settings.KeyAndroidSHA1Certs, raw)
 	}
+	if req.AndroidDebugSHA1Certs != nil {
+		certs, err := androidCerts(req.AndroidDebugSHA1Certs, parseAndroidSHA1Input, "invalid_sha1")
+		if err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		raw, _ := json.Marshal(certs)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyAndroidDebugSHA1Certs, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyAndroidDebugSHA1Certs, raw)
+	}
+	if req.AndroidDebugSuffix != nil {
+		suffix := strings.ToLower(strings.TrimSpace(*req.AndroidDebugSuffix))
+		if suffix != "" && !androidSuffixRe.MatchString(suffix) {
+			httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_suffix",
+				"Debug suffix must look like .debug — a dot, then lowercase letters, digits, dots or underscores."))
+			return
+		}
+		raw, _ := json.Marshal(suffix)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyAndroidDebugSuffix, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyAndroidDebugSuffix, raw)
+	}
 	if req.GoogleEnabled != nil {
 		raw, _ := json.Marshal(*req.GoogleEnabled)
 		if err := h.store.UpsertSetting(r.Context(), settings.KeyGoogleEnabled, raw); err != nil {
@@ -363,6 +403,19 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 			return
 		}
 		h.settings.Put(settings.KeyGoogleAndroidClientID, raw)
+	}
+	if req.GoogleAndroidDebugClientID != nil {
+		id, err := googleClientID(*req.GoogleAndroidDebugClientID, "debug Android client ID")
+		if err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		raw, _ := json.Marshal(id)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyGoogleAndroidDebugClientID, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyGoogleAndroidDebugClientID, raw)
 	}
 	if req.AppLinkScheme != nil {
 		scheme := strings.ToLower(strings.TrimSpace(*req.AppLinkScheme))

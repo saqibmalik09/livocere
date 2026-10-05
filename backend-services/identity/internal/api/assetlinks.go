@@ -28,6 +28,7 @@ var (
 	androidPackageRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$`)
 	sha256CertRe     = regexp.MustCompile(`(?i)^([0-9A-F]{2}:){31}[0-9A-F]{2}$`)
 	sha1CertRe       = regexp.MustCompile(`(?i)^([0-9A-F]{2}:){19}[0-9A-F]{2}$`)
+	androidSuffixRe  = regexp.MustCompile(`^\.[a-z0-9_.]{1,32}$`)
 )
 
 // assetLinks serves GET /.well-known/assetlinks.json (and /v1/public/assetlinks.json).
@@ -62,6 +63,20 @@ func (h *handlers) androidSHA256Certs() []string {
 // client. Nothing is verified against it.
 func (h *handlers) androidSHA1Certs() []string {
 	return normalizedCerts(h.settings.StringList(settings.KeyAndroidSHA1Certs), normalizeSHA1)
+}
+
+func (h *handlers) androidDebugSHA1Certs() []string {
+	return normalizedCerts(h.settings.StringList(settings.KeyAndroidDebugSHA1Certs), normalizeSHA1)
+}
+
+// androidDebugPackage is the applicationId a debug build installs under: the
+// release package plus the build's suffix. Empty when no package is set.
+func (h *handlers) androidDebugPackage() string {
+	pkg := strings.TrimSpace(h.settings.String(settings.KeyAndroidPackageName, ""))
+	if pkg == "" {
+		return ""
+	}
+	return pkg + h.settings.AndroidDebugSuffix()
 }
 
 func normalizedCerts(list []string, norm func(string) string) []string {

@@ -37,6 +37,14 @@ const (
 	// form Google Cloud accepts for an Android OAuth client. Recorded so the
 	// dashboard can show exactly what to paste there.
 	KeyAndroidSHA1Certs = "android.sha1_certs" // JSON array of colon-hex SHA-1 fingerprints
+	// KeyAndroidDebugSHA1Certs is the debug/sideload signing key. Google issues
+	// one Android OAuth client per package + fingerprint, so a debug build
+	// (different suffix, different key) needs its own entry or sign-in fails on
+	// it while release works.
+	KeyAndroidDebugSHA1Certs = "android.debug_sha1_certs"
+	// KeyAndroidDebugSuffix is what the debug build appends to the package name
+	// (AGP applicationIdSuffix). Dashboard-set so the suffix is not guessed.
+	KeyAndroidDebugSuffix = "android.debug_suffix"
 	// KeyAppLinkScheme is the custom URL scheme the APK registers (e.g. "xani").
 	// Web landings use it to open the installed app without baking the website host.
 	KeyAppLinkScheme = "android.app_link_scheme"
@@ -53,6 +61,9 @@ const (
 	// but it must exist in the same Google project, so it is recorded here to
 	// make a missing one visible instead of a silent sign-in failure.
 	KeyGoogleAndroidClientID = "auth.google_android_client_id"
+	// KeyGoogleAndroidDebugClientID is the Android OAuth client for the debug
+	// build's package + signing key.
+	KeyGoogleAndroidDebugClientID = "auth.google_android_debug_client_id"
 	// KeyFCMCredentials holds the Firebase service-account JSON (or a multi-
 	// account wrapper). Rotated from the admin API / dashboard — not a file.
 	KeyFCMCredentials = "push.fcm_credentials"
@@ -224,6 +235,14 @@ func (c *Cache) GoogleWebClientID() string { return c.str(KeyGoogleWebClientID, 
 
 // GoogleAndroidClientID is the Android OAuth client, recorded for the dashboard.
 func (c *Cache) GoogleAndroidClientID() string { return c.str(KeyGoogleAndroidClientID, "") }
+
+// GoogleAndroidDebugClientID is the same for the debug build.
+func (c *Cache) GoogleAndroidDebugClientID() string {
+	return c.str(KeyGoogleAndroidDebugClientID, "")
+}
+
+// AndroidDebugSuffix is what the debug build appends to the package name.
+func (c *Cache) AndroidDebugSuffix() string { return c.str(KeyAndroidDebugSuffix, ".debug") }
 
 // GoogleClientIDs returns allowed OAuth audiences: the dashboard's web client
 // first (so pasting it once is enough to sign in), then any extra audiences,

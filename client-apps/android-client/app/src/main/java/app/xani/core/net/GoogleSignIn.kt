@@ -40,6 +40,9 @@ class CredentialGoogleSignIn(
         get() = clientId().isNotEmpty()
 
     override suspend fun idToken(context: Context): GoogleTokenResult {
+        // Re-read the dashboard's client id first: a key rotated a minute ago has
+        // to work on this tap, not after the config cache window.
+        MediaConfig.freshen()
         val webClientId = clientId()
         if (webClientId.isEmpty()) {
             return GoogleTokenResult.Failed("Google sign-in isn't set up yet. Use your email.")
@@ -61,7 +64,17 @@ class CredentialGoogleSignIn(
                 is Attempt.HardFail -> return GoogleTokenResult.Failed(got.message)
                 is Attempt.NoCredential -> {
                     lastMessage = got.message
-                    Log.w(TAG, "no credential (attempt ${attempt + 1}/$COLD_RETRIES)")
+                    // Google reports an unregistered package/signing key the same
+                    // way it reports "no account on the device", so log what this
+                    // build actually is: the two values a Google Android OAuth
+                    // client is keyed on. `adb logcat -s GoogleSignIn` then says
+                    // exactly what to register, instead of leaving a dead button.
+                    Log.w(
+                        TAG,
+                        "no credential (attempt ${attempt + 1}/$COLD_RETRIES) " +
+                            "package=${context.packageName} sha1=${SigningIdentity.sha1(context)} " +
+                            "audience=$webClientId",
+                    )
                     if (attempt < COLD_RETRIES - 1) delay(RETRY_DELAY_MS * (attempt + 1))
                 }
             }
@@ -142,8 +155,12 @@ class CredentialGoogleSignIn(
 
         const val MSG_TRY_AGAIN =
             "Google sign-in isn't ready yet. Please try again in a moment."
+        // Google gives the same answer for "no account on this device" and "this
+        // package and signing key are not registered in the Google project", so
+        // the message has to hold both without reading like a developer error.
         const val MSG_NO_ACCOUNT =
-            "Couldn't find a Google account on this device. Add one in Settings, then try again."
+            "Google couldn't sign you in on this device. Check that a Google account is added in " +
+                "Settings, or use your email instead."
 
         fun looksTransient(raw: String): Boolean {
             val m = raw.lowercase()

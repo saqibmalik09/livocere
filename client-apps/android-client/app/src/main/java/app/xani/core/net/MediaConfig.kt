@@ -12,6 +12,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /**
@@ -41,6 +42,8 @@ object MediaConfig {
     // start within the half hour; the read is one small public, cached GET.
     private const val REFRESH_MS = 30 * 60 * 1000L
     private const val DEFAULT_MB = 500L
+    private const val FRESHEN_DEADLINE_MS = 2_500L
+    private const val FRESHEN_GAP_MS = 3_000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val refreshing = Mutex()
@@ -188,6 +191,24 @@ object MediaConfig {
         remember(cfg)
         true
     }
+
+    /**
+     * Re-reads config before an action that must not run on a stale value —
+     * Google sign-in, where a client id rotated on the dashboard has to apply on
+     * the next tap, not after a cache window. Bounded by [FRESHEN_DEADLINE_MS] so
+     * a slow or unreachable server delays the tap by no more than that and then
+     * falls through to the cached value, and rate-limited so the three cold
+     * retries behind one tap do not each make a request.
+     */
+    suspend fun freshen() {
+        val now = System.currentTimeMillis()
+        if (now - lastFreshen < FRESHEN_GAP_MS) return
+        lastFreshen = now
+        withTimeoutOrNull(FRESHEN_DEADLINE_MS) { refresh() }
+    }
+
+    @Volatile
+    private var lastFreshen = 0L
 
     fun remember(cfg: AppConfig) {
         if (cfg.mediaBaseUrl.isNotEmpty()) baseUrl = cfg.mediaBaseUrl
