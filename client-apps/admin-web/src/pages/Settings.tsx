@@ -60,8 +60,13 @@ type Branding = {
   username_change_days: number
   android_package_name?: string
   android_sha256_certs?: string[]
+  android_sha1_certs?: string[]
   android_assetlinks_path?: string
   app_link_scheme?: string
+  google_enabled?: boolean
+  google_web_client_id?: string
+  google_android_client_id?: string
+  google_client_ids?: string[]
   fcm: FcmStatus
   firebase_web?: FirebaseWeb
 }
@@ -81,6 +86,7 @@ export function SettingsPage() {
       <Route index element={<SettingsHub />} />
       <Route path="branding" element={<SettingsBranding />} />
       <Route path="firebase" element={<SettingsFirebase />} />
+      <Route path="google" element={<SettingsGoogle />} />
       <Route path="referrals" element={<SettingsReferrals />} />
       <Route path="accounts" element={<SettingsAccounts />} />
       <Route path="live-time" element={<SettingsLiveTime />} />
@@ -98,6 +104,7 @@ function SettingsHub() {
   const [liveDay, setLiveDay] = useState('')
   const [rewardsOn, setRewardsOn] = useState<boolean | null>(null)
   const [giftingOn, setGiftingOn] = useState<boolean | null>(null)
+  const [googleOn, setGoogleOn] = useState<boolean | null>(null)
 
   useEffect(() => {
     void (async () => {
@@ -110,6 +117,7 @@ function SettingsHub() {
       setAppName(r.data.app_name || '')
       setFcmOn(!!r.data.fcm?.configured)
       setWebOn(!!r.data.firebase_web?.configured)
+      setGoogleOn(!!r.data.google_enabled && !!(r.data.google_client_ids || []).length)
     })()
     void (async () => {
       const r = await get<{ day_tz: string; day_start: string }>('/v1/admin/settings/live-time')
@@ -141,6 +149,11 @@ function SettingsHub() {
             {' · '}
             {webOn ? 'Web config on' : 'Web config off'}
           </em>
+        </Link>
+        <Link to="/settings/google" className="settings-hub-card">
+          <strong>Google sign-in</strong>
+          <span>OAuth client IDs, plus the package name and SHA-1 to register in Google Cloud.</span>
+          <em>{googleOn === null ? 'Open →' : googleOn ? 'Connected' : 'Not connected'}</em>
         </Link>
         <Link to="/settings/referrals" className="settings-hub-card">
           <strong>Referral codes</strong>
@@ -765,6 +778,195 @@ function SettingsFirebase() {
           ) : null}
         </section>
       </div>
+    </div>
+  )
+}
+
+/**
+ * Google sign-in. Shows the two values Google Cloud asks for when creating the
+ * OAuth clients (package name and SHA-1), then takes the client IDs it hands
+ * back. Apps read the web client ID from /v1/config, so switching to another
+ * Google project never needs an app release.
+ */
+function SettingsGoogle() {
+  const navigate = useNavigate()
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [ok, setOk] = useState('')
+  const [enabled, setEnabled] = useState(true)
+  const [webClient, setWebClient] = useState('')
+  const [androidClient, setAndroidClient] = useState('')
+  const [sha1, setSha1] = useState('')
+  const [pkg, setPkg] = useState('')
+  const [audiences, setAudiences] = useState<string[]>([])
+
+  const apply = useCallback((d: Branding) => {
+    setEnabled(d.google_enabled !== false)
+    setWebClient(d.google_web_client_id || '')
+    setAndroidClient(d.google_android_client_id || '')
+    setSha1((d.android_sha1_certs || []).join('\n'))
+    setPkg(d.android_package_name || '')
+    setAudiences(d.google_client_ids || [])
+  }, [])
+
+  useEffect(() => {
+    void (async () => {
+      const r = await get<Branding>('/v1/admin/settings')
+      setLoading(false)
+      if (!r.ok) {
+        setError(r.message)
+        return
+      }
+      apply(r.data)
+    })()
+  }, [apply])
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    setOk('')
+    const r = await put<Branding>('/v1/admin/settings', {
+      google_enabled: enabled,
+      google_web_client_id: webClient.trim(),
+      google_android_client_id: androidClient.trim(),
+      android_sha1_certs: sha1,
+    })
+    setBusy(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    apply(r.data)
+    setOk('Saved. Phones pick the new client up on their next launch.')
+  }
+
+  if (loading) return <PageLoader label="Loading Google sign-in…" />
+
+  const mono = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12 }
+  const debugPkg = pkg ? `${pkg}.debug` : ''
+
+  return (
+    <div className="settings-page">
+      <div className="page-head">
+        <BackLink />
+        <h1>Google sign-in</h1>
+        <p>
+          Create the OAuth clients in Google Cloud → APIs &amp; Services → Credentials, then paste the IDs here. The
+          apps read the web client ID at launch, so moving to another Google project needs no new build.
+        </p>
+      </div>
+      {error ? <div className="err-banner">{error}</div> : null}
+      {ok ? <div className="ok-banner">{ok}</div> : null}
+
+      <section className="settings-card settings-card-wide">
+        <header>
+          <h2>Step 1 — register the app in Google Cloud</h2>
+          <p>
+            Create an <strong>Android</strong> client with the package name and SHA-1 below, and a <strong>Web
+            application</strong> client. Google needs one Android client per signing key: your release key, and the
+            debug key if you also sign in from a debug build.
+          </p>
+        </header>
+        <dl className="fb-kv">
+          <div className="fb-kv-row">
+            <dt>Package name</dt>
+            <dd style={mono}>{pkg || 'Set it in Settings → App branding first.'}</dd>
+          </div>
+          {debugPkg ? (
+            <div className="fb-kv-row">
+              <dt>Package name (debug build)</dt>
+              <dd style={mono}>{debugPkg}</dd>
+            </div>
+          ) : null}
+          <div className="fb-kv-row">
+            <dt>SHA-1 fingerprints</dt>
+            <dd style={mono}>{sha1 ? sha1.split('\n').join(', ') : 'Save one below to keep it here.'}</dd>
+          </div>
+        </dl>
+        <p className="muted" style={{ fontSize: 12 }}>
+          Read a fingerprint off a keystore with{' '}
+          <code>keytool -list -v -keystore your.keystore -alias your-alias</code>. The sideload/debug keystore
+          (<code>~/.android/debug.keystore</code>, password <code>android</code>) is{' '}
+          <code>B5:60:4F:38:8D:FC:DD:1F:A6:A9:BE:D9:10:CC:6D:9D:80:ED:C1:BE</code>.
+        </p>
+      </section>
+
+      <section className="settings-card settings-card-wide">
+        <header>
+          <h2>Step 2 — paste what Google gave you</h2>
+        </header>
+        <form className="settings-form" onSubmit={(e) => void save(e)}>
+          <label className="muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} disabled={busy} />
+            Offer Google sign-in in the apps
+          </label>
+          <Field
+            label="Web client ID"
+            hint="The client the apps request a token for, and the audience this server accepts. Required — without it the Google button stays hidden."
+            placeholder="1234567890-abcdef.apps.googleusercontent.com"
+            value={webClient}
+            onChange={(e) => setWebClient(e.target.value)}
+            disabled={busy}
+            spellCheck={false}
+            autoComplete="off"
+            maxLength={200}
+            style={mono}
+          />
+          <Field
+            label="Android client ID"
+            hint="The Android client from step 1. The app never sends it — Google matches it by package and SHA-1 — but it has to exist in the same project or sign-in fails on the phone."
+            placeholder="1234567890-ghijkl.apps.googleusercontent.com"
+            value={androidClient}
+            onChange={(e) => setAndroidClient(e.target.value)}
+            disabled={busy}
+            spellCheck={false}
+            autoComplete="off"
+            maxLength={200}
+            style={mono}
+          />
+          <TextArea
+            label="SHA-1 signing fingerprints"
+            hint="One per line. Kept here so step 1 always shows what you registered. App Links use the SHA-256 list on the branding page instead."
+            placeholder="B5:60:4F:… (SHA-1)"
+            value={sha1}
+            onChange={(e) => setSha1(e.target.value)}
+            disabled={busy}
+            rows={3}
+            style={{ ...mono, whiteSpace: 'pre-wrap' }}
+          />
+          <div className="form-actions">
+            <Button type="button" size="sm" variant="ghost" onClick={() => navigate('/settings')}>
+              Back
+            </Button>
+            <Button type="submit" size="sm" loading={busy}>
+              Save Google sign-in
+            </Button>
+          </div>
+        </form>
+      </section>
+
+      <section className="settings-card settings-card-wide">
+        <header>
+          <h2>Accepted token audiences</h2>
+          <p>
+            What this server will accept a Google ID token for, in order. The web client above is always first; any
+            extra entries come from the <code>GOOGLE_CLIENT_IDS</code> environment bootstrap.
+          </p>
+        </header>
+        {audiences.length ? (
+          <ul className="fb-probe">
+            {audiences.map((a) => (
+              <li key={a} className="is-ok">
+                <span style={mono}>{a}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted">None yet — Google sign-in is off until a web client ID is saved.</p>
+        )}
+      </section>
     </div>
   )
 }

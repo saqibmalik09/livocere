@@ -9,7 +9,6 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
-import app.xani.BuildConfig
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
@@ -21,8 +20,10 @@ import kotlinx.coroutines.delay
  * **web** client id — the same value the identity service verifies against
  * `auth.google_client_ids` / `GOOGLE_CLIENT_IDS`.
  *
- * Unavailable (button stays hidden / soft-fails) when [BuildConfig.GOOGLE_WEB_CLIENT_ID]
- * is empty, so a build without credentials still compiles and runs.
+ * The client id comes from [MediaConfig.googleWebClientId] — the dashboard's
+ * value, read fresh on every tap, so rotating the Google project does not need
+ * an app release. Unavailable (button stays hidden / soft-fails) while it is
+ * empty, so a deployment without credentials still runs.
  *
  * Play Services / Credential Manager often isn't fully bound on the first tap
  * after a cold start, which surfaces as [NoCredentialException]. We retry with
@@ -32,15 +33,16 @@ import kotlinx.coroutines.delay
  * device and must never hide accounts that have not signed in here yet.
  */
 class CredentialGoogleSignIn(
-    private val webClientId: String = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim(),
+    private val clientId: () -> String = { MediaConfig.googleWebClientId },
 ) : GoogleIdTokenProvider {
 
     override val available: Boolean
-        get() = webClientId.isNotEmpty()
+        get() = clientId().isNotEmpty()
 
     override suspend fun idToken(context: Context): GoogleTokenResult {
-        if (!available) {
-            return GoogleTokenResult.Failed("Google sign-in isn't available in this build. Use your email.")
+        val webClientId = clientId()
+        if (webClientId.isEmpty()) {
+            return GoogleTokenResult.Failed("Google sign-in isn't set up yet. Use your email.")
         }
         val activity = context.findActivity()
             ?: return GoogleTokenResult.Failed("Google sign-in needs an activity.")
@@ -53,7 +55,7 @@ class CredentialGoogleSignIn(
         // Retries cover a cold Credential Manager after process start.
         var lastMessage = MSG_TRY_AGAIN
         repeat(COLD_RETRIES) { attempt ->
-            when (val got = request(cm, activity, authorizedOnly = false)) {
+            when (val got = request(cm, activity, webClientId, authorizedOnly = false)) {
                 is Attempt.Ok -> return GoogleTokenResult.Ok(got.token)
                 Attempt.Cancelled -> return GoogleTokenResult.Cancelled
                 is Attempt.HardFail -> return GoogleTokenResult.Failed(got.message)
@@ -70,6 +72,7 @@ class CredentialGoogleSignIn(
     private suspend fun request(
         cm: CredentialManager,
         activity: Activity,
+        webClientId: String,
         authorizedOnly: Boolean,
     ): Attempt {
         val option = GetGoogleIdOption.Builder()

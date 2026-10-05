@@ -2,6 +2,7 @@ package app.xani.core.net
 
 import android.content.Context
 import android.content.SharedPreferences
+import app.xani.BuildConfig
 import app.xani.core.media.AssetCache
 import app.xani.feature.call.PushRegistrar
 import app.xani.ui.brand.BrandStore
@@ -34,6 +35,7 @@ object MediaConfig {
     private const val KEY_LOGO = "logo"
     private const val KEY_APP_NAME = "app_name"
     private const val KEY_TAGLINE = "tagline"
+    private const val KEY_GOOGLE_CLIENT = "google_web_client_id"
     private const val KEY_AT = "at"
     // Short enough that a dashboard rebrand reaches devices on their next cold
     // start within the half hour; the read is one small public, cached GET.
@@ -96,6 +98,17 @@ object MediaConfig {
     @Volatile
     private var tagline: String = ""
 
+    /**
+     * OAuth web client for Google sign-in, from the dashboard. Falls back to the
+     * build's value so a deployment that has not set it keeps working, and is
+     * cached in prefs so the sign-in button is right on the first frame.
+     */
+    val googleWebClientId: String
+        get() = dashboardGoogleClientId.ifEmpty { BuildConfig.GOOGLE_WEB_CLIENT_ID.trim() }
+
+    @Volatile
+    private var dashboardGoogleClientId: String = ""
+
     @Volatile
     var firebaseWeb: FirebaseWebConfig? = null
         private set
@@ -114,6 +127,7 @@ object MediaConfig {
         logoKey = p.getString(KEY_LOGO, "").orEmpty()
         appName = p.getString(KEY_APP_NAME, "").orEmpty()
         tagline = p.getString(KEY_TAGLINE, "").orEmpty()
+        dashboardGoogleClientId = p.getString(KEY_GOOGLE_CLIENT, "").orEmpty()
         firebaseWeb = p.getString(KEY_FIREBASE, null)
             ?.takeIf { it.isNotBlank() }
             ?.let { runCatching { JSONObject(it) }.getOrNull() }
@@ -121,7 +135,12 @@ object MediaConfig {
         // The last brand the server gave, before the first frame: a cold start
         // never flashes the build's name after the dashboard changed it.
         if (appName.isNotEmpty()) publishBrand()
-        if (baseUrl.isEmpty() || System.currentTimeMillis() - p.getLong(KEY_AT, 0L) > REFRESH_MS) {
+        // appName empty = this install has never read the brand (fresh install, or
+        // an update from a build that did not cache it). Read it now rather than
+        // waiting out the refresh window showing the build's fallback name.
+        if (baseUrl.isEmpty() || appName.isEmpty() ||
+            System.currentTimeMillis() - p.getLong(KEY_AT, 0L) > REFRESH_MS
+        ) {
             scope.launch { refresh() }
         } else {
             warmBrand()
@@ -183,6 +202,7 @@ object MediaConfig {
         logoKey = cfg.logoKey
         tagline = cfg.tagline
         if (cfg.appName.isNotBlank()) appName = cfg.appName
+        dashboardGoogleClientId = cfg.googleWebClientId.trim()
         if (cfg.firebaseWeb != null) firebaseWeb = cfg.firebaseWeb
         val fbJson = cfg.firebaseWeb?.let {
             JSONObject()
@@ -201,6 +221,7 @@ object MediaConfig {
             ?.putString(KEY_LOGO, logoKey)
             ?.putString(KEY_APP_NAME, appName)
             ?.putString(KEY_TAGLINE, tagline)
+            ?.putString(KEY_GOOGLE_CLIENT, dashboardGoogleClientId)
             ?.putInt(KEY_VIDEO_SEC, cfg.maxVideoSeconds)
             ?.putInt(KEY_VIDEO_MB, cfg.maxVideoMb)
             ?.putInt(KEY_IMAGE_MB, cfg.maxImageMb)

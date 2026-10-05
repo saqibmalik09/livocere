@@ -18,6 +18,19 @@ func (h *handlers) publicWeb() string {
 	return strings.TrimRight(h.settings.String(settings.KeyAppWebURL, h.webBase), "/")
 }
 
+// googleWebClientID is the audience apps request a Google token for. The
+// dashboard value wins; a deployment that only ever set GOOGLE_CLIENT_IDS in
+// env keeps working off its first entry.
+func (h *handlers) googleWebClientID() string {
+	if id := h.settings.GoogleWebClientID(); id != "" {
+		return id
+	}
+	if ids := h.settings.GoogleClientIDs(); len(ids) > 0 {
+		return ids[0]
+	}
+	return ""
+}
+
 // appLinkScheme is the custom URL scheme the mobile app registers. Dashboard
 // override first; otherwise a slug from the product name (never a baked domain).
 func (h *handlers) appLinkScheme() string {
@@ -52,6 +65,10 @@ func (h *handlers) config(w http.ResponseWriter, r *http.Request) {
 		"default_avatar_key":      h.settings.DefaultAvatarKey(),
 		"signup_enabled":          h.settings.SignupEnabled(),
 		"google_enabled":          h.settings.GoogleEnabled() && len(h.settings.GoogleClientIDs()) > 0,
+		// The OAuth web client the app asks Google for a token for. Public by
+		// design (it ships in every Google client), and read at runtime so
+		// moving to another Google project never needs an app release.
+		"google_web_client_id":    h.googleWebClientID(),
 		// Ceil so a 10m test TTL does not report 0 hours.
 		"session_hours":           int((auth.RefreshTTL + time.Hour - 1) / time.Hour),
 		"session_seconds":         int(auth.RefreshTTL.Seconds()),

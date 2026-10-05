@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,6 +33,10 @@ const (
 	// on the public website host so https://host/join/... opens the installed APK.
 	KeyAndroidPackageName = "android.package_name"
 	KeyAndroidSHA256Certs = "android.sha256_certs" // JSON array of colon-hex SHA-256 fingerprints
+	// KeyAndroidSHA1Certs is the same signing certs as SHA-1, which is the only
+	// form Google Cloud accepts for an Android OAuth client. Recorded so the
+	// dashboard can show exactly what to paste there.
+	KeyAndroidSHA1Certs = "android.sha1_certs" // JSON array of colon-hex SHA-1 fingerprints
 	// KeyAppLinkScheme is the custom URL scheme the APK registers (e.g. "xani").
 	// Web landings use it to open the installed app without baking the website host.
 	KeyAppLinkScheme = "android.app_link_scheme"
@@ -39,6 +44,15 @@ const (
 	KeySignupEnabled        = "auth.signup_enabled"
 	KeyGoogleEnabled        = "auth.google_enabled"
 	KeyGoogleClientIDs      = "auth.google_client_ids"
+	// KeyGoogleWebClientID is the OAuth *web* client the apps present as their
+	// audience. Served on /v1/config so rotating the Google project is a
+	// dashboard edit, not a client release, and always an allowed audience.
+	KeyGoogleWebClientID = "auth.google_web_client_id"
+	// KeyGoogleAndroidClientID is the Android OAuth client (package + SHA-1).
+	// The APK never names it — Credential Manager only sends the web client —
+	// but it must exist in the same Google project, so it is recorded here to
+	// make a missing one visible instead of a silent sign-in failure.
+	KeyGoogleAndroidClientID = "auth.google_android_client_id"
 	// KeyFCMCredentials holds the Firebase service-account JSON (or a multi-
 	// account wrapper). Rotated from the admin API / dashboard — not a file.
 	KeyFCMCredentials = "push.fcm_credentials"
@@ -204,15 +218,43 @@ func (c *Cache) SignupEnabled() bool { return c.boolean(KeySignupEnabled, true) 
 // GoogleEnabled is the Google-login kill switch.
 func (c *Cache) GoogleEnabled() bool { return c.boolean(KeyGoogleEnabled, true) }
 
-// GoogleClientIDs returns allowed OAuth audiences (DB first, env bootstrap).
+// GoogleWebClientID is the OAuth web client the apps use as their audience
+// ("" = not configured, which hides the Google button).
+func (c *Cache) GoogleWebClientID() string { return c.str(KeyGoogleWebClientID, "") }
+
+// GoogleAndroidClientID is the Android OAuth client, recorded for the dashboard.
+func (c *Cache) GoogleAndroidClientID() string { return c.str(KeyGoogleAndroidClientID, "") }
+
+// GoogleClientIDs returns allowed OAuth audiences: the dashboard's web client
+// first (so pasting it once is enough to sign in), then any extra audiences,
+// then the env bootstrap. Deduplicated — a repeated audience is not an error.
 func (c *Cache) GoogleClientIDs() []string {
+	out := make([]string, 0, 4)
+	seen := make(map[string]struct{}, 4)
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		if _, dup := seen[id]; dup {
+			return
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	add(c.GoogleWebClientID())
 	if v, ok := c.raw(KeyGoogleClientIDs); ok {
 		var ids []string
-		if json.Unmarshal(v, &ids) == nil && len(ids) > 0 {
-			return ids
+		if json.Unmarshal(v, &ids) == nil {
+			for _, id := range ids {
+				add(id)
+			}
 		}
 	}
-	return c.envGoogleIDs
+	if len(out) == 0 {
+		return c.envGoogleIDs
+	}
+	return out
 }
 
 // FCMCredentialsJSON returns the stored push credential blob, or nil when

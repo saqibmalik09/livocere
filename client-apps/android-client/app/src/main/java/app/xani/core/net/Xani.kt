@@ -21,10 +21,12 @@ import app.xani.feature.upload.UploadManager
  * the endpoint, the request, session adoption, account linking — is complete and
  * exercised by [AuthApi.signInWithGoogle]; only this one step is pluggable.
  *
- * To turn Google sign-in on, set `GOOGLE_WEB_CLIENT_ID` (env / gradle property /
- * brand.env). [MainActivity] installs [CredentialGoogleSignIn]; when the id is
- * empty the provider reports unavailable and the button soft-fails. Pass the
- * same web client id to the identity service as `GOOGLE_CLIENT_IDS`.
+ * To turn Google sign-in on, paste the OAuth web client id into Settings →
+ * Branding on the dashboard: it is served on `/v1/config`, so one deployment can
+ * move to another Google project without an app release. `GOOGLE_WEB_CLIENT_ID`
+ * (env / gradle property) is the build-time fallback. [MainActivity] installs
+ * [CredentialGoogleSignIn]; while the id is empty the provider reports
+ * unavailable and the button soft-fails.
  */
 sealed class GoogleTokenResult {
     data class Ok(val idToken: String) : GoogleTokenResult()

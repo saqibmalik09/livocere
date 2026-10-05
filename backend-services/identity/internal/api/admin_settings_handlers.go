@@ -18,10 +18,11 @@ import (
 
 const maxFCMBody = 64 << 10 // service-account JSON is a few KiB
 
-// adminBrandingGet returns dashboard-editable product branding + FCM status.
-// Private keys are never returned — only whether FCM is configured.
-func (h *handlers) adminBrandingGet(w http.ResponseWriter, _ *http.Request, _ principal) {
-	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
+// brandingView is the dashboard's settings snapshot. Private keys are never
+// returned — only whether FCM is configured. One builder, so the GET and the
+// PUT response can never drift apart.
+func (h *handlers) brandingView() map[string]any {
+	return map[string]any{
 		"app_name":                h.settings.AppName(),
 		"web_url":                 h.publicWeb(),
 		"favicon_key":             h.settings.FaviconKey(),
@@ -35,11 +36,23 @@ func (h *handlers) adminBrandingGet(w http.ResponseWriter, _ *http.Request, _ pr
 		"gift_platform_user_id":   h.settings.String(broadcast.KeyPlatformUserID, ""),
 		"android_package_name":    h.settings.String(settings.KeyAndroidPackageName, ""),
 		"android_sha256_certs":    h.androidSHA256Certs(),
+		"android_sha1_certs":      h.androidSHA1Certs(),
 		"android_assetlinks_path": "/.well-known/assetlinks.json",
 		"app_link_scheme":         h.appLinkScheme(),
-		"fcm":                     push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
-		"firebase_web":            firebaseWebView(h.settings.FirebaseWebConfigJSON()),
-	})
+		// Google sign-in. The web client is what the apps present as their
+		// audience; it is served on /v1/config, so rotating the Google project
+		// never needs a client release.
+		"google_enabled":           h.settings.GoogleEnabled(),
+		"google_web_client_id":     h.settings.GoogleWebClientID(),
+		"google_android_client_id": h.settings.GoogleAndroidClientID(),
+		"google_client_ids":        h.settings.GoogleClientIDs(),
+		"fcm":                      push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
+		"firebase_web":             firebaseWebView(h.settings.FirebaseWebConfigJSON()),
+	}
+}
+
+func (h *handlers) adminBrandingGet(w http.ResponseWriter, _ *http.Request, _ principal) {
+	httpx.WriteJSON(w, http.StatusOK, "OK", h.brandingView())
 }
 
 type brandingPutReq struct {
@@ -70,8 +83,64 @@ type brandingPutReq struct {
 	// AndroidSHA256Certs are signing-cert fingerprints (colon-hex SHA-256).
 	// Pass a JSON array, or a single string with one fingerprint per line.
 	AndroidSHA256Certs any `json:"android_sha256_certs"`
+	// AndroidSHA1Certs is the same list in SHA-1 form, which is what a Google
+	// OAuth Android client takes. Same accepted shapes.
+	AndroidSHA1Certs any `json:"android_sha1_certs"`
 	// AppLinkScheme is the custom URL scheme the APK registers (e.g. xani).
 	AppLinkScheme *string `json:"app_link_scheme"`
+	// GoogleEnabled is the Google-login kill switch.
+	GoogleEnabled *bool `json:"google_enabled"`
+	// GoogleWebClientID is the OAuth web client from Google Cloud. Apps read it
+	// from /v1/config and the server accepts it as a token audience, so one
+	// paste switches the whole deployment to another Google project.
+	GoogleWebClientID *string `json:"google_web_client_id"`
+	// GoogleAndroidClientID is the Android OAuth client (package + SHA-1),
+	// recorded so a half-finished Google setup is visible on the dashboard.
+	GoogleAndroidClientID *string `json:"google_android_client_id"`
+}
+
+// googleClientIDSuffix is the only shape Google issues. Checked so a truncated
+// paste fails on save instead of as an unexplained sign-in error on a phone.
+const googleClientIDSuffix = ".apps.googleusercontent.com"
+
+func googleClientID(raw, field string) (string, error) {
+	id := strings.TrimSpace(raw)
+	if id == "" {
+		return "", nil
+	}
+	if len(id) > 200 || !strings.HasSuffix(id, googleClientIDSuffix) {
+		return "", httpx.E(http.StatusUnprocessableEntity, "invalid_google_client_id",
+			"The "+field+" must be the client ID Google Cloud shows, ending in "+googleClientIDSuffix+".")
+	}
+	return id, nil
+}
+
+// androidCerts reads the three shapes the dashboard may send a fingerprint list
+// in: one string with a line per entry, a JSON array, or null to clear.
+func androidCerts(v any, parse func(string) ([]string, error), code string) ([]string, error) {
+	switch t := v.(type) {
+	case nil:
+		return nil, nil
+	case string:
+		return parse(t)
+	case []any:
+		var b strings.Builder
+		for _, item := range t {
+			if s, ok := item.(string); ok {
+				b.WriteString(s)
+				b.WriteByte('\n')
+			}
+		}
+		return parse(b.String())
+	default:
+		blob, _ := json.Marshal(v)
+		var list []string
+		if json.Unmarshal(blob, &list) != nil {
+			return nil, httpx.E(http.StatusBadRequest, code,
+				"Fingerprints must be a string or a string array.")
+		}
+		return parse(strings.Join(list, "\n"))
+	}
 }
 
 // adminBrandingPut updates branding fields (partial). Cleared image keys use "".
@@ -236,47 +305,10 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 		h.settings.Put(settings.KeyAndroidPackageName, raw)
 	}
 	if req.AndroidSHA256Certs != nil {
-		var certs []string
-		switch v := req.AndroidSHA256Certs.(type) {
-		case string:
-			parsed, err := parseAndroidCertsInput(v)
-			if err != nil {
-				httpx.WriteError(w, err)
-				return
-			}
-			certs = parsed
-		case []any:
-			var b strings.Builder
-			for _, item := range v {
-				if s, ok := item.(string); ok {
-					b.WriteString(s)
-					b.WriteByte('\n')
-				}
-			}
-			parsed, err := parseAndroidCertsInput(b.String())
-			if err != nil {
-				httpx.WriteError(w, err)
-				return
-			}
-			certs = parsed
-		case nil:
-			certs = nil
-		default:
-			// JSON array decoded as []string via re-marshal
-			blob, _ := json.Marshal(v)
-			var list []string
-			if json.Unmarshal(blob, &list) == nil {
-				parsed, err := parseAndroidCertsInput(strings.Join(list, "\n"))
-				if err != nil {
-					httpx.WriteError(w, err)
-					return
-				}
-				certs = parsed
-			} else {
-				httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_sha256",
-					"android_sha256_certs must be a string or string array."))
-				return
-			}
+		certs, err := androidCerts(req.AndroidSHA256Certs, parseAndroidCertsInput, "invalid_sha256")
+		if err != nil {
+			httpx.WriteError(w, err)
+			return
 		}
 		raw, _ := json.Marshal(certs)
 		if err := h.store.UpsertSetting(r.Context(), settings.KeyAndroidSHA256Certs, raw); err != nil {
@@ -284,6 +316,53 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 			return
 		}
 		h.settings.Put(settings.KeyAndroidSHA256Certs, raw)
+	}
+	if req.AndroidSHA1Certs != nil {
+		certs, err := androidCerts(req.AndroidSHA1Certs, parseAndroidSHA1Input, "invalid_sha1")
+		if err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		raw, _ := json.Marshal(certs)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyAndroidSHA1Certs, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyAndroidSHA1Certs, raw)
+	}
+	if req.GoogleEnabled != nil {
+		raw, _ := json.Marshal(*req.GoogleEnabled)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyGoogleEnabled, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyGoogleEnabled, raw)
+	}
+	if req.GoogleWebClientID != nil {
+		id, err := googleClientID(*req.GoogleWebClientID, "web client ID")
+		if err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		raw, _ := json.Marshal(id)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyGoogleWebClientID, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyGoogleWebClientID, raw)
+	}
+	if req.GoogleAndroidClientID != nil {
+		id, err := googleClientID(*req.GoogleAndroidClientID, "Android client ID")
+		if err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		raw, _ := json.Marshal(id)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyGoogleAndroidClientID, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyGoogleAndroidClientID, raw)
 	}
 	if req.AppLinkScheme != nil {
 		scheme := strings.ToLower(strings.TrimSpace(*req.AppLinkScheme))
@@ -306,24 +385,7 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 		}
 		h.settings.Put(settings.KeyAppLinkScheme, raw)
 	}
-	httpx.WriteJSON(w, http.StatusOK, "Settings saved.", map[string]any{
-		"app_name":                h.settings.AppName(),
-		"web_url":                 h.publicWeb(),
-		"favicon_key":             h.settings.FaviconKey(),
-		"logo_key":                h.settings.LogoKey(),
-		"tagline":                 h.settings.Tagline(),
-		"default_avatar_key":      h.settings.DefaultAvatarKey(),
-		"referral_code_length":    h.settings.ReferralCodeLength(),
-		"max_accounts_per_device": h.settings.MaxAccountsPerDevice(),
-		"username_change_days":    h.settings.UsernameChangeDays(),
-		"gift_receiver_bps":       h.settings.Int(broadcast.KeyReceiverBps, 9_000),
-		"gift_platform_user_id":   h.settings.String(broadcast.KeyPlatformUserID, ""),
-		"android_package_name":    h.settings.String(settings.KeyAndroidPackageName, ""),
-		"android_sha256_certs":    h.androidSHA256Certs(),
-		"app_link_scheme":         h.appLinkScheme(),
-		"fcm":                     push.DescribeFCMCredentials(h.settings.FCMCredentialsJSON()),
-		"firebase_web":            firebaseWebView(h.settings.FirebaseWebConfigJSON()),
-	})
+	httpx.WriteJSON(w, http.StatusOK, "Settings saved.", h.brandingView())
 }
 
 // adminBrandUpload stores a favicon, app logo or default avatar image and

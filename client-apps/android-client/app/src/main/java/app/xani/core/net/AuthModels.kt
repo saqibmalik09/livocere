@@ -255,6 +255,11 @@ data class AppConfig(
     val faviconKey: String = "",
     /** Relative media key for the product logo: splash, sign-in, notifications. */
     val logoKey: String = "",
+    /**
+     * OAuth web client the Google sign-in sheet asks for a token for. Set from
+     * the dashboard, so moving to another Google project is not a release.
+     */
+    val googleWebClientId: String = "",
     /** Splash line under the wordmark; empty = none. */
     val tagline: String = "",
     /**
@@ -278,6 +283,7 @@ data class AppConfig(
             maxCaption = json.int("media_max_caption", 2200),
             faviconKey = json.str("favicon_key"),
             logoKey = json.str("logo_key"),
+            googleWebClientId = json.str("google_web_client_id"),
             tagline = json.str("tagline"),
             firebaseWeb = json.obj("firebase_web")?.let(FirebaseWebConfig::from),
         )
