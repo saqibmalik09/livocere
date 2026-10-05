@@ -390,7 +390,7 @@ private fun AccountRow(
             .padding(horizontal = rdp(12), vertical = rdp(10)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val url = MediaConfig.url(account.avatarUrl.ifEmpty { null })
+        val url = MediaConfig.avatarUrl(account.avatarUrl)
         Box(
             Modifier
                 .size(rdp(44))

@@ -6,6 +6,8 @@ import app.xani.BuildConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Everything the UI knows about the brand. No screen holds a literal product name.
@@ -43,6 +45,15 @@ object BrandStore {
     private val _brand = MutableStateFlow(build)
     val brand: StateFlow<Brand> = _brand.asStateFlow()
 
+    private val _fromServer = MutableStateFlow(false)
+
+    /**
+     * False until the dashboard brand has been read at least once — on a fresh
+     * install that is a network round trip, and the splash must not flash the
+     * build's own name and tagline in the meantime.
+     */
+    val fromServer: StateFlow<Boolean> = _fromServer.asStateFlow()
+
     /** The current brand, for code outside composition (notifications, services). */
     val current: Brand get() = _brand.value
 
@@ -58,6 +69,17 @@ object BrandStore {
             logoUrl = logoUrl,
         )
         if (next != _brand.value) _brand.value = next
+        _fromServer.value = true
+    }
+
+    /**
+     * Waits for the dashboard brand, up to [timeoutMs]. Returns either way: a
+     * splash that cannot reach the server still has to open the app, with the
+     * build's brand, rather than hang on a blank screen.
+     */
+    suspend fun awaitFromServer(timeoutMs: Long) {
+        if (_fromServer.value) return
+        withTimeoutOrNull(timeoutMs) { _fromServer.first { it } }
     }
 }
 

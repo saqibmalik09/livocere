@@ -34,6 +34,13 @@ try {
     $cfg = (Invoke-RestMethod -Uri "$ApiBase/v1/config" -TimeoutSec 10).data
     New-Item -ItemType Directory -Force $out | Out-Null
 
+    # What the app itself will read at launch. Printed so a blank tagline or a
+    # missing default profile picture is visible here, not only on a phone.
+    Write-Host ("sync-brand: dashboard tagline '{0}', default profile {1}, logo {2}" -f
+        "$($cfg.tagline)".Trim(),
+        $(if ("$($cfg.default_avatar_key)".Trim()) { 'set' } else { 'not set' }),
+        $(if ("$($cfg.logo_key)".Trim()) { 'set' } else { 'not set' }))
+
     $name = "$($cfg.app_name)".Trim()
     if ($name) {
         # Properties escaping: backslash first, then the separators.

@@ -34,6 +34,7 @@ object MediaConfig {
     private const val KEY_FIREBASE = "firebase_web"
     private const val KEY_FAVICON = "favicon"
     private const val KEY_LOGO = "logo"
+    private const val KEY_DEFAULT_AVATAR = "default_avatar"
     private const val KEY_APP_NAME = "app_name"
     private const val KEY_TAGLINE = "tagline"
     private const val KEY_GOOGLE_CLIENT = "google_web_client_id"
@@ -93,6 +94,11 @@ object MediaConfig {
     var logoKey: String = ""
         private set
 
+    /** Relative key for the picture an account without one wears. */
+    @Volatile
+    var defaultAvatarKey: String = ""
+        private set
+
     /** Dashboard app name, or empty until `/v1/config` has answered once. */
     @Volatile
     var appName: String = ""
@@ -128,6 +134,7 @@ object MediaConfig {
         maxCaption = p.getInt(KEY_CAPTION, 2200)
         faviconKey = p.getString(KEY_FAVICON, "").orEmpty()
         logoKey = p.getString(KEY_LOGO, "").orEmpty()
+        defaultAvatarKey = p.getString(KEY_DEFAULT_AVATAR, "").orEmpty()
         appName = p.getString(KEY_APP_NAME, "").orEmpty()
         tagline = p.getString(KEY_TAGLINE, "").orEmpty()
         dashboardGoogleClientId = p.getString(KEY_GOOGLE_CLIENT, "").orEmpty()
@@ -164,6 +171,23 @@ object MediaConfig {
 
     /** Absolute URL for the product logo, or empty when unset. */
     fun logoUrl(): String = url(logoKey.ifEmpty { null })
+
+    /**
+     * A person's picture: their own when they have one, otherwise the
+     * dashboard's default profile image. Every avatar in the app resolves
+     * through here, so one upload in Settings → Branding replaces initials
+     * everywhere — feed, profile, share card, chat, live.
+     *
+     * Already-absolute URLs pass through: some payloads carry a full URL.
+     */
+    fun avatarUrl(key: String?): String {
+        val own = key.orEmpty()
+        if (own.startsWith("http://") || own.startsWith("https://")) return own
+        return url(own.ifEmpty { null }).ifEmpty { url(defaultAvatarKey.ifEmpty { null }) }
+    }
+
+    /** Absolute URL of the default profile image, or empty when unset. */
+    fun defaultAvatarUrl(): String = url(defaultAvatarKey.ifEmpty { null })
 
     // Falls back to the favicon so a deployment that only ever uploaded one is
     // still its own brand on screen, in the tray and on the home screen — the
@@ -221,6 +245,7 @@ object MediaConfig {
             faviconKey = cfg.faviconKey
         }
         logoKey = cfg.logoKey
+        defaultAvatarKey = cfg.defaultAvatarKey
         tagline = cfg.tagline
         if (cfg.appName.isNotBlank()) appName = cfg.appName
         dashboardGoogleClientId = cfg.googleWebClientId.trim()
@@ -240,6 +265,7 @@ object MediaConfig {
             ?.putString(KEY_WEB, webBaseUrl)
             ?.putString(KEY_FAVICON, faviconKey)
             ?.putString(KEY_LOGO, logoKey)
+            ?.putString(KEY_DEFAULT_AVATAR, defaultAvatarKey)
             ?.putString(KEY_APP_NAME, appName)
             ?.putString(KEY_TAGLINE, tagline)
             ?.putString(KEY_GOOGLE_CLIENT, dashboardGoogleClientId)
@@ -258,5 +284,8 @@ object MediaConfig {
     private fun warmBrand() {
         logoUrl().takeIf { it.isNotEmpty() }?.let(AssetCache::prefetch)
         faviconUrl().takeIf { it.isNotEmpty() }?.let(AssetCache::prefetch)
+        // Stands in for every account without a picture, so it is on the first
+        // feed and live frame rather than a scroll later.
+        defaultAvatarUrl().takeIf { it.isNotEmpty() }?.let(AssetCache::prefetch)
     }
 }

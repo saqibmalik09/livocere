@@ -1,5 +1,6 @@
 package app.xani.feature.auth
 
+import android.os.SystemClock
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -18,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.xani.ui.brand.BrandStore
 import app.xani.ui.brand.LaunchTiming
 import app.xani.ui.brand.LocalBrand
 import app.xani.ui.components.AuthScaffold
@@ -37,6 +39,9 @@ private const val MarkAt = 0L
 private const val WordmarkAt = 180L
 private const val TaglineAt = 380L
 
+/** How long the splash will hold for the dashboard brand on a cold install. */
+private const val BrandWaitMs = 1_500L
+
 @Composable
 fun SplashScreen(onDone: () -> Unit) {
     SystemBarIcons(lightBackground = false)
@@ -45,12 +50,21 @@ fun SplashScreen(onDone: () -> Unit) {
     var phase by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
+        val startedAt = SystemClock.uptimeMillis()
         phase = 1
         delay(WordmarkAt - MarkAt)
+        // The name and tagline are the dashboard's. On a fresh install that read
+        // is still in flight here, so wait for it rather than showing the
+        // build's name and swapping it out a frame later. Waiting costs nothing
+        // once the brand is on disk, which is every launch after the first.
+        BrandStore.awaitFromServer(BrandWaitMs)
         phase = 2
         delay(TaglineAt - WordmarkAt)
         phase = 3
-        val remaining = LaunchTiming.splashMinMillis - TaglineAt
+        // Pad to the minimum against the clock, not by summing the steps: a
+        // launch that spent its budget waiting for the brand does not then sit
+        // on a finished splash.
+        val remaining = LaunchTiming.splashMinMillis - (SystemClock.uptimeMillis() - startedAt)
         if (remaining > 0) delay(remaining)
         onDone()
     }

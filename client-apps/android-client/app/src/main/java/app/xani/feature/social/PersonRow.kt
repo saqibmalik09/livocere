@@ -74,7 +74,7 @@ fun PersonAvatar(
                 .background(Brush.linearGradient(listOf(Color(a), Color(b)))),
             contentAlignment = Alignment.Center,
         ) {
-            val url = if (avatarUrl.startsWith("http")) avatarUrl else MediaConfig.url(avatarUrl.ifEmpty { null })
+            val url = MediaConfig.avatarUrl(avatarUrl)
             if (url.isNotEmpty()) {
                 RemoteImage(url = url, modifier = Modifier.size(size), maxEdge = 160, fallback = Color.Transparent)
             } else {

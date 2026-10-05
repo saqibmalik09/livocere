@@ -435,7 +435,7 @@ private fun PersonPicture(
     size: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val url = MediaConfig.url(person?.avatarUrl?.ifEmpty { null })
+    val url = MediaConfig.avatarUrl(person?.avatarUrl)
     val name = person?.fullName?.ifBlank { person.username }.orEmpty()
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Box(

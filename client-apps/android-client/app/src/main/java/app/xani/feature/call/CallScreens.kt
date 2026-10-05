@@ -387,7 +387,7 @@ private fun BoxScope.AddParticipantSheet(ui: CallUi, copy: Copy, onClose: () -> 
 
 @Composable
 private fun PeerFace(peer: CallPeer, size: androidx.compose.ui.unit.Dp, fontSize: Float) {
-    val url = remember(peer.avatarUrl) { MediaConfig.url(peer.avatarUrl.ifEmpty { null }) }
+    val url = remember(peer.avatarUrl) { MediaConfig.avatarUrl(peer.avatarUrl) }
     Box(Modifier.size(size).clip(CircleShape).background(peer.tint), contentAlignment = Alignment.Center) {
         if (url.isNotEmpty()) {
             RemoteImage(url, Modifier.fillMaxSize(), maxEdge = 512, fallback = Color.Transparent)
