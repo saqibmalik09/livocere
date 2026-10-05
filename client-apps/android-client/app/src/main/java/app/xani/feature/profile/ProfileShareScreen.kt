@@ -155,6 +155,30 @@ internal fun ProfileShareScreen(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                // The surface the card sits on, in the card's own colours. Drawn,
+                // not composed, and kept pale: the header above and the actions
+                // below are dark-on-light and have to stay readable. The saved
+                // picture records only the card, so none of this reaches it.
+                .drawBehind {
+                    drawRect(
+                        Brush.verticalGradient(
+                            0f to Color(0xFFF5F1FF),
+                            0.55f to Color(0xFFFDF1F7),
+                            1f to Color(0xFFFFF8EE),
+                        ),
+                    )
+                    // A glow under the card lifts it off the wash rather than
+                    // leaving it pasted on a flat panel.
+                    drawCircle(
+                        Brush.radialGradient(
+                            listOf(Color(0x2E8B5CF6), Color.Transparent),
+                            center = center,
+                            radius = size.width * 0.78f,
+                        ),
+                        radius = size.width * 0.78f,
+                        center = center,
+                    )
+                }
                 .padding(horizontal = rdp(28)),
             contentAlignment = Alignment.Center,
         ) {
@@ -335,12 +359,15 @@ private fun ShareCard(
             XaniText(handle, Type.LabelBold, color = Color.White, fontSizeOverride = 14f)
         }
 
+        // Four cells on a card as narrow as 300dp, so they share the width
+        // evenly instead of being spaced apart until the last one clips.
         Row(
-            Modifier.padding(top = rdp(14)),
-            horizontalArrangement = Arrangement.spacedBy(rdp(22)),
+            Modifier.fillMaxWidth().padding(top = rdp(14)),
+            horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             CardStat(snapshot.followers, copy.t(Copy.ProfileFollowers))
             CardStat(snapshot.following, copy.t(Copy.ProfileFollowing))
+            CardStat(snapshot.sending, copy.t(Copy.ProfileSending))
             CardStat(snapshot.receiving, copy.t(Copy.ProfileReceiving))
         }
 
@@ -363,7 +390,13 @@ private fun ShareCard(
 private fun CardStat(value: String, label: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         XaniText(value, Type.LabelBold, color = Color.White, fontSizeOverride = 15f)
-        XaniText(label, Type.Micro, color = Color.White.copy(alpha = 0.78f), fontSizeOverride = 10f)
+        XaniText(
+            label,
+            Type.Micro,
+            color = Color.White.copy(alpha = 0.78f),
+            fontSizeOverride = 10f,
+            maxLines = 1,
+        )
     }
 }
 

@@ -833,6 +833,7 @@ private fun ProfileHeader(
             ) {
                 Stat(snapshot.following, copy.t(Copy.ProfileFollowing), true) { onStats(ProfileStatsKind.Following) }
                 Stat(snapshot.followers, copy.t(Copy.ProfileFollowers), true) { onStats(ProfileStatsKind.Followers) }
+                Stat(snapshot.sending, copy.t(Copy.ProfileSending), true) { onStats(ProfileStatsKind.Sending) }
                 Stat(snapshot.receiving, copy.t(Copy.ProfileReceiving), false) { onStats(ProfileStatsKind.Receiving) }
             }
 

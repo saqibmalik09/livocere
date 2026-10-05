@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
+import app.xani.core.net.MediaConfig
 import app.xani.i18n.Copy
 import app.xani.ui.brand.LocalBrand
 import app.xani.ui.components.XaniText
@@ -434,7 +435,8 @@ private fun usernameHint(
         copy.t(Copy.ProfileUsernameAgainIn, "n" to daysLeft.toString()) to ProfileTokens.Danger
 
     state == UsernameState.Checking -> copy.t(Copy.ProfileUsernameChecking) to ProfileTokens.Sub
-    else -> copy.t(Copy.ProfileUsernameLocked) to ProfileTokens.Sub
+    // The window the server actually enforces, from Settings → Profile.
+    else -> copy.t(Copy.ProfileUsernameLocked, "n" to MediaConfig.usernameChangeDays.toString()) to ProfileTokens.Sub
 }
 
 private fun genderLabel(copy: Copy, g: ProfileGender): String = copy.t(

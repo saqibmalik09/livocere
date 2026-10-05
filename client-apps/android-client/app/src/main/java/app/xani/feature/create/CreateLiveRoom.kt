@@ -74,6 +74,7 @@ import app.xani.feature.call.StageRequestCard
 import app.xani.feature.home.LivePeopleSheet
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -170,6 +171,7 @@ internal fun CreateLiveRoom(
     var composing by remember { mutableStateOf(false) }
     val chatFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
     var peopleSheet by remember { mutableStateOf(false) }
     var giftSheet by remember { mutableStateOf(false) }
     // The host's own gift record for this live: opens from the 💎 counter.
@@ -198,6 +200,12 @@ internal fun CreateLiveRoom(
         if (composing) {
             chatFocus.requestFocus()
             keyboard?.show()
+        } else {
+            // Closing the composer has to put the keyboard away too. A half-typed
+            // draft keeps the field composed, so the focus has to go as well or
+            // the system brings the keyboard straight back.
+            focus.clearFocus(force = true)
+            keyboard?.hide()
         }
     }
     val listState = rememberLazyListState()
@@ -279,6 +287,12 @@ internal fun CreateLiveRoom(
         val pillBorder = if (light) CreateTokens.LiveBorder else Color.White.copy(alpha = 0.14f)
         val ink = if (light) CreateTokens.LiveInk else Color.White
         val sub = if (light) CreateTokens.LiveSub else Color.White.copy(alpha = 0.6f)
+
+        // Typing: a tap anywhere off the composer puts the keyboard away. Sits
+        // under the chrome below, so the bar's own buttons still get the tap.
+        if (composing) {
+            Box(Modifier.fillMaxSize().pressable(pressedScale = 1f) { composing = false })
+        }
 
         Column(
             Modifier

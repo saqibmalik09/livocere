@@ -80,6 +80,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -160,6 +161,7 @@ internal fun LiveViewerScreen(
     var composing by remember { mutableStateOf(false) }
     val chatFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
     // The host as a person: card sheet from the top pill, follow state shared
     // with every other surface through FollowStore.
     var hostSheet by remember { mutableStateOf(false) }
@@ -234,6 +236,12 @@ internal fun LiveViewerScreen(
         if (composing) {
             chatFocus.requestFocus()
             keyboard?.show()
+        } else {
+            // Closing the composer has to put the keyboard away too. A half-typed
+            // draft keeps the field composed, so the focus has to go as well or
+            // the system brings the keyboard straight back.
+            focus.clearFocus(force = true)
+            keyboard?.hide()
         }
     }
 
@@ -381,6 +389,13 @@ internal fun LiveViewerScreen(
                     ) { _, delta -> swipeY += delta * 0.38f }
                 },
         )
+
+        // Typing: a tap anywhere off the composer puts the keyboard away. Sits
+        // under the chrome below, so the bar's own buttons still get the tap,
+        // and over the swipe zone, so a stray drag cannot hop streams mid-line.
+        if (composing) {
+            Box(Modifier.fillMaxSize().pressable(pressedScale = 1f) { composing = false })
+        }
 
         Column(
             Modifier

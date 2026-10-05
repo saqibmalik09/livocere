@@ -76,6 +76,10 @@ func (h *handlers) config(w http.ResponseWriter, r *http.Request) {
 		"session_slide":           auth.RefreshSlide(),
 		"code_resend_seconds":     h.settings.Int("auth.code_resend_seconds", 60),
 		"max_accounts_per_device": h.settings.MaxAccountsPerDevice(),
+		// How long a handle is held after a change. Signup and edit-profile both
+		// state the window before the user picks, so it has to come from the
+		// same setting the server enforces, not a number typed into a screen.
+		"username_change_days": h.settings.UsernameChangeDays(),
 		// The public site a shared link points at. Apps build profile and post
 		// links from it, so the brand's domain is never compiled into a client.
 		"web_base_url":            h.publicWeb(),

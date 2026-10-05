@@ -265,6 +265,12 @@ data class AppConfig(
     /** Splash line under the wordmark; empty = none. */
     val tagline: String = "",
     /**
+     * How long a handle is locked after a change (Settings → Profile). Stated
+     * before the user picks, on signup and on edit profile, so it has to be the
+     * same window the server enforces.
+     */
+    val usernameChangeDays: Int = 30,
+    /**
      * Public Firebase web SDK config from Settings → Firebase. Apps use it to
      * initialise Messaging without shipping `google-services.json`.
      */
@@ -288,6 +294,7 @@ data class AppConfig(
             defaultAvatarKey = json.str("default_avatar_key"),
             googleWebClientId = json.str("google_web_client_id"),
             tagline = json.str("tagline"),
+            usernameChangeDays = json.int("username_change_days", 30),
             firebaseWeb = json.obj("firebase_web")?.let(FirebaseWebConfig::from),
         )
     }

@@ -96,7 +96,7 @@ fun LiveSheet(
     val state = remember { SheetMotion() }
     // Gesture lambdas below are built once; they read the live flag from here.
     state.hidden = hidden
-    // The finger's live displacement, in px, on top of [offset].
+    // The finger's travel since the drag began, in px, on top of [offset].
     var dragPx by remember { mutableFloatStateOf(0f) }
 
     fun fraction(): Float {
@@ -137,9 +137,13 @@ fun LiveSheet(
         if (state.closing || state.hidden) return
         val h = state.heightPx
         if (h <= 0f) return
-        // Resist above the resting position so an upward pull feels anchored.
-        val raw = dragPx + dyPx
-        dragPx = if (offset.value * h + raw < 0f) raw * 0.25f else raw
+        // Pure finger travel, clamped where the sheet actually stops. Banking a
+        // pull the sheet cannot use is what made a hold feel unstuck: at rest
+        // there is nothing above to reveal, and travel stored there has to be
+        // pushed back down before the sheet moves again. Scaling the running
+        // total instead of the increment made it worse, because the gain then
+        // depended on how many move events happened to arrive.
+        dragPx = (dragPx + dyPx).coerceAtLeast(-offset.value * h)
     }
 
     // Enter on mount; slide away and back as [hidden] flips. One animatable,
@@ -240,18 +244,27 @@ fun LiveSheet(
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             tracker.resetTracking()
+            // Finger travel, accumulated. Raw positions on this node are relative
+            // to the sheet, which this gesture is moving, so feeding them to the
+            // tracker would measure the finger plus the sheet and read a lazy
+            // release as a fling.
+            var total = Offset.Zero
+            tracker.addPosition(down.uptimeMillis, total)
             var pointer = down.id
             val start = awaitVerticalTouchSlopOrCancellation(pointer) { change, over ->
                 change.consume()
                 state.dragging = true
-                tracker.addPosition(change.uptimeMillis, change.position)
+                total += change.positionChange()
+                tracker.addPosition(change.uptimeMillis, total)
                 dragBy(over)
             } ?: return@awaitEachGesture
             pointer = start.id
             val done = verticalDrag(pointer) { change ->
                 change.consume()
-                tracker.addPosition(change.uptimeMillis, change.position)
-                dragBy(change.positionChange().y)
+                val delta = change.positionChange()
+                total += delta
+                tracker.addPosition(change.uptimeMillis, total)
+                dragBy(delta.y)
             }
             settle(if (done) tracker.calculateVelocity().y else 0f)
         }

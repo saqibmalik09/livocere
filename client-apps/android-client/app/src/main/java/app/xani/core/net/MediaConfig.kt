@@ -37,6 +37,7 @@ object MediaConfig {
     private const val KEY_DEFAULT_AVATAR = "default_avatar"
     private const val KEY_APP_NAME = "app_name"
     private const val KEY_TAGLINE = "tagline"
+    private const val KEY_USERNAME_DAYS = "username_change_days"
     private const val KEY_GOOGLE_CLIENT = "google_web_client_id"
     private const val KEY_AT = "at"
     // Short enough that a dashboard rebrand reaches devices on their next cold
@@ -82,6 +83,15 @@ object MediaConfig {
 
     @Volatile
     var maxCaption: Int = 2200
+        private set
+
+    /**
+     * Days a handle is locked after a change (Settings → Profile). Stated on
+     * signup and on edit profile, so it is the server's window and not a number
+     * written into a screen.
+     */
+    @Volatile
+    var usernameChangeDays: Int = 30
         private set
 
     /** Relative key for the dashboard favicon; resolve with [faviconUrl]. */
@@ -132,6 +142,7 @@ object MediaConfig {
         maxVideoBytes = p.getInt(KEY_VIDEO_MB, DEFAULT_MB.toInt()).toLong() shl 20
         maxImageBytes = p.getInt(KEY_IMAGE_MB, DEFAULT_MB.toInt()).toLong() shl 20
         maxCaption = p.getInt(KEY_CAPTION, 2200)
+        usernameChangeDays = p.getInt(KEY_USERNAME_DAYS, 30)
         faviconKey = p.getString(KEY_FAVICON, "").orEmpty()
         logoKey = p.getString(KEY_LOGO, "").orEmpty()
         defaultAvatarKey = p.getString(KEY_DEFAULT_AVATAR, "").orEmpty()
@@ -241,6 +252,7 @@ object MediaConfig {
         maxVideoBytes = cfg.maxVideoMb.toLong() shl 20
         maxImageBytes = cfg.maxImageMb.toLong() shl 20
         maxCaption = cfg.maxCaption
+        if (cfg.usernameChangeDays > 0) usernameChangeDays = cfg.usernameChangeDays
         if (cfg.faviconKey.isNotEmpty() || faviconKey.isNotEmpty()) {
             faviconKey = cfg.faviconKey
         }
@@ -273,6 +285,7 @@ object MediaConfig {
             ?.putInt(KEY_VIDEO_MB, cfg.maxVideoMb)
             ?.putInt(KEY_IMAGE_MB, cfg.maxImageMb)
             ?.putInt(KEY_CAPTION, cfg.maxCaption)
+            ?.putInt(KEY_USERNAME_DAYS, usernameChangeDays)
             ?.putLong(KEY_AT, System.currentTimeMillis())
         if (fbJson != null) ed?.putString(KEY_FIREBASE, fbJson)
         ed?.apply()

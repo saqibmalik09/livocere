@@ -183,6 +183,7 @@ class Copy(private val lang: String) {
         const val ProfileNoSaved = "profile.no_saved"
         const val ProfileNoPrivate = "profile.no_private"
         const val ProfileReceivingEmpty = "profile.receiving_empty"
+        const val ProfileSendingEmpty = "profile.sending_empty"
         const val TxnTitle = "txn.title"
         const val TxnSpent = "txn.spent"
         const val TxnEarned = "txn.earned"
@@ -677,6 +678,7 @@ class Copy(private val lang: String) {
         const val ProfileTerms = "profile.terms"
         const val ProfileLogOut = "profile.log_out"
         const val ProfileTopSenders = "profile.top_senders"
+        const val ProfileTopRecipients = "profile.top_recipients"
         const val ProfileGifts = "profile.gifts"
         const val ProfileDaily = "profile.daily"
         const val ProfileWeekly = "profile.weekly"
@@ -1306,6 +1308,7 @@ private val En = mapOf(
     Copy.ProfileNoSaved to "Nothing saved for later yet",
     Copy.ProfileNoPrivate to "No private posts",
     Copy.ProfileReceivingEmpty to "No gifts received in this period",
+    Copy.ProfileSendingEmpty to "No gifts sent in this period",
     Copy.TxnTitle to "Transaction history",
     Copy.TxnSpent to "Spent",
     Copy.TxnEarned to "Received",
@@ -1742,7 +1745,7 @@ private val En = mapOf(
     Copy.ProfileWhatsOnMind to "What's on your mind?",
     Copy.ProfileStatusTitle to "Status",
     Copy.ProfileCopied to "Copied to clipboard",
-    Copy.ProfileUsernameLocked to "Username can be changed once every 30 days",
+    Copy.ProfileUsernameLocked to "Username can be changed once every {n} days",
     Copy.ProfileUsernameAgainIn to "You can change your username again in {n} days",
     Copy.ProfileUsernameAvailable to "@{u} is available",
     Copy.ProfileUsernameTaken to "@{u} is already taken",
@@ -1800,6 +1803,7 @@ private val En = mapOf(
     Copy.ProfileTerms to "Terms & Policies",
     Copy.ProfileLogOut to "Log Out",
     Copy.ProfileTopSenders to "Top Senders",
+    Copy.ProfileTopRecipients to "Top Recipients",
     Copy.ProfileGifts to "Gifts",
     Copy.ProfileDaily to "Daily",
     Copy.ProfileWeekly to "Weekly",
