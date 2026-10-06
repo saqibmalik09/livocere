@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.xani.core.device.DeviceClass
 import app.xani.core.device.rememberReduceMotion
+import app.xani.core.isolate.runFeature
 import app.xani.core.net.AuthState
 import app.xani.core.net.Perm
 import app.xani.core.net.Xani
@@ -169,20 +170,40 @@ fun HomeScreen(
         if (active && lane == HomeLane.Live && signedIn) LiveDirectory.watch()
     }
     val liveTiles: List<LiveTile> = remember(directory.rooms) { directory.rooms.map { it.toTile() } }
-    // "X is live" tapped: open that room once the directory lists it; a room
-    // that already ended never appears, so the request lapses.
+    // Shared / push "open this room": join by id at once. Waiting on the
+    // directory misses rooms that are not on the first page (or when Live
+    // tab is not watching). Join itself answers ended / locked / friends.
     val liveRequest by PushRouter.liveRequest.collectAsState()
-    LaunchedEffect(liveRequest, liveTiles) {
-        val want = liveRequest ?: return@LaunchedEffect
-        liveTiles.firstOrNull { it.roomId == want }?.let {
-            PushRouter.liveRequest.value = null
-            openLive(it)
-        }
-    }
     LaunchedEffect(liveRequest) {
-        if (liveRequest == null) return@LaunchedEffect
-        kotlinx.coroutines.delay(10_000)
+        val want = liveRequest ?: return@LaunchedEffect
+        if (!canLive) {
+            PushRouter.liveRequest.value = null
+            return@LaunchedEffect
+        }
         PushRouter.liveRequest.value = null
+        lane = HomeLane.Live
+        val known = liveTiles.firstOrNull { it.roomId == want }
+        if (known != null) {
+            openLive(known)
+            return@LaunchedEffect
+        }
+        // Peek so a locked room asks for the password before joining, and a
+        // still-named host paints while Connecting — not a blank "Live" stub.
+        val room = runFeature(null as app.xani.core.net.LiveRoomData?) {
+            Xani.calls.liveGet(want).value
+        }
+        openLive(
+            room?.toTile() ?: LiveTile(
+                id = want,
+                host = "",
+                name = "Live",
+                viewers = "0",
+                category = "",
+                initials = "L",
+                color = 0xFF6D28D9,
+                roomId = want,
+            ),
+        )
     }
     // A viewer keeps following the room it opened even as the card moves or leaves the list.
     LaunchedEffect(liveTiles) {

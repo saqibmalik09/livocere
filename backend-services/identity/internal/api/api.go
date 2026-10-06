@@ -158,6 +158,7 @@ func New(d Deps) http.Handler {
 	get("/v1/public/join/{code}/{role}", codeLimit, h.publicJoin)
 	post("/v1/public/join/{code}/{role}", signupLimit, h.publicApply)
 	get("/v1/public/profile/{username}", readLimit, h.publicProfile)
+	get("/v1/public/live/{id}", readLimit, h.publicLive)
 	// Android App Links verification — must also be reachable on the public
 	// website host (nginx proxies /.well-known/assetlinks.json here).
 	get("/.well-known/assetlinks.json", readLimit, h.assetLinks)

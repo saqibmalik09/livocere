@@ -66,12 +66,20 @@ object PushRouter {
 
     /**
      * A link the app owns becomes a typed route:
+     * - https://host/live/{roomId} or scheme://live/{roomId}
      * - https://host/join/CODE[/ROLE] or scheme://join/CODE[/ROLE]
      * - https://host/@user, /u/user, or scheme://u/user / @user
      */
     fun parseLink(uri: android.net.Uri): PushRoute? {
         val parts = uri.pathSegments.orEmpty()
         val host = uri.host.orEmpty()
+        // Live share: /live/{id} or scheme://live/{id} (host == "live").
+        val liveId = when {
+            parts.size >= 2 && parts[0].equals("live", ignoreCase = true) -> parts[1]
+            parts.size == 1 && host.equals("live", ignoreCase = true) -> parts[0]
+            else -> null
+        }?.toLongOrNull()?.takeIf { it > 0L }
+        if (liveId != null) return PushRoute.Live(liveId)
         // Profile: /@user, /u/user, host=@user (scheme://@user), scheme://u/user
         val profileUser = when {
             parts.size >= 2 && parts[0].equals("u", ignoreCase = true) -> parts[1]
@@ -79,6 +87,7 @@ object PushRouter {
             parts.size == 1 && host.equals("u", ignoreCase = true) -> parts[0]
             parts.isEmpty() && host.startsWith("@") -> host.removePrefix("@")
             parts.size == 1 && !parts[0].equals("join", ignoreCase = true) &&
+                !parts[0].equals("live", ignoreCase = true) &&
                 host.isNotEmpty() && !host.contains('.') && parts[0].matches(Regex("^[a-zA-Z0-9._]{3,30}$")) &&
                 uri.scheme?.contains("http") != true -> parts[0] // scheme://username
             else -> null

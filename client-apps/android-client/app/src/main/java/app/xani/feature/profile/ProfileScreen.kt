@@ -391,6 +391,7 @@ fun ProfileScreen(
                 drawer = false
                 route = ProfileRoute.Settings
             },
+            onCopied = { toast = copy.t(Copy.ProfileCopied) },
             onAction = { action ->
                 drawer = false
                 when (action) {
@@ -805,6 +806,13 @@ private fun ProfileHeader(
             ) {
                 XaniText(handle, Type.Caption, color = ProfileTokens.Sub)
             }
+            // Account id under the handle: support asks for it, copy is one tap.
+            CopyableUserId(
+                copy = copy,
+                userId = ProfileStore.currentUserId,
+                onCopied = onCopied,
+                modifier = Modifier.padding(top = rdp(6)),
+            )
             if (roleTitles.isNotEmpty()) {
                 // Current role title(s); tap opens the roles workspace.
                 Box(

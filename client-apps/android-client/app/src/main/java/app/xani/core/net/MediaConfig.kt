@@ -212,6 +212,17 @@ object MediaConfig {
         return "$base/u/${username.trim().removePrefix("@")}"
     }
 
+    /**
+     * Public link to a live room. Opens the broadcast when it is still on;
+     * the landing and the app both say ended when it is not. Room id, not
+     * username: a host can restream, and the share must open that room.
+     */
+    fun liveLink(roomId: Long): String {
+        val base = webBaseUrl
+        if (base.isEmpty() || roomId <= 0L) return ""
+        return "$base/live/$roomId"
+    }
+
     /** Public link that opens the join form for a specific role under a referral code. */
     fun joinLink(code: String, roleSlug: String = ""): String {
         val base = webBaseUrl

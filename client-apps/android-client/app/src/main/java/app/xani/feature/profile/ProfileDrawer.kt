@@ -58,6 +58,7 @@ internal fun ProfileDrawer(
     onClose: () -> Unit,
     onSettings: () -> Unit,
     onAction: (String) -> Unit,
+    onCopied: () -> Unit = {},
 ) {
     // slide: 1 = parked off-screen right, 0 = open. Driven by [visible] so the
     // panel animates both in and out; the composable stays mounted until the
@@ -149,6 +150,12 @@ internal fun ProfileDrawer(
                 Column(Modifier.weight(1f)) {
                     XaniText(snapshot.displayName, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 15f)
                     XaniText("@${snapshot.username}", Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f)
+                    CopyableUserId(
+                        copy = copy,
+                        userId = ProfileStore.currentUserId,
+                        onCopied = onCopied,
+                        modifier = Modifier.padding(top = rdp(6)),
+                    )
                 }
                 Box(
                     Modifier

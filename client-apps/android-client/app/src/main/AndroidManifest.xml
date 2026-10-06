@@ -104,6 +104,7 @@
                 <data android:scheme="https" android:host="${deepLinkHost}" android:pathPrefix="/join" />
                 <data android:scheme="https" android:host="${deepLinkHost}" android:pathPrefix="/u/" />
                 <data android:scheme="https" android:host="${deepLinkHost}" android:pathPrefix="/@" />
+                <data android:scheme="https" android:host="${deepLinkHost}" android:pathPrefix="/live" />
             </intent-filter>
             <!-- Custom scheme always works; web landing pages open the app this way
                  so a domain change in branding needs no APK rebuild. -->

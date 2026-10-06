@@ -43,6 +43,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import app.xani.ui.brand.LocalBrand
 import app.xani.core.net.LiveChatData
 import app.xani.core.net.LivePersonData
 import app.xani.core.net.StageData
@@ -819,10 +820,21 @@ internal fun LiveViewerScreen(
 
         // Exit sheet
         if (exitSheet) {
+            val brand = LocalBrand.current
             LiveExitSheet(
                 stream = stream,
                 copy = copy,
                 onMinimize = { exitSheet = false; minimize() },
+                onShare = {
+                    LiveShare.share(
+                        context = ctx,
+                        scope = scope,
+                        copy = copy,
+                        brand = brand,
+                        roomId = stream.roomId,
+                        onDone = { exitSheet = false },
+                    )
+                },
                 onCloseStream = { exitSheet = false; dismiss() },
                 onCancel = { exitSheet = false },
                 onModerators = if (session?.canModerate == true) ({ exitSheet = false; modsSheet = true }) else null,
@@ -1378,6 +1390,7 @@ private fun LiveExitSheet(
     stream: LiveTile,
     copy: Copy,
     onMinimize: () -> Unit,
+    onShare: () -> Unit,
     onCloseStream: () -> Unit,
     onCancel: () -> Unit,
     /** Host / moderator only: open the moderators list. */
@@ -1466,6 +1479,29 @@ private fun LiveExitSheet(
                     shapes = listOf(
                         VShape.D(
                             "M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3",
+                            stroke(Color(0xFF6D28D9), 2f),
+                        ),
+                    ),
+                    viewport = 24f,
+                    modifier = Modifier.size(rdp(20)),
+                )
+            }
+            Spacer(Modifier.height(rdp(10)))
+            // Share: copies the live link and opens the system sheet. Same URL
+            // shape as a profile share so a tap opens this room, not just the app.
+            ExitOption(
+                bg = Color(0x126D28D9),
+                border = Color(0x296D28D9),
+                title = copy.t(Copy.LiveShare),
+                titleColor = Color(0xFF1E0A50),
+                sub = copy.t(Copy.LiveShareSub),
+                badge = null,
+                onClick = onShare,
+            ) {
+                VectorCanvas(
+                    shapes = listOf(
+                        VShape.D(
+                            "M4 12v8a2 2 0 002 2h12a2 2 0 002-2v-8M16 6l-4-4-4 4M12 2v13",
                             stroke(Color(0xFF6D28D9), 2f),
                         ),
                     ),

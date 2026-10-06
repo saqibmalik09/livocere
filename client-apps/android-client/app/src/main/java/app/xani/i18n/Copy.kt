@@ -278,6 +278,11 @@ class Copy(private val lang: String) {
         const val LiveLeaveTitle = "live.leave_title"
         const val LiveMinimize = "live.minimize"
         const val LiveMinimizeSub = "live.minimize_sub"
+        const val LiveShare = "live.share"
+        const val LiveShareSub = "live.share_sub"
+        const val LiveShareLinkCopied = "live.share_link_copied"
+        const val LiveShareLinkPending = "live.share_link_pending"
+        const val LiveShareBody = "live.share_body"
         const val LiveClose = "live.close"
         const val LiveCloseSub = "live.close_sub"
         const val LiveCancelStay = "live.cancel_stay"
@@ -620,6 +625,7 @@ class Copy(private val lang: String) {
         const val ProfileWhatsOnMind = "profile.whats_on_mind"
         const val ProfileStatusTitle = "profile.status_title"
         const val ProfileCopied = "profile.copied"
+        const val ProfileUserId = "profile.user_id"
         const val ProfileUsernameLocked = "profile.username_locked"
         const val ProfileUsernameAgainIn = "profile.username_again_in"
         const val ProfileUsernameAvailable = "profile.username_available"
@@ -1403,6 +1409,11 @@ private val En = mapOf(
     Copy.LiveLeaveTitle to "Leave this broadcast?",
     Copy.LiveMinimize to "Minimize",
     Copy.LiveMinimizeSub to "Keep watching in mini player",
+    Copy.LiveShare to "Share",
+    Copy.LiveShareSub to "Copy or send the live link",
+    Copy.LiveShareLinkCopied to "Live link copied",
+    Copy.LiveShareLinkPending to "Link isn’t ready yet. Try again in a moment.",
+    Copy.LiveShareBody to "Watch me live on {app}",
     Copy.LiveClose to "Close",
     Copy.LiveCloseSub to "Leave this stream",
     Copy.LiveCancelStay to "Cancel, stay in stream",
@@ -1745,6 +1756,7 @@ private val En = mapOf(
     Copy.ProfileWhatsOnMind to "What's on your mind?",
     Copy.ProfileStatusTitle to "Status",
     Copy.ProfileCopied to "Copied to clipboard",
+    Copy.ProfileUserId to "ID {n}",
     Copy.ProfileUsernameLocked to "Username can be changed once every {n} days",
     Copy.ProfileUsernameAgainIn to "You can change your username again in {n} days",
     Copy.ProfileUsernameAvailable to "@{u} is available",

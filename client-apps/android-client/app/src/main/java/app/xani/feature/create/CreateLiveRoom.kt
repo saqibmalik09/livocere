@@ -80,6 +80,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,10 +99,12 @@ import app.xani.feature.gift.LiveStickerSheet
 import app.xani.feature.gift.StickerMark
 import app.xani.feature.gift.formatCoins
 import app.xani.feature.gift.rememberGiftOverlayState
+import app.xani.feature.home.LiveShare
 import app.xani.feature.inbox.CameraPreview
 import app.xani.feature.main.GamesMark
 import app.xani.feature.social.NameBadge
 import app.xani.i18n.Copy
+import app.xani.ui.brand.LocalBrand
 import app.xani.ui.components.KeepScreenOn
 import app.xani.ui.components.LiveSheet
 import app.xani.ui.components.XaniText
@@ -130,6 +133,8 @@ internal fun CreateLiveRoom(
     // for every viewer, and leaving the screen never leaves a ghost room.
     val live by LiveSession.state.collectAsState()
     val ctx = LocalContext.current
+    val brand = LocalBrand.current
+    val scope = rememberCoroutineScope()
     DisposableEffect(config.isVideo, config.title) {
         LiveSession.goLive(
             config.isVideo,
@@ -682,6 +687,22 @@ internal fun CreateLiveRoom(
                         LiveTool(active = micOn, onClick = { LiveSession.toggleMute() }) {
                             CreateIco.Mic(if (micOn) Color.White else Color.White.copy(alpha = 0.35f), rdp(18), off = !micOn)
                         }
+                        // Share before seats: audio has no tools overflow card.
+                        LiveTool(active = true, onClick = {
+                            val id = live?.roomId ?: 0L
+                            if (id != 0L) LiveShare.share(ctx, scope, copy, brand, id)
+                        }) {
+                            VectorCanvas(
+                                shapes = listOf(
+                                    VShape.D(
+                                        "M4 12v8a2 2 0 002 2h12a2 2 0 002-2v-8M16 6l-4-4-4 4M12 2v13",
+                                        stroke(Color.White, 1.7f),
+                                    ),
+                                ),
+                                viewport = 24f,
+                                modifier = Modifier.size(rdp(18)),
+                            )
+                        }
                         // "…": seats grow from here while live.
                         LiveTool(active = true, onClick = { if ((live?.roomId ?: 0L) != 0L) seatsSheet = true }) {
                             MoreMark(Color.White, rdp(18))
@@ -855,6 +876,24 @@ internal fun CreateLiveRoom(
                     on = guestCam,
                     onClick = { if ((live?.roomId ?: 0L) != 0L) LiveSession.setGuestCam(!guestCam) },
                 ) { CreateIco.Cam(Color.White, rdp(18), off = !guestCam) }
+                Box(Modifier.fillMaxWidth().padding(horizontal = rdp(12), vertical = rdp(4)).height(1.dp).background(Color.White.copy(alpha = 0.1f)))
+                LiveToolMenuItem(label = copy.t(Copy.LiveShare), onClick = {
+                    val id = live?.roomId ?: 0L
+                    if (id == 0L) return@LiveToolMenuItem
+                    toolsMenu = false
+                    LiveShare.share(ctx, scope, copy, brand, id)
+                }) {
+                    VectorCanvas(
+                        shapes = listOf(
+                            VShape.D(
+                                "M4 12v8a2 2 0 002 2h12a2 2 0 002-2v-8M16 6l-4-4-4 4M12 2v13",
+                                stroke(Color.White, 1.7f),
+                            ),
+                        ),
+                        viewport = 24f,
+                        modifier = Modifier.size(rdp(20)),
+                    )
+                }
             }
         }
 
