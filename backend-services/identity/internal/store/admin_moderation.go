@@ -41,7 +41,9 @@ type AdminSearchHit struct {
 	DeviceCount         int       `json:"device_count"`
 	MaxDeviceAccounts   int       `json:"max_device_accounts"`
 	PasswordLoginActive bool      `json:"password_login_active"`
-	CreatedAt           time.Time `json:"created_at"`
+	// Ghost: console-granted invisible viewing (00063_ghost_mode.sql).
+	Ghost     bool      `json:"ghost"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // AdminDeviceRow is one device linked to an account.
@@ -186,6 +188,7 @@ func (s *Store) LoadAdminSearchHits(ctx context.Context, ids []int64) ([]AdminSe
 		        coalesce(w.coins,0), coalesce(w.diamonds,0), coalesce(w.beans,0),
 		        coalesce(p.allow_screenshots, false),
 		        EXISTS(SELECT 1 FROM credentials c WHERE c.user_id = u.id),
+		        u.ghost,
 		        u.created_at
 		 FROM users u
 		 LEFT JOIN profiles p ON p.user_id = u.id
@@ -201,7 +204,7 @@ func (s *Store) LoadAdminSearchHits(ctx context.Context, ids []int64) ([]AdminSe
 		var h AdminSearchHit
 		if err := rows.Scan(&h.ID, &h.Username, &h.FullName, &h.AvatarURL, &h.Email, &h.Phone,
 			&h.Gender, &h.State, &h.FollowerCount, &h.FollowingCount,
-			&h.Coins, &h.Diamonds, &h.Beans, &h.AllowScreenshots, &h.PasswordLoginActive, &h.CreatedAt); err != nil {
+			&h.Coins, &h.Diamonds, &h.Beans, &h.AllowScreenshots, &h.PasswordLoginActive, &h.Ghost, &h.CreatedAt); err != nil {
 			rows.Close()
 			return nil, err
 		}

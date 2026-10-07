@@ -35,6 +35,41 @@ func (h *handlers) adminAccountsSearch(w http.ResponseWriter, r *http.Request, _
 	httpx.WriteList(w, "OK", hits, "")
 }
 
+// adminUserGhost: POST /v1/admin/users/{id}/ghost {"on": bool} — grant or
+// revoke ghost mode. The flag is written to the store and the live service's
+// in-memory set is updated in-process, so the very next join is already
+// invisible (or visible again). Normal accounts are untouched by any of it.
+func (h *handlers) adminUserGhost(w http.ResponseWriter, r *http.Request, _ principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		On bool `json:"on"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if err := h.store.SetUserGhost(r.Context(), id, req.On); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			httpx.WriteError(w, httpx.E(http.StatusNotFound, "user_not_found", "No such account."))
+			return
+		}
+		httpx.WriteError(w, err)
+		return
+	}
+	if h.live != nil {
+		h.live.SetGhost(id, req.On)
+	}
+	msg := "Ghost mode revoked."
+	if req.On {
+		msg = "Ghost mode granted."
+	}
+	httpx.WriteJSON(w, http.StatusOK, msg, map[string]bool{"ghost": req.On})
+}
+
 func (h *handlers) adminUserBan(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)
 	if err != nil {

@@ -176,6 +176,13 @@ type Service struct {
 	wmu      sync.RWMutex
 	watchers map[int64]int64 // user → expiry unix ms
 
+	// ghosts: console-granted accounts that watch without being counted,
+	// listed or announced, and walk through friends/password doors. Loaded
+	// once at boot, updated in-process by the console toggle — every check
+	// is a map read, never a query. Tiny by nature (staff accounts).
+	gmu    sync.RWMutex
+	ghosts map[int64]struct{}
+
 	// passTries bounds password attempts per viewer: a person mistypes a
 	// few times a minute; a script does not get to try more.
 	passTries *httpx.RateLimiter
@@ -208,6 +215,9 @@ type presence struct {
 	seen   int64 // unix ms
 	joined int64 // unix ms, first join — orders the room's people list
 	mode   string
+	// ghost: here, but invisible — not counted, not in the roster, never
+	// announced. What they DO (chat, gifts) shows like anyone else's.
+	ghost bool
 }
 
 // rewardHint tells the reward engine to look at a user now. Non-blocking;
@@ -270,7 +280,10 @@ type room struct {
 
 	pmu     sync.Mutex
 	present map[int64]*presence
-	unique  map[int64]struct{}
+	// ghostN: how many of present are ghosts, so the visible count is one
+	// subtraction, never a scan (guarded by pmu like present itself).
+	ghostN int
+	unique map[int64]struct{}
 	// guests: everyone on stage besides the host, by seat (see stage.go).
 	guests map[int64]*seat
 	// seats: audio-room seat count, host included. stageReq: viewers may ask
@@ -329,6 +342,7 @@ func New(d Deps) *Service {
 		open: make(map[int64]*room), byHost: make(map[int64]int64),
 		closeRetry: map[int64]*pendingClose{},
 		watchers:  make(map[int64]int64),
+		ghosts:    make(map[int64]struct{}),
 		passTries: httpx.NewRateLimiter(10, 5, 200_000),
 		chatTries: httpx.NewRateLimiter(30, 6, 200_000),
 		likeTries: httpx.NewRateLimiter(120, 20, 200_000),
@@ -350,7 +364,45 @@ func New(d Deps) *Service {
 // Call once after New; Shutdown stops them.
 func (s *Service) Run(ctx context.Context) {
 	s.reload(ctx)
+	s.loadGhosts(ctx)
 	go s.loop()
+}
+
+// loadGhosts fills the in-memory ghost set at boot. On a failed read the set
+// stays empty: ghosts simply behave as normal viewers until the next boot or
+// console toggle — fail closed, no special access by accident.
+func (s *Service) loadGhosts(ctx context.Context) {
+	ids, err := s.st.GhostUserIDs(ctx)
+	if err != nil {
+		slog.Warn("live: ghost set load", "err", err)
+		return
+	}
+	set := make(map[int64]struct{}, len(ids))
+	for _, id := range ids {
+		set[id] = struct{}{}
+	}
+	s.gmu.Lock()
+	s.ghosts = set
+	s.gmu.Unlock()
+}
+
+// SetGhost keeps the in-memory set in step when the console grants or
+// revokes ghost mode. In-process, so it takes effect on the very next join.
+func (s *Service) SetGhost(user int64, on bool) {
+	s.gmu.Lock()
+	if on {
+		s.ghosts[user] = struct{}{}
+	} else {
+		delete(s.ghosts, user)
+	}
+	s.gmu.Unlock()
+}
+
+func (s *Service) isGhost(user int64) bool {
+	s.gmu.RLock()
+	_, ok := s.ghosts[user]
+	s.gmu.RUnlock()
+	return ok
 }
 
 // Time is the verified live-time ledger the rooms write to.
@@ -955,6 +1007,11 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, password strin
 	if r == nil {
 		return JoinResult{}, errGone()
 	}
+	// A ghost (console-granted) walks through the friends and password doors
+	// and is never counted, listed or announced. Blocks and bans still hold:
+	// moderation outranks invisibility. Normal viewers take the same path as
+	// always — ghost is one map read, not a query.
+	ghost := viewer != r.host && s.isGhost(viewer)
 	if viewer != r.host {
 		blocked, err := s.st.Blocked(ctx, r.host, viewer)
 		if err != nil {
@@ -977,8 +1034,9 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, password strin
 			return JoinResult{}, httpx.E(http.StatusForbidden, "live_banned", banMessage(until))
 		}
 		// Friends room: only people the host follows. Guests the host pulled
-		// on stage and viewers already inside (a player restart) walk through.
-		if r.audience == AudienceFriends && !r.isInside(viewer) {
+		// on stage, viewers already inside (a player restart) and ghosts
+		// walk through.
+		if r.audience == AudienceFriends && !ghost && !r.isInside(viewer) {
 			ok, err := s.st.FollowingFlags(ctx, r.host, []int64{viewer})
 			if err != nil {
 				return JoinResult{}, mapErr(err)
@@ -987,8 +1045,8 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, password strin
 				return JoinResult{}, httpx.E(http.StatusForbidden, "friends_only", "This live is for the host's friends only.")
 			}
 		}
-		// Private room: the door needs the password.
-		if r.passHash != "" && !r.isInside(viewer) {
+		// Private room: the door needs the password — unless a ghost knocks.
+		if r.passHash != "" && !ghost && !r.isInside(viewer) {
 			if password == "" {
 				return JoinResult{}, httpx.E(http.StatusForbidden, "password_required", "This live is private. Enter the password to join.")
 			}
@@ -1031,38 +1089,50 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, password strin
 		if was && prev.mode == "sfu" {
 			r.sfuSeats.Add(-1) // seat re-issued below
 		}
+		// The ghost ledger: a re-join carries the flag's current state, so a
+		// grant or revoke mid-watch settles on the next join.
+		if was && prev.ghost {
+			r.ghostN--
+		}
+		if ghost {
+			r.ghostN++
+		}
 		joined := now
 		if was && prev.joined > 0 {
 			joined = prev.joined // a player restart is not a new arrival
 		}
-		r.present[viewer] = &presence{seen: now, joined: joined, mode: res.Mode}
+		r.present[viewer] = &presence{seen: now, joined: joined, mode: res.Mode, ghost: ghost}
 		if res.Mode == "sfu" {
 			r.sfuSeats.Add(1)
 		}
-		if len(r.unique) < maxUnique {
+		if !ghost && len(r.unique) < maxUnique {
 			r.unique[viewer] = struct{}{}
 		}
-		n := int64(len(r.present))
+		n := int64(len(r.present) - r.ghostN)
 		r.pmu.Unlock()
 		r.viewers.Store(n)
-		r.joins.Add(1)
-		r.dirty.Store(true)
-		for {
-			p := r.peak.Load()
-			if n <= p || r.peak.CompareAndSwap(p, n) {
-				break
+		// A ghost moves nothing visible: no join tick, no peak, no count
+		// frame, no entrance, no chat line. Everyone else: as always.
+		if !ghost {
+			r.joins.Add(1)
+			r.dirty.Store(true)
+			for {
+				p := r.peak.Load()
+				if n <= p || r.peak.CompareAndSwap(p, n) {
+					break
+				}
 			}
-		}
-		s.pushViewers(r, false)
-		// A first arrival wearing an entrance effect walks in with it: one
-		// bounded event to the room, played by every device for a few seconds.
-		// A player restart is not an entrance. Off the join path — the door
-		// never waits on the effect, and a failed read costs only the sparkle.
-		if !was {
-			go s.announceEntrance(r, viewer)
-			// Every first arrival also writes a chat line — their name and
-			// badges like any typed line; the device words "has entered".
-			go s.eventLine(r, viewer, "enter")
+			s.pushViewers(r, false)
+			// A first arrival wearing an entrance effect walks in with it: one
+			// bounded event to the room, played by every device for a few seconds.
+			// A player restart is not an entrance. Off the join path — the door
+			// never waits on the effect, and a failed read costs only the sparkle.
+			if !was {
+				go s.announceEntrance(r, viewer)
+				// Every first arrival also writes a chat line — their name and
+				// badges like any typed line; the device words "has entered".
+				go s.eventLine(r, viewer, "enter")
+			}
 		}
 	}
 	res.Room = s.view(r)
@@ -1174,13 +1244,16 @@ func (s *Service) Leave(user, roomID int64) {
 	p, ok := r.present[user]
 	if ok {
 		delete(r.present, user)
+		if p.ghost {
+			r.ghostN--
+		}
 		if p.mode == "sfu" && r.sfuSeats.Add(-1) < 0 {
 			r.sfuSeats.Store(0)
 		}
 	}
 	_, asked := r.pending[user]
 	delete(r.pending, user)
-	n := int64(len(r.present))
+	n := int64(len(r.present) - r.ghostN)
 	r.pmu.Unlock()
 	// Walking out of the room is leaving the stage too; the seat frees.
 	s.stand(r, user, livetime.ReasonStand)
@@ -1189,10 +1262,13 @@ func (s *Service) Leave(user, roomID int64) {
 	}
 	if ok {
 		r.viewers.Store(n)
-		s.pushViewers(r, false)
-		// A clean exit says goodbye in chat. A dead app (TTL sweep) just
-		// fades from the count — no line for a connection that broke.
-		go s.eventLine(r, user, "leave")
+		// A ghost was never in the count or the chat: their exit is silent.
+		if !p.ghost {
+			s.pushViewers(r, false)
+			// A clean exit says goodbye in chat. A dead app (TTL sweep) just
+			// fades from the count — no line for a connection that broke.
+			go s.eventLine(r, user, "leave")
+		}
 	}
 }
 
@@ -1228,7 +1304,8 @@ func (s *Service) Open(ctx context.Context, user int64, limit int) []RoomView {
 	s.mu.RUnlock()
 	// Friends rooms show only to the people those hosts follow: one probe
 	// for all of them ("which of these hosts follow me"), not one per card.
-	if len(friendHosts) > 0 {
+	// A ghost sees every room — no probe at all.
+	if len(friendHosts) > 0 && !s.isGhost(user) {
 		allowed, err := s.st.FollowersOf(ctx, user, friendHosts)
 		if err != nil {
 			slog.Warn("live: friends filter", "err", err)
@@ -1334,6 +1411,9 @@ func (s *Service) sweep() {
 		for id, p := range r.present {
 			if nowMs-p.seen > viewerTTL.Milliseconds() {
 				delete(r.present, id)
+				if p.ghost {
+					r.ghostN--
+				}
 				if p.mode == "sfu" && r.sfuSeats.Add(-1) < 0 {
 					r.sfuSeats.Store(0)
 				}
@@ -1344,7 +1424,7 @@ func (s *Service) sweep() {
 				changed = true
 			}
 		}
-		n := int64(len(r.present))
+		n := int64(len(r.present) - r.ghostN)
 		r.pmu.Unlock()
 		// A seat whose owner's app died frees with their presence.
 		for _, id := range gone {
@@ -1855,7 +1935,7 @@ func (s *Service) directory(op string, view RoomView) {
 			}
 			kept := targets[:0]
 			for _, u := range targets {
-				if allowed[u] || u == host {
+				if allowed[u] || u == host || s.isGhost(u) {
 					kept = append(kept, u)
 				}
 			}
@@ -2060,8 +2140,8 @@ func (s *Service) people(ctx context.Context, r *room, cursor int64, limit int) 
 		rows = append(rows, row{id: g, joined: joined, role: "guest"})
 	}
 	for id, p := range r.present {
-		if id == r.host {
-			continue
+		if id == r.host || p.ghost {
+			continue // a ghost is never on the roster
 		}
 		if _, isGuest := r.guests[id]; isGuest {
 			continue
@@ -2072,7 +2152,7 @@ func (s *Service) people(ctx context.Context, r *room, cursor int64, limit int) 
 		}
 		rows = append(rows, row{id: id, joined: joined, role: "viewer"})
 	}
-	viewers := int64(len(r.present))
+	viewers := int64(len(r.present) - r.ghostN)
 	r.pmu.Unlock()
 
 	// Host, guests, then viewers by newest join. Cursor pages viewers only

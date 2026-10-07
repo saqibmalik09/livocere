@@ -35,6 +35,7 @@ type AdminUserDetail struct {
 	FollowingCount      int32          `json:"following_count"`
 	ProfileViews        int64          `json:"profile_views"`
 	PasswordLoginActive bool           `json:"password_login_active"`
+	Ghost               bool           `json:"ghost"`
 	Roles               []Grant        `json:"roles"`
 	ReferralCodes       []ReferralCode `json:"referral_codes"`
 	ReferredBy          *int64         `json:"referred_by,omitempty,string"`
@@ -140,8 +141,9 @@ func (s *Store) GetAdminUserDetail(ctx context.Context, userID int64) (AdminUser
 	d.ReferralCodes = codes
 
 	if err := s.pool.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM credentials WHERE user_id = $1)`, userID,
-	).Scan(&d.PasswordLoginActive); err != nil {
+		`SELECT EXISTS(SELECT 1 FROM credentials WHERE user_id = $1),
+		        COALESCE((SELECT ghost FROM users WHERE id = $1), FALSE)`, userID,
+	).Scan(&d.PasswordLoginActive, &d.Ghost); err != nil {
 		return AdminUserDetail{}, err
 	}
 
@@ -155,4 +157,36 @@ func (s *Store) GetAdminUserDetail(ctx context.Context, userID int64) (AdminUser
 		return AdminUserDetail{}, err
 	}
 	return d, nil
+}
+
+// SetUserGhost flips the console-granted ghost flag (00063_ghost_mode.sql).
+func (s *Store) SetUserGhost(ctx context.Context, userID int64, on bool) error {
+	ct, err := s.pool.Exec(ctx, `UPDATE users SET ghost = $2 WHERE id = $1`, userID, on)
+	if err != nil {
+		return err
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// GhostUserIDs lists every account with ghost mode on — a tiny set, served
+// by the partial index. The live service loads it once at boot and keeps it
+// in memory; no request path ever runs this query.
+func (s *Store) GhostUserIDs(ctx context.Context) ([]int64, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id FROM users WHERE ghost`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }

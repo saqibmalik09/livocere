@@ -547,6 +547,7 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/users/search", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminAccountsSearch)))
 	get("/v1/admin/users/{id}", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserGet)))
 	post("/v1/admin/users/{id}/password", loginLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserSetPassword)))
+	post("/v1/admin/users/{id}/ghost", loginLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserGhost)))
 	post("/v1/admin/users/{id}/ban", loginLimit, h.authed(h.requirePerm("mod.ban_user", h.adminUserBan)))
 	post("/v1/admin/users/{id}/unban", loginLimit, h.authed(h.requirePerm("mod.ban_user", h.adminUserUnban)))
 	get("/v1/admin/users/{id}/restrictions", readLimit, h.authed(h.requireAnyPerm([]string{"admin.manage_users", "mod.ban_user"}, h.adminUserRestrictions)))
