@@ -530,12 +530,16 @@ private fun JoinWithCode(copy: Copy, prefill: String, prefillRole: String, onDon
 
 @Composable
 private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: () -> Unit, onToast: (String) -> Unit) {
-    BackHandler(onBack = onBack)
     val m = wm.membership
     val canAdd = m.isActive && wm.recruit.any { it.canAssign }
     var adding by rememberSaveable(m.id) { mutableStateOf(false) }
     var managing by remember(m.id) { mutableStateOf<MembershipData?>(null) }
     var upline by remember(m.id) { mutableStateOf<List<MembershipData>?>(null) }
+    // "" | "leave" | "shift": the member's own upline action, drawn in place
+    // of the lists. The buttons come from role policy (workspace actions);
+    // the server re-checks both on submit.
+    var selfAct by rememberSaveable(m.id) { mutableStateOf("") }
+    var uplineKey by remember(m.id) { mutableStateOf(0) }
     var whole by rememberSaveable(m.id) { mutableStateOf(false) }
     val items = remember(m.id, whole) { mutableStateListOf<MembershipData>() }
     var cursor by remember(m.id, whole) { mutableStateOf("") }
@@ -543,8 +547,10 @@ private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: ()
     var loading by remember(m.id, whole) { mutableStateOf(false) }
     var failed by remember(m.id, whole) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val back: () -> Unit = { if (selfAct.isNotEmpty()) selfAct = "" else onBack() }
+    BackHandler(onBack = back)
 
-    LaunchedEffect(m.id) {
+    LaunchedEffect(m.id, uplineKey) {
         upline = runFeature(emptyList()) { Xani.roles.upline(m.id).value ?: emptyList() }
     }
 
@@ -570,7 +576,7 @@ private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: ()
             Modifier.fillMaxWidth().background(Color.White).padding(horizontal = rdp(20), vertical = rdp(16)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(rdp(40)).pressable(onClick = onBack), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(rdp(40)).pressable(onClick = back), contentAlignment = Alignment.Center) {
                 ProfileIco.Back(ProfileTokens.Text)
             }
             Column(Modifier.weight(1f)) {
@@ -579,9 +585,19 @@ private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: ()
                     XaniText("${copy.t(Copy.RolesYourCode)} ${m.referralCode}", Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f)
                 }
             }
-            if (canAdd) SmallButton("+ " + copy.t(Copy.RolesAddMember)) { adding = true }
+            if (canAdd && selfAct.isEmpty()) SmallButton("+ " + copy.t(Copy.RolesAddMember)) { adding = true }
         }
-        LazyColumn(Modifier.fillMaxSize()) {
+        when (selfAct) {
+            "leave" -> LeaveUplineForm(copy, m.id, upline?.firstOrNull()) { msg ->
+                selfAct = ""
+                uplineKey++
+                onToast(msg)
+            }
+            "shift" -> ShiftUplineForm(copy, m.id) { msg ->
+                selfAct = ""
+                onToast(msg)
+            }
+            else -> LazyColumn(Modifier.fillMaxSize()) {
             item(key = "upline-title") { SectionTitle(copy.t(Copy.RolesUpline)) }
             item(key = "upline") {
                 val chain = upline
@@ -599,6 +615,20 @@ private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: ()
                         chain.asReversed().forEachIndexed { level, u ->
                             PersonRow(u, copy, indent = level, sub = "${u.role.title} · @${u.username}")
                         }
+                    }
+                }
+            }
+            // Role-policy self-service: leave needs an upline to leave; shift
+            // is offered whenever the role allows it. Both re-checked server-side.
+            val hasUpline = upline?.isNotEmpty() == true
+            if ((wm.actions.leaveUpline && hasUpline) || wm.actions.shiftUpline) {
+                item(key = "upline-actions") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = rdp(18), vertical = rdp(8)),
+                        horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+                    ) {
+                        if (wm.actions.shiftUpline) SmallButton(copy.t(Copy.RolesShiftUpline)) { selfAct = "shift" }
+                        if (wm.actions.leaveUpline && hasUpline) SmallButton(copy.t(Copy.RolesLeaveUpline)) { selfAct = "leave" }
                     }
                 }
             }
@@ -643,6 +673,7 @@ private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: ()
                     LaunchedEffect(d.id) { fetch(cursor) }
                 }
             }
+            } // LazyColumn (the `else` branch of the selfAct switch)
         }
     }
 
@@ -669,6 +700,134 @@ private fun MembershipDetail(copy: Copy, wm: WorkspaceMembershipData, onBack: ()
                 managing = null
                 onToast(msg)
                 scope.launch { fetch("") }
+            },
+        )
+    }
+}
+
+/**
+ * Leave my upline: the role and my downline stay with me, only the link up is
+ * cut — immediately, with a required reason the upline is shown. The policy
+ * gate and everything else is re-checked server-side.
+ */
+@Composable
+private fun LeaveUplineForm(copy: Copy, membershipId: Long, upline: MembershipData?, onDone: (String) -> Unit) {
+    var reason by rememberSaveable(membershipId) { mutableStateOf("") }
+    var error by remember(membershipId) { mutableStateOf("") }
+    var busy by remember(membershipId) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    Column(Modifier.fillMaxSize().padding(rdp(18))) {
+        XaniText(copy.t(Copy.RolesLeaveUpline), Type.LabelBold, color = ProfileTokens.Danger, fontSizeOverride = 16f)
+        upline?.let {
+            XaniText(
+                "${it.displayName} · ${it.role.title}",
+                Type.Caption,
+                color = ProfileTokens.Sub,
+                fontSizeOverride = 13f,
+                modifier = Modifier.padding(top = rdp(4)),
+            )
+        }
+        XaniText(
+            copy.t(Copy.RolesLeaveUplineHint),
+            Type.Caption,
+            color = ProfileTokens.Sub,
+            fontSizeOverride = 12f,
+            modifier = Modifier.padding(top = rdp(6), bottom = rdp(12)),
+        )
+        LightField(
+            value = reason,
+            onValueChange = { reason = it },
+            placeholder = copy.t(Copy.RolesReasonPlaceholder),
+            capitalization = KeyboardCapitalization.Sentences,
+            imeAction = ImeAction.Done,
+            maxChars = 300,
+        )
+        if (error.isNotEmpty()) {
+            XaniText(error, Type.Caption, color = ProfileTokens.Danger, fontSizeOverride = 12f, modifier = Modifier.padding(top = rdp(10)))
+        }
+        Spacer(Modifier.height(rdp(16)))
+        OutlineCta(copy.t(Copy.RolesLeaveUpline), ProfileTokens.Danger, busy, !busy) {
+            if (reason.isBlank()) {
+                error = copy.t(Copy.RolesReasonRequired)
+                return@OutlineCta
+            }
+            busy = true
+            error = ""
+            scope.launch {
+                val r = runFeature(null as ApiResponse<MembershipData>?) { Xani.roles.leaveUpline(membershipId, reason) }
+                busy = false
+                if (r == null || !r.ok) {
+                    error = r?.message ?: copy.t(Copy.RolesLoadFailed)
+                    return@launch
+                }
+                onDone(r.message.ifBlank { copy.t(Copy.RolesActDone) })
+            }
+        }
+    }
+}
+
+/**
+ * Change upline: enter the new upline's referral code; the move happens only
+ * after that upline approves the request (the server notifies them).
+ */
+@Composable
+private fun ShiftUplineForm(copy: Copy, membershipId: Long, onDone: (String) -> Unit) {
+    var code by rememberSaveable(membershipId) { mutableStateOf("") }
+    var note by rememberSaveable(membershipId) { mutableStateOf("") }
+    var error by remember(membershipId) { mutableStateOf("") }
+    var busy by remember(membershipId) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    Column(Modifier.fillMaxSize().padding(rdp(18))) {
+        XaniText(copy.t(Copy.RolesShiftUpline), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 16f)
+        XaniText(
+            copy.t(Copy.RolesShiftUplineHint),
+            Type.Caption,
+            color = ProfileTokens.Sub,
+            fontSizeOverride = 12f,
+            modifier = Modifier.padding(top = rdp(6), bottom = rdp(12)),
+        )
+        LightField(
+            value = code,
+            onValueChange = { code = it.uppercase() },
+            placeholder = copy.t(Copy.RolesShiftCodePlaceholder),
+            imeAction = ImeAction.Next,
+            maxChars = 32,
+        )
+        Spacer(Modifier.height(rdp(10)))
+        LightField(
+            value = note,
+            onValueChange = { note = it },
+            placeholder = copy.t(Copy.RolesNotePlaceholder),
+            capitalization = KeyboardCapitalization.Sentences,
+            imeAction = ImeAction.Done,
+            maxChars = 300,
+        )
+        if (error.isNotEmpty()) {
+            XaniText(error, Type.Caption, color = ProfileTokens.Danger, fontSizeOverride = 12f, modifier = Modifier.padding(top = rdp(10)))
+        }
+        Spacer(Modifier.height(rdp(16)))
+        PrimaryCta(
+            text = copy.t(Copy.RolesShiftUpline),
+            enabled = !busy,
+            loading = busy,
+            onClick = {
+                if (code.isBlank()) {
+                    error = copy.t(Copy.RolesShiftCodeRequired)
+                    return@PrimaryCta
+                }
+                busy = true
+                error = ""
+                scope.launch {
+                    val r = runFeature(null as ApiResponse<RoleRequestData>?) { Xani.roles.shiftUpline(membershipId, code, note) }
+                    busy = false
+                    if (r == null || !r.ok) {
+                        error = r?.message ?: copy.t(Copy.RolesLoadFailed)
+                        return@launch
+                    }
+                    onDone(r.message.ifBlank { copy.t(Copy.RolesActDone) })
+                }
             },
         )
     }

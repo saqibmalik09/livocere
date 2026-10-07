@@ -51,6 +51,7 @@ type Tab = 'details' | 'permissions' | 'hierarchy' | 'form' | 'members' | 'histo
 const defaultPolicy = (): Policy => ({
   approval: { mode: 'parent', ttl_hours: 336 },
   recruitment: { self_apply: false, referral_apply: true },
+  membership: { leave_upline: false, remove_downline: false, shift_upline: false },
 })
 
 export function RolesPage() {
@@ -1357,9 +1358,55 @@ function PolicyEditor({ value, onChange, disabled }: { value: Policy; onChange: 
           </span>
         </label>
       </div>
+      <div style={{ fontSize: 13, fontWeight: 700, margin: '14px 0 6px' }}>Member self-service</div>
+      <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+        What members of this role may do about their own place in the tree, from the app. Everything is off by
+        default and re-checked server-side.
+      </div>
+      <div className="perm-grid">
+        <label className="perm-check">
+          <input
+            type="checkbox"
+            disabled={disabled}
+            checked={mem(value).leave_upline}
+            onChange={(e) => onChange({ ...value, membership: { ...mem(value), leave_upline: e.target.checked } })}
+          />
+          <span>
+            <strong>Can leave upline</strong>
+            <div className="muted">Detaches at once with a required reason; the upline is informed. Role and downline are kept.</div>
+          </span>
+        </label>
+        <label className="perm-check">
+          <input
+            type="checkbox"
+            disabled={disabled}
+            checked={mem(value).remove_downline}
+            onChange={(e) => onChange({ ...value, membership: { ...mem(value), remove_downline: e.target.checked } })}
+          />
+          <span>
+            <strong>Can remove downline</strong>
+            <div className="muted">A direct downline can be removed from the role with a required reason; the member is informed.</div>
+          </span>
+        </label>
+        <label className="perm-check">
+          <input
+            type="checkbox"
+            disabled={disabled}
+            checked={mem(value).shift_upline}
+            onChange={(e) => onChange({ ...value, membership: { ...mem(value), shift_upline: e.target.checked } })}
+          />
+          <span>
+            <strong>Can shift to another upline</strong>
+            <div className="muted">The member asks with the new upline's referral code; the new upline approves or rejects.</div>
+          </span>
+        </label>
+      </div>
     </div>
   )
 }
+
+/** Roles saved before the self-service switches have no membership section. */
+const mem = (p: Policy) => p.membership ?? { leave_upline: false, remove_downline: false, shift_upline: false }
 
 function PermissionReachEditor({
   perms,

@@ -493,6 +493,55 @@ func (h *handlers) membershipRevoke(w http.ResponseWriter, r *http.Request, p pr
 	httpx.WriteJSON(w, http.StatusOK, requestMessage(out, "Removal"), out)
 }
 
+// membershipLeaveUpline: the member cuts their own link up (role kept). The
+// role's policy is the gate; a reason is required and the upline is informed.
+func (h *handlers) membershipLeaveUpline(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	out, err := h.roles.LeaveUpline(r.Context(), h.actor(p), id, req.Reason)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "You left your upline. They have been informed.", out)
+}
+
+// membershipShiftUpline: the member asks to move under a new upline by that
+// upline's referral code; the new upline approves or rejects.
+func (h *handlers) membershipShiftUpline(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		Code string `json:"code"`
+		Note string `json:"note"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	out, err := h.roles.ShiftUpline(r.Context(), h.actor(p), roles.ShiftUplineInput{
+		MembershipID: id, ReferralCode: req.Code, Note: req.Note, IdempotencyKey: idem(r),
+	})
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Upline change request sent. Your new upline decides it.", out)
+}
+
 func (h *handlers) membershipReactivationRequest(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)
 	if err != nil {

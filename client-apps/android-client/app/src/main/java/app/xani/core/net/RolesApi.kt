@@ -351,8 +351,14 @@ data class WorkspaceActionsData(
     val transfer: Boolean,
     val viewDownline: Boolean,
     val viewUpline: Boolean,
+    /** Role-policy self-service: detach from the upline (reason, upline informed). */
+    val leaveUpline: Boolean = false,
+    /** Role-policy self-service: ask to move under a new upline (they approve). */
+    val shiftUpline: Boolean = false,
+    /** Role-policy self-service: remove a direct downline (reason, member informed). */
+    val removeDownline: Boolean = false,
 ) {
-    val anyMemberAction: Boolean get() = suspend || block || revoke || transfer
+    val anyMemberAction: Boolean get() = suspend || block || revoke || transfer || removeDownline
 
     companion object {
         val None = WorkspaceActionsData(false, false, false, false, false, false, false, false)
@@ -365,6 +371,9 @@ data class WorkspaceActionsData(
             transfer = json.bool("transfer"),
             viewDownline = json.bool("view_downline"),
             viewUpline = json.bool("view_upline"),
+            leaveUpline = json.bool("leave_upline"),
+            shiftUpline = json.bool("shift_upline"),
+            removeDownline = json.bool("remove_downline"),
         )
     }
 }
@@ -618,6 +627,19 @@ class RolesApi internal constructor(private val api: ApiClient) {
         api.post(
             "/v1/memberships/$id/transfer",
             jsonOf("new_parent_id" to newParentId.toString(), "children_only" to childrenOnly, "note" to note.trim()),
+            authenticated = true,
+            map = RoleRequestData::from,
+        )
+
+    /** Leave my own upline (role kept, reason required, upline informed). Immediate. */
+    suspend fun leaveUpline(id: Long, reason: String): ApiResponse<MembershipData> =
+        api.post("/v1/memberships/$id/leave-upline", jsonOf("reason" to reason.trim()), authenticated = true, map = MembershipData::from)
+
+    /** Ask to move under a new upline by their referral code; they approve or reject. */
+    suspend fun shiftUpline(id: Long, code: String, note: String): ApiResponse<RoleRequestData> =
+        api.post(
+            "/v1/memberships/$id/shift-upline",
+            jsonOf("code" to code.trim(), "note" to note.trim()),
             authenticated = true,
             map = RoleRequestData::from,
         )

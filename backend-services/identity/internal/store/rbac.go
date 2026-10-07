@@ -76,6 +76,20 @@ type RolePolicy struct {
 		SelfApply     bool `json:"self_apply"`
 		ReferralApply bool `json:"referral_apply"`
 	} `json:"recruitment"`
+	// Membership is what a member of this role may do about their own place
+	// in the tree, without holding any engine permission. Every switch is off
+	// by default: a missing or malformed policy grants nothing.
+	Membership struct {
+		// LeaveUpline: the member may detach from their upline (the role and
+		// their own downline are kept), reason required, upline informed.
+		LeaveUpline bool `json:"leave_upline"`
+		// RemoveDownline: the member may remove a direct downline from the
+		// role, reason required, member informed.
+		RemoveDownline bool `json:"remove_downline"`
+		// ShiftUpline: the member may ask to move under a new upline (by that
+		// upline's referral code); the new upline approves or rejects.
+		ShiftUpline bool `json:"shift_upline"`
+	} `json:"membership"`
 }
 
 // Role is a definition: identity (uid/code/slug), display (title), lifecycle,

@@ -52,6 +52,8 @@ export type RoleBrief = { id: number; code: string; slug: string; title: string;
 export type Policy = {
   approval: { mode: 'parent' | 'platform'; ttl_hours: number }
   recruitment: { self_apply: boolean; referral_apply: boolean }
+  /** Member self-service switches; may be absent on roles saved before them. */
+  membership?: { leave_upline: boolean; remove_downline: boolean; shift_upline: boolean }
 }
 
 /** Field types a role's application form may use (server vocabulary). */

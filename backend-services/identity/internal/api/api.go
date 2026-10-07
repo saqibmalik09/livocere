@@ -516,6 +516,11 @@ func New(d Deps) http.Handler {
 	post("/v1/memberships/{id}/transfer/preview", loginLimit, h.authed(h.membershipTransferPreview))
 	post("/v1/memberships/{id}/transfer", loginLimit, h.authed(h.membershipTransfer))
 	post("/v1/memberships/{id}/revoke", loginLimit, h.authed(h.membershipRevoke))
+	// Member self-service, gated by the role's policy switches (not perms):
+	// leaving executes at once and informs the upline; shifting waits for the
+	// new upline's consent.
+	post("/v1/memberships/{id}/leave-upline", loginLimit, h.authed(h.membershipLeaveUpline))
+	post("/v1/memberships/{id}/shift-upline", loginLimit, h.authed(h.membershipShiftUpline))
 	post("/v1/memberships/{id}/reactivation-request", loginLimit, h.authed(h.membershipReactivationRequest))
 	get("/v1/memberships/{id}/delegations", readLimit, h.authed(h.delegationsList))
 	post("/v1/memberships/{id}/delegations", loginLimit, h.authed(h.delegationCreate))

@@ -321,3 +321,16 @@ func (s *Store) CountPendingRequests(ctx context.Context, sc RequestScope) (int6
 	err := s.pool.QueryRow(ctx, sql, args...).Scan(&n)
 	return n, err
 }
+
+// OpenTransferExists reports a pending transfer request already raised for a
+// membership, so a member cannot stack shift-upline requests. Reads through
+// the subject index (one person's requests stay a short range).
+func (s *Store) OpenTransferExists(ctx context.Context, subjectID, membershipID int64) (bool, error) {
+	var ok bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM role_requests
+			WHERE subject_user_id = $1 AND membership_id = $2 AND kind = $3 AND status = $4
+		)`, subjectID, membershipID, RequestTransfer, RequestPending).Scan(&ok)
+	return ok, err
+}

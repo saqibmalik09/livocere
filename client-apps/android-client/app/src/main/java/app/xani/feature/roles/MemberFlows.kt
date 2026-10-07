@@ -431,7 +431,9 @@ internal fun MemberActionsSheet(
                 if (target.status == MembershipStatus.BLOCKED) add(MemberAct.Unblock) else add(MemberAct.Block)
             }
             if (owner.actions.transfer && target.status == MembershipStatus.ACTIVE) add(MemberAct.Transfer)
-            if (owner.actions.revoke) add(MemberAct.Remove)
+            // Remove: the engine permission, or the role-policy "can remove
+            // downline" switch — the sheet only ever opens for direct reports.
+            if (owner.actions.revoke || owner.actions.removeDownline) add(MemberAct.Remove)
         }
     }
 

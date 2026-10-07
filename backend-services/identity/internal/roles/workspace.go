@@ -28,6 +28,13 @@ type WorkspaceActions struct {
 	Transfer     bool `json:"transfer"`
 	ViewDownline bool `json:"view_downline"`
 	ViewUpline   bool `json:"view_upline"`
+	// Role-policy self-service (no engine permission behind these):
+	// LeaveUpline cuts the caller's own link up (role kept, reason required);
+	// ShiftUpline asks to move under a new upline (that upline approves);
+	// RemoveDownline removes a direct downline (reason required).
+	LeaveUpline    bool `json:"leave_upline"`
+	ShiftUpline    bool `json:"shift_upline"`
+	RemoveDownline bool `json:"remove_downline"`
 }
 
 // WorkspaceMembership is one of the caller's seats with everything the app
@@ -122,6 +129,8 @@ func (s *Service) workspaceActions(a Actor, m store.Membership) WorkspaceActions
 		}
 		return mg.Reach(id) >= min
 	}
+	pol := s.policyOf(m.RoleID).Membership
+	active := m.Status == store.MembershipActive
 	return WorkspaceActions{
 		Assign:       held("memberships.create", store.ReachSelf) || a.Grants.Platform("admin.assign_roles"),
 		Approve:      held("requests.approve", store.ReachSelf),
@@ -131,6 +140,10 @@ func (s *Service) workspaceActions(a Actor, m store.Membership) WorkspaceActions
 		Transfer:     held("memberships.transfer", store.ReachDirect),
 		ViewDownline: held("hierarchy.view_direct", store.ReachSelf) || held("hierarchy.view_descendants", store.ReachSelf),
 		ViewUpline:   held("hierarchy.view_upline", store.ReachSelf) || held("memberships.view", store.ReachSelf),
+		// Policy switches of the seat's own role; the server re-checks on use.
+		LeaveUpline:    active && m.ParentID != 0 && pol.LeaveUpline,
+		ShiftUpline:    active && pol.ShiftUpline,
+		RemoveDownline: active && pol.RemoveDownline,
 	}
 }
 

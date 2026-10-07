@@ -875,6 +875,12 @@ class Copy(private val lang: String) {
         const val RolesWdApproved = "roles.wd_approved"
         const val RolesWdRejected = "roles.wd_rejected"
         const val RolesUpline = "roles.upline"
+        const val RolesLeaveUpline = "roles.leave_upline"
+        const val RolesLeaveUplineHint = "roles.leave_upline_hint"
+        const val RolesShiftUpline = "roles.shift_upline"
+        const val RolesShiftUplineHint = "roles.shift_upline_hint"
+        const val RolesShiftCodePlaceholder = "roles.shift_code_placeholder"
+        const val RolesShiftCodeRequired = "roles.shift_code_required"
         const val RolesTopOfTree = "roles.top_of_tree"
         const val RolesDownline = "roles.downline"
         const val RolesDirect = "roles.direct"
@@ -2087,6 +2093,12 @@ private val En = mapOf(
     Copy.RolesCancel to "Cancel request",
     Copy.RolesReasonPlaceholder to "Reason (shown to the person)",
     Copy.RolesReasonRequired to "Add a short reason.",
+    Copy.RolesLeaveUpline to "Leave upline",
+    Copy.RolesLeaveUplineHint to "You keep your role and your team — only the link to your upline is removed. Your upline will be informed with your reason.",
+    Copy.RolesShiftUpline to "Change upline",
+    Copy.RolesShiftUplineHint to "Enter your new upline's referral code. The move happens only after they approve your request.",
+    Copy.RolesShiftCodePlaceholder to "New upline's referral code",
+    Copy.RolesShiftCodeRequired to "Enter the new upline's referral code.",
     Copy.RolesDecided to "Decided by {name}",
     Copy.RolesRequestedBy to "Requested by {name}",
     Copy.RolesWaiting to "Waiting for approval",

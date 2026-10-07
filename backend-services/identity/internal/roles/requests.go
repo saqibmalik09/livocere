@@ -118,6 +118,28 @@ func (s *Service) canDecide(ctx context.Context, a Actor, r store.RoleRequest) (
 	if r.Kind == store.RequestAssign && r.SubjectUserID == a.UserID && r.RequestedBy != a.UserID {
 		return true, nil
 	}
+	// Policy-based consent — no engine permission needed, the role's own
+	// switches grant it (and switching one off kills in-flight requests):
+	//  * a member's own shift-upline lands on the destination node; its owner
+	//    accepts or rejects people moving under them;
+	//  * a removal (or a member's ask to leave the role) of a direct child is
+	//    the direct upline's to decide when their role allows it.
+	if r.SubjectUserID != a.UserID {
+		switch r.Kind {
+		case store.RequestTransfer:
+			if r.RequestedBy == r.SubjectUserID && !r.ChildrenOnly && r.ParentID != 0 &&
+				s.policyOf(r.RoleID).Membership.ShiftUpline {
+				if p, err := s.st.GetMembership(ctx, r.ParentID); err == nil &&
+					p.UserID == a.UserID && p.Status == store.MembershipActive {
+					return true, nil
+				}
+			}
+		case store.RequestRevoke:
+			if m, err := s.st.GetMembership(ctx, r.MembershipID); err == nil && s.parentMayRemove(ctx, a, m) {
+				return true, nil
+			}
+		}
+	}
 	if a.Grants == nil || !a.Grants.HasAny("requests.approve") {
 		return false, nil
 	}
@@ -629,7 +651,16 @@ func (s *Service) Revoke(ctx context.Context, a Actor, in RevokeInput) (RequestV
 	self := m.UserID == a.UserID
 	if !self {
 		if err := s.require(ctx, a, "memberships.revoke", m.ID); err != nil {
-			return RequestView{}, err
+			// Second door, by role policy instead of permission: the ACTIVE
+			// direct upline of a member may remove them when the upline's own
+			// role allows it. A reason is mandatory on this path — the member
+			// is told why.
+			if !s.parentMayRemove(ctx, a, m) {
+				return RequestView{}, err
+			}
+			if strings.TrimSpace(in.Reason) == "" {
+				return RequestView{}, httpx.E(http.StatusBadRequest, "reason_required", "Give the member a reason for the removal.")
+			}
 		}
 	}
 	if in.Disposition < store.DispositionKeep || in.Disposition > store.DispositionSuspend {
@@ -1107,6 +1138,13 @@ func (s *Service) canSee(ctx context.Context, a Actor, r store.RoleRequest) (boo
 			}
 		}
 	}
+	// A request pointing at the actor's own node (an application, an assign, a
+	// shift-upline) waits on them — it is always theirs to read.
+	if r.ParentID != 0 {
+		if p, err := s.st.GetMembership(ctx, r.ParentID); err == nil && p.UserID == a.UserID {
+			return true, nil
+		}
+	}
 	return s.canDecide(ctx, a, r)
 }
 
@@ -1127,9 +1165,31 @@ type InboxInput struct {
 	Limit   int
 }
 
+// consentScope widens a permission scope with the caller's own active seats:
+// a request pointing at one of them (an application, an assign, a member's
+// shift-upline) waits on the caller, so it lists even when the seat's role
+// holds no requests.* permission. Seats whose role may remove downlines also
+// see their direct children's revoke requests (a member asking to leave).
+func (s *Service) consentScope(ctx context.Context, a Actor, sc *store.RequestScope) {
+	rows, err := s.st.ListUserMemberships(ctx, a.UserID, true)
+	if err != nil {
+		return // fail closed: the permission scope alone still applies
+	}
+	for _, m := range rows {
+		if m.Status != store.MembershipActive {
+			continue
+		}
+		sc.SelfIDs = append(sc.SelfIDs, m.ID)
+		if s.policyOf(m.RoleID).Membership.RemoveDownline {
+			sc.DirectIDs = append(sc.DirectIDs, m.ID)
+		}
+	}
+}
+
 // Inbox pages requests inside the actor's approval scope (server-side).
 func (s *Service) Inbox(ctx context.Context, a Actor, in InboxInput) ([]RequestView, string, error) {
 	sc := s.requestScope(a, "requests.view", "requests.approve")
+	s.consentScope(ctx, a, &sc)
 	if sc.Empty() {
 		return nil, "", errForbidden
 	}
@@ -1154,7 +1214,9 @@ func (s *Service) Inbox(ctx context.Context, a Actor, in InboxInput) ([]RequestV
 
 // InboxCount is the pending badge for the actor's scope.
 func (s *Service) InboxCount(ctx context.Context, a Actor) (int64, error) {
-	return s.st.CountPendingRequests(ctx, s.requestScope(a, "requests.approve"))
+	sc := s.requestScope(a, "requests.approve")
+	s.consentScope(ctx, a, &sc)
+	return s.st.CountPendingRequests(ctx, sc)
 }
 
 // MyRequests pages requests about the caller or raised by the caller.
