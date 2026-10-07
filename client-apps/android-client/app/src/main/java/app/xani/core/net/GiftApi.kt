@@ -178,6 +178,33 @@ data class LiveEnterEvent(
     }
 }
 
+/**
+ * A player's game win, announced to every open room: a short centered strip
+ * with the winner's name and badges. The winner's own device drops it — their
+ * game already showed the win.
+ */
+@Immutable
+data class LiveGameWinEvent(
+    val roomId: Long,
+    val user: LivePersonData,
+    val amount: Long,
+    val game: String,
+    val atMs: Long,
+    /** When THIS device parsed the frame; a stale replay never resurfaces. */
+    val receivedAtMs: Long = 0L,
+) {
+    companion object {
+        fun from(json: JSONObject) = LiveGameWinEvent(
+            roomId = json.id("room_id"),
+            user = LivePersonData.from(json.obj("user") ?: JSONObject()),
+            amount = json.long("amount"),
+            game = json.str("game"),
+            atMs = json.long("at_ms"),
+            receivedAtMs = System.currentTimeMillis(),
+        )
+    }
+}
+
 @Immutable
 data class SendGiftData(val gift: LiveGiftEvent, val balance: Balance, val replayed: Boolean)
 

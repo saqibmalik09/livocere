@@ -12,6 +12,7 @@ import app.xani.core.net.GiftData
 import app.xani.core.net.LiveChatData
 import app.xani.core.net.LiveFeed
 import app.xani.core.net.LiveEnterEvent
+import app.xani.core.net.LiveGameWinEvent
 import app.xani.core.net.LiveGiftEvent
 import app.xani.core.net.LiveModeratorData
 import app.xani.core.net.bool
@@ -236,6 +237,18 @@ object LiveSession {
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     val entrances: SharedFlow<LiveEnterEvent> = _entrances
+
+    /**
+     * Someone, somewhere, won in a game: a short centered strip on every live
+     * screen. Small replay for the compose race; stale frames are dropped by
+     * [LiveGameWinEvent.receivedAtMs] in the overlay.
+     */
+    private val _gameWins = MutableSharedFlow<LiveGameWinEvent>(
+        replay = 4,
+        extraBufferCapacity = 16,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val gameWins: SharedFlow<LiveGameWinEvent> = _gameWins
 
     /** Stage notices for the surface to toast: declined, dropped, seat taken. */
     private val _notices = MutableSharedFlow<LiveNotice>(
@@ -567,6 +580,12 @@ object LiveSession {
                         }
                     }
                     "live_room" -> noteRoomCoins(data.long("gift_coins", -1L), data.long("gift_diamonds", -1L))
+                    // A game win somewhere on the platform. My own is dropped:
+                    // the game screen already celebrated it.
+                    "live_game_win" -> if (data.id("room_id") == roomId) {
+                        val ev = LiveGameWinEvent.from(data)
+                        if (ev.user.id != ProfileStore.currentUserId && ev.amount > 0) _gameWins.tryEmit(ev)
+                    }
                     // Hearts from someone else: float them and move the total.
                     // Mine are already on screen (and counted on the reply).
                     "live_like" -> if (data.id("room_id") == roomId) {

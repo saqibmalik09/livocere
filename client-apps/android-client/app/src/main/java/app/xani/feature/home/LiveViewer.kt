@@ -98,6 +98,7 @@ import app.xani.feature.games.LiveGamesOverlay
 import app.xani.feature.games.rememberLiveGamesState
 import app.xani.feature.gift.CardTabs
 import app.xani.feature.gift.EntranceOverlay
+import app.xani.feature.gift.GameWinOverlay
 import app.xani.feature.gift.GiftOverlay
 import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.gift.LiveGiftSheet
@@ -658,6 +659,8 @@ internal fun LiveViewerScreen(
                         onHold = { reactLine = m },
                         onReact = { LiveSession.reactChat(m, it) },
                         likeLabel = copy.t(Copy.LiveSentLike),
+                        enterLabel = copy.t(Copy.LiveEnteredRoom),
+                        leaveLabel = copy.t(Copy.LiveLeftRoom),
                     )
                 }
             }
@@ -838,6 +841,9 @@ internal fun LiveViewerScreen(
 
         // Someone with an entrance effect walking in — same layer as gifts.
         EntranceOverlay(roomId = stream.roomId, copy = copy)
+
+        // A game win somewhere on the platform — a short centered strip.
+        GameWinOverlay(roomId = stream.roomId, copy = copy)
 
         // Exit sheet
         if (exitSheet) {

@@ -92,6 +92,7 @@ import androidx.compose.ui.unit.dp
 import app.xani.feature.games.LiveGamesOverlay
 import app.xani.feature.games.rememberLiveGamesState
 import app.xani.feature.gift.EntranceOverlay
+import app.xani.feature.gift.GameWinOverlay
 import app.xani.feature.gift.GiftOverlay
 import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.gift.LiveGiftSheet
@@ -577,6 +578,8 @@ internal fun CreateLiveRoom(
                         onHold = { reactLine = m },
                         onReact = { LiveSession.reactChat(m, it) },
                         likeLabel = copy.t(Copy.LiveSentLike),
+                        enterLabel = copy.t(Copy.LiveEnteredRoom),
+                        leaveLabel = copy.t(Copy.LiveLeftRoom),
                     )
                 }
             }
@@ -733,6 +736,9 @@ internal fun CreateLiveRoom(
 
         // Someone with an entrance effect walking in — same layer as gifts.
         EntranceOverlay(roomId = live?.roomId ?: 0L, copy = copy)
+
+        // A game win somewhere on the platform — a short centered strip.
+        GameWinOverlay(roomId = live?.roomId ?: 0L, copy = copy)
 
         // Half-mode games layer over the broadcast — catalog sheet + game sheet.
         LiveGamesOverlay(state = gamesState, copy = copy)

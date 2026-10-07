@@ -1060,6 +1060,9 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, password strin
 		// never waits on the effect, and a failed read costs only the sparkle.
 		if !was {
 			go s.announceEntrance(r, viewer)
+			// Every first arrival also writes a chat line — their name and
+			// badges like any typed line; the device words "has entered".
+			go s.eventLine(r, viewer, "enter")
 		}
 	}
 	res.Room = s.view(r)
@@ -1115,6 +1118,51 @@ func (s *Service) announceEntrance(r *room, viewer int64) {
 	}}, 0)
 }
 
+// KindGameWin is one player's game win, told to every open room: a short
+// centered strip on each screen, the same spirit as an entrance.
+const KindGameWin = "live_game_win"
+
+// AnnounceGameWin tells every open live room that user just won amount coins
+// in game. Fire-and-forget off the game credit path — the credit never waits
+// on it — and one publish per room (the room stream fans it to the audience),
+// so the cost scales with open rooms, not with viewers. The player's own
+// device drops the frame; their game already showed the win.
+func (s *Service) AnnounceGameWin(user, amount int64, game string) {
+	if user == 0 || amount <= 0 {
+		return
+	}
+	s.mu.RLock()
+	rooms := make([]*room, 0, len(s.open))
+	for _, r := range s.open {
+		rooms = append(rooms, r)
+	}
+	s.mu.RUnlock()
+	if len(rooms) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	authors, err := s.st.AuthorsByIDs(ctx, []int64{user})
+	if err != nil {
+		return
+	}
+	a, ok := authors[user]
+	if !ok {
+		return
+	}
+	person := s.personFrom(ctx, user, a)
+	now := time.Now().UnixMilli()
+	for _, r := range rooms {
+		s.hub.PublishRoom(r.id, live.Event{Kind: KindGameWin, Rev: now, Data: map[string]any{
+			"room_id": id64(r.id),
+			"user":    person,
+			"amount":  amount,
+			"game":    game,
+			"at_ms":   now,
+		}})
+	}
+}
+
 // Leave removes the viewer's presence. Not required for correctness (TTL
 // covers a dead app) but makes the count drop instantly for a clean exit.
 func (s *Service) Leave(user, roomID int64) {
@@ -1142,6 +1190,9 @@ func (s *Service) Leave(user, roomID int64) {
 	if ok {
 		r.viewers.Store(n)
 		s.pushViewers(r, false)
+		// A clean exit says goodbye in chat. A dead app (TTL sweep) just
+		// fades from the count — no line for a connection that broke.
+		go s.eventLine(r, user, "leave")
 	}
 }
 
@@ -1890,6 +1941,22 @@ func (s *Service) fanoutRoom(r *room, ev live.Event, skip int64) {
 	for _, u := range targets {
 		s.hub.Publish(u, ev)
 	}
+}
+
+// eventLine puts a wordless system line into the room's chat ("enter",
+// "leave"): the person with their name, levels and badges like any typed
+// line, the verb worded by the device from Event — language stays on the
+// client. Same ephemeral fan-out as a typed line; nothing is stored.
+func (s *Service) eventLine(r *room, user int64, event string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	person, err := s.personOf(ctx, r, user)
+	if err != nil {
+		return
+	}
+	now := time.Now().UnixMilli()
+	line := ChatLine{ID: id64(s.ids()), RoomID: id64(r.id), User: person, Event: event, AtMs: now}
+	s.fanoutRoom(r, live.Event{Kind: KindChat, Rev: now, Data: line}, 0)
 }
 
 // Chat posts one line into the room. Ephemeral: fanned out, never stored.

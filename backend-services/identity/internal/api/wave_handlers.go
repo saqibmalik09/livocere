@@ -89,6 +89,13 @@ func (h *handlers) waveSubmitFlow(w http.ResponseWriter, r *http.Request) {
 		writeWave(w, http.StatusOK, false, msg, nil)
 		return
 	}
+	// A credit (type 2) is a win: a strip on every live room's screen. Off
+	// the money path — the credit is already applied and never waits on it.
+	// games.win_strip_min lets the dashboard raise the bar for the announce.
+	if req.Type == 2 && h.live != nil &&
+		req.BetAmount >= int64(h.settings.Int("games.win_strip_min", 1)) {
+		go h.live.AnnounceGameWin(claims.UserID, req.BetAmount, req.GameName)
+	}
 	writeWave(w, http.StatusOK, true, "Balance updated.", player)
 }
 
