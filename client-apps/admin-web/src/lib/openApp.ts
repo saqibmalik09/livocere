@@ -28,9 +28,16 @@ export function tryOpenApp(path: string, cfg: AppOpenConfig): boolean {
   const clean = path.replace(/^\//, '')
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : ''
   const android = /Android/i.test(ua)
-  if (android && scheme && pkg) {
-    // Chrome intent: opens the app when installed; otherwise stays on this page.
-    const intent = `intent://${clean}#Intent;scheme=${encodeURIComponent(scheme)};package=${encodeURIComponent(pkg)};end`
+  if (android && scheme) {
+    // Chrome intent: opens whichever installed app registers the scheme —
+    // release and debug/sideload builds both match (a package pin would skip
+    // the debug build, whose applicationId carries a suffix). Play fallback
+    // sends a phone without the app to the store page when we know the package;
+    // otherwise Chrome stays on this landing.
+    const fallback = pkg
+      ? `;S.browser_fallback_url=${encodeURIComponent(`https://play.google.com/store/apps/details?id=${pkg}`)}`
+      : ''
+    const intent = `intent://${clean}#Intent;scheme=${encodeURIComponent(scheme)};action=android.intent.action.VIEW${fallback};end`
     window.location.href = intent
     return true
   }
