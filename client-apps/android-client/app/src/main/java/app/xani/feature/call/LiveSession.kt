@@ -1303,7 +1303,7 @@ object LiveSession {
      * Same one-line-a-minute gap per person as the server keeps, so a tap
      * storm stays a single line.
      */
-    private fun ownLikeLine(ui: LiveUiState) {
+    private fun ownLikeLine(ui: LiveUi) {
         val now = System.currentTimeMillis()
         if (ui.roomId != likeLineRoom) {
             likeLineRoom = ui.roomId
