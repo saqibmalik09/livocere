@@ -87,6 +87,8 @@ enum class ProfileRoute {
     Withdraw,
     Balance,
     Recharge,
+    SellerHub,
+    CoinSellers,
     Share,
     Notifications,
     Blocked,

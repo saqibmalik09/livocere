@@ -110,6 +110,17 @@ const NAV: NavEntry[] = [
   },
   {
     kind: 'group',
+    id: 'sellers',
+    label: 'Coin sellers',
+    children: [
+      { to: '/sellers', label: 'Sellers', anyOf: ['sellers.manage', 'sellers.view'], end: true },
+      { to: '/sellers/transactions', label: 'Transactions', anyOf: ['sellers.manage', 'sellers.view'] },
+      { to: '/sellers/disputes', label: 'Disputes', anyOf: ['sellers.manage', 'sellers.view'] },
+      { to: '/settings/sellers', label: 'Settings', anyOf: ['sellers.manage', 'admin.manage_settings'] },
+    ],
+  },
+  {
+    kind: 'group',
     id: 'organization',
     label: 'Organization',
     children: [

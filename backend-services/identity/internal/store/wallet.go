@@ -30,6 +30,17 @@ const (
 	// WalletRewardReversal takes a previously issued reward back
 	// (ref "reward_rev:{ledger_id}"); the original entry is never touched.
 	WalletRewardReversal int16 = 11
+	// WalletSellerTopup is the console crediting a coin seller's float
+	// (ref "stopup:{entry_id}"); actor_id is the admin who gave it.
+	WalletSellerTopup int16 = 12
+	// WalletSellerSend / WalletSellerReceive are the two sides of a seller
+	// sending float to a user (refs "ssend:{transfer_id}" / "srecv:{...}").
+	WalletSellerSend    int16 = 13
+	WalletSellerReceive int16 = 14
+	// WalletSellerFee is the cut a seller send leaves with the fee account;
+	// WalletSellerBonus the optional upline bonus a send mints.
+	WalletSellerFee   int16 = 15
+	WalletSellerBonus int16 = 16
 )
 
 // Balance is the wallet row clients render.

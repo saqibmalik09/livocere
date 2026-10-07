@@ -70,12 +70,99 @@ func pkContext(r *room, receiver int64) (inPk bool, match int64, side int16) {
 }
 
 // sendEngine is SendGift's body once the room checks have passed. The
-// engine decides and commits; this function turns the outcome into the room
-// frame, the seat / PK counters and the balance pushes.
+// engine decides and commits; sendEngineOne turns the outcome into the room
+// frame, the seat / PK counters and the balance pushes, and this wrapper
+// publishes it — the multi path holds the publish back and sends one frame
+// for the whole bundle instead.
 func (s *Service) sendEngine(ctx context.Context, r *room, roomID, sender, receiver, giftID int64, count, combo int, clientID string) (SendGiftResult, error) {
+	idem := id64(roomID) + ":" + id64(sender) + ":" + clientID
+	res, notify, err := s.sendEngineOne(ctx, r, roomID, sender, receiver, giftID, count, combo, clientID, idem)
+	if err != nil {
+		return SendGiftResult{}, err
+	}
+	if !res.Replayed && notify {
+		s.hub.PublishRoom(roomID, live.Event{Kind: KindGift, Rev: res.Gift.AtMs, Data: res.Gift})
+	}
+	return res, nil
+}
+
+// sendEngineMulti lands one gift on several receivers through the engine: the
+// bundle is priced at the door, then each receiver is their own engine send —
+// their own eligibility, their own distribution policy, their own ledger row,
+// idempotent on clientID+receiver. A pairing a rule refuses is skipped rather
+// than sinking everyone else's copy; a sender who runs dry stops the row where
+// it stopped. ONE frame is published at the end, so the room plays a single
+// animation for the whole bundle.
+func (s *Service) sendEngineMulti(ctx context.Context, r *room, roomID, sender int64, receivers []int64, giftID int64, count, combo int, clientID string) (SendGiftResult, error) {
 	g, ok := s.gifting.GiftByID(ctx, giftID)
 	if !ok {
 		return SendGiftResult{}, httpx.E(http.StatusNotFound, "gift_unavailable", "That gift is not available right now.")
+	}
+	if err := s.requireCoins(ctx, sender, g.CoinPrice*int64(count)*int64(len(receivers)), len(receivers)); err != nil {
+		return SendGiftResult{}, err
+	}
+	base := id64(roomID) + ":" + id64(sender) + ":" + clientID
+	var out SendGiftResult
+	var firstErr error
+	applied, notifyAny := 0, false
+	for _, receiver := range receivers {
+		res, notify, err := s.sendEngineOne(ctx, r, roomID, sender, receiver, giftID, count, combo, clientID, base+":"+id64(receiver))
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			var he *httpx.Error
+			if errors.As(err, &he) && he.Code == "insufficient_funds" && len(out.Gift.Receivers) > 0 {
+				// Ran dry mid-bundle (a race past the door check): what has
+				// landed, landed; the receivers list is the truth.
+				slog.Error("live: multi gift stopped short", "room", roomID, "sender", sender, "receiver", receiver)
+				break
+			}
+			// One refused pairing (a rule, a leave race) must not sink the
+			// rest of the bundle.
+			continue
+		}
+		if !res.Replayed {
+			applied++
+			notifyAny = notifyAny || notify
+		}
+		if len(out.Gift.Receivers) == 0 {
+			first := res.Gift
+			first.Receivers = []Person{first.Receiver}
+			// Per-receiver extras make no sense summed across people.
+			first.ReceiverTodayDiamonds, first.ReceiverLiveCoins = 0, 0
+			out = SendGiftResult{Gift: first, Balance: res.Balance}
+			continue
+		}
+		out.Balance = res.Balance
+		out.Gift.TotalCoins += res.Gift.TotalCoins
+		out.Gift.ReceiverDiamonds += res.Gift.ReceiverDiamonds
+		out.Gift.CashbackCoins += res.Gift.CashbackCoins
+		out.Gift.RoomCoins = res.Gift.RoomCoins
+		out.Gift.RoomDiamonds = res.Gift.RoomDiamonds
+		out.Gift.Receivers = append(out.Gift.Receivers, res.Gift.Receiver)
+	}
+	if len(out.Gift.Receivers) == 0 {
+		if firstErr != nil {
+			return SendGiftResult{}, firstErr
+		}
+		return SendGiftResult{}, httpx.E(http.StatusBadGateway, "gift_failed", "The gift could not be sent right now.")
+	}
+	out.Gift.Receiver = out.Gift.Receivers[0]
+	out.Replayed = applied == 0
+	if applied > 0 && notifyAny {
+		s.hub.PublishRoom(roomID, live.Event{Kind: KindGift, Rev: out.Gift.AtMs, Data: out.Gift})
+	}
+	return out, nil
+}
+
+// sendEngineOne executes one sender → receiver copy and applies every side
+// effect except the room publish, which the caller owns. notify reports
+// whether the engine wants this landing announced in the room.
+func (s *Service) sendEngineOne(ctx context.Context, r *room, roomID, sender, receiver, giftID int64, count, combo int, clientID, idem string) (_ SendGiftResult, notify bool, _ error) {
+	g, ok := s.gifting.GiftByID(ctx, giftID)
+	if !ok {
+		return SendGiftResult{}, false, httpx.E(http.StatusNotFound, "gift_unavailable", "That gift is not available right now.")
 	}
 	gift := s.giftViewFromEngine(ctx, g)
 
@@ -83,13 +170,12 @@ func (s *Service) sendEngine(ctx context.Context, r *room, roomID, sender, recei
 	// the transaction commits.
 	people, err := s.peopleBriefs(ctx, r, []int64{sender, receiver})
 	if err != nil {
-		return SendGiftResult{}, mapErr(err)
+		return SendGiftResult{}, false, mapErr(err)
 	}
 	from, to := people[sender], people[receiver]
 	from.Role, to.Role = r.roleOf(sender), r.roleOf(receiver)
 	inPk, match, side := pkContext(r, receiver)
 
-	idem := id64(roomID) + ":" + id64(sender) + ":" + clientID
 	out, err := s.gifting.Send(ctx, gifting.SendRequest{
 		SenderID: sender, ReceiverID: receiver, RoomID: roomID, GiftID: g.ID, Count: count, Combo: combo, ClientKey: idem,
 		LiveRole: liveRoleCode(to.Role), LiveMode: liveModeCode(r.kind), InPk: inPk, PkMatch: match, PkSide: side,
@@ -101,14 +187,14 @@ func (s *Service) sendEngine(ctx context.Context, r *room, roomID, sender, recei
 		var denied *gifting.Denied
 		switch {
 		case errors.As(err, &denied):
-			return SendGiftResult{}, httpx.E(http.StatusForbidden, "gift_"+denied.Code, denied.Text)
+			return SendGiftResult{}, false, httpx.E(http.StatusForbidden, "gift_"+denied.Code, denied.Text)
 		case errors.Is(err, gifting.ErrInsufficientFunds):
-			return SendGiftResult{}, httpx.E(http.StatusConflict, "insufficient_funds", gifting.Describe(gifting.ReasonInsufficient))
+			return SendGiftResult{}, false, httpx.E(http.StatusConflict, "insufficient_funds", gifting.Describe(gifting.ReasonInsufficient))
 		case errors.Is(err, gifting.ErrGiftUnavailable):
-			return SendGiftResult{}, httpx.E(http.StatusNotFound, "gift_unavailable", "That gift is not available right now.")
+			return SendGiftResult{}, false, httpx.E(http.StatusNotFound, "gift_unavailable", "That gift is not available right now.")
 		}
 		slog.Error("live: send gift (engine)", "room", roomID, "sender", sender, "err", err)
-		return SendGiftResult{}, mapErr(err)
+		return SendGiftResult{}, false, mapErr(err)
 	}
 	f := out.Fact
 
@@ -137,7 +223,7 @@ func (s *Service) sendEngine(ctx context.Context, r *room, roomID, sender, recei
 	if !out.Applied {
 		ev.RoomCoins = r.giftCoins.Load()
 		ev.RoomDiamonds = r.giftDiamonds.Load()
-		return SendGiftResult{Gift: ev, Balance: bal, Replayed: true}, nil
+		return SendGiftResult{Gift: ev, Balance: bal, Replayed: true}, false, nil
 	}
 
 	ev.RoomCoins = r.giftCoins.Add(f.TotalCoins)
@@ -148,17 +234,13 @@ func (s *Service) sendEngine(ctx context.Context, r *room, roomID, sender, recei
 	s.pkCoins(r, receiver, f.TotalCoins)
 	ev.ReceiverLiveCoins = s.receiverLiveCoins(r, receiver)
 
-	if out.Notify.Chat {
-		s.hub.PublishRoom(roomID, live.Event{Kind: KindGift, Rev: ev.AtMs, Data: ev})
-	}
-
 	if s.wallets != nil {
 		s.wallets.BalanceMoved(sender, out.Sender)
 		if receiver != sender {
 			s.wallets.BalanceMoved(receiver, out.Receiver)
 		}
 	}
-	return SendGiftResult{Gift: ev, Balance: bal}, nil
+	return SendGiftResult{Gift: ev, Balance: bal}, out.Notify.Chat, nil
 }
 
 // receiverLiveCoins is the receiver's seat total in this live.

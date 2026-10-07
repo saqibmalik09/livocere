@@ -44,9 +44,12 @@ func (h *handlers) liveSendGift(w http.ResponseWriter, r *http.Request, p princi
 	var req struct {
 		GiftID     string `json:"gift_id"`
 		ReceiverID string `json:"receiver_id"`
-		Count      int    `json:"count"`
-		Combo      int    `json:"combo"`
-		ClientID   string `json:"client_id"`
+		// ReceiverIDs is the sheet's multi-select: every id receives its own
+		// copy of the gift; the sender pays for each. Overrides receiver_id.
+		ReceiverIDs []string `json:"receiver_ids"`
+		Count       int      `json:"count"`
+		Combo       int      `json:"combo"`
+		ClientID    string   `json:"client_id"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
@@ -54,8 +57,14 @@ func (h *handlers) liveSendGift(w http.ResponseWriter, r *http.Request, p princi
 	}
 	giftID, _ := strconv.ParseInt(strings.TrimSpace(req.GiftID), 10, 64)
 	receiver, _ := strconv.ParseInt(strings.TrimSpace(req.ReceiverID), 10, 64)
+	receivers := make([]int64, 0, len(req.ReceiverIDs))
+	for _, raw := range req.ReceiverIDs {
+		if v, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil {
+			receivers = append(receivers, v)
+		}
+	}
 	res, err := h.live.SendGift(r.Context(), p.UserID, id, broadcast.SendGiftInput{
-		GiftID: giftID, ReceiverID: receiver, Count: req.Count, Combo: req.Combo, ClientID: req.ClientID,
+		GiftID: giftID, ReceiverID: receiver, ReceiverIDs: receivers, Count: req.Count, Combo: req.Combo, ClientID: req.ClientID,
 	})
 	if err != nil {
 		httpx.WriteError(w, err)

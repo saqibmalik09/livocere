@@ -3,6 +3,7 @@ package broadcast
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -30,6 +31,9 @@ const (
 	maxGiftCount   = 99
 	maxCombo       = 9_999
 	maxClientID    = 64
+	// maxGiftReceivers bounds one multi-select send: the sheet caps at the
+	// same number, and the whole tap is at most this many ledger rows.
+	maxGiftReceivers = 20
 )
 
 // Wallets is the profile service's balance surface: after a gift moves
@@ -96,10 +100,15 @@ type GiftEvent struct {
 	RoomID string `json:"room_id"`
 	// ClientID echoes the sender's idempotency key so their optimistic
 	// preview settles instead of playing twice.
-	ClientID   string   `json:"client_id,omitempty"`
-	Gift       GiftView `json:"gift"`
-	Sender     Person   `json:"sender"`
-	Receiver   Person   `json:"receiver"`
+	ClientID string   `json:"client_id,omitempty"`
+	Gift     GiftView `json:"gift"`
+	Sender   Person   `json:"sender"`
+	Receiver Person   `json:"receiver"`
+	// Receivers lists everyone a multi-select send landed on (present only
+	// when there is more than one). Receiver stays the first of them, so a
+	// client that knows nothing about multi-send still renders one sane
+	// banner — and the room plays ONE animation for the whole bundle.
+	Receivers  []Person `json:"receivers,omitempty"`
 	Count      int      `json:"count"`
 	Combo      int      `json:"combo"`
 	TotalCoins int64    `json:"total_coins"`
@@ -139,9 +148,13 @@ type SendGiftResult struct {
 type SendGiftInput struct {
 	GiftID     int64
 	ReceiverID int64 // 0 = the host
-	Count      int   // ≥1; a multi-send bundle
-	Combo      int   // position in the sender's streak (lucky gifts)
-	ClientID   string
+	// ReceiverIDs is the sheet's multi-select: every id gets its own copy of
+	// the gift (its own ledger row, its own split) and the sender pays
+	// price × Count × len(ReceiverIDs). Empty falls back to ReceiverID.
+	ReceiverIDs []int64
+	Count       int // ≥1; a multi-send bundle
+	Combo       int // position in the sender's streak (lucky gifts)
+	ClientID    string
 }
 
 // GiftRecord is one ledger row as the app / admin lists it.
@@ -422,15 +435,39 @@ func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGif
 	if in.GiftID <= 0 {
 		return SendGiftResult{}, httpx.E(http.StatusBadRequest, "invalid_gift", "Pick a gift.")
 	}
-	receiver := in.ReceiverID
-	if receiver <= 0 {
-		receiver = r.host
+	// One tap may land on several people (the sheet's multi-select): each
+	// receiver gets their own copy — their own ledger row, their own split —
+	// and the sender pays for every one of them. A single id is the same list
+	// with one entry, so the rules below hold for both.
+	receivers := make([]int64, 0, len(in.ReceiverIDs)+1)
+	seenRecv := make(map[int64]struct{}, len(in.ReceiverIDs)+1)
+	addRecv := func(id int64) {
+		if id <= 0 {
+			id = r.host
+		}
+		if _, ok := seenRecv[id]; ok {
+			return
+		}
+		seenRecv[id] = struct{}{}
+		receivers = append(receivers, id)
+	}
+	for _, id := range in.ReceiverIDs {
+		addRecv(id)
+	}
+	if len(receivers) == 0 {
+		addRecv(in.ReceiverID)
+	}
+	if len(receivers) > maxGiftReceivers {
+		return SendGiftResult{}, httpx.E(http.StatusBadRequest, "invalid_receivers",
+			fmt.Sprintf("Send to up to %d people at once.", maxGiftReceivers))
 	}
 	// Sending to yourself is allowed: the coins convert into diamonds at the
 	// same split as any other gift, and the room sees the animation. During a
 	// PK the opponent host is a receiver too: their coins score on their half.
-	if receiver != sender && receiver != r.host && !r.isInside(receiver) && !pkHostOf(r, receiver) {
-		return SendGiftResult{}, httpx.E(http.StatusBadRequest, "receiver_left", "That person is no longer in the live.")
+	for _, receiver := range receivers {
+		if receiver != sender && receiver != r.host && !r.isInside(receiver) && !pkHostOf(r, receiver) {
+			return SendGiftResult{}, httpx.E(http.StatusBadRequest, "receiver_left", "Someone you picked is no longer in the live.")
+		}
 	}
 	count := in.Count
 	if count <= 0 {
@@ -456,25 +493,35 @@ func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGif
 	if !s.gifts.tries.Allow(id64(sender)) {
 		return SendGiftResult{}, httpx.E(http.StatusTooManyRequests, "too_fast", "Slow down a moment.")
 	}
-	if receiver != r.host && receiver != sender {
-		// The door already checked the host; a viewer-to-viewer gift checks
-		// the pair once here.
-		blocked, err := s.st.Blocked(ctx, receiver, sender)
-		if err != nil {
-			return SendGiftResult{}, mapErr(err)
-		}
-		if blocked {
-			return SendGiftResult{}, httpx.E(http.StatusForbidden, "blocked", "You cannot send gifts to this account.")
+	for _, receiver := range receivers {
+		if receiver != r.host && receiver != sender {
+			// The door already checked the host; a viewer-to-viewer gift
+			// checks the pair once here. The list is bounded by
+			// maxGiftReceivers, so this is at most a handful of point reads.
+			blocked, err := s.st.Blocked(ctx, receiver, sender)
+			if err != nil {
+				return SendGiftResult{}, mapErr(err)
+			}
+			if blocked {
+				return SendGiftResult{}, httpx.E(http.StatusForbidden, "blocked", "You cannot send gifts to this account.")
+			}
 		}
 	}
 	if s.gifting != nil {
-		return s.sendEngine(ctx, r, roomID, sender, receiver, in.GiftID, count, combo, clientID)
+		if len(receivers) > 1 {
+			return s.sendEngineMulti(ctx, r, roomID, sender, receivers, in.GiftID, count, combo, clientID)
+		}
+		return s.sendEngine(ctx, r, roomID, sender, receivers[0], in.GiftID, count, combo, clientID)
 	}
 
 	gift, ok := s.giftByID(ctx, in.GiftID)
 	if !ok {
 		return SendGiftResult{}, httpx.E(http.StatusNotFound, "gift_unavailable", "That gift is not available right now.")
 	}
+	if len(receivers) > 1 {
+		return s.sendLegacyMulti(ctx, r, roomID, sender, receivers, gift, count, combo, clientID)
+	}
+	receiver := receivers[0]
 
 	// Sender and receiver briefs before the money moves: the frame must be
 	// complete the instant the transaction commits.
@@ -556,6 +603,138 @@ func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGif
 			defer cancel()
 			if b, err := s.st.GetBalance(rctx, receiver); err == nil {
 				s.wallets.BalanceMoved(receiver, b)
+			}
+		}()
+	}
+	return SendGiftResult{Gift: ev, Balance: bal}, nil
+}
+
+// requireCoins is the multi-send door: the whole bundle is priced up front so
+// a sender who cannot cover it is told the exact gap before anything moves.
+// The per-receiver transaction still enforces the balance — this check only
+// turns "three landed, two bounced" into one clean refusal.
+func (s *Service) requireCoins(ctx context.Context, sender, required int64, people int) error {
+	bal, err := s.st.GetBalance(ctx, sender)
+	if err != nil {
+		return nil // the ledger inside each send stays the judge
+	}
+	if bal.Coins >= required {
+		return nil
+	}
+	return httpx.E(http.StatusConflict, "insufficient_funds",
+		fmt.Sprintf("Sending to %d people needs %d coins; you have %d.", people, required, bal.Coins))
+}
+
+// sendLegacyMulti is one tap landing the same gift on several people: one
+// priced check at the door, then one ledger transaction per receiver — each
+// idempotent on clientID+receiver, so a retried request re-lands exactly the
+// copies that had not committed and never double-charges — and ONE room frame
+// at the end. The room plays a single animation however many people were
+// picked, while every receiver's split lands on their own wallet.
+func (s *Service) sendLegacyMulti(ctx context.Context, r *room, roomID, sender int64, receivers []int64, gift GiftView, count, combo int, clientID string) (SendGiftResult, error) {
+	required := gift.CoinPrice * int64(count) * int64(len(receivers))
+	if err := s.requireCoins(ctx, sender, required, len(receivers)); err != nil {
+		return SendGiftResult{}, err
+	}
+
+	people, err := s.peopleBriefs(ctx, r, append([]int64{sender}, receivers...))
+	if err != nil {
+		return SendGiftResult{}, mapErr(err)
+	}
+	from := people[sender]
+	from.Role = r.roleOf(sender)
+
+	giftID, _ := strconv.ParseInt(gift.ID, 10, 64)
+	bps, platformID := s.split(ctx)
+	baseIdem := id64(roomID) + ":" + id64(sender) + ":" + clientID
+
+	ev := GiftEvent{RoomID: id64(roomID), ClientID: clientID, Gift: gift, Sender: from, Count: count, Combo: combo}
+	var senderBal store.Balance
+	applied := 0
+	for _, receiver := range receivers {
+		to := people[receiver]
+		to.Role = r.roleOf(receiver)
+		gin := store.SendGiftInput{
+			ID: s.ids(), EntryIDs: [3]int64{s.ids(), s.ids(), s.ids()},
+			RoomID: roomID, SenderID: sender, ReceiverID: receiver,
+			GiftID: giftID, GiftTitle: gift.Title, UnitCoins: gift.CoinPrice,
+			Count: count, Combo: combo, IdemKey: baseIdem + ":" + id64(receiver),
+			ReceiverBps: bps, PlatformID: platformID,
+		}
+		if s.rewards != nil {
+			gin.RewardDay, gin.RewardDirtyMask, gin.RewardDebounce = s.rewards.GiftTx(time.Now())
+		}
+		res, err := s.st.SendGift(ctx, gin)
+		if err != nil {
+			if len(ev.Receivers) > 0 {
+				// Part of the bundle has committed: report what landed rather
+				// than pretending nothing did. The receivers list is the truth.
+				slog.Error("live: multi gift stopped short", "room", roomID, "sender", sender, "receiver", receiver, "err", err)
+				break
+			}
+			if errors.Is(err, store.ErrInsufficientFunds) {
+				return SendGiftResult{}, httpx.E(http.StatusConflict, "insufficient_funds",
+					"You do not have enough coins for this gift.")
+			}
+			slog.Error("live: send gift (multi)", "room", roomID, "sender", sender, "receiver", receiver, "err", err)
+			return SendGiftResult{}, mapErr(err)
+		}
+		senderBal = res.Sender
+		if ev.ID == "" {
+			ev.ID, ev.AtMs = id64(res.Gift.ID), res.Gift.CreatedAt.UnixMilli()
+		}
+		if res.Applied {
+			applied++
+			s.levelsMoved(ctx, r, res.Totals)
+			if t, ok := res.Totals[sender]; ok {
+				from.SenderLevel, from.ReceiverLevel = s.levelsOf(ctx, t.SentCoins, t.ReceivedCoins)
+				ev.Sender = from
+			}
+			if t, ok := res.Totals[receiver]; ok {
+				to.SenderLevel, to.ReceiverLevel = s.levelsOf(ctx, t.SentCoins, t.ReceivedCoins)
+			}
+			ev.RoomCoins = r.giftCoins.Add(res.Gift.TotalCoins)
+			ev.RoomDiamonds = r.giftDiamonds.Add(res.Gift.ReceiverDiamonds)
+			r.giftCount.Add(1)
+			s.stageCoins(r, receiver, res.Gift.TotalCoins)
+			s.pkCoins(r, receiver, res.Gift.TotalCoins)
+		}
+		ev.TotalCoins += res.Gift.TotalCoins
+		ev.ReceiverDiamonds += res.Gift.ReceiverDiamonds
+		ev.Receivers = append(ev.Receivers, to)
+	}
+	ev.Receiver = ev.Receivers[0]
+	if ev.AtMs == 0 {
+		ev.AtMs = time.Now().UnixMilli()
+	}
+	bal := WalletView{Coins: senderBal.Coins, Diamonds: senderBal.Diamonds, Beans: senderBal.Beans, Rev: senderBal.Rev}
+	if applied == 0 {
+		// Every copy was a replay of an earlier request: nothing moved now.
+		ev.RoomCoins = r.giftCoins.Load()
+		ev.RoomDiamonds = r.giftDiamonds.Load()
+		return SendGiftResult{Gift: ev, Balance: bal, Replayed: true}, nil
+	}
+	r.dirty.Store(true)
+
+	// ONE publish for the whole bundle: the room plays one animation, the
+	// banner names everyone, and each receiver's wallet already moved above.
+	s.hub.PublishRoom(roomID, live.Event{Kind: KindGift, Rev: ev.AtMs, Data: ev})
+
+	if s.wallets != nil {
+		s.wallets.BalanceMoved(sender, senderBal)
+		landed := make([]int64, 0, len(ev.Receivers))
+		for _, p := range ev.Receivers {
+			if id, err := strconv.ParseInt(p.ID, 10, 64); err == nil && id != sender {
+				landed = append(landed, id)
+			}
+		}
+		go func() {
+			rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			for _, id := range landed {
+				if b, err := s.st.GetBalance(rctx, id); err == nil {
+					s.wallets.BalanceMoved(id, b)
+				}
 			}
 		}()
 	}

@@ -368,20 +368,23 @@ internal fun CreateLiveRoom(
                     }
                     CreateIco.Chevron(sub, rdp(12))
                 }
-                // Diamonds credited to the host after the gift split — never the
-                // senders' coin total. Tapping opens the live's gift record.
+                // Everyone in the room — the audience plus the host — top
+                // right where a user looks for the room's size. Tap: the roster.
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(rdp(20)))
                         .background(pill)
                         .border(1.dp, pillBorder, RoundedCornerShape(rdp(20)))
-                        .pressable(onClick = { if ((live?.roomId ?: 0L) != 0L) giftRecords = true })
+                        .pressable(onClick = { if ((live?.roomId ?: 0L) != 0L) peopleSheet = true })
                         .padding(horizontal = rdp(10), vertical = rdp(6)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    XaniText("💎", Type.Label, fontSizeOverride = 12f)
+                    CreateIco.Users(ink, rdp(13))
                     Spacer(Modifier.width(rdp(4)))
-                    XaniText(formatCoins(live?.roomDiamonds ?: 0L), Type.LabelBold, color = Color(0xFF7C3AED), fontSizeOverride = 12f)
+                    XaniText(
+                        formatViewers(if ((live?.roomId ?: 0L) != 0L) viewers + 1 else viewers),
+                        Type.LabelBold, color = ink, fontSizeOverride = 12f,
+                    )
                 }
                 Box(
                     Modifier
@@ -394,26 +397,25 @@ internal fun CreateLiveRoom(
                 ) { CreateIco.Close(ink, rdp(14)) }
             }
 
-            // Row 2 — viewers pill · co-host stack
+            // Row 2 — diamonds pill · co-host stack
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = rdp(14)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                // Diamonds credited to the host after the gift split — never the
+                // senders' coin total. Tapping opens the live's gift record.
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(rdp(14)))
                         .background(pill)
                         .border(1.dp, pillBorder, RoundedCornerShape(rdp(14)))
-                        .pressable(onClick = {
-                            val id = live?.roomId ?: 0L
-                            if (id != 0L) peopleSheet = true
-                        })
+                        .pressable(onClick = { if ((live?.roomId ?: 0L) != 0L) giftRecords = true })
                         .padding(horizontal = rdp(11), vertical = rdp(5)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CreateIco.Users(ink, rdp(13))
+                    XaniText("💎", Type.Label, fontSizeOverride = 11f)
                     Spacer(Modifier.width(rdp(5)))
-                    XaniText(formatViewers(viewers), Type.LabelBold, color = ink, fontSizeOverride = 11f)
+                    XaniText(formatCoins(live?.roomDiamonds ?: 0L), Type.LabelBold, color = Color(0xFF7C3AED), fontSizeOverride = 11f)
                 }
                 // Hearts the room has tapped so far.
                 val likes = live?.likes ?: 0L

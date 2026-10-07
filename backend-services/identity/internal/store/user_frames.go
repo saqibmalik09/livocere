@@ -415,6 +415,11 @@ type FrameBrief struct {
 	Kind      string
 	AssetKey  string
 	AssetMime string
+	// DurationMs / SoundKey / SoundMime matter to entrances: how long the
+	// effect holds the room (0 = app default) and what it sounds like.
+	DurationMs int
+	SoundKey   string
+	SoundMime  string
 }
 
 // ActiveItems answers "what is each of these people wearing" — every active,
@@ -426,7 +431,7 @@ func (s *Store) ActiveItems(ctx context.Context, ids []int64) (map[int64]map[str
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT f.user_id, f.kind, i.asset_key, i.asset_mime
+		`SELECT f.user_id, f.kind, i.asset_key, i.asset_mime, i.duration_ms, i.sound_key, i.sound_mime
 		 FROM user_frames f JOIN store_items i ON i.id = f.item_id
 		 WHERE f.user_id = ANY($1) AND f.active
 		   AND (f.expires_at IS NULL OR f.expires_at > now())`, ids)
@@ -437,7 +442,7 @@ func (s *Store) ActiveItems(ctx context.Context, ids []int64) (map[int64]map[str
 	for rows.Next() {
 		var id int64
 		var b FrameBrief
-		if err := rows.Scan(&id, &b.Kind, &b.AssetKey, &b.AssetMime); err != nil {
+		if err := rows.Scan(&id, &b.Kind, &b.AssetKey, &b.AssetMime, &b.DurationMs, &b.SoundKey, &b.SoundMime); err != nil {
 			return nil, err
 		}
 		m := out[id]

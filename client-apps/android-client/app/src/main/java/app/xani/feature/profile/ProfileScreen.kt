@@ -401,6 +401,8 @@ fun ProfileScreen(
                     "txn" -> route = ProfileRoute.Transactions
                     "balance", "wallet", "coins" -> route = ProfileRoute.Balance
                     "recharge" -> route = ProfileRoute.Recharge
+                    "seller_hub" -> route = ProfileRoute.SellerHub
+                    "coin_sellers" -> route = ProfileRoute.CoinSellers
                     "diamonds" -> route = ProfileRoute.Withdraw
                     "help" -> {
                         helpTicketId = 0L
@@ -509,6 +511,14 @@ fun ProfileScreen(
             ProfileRoute.Recharge -> RechargeScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Balance },
+            )
+            ProfileRoute.SellerHub -> SellerHubScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
+            )
+            ProfileRoute.CoinSellers -> CoinSellersScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
             )
             ProfileRoute.Share -> ProfileShareScreen(
                 copy = copy,

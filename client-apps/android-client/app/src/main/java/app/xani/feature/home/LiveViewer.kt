@@ -207,7 +207,9 @@ internal fun LiveViewerScreen(
         if (myRole == LiveRole.Guest) permissions(!audioRoom) { LiveSession.republish() }
     }
     val viewerCount = session?.viewers ?: stream.viewerCount
-    val viewersLabel = if (session != null || stream.viewerCount > 0) compactCount(viewerCount) else stream.viewers
+    // The pill counts everyone in the room, host included: the server's
+    // viewers number is the audience only, so the host is the +1.
+    val viewersLabel = if (session != null || stream.viewerCount > 0) compactCount(viewerCount + 1) else stream.viewers
 
     // Do I follow this host — the same relation every other surface reads, so
     // a follow here flips the button on their profile and in the feed too.
@@ -525,11 +527,6 @@ internal fun LiveViewerScreen(
                     .padding(horizontal = rdp(14), vertical = rdp(4)),
                 horizontalArrangement = Arrangement.spacedBy(rdp(8)),
             ) {
-                StatPill(onClick = { if (stream.roomId != 0L) peopleSheet = true }) {
-                    EyeGlyph()
-                    Spacer(Modifier.width(rdp(5)))
-                    XaniText(viewersLabel, Type.LabelBold, color = Color.White, fontSizeOverride = 11f)
-                }
                 // Diamonds credited to the host after the split, never the
                 // coin spend. Tapping opens the host's gift record for this live.
                 StatPill(onClick = { hostSheetTab = 1; hostSheet = true }) {
@@ -541,6 +538,12 @@ internal fun LiveViewerScreen(
                         color = Color(0xFFC4B5FD),
                         fontSizeOverride = 11f,
                     )
+                }
+                // Everyone in the room (host included); tap opens who is here.
+                StatPill(onClick = { if (stream.roomId != 0L) peopleSheet = true }) {
+                    EyeGlyph()
+                    Spacer(Modifier.width(rdp(5)))
+                    XaniText(viewersLabel, Type.LabelBold, color = Color.White, fontSizeOverride = 11f)
                 }
                 StatPill {
                     XaniText(stream.flag, Type.Caption, fontSizeOverride = 11f)
@@ -757,6 +760,24 @@ internal fun LiveViewerScreen(
                             onClick = { LiveSession.toggleMute() },
                         ) {
                             CreateIco.Mic(Color.White, rdp(18), off = !micOn)
+                        }
+                        // The camera button appears only while the host allows
+                        // co-host cameras; off by default — turning it on is my
+                        // choice, and the seat token enforces the same rule.
+                        if (!audioRoom && stage.guestCam) {
+                            val camOn = session?.cameraOff == false
+                            ActionCircle(
+                                background = if (camOn) Color(0x3334D399) else Color.Black.copy(alpha = 0.5f),
+                                border = if (camOn) Color(0x6634D399) else Color.White.copy(alpha = 0.12f),
+                                onClick = { permissions(true) { LiveSession.toggleCamera() } },
+                            ) {
+                                CreateIco.Cam(Color.White, rdp(18), off = !camOn)
+                            }
+                            if (camOn) {
+                                ActionCircle(onClick = { LiveSession.switchCamera() }) {
+                                    CreateIco.FlipCam(Color.White, rdp(18))
+                                }
+                            }
                         }
                         Box(
                             Modifier

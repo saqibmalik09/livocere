@@ -87,6 +87,16 @@ const PaymentMethodsPage = lazy(() =>
   import('./pages/PaymentMethods').then((m) => ({ default: m.PaymentMethodsPage })),
 )
 const RechargePage = lazy(() => import('./pages/Recharge').then((m) => ({ default: m.RechargePage })))
+const SellersPage = lazy(() => import('./pages/Sellers').then((m) => ({ default: m.SellersPage })))
+const SellerTransactionsPage = lazy(() =>
+  import('./pages/SellerTransactions').then((m) => ({ default: m.SellerTransactionsPage })),
+)
+const SellerDisputesPage = lazy(() =>
+  import('./pages/SellerDisputes').then((m) => ({ default: m.SellerDisputesPage })),
+)
+const SettingsSellersPage = lazy(() =>
+  import('./pages/SettingsSellers').then((m) => ({ default: m.SettingsSellersPage })),
+)
 const UserLedgerPage = lazy(() => import('./pages/UserLedger').then((m) => ({ default: m.UserLedgerPage })))
 const UserPermissionsPage = lazy(() =>
   import('./pages/UserPermissions').then((m) => ({ default: m.UserPermissionsPage })),
@@ -349,6 +359,38 @@ function AppRoutes() {
             element={
               <RequirePerm perm="finance.manage_recharge">
                 <RechargePage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="sellers"
+            element={
+              <RequirePerm anyOf={['sellers.manage', 'sellers.view']}>
+                <SellersPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="sellers/transactions"
+            element={
+              <RequirePerm anyOf={['sellers.manage', 'sellers.view']}>
+                <SellerTransactionsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="sellers/disputes"
+            element={
+              <RequirePerm anyOf={['sellers.manage', 'sellers.view']}>
+                <SellerDisputesPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="settings/sellers"
+            element={
+              <RequirePerm anyOf={['sellers.manage', 'admin.manage_settings']}>
+                <SettingsSellersPage />
               </RequirePerm>
             }
           />

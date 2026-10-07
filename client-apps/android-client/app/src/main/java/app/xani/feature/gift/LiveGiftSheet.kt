@@ -85,6 +85,12 @@ import java.util.Locale
  * The gift sheet: who to send to (host first, selected), categories, the
  * grid, and a bar with the sender's coins bottom-left and Send bottom-right.
  *
+ * The receiver row is a multi-select: tapping avatars adds or removes people
+ * (at least one always stays). Every selected person receives their own copy
+ * of the gift — their own ledger row and split on the server — and one tap
+ * costs price × receivers; the sum sits next to Send before it is spent. The
+ * whole bundle is one request and ONE animation for the room.
+ *
  * Send is optimistic: the tap plays the gift and drops the coin pill by the
  * price at once; the server's balance replaces the pill on reply and a refusal
  * puts the coins back in a modal. On every send the sheet slides away so the
@@ -128,7 +134,12 @@ internal fun LiveGiftSheet(
         (pkPeople + seated).distinctBy { it.id }
     }
     var people by remember(roomId) { mutableStateOf(stagePeople) }
-    var receiverId by remember(roomId) { mutableLongStateOf(if (receiverId > 0L) receiverId else hostId) }
+    // Multi-select: every chosen person receives their own copy of the gift
+    // and the sender pays for each. The host (or the seat that opened the
+    // sheet) starts selected; the last selection cannot be removed.
+    var selectedIds by remember(roomId) {
+        mutableStateOf(setOfNotNull((if (receiverId > 0L) receiverId else hostId).takeIf { it > 0L }))
+    }
     var categoryId by remember { mutableLongStateOf(0L) }
     var subId by remember { mutableLongStateOf(0L) }
     var selectedId by remember { mutableLongStateOf(0L) }
@@ -181,17 +192,29 @@ internal fun LiveGiftSheet(
             val rest = items.filter { it.role != "host" && seen.add(it.id) }.sortedBy { if (it.role == "guest") 0 else 1 }
             val list = listOfNotNull(host) + seated + rest
             people = list
-            if (receiverId == 0L || list.none { it.id == receiverId }) {
-                receiverId = list.firstOrNull()?.id ?: 0L
-            }
+            // Anyone picked who has left drops out; the host (first) stands in
+            // when nothing of the selection survives.
+            val ids = list.mapTo(HashSet()) { it.id }
+            val kept = selectedIds.filterTo(LinkedHashSet()) { it in ids }
+            if (kept.isEmpty()) list.firstOrNull()?.let { kept.add(it.id) }
+            selectedIds = kept
         }
     }
-    // The rule-aware tree for whoever is selected as receiver. One read per
-    // receiver (and per explicit refresh after a refusal); the flat catalog
-    // keeps the sheet usable while it loads.
-    LaunchedEffect(roomId, receiverId, treeSeq) {
-        if (receiverId == 0L) return@LaunchedEffect
-        val r = withContext(Dispatchers.IO) { runFeature(null) { Xani.gifting.catalog(roomId, receiverId) } }
+    // The rule tree reads for one pairing; the host leads when selected,
+    // otherwise whoever comes first in the room order.
+    val primaryReceiver = remember(selectedIds, people, hostId) {
+        when {
+            hostId > 0L && hostId in selectedIds -> hostId
+            else -> people.firstOrNull { it.id in selectedIds }?.id ?: selectedIds.firstOrNull() ?: 0L
+        }
+    }
+    // The rule-aware tree for the primary receiver. One read per receiver
+    // (and per explicit refresh after a refusal); the flat catalog keeps the
+    // sheet usable while it loads. A rule refusing one extra pairing in a
+    // multi-send is the server's call per copy — it never sinks the bundle.
+    LaunchedEffect(roomId, primaryReceiver, treeSeq) {
+        if (primaryReceiver == 0L) return@LaunchedEffect
+        val r = withContext(Dispatchers.IO) { runFeature(null) { Xani.gifting.catalog(roomId, primaryReceiver) } }
         val got = r?.value
         // Engine away or offline: keep whatever tree we had, or the flat catalog.
         if (r?.ok == true && got != null) {
@@ -233,7 +256,8 @@ internal fun LiveGiftSheet(
                     f.code == "insufficient_funds" -> {
                         // The server's word on the balance beats ours: re-read it.
                         ProfileStore.refresh()
-                        GiftDialog.NotEnough(g?.title ?: "", g?.coinPrice ?: 0L)
+                        val n = selectedIds.size.coerceAtLeast(1)
+                        GiftDialog.NotEnough(g?.title ?: "", g?.coinPrice ?: 0L, (g?.coinPrice ?: 0L) * n, n)
                     }
                     f.code == "too_fast" -> GiftDialog.Failed(copy.t(Copy.LiveGiftTooFast), retry = true)
                     // A rule said no (gift_<REASON>): the message is the rule's
@@ -269,27 +293,32 @@ internal fun LiveGiftSheet(
 
     fun send() {
         val g = selected ?: return
-        if (receiverId == 0L) return
+        // Room order, so the first receiver (the frame old clients render) is
+        // the host whenever the host is picked.
+        val targets = people.map { it.id }.filter { it in selectedIds }.ifEmpty { selectedIds.toList() }
+        if (targets.isEmpty()) return
         if (dialog != null) return
         // A locked gift never leaves the device; the reason is the rule's text.
         selectedLeaf?.state?.takeIf { !it.allowed }?.let {
             dialog = GiftDialog.Locked(it.text.ifBlank { copy.t(Copy.LiveGiftLockedTitle) })
             return
         }
+        // Every selected person gets their own copy: the tap costs the sum.
         val price = g.coinPrice
+        val required = price * targets.size
         // Refuse locally only on a balance the server has actually told us.
         // An unknown balance goes to the ledger, which is the only judge.
-        if (ProfileStore.balanceKnown && coins < price) {
+        if (ProfileStore.balanceKnown && coins < required) {
             combo = 0
             hidden = false
-            dialog = GiftDialog.NotEnough(g.title, price)
+            dialog = GiftDialog.NotEnough(g.title, price, required, targets.size)
             return
         }
         val lucky = selectedLucky
         val next = if (lucky && combo > 0 && comboGift == g.id) combo + 1 else 1
-        val clientId = LiveSession.sendGift(g, receiverId, combo = next) ?: return
-        pending[clientId] = price
-        pendingTotal += price
+        val clientId = LiveSession.sendGift(g, targets, combo = next) ?: return
+        pending[clientId] = required
+        pendingTotal += required
         // Out of the way: the sender sees the gift land like everyone else.
         hidden = true
         hiddenAt = System.currentTimeMillis()
@@ -326,8 +355,15 @@ internal fun LiveGiftSheet(
 
     Box(Modifier.fillMaxSize()) {
     LiveSheet(onClose = onClose, hidden = hidden) { _ ->
-            // Receivers: everyone in the room, host selected by default.
-            ReceiverRow(people, receiverId, copy) { receiverId = it }
+            // Receivers: everyone in the room, host selected by default. Tap
+            // toggles; at least one person always stays selected.
+            ReceiverRow(people, selectedIds, copy) { id ->
+                selectedIds = when {
+                    id in selectedIds && selectedIds.size == 1 -> selectedIds
+                    id in selectedIds -> selectedIds - id
+                    else -> selectedIds + id
+                }
+            }
 
             // Categories (top level)
             val root = roots.firstOrNull { it.id == categoryId }
@@ -469,6 +505,23 @@ internal fun LiveGiftSheet(
                     }
                 }
                 Spacer(Modifier.weight(1f))
+                // More than one receiver: the tap's whole price sits next to
+                // Send, so the sum is read before it is spent.
+                if (selectedIds.size > 1 && selected != null) {
+                    Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(end = rdp(10))) {
+                        XaniText(
+                            copy.t(Copy.LiveGiftRecipients, "n" to selectedIds.size.toString()),
+                            Type.Caption, color = Color.White.copy(alpha = 0.55f), fontSizeOverride = 10f,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(4))) {
+                            CoinGlyph(rdp(11))
+                            XaniText(
+                                formatCoins(selected.coinPrice * selectedIds.size),
+                                Type.LabelBold, color = Color(0xFFFDE68A), fontSizeOverride = 12f,
+                            )
+                        }
+                    }
+                }
                 if (selectedLucky && combo > 0 && selected != null && comboGift == selected.id) {
                     ComboButton(combo, { comboRing.value }, copy, onTap = ::send)
                 } else {
@@ -477,7 +530,7 @@ internal fun LiveGiftSheet(
                             .height(rdp(40))
                             .clip(RoundedCornerShape(rdp(20)))
                             .background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))))
-                            .pressable(enabled = selected != null && receiverId != 0L, pressedScale = 0.94f, onClick = ::send)
+                            .pressable(enabled = selected != null && selectedIds.isNotEmpty(), pressedScale = 0.94f, onClick = ::send)
                             .padding(horizontal = rdp(26)),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -526,7 +579,8 @@ private const val HIDDEN_MAX_MS = 8_000L
 
 /** What the sheet has to say when a send does not go through. */
 private sealed interface GiftDialog {
-    data class NotEnough(val gift: String, val price: Long) : GiftDialog
+    /** [required] is the whole tap ([price] × [people]); the body names the gap. */
+    data class NotEnough(val gift: String, val price: Long, val required: Long, val people: Int) : GiftDialog
     data class Failed(val message: String, val retry: Boolean) : GiftDialog
     /** A rule says this gift cannot be sent here and now; [message] is the rule's English. */
     data class Locked(val message: String) : GiftDialog
@@ -608,12 +662,24 @@ private fun GiftModal(
             Spacer(Modifier.height(rdp(8)))
             XaniText(
                 when (d) {
-                    is GiftDialog.NotEnough -> copy.t(
-                        Copy.LiveGiftNotEnoughBody,
-                        "price" to formatCoins(d.price),
-                        "coins" to formatCoins(coins),
-                        "gift" to d.gift.ifBlank { copy.t(Copy.LiveGiftsTitle).lowercase(Locale.getDefault()) },
-                    )
+                    // Several people picked: the body names the whole tap's
+                    // price against what is in the wallet — required vs there.
+                    is GiftDialog.NotEnough -> if (d.people > 1) {
+                        copy.t(
+                            Copy.LiveGiftNotEnoughMultiBody,
+                            "gift" to d.gift.ifBlank { copy.t(Copy.LiveGiftsTitle).lowercase(Locale.getDefault()) },
+                            "n" to d.people.toString(),
+                            "required" to formatCoins(d.required),
+                            "coins" to formatCoins(coins),
+                        )
+                    } else {
+                        copy.t(
+                            Copy.LiveGiftNotEnoughBody,
+                            "price" to formatCoins(d.price),
+                            "coins" to formatCoins(coins),
+                            "gift" to d.gift.ifBlank { copy.t(Copy.LiveGiftsTitle).lowercase(Locale.getDefault()) },
+                        )
+                    }
                     is GiftDialog.Failed -> d.message
                     is GiftDialog.Locked -> d.message
                 },
@@ -659,7 +725,7 @@ private fun GiftModal(
 }
 
 @Composable
-private fun ReceiverRow(people: List<LivePersonData>, receiverId: Long, copy: Copy, onPick: (Long) -> Unit) {
+private fun ReceiverRow(people: List<LivePersonData>, selected: Set<Long>, copy: Copy, onToggle: (Long) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -668,14 +734,22 @@ private fun ReceiverRow(people: List<LivePersonData>, receiverId: Long, copy: Co
             .padding(top = rdp(12), start = rdp(14), end = rdp(14)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        XaniText(copy.t(Copy.LiveGiftSendTo), Type.Caption, color = Color.White.copy(alpha = 0.5f), fontSizeOverride = 12f)
+        Column {
+            XaniText(copy.t(Copy.LiveGiftSendTo), Type.Caption, color = Color.White.copy(alpha = 0.5f), fontSizeOverride = 12f)
+            if (selected.size > 1) {
+                XaniText(
+                    copy.t(Copy.LiveGiftRecipients, "n" to selected.size.toString()),
+                    Type.LabelBold, color = Color(0xFFA78BFA), fontSizeOverride = 11f,
+                )
+            }
+        }
         Spacer(Modifier.width(rdp(10)))
         LazyRow(
             Modifier.weight(1f),
             horizontalArrangement = Arrangement.spacedBy(rdp(10)),
         ) {
             items(people, key = { it.id }) { p ->
-                val on = p.id == receiverId
+                val on = p.id in selected
                 val name = p.fullName.ifBlank { p.username }.ifBlank { if (p.role == "host") copy.t(Copy.LiveGiftHost) else "…" }
                 val scale = remember { Animatable(1f) }
                 LaunchedEffect(on) { scale.animateTo(if (on) 1.08f else 1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy)) }
@@ -689,7 +763,7 @@ private fun ReceiverRow(people: List<LivePersonData>, receiverId: Long, copy: Co
                             else Modifier.border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape),
                         )
                         .padding(3.dp)
-                        .pressable(pressedScale = 0.92f, onClick = { onPick(p.id) }),
+                        .pressable(pressedScale = 0.92f, onClick = { onToggle(p.id) }),
                     contentAlignment = Alignment.Center,
                 ) {
                     PersonAvatar(p.id, name, p.avatarUrl, rdp(40), frameUrl = p.frameUrl, frameMime = p.frameMime)
@@ -702,6 +776,21 @@ private fun ReceiverRow(people: List<LivePersonData>, receiverId: Long, copy: Co
                                 .padding(horizontal = rdp(4), vertical = 1.dp),
                         ) {
                             XaniText(copy.t(Copy.LiveGiftHost), Type.LabelBold, color = Color.White, fontSizeOverride = 8f)
+                        }
+                    }
+                    if (on) {
+                        // Picked: the check reads at a glance which avatars the
+                        // tap will pay for.
+                        Box(
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .size(rdp(15))
+                                .clip(CircleShape)
+                                .background(Color(0xFF22C55E))
+                                .border(1.dp, Color.White.copy(alpha = 0.9f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            XaniText("✓", Type.LabelBold, color = Color.White, fontSizeOverride = 9f)
                         }
                     }
                 }

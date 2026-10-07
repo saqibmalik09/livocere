@@ -25,7 +25,14 @@ type StoreItem struct {
 	PreviewMime   string    `json:"preview_mime"`
 	AssetKey      string    `json:"asset_key"`
 	AssetMime     string    `json:"asset_mime"`
-	Status        int16     `json:"status"`
+	// DurationMs is how long the effect holds the screen when it plays
+	// (entrances); 0 means the app's default (five seconds).
+	DurationMs int `json:"duration_ms"`
+	// SoundKey/SoundMime: an optional audio file (mp3/wav/aac/ogg) played to
+	// the whole room while the effect shows.
+	SoundKey  string `json:"sound_key"`
+	SoundMime string `json:"sound_mime"`
+	Status    int16  `json:"status"`
 	SortOrder     int       `json:"sort_order"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
@@ -55,22 +62,31 @@ func normalizeStoreItem(it *StoreItem) error {
 	if it.DurationDays < 0 {
 		return errors.New("duration cannot be negative")
 	}
+	if it.DurationMs < 0 {
+		it.DurationMs = 0
+	}
+	if it.DurationMs > 30_000 {
+		it.DurationMs = 30_000 // half a minute is a takeover, not an entrance
+	}
 	if it.Status != GiftStatusActive && it.Status != GiftStatusInactive {
 		it.Status = GiftStatusActive
 	}
 	it.Description = strings.TrimSpace(it.Description)
 	it.PreviewKey = strings.TrimSpace(it.PreviewKey)
 	it.AssetKey = strings.TrimSpace(it.AssetKey)
+	it.SoundKey = strings.TrimSpace(it.SoundKey)
 	return nil
 }
 
 const storeItemCols = `i.id, i.category_id, i.kind, i.title, i.description, i.coin_price, i.duration_days,
-	i.preview_key, i.preview_mime, i.asset_key, i.asset_mime, i.status, i.sort_order, i.created_at, i.updated_at`
+	i.preview_key, i.preview_mime, i.asset_key, i.asset_mime, i.duration_ms, i.sound_key, i.sound_mime,
+	i.status, i.sort_order, i.created_at, i.updated_at`
 
 func scanStoreItem(row pgx.Row) (StoreItem, error) {
 	var it StoreItem
 	err := row.Scan(&it.ID, &it.CategoryID, &it.Kind, &it.Title, &it.Description, &it.CoinPrice, &it.DurationDays,
-		&it.PreviewKey, &it.PreviewMime, &it.AssetKey, &it.AssetMime, &it.Status, &it.SortOrder, &it.CreatedAt, &it.UpdatedAt)
+		&it.PreviewKey, &it.PreviewMime, &it.AssetKey, &it.AssetMime, &it.DurationMs, &it.SoundKey, &it.SoundMime,
+		&it.Status, &it.SortOrder, &it.CreatedAt, &it.UpdatedAt)
 	return it, err
 }
 
@@ -84,11 +100,13 @@ func (s *Store) CreateStoreItem(ctx context.Context, it StoreItem) (StoreItem, e
 	}
 	row := s.pool.QueryRow(ctx,
 		`INSERT INTO store_items (id, category_id, kind, title, description, coin_price, duration_days,
-		                          preview_key, preview_mime, asset_key, asset_mime, status, sort_order)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		                          preview_key, preview_mime, asset_key, asset_mime,
+		                          duration_ms, sound_key, sound_mime, status, sort_order)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 		 RETURNING `+strings.ReplaceAll(storeItemCols, "i.", ""),
 		it.ID, it.CategoryID, it.Kind, it.Title, it.Description, it.CoinPrice, it.DurationDays,
-		it.PreviewKey, it.PreviewMime, it.AssetKey, it.AssetMime, it.Status, it.SortOrder)
+		it.PreviewKey, it.PreviewMime, it.AssetKey, it.AssetMime,
+		it.DurationMs, it.SoundKey, it.SoundMime, it.Status, it.SortOrder)
 	return scanStoreItem(row)
 }
 
@@ -103,11 +121,13 @@ func (s *Store) UpdateStoreItem(ctx context.Context, it StoreItem) (StoreItem, e
 	row := s.pool.QueryRow(ctx,
 		`UPDATE store_items SET category_id = $2, kind = $3, title = $4, description = $5, coin_price = $6,
 		        duration_days = $7, preview_key = $8, preview_mime = $9, asset_key = $10, asset_mime = $11,
-		        status = $12, sort_order = $13, updated_at = now()
+		        duration_ms = $12, sound_key = $13, sound_mime = $14,
+		        status = $15, sort_order = $16, updated_at = now()
 		 WHERE id = $1
 		 RETURNING `+strings.ReplaceAll(storeItemCols, "i.", ""),
 		it.ID, it.CategoryID, it.Kind, it.Title, it.Description, it.CoinPrice, it.DurationDays,
-		it.PreviewKey, it.PreviewMime, it.AssetKey, it.AssetMime, it.Status, it.SortOrder)
+		it.PreviewKey, it.PreviewMime, it.AssetKey, it.AssetMime,
+		it.DurationMs, it.SoundKey, it.SoundMime, it.Status, it.SortOrder)
 	out, err := scanStoreItem(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return StoreItem{}, ErrNotFound
@@ -130,8 +150,7 @@ func (s *Store) GetStoreItem(ctx context.Context, id int64) (StoreItem, error) {
 func (s *Store) DeleteStoreItem(ctx context.Context, id int64) (StoreItem, error) {
 	row := s.pool.QueryRow(ctx,
 		`DELETE FROM store_items WHERE id = $1
-		 RETURNING id, category_id, kind, title, description, coin_price, duration_days,
-		           preview_key, preview_mime, asset_key, asset_mime, status, sort_order, created_at, updated_at`, id)
+		 RETURNING `+strings.ReplaceAll(storeItemCols, "i.", ""), id)
 	it, err := scanStoreItem(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return StoreItem{}, ErrNotFound
@@ -179,7 +198,8 @@ func (s *Store) ListStoreItems(ctx context.Context, f StoreItemFilter) ([]StoreI
 	for rows.Next() {
 		var it StoreItem
 		if err := rows.Scan(&it.ID, &it.CategoryID, &it.Kind, &it.Title, &it.Description, &it.CoinPrice, &it.DurationDays,
-			&it.PreviewKey, &it.PreviewMime, &it.AssetKey, &it.AssetMime, &it.Status, &it.SortOrder,
+			&it.PreviewKey, &it.PreviewMime, &it.AssetKey, &it.AssetMime,
+			&it.DurationMs, &it.SoundKey, &it.SoundMime, &it.Status, &it.SortOrder,
 			&it.CreatedAt, &it.UpdatedAt, &it.CategoryTitle); err != nil {
 			return nil, err
 		}

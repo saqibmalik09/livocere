@@ -223,9 +223,15 @@ object LiveSession {
      * Someone with an entrance effect walking into this room. The overlay
      * plays each for a few seconds; a burst of arrivals sheds the oldest —
      * an entrance is a moment, not history.
+     *
+     * A short replay buffer carries the race at the door: the enterer's own
+     * frame (and the host's, on go-live) often lands on the per-user stream
+     * BEFORE the live screen has composed its overlay. With replay, the
+     * overlay collects it the moment it exists; it drops anything stale or
+     * already played by [LiveEnterEvent.receivedAtMs] and a seen-set.
      */
     private val _entrances = MutableSharedFlow<LiveEnterEvent>(
-        replay = 0,
+        replay = 8,
         extraBufferCapacity = 16,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
@@ -462,13 +468,24 @@ object LiveSession {
      * [combo] is the position in a lucky streak; the server records it and
      * everyone's banner counts up with it.
      */
-    fun sendGift(gift: GiftData, receiverId: Long, combo: Int = 1, count: Int = 1): String? {
+    fun sendGift(gift: GiftData, receiverId: Long, combo: Int = 1, count: Int = 1): String? =
+        sendGift(gift, listOf(receiverId), combo, count)
+
+    /**
+     * Multi-select send: one request, one clientId, one optimistic preview —
+     * however many people were picked. Every receiver gets their own copy on
+     * the server (their own ledger row and split); the sender pays
+     * price × count × receivers. The server's single frame settles the one
+     * preview, so the room never plays the animation per receiver.
+     */
+    fun sendGift(gift: GiftData, receiverIds: List<Long>, combo: Int = 1, count: Int = 1): String? {
         val ui = _state.value ?: return null
         if (ui.over || ui.roomId == 0L) return null
-        val to = if (receiverId > 0L) receiverId else ui.room.hostId
+        val tos = receiverIds.map { if (it > 0L) it else ui.room.hostId }.distinct().ifEmpty { listOf(ui.room.hostId) }
+        val to = tos.first()
         val clientId = "g" + ProfileStore.currentUserId + "-" + System.currentTimeMillis() + "-" + (++giftSeq)
         val me = ProfileStore.state.value
-        val price = gift.coinPrice * count
+        val price = gift.coinPrice * count * tos.size
         // Local truth first: the coins pill drops now; the server's number
         // replaces it on reply (or the wallet frame, whichever is first).
         val optimistic = LiveGiftEvent(
@@ -488,6 +505,11 @@ object LiveSession {
                 },
             ),
             receiver = LivePersonData(id = to, username = "", fullName = "", avatarUrl = "", role = if (to == ui.room.hostId) "host" else "viewer"),
+            receivers = if (tos.size > 1) {
+                tos.map { LivePersonData(id = it, username = "", fullName = "", avatarUrl = "", role = if (it == ui.room.hostId) "host" else "viewer") }
+            } else {
+                emptyList()
+            },
             count = count,
             combo = combo,
             totalCoins = price,
@@ -501,11 +523,11 @@ object LiveSession {
         val mine = session
         val roomId = ui.roomId
         scope.launch {
-            var r = Xani.gifts.send(roomId, gift.id, to, clientId, count = count, combo = combo)
+            var r = Xani.gifts.send(roomId, gift.id, to, clientId, count = count, combo = combo, receiverIds = tos)
             if (!r.ok && r.isTransport) {
                 // Same clientId: the server lands it once whichever attempt got through.
                 delay(400)
-                r = Xani.gifts.send(roomId, gift.id, to, clientId, count = count, combo = combo)
+                r = Xani.gifts.send(roomId, gift.id, to, clientId, count = count, combo = combo, receiverIds = tos)
             }
             if (mine != session) return@launch
             val data = r.value
@@ -867,14 +889,18 @@ object LiveSession {
             it.copy(
                 role = LiveRole.Guest, transport = "sfu", phase = LivePhase.Connecting,
                 seat = seat, requested = false, stageBusy = false, muted = false,
+                // The camera is opt-in: even when the host allows co-host
+                // cameras, mine stays off until I tap the camera button.
+                cameraOff = true,
                 // My co-host clock starts at the server's zero on the first ack.
                 time = null, timeAtMs = 0L,
             )
         }
         // On stage I am being counted: keep capture alive off-screen too.
         LiveHostService.ensureRunning(app, 0L)
-        // The camera only when the host allows it; the seat token says the same.
-        join(sfu, publish = true, video = ui.room.kind == "video" && ui.stage.guestCam)
+        // Mic only. The host's rule opens the camera *option* (and the seat
+        // token's sources); turning it on is my choice via toggleCamera().
+        join(sfu, publish = true, video = false)
     }
 
     /** Still on stage, new door: the host changed the co-host camera rule. */
@@ -883,13 +909,16 @@ object LiveSession {
         if (ui.over || ui.role != LiveRole.Guest) return
         room?.let { runFeature(Unit) { it.close() } }
         room = null
+        // The rule is a door, not a switch: losing it forces my camera off;
+        // gaining it only shows me the option — I stay off until I opt in.
+        val camOff = !guestCam || ui.cameraOff
         update {
             it.copy(
-                phase = LivePhase.Connecting, cameraOff = false,
+                phase = LivePhase.Connecting, cameraOff = camOff,
                 stage = it.stage.copy(guestCam = guestCam),
             )
         }
-        join(sfu, publish = true, video = ui.room.kind == "video" && guestCam)
+        join(sfu, publish = true, video = ui.room.kind == "video" && !camOff)
     }
 
     /**
@@ -1202,8 +1231,13 @@ object LiveSession {
             }
             // Entrances arrive on the per-user stream (the room fanout targets
             // each person's own channel), so this is where everyone — including
-            // the person walking in — actually hears about them.
-            is CallEvent.LiveEnter -> if (e.enter.roomId == ui.roomId && e.enter.entranceUrl.isNotEmpty()) {
+            // the person walking in — actually hears about them. A frame for
+            // this room OR one landing while the room id is still unknown (the
+            // join/start reply in flight — the host's own entrance on go-live
+            // races the start reply) is buffered; the overlay filters by room.
+            is CallEvent.LiveEnter -> if (e.enter.entranceUrl.isNotEmpty() &&
+                (ui.roomId == 0L || e.enter.roomId == ui.roomId)
+            ) {
                 _entrances.tryEmit(e.enter)
             }
             else -> Unit
@@ -1214,6 +1248,8 @@ object LiveSession {
 
     private var likePending = 0
     private var likeFlush: Job? = null
+    private var likeLineRoom = 0L
+    private var likeLineAtMs = 0L
 
     /**
      * One heart tapped. Taps are batched: the first starts a short timer,
@@ -1226,6 +1262,7 @@ object LiveSession {
         if (ui.over || ui.roomId == 0L) return
         likePending++
         update { it.copy(likes = it.likes + 1) }
+        ownLikeLine(ui)
         if (likeFlush?.isActive == true) return
         val mine = session
         val roomId = ui.roomId
@@ -1238,6 +1275,51 @@ object LiveSession {
             if (mine != session) return@launch
             r.value?.let { total -> update { if (total > it.likes) it.copy(likes = total) else it } }
         }
+    }
+
+    /**
+     * My own "liked the LIVE" line in the comment lane, drawn the moment the
+     * finger lands: the server fans the same system line to everyone else and
+     * skips me, so one tap puts one line on every screen without a round-trip.
+     * Same one-line-a-minute gap per person as the server keeps, so a tap
+     * storm stays a single line.
+     */
+    private fun ownLikeLine(ui: LiveUiState) {
+        val now = System.currentTimeMillis()
+        if (ui.roomId != likeLineRoom) {
+            likeLineRoom = ui.roomId
+            likeLineAtMs = 0L
+        }
+        if (now - likeLineAtMs < 60_000L) return
+        likeLineAtMs = now
+        val me = ProfileStore.state.value
+        val myFrame = FrameStore.frames.value[ProfileStore.currentUserId]
+        val myBadge = FrameStore.badges.value[ProfileStore.currentUserId]
+        val line = LiveChatData(
+            // Local-only line: negative, so it never collides with a server id.
+            id = -now,
+            roomId = ui.roomId,
+            clientId = "",
+            user = LivePersonData(
+                id = ProfileStore.currentUserId,
+                username = me.username,
+                fullName = me.displayName,
+                avatarUrl = me.avatarUrl,
+                role = when (ui.role) {
+                    LiveRole.Host -> "host"
+                    LiveRole.Guest -> "guest"
+                    LiveRole.Viewer -> "viewer"
+                },
+                frameUrl = myFrame?.url.orEmpty(),
+                frameMime = myFrame?.mime.orEmpty(),
+                badgeUrl = myBadge?.url.orEmpty(),
+                badgeMime = myBadge?.mime.orEmpty(),
+            ),
+            text = "",
+            atMs = now,
+            event = "like",
+        )
+        update { it.copy(chat = (it.chat + line).takeLast(LiveUi.ChatCap)) }
     }
 
     /** Put [emoji] on chat line [line] for everyone (tap the same one again to take it off). */

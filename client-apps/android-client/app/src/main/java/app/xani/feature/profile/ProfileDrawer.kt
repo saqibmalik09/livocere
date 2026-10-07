@@ -179,6 +179,21 @@ internal fun ProfileDrawer(
                 DrawerRow(copy.t(Copy.BalanceRecharge), onClick = { onAction("recharge") }) {
                     ProfileIco.Path("M12 4v16m8-8H4", Color(0xFF555555))
                 }
+                // Coin sellers: one cheap read decides both rows — the public
+                // list for everyone while the feature is on, the hub only for
+                // accounts holding a seller role.
+                var sellerMe by remember { androidx.compose.runtime.mutableStateOf<app.xani.core.net.SellerMeData?>(null) }
+                LaunchedEffect(Unit) { sellerMe = Xani.sellers.me().value }
+                if (sellerMe?.sellersEnabled == true) {
+                    DrawerRow(copy.t(Copy.SellerDrawerList), onClick = { onAction("coin_sellers") }) {
+                        ProfileIco.Path("M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z", Color(0xFF555555))
+                    }
+                }
+                if (sellerMe?.isSeller == true) {
+                    DrawerRow(copy.t(Copy.SellerDrawerHub), copy.t(Copy.SellerTabSend), iconTint = ProfileTokens.Accent, iconBg = ProfileTokens.AccentSoft, onClick = { onAction("seller_hub") }) {
+                        ProfileIco.Path("M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z", ProfileTokens.Accent)
+                    }
+                }
                 DrawerRow(copy.t(Copy.ProfileWallet), onClick = { onAction("wallet") }) {
                     ProfileIco.Path("M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z", Color(0xFF555555))
                 }

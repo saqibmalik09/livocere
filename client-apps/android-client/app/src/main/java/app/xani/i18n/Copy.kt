@@ -109,6 +109,9 @@ class Copy(private val lang: String) {
         const val LiveGiftNotEnough = "live.gift_not_enough"
         const val LiveGiftNotEnoughTitle = "live.gift_not_enough_title"
         const val LiveGiftNotEnoughBody = "live.gift_not_enough_body"
+        const val LiveGiftNotEnoughMultiBody = "live.gift_not_enough_multi_body"
+        const val LiveGiftRecipients = "live.gift_recipients"
+        const val LiveGiftToOthers = "live.gift_to_others"
         const val LiveGiftFailed = "live.gift_failed"
         const val LiveGiftFailedTitle = "live.gift_failed_title"
         const val LiveGiftDismiss = "live.gift_dismiss"
@@ -272,6 +275,67 @@ class Copy(private val lang: String) {
         const val RechargeCredited = "recharge.credited"
         const val RechargeYouGet = "recharge.you_get"
         const val RechargeStep = "recharge.step"
+        const val SellerHubTitle = "seller.hub_title"
+        const val SellerDrawerHub = "seller.drawer_hub"
+        const val SellerDrawerList = "seller.drawer_list"
+        const val SellerTabOverview = "seller.tab_overview"
+        const val SellerTabSend = "seller.tab_send"
+        const val SellerTabRequests = "seller.tab_requests"
+        const val SellerTabHistory = "seller.tab_history"
+        const val SellerTabTeam = "seller.tab_team"
+        const val SellerBalance = "seller.balance"
+        const val SellerSentToday = "seller.sent_today"
+        const val SellerSentWeek = "seller.sent_week"
+        const val SellerSentMonth = "seller.sent_month"
+        const val SellerSentTotal = "seller.sent_total"
+        const val SellerToppedUp = "seller.topped_up"
+        const val SellerInactive = "seller.inactive"
+        const val SellerNoSendPerm = "seller.no_send_perm"
+        const val SellerFindUser = "seller.find_user"
+        const val SellerFindHint = "seller.find_hint"
+        const val SellerAmount = "seller.amount"
+        const val SellerAmountHint = "seller.amount_hint"
+        const val SellerNote = "seller.note"
+        const val SellerSendBtn = "seller.send_btn"
+        const val SellerSent = "seller.sent"
+        const val SellerTheyGet = "seller.they_get"
+        const val SellerLimits = "seller.limits"
+        const val SellerNoTransfers = "seller.no_transfers"
+        const val SellerNoTeam = "seller.no_team"
+        const val SellerNoRequests = "seller.no_requests"
+        const val SellerApprove = "seller.approve"
+        const val SellerReject = "seller.reject"
+        const val SellerViewProof = "seller.view_proof"
+        const val SellerListTitle = "seller.list_title"
+        const val SellerListEmpty = "seller.list_empty"
+        const val SellerListOff = "seller.list_off"
+        const val SellerTabSellers = "seller.tab_sellers"
+        const val SellerTabMyRequests = "seller.tab_my_requests"
+        const val SellerTabDisputes = "seller.tab_disputes"
+        const val SellerRequestBtn = "seller.request_btn"
+        const val SellerRequestTitle = "seller.request_title"
+        const val SellerRequestDone = "seller.request_done"
+        const val SellerContactWhatsapp = "seller.contact_whatsapp"
+        const val SellerAccountNo = "seller.account_no"
+        const val SellerSends = "seller.sends"
+        const val SellerProofOptional = "seller.proof_optional"
+        const val SellerDispute = "seller.dispute"
+        const val SellerDisputeReason = "seller.dispute_reason"
+        const val SellerDisputeOpenBtn = "seller.dispute_open"
+        const val SellerDisputeEmpty = "seller.dispute_empty"
+        const val SellerDisputeClosed = "seller.dispute_closed"
+        const val SellerDisputeReply = "seller.dispute_reply"
+        const val SellerDisputeSystem = "seller.dispute_system"
+        const val SellerDisputeAgainst = "seller.dispute_against"
+        const val SellerStatusPending = "seller.status_pending"
+        const val SellerStatusCompleted = "seller.status_completed"
+        const val SellerStatusDisputed = "seller.status_disputed"
+        const val SellerStatusFailed = "seller.status_failed"
+        const val SellerStatusApproved = "seller.status_approved"
+        const val SellerStatusRejected = "seller.status_rejected"
+        const val SellerStatusOpen = "seller.status_open"
+        const val SellerStatusResolved = "seller.status_resolved"
+        const val SellerStatusDismissed = "seller.status_dismissed"
         const val TxnBy = "txn.by"
         const val TxnWith = "txn.with"
         const val LiveSaySomething = "live.say_something"
@@ -1240,6 +1304,9 @@ private val En = mapOf(
     Copy.LiveGiftNotEnough to "Not enough coins for this gift.",
     Copy.LiveGiftNotEnoughTitle to "Insufficient balance",
     Copy.LiveGiftNotEnoughBody to "{gift} costs {price} coins and you have {coins}. Recharge to keep the party going.",
+    Copy.LiveGiftNotEnoughMultiBody to "{gift} for {n} people needs {required} coins and you have {coins}. Recharge or pick fewer people.",
+    Copy.LiveGiftRecipients to "{n} people",
+    Copy.LiveGiftToOthers to "{to} +{n}",
     Copy.LiveGiftFailed to "Could not send the gift. Try again.",
     Copy.LiveGiftFailedTitle to "Gift not sent",
     Copy.LiveGiftDismiss to "Not now",
@@ -1403,6 +1470,67 @@ private val En = mapOf(
     Copy.RechargeCredited to "{n} coins credited",
     Copy.RechargeYouGet to "You get",
     Copy.RechargeStep to "Step {n} of 3",
+    Copy.SellerHubTitle to "Coin seller",
+    Copy.SellerDrawerHub to "Coin seller",
+    Copy.SellerDrawerList to "Buy from a seller",
+    Copy.SellerTabOverview to "Overview",
+    Copy.SellerTabSend to "Send",
+    Copy.SellerTabRequests to "Requests",
+    Copy.SellerTabHistory to "History",
+    Copy.SellerTabTeam to "Team",
+    Copy.SellerBalance to "Your balance",
+    Copy.SellerSentToday to "Today",
+    Copy.SellerSentWeek to "This week",
+    Copy.SellerSentMonth to "This month",
+    Copy.SellerSentTotal to "All time",
+    Copy.SellerToppedUp to "Received from platform",
+    Copy.SellerInactive to "Your seller account is inactive. Contact support for details.",
+    Copy.SellerNoSendPerm to "Sending is not enabled for your account yet.",
+    Copy.SellerFindUser to "Find the receiver",
+    Copy.SellerFindHint to "User id or username",
+    Copy.SellerAmount to "Amount",
+    Copy.SellerAmountHint to "How much to send",
+    Copy.SellerNote to "Note (optional)",
+    Copy.SellerSendBtn to "Send {n}",
+    Copy.SellerSent to "Sent. New balance: {n}",
+    Copy.SellerTheyGet to "They receive {n} {cur}",
+    Copy.SellerLimits to "Per send: {min} – {max}",
+    Copy.SellerNoTransfers to "No sends yet.",
+    Copy.SellerNoTeam to "No team members yet.",
+    Copy.SellerNoRequests to "No requests yet.",
+    Copy.SellerApprove to "Approve & send",
+    Copy.SellerReject to "Decline",
+    Copy.SellerViewProof to "View payment screenshot",
+    Copy.SellerListTitle to "Coin sellers",
+    Copy.SellerListEmpty to "No sellers are available right now.",
+    Copy.SellerListOff to "Coin sellers are not enabled.",
+    Copy.SellerTabSellers to "Sellers",
+    Copy.SellerTabMyRequests to "My requests",
+    Copy.SellerTabDisputes to "Disputes",
+    Copy.SellerRequestBtn to "Request recharge",
+    Copy.SellerRequestTitle to "Request from @{name}",
+    Copy.SellerRequestDone to "Request sent. The seller will review it.",
+    Copy.SellerContactWhatsapp to "WhatsApp",
+    Copy.SellerAccountNo to "Account",
+    Copy.SellerSends to "{n} sends",
+    Copy.SellerProofOptional to "Payment screenshot (optional)",
+    Copy.SellerDispute to "Report a problem",
+    Copy.SellerDisputeReason to "Describe the problem",
+    Copy.SellerDisputeOpenBtn to "Open dispute",
+    Copy.SellerDisputeEmpty to "No disputes.",
+    Copy.SellerDisputeClosed to "This dispute is closed.",
+    Copy.SellerDisputeReply to "Write a message…",
+    Copy.SellerDisputeSystem to "System",
+    Copy.SellerDisputeAgainst to "Against @{name}",
+    Copy.SellerStatusPending to "Pending",
+    Copy.SellerStatusCompleted to "Completed",
+    Copy.SellerStatusDisputed to "Disputed",
+    Copy.SellerStatusFailed to "Failed",
+    Copy.SellerStatusApproved to "Approved",
+    Copy.SellerStatusRejected to "Rejected",
+    Copy.SellerStatusOpen to "Open",
+    Copy.SellerStatusDismissed to "Dismissed",
+    Copy.SellerStatusResolved to "Resolved",
     Copy.TxnBy to "by {name}",
     Copy.TxnWith to "with {name}",
     Copy.LiveSaySomething to "Say something…",
@@ -1549,9 +1677,9 @@ private val En = mapOf(
     Copy.LiveCoHostNone to "No co-hosts yet",
     Copy.LiveRequestsOn to "Co-host requests on",
     Copy.LiveRequestsOff to "Co-host requests off",
-    Copy.LiveGuestCamOn to "Co-host camera on",
-    Copy.LiveGuestCamOff to "Co-host camera off",
-    Copy.LiveSentLike to "sent a like ❤️",
+    Copy.LiveGuestCamOn to "Co-host cameras allowed",
+    Copy.LiveGuestCamOff to "Allow co-host cameras",
+    Copy.LiveSentLike to "liked the LIVE ❤️",
     Copy.ProfileSending to "Sending",
     Copy.LiveStageRemove to "Remove",
     Copy.LiveStageLeave to "Leave stage",

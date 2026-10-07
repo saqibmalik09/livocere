@@ -178,8 +178,14 @@ type storeItemReq struct {
 	PreviewMime  string `json:"preview_mime"`
 	AssetKey     string `json:"asset_key"`
 	AssetMime    string `json:"asset_mime"`
-	Status       int16  `json:"status"`
-	SortOrder    int    `json:"sort_order"`
+	// DurationMs: how long the effect holds the screen (entrances); 0 = the
+	// app's default of five seconds. SoundKey/SoundMime: an optional audio
+	// file (mp3/wav/aac/ogg) played to the room while the effect shows.
+	DurationMs int    `json:"duration_ms"`
+	SoundKey   string `json:"sound_key"`
+	SoundMime  string `json:"sound_mime"`
+	Status     int16  `json:"status"`
+	SortOrder  int    `json:"sort_order"`
 	// Prices: the duration packages ("1 day 100", "7 days 500", custom…).
 	// The form submits the full set; nil leaves the stored set alone.
 	Prices []struct {
@@ -210,6 +216,7 @@ func (r storeItemReq) toItem(id int64) (store.StoreItem, error) {
 		CoinPrice: r.CoinPrice, DurationDays: r.DurationDays,
 		PreviewKey: r.PreviewKey, PreviewMime: r.PreviewMime,
 		AssetKey: r.AssetKey, AssetMime: r.AssetMime,
+		DurationMs: r.DurationMs, SoundKey: r.SoundKey, SoundMime: r.SoundMime,
 		Status: r.Status, SortOrder: r.SortOrder,
 	}, nil
 }
@@ -275,6 +282,9 @@ func (h *handlers) storeItemUpdate(w http.ResponseWriter, r *http.Request, _ pri
 		if prev.AssetKey != "" && prev.AssetKey != out.AssetKey {
 			_ = h.gifts.DropPrefixed(r.Context(), shopPrefix, prev.AssetKey)
 		}
+		if prev.SoundKey != "" && prev.SoundKey != out.SoundKey {
+			_ = h.gifts.DropPrefixed(r.Context(), shopPrefix, prev.SoundKey)
+		}
 	}
 	if err := h.savePrices(r, out.ID, req); err != nil {
 		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_prices", err.Error()))
@@ -301,13 +311,17 @@ func (h *handlers) storeItemDelete(w http.ResponseWriter, r *http.Request, _ pri
 	if h.gifts != nil {
 		_ = h.gifts.DropPrefixed(r.Context(), shopPrefix, existing.PreviewKey)
 		_ = h.gifts.DropPrefixed(r.Context(), shopPrefix, existing.AssetKey)
+		if existing.SoundKey != "" {
+			_ = h.gifts.DropPrefixed(r.Context(), shopPrefix, existing.SoundKey)
+		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, "Deleted.", map[string]bool{"deleted": true})
 }
 
-// storeItemUpload stores a preview image or the wearable asset. kind=preview
-// keeps the shop card an image; kind=asset takes PNG/WebP/GIF, SVGA, Lottie
-// JSON or MP4 — the same family the gift pipeline already plays.
+// storeItemUpload stores a preview image, the wearable asset, or an entrance
+// sound. kind=preview keeps the shop card an image; kind=asset takes PNG/WebP/
+// GIF, SVGA, Lottie JSON or MP4; kind=sound takes audio (mp3/wav/aac/ogg…) —
+// the same families the gift pipeline already plays.
 func (h *handlers) storeItemUpload(w http.ResponseWriter, r *http.Request, _ principal) {
 	if h.gifts == nil || h.ids == nil {
 		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "storage_unavailable",
@@ -315,7 +329,7 @@ func (h *handlers) storeItemUpload(w http.ResponseWriter, r *http.Request, _ pri
 		return
 	}
 	kind := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("kind")))
-	if kind != "preview" && kind != "asset" {
+	if kind != "preview" && kind != "asset" && kind != "sound" {
 		kind = "asset"
 	}
 	mime := r.Header.Get("Content-Type")
@@ -331,6 +345,12 @@ func (h *handlers) storeItemUpload(w http.ResponseWriter, r *http.Request, _ pri
 		_ = h.gifts.DropPrefixed(r.Context(), shopPrefix, key)
 		httpx.WriteError(w, httpx.E(http.StatusUnsupportedMediaType, "invalid_media",
 			"The preview must be an image (JPEG, PNG, WebP, GIF or SVG)."))
+		return
+	}
+	if kind == "sound" && !strings.HasPrefix(outMime, "audio/") {
+		_ = h.gifts.DropPrefixed(r.Context(), shopPrefix, key)
+		httpx.WriteError(w, httpx.E(http.StatusUnsupportedMediaType, "invalid_media",
+			"The sound must be an audio file (MP3, WAV, AAC, M4A or OGG)."))
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, "Uploaded.", map[string]any{

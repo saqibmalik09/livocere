@@ -133,6 +133,9 @@ object Xani {
     /** Typed wallet statement + diamond withdrawal endpoints. */
     val wallet: WalletApi get() = WalletApi(api)
 
+    /** Typed coin-seller endpoints: the seller hub and the user-side list. */
+    val sellers: SellerApi get() = SellerApi(api)
+
     /** In-app moderation: capture grants, mic, warnings, block/unblock. */
     val mod: ModApi get() = ModApi(api)
 

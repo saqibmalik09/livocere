@@ -756,6 +756,12 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 	s.mu.Unlock()
 	s.rewardHint(host)
 
+	// A host wearing an entrance effect opens the room with it: the same
+	// frame a viewer's arrival produces, so the host sees their own entrance
+	// and so does anyone already inside a replaced room's first seconds. Off
+	// the start path — opening never waits on the sparkle.
+	go s.announceEntrance(r, host)
+
 	view := s.view(r)
 	s.directory("upsert", view)
 	if replaced == "" && audience == AudiencePublic {
@@ -1068,8 +1074,15 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, password strin
 // KindEnter is one person walking into the room with an entrance effect.
 const KindEnter = "live_enter"
 
+// entranceDefaultMs is how long an entrance holds the room when the store
+// item does not set its own duration.
+const entranceDefaultMs = 5_000
+
 // announceEntrance tells the room that someone with an active entrance effect
-// just walked in. Quiet joins (no effect) send nothing.
+// just walked in (or, for the host, just opened the room). Quiet joins (no
+// effect) send nothing. The frame carries everything the overlay needs: the
+// asset, how long to hold it (the item's own duration, five seconds when
+// unset) and the item's sound, played to everyone while it shows.
 func (s *Service) announceEntrance(r *room, viewer int64) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -1085,12 +1098,19 @@ func (s *Service) announceEntrance(r *room, viewer int64) {
 	if err != nil {
 		return
 	}
+	hold := e.DurationMs
+	if hold <= 0 {
+		hold = entranceDefaultMs
+	}
 	now := time.Now().UnixMilli()
 	s.fanoutRoom(r, live.Event{Kind: KindEnter, Rev: now, Data: map[string]any{
 		"room_id":       id64(r.id),
 		"user":          person,
 		"entrance_url":  s.mediaURL(e.AssetKey),
 		"entrance_mime": e.AssetMime,
+		"duration_ms":   hold,
+		"sound_url":     s.mediaURL(e.SoundKey),
+		"sound_mime":    e.SoundMime,
 		"at_ms":         now,
 	}}, 0)
 }

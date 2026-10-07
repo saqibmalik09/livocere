@@ -27,6 +27,11 @@ type StoreItem = {
   preview_mime: string
   asset_key: string
   asset_mime: string
+  /** How long the effect holds the screen (entrances); 0 = app default (5 s). */
+  duration_ms: number
+  /** Optional audio (mp3/wav/aac/ogg) played to the room while it shows. */
+  sound_key: string
+  sound_mime: string
   status: number
   sort_order: number
   created_at: string
@@ -434,9 +439,16 @@ function ItemsPanel({ category }: { category: StoreCat }) {
   const [assetKey, setAssetKey] = useState('')
   const [assetMime, setAssetMime] = useState('')
   const [assetName, setAssetName] = useState('')
+  // Entrance extras: how long the effect holds the room (seconds in the form,
+  // milliseconds on the wire; 0 = the app default of 5 s) and its sound.
+  const [showSeconds, setShowSeconds] = useState(0)
+  const [soundKey, setSoundKey] = useState('')
+  const [soundMime, setSoundMime] = useState('')
+  const [soundName, setSoundName] = useState('')
   const [packages, setPackages] = useState<ItemPrice[]>([])
   const previewRef = useRef<HTMLInputElement>(null)
   const assetRef = useRef<HTMLInputElement>(null)
+  const soundRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -466,6 +478,10 @@ function ItemsPanel({ category }: { category: StoreCat }) {
     setAssetKey(it?.asset_key || '')
     setAssetMime(it?.asset_mime || '')
     setAssetName(it?.asset_key ? it.asset_key.split('/').pop() || it.asset_key : '')
+    setShowSeconds(it?.duration_ms ? Math.round(it.duration_ms / 1000) : 0)
+    setSoundKey(it?.sound_key || '')
+    setSoundMime(it?.sound_mime || '')
+    setSoundName(it?.sound_key ? it.sound_key.split('/').pop() || it.sound_key : '')
   }
 
   const startCreate = () => {
@@ -484,7 +500,7 @@ function ItemsPanel({ category }: { category: StoreCat }) {
     setOk('')
   }
 
-  const upload = async (k: 'preview' | 'asset', file: File) => {
+  const upload = async (k: 'preview' | 'asset' | 'sound', file: File) => {
     const ext = file.name.includes('.') ? file.name.split('.').pop() : ''
     // Browsers report no type for .svga; the server resolves the extension.
     const r = await putBytes<{ key: string; mime: string }>(
@@ -527,6 +543,22 @@ function ItemsPanel({ category }: { category: StoreCat }) {
     setBusy(false)
   }
 
+  const onSoundPick = async (file: File | null) => {
+    if (!file) return
+    setBusy(true)
+    setError('')
+    try {
+      const up = await upload('sound', file)
+      setSoundKey(up.key)
+      setSoundMime(up.mime)
+      setSoundName(file.name || up.key)
+      setOk('Sound uploaded.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Upload failed')
+    }
+    setBusy(false)
+  }
+
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
@@ -544,6 +576,9 @@ function ItemsPanel({ category }: { category: StoreCat }) {
       preview_mime: previewMime,
       asset_key: assetKey,
       asset_mime: assetMime,
+      duration_ms: Math.max(0, Math.round(showSeconds)) * 1000,
+      sound_key: soundKey,
+      sound_mime: soundKey ? soundMime : '',
       sort_order: editing?.sort_order ?? 0,
       prices: packages,
     }
@@ -782,6 +817,62 @@ function ItemsPanel({ category }: { category: StoreCat }) {
                 onChange={(e) => void onAssetPick(e.target.files?.[0] || null)}
               />
             </div>
+            {normalizeKind(kind) === 'entrance' ? (
+              <>
+                <Field
+                  label="Show for (seconds, 0 = default 5s)"
+                  type="number"
+                  min={0}
+                  max={30}
+                  value={String(showSeconds)}
+                  onChange={(e) => setShowSeconds(Math.max(0, Math.min(30, Number(e.target.value) || 0)))}
+                />
+                <div className="brand-pick">
+                  <span className="brand-label">Entrance sound (optional)</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => soundRef.current?.click()}
+                    disabled={busy}
+                  >
+                    {soundKey ? 'Replace sound' : 'Upload sound'}
+                  </Button>
+                  {soundKey ? (
+                    <>
+                      <span className="muted" style={{ fontSize: 12 }}>
+                        {soundName} · {soundMime || 'audio'}
+                      </span>
+                      <audio controls preload="none" src={mediaUrl(mediaBase, soundKey)} style={{ height: 30 }} />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        style={{ minWidth: 0, padding: '0 8px' }}
+                        onClick={() => {
+                          setSoundKey('')
+                          setSoundMime('')
+                          setSoundName('')
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    </>
+                  ) : (
+                    <span className="muted" style={{ fontSize: 12 }}>
+                      MP3 / WAV / AAC / OGG — played to the whole room while the entrance shows.
+                    </span>
+                  )}
+                  <input
+                    ref={soundRef}
+                    type="file"
+                    accept="audio/*,.mp3,.wav,.aac,.m4a,.ogg"
+                    hidden
+                    onChange={(e) => void onSoundPick(e.target.files?.[0] || null)}
+                  />
+                </div>
+              </>
+            ) : null}
             <div className="form-actions">
               <Button type="submit" size="sm" loading={busy}>
                 {creating ? 'Create' : 'Save'}

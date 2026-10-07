@@ -115,7 +115,7 @@ internal fun CoHostRail(
     val tiles: @Composable () -> Unit = {
         guests.take(RailTiles).forEachIndexed { i, m ->
             key(m.user.id) {
-                CoHostTile(m, index = i + 1, mediaRev = mediaRev, onClick = { onTile(m) })
+                CoHostTile(m, index = i + 1, mediaRev = mediaRev, guestCam = stage.guestCam, onClick = { onTile(m) })
             }
         }
         if (guests.size > RailTiles) {
@@ -141,17 +141,24 @@ internal fun CoHostRail(
 }
 
 /**
- * One co-host: their camera when the track is here, their avatar until
- * then; the seat number top-left, the mic state bottom-left, 💎 bottom-right.
+ * One co-host: their camera when it is on and the track is here, their
+ * profile picture otherwise — cameras are off by default (the host's room
+ * policy), so the frame shows the person, never a black box; the seat number
+ * top-left, the mic state bottom-left, 💎 bottom-right.
  */
 @Composable
-private fun CoHostTile(m: StageMemberData, index: Int, mediaRev: Int, onClick: () -> Unit) {
+private fun CoHostTile(m: StageMemberData, index: Int, mediaRev: Int, guestCam: Boolean, onClick: () -> Unit) {
     val ctx = LocalContext.current
     val me = m.user.id == ProfileStore.currentUserId
-    // Re-ask for the renderer whenever the media session or the track set
-    // moved; the renderer itself is reused for the same person.
-    val view = remember(m.user.id, mediaRev, me) {
-        if (me) LiveSession.localView(ctx) else LiveSession.remoteView(ctx, m.user.id)
+    // Camera off — the room does not allow guest cameras (the default), or
+    // this tile is me with my own camera toggled off — draws the profile
+    // picture instead of asking for a renderer at all.
+    val session by LiveSession.state.collectAsState()
+    val camOff = !guestCam || (me && session?.cameraOff == true)
+    // Re-ask for the renderer whenever the media session, the track set or
+    // the camera rule moved; the renderer itself is reused for the same person.
+    val view = remember(m.user.id, mediaRev, me, camOff) {
+        if (camOff) null else if (me) LiveSession.localView(ctx) else LiveSession.remoteView(ctx, m.user.id)
     }
     Box(
         Modifier

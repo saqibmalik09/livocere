@@ -428,6 +428,29 @@ func New(d Deps) http.Handler {
 	put("/v1/me/recharge/proof", partLimit, h.authed(h.myRechargeProof))
 	post("/v1/me/recharge", loginLimit, h.authed(h.myRechargeCreate))
 	get("/v1/me/recharge/requests", readLimit, h.authed(h.myRecharges))
+	// Coin sellers, seller side: drawer gate + overview, receiver lookup,
+	// the send itself (idempotent on client_id), history, team (read-only),
+	// requests addressed to me with approve (sends, idempotent on the
+	// request id) / reject.
+	get("/v1/seller/me", readLimit, h.authed(h.sellerMe))
+	get("/v1/seller/lookup", readLimit, h.authed(h.sellerLookup))
+	post("/v1/seller/send", loginLimit, h.authed(h.sellerSend))
+	get("/v1/seller/transfers", readLimit, h.authed(h.sellerTransfers))
+	get("/v1/seller/team", readLimit, h.authed(h.sellerTeam))
+	get("/v1/seller/requests", readLimit, h.authed(h.sellerRequests))
+	post("/v1/seller/requests/{id}/approve", loginLimit, h.authed(h.sellerRequestDecide(true)))
+	post("/v1/seller/requests/{id}/reject", loginLimit, h.authed(h.sellerRequestDecide(false)))
+	// Coin sellers, user side: the browsable list (shape follows the control
+	// panel), payment proof upload, a request to one seller, my requests,
+	// and disputes with their chat thread.
+	get("/v1/sellers", readLimit, h.authed(h.sellersPublic))
+	put("/v1/sellers/proof", partLimit, h.authed(h.sellerProofUpload))
+	post("/v1/sellers/{id}/request", loginLimit, h.authed(h.sellerRequestCreate))
+	get("/v1/me/seller-requests", readLimit, h.authed(h.mySellerRequests))
+	post("/v1/seller-disputes", loginLimit, h.authed(h.sellerDisputeCreate))
+	get("/v1/seller-disputes", readLimit, h.authed(h.mySellerDisputes))
+	get("/v1/seller-disputes/{id}", readLimit, h.authed(h.sellerDisputeGet))
+	post("/v1/seller-disputes/{id}/messages", loginLimit, h.authed(h.sellerDisputeMessage))
 	// Frames shop: browse, buy a duration package (idempotent on client_id),
 	// list what you own, wear one.
 	get("/v1/store/frames", readLimit, h.authed(h.framesCatalog))
@@ -752,6 +775,24 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/recharge/requests", readLimit, h.authed(h.requirePerm(permRecharge, h.adminRecharges)))
 	post("/v1/admin/recharge/requests/{id}/approve", loginLimit, h.authed(h.requirePerm(permRecharge, h.adminRechargeDecide(true))))
 	post("/v1/admin/recharge/requests/{id}/reject", loginLimit, h.authed(h.requirePerm(permRecharge, h.adminRechargeDecide(false))))
+
+	// Admin: coin sellers — the console. Reads need sellers.view (or manage);
+	// writes need sellers.manage. The settings GET/PUT also answer to
+	// sellers.manage so a seller admin does not need the whole settings panel.
+	sellersRead := []string{permSellersManage, permSellersView}
+	get("/v1/admin/sellers", readLimit, h.authed(h.requireAnyPerm(sellersRead, h.adminSellers)))
+	get("/v1/admin/sellers/transfers", readLimit, h.authed(h.requireAnyPerm(sellersRead, h.adminSellerTransfersAll)))
+	post("/v1/admin/sellers/transfers/{id}/status", loginLimit, h.authed(h.requirePerm(permSellersManage, h.adminSellerTransferStatus)))
+	get("/v1/admin/sellers/disputes", readLimit, h.authed(h.requireAnyPerm(sellersRead, h.adminSellerDisputes)))
+	post("/v1/admin/sellers/disputes/{id}/resolve", loginLimit, h.authed(h.requirePerm(permSellersManage, h.adminSellerDisputeResolve)))
+	get("/v1/admin/sellers/{id}", readLimit, h.authed(h.requireAnyPerm(sellersRead, h.adminSellerGet)))
+	patch("/v1/admin/sellers/{id}", loginLimit, h.authed(h.requirePerm(permSellersManage, h.adminSellerPatch)))
+	post("/v1/admin/sellers/{id}/topup", loginLimit, h.authed(h.requirePerm(permSellersManage, h.adminSellerTopup)))
+	get("/v1/admin/sellers/{id}/topups", readLimit, h.authed(h.requireAnyPerm(sellersRead, h.adminSellerTopups)))
+	get("/v1/admin/sellers/{id}/transfers", readLimit, h.authed(h.requireAnyPerm(sellersRead, h.adminSellerTransfers)))
+	get("/v1/admin/sellers/{id}/team", readLimit, h.authed(h.requireAnyPerm(sellersRead, h.adminSellerTeam)))
+	get("/v1/admin/settings/sellers", readLimit, h.authed(h.requireAnyPerm([]string{permSellersManage, "admin.manage_settings"}, h.adminSellerSettingsGet)))
+	put("/v1/admin/settings/sellers", loginLimit, h.authed(h.requireAnyPerm([]string{permSellersManage, "admin.manage_settings"}, h.adminSellerSettingsPut)))
 
 	// Admin: any account's statement — the same shape the owner sees, so an
 	// auditor can answer "where did these coins come from / go" per entry.

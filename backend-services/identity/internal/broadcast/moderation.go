@@ -365,7 +365,9 @@ func (s *Service) likeLine(r *room, user, now int64) {
 		return
 	}
 	line := ChatLine{ID: id64(s.ids()), RoomID: id64(r.id), User: person, Event: "like", AtMs: now}
-	s.fanoutRoom(r, live.Event{Kind: KindChat, Rev: now, Data: line}, 0)
+	// Skip the liker: their device drew its own line the moment they tapped,
+	// so the fanout reaching them again would double it.
+	s.fanoutRoom(r, live.Event{Kind: KindChat, Rev: now, Data: line}, user)
 }
 
 // ─── chat reactions ──────────────────────────────────────────────────────────

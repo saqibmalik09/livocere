@@ -84,6 +84,8 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
         val receiver: LivePersonData,
         val gift: GiftData,
         count: Int,
+        /** How many more people than [receiver] this send landed on (multi-select). */
+        val extra: Int = 0,
     ) {
         var count by mutableStateOf(count)
         var bump by mutableStateOf(0)
@@ -140,7 +142,10 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
                 oldest.expiry?.cancel()
                 banners.remove(oldest)
             }
-            Banner(key, ev.sender, ev.receiver, ev.gift, if (ev.combo > 1) ev.combo else hit).also { banners.add(it) }
+            Banner(
+                key, ev.sender, ev.receiver, ev.gift, if (ev.combo > 1) ev.combo else hit,
+                extra = (ev.receivers.size - 1).coerceAtLeast(0),
+            ).also { banners.add(it) }
         }
         b.expiry?.cancel()
         b.expiry = scope.launch {
@@ -416,12 +421,15 @@ private fun GiftBanner(b: GiftOverlayState.Banner, copy: Copy) {
         }
     }
     val senderName = b.sender.fullName.ifBlank { b.sender.username }.ifBlank { "…" }
-    val toName = when {
+    val firstName = when {
         b.receiver.role == "host" -> copy.t(Copy.LiveGiftHost)
         b.receiver.fullName.isNotBlank() -> b.receiver.fullName
         b.receiver.username.isNotBlank() -> "@" + b.receiver.username
         else -> copy.t(Copy.LiveGiftHost)
     }
+    // A multi-select send names the first receiver and counts the rest:
+    // "sent Rose to Host +3" — one banner, one animation, however many landed.
+    val toName = if (b.extra > 0) copy.t(Copy.LiveGiftToOthers, "to" to firstName, "n" to b.extra.toString()) else firstName
     Row(
         Modifier
             .graphicsLayer { translationX = slide.value * size.width; alpha = 1f + slide.value * 0.6f }
