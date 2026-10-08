@@ -1,0 +1,6 @@
+# Brand / store identity stays on each app branch when merging shared fixes.
+# One-time per clone: git config merge.ours.driver true
+client-apps/android-client/gradle.properties merge=ours
+client-apps/brand.env merge=ours
+client-apps/admin-web/.env.example merge=ours
+docs/APP_BRANCHES.md merge=ours

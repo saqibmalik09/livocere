@@ -1,0 +1,25 @@
+---
+description: MaxLive vs Omni app branches — keep package, brand env, and credentials branch-local on merge
+alwaysApply: true
+---
+
+# App branches (`maxlive` / `omni`)
+
+Two apps share this repo. Kotlin package `app.xani` is internal only.
+
+| Branch | Store package (`APP_ID`) |
+|--------|---------------------------|
+| `maxlive` | that branch’s `gradle.properties` |
+| `omni` | `app.wavetechnologies` |
+
+## Do not on a cross-brand merge
+
+- Overwrite `client-apps/android-client/gradle.properties` or `client-apps/brand.env`
+- Copy Google OAuth IDs, API keys, or signing secrets between brands
+- Rename Kotlin packages to match the brand
+
+## Brand UI
+
+Name and logo come from the backend dashboard (`BrandStore` / `/v1/config`). Build-time `APP_NAME` is only the launcher fallback until `sync-brand.ps1` runs.
+
+See `docs/APP_BRANCHES.md`.
