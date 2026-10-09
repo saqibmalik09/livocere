@@ -1,9 +1,23 @@
 package app.xani.feature.main
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -15,9 +29,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import app.xani.core.device.rememberDeviceClass
 import app.xani.core.isolate.FeatureGate
@@ -29,9 +46,12 @@ import app.xani.core.net.Xani
 import app.xani.core.net.can
 import kotlinx.coroutines.flow.collectLatest
 import app.xani.feature.call.CallHost
+import app.xani.feature.call.LiveRole
+import app.xani.feature.call.LiveSession
 import app.xani.feature.create.CreateScreen
 import app.xani.feature.games.GamesScreen
 import app.xani.feature.home.HomeScreen
+import app.xani.feature.home.compactCount
 import app.xani.feature.inbox.InboxController
 import app.xani.feature.inbox.InboxScreen
 import app.xani.feature.notify.PushRoute
@@ -43,7 +63,12 @@ import app.xani.feature.social.PersonRouter
 import app.xani.feature.roles.RolesRouter
 import app.xani.feature.support.SupportRouter
 import app.xani.feature.upload.PostingStrip
+import app.xani.i18n.Copy
 import app.xani.i18n.rememberCopy
+import app.xani.ui.components.XaniText
+import app.xani.ui.components.pressable
+import app.xani.ui.theme.Type
+import app.xani.ui.theme.rdp
 import app.xani.ui.theme.Colors
 import app.xani.ui.theme.Dark
 import app.xani.ui.theme.MatchWindowTo
@@ -229,7 +254,13 @@ fun MainShell() {
         (tab == MainTab.Home && homeImmersive) ||
         person != null
     val homeAlive = canHome && (pinOff || tab == MainTab.Home)
-    fun keep(t: MainTab) = tab == t || (pinOff && t in visited)
+    // A host who minimized their broadcast is still that broadcast: the live
+    // room disposes with the Create pane (and a disposed room ends the live
+    // for everyone), so while hosting the pane stays composed on every device
+    // class and the shell floats a return card over the other tabs.
+    val liveUi by LiveSession.state.collectAsState()
+    val hosting = liveUi.let { it != null && it.role == LiveRole.Host && !it.over }
+    fun keep(t: MainTab) = tab == t || (pinOff && t in visited) || (t == MainTab.Create && hosting)
 
     CompositionLocalProvider(LocalFeedBottomReserve provides reserve) {
         Box(Modifier.fillMaxSize()) {
@@ -259,6 +290,11 @@ fun MainShell() {
                             copy = copy,
                             active = tab == MainTab.Create,
                             onClose = { go(fallbackTab) },
+                            // Minimize keeps the user in the app: the broadcast
+                            // stays composed in this pane and the card below
+                            // brings them back — backgrounding the whole task
+                            // read as "the app closed" to hosts.
+                            onMinimize = { go(fallbackTab) },
                         )
                     }
                 }
@@ -306,6 +342,21 @@ fun MainShell() {
                 PostingStrip(copy = copy, modifier = Modifier.align(Alignment.TopCenter).zIndex(3f))
             }
 
+            // The minimized broadcast's way back: one tap returns to the live
+            // room, which never left composition. Hidden on the Create tab
+            // (the room itself is on screen) and under a person sheet.
+            if (hosting && tab != MainTab.Create && person == null) {
+                HostLiveCard(
+                    viewers = liveUi?.viewers ?: 0L,
+                    copy = copy,
+                    onClick = { go(MainTab.Create) },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = rdp(14), bottom = rdp(96))
+                        .zIndex(3f),
+                )
+            }
+
             // Calls cover everything, including the person sheet and the bar,
             // and survive tab switches because the controller owns them.
             CallHost(copy = copy, device = device)
@@ -323,6 +374,51 @@ fun MainShell() {
                 )
             }
         }
+    }
+}
+
+/**
+ * The minimized broadcast, floating over every tab: a pulsing LIVE pill with
+ * the room's viewer count. The broadcast itself never stopped — its pane is
+ * still composed — so the tap is a tab switch, not a rebuild.
+ */
+@Composable
+private fun HostLiveCard(
+    viewers: Long,
+    copy: Copy,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val pulse by rememberInfiniteTransition(label = "live-pulse").animateFloat(
+        initialValue = 1f,
+        targetValue = 0.35f,
+        animationSpec = infiniteRepeatable(tween(850), RepeatMode.Reverse),
+        label = "live-dot",
+    )
+    Row(
+        modifier
+            .clip(RoundedCornerShape(rdp(22)))
+            .background(Color(0xF017112B))
+            .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.55f), RoundedCornerShape(rdp(22)))
+            .pressable(pressedScale = 0.95f, onClick = onClick)
+            .padding(horizontal = rdp(14), vertical = rdp(10)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(rdp(8))
+                .clip(CircleShape)
+                .background(Color(0xFFEF4444).copy(alpha = pulse)),
+        )
+        Spacer(Modifier.width(rdp(6)))
+        XaniText(copy.t(Copy.LiveBadge), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+        Spacer(Modifier.width(rdp(8)))
+        XaniText(
+            compactCount(viewers),
+            Type.LabelBold,
+            color = Color.White.copy(alpha = 0.75f),
+            fontSizeOverride = 12f,
+        )
     }
 }
 

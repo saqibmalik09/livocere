@@ -25,7 +25,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,7 +40,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import app.xani.core.isolate.runFeature
 import app.xani.core.net.PkData
 import app.xani.core.net.PkHostHitData
@@ -639,7 +637,7 @@ private fun RemoteHalf(side: PkSideData, userId: Long, mediaRev: Int, copy: Copy
     var retry by remember(userId, mediaRev) { mutableIntStateOf(0) }
     val remote = remember(userId, mediaRev, retry) { LiveSession.pkRemoteView(ctx, userId) }
     when {
-        remote != null -> key(remote) { AndroidView(factory = { remote }, modifier = Modifier.fillMaxSize()) }
+        remote != null -> VideoSurface(remote, Modifier.fillMaxSize())
         side.hlsUrl.isNotBlank() -> {
             HlsPlayerView(side.hlsUrl, Modifier.fillMaxSize())
             // Keep asking briefly for the sharper SFU track behind the HLS.

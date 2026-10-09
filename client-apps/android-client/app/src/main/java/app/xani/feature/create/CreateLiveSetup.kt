@@ -117,6 +117,7 @@ internal fun CreateLiveFlow(
     copy: Copy,
     active: Boolean,
     onPost: () -> Unit,
+    onMinimize: () -> Unit,
 ) {
     val context = LocalContext.current
     var step by rememberSaveable { mutableStateOf(0) } // 0 setup, 1 seats, 2 room
@@ -188,6 +189,7 @@ internal fun CreateLiveFlow(
                 active = active,
                 config = buildConfig(broadcast == LiveBroadcast.Video),
                 onEnd = { step = 0 },
+                onMinimize = onMinimize,
             )
             else -> LiveSetupForm(
                 copy = copy,

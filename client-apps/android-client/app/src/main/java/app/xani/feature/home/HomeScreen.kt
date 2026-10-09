@@ -41,6 +41,8 @@ import app.xani.core.net.AuthState
 import app.xani.core.net.Perm
 import app.xani.core.net.Xani
 import app.xani.core.net.can
+import app.xani.feature.call.LiveRole
+import app.xani.feature.call.LiveSession
 import app.xani.feature.notify.PushRouter
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.PersonRouter
@@ -92,7 +94,13 @@ fun HomeScreen(
     var askingPassword by remember { mutableStateOf<LiveTile?>(null) }
     var passwordWrong by remember { mutableStateOf(false) }
     var roomPassword by remember { mutableStateOf("") }
-    val openLive: (LiveTile) -> Unit = { tile ->
+    val openLive: (LiveTile) -> Unit = open@{ tile ->
+        // My own broadcast is minimized behind the shell's LIVE card: opening
+        // someone else's room would have to end mine first, which is never a
+        // side effect of browsing. The session refuses too; this keeps the
+        // viewer surface from even opening on a dead end.
+        val mine = LiveSession.state.value
+        if (mine != null && mine.role == LiveRole.Host && !mine.over) return@open
         minimized = null
         if (tile.locked) {
             viewing = null

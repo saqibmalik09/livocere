@@ -61,8 +61,8 @@ private const val NEW_WINDOW_MS = 48 * 3_600_000L
 private const val EXPIRING_SOON_MS = 3 * 86_400_000L
 
 /**
- * The store boxes under Edit / Share: one per active category in admin
- * order, then Free. Each box says at a glance what the user holds there —
+ * The store boxes under the account shortcuts: one per active category in
+ * admin order, then Free. Each box says at a glance what the user holds there —
  * worn (Active), bought/granted and parked (Owned), lapsed (Expired), or just
  * arrived (New) — and opens that category's listing with its own "My …" tab.
  * Centered when the boxes fit; scrolls sideways when the admin adds more.
@@ -104,9 +104,10 @@ internal fun StoreShelfRow(copy: Copy, shelf: StoreShelfData, now: Long, onOpen:
 
 /**
  * The account shortcuts that used to live in the hamburger — Wallet / Coins,
- * Gifting record, My Live, My Rewards, My roles — as a second row of boxes
- * under the store, same look, same destinations ([onAction] takes the same
- * keys the drawer used, so the routing is one switch).
+ * Gifting record, My Live, My Rewards, My roles — as a row of boxes under
+ * Edit / Share, same look as the store boxes below them and the same
+ * destinations ([onAction] takes the keys the drawer used, so routing is one
+ * switch).
  */
 @Composable
 internal fun ProfileQuickRow(copy: Copy, onAction: (String) -> Unit) {
@@ -114,7 +115,17 @@ internal fun ProfileQuickRow(copy: Copy, onAction: (String) -> Unit) {
     val boxes = listOf<@Composable (Modifier) -> Unit>(
         { m ->
             ShelfBox(copy.t(Copy.ProfileWallet), Color(0xFF16A34A), Color(0xFFE7F7EC), ShelfState.None, m, { onAction("wallet") }) { tint, size ->
-                ProfileIco.Path("M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z", tint, size)
+                // A wallet with a coin in its card pocket: money kept, not a card reader.
+                VectorCanvas(
+                    shapes = listOf(
+                        VShape.Box(3f, 6f, 18f, 13f, 3.2f, fill(tint, 0.16f)),
+                        VShape.Box(3f, 6f, 18f, 13f, 3.2f, stroke(tint, 1.8f)),
+                        VShape.D("M3 9.6h12.5", stroke(tint, 1.5f)),
+                        VShape.Box(13.5f, 10.6f, 7.5f, 4.6f, 1.8f, stroke(tint, 1.6f)),
+                        VShape.Circle(17.2f, 12.9f, 1.2f, fill(tint)),
+                    ),
+                    viewport = 24f, modifier = Modifier.size(size),
+                )
             }
         },
         { m ->
@@ -124,7 +135,18 @@ internal fun ProfileQuickRow(copy: Copy, onAction: (String) -> Unit) {
         },
         { m ->
             ShelfBox(copy.t(Copy.MyLiveTitle), accent, ProfileTokens.AccentSoft, ShelfState.None, m, { onAction("live") }) { tint, size ->
-                ProfileIco.Path("M15 10l4.553-2.069A1 1 0 0121 8.845v6.31a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z", tint, size)
+                // Camera body + lens wedge as plain geometry: the arc'd version
+                // of this path collapsed at box size.
+                VectorCanvas(
+                    shapes = listOf(
+                        VShape.Box(2.8f, 6.4f, 12.4f, 11.2f, 2.6f, fill(tint, 0.16f)),
+                        VShape.Box(2.8f, 6.4f, 12.4f, 11.2f, 2.6f, stroke(tint, 1.8f)),
+                        VShape.D("M15.2 10.2l5.4-2.9v9.4l-5.4-2.9z", fill(tint, 0.16f)),
+                        VShape.D("M15.2 10.2l5.4-2.9v9.4l-5.4-2.9z", stroke(tint, 1.8f)),
+                        VShape.Circle(6.4f, 12f, 1.5f, fill(tint)),
+                    ),
+                    viewport = 24f, modifier = Modifier.size(size),
+                )
             }
         },
         { m ->

@@ -46,7 +46,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import app.xani.core.isolate.runFeature
 import app.xani.core.net.PersonData
 import app.xani.core.net.StageData
@@ -183,7 +182,7 @@ private fun CoHostTile(m: StageMemberData, index: Int, mediaRev: Int, onClick: (
             .pressable(pressedScale = 0.96f, onClick = onClick),
     ) {
         if (view != null) {
-            key(view) { AndroidView(factory = { view }, modifier = Modifier.fillMaxSize()) }
+            VideoSurface(view, Modifier.fillMaxSize())
         } else {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 PersonAvatar(m.user.id, m.user.fullName, m.user.avatarUrl, rdp(40), frameUrl = m.user.frameUrl, frameMime = m.user.frameMime)

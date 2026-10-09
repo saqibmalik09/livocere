@@ -42,7 +42,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.viewinterop.AndroidView
 import app.xani.ui.brand.LocalBrand
 import app.xani.core.net.LiveChatData
 import app.xani.core.net.LivePersonData
@@ -66,9 +65,9 @@ import app.xani.feature.call.PkArena
 import app.xani.feature.call.RaiseHandMark
 import app.xani.feature.call.StageNotices
 import app.xani.feature.call.StagePersonSheet
+import app.xani.feature.call.VideoSurface
 import app.xani.feature.call.rememberCallPermissions
 import app.xani.feature.create.CreateIco
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -335,7 +334,7 @@ internal fun LiveViewerScreen(
                         // Keyed on the renderer instance: AndroidView runs its factory
                         // once, so a rejoin (new room, new renderer) would otherwise
                         // keep painting the released one — a black host, at random.
-                        if (host != null) key(host) { AndroidView(factory = { host }, modifier = Modifier.fillMaxSize()) }
+                        if (host != null) VideoSurface(host, Modifier.fillMaxSize())
                     }
                     session.hlsUrl.isNotBlank() -> HlsPlayerView(session.hlsUrl, Modifier.fillMaxSize())
                 }
@@ -479,7 +478,6 @@ internal fun LiveViewerScreen(
                         ) {
                             XaniText(stream.name, Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
                             LevelMark(stream.hostLevel, rdp(14))
-                            XaniText(stream.flag, Type.Label, fontSizeOverride = 13f)
                         }
                         XaniText(stream.host, Type.Caption, color = Color.White.copy(alpha = 0.5f), fontSizeOverride = 10f)
                     }
@@ -508,6 +506,22 @@ internal fun LiveViewerScreen(
                         }
                     }
                 }
+                // Everyone in the room (host included), right beside the host
+                // pill where a viewer looks for the room's size; tap opens
+                // who is here. It used to sit on the stats row below.
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(rdp(18)))
+                        .background(Color.Black.copy(alpha = 0.42f))
+                        .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(rdp(18)))
+                        .pressable(onClick = { if (stream.roomId != 0L) peopleSheet = true })
+                        .padding(horizontal = rdp(10), vertical = rdp(8)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    EyeGlyph()
+                    Spacer(Modifier.width(rdp(5)))
+                    XaniText(viewersLabel, Type.LabelBold, color = Color.White, fontSizeOverride = 11f)
+                }
                 Box(
                     Modifier
                         .size(rdp(36))
@@ -521,7 +535,9 @@ internal fun LiveViewerScreen(
                 }
             }
 
-            // Stats row — viewer pill opens who is here
+            // Stats row. The broadcast title and the country flag used to sit
+            // here too; by request the title stays off the watch screen and the
+            // flag is gone, so the picture keeps the room to itself.
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -540,21 +556,7 @@ internal fun LiveViewerScreen(
                         fontSizeOverride = 11f,
                     )
                 }
-                // Everyone in the room (host included); tap opens who is here.
-                StatPill(onClick = { if (stream.roomId != 0L) peopleSheet = true }) {
-                    EyeGlyph()
-                    Spacer(Modifier.width(rdp(5)))
-                    XaniText(viewersLabel, Type.LabelBold, color = Color.White, fontSizeOverride = 11f)
-                }
-                StatPill {
-                    XaniText(stream.flag, Type.Caption, fontSizeOverride = 11f)
-                    Spacer(Modifier.width(rdp(5)))
-                    XaniText(stream.country, Type.Label, color = Color.White.copy(alpha = 0.75f), fontSizeOverride = 11f)
-                }
                 Spacer(Modifier.weight(1f))
-                StatPill {
-                    XaniText(stream.category, Type.Caption, color = Color.White.copy(alpha = 0.55f), fontSizeOverride = 10f)
-                }
             }
 
             val audioStageShown = session != null && !session.over && audioRoom && !inPk
@@ -578,9 +580,7 @@ internal fun LiveViewerScreen(
                                     val host = remember(session.roomId, session.mediaRev, hostId) {
                                         LiveSession.hostView(ctx)
                                     }
-                                    if (host != null) key(host) {
-                                        AndroidView(factory = { host }, modifier = Modifier.fillMaxSize())
-                                    }
+                                    if (host != null) VideoSurface(host, Modifier.fillMaxSize())
                                 }
                                 session.hlsUrl.isNotBlank() -> HlsPlayerView(session.hlsUrl, Modifier.fillMaxSize())
                             }

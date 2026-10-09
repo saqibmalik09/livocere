@@ -105,11 +105,17 @@ internal fun FramesScreen(copy: Copy, scope: StoreScope = StoreScope.All, onBack
             else -> catalog.items.filter { it.categoryId in catIds }
         }
     }
-    val mineItems = remember(owned, catIds, scope) {
+    val mineItems = remember(owned, catalog, catIds, scope) {
+        // An older server does not say which category an owned item came
+        // from; the shop item it was bought from does.
+        val itemCat = catalog.items.associate { it.id to it.categoryId }
         when {
             scope.free -> owned.filter { it.isFree }
             scope.categoryId == 0L -> owned
-            else -> owned.filter { it.categoryId in catIds }
+            else -> owned.filter { o ->
+                val cat = if (o.categoryId != 0L) o.categoryId else (itemCat[o.itemId] ?: 0L)
+                cat in catIds
+            }
         }
     }
     // Already in the bag (unexpired), keyed by shop item: the shop row says so.
@@ -188,12 +194,12 @@ internal fun FramesScreen(copy: Copy, scope: StoreScope = StoreScope.All, onBack
                     Type.Caption,
                     color = ProfileTokens.Sub,
                     fontSizeOverride = 12f,
-                    modifier = Modifier.padding(horizontal = rdp(20), bottom = rdp(8)),
+                    modifier = Modifier.padding(start = rdp(20), end = rdp(20), bottom = rdp(8)),
                 )
             } else {
                 Row(
                     Modifier
-                        .padding(horizontal = rdp(20), bottom = rdp(6))
+                        .padding(start = rdp(20), end = rdp(20), bottom = rdp(6))
                         .clip(RoundedCornerShape(rdp(12)))
                         .background(ProfileTokens.Bg2)
                         .padding(rdp(3)),

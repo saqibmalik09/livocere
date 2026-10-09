@@ -3,7 +3,9 @@ package app.xani.feature.profile
 import android.content.Context
 import android.content.SharedPreferences
 import app.xani.core.isolate.runFeature
+import app.xani.core.net.FrameCatalogData
 import app.xani.core.net.LiveFeed
+import app.xani.core.net.OwnedFrameData
 import app.xani.core.net.ShelfBonusData
 import app.xani.core.net.ShelfCategoryData
 import app.xani.core.net.StoreShelfData
@@ -102,9 +104,9 @@ internal object StoreShelfStore {
         val mine = userId
         inFlight = scope.launch {
             val r = runFeature(null) { Xani.frames.shelf() }
-            val data = r?.value
+            val data = if (r?.ok == true) r.value else fromCatalog()
             if (mine != userId) return@launch
-            if (r?.ok == true && data != null) {
+            if (data != null) {
                 loadedAt = System.currentTimeMillis()
                 _state.value = data
                 persist(mine, data)
@@ -112,6 +114,112 @@ internal object StoreShelfStore {
                 failedAt = System.currentTimeMillis()
             }
         }
+    }
+
+    /**
+     * A server without /v1/store/shelf still has the shop and the user's
+     * items, and the boxes can be counted from those — so the profile is
+     * never bare while a deploy is in flight. One extra pair of reads, only
+     * on the fallback path.
+     */
+    private suspend fun fromCatalog(): StoreShelfData? {
+        val catalog = runFeature(null) { Xani.frames.catalog() }?.value ?: return null
+        val owned = runFeature(null) { Xani.frames.mine() }?.value.orEmpty()
+        return build(catalog, owned)
+    }
+
+    private class Counts {
+        var items = 0
+        var owned = 0
+        var active = 0
+        var expired = 0
+        var expiring = 0L
+        var latest = 0L
+        val kinds = HashMap<String, Int>()
+    }
+
+    private fun build(catalog: FrameCatalogData, owned: List<OwnedFrameData>): StoreShelfData {
+        val byId = catalog.categories.associateBy { it.id }
+        // Sub-categories roll up into the root the profile shows.
+        fun rootOf(id: Long): Long {
+            var cur = byId[id] ?: return 0L
+            var depth = 0
+            while (cur.parentId != 0L && depth++ < 16) cur = byId[cur.parentId] ?: return cur.id
+            return cur.id
+        }
+        val itemRoot = catalog.items.associate { it.id to rootOf(it.categoryId) }
+        val counts = HashMap<Long, Counts>()
+        fun at(root: Long): Counts? =
+            if (root == 0L) null else counts.getOrPut(root) { Counts() }
+
+        for (item in catalog.items) {
+            val c = at(itemRoot[item.id] ?: 0L) ?: continue
+            c.items++
+            c.kinds[item.kind] = (c.kinds[item.kind] ?: 0) + 1
+        }
+        var freeOwned = 0
+        var freeActive = 0
+        var freeExpired = 0
+        var freeLatest = 0L
+        for (o in owned) {
+            // An older server does not say which category an owned item came
+            // from; the shop item it was bought from does.
+            val root = if (o.categoryId != 0L) rootOf(o.categoryId) else (itemRoot[o.itemId] ?: 0L)
+            val c = at(root)
+            if (c != null) {
+                if (o.expired) {
+                    c.expired++
+                } else {
+                    c.owned++
+                    if (o.active) c.active++
+                    if (o.expiresAtMs > 0L && (c.expiring == 0L || o.expiresAtMs < c.expiring)) c.expiring = o.expiresAtMs
+                }
+                if (o.createdAtMs > c.latest) c.latest = o.createdAtMs
+            }
+            if (o.isFree) {
+                if (o.expired) {
+                    freeExpired++
+                } else {
+                    freeOwned++
+                    if (o.active) freeActive++
+                }
+                if (o.createdAtMs > freeLatest) freeLatest = o.createdAtMs
+            }
+        }
+        val list = catalog.categories
+            .filter { it.parentId == 0L }
+            .mapNotNull { cat ->
+                val c = counts[cat.id] ?: return@mapNotNull null
+                // An empty category is admin scaffolding, not a shelf to open.
+                if (c.items == 0 && c.owned == 0 && c.expired == 0) return@mapNotNull null
+                val kind = c.kinds.maxWithOrNull(
+                    compareBy<Map.Entry<String, Int>> { it.value }.thenByDescending { it.key },
+                )?.key.orEmpty()
+                ShelfCategoryData(
+                    id = cat.id,
+                    title = cat.title,
+                    icon = cat.icon.ifEmpty { kind },
+                    kind = kind,
+                    sortOrder = cat.sortOrder,
+                    items = c.items,
+                    owned = c.owned,
+                    active = c.active,
+                    expired = c.expired,
+                    expiringMs = c.expiring,
+                    latestMs = c.latest,
+                )
+            }
+            .sortedWith(compareBy<ShelfCategoryData> { it.sortOrder }.thenBy { it.id })
+        return StoreShelfData(
+            categories = list,
+            bonus = ShelfBonusData(
+                available = freeOwned > 0 || freeExpired > 0,
+                owned = freeOwned,
+                active = freeActive,
+                expired = freeExpired,
+                latestMs = freeLatest,
+            ),
+        )
     }
 
     private fun persist(id: Long, data: StoreShelfData) {

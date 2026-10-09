@@ -532,6 +532,13 @@ class Copy(private val lang: String) {
         const val LiveMuteFor = "live.mute_for"
         const val LiveBlock = "live.block"
         const val LiveBlockFor = "live.block_for"
+        const val LiveBlockLive = "live.block_live"
+        const val LiveBlockedTitle = "live.blocked_title"
+        const val LiveBlockedNone = "live.blocked_none"
+        const val LiveBlockedTag = "live.blocked_tag"
+        const val LiveRemovedTag = "live.removed_tag"
+        const val LiveBanOver = "live.ban_over"
+        const val LiveUnblock = "live.unblock"
         const val LiveKick = "live.kick"
         const val LiveDays = "live.days"
         const val LiveMinutes = "live.minutes"
@@ -1586,7 +1593,7 @@ private val En = mapOf(
     Copy.LiveCloseSub to "Leave this stream",
     Copy.LiveCancelStay to "Cancel, stay in stream",
     Copy.LiveHostExitTitle to "End your LIVE?",
-    Copy.LiveHostMinimizeSub to "Stay live while you use the phone",
+    Copy.LiveHostMinimizeSub to "Stay live while you use the app",
     Copy.LiveHostEnd to "End LIVE",
     Copy.LiveHostEndSub to "Close the room for everyone",
     Copy.LiveHostStay to "Cancel, keep broadcasting",
@@ -1755,6 +1762,13 @@ private val En = mapOf(
     Copy.LiveMuteFor to "Mute chat for",
     Copy.LiveBlock to "Block from room",
     Copy.LiveBlockFor to "Block from joining for",
+    Copy.LiveBlockLive to "Block for this live",
+    Copy.LiveBlockedTitle to "Blocked this live",
+    Copy.LiveBlockedNone to "No one has been blocked or removed in this live",
+    Copy.LiveBlockedTag to "Blocked for this live",
+    Copy.LiveRemovedTag to "Removed",
+    Copy.LiveBanOver to "ended",
+    Copy.LiveUnblock to "Unblock",
     Copy.LiveKick to "Kick",
     Copy.LiveDays to "{n} days",
     Copy.LiveMinutes to "{n} min",

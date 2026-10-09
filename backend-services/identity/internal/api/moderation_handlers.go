@@ -75,6 +75,22 @@ func (h *handlers) liveModerate(w http.ResponseWriter, r *http.Request, p princi
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"until_ms": until})
 }
 
+// liveBanned: everyone blocked or kicked in this broadcast, newest first.
+// Host and moderators only; the list is session memory and dies with the room.
+func (h *handlers) liveBanned(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	items, err := h.live.SessionBans(r.Context(), p.UserID, id)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"items": items})
+}
+
 // liveLike: body {"n"} hearts tapped since the last call. Reply: {"likes": total}.
 func (h *handlers) liveLike(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)

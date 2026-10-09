@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,9 +18,11 @@ import (
 //
 // A host appoints moderators for a span of days; they follow the host from
 // room to room (store). A moderator — or the host — can mute someone's chat
-// for a few minutes (in memory, this room only), block them from joining
-// for a while (store, so the next broadcast is closed too), or kick them
-// out now (which is a two-minute block, so the door does not swing back).
+// for a few minutes (in memory, this room only), block them for the rest of
+// this broadcast (in memory too: the ban dies with the room, so a host's
+// block is never a standing sentence), or kick them out now (a two-minute
+// block, so the door does not swing back). The settings-level blocklist is
+// a different, deliberate door and is untouched by any of this.
 // Moderators cannot touch the host or each other; only the host can.
 //
 // Hearts and reactions are ephemeral room frames on the room stream, the
@@ -41,10 +44,36 @@ const (
 	maxLikeBatch  = 50
 	modMaxDays    = 365
 	muteMaxMin    = 24 * 60
-	blockMaxMin   = 30 * 24 * 60
 	kickBlockSpan = 2 * time.Minute
 	maxEmojiRunes = 4
 )
+
+// sessionBan is one "shown the door" record for the current broadcast only.
+type sessionBan struct {
+	until  int64  // unix ms the door reopens; 0 = the rest of this session
+	reason string // blocked | kicked
+	atMs   int64
+	by     int64
+}
+
+// bannedNow answers whether user is out of this room right now, and until
+// when (0 = for the rest of this session). A lapsed kick stays in the map as
+// the session's history, but its door is open again.
+func (r *room) bannedNow(user int64) (int64, bool) {
+	r.mmu.Lock()
+	defer r.mmu.Unlock()
+	b, ok := r.banned[user]
+	if !ok {
+		return 0, false
+	}
+	if b.until == 0 {
+		return 0, true
+	}
+	if b.until <= time.Now().UnixMilli() {
+		return 0, false
+	}
+	return b.until, true
+}
 
 // ModeratorView is one row of the host's moderator list.
 type ModeratorView struct {
@@ -246,32 +275,83 @@ func (s *Service) Moderate(ctx context.Context, actor, roomID, target int64, act
 		}})
 		return 0, nil
 	case "block":
-		if minutes <= 0 {
-			minutes = 5
-		}
-		if minutes > blockMaxMin {
-			minutes = blockMaxMin
-		}
-		until := now.Add(time.Duration(minutes) * time.Minute)
-		if err := s.st.SetLiveBan(ctx, r.host, target, actor, until); err != nil {
-			return 0, mapErr(err)
-		}
-		s.evict(r, target, "blocked", until.UnixMilli())
-		return until.UnixMilli(), nil
+		// Session-scoped by design, whatever minutes an older build sends:
+		// the ban lives in the room's memory and lifts by itself when this
+		// live ends. Nothing is written to the store, so a block here never
+		// follows the host to their next broadcast or needs the settings
+		// blocklist to undo.
+		r.mmu.Lock()
+		r.banned[target] = &sessionBan{reason: "blocked", atMs: now.UnixMilli(), by: actor}
+		r.mmu.Unlock()
+		s.evict(r, target, "blocked", 0)
+		return 0, nil
 	case "unblock":
+		r.mmu.Lock()
+		delete(r.banned, target)
+		r.mmu.Unlock()
+		// Bans written by older builds may still sit in the store; clear
+		// those too, so unblock means unblocked everywhere.
 		if err := s.st.ClearLiveBan(ctx, r.host, target); err != nil {
 			return 0, mapErr(err)
 		}
 		return 0, nil
 	case "kick":
 		until := now.Add(kickBlockSpan)
-		if err := s.st.SetLiveBan(ctx, r.host, target, actor, until); err != nil {
-			return 0, mapErr(err)
-		}
+		r.mmu.Lock()
+		r.banned[target] = &sessionBan{until: until.UnixMilli(), reason: "kicked", atMs: now.UnixMilli(), by: actor}
+		r.mmu.Unlock()
 		s.evict(r, target, "kicked", until.UnixMilli())
 		return until.UnixMilli(), nil
 	}
 	return 0, httpx.E(http.StatusBadRequest, "invalid_action", "Unknown moderation action.")
+}
+
+// SessionBanView is one row of the host's "removed this live" list.
+type SessionBanView struct {
+	User   Person `json:"user"`
+	Reason string `json:"reason"` // blocked | kicked
+	// UntilMs: when the door reopens; 0 = the rest of this session.
+	UntilMs int64 `json:"until_ms"`
+	AtMs    int64 `json:"at_ms"`
+	// Active: still kept out right now. A lapsed kick stays listed as what
+	// happened this session, with its door already open.
+	Active bool `json:"active"`
+}
+
+// SessionBans lists everyone blocked or kicked in this broadcast, newest
+// first. Host and moderators may read; the list dies with the room, exactly
+// like the bans on it.
+func (s *Service) SessionBans(ctx context.Context, user, roomID int64) ([]SessionBanView, error) {
+	r := s.get(roomID)
+	if r == nil {
+		return nil, errGone()
+	}
+	if user != r.host && !s.isMod(ctx, r, user) {
+		return nil, httpx.E(http.StatusForbidden, "not_moderator", "Only the host or a moderator can see this.")
+	}
+	now := time.Now().UnixMilli()
+	r.mmu.Lock()
+	ids := make([]int64, 0, len(r.banned))
+	bans := make([]sessionBan, 0, len(r.banned))
+	for u, b := range r.banned {
+		ids = append(ids, u)
+		bans = append(bans, *b)
+	}
+	r.mmu.Unlock()
+	briefs, err := s.peopleBriefs(ctx, r, ids)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out := make([]SessionBanView, 0, len(ids))
+	for i, u := range ids {
+		b := bans[i]
+		out = append(out, SessionBanView{
+			User: briefs[u], Reason: b.reason, UntilMs: b.until, AtMs: b.atMs,
+			Active: b.until == 0 || b.until > now,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].AtMs > out[j].AtMs })
+	return out, nil
 }
 
 // evict removes user from the room now — off the stage, out of the

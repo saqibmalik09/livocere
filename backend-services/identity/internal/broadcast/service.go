@@ -320,6 +320,11 @@ type room struct {
 	mods       map[int64]int64
 	modsLoaded bool
 	muted      map[int64]int64
+	// banned: everyone shown the door in THIS broadcast — a block holds for
+	// the rest of the session (until 0), a kick for two minutes. In memory
+	// only, so it dies with the room and the host's next live starts clean;
+	// the settings blocklist is the separate, deliberate standing door.
+	banned map[int64]*sessionBan
 }
 
 // New builds the service.
@@ -1026,12 +1031,22 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, password strin
 			return JoinResult{}, httpx.E(http.StatusForbidden, "live_join_restricted",
 				store.RestrictionMessage("joining lives", reason, until))
 		}
-		// Shown the door by the host or a moderator: the ban outlives the
-		// room, so the next broadcast is closed too until it lapses.
+		// Bans written by older builds or lifted from the settings list may
+		// still sit in the store; they lapse by their own clock.
 		if until, err := s.st.LiveBanUntil(ctx, r.host, viewer); err != nil {
 			return JoinResult{}, mapErr(err)
 		} else if !until.IsZero() {
 			return JoinResult{}, httpx.E(http.StatusForbidden, "live_banned", banMessage(until))
+		}
+		// Shown the door in THIS broadcast: a block holds for the rest of
+		// the session, a kick for its two minutes. The room's own memory —
+		// the moment this live ends, the door opens by itself.
+		if until, out := r.bannedNow(viewer); out {
+			if until > 0 {
+				return JoinResult{}, httpx.E(http.StatusForbidden, "live_banned", banMessage(time.UnixMilli(until)))
+			}
+			return JoinResult{}, httpx.E(http.StatusForbidden, "live_banned",
+				"You were removed from this live. You can join again when the host starts a new one.")
 		}
 		// Friends room: only people the host follows. Guests the host pulled
 		// on stage, viewers already inside (a player restart) and ghosts
@@ -1603,7 +1618,7 @@ func newRoom(id, host int64, kind, title string, started time.Time, cover, tint 
 		present: make(map[int64]*presence, 64), unique: make(map[int64]struct{}, 64), guests: map[int64]*seat{},
 		pending: map[int64]int64{}, seats: defaultAudioSeats, stageReq: true,
 		briefs: make(map[int64]Person, 32),
-		mods:   map[int64]int64{}, muted: map[int64]int64{},
+		mods:   map[int64]int64{}, muted: map[int64]int64{}, banned: map[int64]*sessionBan{},
 	}
 }
 

@@ -440,6 +440,29 @@ data class LiveModeratorData(val user: LivePersonData, val expiresMs: Long) {
     }
 }
 
+/**
+ * One "removed this live" row: who was blocked or kicked in the current
+ * broadcast. The record is the room's own memory — it dies with the live, so
+ * a host's block is never a standing sentence. untilMs 0 = the whole session.
+ */
+data class LiveBannedData(
+    val user: LivePersonData,
+    val reason: String,
+    val untilMs: Long,
+    val atMs: Long,
+    val active: Boolean,
+) {
+    companion object {
+        fun from(json: JSONObject) = LiveBannedData(
+            user = LivePersonData.from(json.obj("user") ?: JSONObject()),
+            reason = json.str("reason"),
+            untilMs = json.long("until_ms"),
+            atMs = json.long("at_ms"),
+            active = json.bool("active"),
+        )
+    }
+}
+
 @Immutable
 data class LivePeopleData(val items: List<LivePersonData>, val viewers: Long) {
     companion object {
@@ -888,9 +911,14 @@ class CallApi internal constructor(private val api: ApiClient) {
             authenticated = true,
         ) { LiveModeratorData.from(it.obj("moderator") ?: JSONObject()) }
 
+    /** Host or moderator: who was blocked or removed in this broadcast. */
+    suspend fun sessionBans(roomId: Long): ApiResponse<List<LiveBannedData>> =
+        api.get("/v1/live/rooms/$roomId/banned", authenticated = true) { d -> d.objects("items").map(LiveBannedData::from) }
+
     /**
      * Host or moderator: [action] mute | unmute | block | unblock | kick on
-     * [userId]; [minutes] bounds mute and block. Reply: when it lifts (ms), 0 = untimed.
+     * [userId]; [minutes] bounds mute — a block is always for this session.
+     * Reply: when it lifts (ms), 0 = untimed / the rest of the session.
      */
     suspend fun moderate(roomId: Long, userId: Long, action: String, minutes: Int = 0): ApiResponse<Long> =
         api.post(

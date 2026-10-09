@@ -14,6 +14,7 @@ import app.xani.core.net.LiveFeed
 import app.xani.core.net.LiveEnterEvent
 import app.xani.core.net.LiveGameWinEvent
 import app.xani.core.net.LiveGiftEvent
+import app.xani.core.net.LiveBannedData
 import app.xani.core.net.LiveModeratorData
 import app.xani.core.net.bool
 import app.xani.core.net.id
@@ -351,6 +352,16 @@ object LiveSession {
 
     // The seat we hold, so a rejoin never needs another round-trip to the API.
     private var seat: RoomJoinData? = null
+    /**
+     * A co-host door minted under a newer camera rule, held until the camera
+     * is actually turned on. Swapping connections the moment the host flips
+     * the rule closed the whole room — on every co-host's screen the host's
+     * video went dark behind a "connecting" flash, for a camera they may
+     * never open. The swap happens at the co-host's own camera tap instead.
+     */
+    private var pendingDoor: RoomJoinData? = null
+    /** Whether the token behind the current guest connection may publish the camera. */
+    private var doorCam = false
     private var publish = false
     private var video = false
     private var heartbeatSeconds = 20
@@ -450,6 +461,12 @@ object LiveSession {
     /** Watch. The server picks SFU or HLS; the UI renders whichever it got. */
     fun watch(roomId: Long, password: String = "") {
         if (_state.value?.roomId == roomId && _state.value?.over != true) return
+        // A host who minimized their broadcast can browse the app now: a tap
+        // on someone else's tile must not fall through leave() → endLive()
+        // and quietly take their own room down. Hosting is exclusive; ending
+        // it is only ever the exit sheet's explicit act.
+        val cur = _state.value
+        if (cur != null && cur.role == LiveRole.Host && !cur.over) return
         leave()
         val mine = ++session
         _state.value = LiveUi(roomId, LiveRole.Viewer, LivePhase.Connecting, LiveRoomData(roomId, 0, "video", "", 0, true), "hls")
@@ -933,6 +950,9 @@ object LiveSession {
         room?.let { runFeature(Unit) { it.close() } }
         room = null
         satAtMs = SystemClock.elapsedRealtime()
+        // The seat token's sources follow the rule at mint time (guestGrant).
+        pendingDoor = null
+        doorCam = ui.stage.guestCam
         update {
             it.copy(
                 role = LiveRole.Guest, transport = "sfu", phase = LivePhase.Connecting,
@@ -955,20 +975,21 @@ object LiveSession {
     private fun regrant(sfu: RoomJoinData, guestCam: Boolean) {
         val ui = _state.value ?: return
         if (ui.over || ui.role != LiveRole.Guest) return
-        room?.let { runFeature(Unit) { it.close() } }
-        room = null
         // The rule is a door, not a switch. Whichever way it moved my camera
         // goes off: losing it is forced, and gaining it only puts the button
         // on screen — turning it on is mine to do, never the host's. The
         // server clears every co-host's camera on the same change, so the
         // tiles other people see agree with this.
-        update {
-            it.copy(
-                phase = LivePhase.Connecting, cameraOff = true,
-                stage = it.stage.copy(guestCam = guestCam),
-            )
-        }
-        join(sfu, publish = true, video = false)
+        //
+        // The connection, though, stays. Rejoining here closed the whole room
+        // on every rule flip: each co-host lost the host's video behind a
+        // one-second "connecting" flash for a camera they may never open.
+        // Losing the camera needs no new token — the track just stops — and
+        // gaining one only matters at the co-host's own tap, so the fresh
+        // door waits in [pendingDoor] until then (minted for hours, it keeps).
+        update { it.copy(cameraOff = true, stage = it.stage.copy(guestCam = guestCam)) }
+        room?.setVideoEnabled(false)
+        pendingDoor = if (guestCam && !doorCam) sfu else null
     }
 
     /**
@@ -984,6 +1005,8 @@ object LiveSession {
         }
         room?.let { runFeature(Unit) { it.close() } }
         room = null
+        pendingDoor = null
+        doorCam = false
         update {
             it.copy(
                 role = LiveRole.Viewer, phase = LivePhase.Connecting, seat = 0, muted = false, cameraOff = false,
@@ -1189,7 +1212,20 @@ object LiveSession {
         if (ui.role == LiveRole.Guest && !ui.stage.guestCam) return
         val on = ui.cameraOff
         update { it.copy(cameraOff = !on) }
-        room?.setVideoEnabled(on)
+        // The host opened the camera rule after I sat down: the token behind
+        // this connection cannot publish video, and the camera-capable door
+        // from that regrant has been waiting for exactly this tap. Swap
+        // connections now — the one moment a reconnect is the user's own ask.
+        val held = pendingDoor
+        if (on && ui.role == LiveRole.Guest && held != null) {
+            pendingDoor = null
+            doorCam = true
+            room?.let { runFeature(Unit) { it.close() } }
+            room = null
+            join(held, publish = true, video = true)
+        } else {
+            room?.setVideoEnabled(on)
+        }
         if (ui.role != LiveRole.Guest || ui.roomId == 0L) return
         // Tell the room whose camera is on. Without this every device has to
         // guess from the host's rule, and the guess is "all of them" — six
@@ -1198,6 +1234,11 @@ object LiveSession {
         scope.launch {
             val r = Xani.calls.stageCam(ui.roomId, on)
             if (mine != session) return@launch
+            // A server that predates this endpoint answers 404 not_found
+            // ("endpoint doesn't exist"). The camera itself is fine — only
+            // the roster's cam dot is a guess there — so the tap must not be
+            // rolled back or shouted about over a reconciliation call.
+            if (r.statusCode == 404 && r.code == "not_found") return@launch
             // Refused (the host closed the door between the tap and the
             // call): put the real track back off, or the SFU drops it and the
             // tile shows a camera nobody is publishing.
@@ -1542,6 +1583,17 @@ object LiveSession {
     }
 
     /**
+     * Host / moderator: who was blocked or removed in this live, or null when
+     * refused (or the server predates the endpoint — the sheet shows nothing
+     * rather than an error).
+     */
+    suspend fun sessionBans(): List<LiveBannedData>? {
+        val ui = _state.value ?: return null
+        if (ui.roomId == 0L) return null
+        return Xani.calls.sessionBans(ui.roomId).value
+    }
+
+    /**
      * Build the media engine (factory + GPU context, ~150 ms) off Main while
      * the start/join request is in flight, so join() finds it ready and the
      * frame that shows the room never waits on it.
@@ -1752,6 +1804,8 @@ object LiveSession {
 
     /** Media and timers stop; the state stays so the surface can show why. */
     private fun stopMedia() {
+        pendingDoor = null
+        doorCam = false
         heartbeat?.cancel(); heartbeat = null
         rejoin?.cancel(); rejoin = null
         roomStream?.cancel(); roomStream = null

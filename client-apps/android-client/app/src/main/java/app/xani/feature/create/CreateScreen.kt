@@ -98,6 +98,12 @@ fun CreateScreen(
     copy: Copy,
     active: Boolean,
     onClose: () -> Unit,
+    /**
+     * The host folded the broadcast away: the shell switches tabs and shows
+     * the return card. Deliberately not [onClose]/dismiss — the lane must stay
+     * on Live with the room composed, or leaving the screen would end it.
+     */
+    onMinimize: () -> Unit,
 ) {
     var lane by rememberSaveable { mutableStateOf(CreateLane.Post) }
     var closing by remember { mutableStateOf(false) }
@@ -148,6 +154,7 @@ fun CreateScreen(
                 copy = copy,
                 active = active && !closing,
                 onPost = { if (canPost) lane = CreateLane.Post },
+                onMinimize = onMinimize,
             )
         } else {
             PostStudio(

@@ -1,6 +1,5 @@
 package app.xani.feature.create
 
-import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,8 +34,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.viewinterop.AndroidView
-import app.xani.core.isolate.runFeature
 import app.xani.core.lens.Lens
 import app.xani.core.lens.LensCatalog
 import app.xani.core.lens.LensTray
@@ -74,12 +71,12 @@ import app.xani.feature.call.SeatsSheet
 import app.xani.feature.call.StageNotices
 import app.xani.feature.call.StagePersonSheet
 import app.xani.feature.call.StageRequestCard
+import app.xani.feature.call.VideoSurface
 import app.xani.feature.home.LivePeopleSheet
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -127,6 +124,7 @@ internal fun CreateLiveRoom(
     active: Boolean,
     config: LiveRoomConfig,
     onEnd: () -> Unit,
+    onMinimize: () -> Unit,
 ) {
     var elapsed by remember { mutableIntStateOf(0) }
     // Hosting holds the screen awake: a sleeping phone stops the camera and
@@ -274,7 +272,7 @@ internal fun CreateLiveRoom(
                 // The engine owns the camera while publishing; paint its preview.
                 // Keyed on the instance: a rejoin hands out a new renderer and the
                 // factory-once AndroidView must follow it, not keep the released one.
-                key(hostView) { AndroidView(factory = { hostView }, modifier = Modifier.fillMaxSize()) }
+                VideoSurface(hostView, Modifier.fillMaxSize())
             } else {
                 CameraPreview(
                     modifier = Modifier.fillMaxSize(),
@@ -518,7 +516,7 @@ internal fun CreateLiveRoom(
                             .aspectRatio(1.04f),
                         localHostView = {
                             if (hostView != null) {
-                                key(hostView) { AndroidView(factory = { hostView }, modifier = Modifier.fillMaxSize()) }
+                                VideoSurface(hostView, Modifier.fillMaxSize())
                             } else {
                                 Box(Modifier.fillMaxSize().background(Color(0xFF15122A)))
                             }
@@ -852,7 +850,7 @@ internal fun CreateLiveRoom(
         if (exitSheet) {
             LiveHostExitSheet(
                 copy = copy,
-                onMinimize = { exitSheet = false; minimizeHost(ctx as? Activity) },
+                onMinimize = { exitSheet = false; onMinimize() },
                 onEndLive = { exitSheet = false; LiveSession.endLive() },
                 onClose = { exitSheet = false },
             )
@@ -1346,17 +1344,6 @@ private fun HostExitOption(
             )
         }
     }
-}
-
-/**
- * Minimize: the task goes to the background, the room does not close.
- * LiveHostService owns capture and the heartbeat, so the broadcast carries on
- * and this screen is still here — same room, same clock — when the host
- * returns. Not a dialog dismissal: without it the only way off this screen
- * ends the live for everyone watching.
- */
-private fun minimizeHost(host: Activity?) {
-    if (host != null) runFeature(false) { host.moveTaskToBack(true) }
 }
 
 private fun formatViewers(n: Int): String =

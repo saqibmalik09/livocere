@@ -926,10 +926,11 @@ private fun ProfileHeader(
 
             // Store boxes: Frame · Badge · Entry · VIP · Free — one per active
             // category, centered, each opening its own listing and "My …" tab.
-            StoreShelfRow(copy = copy, shelf = shelf, now = System.currentTimeMillis(), onOpen = onStore)
             // Account shortcuts moved out of the hamburger: Wallet / Coins,
             // Gifting record, My Live, My Rewards, My roles.
             ProfileQuickRow(copy = copy, onAction = onQuick)
+            // Then the store: one box per active category, plus Free.
+            StoreShelfRow(copy = copy, shelf = shelf, now = System.currentTimeMillis(), onOpen = onStore)
         }
 
         Row(

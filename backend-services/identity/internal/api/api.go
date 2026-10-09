@@ -368,6 +368,7 @@ func New(d Deps) http.Handler {
 	get("/v1/live/rooms/{id}/mods", readLimit, h.authed(h.liveMods))
 	post("/v1/live/rooms/{id}/mods", typeLimit, h.authed(h.liveSetMod))
 	post("/v1/live/rooms/{id}/moderate", typeLimit, h.authed(h.liveModerate))
+	get("/v1/live/rooms/{id}/banned", readLimit, h.authed(h.liveBanned))
 	// Stories: 24-hour status. Media is one raw PUT the device already
 	// encoded; the rail is one read; a view is one primary-key insert.
 	get("/v1/stories", readLimit, h.authed(h.storyRail))
