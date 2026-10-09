@@ -108,6 +108,17 @@ type Service struct {
 	echoCodes bool
 }
 
+// newUserID picks the id a fresh registration carries: a short 7-digit one
+// from the store's sequence, so a new member can read their number aloud.
+// Existing accounts keep theirs; when the short range is spent (or the read
+// fails) the wide snowflake generator takes over and signup never stalls.
+func (s *Service) newUserID(ctx context.Context) int64 {
+	if id, err := s.store.NextRegistrationID(ctx); err == nil {
+		return id
+	}
+	return s.ids.Next()
+}
+
 // Deps are the service's collaborators.
 type Deps struct {
 	Store     *store.Store
@@ -293,7 +304,7 @@ func (s *Service) SignupEmail(ctx context.Context, in SignupEmailInput) (Session
 	if err != nil {
 		return Session{}, fmt.Errorf("hash: %w", err)
 	}
-	userID := s.ids.Next()
+	userID := s.newUserID(ctx)
 	err = s.store.CreateUser(ctx, store.NewUser{
 		ID: userID, Username: in.Username, Email: in.Email,
 		Country: country, CountryID: countryID,
@@ -499,7 +510,7 @@ func (s *Service) Google(ctx context.Context, in GoogleInput) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	newID := s.ids.Next()
+	newID := s.newUserID(ctx)
 	email := ""
 	if claims.EmailVerified {
 		email = strings.ToLower(claims.Email)

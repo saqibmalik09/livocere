@@ -75,7 +75,7 @@ func (s *Service) EnsureApplicant(ctx context.Context, in EnsureApplicantInput) 
 	if err != nil {
 		return 0, err
 	}
-	userID := s.ids.Next()
+	userID := s.newUserID(ctx)
 	createErr := s.store.CreateUser(ctx, store.NewUser{
 		ID: userID, Username: username, Email: email, Phone: phone,
 		FullName: fullName, DeviceID: deviceID, RoleID: s.defaultRoleID(),

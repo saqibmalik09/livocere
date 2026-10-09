@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"time"
 )
 
@@ -150,6 +151,21 @@ type NewUser struct {
 	OAuthProvider int16
 	OAuthUID      string
 	OAuthEmail    string
+}
+
+// NextRegistrationID hands out the short, human-friendly id a new signup
+// carries (7 digits, from the user_short_ids sequence). An error — the
+// range spent, or the read failing — sends the caller to the wide
+// generator; registration never waits on this nicety.
+func (s *Store) NextRegistrationID(ctx context.Context) (int64, error) {
+	var id int64
+	if err := s.pool.QueryRow(ctx, `SELECT nextval('user_short_ids')`).Scan(&id); err != nil {
+		return 0, err
+	}
+	if id > 9_999_999 {
+		return 0, fmt.Errorf("short user ids exhausted at %d", id)
+	}
+	return id, nil
 }
 
 // CreateUser inserts users + profiles (+credentials) (+oauth) + user_devices
