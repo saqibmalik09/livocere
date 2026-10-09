@@ -99,6 +99,18 @@ class Copy(private val lang: String) {
         const val StoreKindEntrance = "store.kind_entrance"
         const val StoreKindVip = "store.kind_vip"
         const val StoreKindBubbles = "store.kind_bubbles"
+        const val StoreFree = "store.free"
+        const val StoreFreeSub = "store.free_sub"
+        const val StoreTabAll = "store.tab_all"
+        const val StoreTabMine = "store.tab_mine"
+        const val StoreNew = "store.new"
+        const val StoreOwned = "store.owned"
+        const val StoreWearing = "store.wearing"
+        const val StoreParked = "store.parked"
+        const val StoreLapsed = "store.lapsed"
+        const val StoreMineEmpty = "store.mine_empty"
+        const val StoreShopEmpty = "store.shop_empty"
+        const val StoreFreeEmpty = "store.free_empty"
         const val LiveEntranceJoined = "live.entrance_joined"
         const val LiveSendGift = "live.send_gift"
         const val LiveGiftsTitle = "live.gifts_title"
@@ -350,6 +362,11 @@ class Copy(private val lang: String) {
         const val LiveClose = "live.close"
         const val LiveCloseSub = "live.close_sub"
         const val LiveCancelStay = "live.cancel_stay"
+        const val LiveHostExitTitle = "live.host_exit_title"
+        const val LiveHostMinimizeSub = "live.host_minimize_sub"
+        const val LiveHostEnd = "live.host_end"
+        const val LiveHostEndSub = "live.host_end_sub"
+        const val LiveHostStay = "live.host_stay"
         const val LiveHostEnded = "live.host_ended"
         const val LiveConnectionLost = "live.connection_lost"
         const val LiveOk = "live.ok"
@@ -568,6 +585,7 @@ class Copy(private val lang: String) {
         const val PkWinTag = "pk.win_tag"
         const val PkLoseTag = "pk.lose_tag"
         const val PkConnecting = "pk.connecting"
+        const val PkHostLeft = "pk.host_left"
         const val LiveWatchEndedTitle = "live.watch_ended_title"
         const val LiveWatchEndedDuration = "live.watch_ended_duration"
         const val GamesTitle = "games.title"
@@ -1304,6 +1322,18 @@ private val En = mapOf(
     Copy.StoreKindEntrance to "Entrance effects",
     Copy.StoreKindVip to "VIP",
     Copy.StoreKindBubbles to "Chat bubbles",
+    Copy.StoreFree to "Free",
+    Copy.StoreFreeSub to "Welcome packs, role packs and gifts from the team",
+    Copy.StoreTabAll to "All {name}",
+    Copy.StoreTabMine to "My {name}",
+    Copy.StoreNew to "New",
+    Copy.StoreOwned to "Owned",
+    Copy.StoreWearing to "Wearing now",
+    Copy.StoreParked to "Owned · not active",
+    Copy.StoreLapsed to "Expired",
+    Copy.StoreMineEmpty to "You don't have any {name} yet.",
+    Copy.StoreShopEmpty to "Nothing in {name} right now.",
+    Copy.StoreFreeEmpty to "Nothing free yet. Welcome packs land here.",
     Copy.LiveEntranceJoined to "{name} joined",
     Copy.LiveSendGift to "Send Gift",
     Copy.LiveGiftsTitle to "Gifts",
@@ -1555,6 +1585,11 @@ private val En = mapOf(
     Copy.LiveClose to "Close",
     Copy.LiveCloseSub to "Leave this stream",
     Copy.LiveCancelStay to "Cancel, stay in stream",
+    Copy.LiveHostExitTitle to "End your LIVE?",
+    Copy.LiveHostMinimizeSub to "Stay live while you use the phone",
+    Copy.LiveHostEnd to "End LIVE",
+    Copy.LiveHostEndSub to "Close the room for everyone",
+    Copy.LiveHostStay to "Cancel, keep broadcasting",
     Copy.LiveHostEnded to "The host has ended this live",
     Copy.LiveConnectionLost to "Your connection dropped and the live could not be rejoined",
     Copy.LiveOk to "OK",
@@ -1773,6 +1808,7 @@ private val En = mapOf(
     Copy.PkWinTag to "WIN",
     Copy.PkLoseTag to "LOSE",
     Copy.PkConnecting to "Connecting…",
+    Copy.PkHostLeft to "Left the PK",
     Copy.LiveWatchEndedTitle to "This live has ended",
     Copy.LiveWatchEndedDuration to "Was live for",
     Copy.GamesTitle to "Games",

@@ -59,6 +59,7 @@ import app.xani.core.device.DeviceClass
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.AuthState
 import app.xani.core.net.PostData
+import app.xani.core.net.StoreShelfData
 import app.xani.core.net.Xani
 import app.xani.feature.social.FrameStore
 import app.xani.feature.social.LevelMark
@@ -168,6 +169,11 @@ fun ProfileScreen(
             Xani.session.clearSwitchError()
         }
     }
+    // The store boxes under Edit / Share: painted from the disk cache at once,
+    // revalidated on every profile open and after every purchase / activation.
+    val shelf by StoreShelfStore.state.collectAsState()
+    var storeScope by remember { mutableStateOf(StoreScope.All) }
+    LaunchedEffect(signedIn?.user?.id) { StoreShelfStore.ensure(signedIn?.user?.id ?: 0L) }
     /** A grid cell opened full-screen. */
     var viewing by remember { mutableStateOf<PostData?>(null) }
     /** Long-pressed cell: the author's own edit / delete actions. */
@@ -265,6 +271,40 @@ fun ProfileScreen(
         }
     }
 
+    // Shared by the drawer and the shortcut boxes under the store row: one
+    // switch owns where every account key goes.
+    val act: (String) -> Unit = { action ->
+        drawer = false
+        when (action) {
+            "logout" -> Xani.session.signOut()
+            "frames" -> {
+                storeScope = StoreScope.All
+                route = ProfileRoute.Frames
+            }
+            "gifting" -> route = ProfileRoute.GiftRecord
+            "txn" -> route = ProfileRoute.Transactions
+            "balance", "wallet", "coins" -> route = ProfileRoute.Balance
+            "recharge" -> route = ProfileRoute.Recharge
+            "seller_hub" -> route = ProfileRoute.SellerHub
+            "coin_sellers" -> route = ProfileRoute.CoinSellers
+            "diamonds" -> route = ProfileRoute.Withdraw
+            "help" -> {
+                helpTicketId = 0L
+                route = ProfileRoute.Help
+            }
+            "report" -> route = ProfileRoute.Report
+            "terms" -> route = ProfileRoute.Terms
+            "roles" -> {
+                roleRequestId = 0L
+                route = ProfileRoute.Roles
+            }
+            "moderation" -> route = ProfileRoute.Moderation
+            "find_friends" -> route = ProfileRoute.FindFriends
+            "live" -> route = ProfileRoute.MyLive
+            "rewards" -> route = ProfileRoute.MyRewards
+        }
+    }
+
     // Nothing else is open on top of the grid: the only time a swipe in from
     // the right edge means "open the menu".
     val homeIdle = route == ProfileRoute.Home && !drawer && !statusSheet && !photoSheet && !accountSheet &&
@@ -335,6 +375,12 @@ fun ProfileScreen(
                     onDrawer = { drawer = true },
                     onEdit = { route = ProfileRoute.Edit },
                     onShare = { route = ProfileRoute.Share },
+                    shelf = shelf,
+                    onStore = {
+                        storeScope = it
+                        route = ProfileRoute.Frames
+                    },
+                    onQuick = act,
                     onSwitchAccounts = { accountSheet = true },
                     onCopied = { toast = copy.t(Copy.ProfileCopied) },
                     onStats = {
@@ -392,34 +438,7 @@ fun ProfileScreen(
                 route = ProfileRoute.Settings
             },
             onCopied = { toast = copy.t(Copy.ProfileCopied) },
-            onAction = { action ->
-                drawer = false
-                when (action) {
-                    "logout" -> Xani.session.signOut()
-                    "frames" -> route = ProfileRoute.Frames
-                    "gifting" -> route = ProfileRoute.GiftRecord
-                    "txn" -> route = ProfileRoute.Transactions
-                    "balance", "wallet", "coins" -> route = ProfileRoute.Balance
-                    "recharge" -> route = ProfileRoute.Recharge
-                    "seller_hub" -> route = ProfileRoute.SellerHub
-                    "coin_sellers" -> route = ProfileRoute.CoinSellers
-                    "diamonds" -> route = ProfileRoute.Withdraw
-                    "help" -> {
-                        helpTicketId = 0L
-                        route = ProfileRoute.Help
-                    }
-                    "report" -> route = ProfileRoute.Report
-                    "terms" -> route = ProfileRoute.Terms
-                    "roles" -> {
-                        roleRequestId = 0L
-                        route = ProfileRoute.Roles
-                    }
-                    "moderation" -> route = ProfileRoute.Moderation
-                    "find_friends" -> route = ProfileRoute.FindFriends
-                    "live" -> route = ProfileRoute.MyLive
-                    "rewards" -> route = ProfileRoute.MyRewards
-                }
-            },
+            onAction = act,
         )
 
         when (route) {
@@ -435,7 +454,12 @@ fun ProfileScreen(
                 passwordLoginActive = Xani.session.lastKnownUser?.passwordLoginActive == true,
                 onAction = { action ->
                     when (action) {
-                        "logout" -> Xani.session.signOut()
+                        // Signing out may land on another saved account, so leave
+                        // the settings of the account that is no longer active.
+                        "logout" -> {
+                            route = ProfileRoute.Home
+                            Xani.session.signOut()
+                        }
                         "password" -> route = ProfileRoute.Password
                         "txn" -> route = ProfileRoute.Transactions
                         "withdraw" -> route = ProfileRoute.Withdraw
@@ -478,6 +502,7 @@ fun ProfileScreen(
             )
             ProfileRoute.Frames -> FramesScreen(
                 copy = copy,
+                scope = storeScope,
                 onBack = { route = ProfileRoute.Home },
             )
             ProfileRoute.GiftRecord -> GiftRecordScreen(
@@ -689,6 +714,9 @@ private fun ProfileHeader(
     onDrawer: () -> Unit,
     onEdit: () -> Unit,
     onShare: () -> Unit,
+    shelf: StoreShelfData,
+    onStore: (StoreScope) -> Unit,
+    onQuick: (String) -> Unit,
     onSwitchAccounts: () -> Unit,
     onCopied: () -> Unit,
     onStats: (ProfileStatsKind) -> Unit,
@@ -895,6 +923,13 @@ private fun ProfileHeader(
                     leading = { ProfileIco.ShareMini(ProfileTokens.Text) },
                 )
             }
+
+            // Store boxes: Frame · Badge · Entry · VIP · Free — one per active
+            // category, centered, each opening its own listing and "My …" tab.
+            StoreShelfRow(copy = copy, shelf = shelf, now = System.currentTimeMillis(), onOpen = onStore)
+            // Account shortcuts moved out of the hamburger: Wallet / Coins,
+            // Gifting record, My Live, My Rewards, My roles.
+            ProfileQuickRow(copy = copy, onAction = onQuick)
         }
 
         Row(

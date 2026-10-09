@@ -350,6 +350,7 @@ func New(d Deps) http.Handler {
 	post("/v1/live/rooms/{id}/stage/take", typeLimit, h.authed(h.liveStageTake))
 	post("/v1/live/rooms/{id}/stage/leave", typeLimit, h.authed(h.liveStageLeave))
 	post("/v1/live/rooms/{id}/stage/mute", typeLimit, h.authed(h.liveStageMute))
+	post("/v1/live/rooms/{id}/stage/cam", typeLimit, h.authed(h.liveStageCam))
 	// PK battles: two live video rooms, scores from gifts, rematch window.
 	get("/v1/live/rooms/{id}/pk/hosts", readLimit, h.authed(h.livePkSearch))
 	post("/v1/live/rooms/{id}/pk/invite", typeLimit, h.authed(h.livePkInvite))
@@ -454,6 +455,7 @@ func New(d Deps) http.Handler {
 	// Frames shop: browse, buy a duration package (idempotent on client_id),
 	// list what you own, wear one.
 	get("/v1/store/frames", readLimit, h.authed(h.framesCatalog))
+	get("/v1/store/shelf", readLimit, h.authed(h.storeShelf))
 	post("/v1/store/frames/purchase", typeLimit, h.authed(h.framesPurchase))
 	get("/v1/me/frames", readLimit, h.authed(h.myFrames))
 	post("/v1/me/frames/{id}/activate", typeLimit, h.authed(h.frameActivate))

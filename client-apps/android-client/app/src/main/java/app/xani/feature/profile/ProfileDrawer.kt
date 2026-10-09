@@ -194,25 +194,15 @@ internal fun ProfileDrawer(
                         ProfileIco.Path("M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z", ProfileTokens.Accent)
                     }
                 }
-                DrawerRow(copy.t(Copy.ProfileWallet), onClick = { onAction("wallet") }) {
-                    ProfileIco.Path("M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z", Color(0xFF555555))
-                }
                 DrawerRow(copy.t(Copy.ProfileDiamonds), snapshot.diamonds, onClick = { onAction("diamonds") }) {
                     ProfileIco.Diamond(Color(0xFF555555), rdp(18))
-                }
-                DrawerRow(copy.t(Copy.StoreTitle), onClick = { onAction("frames") }) {
-                    ProfileIco.Store(Color(0xFF555555), rdp(18))
-                }
-                DrawerRow(copy.t(Copy.GiftRecordTitle), onClick = { onAction("gifting") }) {
-                    // A wrapped gift box: lid, ribbon, body.
-                    ProfileIco.Path("M20 12v10H4V12M2 7h20v5H2zM12 22V7m0 0H7.5a2.5 2.5 0 010-5C11 2 12 7 12 7zm0 0h4.5a2.5 2.5 0 000-5C13 2 12 7 12 7z", Color(0xFF555555))
                 }
                 DrawerRow(copy.t(Copy.ProfileTxnHistory), onClick = { onAction("txn") }) {
                     ProfileIco.Receipt(Color(0xFF555555), rdp(18))
                 }
-                DrawerRow(copy.t(Copy.RolesTitle), onClick = { onAction("roles") }) {
-                    ProfileIco.Roles(Color(0xFF555555), rdp(18))
-                }
+                // Wallet / Coins, Gifting record, My roles, My Live and My Rewards
+                // sit on the profile itself now (the shortcut boxes under the
+                // store row), so they are not repeated here.
                 // The in-app moderation screen, only for accounts whose role (or
                 // direct grant) carries it. The server enforces regardless.
                 if (Xani.session.can("mod.app_users") || Xani.session.can("screen.capture.manage")) {
@@ -220,15 +210,6 @@ internal fun ProfileDrawer(
                         // Shield with a check: moderation.
                         ProfileIco.Path("M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z", Color(0xFF555555))
                     }
-                }
-
-                Box(Modifier.fillMaxWidth().padding(top = rdp(4)).height(rdp(1)).background(ProfileTokens.RowLine))
-                SectionLabel(copy.t(Copy.ProfileDrawerCreator))
-                DrawerRow(copy.t(Copy.MyLiveTitle), copy.t(Copy.ProfileLiveCenter), iconTint = ProfileTokens.Accent, iconBg = ProfileTokens.AccentSoft, onClick = { onAction("live") }) {
-                    ProfileIco.Path("M15 10l4.553-2.069A1 1 0 0121 8.845v6.31a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z", ProfileTokens.Accent)
-                }
-                DrawerRow(copy.t(Copy.RewardsTitle), copy.t(Copy.RewardsLiveTime), iconTint = Color(0xFFD97706), iconBg = Color(0x14F59E0B), onClick = { onAction("rewards") }) {
-                    ProfileIco.Path("M12 15l-3.5 2 .9-4L6 10.3l4.1-.4L12 6l1.9 3.9 4.1.4-3.4 2.7.9 4zM4 4h16v3H4zM5 7h14v13H5z", Color(0xFFD97706))
                 }
 
                 Box(Modifier.fillMaxWidth().padding(top = rdp(4)).height(rdp(1)).background(ProfileTokens.RowLine))

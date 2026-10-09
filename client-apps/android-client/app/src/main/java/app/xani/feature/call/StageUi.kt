@@ -2,6 +2,7 @@ package app.xani.feature.call
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -95,10 +96,11 @@ private const val RailTiles = 4
 
 /**
  * The co-hosts: up to [RailTiles] pictures numbered 1..4 in seat order, then
- * one "…" chip for the rest. The host's screen stacks them down the right
- * edge ([horizontal] false); a viewer's screen lays them left → right under
- * the host's name ([horizontal] true), where nothing else sits, so tiles
- * never land on the chrome. Tapping a tile opens that person; the chip
+ * one "…" chip for the rest. Both screens keep them on the far side from the
+ * comments and directly above them: the host's screen stacks them down the
+ * right edge ([horizontal] false), a viewer's lays them left → right on the
+ * right ([horizontal] true). Nothing else sits there, so the tiles never land
+ * on the chat or the action chrome. Tapping a tile opens that person; the chip
  * opens the full list.
  */
 @Composable
@@ -115,7 +117,7 @@ internal fun CoHostRail(
     val tiles: @Composable () -> Unit = {
         guests.take(RailTiles).forEachIndexed { i, m ->
             key(m.user.id) {
-                CoHostTile(m, index = i + 1, mediaRev = mediaRev, guestCam = stage.guestCam, onClick = { onTile(m) })
+                CoHostTile(m, index = i + 1, mediaRev = mediaRev, onClick = { onTile(m) })
             }
         }
         if (guests.size > RailTiles) {
@@ -134,29 +136,40 @@ internal fun CoHostRail(
         }
     }
     if (horizontal) {
-        Row(modifier, horizontalArrangement = Arrangement.spacedBy(rdp(6)), verticalAlignment = Alignment.CenterVertically) { tiles() }
+        // Four 72dp tiles plus the "…" chip is wider than a 360dp phone, and a
+        // right-aligned Row that overruns its parent puts tile 1 off the left
+        // edge. Scrolling keeps the row inside the screen with every tile
+        // reachable; it still wraps its content, so a short rail stays right.
+        Row(
+            modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(rdp(6)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) { tiles() }
     } else {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(rdp(6)), horizontalAlignment = Alignment.End) { tiles() }
     }
 }
 
 /**
- * One co-host: their camera when it is on and the track is here, their
- * profile picture otherwise — cameras are off by default (the host's room
- * policy), so the frame shows the person, never a black box; the seat number
- * top-left, the mic state bottom-left, 💎 bottom-right.
+ * One co-host: their camera when they have turned it on, their profile
+ * picture otherwise — so the frame shows the person, never a black box; the
+ * seat number top-left, the mic state bottom-left, 💎 bottom-right.
+ *
+ * Whose camera is on comes from that person's own seat state, not from the
+ * host's room rule. The rule only decides whether they have the button: read
+ * off the rule instead, every co-host's tile would open a camera the moment
+ * the host allowed them, which is someone else's room on screen.
  */
 @Composable
-private fun CoHostTile(m: StageMemberData, index: Int, mediaRev: Int, guestCam: Boolean, onClick: () -> Unit) {
+private fun CoHostTile(m: StageMemberData, index: Int, mediaRev: Int, onClick: () -> Unit) {
     val ctx = LocalContext.current
     val me = m.user.id == ProfileStore.currentUserId
-    // Camera off — the room does not allow guest cameras (the default), or
-    // this tile is me with my own camera toggled off — draws the profile
-    // picture instead of asking for a renderer at all.
+    // My own tile follows my local toggle, which is a tap ahead of the
+    // snapshot; everyone else's follows what the room says they publish.
     val session by LiveSession.state.collectAsState()
-    val camOff = !guestCam || (me && session?.cameraOff == true)
+    val camOff = if (me) session?.cameraOff != false else !m.cam
     // Re-ask for the renderer whenever the media session, the track set or
-    // the camera rule moved; the renderer itself is reused for the same person.
+    // the camera state moved; the renderer itself is reused for the same person.
     val view = remember(m.user.id, mediaRev, me, camOff) {
         if (camOff) null else if (me) LiveSession.localView(ctx) else LiveSession.remoteView(ctx, m.user.id)
     }
@@ -694,6 +707,17 @@ internal fun RaiseHandMark(tint: Color, size: Dp) = VectorCanvas(
         VShape.D("M16 10.5l5-3v9l-5-3z", stroke(tint, 1.7f)),
         VShape.Line(9.25f, 9.25f, 9.25f, 14.75f, stroke(tint, 1.8f)),
         VShape.Line(6.5f, 12f, 12f, 12f, stroke(tint, 1.8f)),
+    ),
+    viewport = 24f,
+    modifier = Modifier.size(size),
+)
+
+/** Shield with a tick: the room's moderators. */
+@Composable
+internal fun ModeratorMark(tint: Color, size: Dp) = VectorCanvas(
+    shapes = listOf(
+        VShape.D("M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6z", stroke(tint, 1.8f)),
+        VShape.D("M9 12l2 2 4-4", stroke(tint, 1.8f)),
     ),
     viewport = 24f,
     modifier = Modifier.size(size),

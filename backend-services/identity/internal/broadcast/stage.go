@@ -55,6 +55,9 @@ type seat struct {
 	seat  int
 	satAt int64 // unix ms
 	muted bool
+	// cam: this co-host turned their own camera on. Always starts false —
+	// the host's rule opens the door, the co-host walks through it.
+	cam   bool
 	coins int64 // gifted to them while on this seat
 	row   int64 // live_seat_sessions id; 0 when the write failed
 }
@@ -65,6 +68,12 @@ type StageMember struct {
 	Seat    int    `json:"seat"`
 	Muted   bool   `json:"muted"`
 	SatAtMs int64  `json:"sat_at_ms"`
+	// Cam: this person is publishing their camera right now. A co-host's own
+	// choice, never the host's: every device draws their picture until they
+	// say otherwise, so allowing cameras cannot expose a room full of people
+	// who never turned one on. The host (seat 0) is their room's camera in a
+	// video room.
+	Cam bool `json:"cam"`
 	// Coins gifted to this person while on stage in this room.
 	Coins int64 `json:"coins"`
 }
@@ -176,7 +185,11 @@ func (s *Service) SetStage(ctx context.Context, host, roomID int64, in StageInpu
 	var regrant []int64
 	if in.GuestCam != nil && r.kind == "video" && r.guestCam != *in.GuestCam {
 		r.guestCam = *in.GuestCam
-		for u := range r.guests {
+		for u, st := range r.guests {
+			// Whichever way the rule moved, every camera goes off: opening
+			// the door must not switch on six people who never asked for it,
+			// and closing it takes the camera from those who had.
+			st.cam = false
 			regrant = append(regrant, u)
 		}
 	}
@@ -501,6 +514,43 @@ func (s *Service) SetStageMuted(user, roomID int64, muted bool) error {
 	return nil
 }
 
+// SetStageCam records a co-host's own camera state so every device draws
+// their tile right: their profile picture while it is off, their stream once
+// they turn it on. The camera itself is published by their device.
+//
+// Only the co-host may report their own camera. The host's rule is a door,
+// not a switch: it decides whether the button exists, and this is the button
+// being pressed. Turning one on while the room keeps guest cameras closed is
+// refused — the SFU would drop the track anyway, and every other device would
+// be left drawing a black tile for someone who is not publishing.
+func (s *Service) SetStageCam(user, roomID int64, on bool) error {
+	r := s.get(roomID)
+	if r == nil {
+		return errGone()
+	}
+	if user == r.host {
+		// The host's camera is the broadcast itself, not a stage seat state.
+		return nil
+	}
+	r.pmu.Lock()
+	st, up := r.guests[user]
+	if !up {
+		r.pmu.Unlock()
+		return httpx.E(http.StatusConflict, "not_on_stage", "You are not on stage.")
+	}
+	if on && (r.kind != "video" || !r.guestCam) {
+		r.pmu.Unlock()
+		return httpx.E(http.StatusForbidden, "camera_closed", "The host has co-host cameras turned off.")
+	}
+	changed := st.cam != on
+	st.cam = on
+	r.pmu.Unlock()
+	if changed {
+		s.pushStage(r)
+	}
+	return nil
+}
+
 // ─── internals ───────────────────────────────────────────────────────────────
 
 // sit puts user on a seat. want 0 = first free; a video room ignores want and
@@ -717,7 +767,8 @@ func (s *Service) stageView(ctx context.Context, r *room) StageView {
 	hp := hostPerson(r.hostBrief())
 	hp.Role = "host"
 	members = append(members, StageMember{
-		User: hp, Seat: 0, Muted: hostMuted, SatAtMs: r.started.UnixMilli(), Coins: r.hostCoins.Load(),
+		User: hp, Seat: 0, Muted: hostMuted, Cam: r.kind == "video",
+		SatAtMs: r.started.UnixMilli(), Coins: r.hostCoins.Load(),
 	})
 	for _, u := range ids {
 		p, ok := briefs[u]
@@ -726,7 +777,10 @@ func (s *Service) stageView(ctx context.Context, r *room) StageView {
 		}
 		p.Role = "guest"
 		st := seats[u]
-		members = append(members, StageMember{User: p, Seat: st.seat, Muted: st.muted, SatAtMs: st.satAt, Coins: st.coins})
+		members = append(members, StageMember{
+			User: p, Seat: st.seat, Muted: st.muted, Cam: st.cam,
+			SatAtMs: st.satAt, Coins: st.coins,
+		})
 	}
 	sort.Slice(members, func(i, j int) bool { return members[i].Seat < members[j].Seat })
 	return StageView{

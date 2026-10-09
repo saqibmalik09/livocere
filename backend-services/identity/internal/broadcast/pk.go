@@ -48,6 +48,11 @@ const (
 	pkEnded    = "ended"
 )
 
+// Why a battle ended, carried on the ended frame. Empty means the fight ran
+// its course; pkLeft means one host closed their own live and the other is
+// still broadcasting.
+const pkLeft = "host_left"
+
 // pkBattle is one fight shared by two rooms.
 type pkBattle struct {
 	id        int64
@@ -366,12 +371,12 @@ func (s *Service) AcceptPk(ctx context.Context, user, inviteID int64) (PkStart, 
 	// Cross-publish seats: each host publishes into the other's SFU room.
 	leftSFU, err := s.pkSeat(right, left.host)
 	if err != nil {
-		s.clearPk(b)
+		s.clearPk(b, "")
 		return PkStart{}, err
 	}
 	rightSFU, err := s.pkSeat(left, right.host)
 	if err != nil {
-		s.clearPk(b)
+		s.clearPk(b, "")
 		return PkStart{}, err
 	}
 
@@ -527,7 +532,8 @@ func (s *Service) RematchPk(host, roomID int64, durationSec int) error {
 func (s *Service) restartPk(b *pkBattle, duration int) {
 	left, right := s.get(b.left), s.get(b.right)
 	if left == nil || right == nil || left.ended.Load() || right.ended.Load() {
-		s.clearPk(b)
+		// Rematch asked for by one host after the other closed their live.
+		s.clearPk(b, pkLeft)
 		return
 	}
 	now := time.Now()
@@ -554,7 +560,7 @@ func (s *Service) restartPk(b *pkBattle, duration int) {
 	leftSFU, err1 := s.pkSeat(right, left.host)
 	rightSFU, err2 := s.pkSeat(left, right.host)
 	if err1 != nil || err2 != nil {
-		s.clearPk(b)
+		s.clearPk(b, "")
 		return
 	}
 	s.kickoffPk(b, left, right, leftSFU, rightSFU, now)
@@ -609,12 +615,17 @@ func (s *Service) expireResult(b *pkBattle, round int64) {
 	}
 	b.mu.Unlock()
 	if ended {
-		s.clearPk(b)
+		s.clearPk(b, "")
 	}
 }
 
 // clearPk detaches the battle from both rooms and tells each room it ended.
-func (s *Service) clearPk(b *pkBattle) {
+//
+// [reason] travels with the frame so a room that is still on air can say why
+// the arena went away. pkLeft means the *other* live closed: this one carries
+// on, and its audience is told the opponent left rather than watching the
+// split picture vanish with no explanation.
+func (s *Service) clearPk(b *pkBattle, reason string) {
 	b.mu.Lock()
 	b.phase = pkEnded
 	b.mu.Unlock()
@@ -625,19 +636,22 @@ func (s *Service) clearPk(b *pkBattle) {
 			continue
 		}
 		s.directory("upsert", s.view(r))
-		s.hub.PublishRoom(r.id, live.Event{Kind: KindPk, Rev: now, Data: map[string]any{
-			"id": id64(b.id), "phase": pkEnded, "room_id": id64(r.id),
-		}})
+		data := map[string]any{"id": id64(b.id), "phase": pkEnded, "room_id": id64(r.id)}
+		if reason != "" {
+			data["reason"] = reason
+		}
+		s.hub.PublishRoom(r.id, live.Event{Kind: KindPk, Rev: now, Data: data})
 	}
 	s.pk.mu.Lock()
 	delete(s.pk.byID, b.id)
 	s.pk.mu.Unlock()
 }
 
-// closePk ends any fight this room is in when the live ends.
+// closePk ends any fight this room is in when the live ends. Only this room is
+// closing; the opponent stays live, so their side hears pkLeft.
 func (s *Service) closePk(r *room) {
 	if b := r.pk.Load(); b != nil {
-		s.clearPk(b)
+		s.clearPk(b, pkLeft)
 	}
 }
 

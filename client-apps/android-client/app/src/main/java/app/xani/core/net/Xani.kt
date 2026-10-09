@@ -10,6 +10,7 @@ import app.xani.feature.call.PushRegistrar
 import app.xani.feature.home.FeedRepo
 import app.xani.feature.profile.AvatarStore
 import app.xani.feature.profile.ProfileStore
+import app.xani.feature.profile.StoreShelfStore
 import app.xani.feature.upload.UploadManager
 
 /**
@@ -156,6 +157,7 @@ object Xani {
             session = SessionManager(app, api)
             api.tokens = session
             ProfileStore.attach(app)
+            StoreShelfStore.attach(app)
             AvatarStore.attach(app)
             MediaConfig.attach(app)
             AssetCache.attach(app)

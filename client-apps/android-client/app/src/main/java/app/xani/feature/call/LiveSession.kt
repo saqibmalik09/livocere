@@ -272,8 +272,22 @@ object LiveSession {
     private var attached = false
     private var engine: RtcEngine? = null
     private var room: RtcRoom? = null
-    /** Second SFU seat: publish into the opponent's room during PK. */
+    /** Second SFU seat: subscribe-only, the opponent's room during PK. */
     private var pkRoom: RtcRoom? = null
+    /** A watch-seat request is out; the next frame must not ask again. */
+    private var pkWatchPending = false
+    /** Bumped when the watch seat is dropped, so a reply in flight is stale. */
+    private var pkWatchGen = 0
+    /**
+     * Who is publishing video in each room, read on the UI thread where the
+     * listeners write it. A renderer exists whether or not a track does, so
+     * without this the PK's remote half is a black rectangle instead of the
+     * opponent's HLS or their avatar.
+     */
+    private val mainVideo = HashSet<Long>()
+    private val pkVideo = HashSet<Long>()
+    /** Holds the arena open after the opponent left, then folds it away. */
+    private var pkLeftHold: Job? = null
     private var hold: Job? = null
     private var roomStream: Job? = null
     private var heartbeat: Job? = null
@@ -458,6 +472,9 @@ object LiveSession {
                     mods = if (data.mod) it.mods + ProfileStore.currentUserId else it.mods,
                 ).synced(data.room)
             }
+            // Walked into a fight already in progress: the other half comes
+            // from the opponent's room, the same seat the hosts use.
+            if (data.room.pk != null) openPkWatch(roomId)
             val sfu = data.sfu
             if (data.mode == "sfu" && sfu != null) {
                 join(sfu, publish = false, video = true)
@@ -617,13 +634,25 @@ object LiveSession {
                         val phase = data.str("phase")
                         if (phase == "ended") {
                             closePkRoom()
-                            update { it.copy(pk = null) }
+                            // This room is still on air either way: the fight
+                            // going away never ends a broadcast. When it went
+                            // because the opponent closed their own live, the
+                            // arena is held briefly to say they left instead of
+                            // the split picture vanishing unexplained.
+                            if (data.str("reason") == "host_left") holdPkLeft() else {
+                                pkLeftHold?.cancel(); pkLeftHold = null
+                                update { it.copy(pk = null) }
+                            }
                         } else {
                             val pk = runFeature(null) { PkData.from(data) }
                             // Only a battle this room is a side of; a frame for
                             // another room (stale stream) cannot repaint ours.
                             if (pk != null && pk.id != 0L && (pk.left.roomId == roomId || pk.right.roomId == roomId)) {
+                                pkLeftHold?.cancel(); pkLeftHold = null
                                 update { it.copy(pk = pk) }
+                                // Everyone in the room watches the other half
+                                // from the opponent's room, viewers included.
+                                openPkWatch(roomId)
                             }
                         }
                     }
@@ -928,16 +957,18 @@ object LiveSession {
         if (ui.over || ui.role != LiveRole.Guest) return
         room?.let { runFeature(Unit) { it.close() } }
         room = null
-        // The rule is a door, not a switch: losing it forces my camera off;
-        // gaining it only shows me the option — I stay off until I opt in.
-        val camOff = !guestCam || ui.cameraOff
+        // The rule is a door, not a switch. Whichever way it moved my camera
+        // goes off: losing it is forced, and gaining it only puts the button
+        // on screen — turning it on is mine to do, never the host's. The
+        // server clears every co-host's camera on the same change, so the
+        // tiles other people see agree with this.
         update {
             it.copy(
-                phase = LivePhase.Connecting, cameraOff = camOff,
+                phase = LivePhase.Connecting, cameraOff = true,
                 stage = it.stage.copy(guestCam = guestCam),
             )
         }
-        join(sfu, publish = true, video = ui.room.kind == "video" && !camOff)
+        join(sfu, publish = true, video = false)
     }
 
     /**
@@ -1012,7 +1043,7 @@ object LiveSession {
             val data = r.value
             if (r.ok && data != null) {
                 update { it.copy(pk = data.pk, pkInvite = null) }
-                openPkPublish(data.sfu)
+                openPkWatch(_state.value?.roomId ?: 0L)
             } else if (!r.ok) {
                 update { it.copy(pkInvite = null) }
                 _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
@@ -1026,10 +1057,23 @@ object LiveSession {
         scope.launch { Xani.calls.pkDecline(inv.id) }
     }
 
+    /**
+     * Stop the fight. Either side may: each host sends their own room id and
+     * the server checks they are one of the two, so this works the same for
+     * the inviter and the one who accepted. The result still shows for its
+     * window afterwards, so this is not an end to the broadcast.
+     */
     fun endPk() {
         val ui = _state.value ?: return
         if (ui.role != LiveRole.Host || ui.roomId == 0L) return
-        scope.launch { Xani.calls.pkEnd(ui.roomId) }
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.pkEnd(ui.roomId)
+            // A refusal used to be silent, which read as a dead button.
+            if (mine == session && !r.ok) {
+                _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            }
+        }
     }
 
     fun rematchPk(durationSec: Int = 0) {
@@ -1041,32 +1085,128 @@ object LiveSession {
         }
     }
 
-    private fun openPkPublish(sfu: RoomJoinData) {
-        if (sfu.token.isBlank() || sfu.url.isBlank()) return
-        val eng = engine ?: return
+    /**
+     * Watch the opponent's room for the other half of the arena: a
+     * subscribe-only seat the server mints, joined with no mic and no camera.
+     *
+     * Deliberately not the mirror image — publishing our own camera into their
+     * room. That needs a second capture of the one camera on this phone, and
+     * Android hands the sensor to the newest opener and takes it from the
+     * older one: the host's own broadcast goes black and dies at its next
+     * heartbeat, so one host ending the fight took the other's live with it.
+     * One extra subscription costs nothing here; the SFU already has the
+     * track. Idempotent, and a failure is not fatal — the half falls back to
+     * the opponent's HLS, then their avatar.
+     */
+    private fun openPkWatch(roomId: Long) {
+        // Score frames arrive several times a second during a fight and every
+        // one of them asks for the seat: the room we already have, and the one
+        // request still in flight, are both an answer.
+        if (roomId == 0L || pkRoom != null || pkWatchPending) return
         val mine = session
-        closePkRoom()
-        pkRoom = runFeature(null) {
-            eng.joinRoom(sfu.url, sfu.token, video = true, publish = true, object : RtcRoom.Listener {
-                override fun onLink(link: RtcLink) = Unit
-                override fun onParticipants(userIds: List<Long>) = Unit
-                override fun onRemoteVideo(userId: Long, present: Boolean) = Unit
-            })
+        val gen = pkWatchGen
+        pkWatchPending = true
+        scope.launch {
+            val r = try { Xani.calls.pkWatchSeat(roomId) } finally { pkWatchPending = false }
+            val sfu = r.value
+            if (mine != session || gen != pkWatchGen) return@launch
+            if (sfu == null || sfu.token.isBlank() || sfu.url.isBlank()) return@launch
+            if (pkRoom != null) return@launch
+            // Resolved here, not at the call: a viewer can be told about the
+            // fight before the primary seat has built the engine.
+            val eng = engine ?: RtcEngineFactory.create(app)?.also { engine = it } ?: return@launch
+            pkRoom = runFeature(null) {
+                eng.joinRoom(
+                    sfu.url,
+                    sfu.token,
+                    video = true,
+                    publish = false,
+                    listener = object : RtcRoom.Listener {
+                        override fun onLink(link: RtcLink) = Unit
+                        override fun onParticipants(userIds: List<Long>) = Unit
+                        // The opponent's track landed (or went): re-key the
+                        // arena's remote half. This room has no bearing on our
+                        // own link, so nothing here reconnects or ends the live.
+                        override fun onRemoteVideo(userId: Long, present: Boolean): Unit = post(mine) {
+                            if (present) pkVideo += userId else pkVideo -= userId
+                            update { it.copy(mediaRev = it.mediaRev + 1) }
+                        }
+                    },
+                    secondary = true,
+                )
+            }
+            if (mine != session) closePkRoom()
         }
-        if (mine != session) closePkRoom()
+    }
+
+    /**
+     * The opponent's picture during a PK; null until their track lands, so the
+     * half can fall back to their HLS instead of painting an empty renderer.
+     * Their own room first; the primary room covers a peer that still
+     * cross-publishes into ours (iOS, web).
+     */
+    fun pkRemoteView(context: Context, userId: Long): View? = runFeature(null) {
+        when {
+            userId == 0L -> null
+            userId in pkVideo -> pkRoom?.remoteView(context, userId)
+            userId in mainVideo -> room?.remoteView(context, userId)
+            else -> null
+        }
+    }
+
+    /**
+     * The opponent closed their live. Keep the arena on screen on a local
+     * phase for [PkLeftHoldMs] so their half reads "left", then fold it away
+     * and give this broadcast the full frame back. This room is untouched —
+     * it keeps streaming until its own host ends it.
+     */
+    private fun holdPkLeft() {
+        val pk = _state.value?.pk ?: return
+        if (pk.opponentLeft) return
+        update { it.copy(pk = pk.copy(phase = PkData.PhaseLeft)) }
+        val mine = session
+        pkLeftHold?.cancel()
+        pkLeftHold = scope.launch {
+            delay(PkLeftHoldMs)
+            if (mine != session) return@launch
+            update { if (it.pk?.opponentLeft == true) it.copy(pk = null) else it }
+        }
     }
 
     private fun closePkRoom() {
+        pkWatchGen++
         pkRoom?.let { runFeature(Unit) { it.close() } }
         pkRoom = null
+        pkVideo.clear()
     }
+
+    /** How long the arena stays up saying the opponent left. */
+    private const val PkLeftHoldMs = 8_000L
 
     fun toggleCamera() {
         val ui = _state.value ?: return
         if (ui.role == LiveRole.Viewer) return
         if (ui.role == LiveRole.Guest && !ui.stage.guestCam) return
-        update { it.copy(cameraOff = !ui.cameraOff) }
-        room?.setVideoEnabled(ui.cameraOff)
+        val on = ui.cameraOff
+        update { it.copy(cameraOff = !on) }
+        room?.setVideoEnabled(on)
+        if (ui.role != LiveRole.Guest || ui.roomId == 0L) return
+        // Tell the room whose camera is on. Without this every device has to
+        // guess from the host's rule, and the guess is "all of them" — six
+        // co-hosts appear to go live the moment the host opens the door.
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.stageCam(ui.roomId, on)
+            if (mine != session) return@launch
+            // Refused (the host closed the door between the tap and the
+            // call): put the real track back off, or the SFU drops it and the
+            // tile shows a camera nobody is publishing.
+            if (!r.ok && on) {
+                update { it.copy(cameraOff = true) }
+                room?.setVideoEnabled(false)
+                _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            }
+        }
     }
 
     fun switchCamera() = room?.switchCamera() ?: Unit
@@ -1228,10 +1368,7 @@ object LiveSession {
             }
             is CallEvent.LivePkStart -> if (ui.role == LiveRole.Host) {
                 update { it.copy(pk = e.start.pk, pkInvite = null) }
-                // Cross-publish into the opponent's SFU so their audience sees us
-                // without anyone leaving their room. Camera may already be on the
-                // primary seat; a failed second publish falls back to HLS on their side.
-                openPkPublish(e.start.sfu)
+                openPkWatch(ui.roomId)
             }
             // A moderator showed me the door: the room ends for this device
             // with its own reason, so the surface says so instead of "host ended".
@@ -1423,6 +1560,8 @@ object LiveSession {
         seat = sfu
         this.publish = publish
         this.video = video
+        // A fresh room knows nothing about who was publishing in the last one.
+        mainVideo.clear()
         val mine = session
         room = runFeature(null) {
             eng.joinRoom(sfu.url, sfu.token, video, publish, object : RtcRoom.Listener {
@@ -1435,6 +1574,7 @@ object LiveSession {
                     // host-only filter raced the join: the track event could
                     // land before the room told us who the host is, nothing
                     // bumped afterwards, and the viewer stared at black.
+                    if (present) mainVideo += userId else mainVideo -= userId
                     update { it.copy(mediaRev = it.mediaRev + 1) }
                 }
                 // Our own camera went live. The bridge preview has already given
@@ -1620,7 +1760,9 @@ object LiveSession {
         diamondsSeen.set(0L)
         room?.let { runFeature(Unit) { it.close() } }
         room = null
+        mainVideo.clear()
         closePkRoom()
+        pkLeftHold?.cancel(); pkLeftHold = null
         seat = null
         lostAtMs = 0L
         // Ending on purpose: the next launch must not report an "app closed".

@@ -59,17 +59,27 @@ internal class LiveKitRoom(
     app: Context,
     url: String,
     token: String,
-    private val video: Boolean,
+    video: Boolean,
     private val publish: Boolean,
     private val listener: RtcRoom.Listener,
     hardwareH264: Boolean,
+    /** A second room beside a live one: do not touch device audio routing. */
+    secondary: Boolean = false,
 ) : RtcRoom {
+    /**
+     * Whether this session has ever published a camera — what [localView] is
+     * gated on. It starts as the join flag and turns on when the camera does:
+     * a co-host joins mic-only and may enable their own camera later, and
+     * without the flip they would publish to the room while their own tile
+     * stayed on their profile picture.
+     */
+    private var video: Boolean = video
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val appCtx = app
     private val room: Room = LiveKit.create(
         app,
         options(DeviceClass.read(app), publish, hardwareH264),
-        overrides = LiveKitOverrides(audioOptions = audioOptions(app, publish)),
+        overrides = if (secondary) LiveKitOverrides() else LiveKitOverrides(audioOptions = audioOptions(app, publish)),
     )
     private val remoteTracks = HashMap<Long, VideoTrack>()
     private val views = HashMap<Long, TextureViewRenderer>()
@@ -272,6 +282,7 @@ internal class LiveKitRoom(
         if (!publish) return
         scope.launch {
             if (enabled) {
+                video = true
                 publishCamera()
                 bindLocalView()
                 listener.onLocalVideo()

@@ -390,7 +390,7 @@ func (s *Store) frameByIdem(ctx context.Context, idem string) (UserFrame, error)
 // exactly the order the "my frames" sheet renders. Bounded.
 func (s *Store) MyFrames(ctx context.Context, userID int64) ([]UserFrame, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT `+userFrameCols+`
+		`SELECT `+userFrameCols+`, i.category_id
 		 FROM user_frames f JOIN store_items i ON i.id = f.item_id
 		 WHERE f.user_id = $1
 		 ORDER BY f.active DESC, (f.expires_at IS NOT NULL AND f.expires_at < now()), f.created_at DESC
@@ -401,8 +401,9 @@ func (s *Store) MyFrames(ctx context.Context, userID int64) ([]UserFrame, error)
 	defer rows.Close()
 	out := make([]UserFrame, 0, 8)
 	for rows.Next() {
-		f, err := scanUserFrame(rows)
-		if err != nil {
+		var f UserFrame
+		if err := rows.Scan(&f.ID, &f.UserID, &f.ItemID, &f.Kind, &f.Source, &f.PricePaid, &f.Days, &f.Active, &f.ExpiresAt, &f.CreatedAt,
+			&f.ItemTitle, &f.PreviewKey, &f.AssetKey, &f.AssetMime, &f.CategoryID); err != nil {
 			return nil, err
 		}
 		out = append(out, f)

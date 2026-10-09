@@ -99,8 +99,21 @@ interface RtcEngine {
     /**
      * Join an SFU room with a server-minted token. `publish` false is a viewer
      * seat: no capture, no mic permission needed.
+     *
+     * `secondary` is a second room on a device that already has one — the PK
+     * watch seat. It leaves device audio routing alone: the primary room chose
+     * the mode (call audio with echo cancellation for a publisher), and a
+     * second room resetting that to media playback would take the host's AEC
+     * away mid-broadcast.
      */
-    fun joinRoom(url: String, token: String, video: Boolean, publish: Boolean, listener: RtcRoom.Listener): RtcRoom
+    fun joinRoom(
+        url: String,
+        token: String,
+        video: Boolean,
+        publish: Boolean,
+        listener: RtcRoom.Listener,
+        secondary: Boolean = false,
+    ): RtcRoom
 
     fun release()
 }

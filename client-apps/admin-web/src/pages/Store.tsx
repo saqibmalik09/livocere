@@ -10,10 +10,27 @@ type StoreCat = {
   parent_id?: string | null
   title: string
   description: string
+  /** Glyph the app draws on the profile box; '' = auto from the items inside. */
+  icon?: string
   status: number
   sort_order: number
   child_count?: number
 }
+
+/** Icons the app can draw on a profile category box (mirrors store.StoreCategoryIcons). */
+const CATEGORY_ICONS: Array<[string, string]> = [
+  ['', 'Auto (from items)'],
+  ['frame', 'Avatar frame'],
+  ['badge', 'Badge'],
+  ['entrance', 'Entrance / entry'],
+  ['vip', 'VIP'],
+  ['bubble', 'Chat bubble'],
+  ['crown', 'Crown'],
+  ['star', 'Star'],
+  ['gift', 'Gift'],
+  ['diamond', 'Diamond'],
+  ['bag', 'Bag'],
+]
 
 type StoreItem = {
   id: string
@@ -152,6 +169,8 @@ export function StorePage() {
   const [description, setDescription] = useState('')
   const [status, setStatus] = useState(1)
   const [parentId, setParentId] = useState('')
+  const [icon, setIcon] = useState('')
+  const [sortOrder, setSortOrder] = useState(0)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -173,6 +192,9 @@ export function StorePage() {
   const tree = useMemo(() => buildTree(items), [items])
   const flat = useMemo(() => flattenTree(tree), [tree])
 
+  const nextSort = (parent: string) =>
+    items.filter((c) => (c.parent_id || '') === parent).reduce((m, c) => Math.max(m, c.sort_order), 0) + 10
+
   const startCreateRoot = () => {
     setCreating(true)
     setEditing(null)
@@ -180,6 +202,8 @@ export function StorePage() {
     setDescription('')
     setStatus(1)
     setParentId('')
+    setIcon('')
+    setSortOrder(nextSort(''))
     setError('')
     setOk('')
   }
@@ -191,6 +215,8 @@ export function StorePage() {
     setDescription('')
     setStatus(1)
     setParentId(parent.id)
+    setIcon('')
+    setSortOrder(nextSort(parent.id))
     setError('')
     setOk('')
   }
@@ -202,6 +228,8 @@ export function StorePage() {
     setDescription(c.description)
     setStatus(c.status)
     setParentId(c.parent_id || '')
+    setIcon(c.icon || '')
+    setSortOrder(c.sort_order)
     setError('')
     setOk('')
   }
@@ -214,8 +242,9 @@ export function StorePage() {
     const body = {
       title: title.trim(),
       description,
+      icon,
       status,
-      sort_order: editing?.sort_order ?? 0,
+      sort_order: sortOrder,
       parent_id: parentId || undefined,
       clear_parent: !parentId && !!editing,
     }
@@ -223,6 +252,7 @@ export function StorePage() {
       ? await post<StoreCat>('/v1/admin/store-categories', {
           title: body.title,
           description: body.description,
+          icon: body.icon,
           status: body.status,
           sort_order: body.sort_order,
           parent_id: body.parent_id,
@@ -379,6 +409,39 @@ export function StorePage() {
                   <option value={1}>Active</option>
                   <option value={0}>Inactive</option>
                 </select>
+                <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>
+                  Active top categories appear as boxes on every user's profile; inactive ones are hidden everywhere.
+                </span>
+              </label>
+
+              {!parentId ? (
+                <label className="field-label">
+                  Profile icon
+                  <select value={icon} onChange={(e) => setIcon(e.target.value)} style={selectStyle}>
+                    {CATEGORY_ICONS.map(([v, label]) => (
+                      <option key={v || 'auto'} value={v}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>
+                    Drawn on this category's box on the profile. Auto picks from the item type inside.
+                  </span>
+                </label>
+              ) : null}
+
+              <label className="field-label">
+                Order
+                <input
+                  type="number"
+                  value={sortOrder}
+                  onChange={(e) => setSortOrder(Number(e.target.value) || 0)}
+                  style={{ ...selectStyle, cursor: 'text' }}
+                  aria-label="Sort order"
+                />
+                <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>
+                  Lower comes first, on the profile and in the shop.
+                </span>
               </label>
 
               <div className="form-actions">

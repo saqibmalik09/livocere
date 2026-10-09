@@ -1,5 +1,6 @@
 package app.xani.feature.create
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
+import app.xani.core.isolate.runFeature
 import app.xani.core.lens.Lens
 import app.xani.core.lens.LensCatalog
 import app.xani.core.lens.LensTray
@@ -62,6 +64,7 @@ import app.xani.ui.vector.VShape
 import app.xani.ui.vector.VectorCanvas
 import app.xani.ui.vector.stroke
 import app.xani.feature.call.MessageMark
+import app.xani.feature.call.ModeratorMark
 import app.xani.feature.call.MoreMark
 import app.xani.feature.call.PkArena
 import app.xani.feature.call.PkIncomingCard
@@ -197,6 +200,8 @@ internal fun CreateLiveRoom(
     var chatUser by remember { mutableStateOf<LivePersonData?>(null) }
     var reactLine by remember { mutableStateOf<LiveChatData?>(null) }
     var modsSheet by remember { mutableStateOf(false) }
+    // The close button asks before it ends the room.
+    var exitSheet by remember { mutableStateOf(false) }
     // Viewers' hearts, floating over the chat as they land.
     val hearts = rememberLiveHearts()
     val pk = live?.pk
@@ -247,12 +252,12 @@ internal fun CreateLiveRoom(
     val rewardLine = if (onAir) rewardHudText(copy, rewardEl, elapsed * 1000L) else null
     val rewardToast = rememberRewardToasts(live = onAir)
 
-    BackHandler(enabled = peopleSheet || giftSheet || stickerSheet || coHostSheet || seatsSheet || pkSheet || toolsMenu || stagePerson != null || composing || lensOpen) {
+    BackHandler(enabled = peopleSheet || giftSheet || stickerSheet || coHostSheet || seatsSheet || pkSheet || toolsMenu || exitSheet || stagePerson != null || composing || lensOpen) {
         if (toolsMenu) toolsMenu = false
         else if (lensOpen) lensOpen = false
         else {
             peopleSheet = false; giftSheet = false; stickerSheet = false; coHostSheet = false; seatsSheet = false; pkSheet = false
-            stagePerson = null; composing = false
+            stagePerson = null; composing = false; exitSheet = false
         }
     }
 
@@ -393,7 +398,14 @@ internal fun CreateLiveRoom(
                         .clip(CircleShape)
                         .background(pill)
                         .border(1.dp, pillBorder, CircleShape)
-                        .pressable(onClick = { LiveSession.endLive() }),
+                        // A live room is never closed by one stray tap: the
+                        // sheet asks first, and offers the background instead.
+                        // Before the server has a room there is nothing to end.
+                        .pressable(
+                            onClick = {
+                                if ((live?.roomId ?: 0L) != 0L) exitSheet = true else LiveSession.endLive()
+                            },
+                        ),
                     contentAlignment = Alignment.Center,
                 ) { CreateIco.Close(ink, rdp(14)) }
             }
@@ -435,25 +447,23 @@ internal fun CreateLiveRoom(
                         XaniText(formatViewers(likes.toInt()), Type.LabelBold, color = ink, fontSizeOverride = 11f)
                     }
                 }
-                // Moderators: who helps run the room.
-                Spacer(Modifier.width(rdp(6)))
-                Box(
-                    Modifier
-                        .size(rdp(28))
-                        .clip(CircleShape)
-                        .background(pill)
-                        .border(1.dp, pillBorder, CircleShape)
-                        .pressable(onClick = { if ((live?.roomId ?: 0L) != 0L) modsSheet = true }),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    VectorCanvas(
-                        shapes = listOf(
-                            VShape.D("M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6z", stroke(ink, 1.8f)),
-                            VShape.D("M9 12l2 2 4-4", stroke(ink, 1.8f)),
-                        ),
-                        viewport = 24f,
-                        modifier = Modifier.size(rdp(14)),
-                    )
+                // Moderators: who helps run the room. Video keeps this behind
+                // the "…", beside the co-host rules, so the picture is not
+                // covered by chrome; audio has no overflow card, so the shield
+                // stays inline there.
+                if (!config.isVideo) {
+                    Spacer(Modifier.width(rdp(6)))
+                    Box(
+                        Modifier
+                            .size(rdp(28))
+                            .clip(CircleShape)
+                            .background(pill)
+                            .border(1.dp, pillBorder, CircleShape)
+                            .pressable(onClick = { if ((live?.roomId ?: 0L) != 0L) modsSheet = true }),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ModeratorMark(ink, rdp(14))
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 if (config.isVideo) {
@@ -525,16 +535,6 @@ internal fun CreateLiveRoom(
                             onReject = { LiveSession.decideStage(it, "reject") },
                         )
                     }
-                    // Co-hosts, top-right: 1 2 3 4 and "…" for the rest.
-                    Row(Modifier.fillMaxWidth().padding(horizontal = rdp(14), vertical = rdp(6))) {
-                        Spacer(Modifier.weight(1f))
-                        CoHostRail(
-                            stage = stage,
-                            mediaRev = live?.mediaRev ?: 0,
-                            onTile = { stagePerson = it },
-                            onMore = { coHostSheet = true },
-                        )
-                    }
                 }
             } else {
                 // The seats: host top-left, then 1…n in a 5–6 column grid.
@@ -557,6 +557,23 @@ internal fun CreateLiveRoom(
             if (config.isVideo) Spacer(Modifier.weight(1f))
 
             if (!composing) LiveHeartsLayer(hearts, Modifier.fillMaxWidth().height(rdp(96)))
+
+            // Co-hosts: 1 2 3 4 down the right edge, the last tile just above
+            // the chat, so they sit opposite the comments rather than over my
+            // own picture. Below the weighted spacer, so the stack rides the
+            // bottom cluster and stays where it is as the room fills.
+            if (config.isVideo && !(inPk && pk != null) && stage.guests.isNotEmpty()) {
+                CoHostRail(
+                    stage = stage,
+                    mediaRev = live?.mediaRev ?: 0,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .padding(horizontal = rdp(14))
+                        .padding(bottom = rdp(6)),
+                    onTile = { stagePerson = it },
+                    onMore = { coHostSheet = true },
+                )
+            }
 
             LazyColumn(
                 state = listState,
@@ -750,6 +767,9 @@ internal fun CreateLiveRoom(
                     roomId = id,
                     viewers = live?.viewers ?: 0L,
                     copy = copy,
+                    // Their card takes the list's place: the host can gift or
+                    // moderate the person they tapped without leaving the room.
+                    onUser = { peopleSheet = false; chatUser = it },
                     onClose = { peopleSheet = false },
                 )
             }
@@ -829,6 +849,15 @@ internal fun CreateLiveRoom(
         }
         if (modsSheet) LiveModeratorsSheet(copy = copy, onClose = { modsSheet = false })
 
+        if (exitSheet) {
+            LiveHostExitSheet(
+                copy = copy,
+                onMinimize = { exitSheet = false; minimizeHost(ctx as? Activity) },
+                onEndLive = { exitSheet = false; LiveSession.endLive() },
+                onClose = { exitSheet = false },
+            )
+        }
+
         // Overflow for the video bar's secondary tools: a tap-away scrim and a
         // small card anchored above the "…" — not a full sheet, so a quick pick
         // (sticker, game, beauty, PK) is one tap and a tap outside closes it.
@@ -867,6 +896,14 @@ internal fun CreateLiveRoom(
                         toolsMenu = false
                         if ((live?.roomId ?: 0L) != 0L) pkSheet = true
                     }) { PkMark(Color.White, rdp(20)) }
+                } else if (pk?.fighting == true) {
+                    // The same door out of the fight that the arena's chip is,
+                    // in the place the host already looks for PK. Either side
+                    // may stop it, so this is on both hosts' menus.
+                    LiveToolMenuItem(label = copy.t(Copy.PkEnd), onClick = {
+                        toolsMenu = false
+                        LiveSession.endPk()
+                    }) { PkMark(Color.White, rdp(20)) }
                 }
                 Box(Modifier.fillMaxWidth().padding(horizontal = rdp(12), vertical = rdp(4)).height(1.dp).background(Color.White.copy(alpha = 0.1f)))
                 // Co-host rules: toggles stay open so the host sees the new state.
@@ -884,6 +921,12 @@ internal fun CreateLiveRoom(
                     on = guestCam,
                     onClick = { if ((live?.roomId ?: 0L) != 0L) LiveSession.setGuestCam(!guestCam) },
                 ) { CreateIco.Cam(Color.White, rdp(18), off = !guestCam) }
+                // Who helps run the room: alongside the co-host rules rather
+                // than on the broadcast's top bar.
+                LiveToolMenuItem(label = copy.t(Copy.LiveModerators), onClick = {
+                    toolsMenu = false
+                    if ((live?.roomId ?: 0L) != 0L) modsSheet = true
+                }) { ModeratorMark(Color.White, rdp(20)) }
                 Box(Modifier.fillMaxWidth().padding(horizontal = rdp(12), vertical = rdp(4)).height(1.dp).background(Color.White.copy(alpha = 0.1f)))
                 LiveToolMenuItem(label = copy.t(Copy.LiveShare), onClick = {
                     val id = live?.roomId ?: 0L
@@ -1190,6 +1233,130 @@ private fun LiveToolMenuItem(
             )
         }
     }
+}
+
+/**
+ * What the close button opens. Ending a live is irreversible — the room shuts
+ * for every viewer and the clock stops — so one misplaced tap must not do it.
+ * Minimize is the real alternative, not a softener: the foreground service
+ * owns capture, so the broadcast carries on while the host uses the phone.
+ */
+@Composable
+private fun LiveHostExitSheet(
+    copy: Copy,
+    onMinimize: () -> Unit,
+    onEndLive: () -> Unit,
+    onClose: () -> Unit,
+) {
+    LiveSheet(onClose = onClose, background = SolidColor(Color(0xFF17112B))) { close ->
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = rdp(18))
+                .padding(top = rdp(6), bottom = rdp(28)),
+        ) {
+            XaniText(
+                copy.t(Copy.LiveHostExitTitle),
+                Type.LabelBold,
+                color = Color.White,
+                fontSizeOverride = 17f,
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(bottom = rdp(16)),
+            )
+            HostExitOption(
+                title = copy.t(Copy.LiveMinimize),
+                sub = copy.t(Copy.LiveHostMinimizeSub),
+                tint = Color(0xFFB794F6),
+                // Straight to the handler, not through the slide-out: the task
+                // leaves the foreground on this tap and a half-run animation
+                // would still be on screen when the host comes back.
+                onClick = onMinimize,
+            ) {
+                VectorCanvas(
+                    shapes = listOf(
+                        VShape.D(
+                            "M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3",
+                            stroke(Color(0xFFB794F6), 1.9f),
+                        ),
+                    ),
+                    viewport = 24f,
+                    modifier = Modifier.size(rdp(20)),
+                )
+            }
+            Spacer(Modifier.height(rdp(10)))
+            HostExitOption(
+                title = copy.t(Copy.LiveHostEnd),
+                sub = copy.t(Copy.LiveHostEndSub),
+                tint = Color(0xFFEF4444),
+                onClick = onEndLive,
+            ) {
+                VectorCanvas(
+                    shapes = listOf(
+                        VShape.Line(18f, 6f, 6f, 18f, stroke(Color(0xFFEF4444), 2f)),
+                        VShape.Line(6f, 6f, 18f, 18f, stroke(Color(0xFFEF4444), 2f)),
+                    ),
+                    viewport = 24f,
+                    modifier = Modifier.size(rdp(20)),
+                )
+            }
+            XaniText(
+                copy.t(Copy.LiveHostStay),
+                Type.LabelBold,
+                color = Color.White.copy(alpha = 0.6f),
+                fontSizeOverride = 14f,
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(top = rdp(14))
+                    .pressable(onClick = { close() })
+                    .padding(rdp(8)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun HostExitOption(
+    title: String,
+    sub: String,
+    tint: Color,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(rdp(16)))
+            .background(tint.copy(alpha = 0.1f))
+            .border(1.dp, tint.copy(alpha = 0.22f), RoundedCornerShape(rdp(16)))
+            .pressable(onClick = onClick)
+            .padding(horizontal = rdp(16), vertical = rdp(14)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(rdp(14)),
+    ) {
+        Box(Modifier.size(rdp(28)), contentAlignment = Alignment.Center) { icon() }
+        Column(Modifier.weight(1f)) {
+            XaniText(title, Type.LabelBold, color = tint, fontSizeOverride = 15f)
+            XaniText(
+                sub,
+                Type.Caption,
+                color = Color.White.copy(alpha = 0.55f),
+                fontSizeOverride = 12f,
+                modifier = Modifier.padding(top = rdp(2)),
+            )
+        }
+    }
+}
+
+/**
+ * Minimize: the task goes to the background, the room does not close.
+ * LiveHostService owns capture and the heartbeat, so the broadcast carries on
+ * and this screen is still here — same room, same clock — when the host
+ * returns. Not a dialog dismissal: without it the only way off this screen
+ * ends the live for everyone watching.
+ */
+private fun minimizeHost(host: Activity?) {
+    if (host != null) runFeature(false) { host.moveTaskToBack(true) }
 }
 
 private fun formatViewers(n: Int): String =

@@ -215,6 +215,13 @@ data class PkData(
     val showingResult: Boolean get() = phase == "result"
     val draw: Boolean get() = showingResult && winnerId == 0L
 
+    /**
+     * The opponent closed their own live, so the battle is over but this room
+     * is still on air. A local phase, never one the server sends: it holds the
+     * arena long enough to say the other side left.
+     */
+    val opponentLeft: Boolean get() = phase == PhaseLeft
+
     fun sideFor(hostId: Long): PkSideData? = when (hostId) {
         left.host.id -> left
         right.host.id -> right
@@ -228,6 +235,8 @@ data class PkData(
     }
 
     companion object {
+        const val PhaseLeft = "left"
+
         fun from(json: JSONObject) = PkData(
             id = json.id("id"),
             phase = json.str("phase", "fighting"),
@@ -304,6 +313,12 @@ data class StageMemberData(
     val muted: Boolean,
     val satAtMs: Long,
     val coins: Long,
+    /**
+     * This person is publishing their camera. Their own choice, never the
+     * host's: it stays false until they turn it on, so a tile draws the
+     * profile picture and not a stranger's room.
+     */
+    val cam: Boolean = false,
 ) {
     companion object {
         fun from(json: JSONObject) = StageMemberData(
@@ -312,6 +327,7 @@ data class StageMemberData(
             muted = json.bool("muted"),
             satAtMs = json.long("sat_at_ms"),
             coins = json.long("coins"),
+            cam = json.bool("cam"),
         )
     }
 }
@@ -839,6 +855,13 @@ class CallApi internal constructor(private val api: ApiClient) {
     suspend fun stageMute(roomId: Long, muted: Boolean): ApiResponse<Unit> =
         api.post("/v1/live/rooms/$roomId/stage/mute", jsonOf("muted" to muted), authenticated = true)
 
+    /**
+     * My own camera state for my co-host tile. Refused while the host keeps
+     * co-host cameras closed, so the tile and the SFU never disagree.
+     */
+    suspend fun stageCam(roomId: Long, on: Boolean): ApiResponse<Unit> =
+        api.post("/v1/live/rooms/$roomId/stage/cam", jsonOf("on" to on), authenticated = true)
+
     // ─── hearts · reactions · moderation ─────────────────────────────────────
 
     /** [n] hearts tapped since the last call; the reply is the room total. */
@@ -903,6 +926,14 @@ class CallApi internal constructor(private val api: ApiClient) {
 
     suspend fun pkDecline(inviteId: Long): ApiResponse<Unit> =
         api.post("/v1/live/pk/decline", jsonOf("invite_id" to inviteId.toString()), authenticated = true)
+
+    /**
+     * A subscribe-only seat in the opponent's SFU room, for anyone inside
+     * [roomId] while a battle is on. This is how the other half of a PK
+     * reaches a phone: one extra subscription, no second camera capture.
+     */
+    suspend fun pkWatchSeat(roomId: Long): ApiResponse<RoomJoinData> =
+        api.post("/v1/live/rooms/$roomId/pk/seat", JSONObject(), authenticated = true) { RoomJoinData.from(it) }
 
     suspend fun pkEnd(roomId: Long): ApiResponse<Unit> =
         api.post("/v1/live/rooms/$roomId/pk/end", JSONObject(), authenticated = true)

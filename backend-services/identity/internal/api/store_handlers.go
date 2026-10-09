@@ -37,6 +37,7 @@ func (h *handlers) storeCategoryCreate(w http.ResponseWriter, r *http.Request, _
 	var req struct {
 		Title       string `json:"title"`
 		Description string `json:"description"`
+		Icon        string `json:"icon"`
 		Status      int16  `json:"status"`
 		SortOrder   int    `json:"sort_order"`
 		ParentID    string `json:"parent_id"`
@@ -54,7 +55,7 @@ func (h *handlers) storeCategoryCreate(w http.ResponseWriter, r *http.Request, _
 		}
 		parent = &id
 	}
-	c, err := h.store.CreateStoreCategory(r.Context(), h.ids(), parent, req.Title, req.Description, req.Status, req.SortOrder)
+	c, err := h.store.CreateStoreCategory(r.Context(), h.ids(), parent, req.Title, req.Description, req.Icon, req.Status, req.SortOrder)
 	if err != nil {
 		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_category", err.Error()))
 		return
@@ -71,6 +72,7 @@ func (h *handlers) storeCategoryUpdate(w http.ResponseWriter, r *http.Request, _
 	var req struct {
 		Title       string `json:"title"`
 		Description string `json:"description"`
+		Icon        string `json:"icon"`
 		Status      int16  `json:"status"`
 		SortOrder   int    `json:"sort_order"`
 		ParentID    string `json:"parent_id"`
@@ -89,7 +91,7 @@ func (h *handlers) storeCategoryUpdate(w http.ResponseWriter, r *http.Request, _
 		}
 		parent = &pid
 	}
-	c, err := h.store.UpdateStoreCategory(r.Context(), id, parent, req.ClearParent, req.Title, req.Description, req.Status, req.SortOrder)
+	c, err := h.store.UpdateStoreCategory(r.Context(), id, parent, req.ClearParent, req.Title, req.Description, req.Icon, req.Status, req.SortOrder)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			httpx.WriteError(w, httpx.E(http.StatusNotFound, "not_found", "Category not found."))

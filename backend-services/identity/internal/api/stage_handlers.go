@@ -196,3 +196,25 @@ func (h *handlers) liveStageMute(w http.ResponseWriter, r *http.Request, p princ
 	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", nil)
 }
+
+// liveStageCam: my own camera state for my co-host tile. Body: {"on": bool}.
+// Mine only — the host allows cameras, it never turns one on.
+func (h *handlers) liveStageCam(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		On bool `json:"on"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if err := h.live.SetStageCam(p.UserID, id, req.On); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", nil)
+}

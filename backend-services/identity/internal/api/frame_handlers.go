@@ -121,7 +121,7 @@ func frameView(f store.UserFrame, now time.Time) map[string]any {
 		"id": strconv.FormatInt(f.ID, 10), "item_id": strconv.FormatInt(f.ItemID, 10),
 		"user_id": strconv.FormatInt(f.UserID, 10), "kind": f.Kind, "source": f.Source,
 		"price_paid": f.PricePaid, "days": f.Days, "active": f.Active,
-		"created_at": f.CreatedAt, "expired": f.Expired(now),
+		"created_at": f.CreatedAt, "created_at_ms": f.CreatedAt.UnixMilli(), "expired": f.Expired(now),
 		"item_title": f.ItemTitle, "preview_key": f.PreviewKey,
 		"asset_key": f.AssetKey, "asset_mime": f.AssetMime,
 	}
@@ -133,11 +133,27 @@ func frameView(f store.UserFrame, now time.Time) map[string]any {
 		v["username"] = f.Username
 		v["full_name"] = f.FullName
 	}
-	if f.CategoryTitle != "" {
+	if f.CategoryID != 0 {
 		v["category_id"] = strconv.FormatInt(f.CategoryID, 10)
+	}
+	if f.CategoryTitle != "" {
 		v["category_title"] = f.CategoryTitle
 	}
 	return v
+}
+
+// storeShelf: GET /v1/store/shelf — the profile's category boxes: every
+// active top-level category in admin order with what is for sale there and
+// what the caller already owns (worn / parked / expired / newest), plus the
+// free-items summary. Small by construction; the app caches it and repaints
+// from cache.
+func (h *handlers) storeShelf(w http.ResponseWriter, r *http.Request, p principal) {
+	shelf, err := h.store.StoreShelf(r.Context(), p.UserID, time.Now())
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", shelf)
 }
 
 // myFrames: GET /v1/me/frames — everything owned: active first, then owned,

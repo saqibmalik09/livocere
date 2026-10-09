@@ -605,20 +605,6 @@ internal fun LiveViewerScreen(
                             },
                         )
                     }
-                } else if (stage.guests.isNotEmpty()) {
-                    // Co-hosts, under the host's name: 1 2 3 4 left → right and
-                    // "…" for the rest. Nothing else lives on this row, so the
-                    // tiles never sit on the stats or the action chrome.
-                    CoHostRail(
-                        stage = stage,
-                        mediaRev = session.mediaRev,
-                        horizontal = true,
-                        modifier = Modifier
-                            .align(Alignment.Start)
-                            .padding(horizontal = rdp(14), vertical = rdp(6)),
-                        onTile = { stagePerson = it },
-                        onMore = { coHostSheet = true },
-                    )
                 }
             }
             StageNotices(copy, Modifier.align(Alignment.CenterHorizontally).padding(top = rdp(4)))
@@ -629,6 +615,26 @@ internal fun LiveViewerScreen(
             // keyboard has room without pushing the field out of view.
             if (!composing) {
                 LiveHeartsLayer(hearts, Modifier.fillMaxWidth().height(rdp(120)))
+            }
+
+            // Co-hosts: 1 2 3 4 on the far side from the comments, directly
+            // above them. Below the weighted spacer, so the row rides the
+            // bottom cluster with the chat and the action bar and keeps its
+            // place as the room fills, instead of sitting over the picture.
+            if (session != null && !session.over && !audioRoom &&
+                !(inPk && pk != null) && stage.guests.isNotEmpty()
+            ) {
+                CoHostRail(
+                    stage = stage,
+                    mediaRev = session.mediaRev,
+                    horizontal = true,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .padding(horizontal = rdp(14))
+                        .padding(bottom = rdp(8)),
+                    onTile = { stagePerson = it },
+                    onMore = { coHostSheet = true },
+                )
             }
 
             // Chat — real room lines from the session. A keyed lazy list that
@@ -892,6 +898,8 @@ internal fun LiveViewerScreen(
                 roomId = stream.roomId,
                 viewers = viewerCount,
                 copy = copy,
+                // Their card takes the list's place, still inside the room.
+                onUser = { peopleSheet = false; chatUser = it },
                 onClose = { peopleSheet = false },
             )
         }
