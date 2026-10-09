@@ -190,8 +190,14 @@ internal fun ProfileEditScreen(
                             .padding(horizontal = rdp(14), vertical = rdp(10)),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        // The public link base is the dashboard's web host from
+                        // /v1/config, never a hardcoded domain: a white-label
+                        // deployment serves its profiles from its own site. The
+                        // build's slug form shows only until config has answered.
+                        val dynamicLink = MediaConfig.profileLink(username)
+                        val displayLink = dynamicLink.ifEmpty { "${brand.slug}.app/@$username" }
                         XaniText(
-                            "${brand.slug}.app/@$username",
+                            displayLink,
                             Type.Caption,
                             color = ProfileTokens.Sub,
                             fontSizeOverride = 13f,
@@ -201,15 +207,23 @@ internal fun ProfileEditScreen(
                             Modifier
                                 .size(rdp(32))
                                 .pressable(onClick = {
-                                    val cm = context.getSystemService(ClipboardManager::class.java)
-                                    cm?.setPrimaryClip(
-                                        ClipData.newPlainText(
-                                            "link",
-                                            "${brand.slug}.app/@$username",
-                                        ),
-                                    )
-                                    copied = true
                                     scope.launch {
+                                        // Copy the real link. If config has not
+                                        // landed yet, pull it once, then fall back
+                                        // to the display form only if still absent.
+                                        var link = MediaConfig.profileLink(username)
+                                        if (link.isEmpty()) {
+                                            MediaConfig.refresh()
+                                            link = MediaConfig.profileLink(username)
+                                        }
+                                        val cm = context.getSystemService(ClipboardManager::class.java)
+                                        cm?.setPrimaryClip(
+                                            ClipData.newPlainText(
+                                                "link",
+                                                link.ifEmpty { "${brand.slug}.app/@$username" },
+                                            ),
+                                        )
+                                        copied = true
                                         delay(1800)
                                         copied = false
                                     }

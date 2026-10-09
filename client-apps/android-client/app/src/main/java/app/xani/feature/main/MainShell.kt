@@ -112,8 +112,19 @@ fun MainShell() {
     // and are the fallback when the current tab is revoked while the app is open.
     val canHome = can(Perm.HomeView)
     val canInbox = can(Perm.InboxView)
+    // `can` is a @Composable (it reads the session state), so every one of these
+    // must be called on every recomposition, in the same order. Folding them
+    // into a `&&`/`||` expression would short-circuit the later calls the moment
+    // an earlier permission turns false — which is exactly what happens when the
+    // last account logs out and access drops to none. That skipped call corrupts
+    // the composition slot table ("Boolean cannot be cast to MutableState") and
+    // takes the app down instead of landing on the sign-in screen. Read each
+    // permission into its own value first, then combine the plain booleans.
+    val canCreateTab = can(Perm.CreateUse)
+    val canPost = can(Perm.PostCreate)
+    val canGoLive = can(Perm.GoLive)
     // Create needs at least one usable lane, or the tab would open empty.
-    val canCreate = can(Perm.CreateUse) && (can(Perm.PostCreate) || can(Perm.GoLive))
+    val canCreate = canCreateTab && (canPost || canGoLive)
     val fallbackTab = if (canHome) MainTab.Home else MainTab.Games
     LaunchedEffect(canHome, canCreate, canInbox) {
         val blocked = (tab == MainTab.Home && !canHome) ||
