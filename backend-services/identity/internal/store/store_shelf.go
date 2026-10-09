@@ -185,12 +185,10 @@ func (s *Store) StoreShelf(ctx context.Context, userID int64, now time.Time) (Sh
 
 	list := make([]ShelfCategory, 0, len(order))
 	for _, id := range order {
-		sc := out[id]
-		// An empty category is admin scaffolding, not a shelf a user can open.
-		if sc.Items == 0 && sc.Owned == 0 && sc.Expired == 0 {
-			continue
-		}
-		list = append(list, *sc)
+		// Every active top-level category is a box, items in it or not: the
+		// admin's Active toggle is the visibility switch, and a just-created
+		// "VIP" must not stay invisible until its first item lands.
+		list = append(list, *out[id])
 	}
 	sort.SliceStable(list, func(i, j int) bool {
 		if list[i].SortOrder != list[j].SortOrder {

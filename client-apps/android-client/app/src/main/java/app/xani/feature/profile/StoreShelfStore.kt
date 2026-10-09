@@ -188,10 +188,12 @@ internal object StoreShelfStore {
         }
         val list = catalog.categories
             .filter { it.parentId == 0L }
-            .mapNotNull { cat ->
-                val c = counts[cat.id] ?: return@mapNotNull null
-                // An empty category is admin scaffolding, not a shelf to open.
-                if (c.items == 0 && c.owned == 0 && c.expired == 0) return@mapNotNull null
+            .map { cat ->
+                // Every active top-level category gets its box, items in it or
+                // not — the admin's Active toggle is the visibility switch, and
+                // a just-created "VIP" must not stay invisible until its first
+                // item lands. An empty box opens an honest empty listing.
+                val c = counts[cat.id] ?: Counts()
                 val kind = c.kinds.maxWithOrNull(
                     compareBy<Map.Entry<String, Int>> { it.value }.thenByDescending { it.key },
                 )?.key.orEmpty()

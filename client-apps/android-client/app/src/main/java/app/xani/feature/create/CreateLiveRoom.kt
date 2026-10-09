@@ -742,7 +742,7 @@ internal fun CreateLiveRoom(
         }
 
         // Gifts landing in the room, over the picture and chrome.
-        GiftOverlay(state = giftOverlay, copy = copy)
+        GiftOverlay(state = giftOverlay, copy = copy, onUser = { chatUser = it })
 
         // A live-time reward just landed: one toast per ledger row, over the chrome.
         rewardToast?.let { t ->

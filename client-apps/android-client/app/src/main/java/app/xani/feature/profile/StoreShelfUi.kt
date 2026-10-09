@@ -54,6 +54,18 @@ internal data class StoreScope(
     }
 }
 
+/** "VIP" → vip, "Frames" → frame, "Entry" → entrance: the box icon when the admin picked none. */
+private fun iconFromTitle(title: String): String = when (title.trim().lowercase().trimEnd('s')) {
+    "vip" -> "vip"
+    "frame" -> "frame"
+    "badge" -> "badge"
+    "entry", "entrance" -> "entrance"
+    "bubble" -> "bubble"
+    "crown" -> "crown"
+    "gift" -> "gift"
+    else -> ""
+}
+
 /** A box turned "new" when something landed inside it this recently. */
 private const val NEW_WINDOW_MS = 48 * 3_600_000L
 
@@ -71,13 +83,17 @@ private const val EXPIRING_SOON_MS = 3 * 86_400_000L
 internal fun StoreShelfRow(copy: Copy, shelf: StoreShelfData, now: Long, onOpen: (StoreScope) -> Unit) {
     val boxes = ArrayList<@Composable (Modifier) -> Unit>(shelf.categories.size + 1)
     for (c in shelf.categories) {
+        // A box with no admin icon and nothing inside to infer a kind from
+        // still usually names one in its title ("VIP", "Frames"): a brand-new
+        // category draws its own glyph, not the generic bag.
+        val icon = c.icon.ifEmpty { c.kind }.ifEmpty { iconFromTitle(c.title) }
         boxes += { m ->
             StoreBox(
                 title = c.title,
-                icon = c.icon.ifEmpty { c.kind },
+                icon = icon,
                 state = shelfState(c, now),
                 modifier = m,
-                onClick = { onOpen(StoreScope(c.id, c.title, c.icon.ifEmpty { c.kind })) },
+                onClick = { onOpen(StoreScope(c.id, c.title, icon)) },
             )
         }
     }

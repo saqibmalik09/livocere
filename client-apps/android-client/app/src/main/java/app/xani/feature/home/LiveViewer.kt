@@ -831,7 +831,7 @@ internal fun LiveViewerScreen(
         }
 
         // Gifts landing in the room — over the video and chrome, under the sheets.
-        GiftOverlay(state = giftOverlay, copy = copy)
+        GiftOverlay(state = giftOverlay, copy = copy, onUser = { chatUser = it })
 
         // Someone with an entrance effect walking in — same layer as gifts.
         EntranceOverlay(roomId = stream.roomId, copy = copy)

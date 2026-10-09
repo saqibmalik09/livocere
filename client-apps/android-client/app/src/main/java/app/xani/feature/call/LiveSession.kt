@@ -618,6 +618,9 @@ object LiveSession {
                         if (ev.roomId == (_state.value?.roomId ?: 0L) && ev.entranceUrl.isNotEmpty()) {
                             _entrances.tryEmit(ev)
                         }
+                        // Every walk-in is also a chat line, effect or not —
+                        // the whole room (host included) sees who arrived.
+                        noteEnter(ev.user, ev.roomId, ev.atMs)
                     }
                     "live_room" -> noteRoomCoins(data.long("gift_coins", -1L), data.long("gift_diamonds", -1L))
                     // A game win somewhere on the platform. My own is dropped:
@@ -1347,6 +1350,34 @@ object LiveSession {
     }
 
     /**
+     * Someone walked in: one "entered" line in chat for the whole room. Fed by
+     * the server's enter chat line AND the live_enter frame (an older server
+     * may only send the latter), so the newest copy replaces any earlier line
+     * for the same person instead of stacking duplicates.
+     */
+    private fun noteEnter(user: LivePersonData, roomId: Long, atMs: Long) {
+        if (user.id == 0L || roomId == 0L) return
+        val ui = _state.value ?: return
+        if (ui.roomId != roomId) return
+        val at = if (atMs > 0) atMs else System.currentTimeMillis()
+        val line = LiveChatData(
+            // Negative = provisional (the server's copy replaces it); the user
+            // bits keep two same-millisecond arrivals from sharing a list key.
+            id = -((at shl 10) or (user.id and 1023L)).coerceAtLeast(1L),
+            roomId = roomId,
+            clientId = "",
+            user = user,
+            text = "",
+            atMs = at,
+            event = "enter",
+        )
+        update {
+            val rest = it.chat.filterNot { m -> m.event == "enter" && m.user.id == user.id }
+            it.copy(chat = (rest + line).takeLast(LiveUi.ChatCap))
+        }
+    }
+
+    /**
      * "I entered the room", built locally at join. Negative id: it can never
      * collide with a server line, and marks it as the provisional copy the
      * streamed one (with my gifting level on it) is allowed to replace.
@@ -1398,11 +1429,11 @@ object LiveSession {
             }
             is CallEvent.LiveChat -> if (e.message.roomId == ui.roomId) {
                 update {
-                    // The streamed copy of my own walk-in supersedes the one
-                    // this device worded at join (negative id), so the room
-                    // never says I entered twice.
-                    val base = if (e.message.event == "enter" && e.message.user.id == ProfileStore.currentUserId) {
-                        it.chat.filterNot { m -> m.id < 0 && m.event == "enter" }
+                    // The server's enter line supersedes any provisional copy
+                    // (my own worded at join, or one synthesized off the
+                    // live_enter frame), so nobody's arrival prints twice.
+                    val base = if (e.message.event == "enter") {
+                        it.chat.filterNot { m -> m.event == "enter" && m.user.id == e.message.user.id }
                     } else it.chat
                     it.copy(chat = base.settle(e.message))
                 }
@@ -1476,10 +1507,15 @@ object LiveSession {
             // this room OR one landing while the room id is still unknown (the
             // join/start reply in flight — the host's own entrance on go-live
             // races the start reply) is buffered; the overlay filters by room.
-            is CallEvent.LiveEnter -> if (e.enter.entranceUrl.isNotEmpty() &&
-                (ui.roomId == 0L || e.enter.roomId == ui.roomId)
-            ) {
-                _entrances.tryEmit(e.enter)
+            is CallEvent.LiveEnter -> {
+                if (e.enter.entranceUrl.isNotEmpty() &&
+                    (ui.roomId == 0L || e.enter.roomId == ui.roomId)
+                ) {
+                    _entrances.tryEmit(e.enter)
+                }
+                // The same frame also words the arrival in chat; noteEnter
+                // replaces any copy the room stream already delivered.
+                noteEnter(e.enter.user, e.enter.roomId, e.enter.atMs)
             }
             else -> Unit
         }
