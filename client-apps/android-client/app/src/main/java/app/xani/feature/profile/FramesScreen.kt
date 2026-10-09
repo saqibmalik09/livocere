@@ -112,9 +112,16 @@ internal fun FramesScreen(copy: Copy, scope: StoreScope = StoreScope.All, onBack
         when {
             scope.free -> owned.filter { it.isFree }
             scope.categoryId == 0L -> owned
-            else -> owned.filter { o ->
-                val cat = if (o.categoryId != 0L) o.categoryId else (itemCat[o.itemId] ?: 0L)
-                cat in catIds
+            else -> {
+                // A free grant (signup / role / admin) may name no category and
+                // no shop item. It still belongs somewhere: the box whose shop
+                // sells its kind — a free frame under Frame, a free badge under
+                // Badge — where it shows with its FREE tag.
+                val kindsHere = catalog.items.filter { it.categoryId in catIds }.map { it.kind }.toSet()
+                owned.filter { o ->
+                    val cat = if (o.categoryId != 0L) o.categoryId else (itemCat[o.itemId] ?: 0L)
+                    cat in catIds || (cat == 0L && o.isFree && o.kind in kindsHere)
+                }
             }
         }
     }

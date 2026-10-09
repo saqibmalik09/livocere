@@ -417,21 +417,9 @@ internal fun LiveViewerScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(rdp(10)),
             ) {
-                Box(
-                    Modifier
-                        .size(rdp(36))
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.5f))
-                        .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-                        .pressable(onClick = { exitSheet = true }),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    VectorCanvas(
-                        shapes = listOf(VShape.D("M10 3L5 8L10 13", stroke(Color.White, 2f))),
-                        viewport = 16f,
-                        modifier = Modifier.size(rdp(16)),
-                    )
-                }
+                // No back chevron here: the "…" button at the end of the row
+                // (and the system back) opens the same exit sheet, so the bar
+                // is just the host pill, the room's size, and the dots.
                 // Host pill — the host's profile, not the broadcast title.
                 // Tapping it opens the host card.
                 Row(

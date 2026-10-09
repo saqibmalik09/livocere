@@ -8,10 +8,15 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,8 +35,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -59,6 +66,7 @@ import app.xani.feature.notify.PushRouter
 import app.xani.feature.profile.PersonProfileScreen
 import app.xani.feature.profile.ProfileScreen
 import app.xani.feature.profile.ProfileStore
+import app.xani.feature.social.PersonAvatar
 import app.xani.feature.social.PersonRouter
 import app.xani.feature.roles.RolesRouter
 import app.xani.feature.support.SupportRouter
@@ -73,6 +81,7 @@ import app.xani.ui.theme.Colors
 import app.xani.ui.theme.Dark
 import app.xani.ui.theme.MatchWindowTo
 import app.xani.ui.theme.SystemBarIcons
+import kotlin.math.roundToInt
 
 /**
  * Five-tab shell. Visited tabs stay composed on mid/high devices so switching
@@ -378,9 +387,10 @@ fun MainShell() {
 }
 
 /**
- * The minimized broadcast, floating over every tab: a pulsing LIVE pill with
- * the room's viewer count. The broadcast itself never stopped — its pane is
- * still composed — so the tap is a tab switch, not a rebuild.
+ * The minimized broadcast, floating over every tab as the same draggable
+ * mini-card a viewer gets: the host's picture under a pulsing LIVE chip,
+ * their name and the room's size below. The broadcast itself never stopped —
+ * its pane is still composed — so the tap is a tab switch, not a rebuild.
  */
 @Composable
 private fun HostLiveCard(
@@ -389,36 +399,79 @@ private fun HostLiveCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val me by ProfileStore.state.collectAsState()
+    var offX by remember { mutableStateOf(0f) }
+    var offY by remember { mutableStateOf(0f) }
     val pulse by rememberInfiniteTransition(label = "live-pulse").animateFloat(
         initialValue = 1f,
         targetValue = 0.35f,
         animationSpec = infiniteRepeatable(tween(850), RepeatMode.Reverse),
         label = "live-dot",
     )
-    Row(
+    Column(
         modifier
-            .clip(RoundedCornerShape(rdp(22)))
-            .background(Color(0xF017112B))
-            .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.55f), RoundedCornerShape(rdp(22)))
-            .pressable(pressedScale = 0.95f, onClick = onClick)
-            .padding(horizontal = rdp(14), vertical = rdp(10)),
-        verticalAlignment = Alignment.CenterVertically,
+            .offset { IntOffset(offX.roundToInt(), offY.roundToInt()) }
+            .width(rdp(140))
+            .clip(RoundedCornerShape(rdp(14)))
+            .background(Brush.linearGradient(listOf(Color(0xFF1A0836), Color(0xFF2D0F5C))))
+            .border(1.5.dp, Color(0xFFEF4444).copy(alpha = 0.55f), RoundedCornerShape(rdp(14)))
+            .pointerInput(Unit) {
+                detectDragGestures { change, drag ->
+                    change.consume()
+                    offX += drag.x
+                    offY += drag.y
+                }
+            }
+            .pressable(onClick = onClick),
     ) {
         Box(
             Modifier
-                .size(rdp(8))
-                .clip(CircleShape)
-                .background(Color(0xFFEF4444).copy(alpha = pulse)),
-        )
-        Spacer(Modifier.width(rdp(6)))
-        XaniText(copy.t(Copy.LiveBadge), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
-        Spacer(Modifier.width(rdp(8)))
-        XaniText(
-            compactCount(viewers),
-            Type.LabelBold,
-            color = Color.White.copy(alpha = 0.75f),
-            fontSizeOverride = 12f,
-        )
+                .fillMaxWidth()
+                .height(rdp(80))
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0x8C8B5CF6), Color(0x66EC4899)),
+                    ),
+                ),
+        ) {
+            Box(Modifier.align(Alignment.Center)) {
+                PersonAvatar(ProfileStore.currentUserId, me.displayName, me.avatarUrl, rdp(38))
+            }
+            Row(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = rdp(7), top = rdp(6))
+                    .clip(RoundedCornerShape(rdp(8)))
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .padding(horizontal = rdp(6), vertical = rdp(2)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(rdp(4)),
+            ) {
+                Box(
+                    Modifier
+                        .size(rdp(7))
+                        .clip(CircleShape)
+                        .background(Color(0xFFEF4444).copy(alpha = pulse)),
+                )
+                XaniText(copy.t(Copy.LiveBadge), Type.LabelBold, color = Color.White, fontSizeOverride = 9f)
+            }
+        }
+        Column(Modifier.padding(horizontal = rdp(8), vertical = rdp(6))) {
+            XaniText(
+                me.displayName.ifBlank { me.username },
+                Type.LabelBold,
+                color = Color.White,
+                fontSizeOverride = 11f,
+                maxLines = 1,
+            )
+            XaniText(
+                copy.t(Copy.LiveWatching, "n" to compactCount(viewers)),
+                Type.Caption,
+                color = Color.White.copy(alpha = 0.5f),
+                fontSizeOverride = 10f,
+                maxLines = 1,
+            )
+        }
     }
 }
 

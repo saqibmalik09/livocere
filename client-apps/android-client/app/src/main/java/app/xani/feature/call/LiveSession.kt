@@ -489,6 +489,12 @@ object LiveSession {
                     mods = if (data.mod) it.mods + ProfileStore.currentUserId else it.mods,
                 ).synced(data.room)
             }
+            // My own arrival, worded on this device: the server's enter line
+            // fans out on the room stream, which I may subscribe to a beat too
+            // late to catch my own walk-in — so the line everyone else sees is
+            // put on my screen here. The streamed copy (which carries my
+            // levels) replaces it when it lands.
+            update { it.copy(chat = (it.chat + selfEnterLine(roomId)).takeLast(LiveUi.ChatCap)) }
             // Walked into a fight already in progress: the other half comes
             // from the opponent's room, the same seat the hosts use.
             if (data.room.pk != null) openPkWatch(roomId)
@@ -1340,6 +1346,36 @@ object LiveSession {
         }
     }
 
+    /**
+     * "I entered the room", built locally at join. Negative id: it can never
+     * collide with a server line, and marks it as the provisional copy the
+     * streamed one (with my gifting level on it) is allowed to replace.
+     */
+    private fun selfEnterLine(roomId: Long): LiveChatData {
+        val me = ProfileStore.state.value
+        val myFrame = FrameStore.frames.value[ProfileStore.currentUserId]
+        val myBadge = FrameStore.badges.value[ProfileStore.currentUserId]
+        return LiveChatData(
+            id = -System.currentTimeMillis(),
+            roomId = roomId,
+            clientId = "",
+            user = LivePersonData(
+                id = ProfileStore.currentUserId,
+                username = me.username,
+                fullName = me.displayName,
+                avatarUrl = me.avatarUrl,
+                role = "viewer",
+                frameUrl = myFrame?.url.orEmpty(),
+                frameMime = myFrame?.mime.orEmpty(),
+                badgeUrl = myBadge?.url.orEmpty(),
+                badgeMime = myBadge?.mime.orEmpty(),
+            ),
+            text = "",
+            atMs = System.currentTimeMillis(),
+            event = "enter",
+        )
+    }
+
     fun localView(context: Context): View? = runFeature(null) { room?.localView(context) }
 
     /** Host's stream for SFU viewers/guests; null on the HLS path. */
@@ -1361,7 +1397,15 @@ object LiveSession {
                 update { it.copy(hostAway = e.away, room = it.room.copy(hostAway = e.away)) }
             }
             is CallEvent.LiveChat -> if (e.message.roomId == ui.roomId) {
-                update { it.copy(chat = it.chat.settle(e.message)) }
+                update {
+                    // The streamed copy of my own walk-in supersedes the one
+                    // this device worded at join (negative id), so the room
+                    // never says I entered twice.
+                    val base = if (e.message.event == "enter" && e.message.user.id == ProfileStore.currentUserId) {
+                        it.chat.filterNot { m -> m.id < 0 && m.event == "enter" }
+                    } else it.chat
+                    it.copy(chat = base.settle(e.message))
+                }
             }
             is CallEvent.LiveEnded -> if (e.roomId == ui.roomId && ui.phase != LivePhase.Ended) {
                 stopMedia()

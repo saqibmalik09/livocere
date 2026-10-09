@@ -81,24 +81,8 @@ internal fun StoreShelfRow(copy: Copy, shelf: StoreShelfData, now: Long, onOpen:
             )
         }
     }
-    if (shelf.bonus.available) {
-        val b = shelf.bonus
-        boxes += { m ->
-            StoreBox(
-                title = copy.t(Copy.StoreFree),
-                icon = "free",
-                state = when {
-                    b.latestMs > 0L && now - b.latestMs < NEW_WINDOW_MS && b.owned > 0 -> ShelfState.New
-                    b.active > 0 -> ShelfState.Active
-                    b.owned > 0 -> ShelfState.Owned
-                    b.expired > 0 -> ShelfState.Expired
-                    else -> ShelfState.Free
-                },
-                modifier = m,
-                onClick = { onOpen(StoreScope(0L, copy.t(Copy.StoreFree), "free", free = true)) },
-            )
-        }
-    }
+    // No separate Free box: a free item sits inside its own category's
+    // "My …" tab wearing a FREE tag, the same place a bought one lives.
     BoxRow(boxes, top = rdp(14))
 }
 
