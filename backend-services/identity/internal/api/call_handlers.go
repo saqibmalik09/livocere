@@ -412,6 +412,29 @@ func (h *handlers) liveEnd(w http.ResponseWriter, r *http.Request, p principal) 
 	httpx.WriteJSON(w, http.StatusOK, "Live ended.", map[string]any{"summary": sum})
 }
 
+// liveStyle: the host repaints the room's banner colour mid-broadcast.
+// Body: {"tint": "#RRGGBB"}. The room's wash, every viewer's backdrop and
+// the Live tab's card all follow from the one live_style frame.
+func (h *handlers) liveStyle(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		Tint string `json:"tint"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if err := h.live.SetStyle(r.Context(), p.UserID, id, req.Tint); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Background updated.", nil)
+}
+
 // liveGuest: host invites a viewer to publish. Body: {"user_id"}.
 func (h *handlers) liveGuest(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)

@@ -835,6 +835,14 @@ class CallApi internal constructor(private val api: ApiClient) {
             )
         }
 
+    /**
+     * Host repaints the room's banner colour mid-broadcast. The server fans a
+     * `live_style` frame to the room and refreshes the Live tab's card — one
+     * pick moves every surface.
+     */
+    suspend fun liveStyle(roomId: Long, tint: String): ApiResponse<Unit> =
+        api.post("/v1/live/rooms/$roomId/style", jsonOf("tint" to tint), authenticated = true) { }
+
     // ─── stage: co-hosts (video) and seats (audio) ───────────────────────────
 
     suspend fun stage(roomId: Long): ApiResponse<StageData> =

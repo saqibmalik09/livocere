@@ -40,3 +40,12 @@ func (s *Store) SetLiveRoomStage(ctx context.Context, id int64, seats int, reque
 		id, seats, requests)
 	return err
 }
+
+// SetLiveRoomTint persists a mid-broadcast banner repaint so a restart
+// restores the colour the host picked, not the one they started with.
+func (s *Store) SetLiveRoomTint(ctx context.Context, id int64, tint string) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE live_rooms SET tint = $2 WHERE id = $1 AND ended_at IS NULL`,
+		id, tint)
+	return err
+}

@@ -90,6 +90,13 @@ data class LiveUi(
      * device's own Reconnecting — the viewer is fine, the host is not.
      */
     val hostAway: Boolean = false,
+    /**
+     * The host repainted the room mid-broadcast (`live_style`). Until then
+     * the host's own audio room keeps the setup wash it started on — the
+     * default look never moves under them; a pick swaps it for the tinted
+     * premium wash in [room].tint.
+     */
+    val styled: Boolean = false,
     /** Bounded room chat; newest last. Never grows past [ChatCap]. */
     val chat: List<LiveChatData> = emptyList(),
     /** Coins gifted into this room so far (the senders' spend). */
@@ -660,6 +667,14 @@ object LiveSession {
                         val on = data.bool("mod")
                         if (who != 0L) update { it.copy(mods = if (on) it.mods + who else it.mods - who) }
                     }
+                    // The host repainted the room: wash, viewer backdrops and
+                    // the listing card all move from this one frame.
+                    "live_style" -> if (data.id("room_id") == roomId) {
+                        val tint = data.str("tint")
+                        if (tint.isNotEmpty()) {
+                            update { it.copy(room = it.room.copy(tint = tint), styled = true) }
+                        }
+                    }
                     "live_stage" -> {
                         val st = StageData.from(data)
                         if (st.roomId == roomId) scope.launch { runFeature(Unit) { onStage(st) } }
@@ -889,6 +904,27 @@ object LiveSession {
     }
 
     /** Host: open or close co-host requests (video). */
+    /**
+     * Host picks a new background colour mid-broadcast. Optimistic: the
+     * host's own wash moves on the tap; the server's `live_style` frame
+     * carries it to every viewer and the Live tab. A refusal rolls the
+     * host's wash back so they see the pick did not land.
+     */
+    fun setStyle(tint: String) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over || tint.isEmpty()) return
+        val before = ui.room.tint to ui.styled
+        update { it.copy(room = it.room.copy(tint = tint), styled = true) }
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.liveStyle(ui.roomId, tint)
+            if (mine != session) return@launch
+            if (r.value == null) {
+                update { it.copy(room = it.room.copy(tint = before.first), styled = before.second) }
+            }
+        }
+    }
+
     fun setStageRequests(open: Boolean) {
         val ui = _state.value ?: return
         if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over) return

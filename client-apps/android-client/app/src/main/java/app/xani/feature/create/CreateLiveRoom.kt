@@ -56,9 +56,11 @@ import app.xani.feature.call.LivePhase
 import app.xani.feature.call.LiveSession
 import app.xani.feature.call.LiveUi
 import app.xani.feature.call.LiveUserSheet
+import app.xani.feature.call.LiveWash
 import app.xani.feature.call.rememberLiveHearts
 import app.xani.ui.vector.VShape
 import app.xani.ui.vector.VectorCanvas
+import app.xani.ui.vector.fill
 import app.xani.ui.vector.stroke
 import app.xani.feature.call.MessageMark
 import app.xani.feature.call.ModeratorMark
@@ -86,8 +88,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.xani.feature.games.LiveGamesOverlay
 import app.xani.feature.games.rememberLiveGamesState
@@ -190,6 +195,8 @@ internal fun CreateLiveRoom(
     // Overflow menu for the video bar's secondary tools (stickers, games,
     // beauty, PK) so the bar never overflows on narrow phones.
     var toolsMenu by remember { mutableStateOf(false) }
+    // Audio: the host's mid-broadcast background pick (premium tinted washes).
+    var styleSheet by remember { mutableStateOf(false) }
     var stagePerson by remember { mutableStateOf<StageMemberData?>(null) }
     // Who the gift sheet opens on (a seat tap → gift that person).
     var giftTo by remember { mutableStateOf(0L) }
@@ -250,21 +257,36 @@ internal fun CreateLiveRoom(
     val rewardLine = if (onAir) rewardHudText(copy, rewardEl, elapsed * 1000L) else null
     val rewardToast = rememberRewardToasts(live = onAir)
 
-    BackHandler(enabled = peopleSheet || giftSheet || stickerSheet || coHostSheet || seatsSheet || pkSheet || toolsMenu || exitSheet || stagePerson != null || composing || lensOpen) {
+    BackHandler(enabled = peopleSheet || giftSheet || stickerSheet || coHostSheet || seatsSheet || pkSheet || toolsMenu || styleSheet || exitSheet || stagePerson != null || composing || lensOpen) {
         if (toolsMenu) toolsMenu = false
         else if (lensOpen) lensOpen = false
         else {
             peopleSheet = false; giftSheet = false; stickerSheet = false; coHostSheet = false; seatsSheet = false; pkSheet = false
-            stagePerson = null; composing = false; exitSheet = false
+            stagePerson = null; composing = false; exitSheet = false; styleSheet = false
         }
     }
 
+    // A repaint while live swaps the setup wash for the premium tinted one —
+    // the same gradient every viewer sees — and flips the HUD to its dark
+    // variants so chat, pills and gift banners keep their contrast. Until the
+    // host picks, the default look stays exactly as it always was. A tint
+    // that differs from the go-live pick counts as styled too, so a resumed
+    // session (minimize, process restart) keeps the look the room already has.
+    val styledTint = if (config.isVideo) null else live?.let { l ->
+        l.room.tint.takeIf { l.styled || !it.equals(hexOf(config.bannerTint), ignoreCase = true) }
+    }?.let(LiveWash::parse)
     Box(
         Modifier
             .fillMaxSize()
             .then(
-                if (config.isVideo) Modifier.background(Color.Black)
-                else Modifier.background(CreateTokens.LiveSetupWash),
+                when {
+                    config.isVideo -> Modifier.background(Color.Black)
+                    styledTint != null -> Modifier.drawWithCache {
+                        val brush = LiveWash.brush(styledTint, size.width, size.height)
+                        onDrawBehind { drawRect(brush) }
+                    }
+                    else -> Modifier.background(CreateTokens.LiveSetupWash)
+                },
             ),
     ) {
         if (config.isVideo && camOn && !over && !inPk) {
@@ -290,8 +312,10 @@ internal fun CreateLiveRoom(
             }
         }
 
-        // Figma HUD theming: audio rooms sit on the light lavender wash, video on camera.
-        val light = !config.isVideo
+        // Figma HUD theming: audio rooms sit on the light lavender wash, video
+        // on camera. A repainted audio room sits on the dark tinted wash, so
+        // its chrome uses the dark (video) variants.
+        val light = !config.isVideo && styledTint == null
         val pill = if (light) Color.White.copy(alpha = 0.72f) else CreateTokens.LivePill
         val pillBorder = if (light) CreateTokens.LiveBorder else Color.White.copy(alpha = 0.14f)
         val ink = if (light) CreateTokens.LiveInk else Color.White
@@ -723,8 +747,8 @@ internal fun CreateLiveRoom(
                                 modifier = Modifier.size(rdp(18)),
                             )
                         }
-                        // "…": seats grow from here while live.
-                        LiveTool(active = true, onClick = { if ((live?.roomId ?: 0L) != 0L) seatsSheet = true }) {
+                        // "…": seats and the background pick live here.
+                        LiveTool(active = toolsMenu, onClick = { toolsMenu = !toolsMenu }) {
                             MoreMark(Color.White, rdp(18))
                         }
                         // End the room from the bar, red, like a call.
@@ -810,6 +834,47 @@ internal fun CreateLiveRoom(
             )
         }
 
+        // Audio background: the twelve premium washes, each swatch drawn as
+        // the gradient it would paint. A pick repaints this room for everyone
+        // in it and the Live tab's card follows on the directory frame.
+        if (styleSheet) {
+            LiveSheet(onClose = { styleSheet = false }, background = SolidColor(Color(0xFF17112B))) { _ ->
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = rdp(20)).padding(bottom = rdp(28)),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    XaniText(copy.t(Copy.CreateBackground), Type.LabelBold, color = Color.White, fontSizeOverride = 16f)
+                    val current = live?.room?.tint.orEmpty()
+                    Column(Modifier.padding(top = rdp(16)), verticalArrangement = Arrangement.spacedBy(rdp(10))) {
+                        LiveWash.Palette.chunked(4).forEach { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(rdp(10))) {
+                                row.forEach { argb ->
+                                    val hex = hexOf(argb)
+                                    val on = current.equals(hex, ignoreCase = true)
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .height(rdp(52))
+                                            .clip(RoundedCornerShape(rdp(12)))
+                                            .background(Brush.linearGradient(LiveWash.colors(Color(argb))))
+                                            .border(
+                                                if (on) rdp(2) else rdp(1),
+                                                if (on) Color.White else Color.White.copy(alpha = 0.14f),
+                                                RoundedCornerShape(rdp(12)),
+                                            )
+                                            .pressable(pressedScale = 0.94f) {
+                                                LiveSession.setStyle(hex)
+                                                styleSheet = false
+                                            },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (pkSheet) {
             val id = live?.roomId ?: 0L
             if (id != 0L) {
@@ -854,6 +919,38 @@ internal fun CreateLiveRoom(
                 onEndLive = { exitSheet = false; LiveSession.endLive() },
                 onClose = { exitSheet = false },
             )
+        }
+
+        // Audio "…": the same tap-away card as video's, with the audio room's
+        // own tools — repaint the background (premium tinted washes) and grow
+        // the seats.
+        if (toolsMenu && !config.isVideo) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pressable(pressedScale = 1f, onClick = { toolsMenu = false }),
+            )
+            Column(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(end = rdp(14), bottom = rdp(68))
+                    .width(rdp(224))
+                    .clip(RoundedCornerShape(rdp(16)))
+                    .background(Color(0xF017112B))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(rdp(16)))
+                    .padding(vertical = rdp(6)),
+            ) {
+                LiveToolMenuItem(label = copy.t(Copy.CreateBackground), onClick = {
+                    toolsMenu = false
+                    if ((live?.roomId ?: 0L) != 0L) styleSheet = true
+                }) { PaletteGlyph(Color.White, rdp(20)) }
+                LiveToolMenuItem(label = copy.t(Copy.LiveSeatsTitle), onClick = {
+                    toolsMenu = false
+                    if ((live?.roomId ?: 0L) != 0L) seatsSheet = true
+                }) { CreateIco.Users(Color.White, rdp(18)) }
+            }
         }
 
         // Overflow for the video bar's secondary tools: a tap-away scrim and a
@@ -1180,6 +1277,22 @@ private fun SummaryStat(label: String, value: String, modifier: Modifier = Modif
 
 /** `0xFFRRGGBB` banner pick → `#RRGGBB` for the server; the listing paints the same tint. */
 private fun hexOf(argb: Long): String = "#%06X".format(argb and 0xFFFFFFL)
+
+/** Painter's palette, for the audio room's background tool. */
+@Composable
+private fun PaletteGlyph(tint: Color, size: Dp) = VectorCanvas(
+    shapes = listOf(
+        VShape.D(
+            "M12 3a9 9 0 100 18h1.8a2.2 2.2 0 001.55-3.76l-.6-.59a1.5 1.5 0 011.06-2.56H19a3 3 0 003-3C22 6.6 17.5 3 12 3z",
+            stroke(tint, 1.6f),
+        ),
+        VShape.Circle(7.6f, 11.5f, 1.2f, fill(tint)),
+        VShape.Circle(10f, 7.6f, 1.2f, fill(tint)),
+        VShape.Circle(14.4f, 7f, 1.2f, fill(tint)),
+    ),
+    viewport = 24f,
+    modifier = Modifier.size(size),
+)
 
 @Composable
 private fun LiveTool(active: Boolean, onClick: () -> Unit, icon: @Composable () -> Unit) {

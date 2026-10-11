@@ -61,6 +61,7 @@ import app.xani.feature.call.LivePhase
 import app.xani.feature.call.LiveRole
 import app.xani.feature.call.LiveSession
 import app.xani.feature.call.LiveUserSheet
+import app.xani.feature.call.LiveWash
 import app.xani.feature.call.PkArena
 import app.xani.feature.call.RaiseHandMark
 import app.xani.feature.call.StageNotices
@@ -283,7 +284,10 @@ internal fun LiveViewerScreen(
     // stream froze because the phone slept".
     KeepScreenOn()
 
-    val color = Color(stream.color)
+    // The room's current tint wins over the tile's: when the host repaints
+    // mid-broadcast (live_style), this backdrop moves the moment the frame
+    // lands, not on the next listing refresh.
+    val color = LiveWash.parse(session?.room?.tint.orEmpty()) ?: Color(stream.color)
     Box(
         Modifier
             .fillMaxSize()
@@ -292,7 +296,7 @@ internal fun LiveViewerScreen(
                 translationY = swipeY
                 alpha = if (abs(swipeY) > 1f) (1f - abs(swipeY) / (size.height * 0.4f)).coerceAtLeast(0.3f) else 1f
             }
-            .background(Color(0xFF07070F)),
+            .background(LiveWash.Ink),
     ) {
         // Stream canvas: the broadcast when the tile has a room (SFU seat or the
         // CDN playlist, whichever the server handed us), the tinted wash until then.
@@ -300,11 +304,7 @@ internal fun LiveViewerScreen(
             Modifier
                 .fillMaxSize()
                 .drawWithCache {
-                    val brush = Brush.linearGradient(
-                        colors = listOf(color.copy(alpha = 0.75f), Color(0xFF07070F), color.copy(alpha = 0.35f)),
-                        start = Offset.Zero,
-                        end = Offset(size.width, size.height),
-                    )
+                    val brush = LiveWash.brush(color, size.width, size.height)
                     onDrawBehind { drawRect(brush) }
                 },
             contentAlignment = Alignment.Center,

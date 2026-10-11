@@ -69,6 +69,7 @@ import app.xani.core.lens.LensTray
 import app.xani.core.lens.lensTrayScrim
 import app.xani.core.net.RewardEligibility
 import app.xani.core.net.StageData
+import app.xani.feature.call.LiveWash
 import app.xani.feature.call.rememberCallPermissions
 import app.xani.feature.inbox.CameraPreview
 import app.xani.i18n.Copy
@@ -108,9 +109,10 @@ private val TitleSuggestions = listOf(
     "Fan appreciation stream",
 )
 
-private val BannerTints = listOf(
-    0xFF7C3AEDL, 0xFFEC4899L, 0xFF06B6D4L, 0xFFF59E0BL, 0xFF10B981L, 0xFF6366F1L,
-)
+// One palette with the in-room background sheet: the colour picked here is
+// the same swatch the host can move to mid-broadcast, and the first six are
+// the original set so nothing a host knows disappears.
+private val BannerTints: List<Long> = LiveWash.Palette
 
 /**
  * UpdatedFigma Live setup: lavender light form → seat arrange (audio) → live room.

@@ -56,6 +56,7 @@ const (
 	KindDirectory = "live_directory" // Live-tab watchers: room upsert / remove
 	KindHost      = "live_host"      // room: the host went quiet / came back
 	KindChat      = "live_chat"      // room: one chat line
+	KindStyle     = "live_style"     // room: the host repainted the banner tint
 )
 
 const (
@@ -1973,10 +1974,12 @@ func (s *Service) view(r *room) RoomView {
 	r.pmu.Lock()
 	guests := len(r.guests)
 	seats, req := r.seats, r.stageReq
+	// Tint under the lock too: SetStyle repaints it mid-broadcast.
+	cover, tint := r.coverURL, r.tint
 	r.pmu.Unlock()
 	return RoomView{
 		ID: id64(r.id), HostID: id64(r.host), Host: r.hostBrief(), Kind: r.kind, Title: r.title,
-		CoverURL: r.coverURL, Tint: r.tint,
+		CoverURL: cover, Tint: tint,
 		StartedAt: r.started.UTC().Format(time.RFC3339Nano), StartedAtMs: r.started.UnixMilli(),
 		DurationSeconds: int64(time.Since(r.started) / time.Second),
 		Viewers: r.viewers.Load(), PeakViewers: r.peak.Load(), Guests: guests, Live: !r.ended.Load(),
@@ -1984,6 +1987,47 @@ func (s *Service) view(r *room) RoomView {
 		GiftCoins: r.giftCoins.Load(), GiftDiamonds: r.giftDiamonds.Load(), Seats: seats, Requests: req,
 		Pk: s.pkOf(r),
 	}
+}
+
+// SetStyle repaints the room's banner tint mid-broadcast. One pick moves
+// every surface together: the room stream gets a live_style frame (the
+// audio room's wash and every viewer's backdrop), and the Live tab's card
+// follows through the directory. The palette is client-side; the server
+// only holds the invariant that a tint is a real colour — sanitizeTint
+// refuses anything else, so a hostile value can never reach a renderer.
+func (s *Service) SetStyle(ctx context.Context, host, roomID int64, tint string) error {
+	r := s.get(roomID)
+	if r == nil || r.ended.Load() {
+		return errGone()
+	}
+	if r.host != host {
+		return httpx.E(http.StatusForbidden, "not_host", "Only the host can change the background.")
+	}
+	t := sanitizeTint(tint)
+	if t == "" {
+		return httpx.E(http.StatusBadRequest, "invalid_tint", "Pick a colour.")
+	}
+	r.pmu.Lock()
+	changed := r.tint != t
+	r.tint = t
+	r.pmu.Unlock()
+	if !changed {
+		return nil // the same swatch tapped twice repaints nothing
+	}
+	// Persist off the caller's path: a DB blip never blocks the repaint the
+	// room already saw — a restart restores the previous look at worst.
+	go func() {
+		wctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := s.st.SetLiveRoomTint(wctx, r.id, t); err != nil {
+			slog.Warn("live: tint write", "room", r.id, "err", err)
+		}
+	}()
+	s.hub.PublishRoom(r.id, live.Event{Kind: KindStyle, Rev: time.Now().UnixMilli(), Data: map[string]any{
+		"room_id": id64(r.id), "tint": t,
+	}})
+	s.directory("upsert", s.view(r))
+	return nil
 }
 
 // hostState tells everyone in the room the host went quiet or came back.
