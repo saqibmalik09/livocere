@@ -69,6 +69,7 @@ import app.xani.feature.call.PkArena
 import app.xani.feature.call.PkIncomingCard
 import app.xani.feature.call.PkInviteSheet
 import app.xani.feature.call.PkMark
+import app.xani.feature.call.SeatLockSheet
 import app.xani.feature.call.SeatsSheet
 import app.xani.feature.call.StageNotices
 import app.xani.feature.call.StagePersonSheet
@@ -197,6 +198,8 @@ internal fun CreateLiveRoom(
     var toolsMenu by remember { mutableStateOf(false) }
     // Audio: the host's mid-broadcast background pick (premium tinted washes).
     var styleSheet by remember { mutableStateOf(false) }
+    // Audio: the empty seat the host tapped — hold it or sweep the row. 0 = closed.
+    var lockSeat by remember { mutableStateOf(0) }
     var stagePerson by remember { mutableStateOf<StageMemberData?>(null) }
     // Who the gift sheet opens on (a seat tap → gift that person).
     var giftTo by remember { mutableStateOf(0L) }
@@ -257,12 +260,12 @@ internal fun CreateLiveRoom(
     val rewardLine = if (onAir) rewardHudText(copy, rewardEl, elapsed * 1000L) else null
     val rewardToast = rememberRewardToasts(live = onAir)
 
-    BackHandler(enabled = peopleSheet || giftSheet || stickerSheet || coHostSheet || seatsSheet || pkSheet || toolsMenu || styleSheet || exitSheet || stagePerson != null || composing || lensOpen) {
+    BackHandler(enabled = peopleSheet || giftSheet || stickerSheet || coHostSheet || seatsSheet || pkSheet || toolsMenu || styleSheet || lockSeat > 0 || exitSheet || stagePerson != null || composing || lensOpen) {
         if (toolsMenu) toolsMenu = false
         else if (lensOpen) lensOpen = false
         else {
             peopleSheet = false; giftSheet = false; stickerSheet = false; coHostSheet = false; seatsSheet = false; pkSheet = false
-            stagePerson = null; composing = false; exitSheet = false; styleSheet = false
+            stagePerson = null; composing = false; exitSheet = false; styleSheet = false; lockSeat = 0
         }
     }
 
@@ -556,7 +559,12 @@ internal fun CreateLiveRoom(
                             .fillMaxWidth()
                             .align(Alignment.TopCenter)
                             .padding(horizontal = rdp(10), vertical = rdp(8)),
-                        onSeat = { _, member -> if (member != null) stagePerson = member },
+                        // A taken seat opens that person; an empty one opens
+                        // the hold sheet (lock it, or lock/unlock the row).
+                        onSeat = { seat, member ->
+                            if (member != null) stagePerson = member
+                            else if (seat > 0) lockSeat = seat
+                        },
                     )
                 }
             }
@@ -792,6 +800,19 @@ internal fun CreateLiveRoom(
                 onPerson = { coHostSheet = false; stagePerson = it },
                 onDrop = { LiveSession.decideStage(it, "drop") },
                 onClose = { coHostSheet = false },
+            )
+        }
+
+        // An empty audio seat the host tapped: hold it for someone, release
+        // it, or lock/unlock the whole row at once.
+        if (lockSeat > 0) {
+            SeatLockSheet(
+                seat = lockSeat,
+                locked = lockSeat in stage.lockedSeats,
+                copy = copy,
+                onLock = { LiveSession.setSeatLock(lockSeat, it) },
+                onLockAll = { LiveSession.setSeatLock(0, it, all = true) },
+                onClose = { lockSeat = 0 },
             )
         }
 

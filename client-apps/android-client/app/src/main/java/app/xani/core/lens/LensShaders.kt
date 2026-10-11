@@ -251,9 +251,13 @@ float skinProb(vec3 c) {
     float y = dot(c, LUMA);
     float cb = 0.564 * (c.b - y) + 0.5;
     float cr = 0.713 * (c.r - y) + 0.5;
-    float m = smoothstep(0.30, 0.38, cb) * (1.0 - smoothstep(0.50, 0.57, cb))
-            * smoothstep(0.51, 0.56, cr) * (1.0 - smoothstep(0.67, 0.74, cr));
-    return clamp(m * 1.35, 0.0, 1.0);
+    // Wider gate + harder clamp than the textbook ranges: under warm or dim
+    // room light half a real face used to fall out of the mask, and a beauty
+    // slider that only half-applies is read as "the filter does nothing".
+    // The face ellipse still bounds it, so hair and walls stay untouched.
+    float m = smoothstep(0.27, 0.36, cb) * (1.0 - smoothstep(0.52, 0.60, cb))
+            * smoothstep(0.49, 0.54, cr) * (1.0 - smoothstep(0.69, 0.77, cr));
+    return clamp(m * 1.7, 0.0, 1.0);
 }
 
 float hash(vec2 p) {
@@ -298,21 +302,38 @@ void main() {
     vec3 col = src;
 
     if (uSmoothAmt > 0.0 || uSharpen > 0.0 || uWhiten > 0.0 || uGlow > 0.0) {
-        vec3 sm = texture(uSmooth, uv).rgb;
+        // Widen the bilateral's reach with four diagonal taps of the half-res
+        // smooth layer: blotches larger than the 7×7 kernel used to survive
+        // every slider position, which read as "the filter is weak". Four
+        // half-res fetches, only while beauty is on.
+        vec2 st = 1.5 / vec2(textureSize(uSmooth, 0));
+        vec3 sm = texture(uSmooth, uv).rgb * 0.4
+                + (texture(uSmooth, uv + vec2( st.x,  st.y)).rgb
+                 + texture(uSmooth, uv + vec2(-st.x,  st.y)).rgb
+                 + texture(uSmooth, uv + vec2( st.x, -st.y)).rgb
+                 + texture(uSmooth, uv + vec2(-st.x, -st.y)).rgb) * 0.15;
         float region = uFaceCount > 0 ? faceMask(uv) : 0.7;
         float skin = region * skinProb(src);
         vec3 hp = src - sm;
         // Smooth the blotch, keep the pore: the bilateral kills mid-scale
         // unevenness, and adding a slice of the fine high-pass back on top is
-        // what separates "clear skin" from the waxy all-blur look.
-        col = mix(src, sm, min(1.0, uSmoothAmt * 1.18) * skin);
-        col += hp * (0.26 * uSmoothAmt * skin);
-        // Clarity: full strength off-skin (hair, eyes, lashes), half on skin —
-        // features stay crisp without resurrecting what was just smoothed.
-        col += hp * uSharpen * (1.5 * (1.0 - skin) + 0.55 * skin);
-        col = mix(col, pow(max(col, vec3(0.0)), vec3(1.0 - 0.40 * uWhiten)), skin);
+        // what separates "clear skin" from the waxy all-blur look. The slice
+        // thins as the slider rises — Porcelain is allowed to be porcelain.
+        col = mix(src, sm, min(1.0, uSmoothAmt * 1.35) * skin);
+        col += hp * ((0.30 - 0.14 * uSmoothAmt) * skin);
+        // Clarity: full strength off-skin (hair, eyes, lashes), reduced on
+        // skin — features pop without resurrecting what was just smoothed.
+        col += hp * uSharpen * (1.8 * (1.0 - skin) + 0.7 * skin);
+        col = mix(col, pow(max(col, vec3(0.0)), vec3(1.0 - 0.52 * uWhiten)), skin);
         float lum = dot(col, LUMA);
-        col += skin * uGlow * 0.14 * smoothstep(0.42, 0.92, lum) * vec3(1.0, 0.93, 0.86);
+        col += skin * uGlow * 0.20 * smoothstep(0.42, 0.92, lum) * vec3(1.0, 0.93, 0.86);
+        // The "camera got better" lift: a gentle S-curve for micro-contrast
+        // and a touch of vibrance, frame-wide, scaled by the preset strength.
+        // This is what makes beauty read as a cleaner sensor, not just blur.
+        float q = clamp(uSmoothAmt * 0.6 + uSharpen * 0.8, 0.0, 1.0);
+        col = mix(col, col * col * (3.0 - 2.0 * col), 0.12 * q);
+        float lq = dot(col, LUMA);
+        col = clamp(mix(vec3(lq), col, 1.0 + 0.18 * q), 0.0, 1.0);
     }
 
     if (uBgMode > 0) {

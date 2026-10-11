@@ -346,6 +346,8 @@ data class StageData(
     val rev: Long,
     /** Video: co-hosts may turn their camera on. Host's choice, default off. */
     val guestCam: Boolean = false,
+    /** Audio seats held by the host/a moderator: nobody can sit on these. */
+    val lockedSeats: Set<Int> = emptySet(),
 ) {
     /** Everyone but the host, by seat. */
     val guests: List<StageMemberData> get() = members.filter { it.seat != 0 }
@@ -365,6 +367,7 @@ data class StageData(
             members = json.objects("members").map(StageMemberData::from).sortedBy { it.seat },
             rev = json.long("rev"),
             guestCam = json.bool("guest_cam"),
+            lockedSeats = json.ints("locked_seats").toSet(),
         )
     }
 }
@@ -857,6 +860,18 @@ class CallApi internal constructor(private val api: ApiClient) {
                 if (requests != null) put("requests", requests)
                 if (guestCam != null) put("guest_cam", guestCam)
             },
+            authenticated = true,
+        ) { StageData.from(it.obj("stage")) }
+
+    /**
+     * Host or moderator holds seats: one seat (`seat`, 1-based) or every
+     * seat (`all`). A lock never ejects a sitting member — it bites once
+     * the seat is empty. Answers the fresh stage to settle at once.
+     */
+    suspend fun stageLock(roomId: Long, seat: Int = 0, locked: Boolean, all: Boolean = false): ApiResponse<StageData> =
+        api.post(
+            "/v1/live/rooms/$roomId/stage/lock",
+            jsonOf("seat" to seat, "locked" to locked, "all" to all),
             authenticated = true,
         ) { StageData.from(it.obj("stage")) }
 

@@ -38,6 +38,14 @@ internal class LensRtcProcessor(
     private var sink: VideoSink? = null
 
     /**
+     * Which camera feeds this processor; written by the room on publish and on
+     * every switch. The mirror preference only ever applies to the selfie
+     * camera — a mirrored rear camera shows the world flipped, which nobody
+     * means by "mirror".
+     */
+    @Volatile var front = true
+
+    /**
      * The host's own renderer. It cannot read the published track: LiveKit
      * feeds track renderers from the capture dispatch, upstream of this
      * processor, so the host would watch an ungraded picture while viewers get
@@ -136,16 +144,20 @@ internal class LensRtcProcessor(
         val st = RendererCommon.convertMatrixFromAndroidGraphicsMatrix(tb.transformMatrix)
         // Clockwise degrees that stand this buffer up, per the capturer.
         val rot = ((frame.rotation % 360) + 360) % 360
+        val state = controller.value
         val src = LensSource(
             tb.textureId,
             oes,
-            // Not mirrored: viewers see the host the way a room would. The
-            // host's own renderer mirrors itself, the way a selfie should.
-            LensMath.sourceMatrix(st, tb.width, tb.height, Portrait, rot, false),
+            // Mirrored on the wire (front camera, unless the host turns it
+            // off): viewers get exactly the picture the host frames in their
+            // own preview. Baking it into the published frame instead of each
+            // renderer is what makes the self-view, the broadcast, and any
+            // server-side recording agree on which side is which.
+            LensMath.sourceMatrix(st, tb.width, tb.height, Portrait, rot, state.mirror && front),
         )
         // A look that fails to render still publishes upright, just ungraded —
         // geometry is not something a filter gets to break.
-        val work = if (controller.value.identity) 0 else runFeature(0) { pipe.render(src, Portrait) }
+        val work = if (state.identity) 0 else runFeature(0) { pipe.render(src, Portrait) }
         val (w, h) = pipe.workSize(Portrait)
         val slot = nextSlot(w, h) ?: return null
         val dst = slot.target ?: return null

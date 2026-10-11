@@ -41,6 +41,15 @@ func (s *Store) SetLiveRoomStage(ctx context.Context, id int64, seats int, reque
 	return err
 }
 
+// SetLiveRoomLocks persists the seat-lock bitmask so a restart restores
+// exactly which seats the host or a moderator held.
+func (s *Store) SetLiveRoomLocks(ctx context.Context, id int64, mask int64) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE live_rooms SET locked_seats = $2 WHERE id = $1 AND ended_at IS NULL`,
+		id, mask)
+	return err
+}
+
 // SetLiveRoomTint persists a mid-broadcast banner repaint so a restart
 // restores the colour the host picked, not the one they started with.
 func (s *Store) SetLiveRoomTint(ctx context.Context, id int64, tint string) error {

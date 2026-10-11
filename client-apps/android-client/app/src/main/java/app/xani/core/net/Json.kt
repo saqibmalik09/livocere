@@ -37,6 +37,11 @@ internal fun JSONObject.objects(key: String): List<JSONObject> {
     return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
 }
 
+internal fun JSONObject.ints(key: String): List<Int> {
+    val array = optJSONArray(key) ?: return emptyList()
+    return List(array.length()) { array.optInt(it) }
+}
+
 /** Builds a request body, skipping nulls so optional fields are simply absent. */
 internal fun jsonOf(vararg pairs: Pair<String, Any?>): JSONObject {
     val json = JSONObject()

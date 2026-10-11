@@ -291,6 +291,10 @@ type room struct {
 	// to co-host (video). pending: who asked, by the moment they did.
 	seats    int
 	stageReq bool
+	// lockedSeats: bitmask of audio seats nobody may sit on (seat n = bit n).
+	// Host or moderator sets it; sitting members are never ejected by a lock —
+	// it holds the seat once they stand. Guarded by pmu.
+	lockedSeats int64
 	// guestCam: video co-hosts may publish their camera. Off by default and
 	// after a restart (fail closed): the host turns it on per room.
 	guestCam  bool
@@ -1521,6 +1525,7 @@ func (s *Service) reload(ctx context.Context) {
 			r.seats = lr.Seats
 		}
 		r.stageReq = lr.StageRequests
+		r.lockedSeats = lr.LockedSeats
 		r.peak.Store(int64(lr.PeakViewers))
 		r.joins.Store(int64(lr.TotalJoins))
 		r.giftCoins.Store(lr.GiftCoins)

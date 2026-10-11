@@ -935,6 +935,26 @@ object LiveSession {
         }
     }
 
+    /**
+     * Host or moderator holds a seat (or, all, the whole row) so nobody can
+     * sit there. Enforced server-side; the stage frame repaints every device,
+     * and the answered view settles this one at once.
+     */
+    fun setSeatLock(seat: Int, locked: Boolean, all: Boolean = false) {
+        val ui = _state.value ?: return
+        if (ui.roomId == 0L || ui.over) return
+        val allowed = ui.role == LiveRole.Host || ProfileStore.currentUserId in ui.mods
+        if (!allowed) return
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.stageLock(ui.roomId, seat = seat, locked = locked, all = all)
+            if (mine != session) return@launch
+            val v = r.value
+            if (v != null) scope.launch { runFeature(Unit) { onStage(v) } }
+            else _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+        }
+    }
+
     fun setStageRequests(open: Boolean) {
         val ui = _state.value ?: return
         if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over) return

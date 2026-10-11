@@ -345,6 +345,7 @@ func New(d Deps) http.Handler {
 	// rare per device (a sit, a mute, a yes); the snapshot rides the room stream.
 	get("/v1/live/rooms/{id}/stage", readLimit, h.authed(h.liveStage))
 	post("/v1/live/rooms/{id}/stage/settings", typeLimit, h.authed(h.liveStageSettings))
+	post("/v1/live/rooms/{id}/stage/lock", typeLimit, h.authed(h.liveStageLock))
 	post("/v1/live/rooms/{id}/stage/request", typeLimit, h.authed(h.liveStageRequest))
 	get("/v1/live/rooms/{id}/stage/requests", readLimit, h.authed(h.liveStageRequests))
 	post("/v1/live/rooms/{id}/stage/decide", typeLimit, h.authed(h.liveStageDecide))

@@ -62,6 +62,8 @@ import app.xani.feature.call.LiveRole
 import app.xani.feature.call.LiveSession
 import app.xani.feature.call.LiveUserSheet
 import app.xani.feature.call.LiveWash
+import app.xani.feature.call.SeatLockSheet
+import app.xani.feature.profile.ProfileStore
 import app.xani.feature.call.PkArena
 import app.xani.feature.call.RaiseHandMark
 import app.xani.feature.call.StageNotices
@@ -182,6 +184,9 @@ internal fun LiveViewerScreen(
     var chatUser by remember { mutableStateOf<LivePersonData?>(null) }
     var reactLine by remember { mutableStateOf<LiveChatData?>(null) }
     var modsSheet by remember { mutableStateOf(false) }
+    // Moderator: the empty audio seat they tapped — hold it, release it, or
+    // sit on it. 0 = closed.
+    var lockSeat by remember { mutableStateOf(0) }
 
     // The broadcast behind this screen. Joining registers presence; the server's
     // audience count and end notice arrive on the stream, so nothing here polls.
@@ -275,6 +280,7 @@ internal fun LiveViewerScreen(
             hostSheet -> hostSheet = false
             composing -> composing = false
             peopleSheet -> peopleSheet = false
+            lockSeat > 0 -> lockSeat = 0
             exitSheet -> exitSheet = false
             else -> exitSheet = true
         }
@@ -587,8 +593,12 @@ internal fun LiveViewerScreen(
                                 .align(Alignment.TopCenter)
                                 .padding(horizontal = rdp(10), vertical = rdp(8)),
                             onSeat = { seat, member ->
+                                val amMod = ProfileStore.currentUserId in session.mods
                                 when {
                                     member != null -> stagePerson = member
+                                    // A moderator's tap opens the hold sheet
+                                    // (sit / lock / sweep); everyone else sits.
+                                    amMod && seat > 0 -> lockSeat = seat
                                     myRole == LiveRole.Viewer -> permissions(false) { LiveSession.takeSeat(seat) }
                                 }
                             },
@@ -881,6 +891,20 @@ internal fun LiveViewerScreen(
             )
         }
         if (modsSheet) LiveModeratorsSheet(copy = copy, onClose = { modsSheet = false })
+
+        // Moderator on an empty audio seat: hold it, sweep the row, or sit
+        // there themselves. The server re-checks the mod badge on every call.
+        if (lockSeat > 0) {
+            SeatLockSheet(
+                seat = lockSeat,
+                locked = lockSeat in stage.lockedSeats,
+                copy = copy,
+                onTake = { val s = lockSeat; permissions(false) { LiveSession.takeSeat(s) } },
+                onLock = { LiveSession.setSeatLock(lockSeat, it) },
+                onLockAll = { LiveSession.setSeatLock(0, it, all = true) },
+                onClose = { lockSeat = 0 },
+            )
+        }
 
         if (peopleSheet && stream.roomId != 0L) {
             LivePeopleSheet(

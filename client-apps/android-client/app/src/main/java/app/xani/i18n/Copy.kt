@@ -518,6 +518,13 @@ class Copy(private val lang: String) {
         const val LiveSeatsTitle = "live.seats_title"
         const val LiveSeatsHint = "live.seats_hint"
         const val LiveSeatsCount = "live.seats_count"
+        const val LiveSeatTitle = "live.seat_title"
+        const val LiveSeatLock = "live.seat_lock"
+        const val LiveSeatUnlock = "live.seat_unlock"
+        const val LiveSeatsLockAll = "live.seats_lock_all"
+        const val LiveSeatsUnlockAll = "live.seats_unlock_all"
+        const val LiveSeatTake = "live.seat_take"
+        const val LiveSeatLocked = "live.seat_locked"
         const val LiveEndCall = "live.end_call"
         const val LiveMore = "live.more"
         const val LiveViewProfile = "live.view_profile"
@@ -1750,6 +1757,13 @@ private val En = mapOf(
     Copy.LiveSeatsTitle to "Seats",
     Copy.LiveSeatsHint to "Add seats while live — nobody has to leave.",
     Copy.LiveSeatsCount to "{n} seats",
+    Copy.LiveSeatTitle to "Seat {n}",
+    Copy.LiveSeatLock to "Lock this seat",
+    Copy.LiveSeatUnlock to "Unlock this seat",
+    Copy.LiveSeatsLockAll to "Lock all seats",
+    Copy.LiveSeatsUnlockAll to "Unlock all seats",
+    Copy.LiveSeatTake to "Take this seat",
+    Copy.LiveSeatLocked to "That seat is locked.",
     Copy.LiveEndCall to "End",
     Copy.LiveMore to "More",
     Copy.LiveViewProfile to "View profile",

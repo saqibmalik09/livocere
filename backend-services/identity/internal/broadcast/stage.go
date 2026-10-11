@@ -92,7 +92,10 @@ type StageView struct {
 	// default off). Off means their seat token can publish the mic only.
 	GuestCam bool          `json:"guest_cam"`
 	Members  []StageMember `json:"members"`
-	Rev      int64         `json:"rev"`
+	// LockedSeats: audio seats nobody may sit on (host/moderator's hold).
+	// A member already on a locked seat stays; the lock bites on the empty one.
+	LockedSeats []int `json:"locked_seats,omitempty"`
+	Rev         int64 `json:"rev"`
 }
 
 // StageRequest is one person waiting for the host's yes.
@@ -551,6 +554,61 @@ func (s *Service) SetStageCam(user, roomID int64, on bool) error {
 	return nil
 }
 
+// SetSeatLock locks or unlocks audio seats so nobody can sit on them — one
+// seat held for a friend, or (all) the whole row while the host talks. Host
+// or moderator only, enforced here; a member already sitting is never
+// ejected by a lock, it bites once the seat is empty. The room learns from
+// the next stage frame; the caller gets the fresh view to settle at once.
+func (s *Service) SetSeatLock(ctx context.Context, user, roomID int64, seatN int, locked, all bool) (StageView, error) {
+	r := s.get(roomID)
+	if r == nil {
+		return StageView{}, errGone()
+	}
+	if r.kind != "audio" {
+		return StageView{}, httpx.E(http.StatusBadRequest, "not_audio", "Only audio rooms have seats to lock.")
+	}
+	if user != r.host && !s.isMod(ctx, r, user) {
+		return StageView{}, httpx.E(http.StatusForbidden, "not_allowed", "Only the host or a moderator can lock seats.")
+	}
+	r.pmu.Lock()
+	before := r.lockedSeats
+	switch {
+	case all && locked:
+		var m int64
+		for i := 1; i < r.seats; i++ {
+			m |= 1 << uint(i)
+		}
+		r.lockedSeats = m
+	case all:
+		r.lockedSeats = 0
+	default:
+		if seatN < 1 || seatN >= r.seats {
+			r.pmu.Unlock()
+			return StageView{}, httpx.E(http.StatusBadRequest, "no_such_seat", "That seat does not exist.")
+		}
+		if locked {
+			r.lockedSeats |= 1 << uint(seatN)
+		} else {
+			r.lockedSeats &^= 1 << uint(seatN)
+		}
+	}
+	mask := r.lockedSeats
+	r.pmu.Unlock()
+	if mask != before {
+		// Persist off the caller's path: a DB blip never blocks the lock the
+		// room already enforces — a restart loses at worst this one change.
+		go func() {
+			wctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if err := s.st.SetLiveRoomLocks(wctx, r.id, mask); err != nil {
+				slog.Warn("live: seat locks write", "room", r.id, "err", err)
+			}
+		}()
+		s.pushStage(r)
+	}
+	return s.stageView(ctx, r), nil
+}
+
 // ─── internals ───────────────────────────────────────────────────────────────
 
 // sit puts user on a seat. want 0 = first free; a video room ignores want and
@@ -580,20 +638,38 @@ func (s *Service) sit(r *room, user int64, want int) (int, error) {
 			r.pmu.Unlock()
 			return 0, httpx.E(http.StatusBadRequest, "no_such_seat", "That seat does not exist.")
 		}
+		// Enforced here, not in the UI: a locked seat refuses everyone
+		// whatever device they tapped from. The host's invite (AcceptStage)
+		// lands on the auto-pick path below, which skips locks the same way.
+		if r.lockedSeats&(1<<uint(want)) != 0 {
+			r.pmu.Unlock()
+			return 0, httpx.E(http.StatusForbidden, "seat_locked", "That seat is locked.")
+		}
 		if _, busy := taken[want]; busy {
 			r.pmu.Unlock()
 			return 0, httpx.E(http.StatusConflict, "seat_taken", "Someone just took that seat.")
 		}
 		n = want
 	} else {
+		sawLocked := false
 		for i := 1; i <= r.stageCap(); i++ {
-			if _, busy := taken[i]; !busy {
-				n = i
-				break
+			if _, busy := taken[i]; busy {
+				continue
 			}
+			if r.kind == "audio" && r.lockedSeats&(1<<uint(i)) != 0 {
+				sawLocked = true
+				continue
+			}
+			n = i
+			break
 		}
 		if n == 0 {
 			r.pmu.Unlock()
+			// Every free seat was a locked one: say so — "full" would send
+			// the person hunting for a seat that is deliberately held.
+			if sawLocked {
+				return 0, httpx.E(http.StatusForbidden, "seat_locked", "The host locked the seats.")
+			}
 			return 0, httpx.E(http.StatusConflict, "stage_full", "The stage is full.")
 		}
 	}
@@ -754,9 +830,16 @@ func (s *Service) stageView(ctx context.Context, r *room) StageView {
 		seats[u] = *st
 	}
 	total, req, hostMuted, guestCam := r.seats, r.stageReq, r.hostMuted, r.guestCam
+	lockMask := r.lockedSeats
 	r.pmu.Unlock()
 	if r.kind != "audio" {
 		total = 1 + maxVideoStage
+	}
+	var locked []int
+	for i := 1; i < total; i++ {
+		if lockMask&(1<<uint(i)) != 0 {
+			locked = append(locked, i)
+		}
 	}
 
 	briefs, err := s.peopleBriefs(ctx, r, ids)
@@ -785,7 +868,8 @@ func (s *Service) stageView(ctx context.Context, r *room) StageView {
 	sort.Slice(members, func(i, j int) bool { return members[i].Seat < members[j].Seat })
 	return StageView{
 		RoomID: id64(r.id), Kind: r.kind, Seats: total, Requests: req, GuestCam: guestCam, Members: members,
-		Rev: time.Now().UnixMilli(),
+		LockedSeats: locked,
+		Rev:         time.Now().UnixMilli(),
 	}
 }
 

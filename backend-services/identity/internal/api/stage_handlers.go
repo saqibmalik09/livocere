@@ -53,6 +53,31 @@ func (h *handlers) liveStageSettings(w http.ResponseWriter, r *http.Request, p p
 	httpx.WriteJSON(w, http.StatusOK, "Saved.", map[string]any{"stage": v})
 }
 
+// liveStageLock: host or moderator holds seats. Body: {"seat": n,
+// "locked": bool} for one seat, or {"all": true, "locked": bool} for the row.
+func (h *handlers) liveStageLock(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		Seat   int  `json:"seat"`
+		Locked bool `json:"locked"`
+		All    bool `json:"all"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	v, err := h.live.SetSeatLock(r.Context(), p.UserID, id, req.Seat, req.Locked, req.All)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Saved.", map[string]any{"stage": v})
+}
+
 // liveStageRequest: a viewer asks to co-host. Body: {"cancel": bool}.
 func (h *handlers) liveStageRequest(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)

@@ -171,6 +171,7 @@ internal class LiveKitRoom(
      */
     private suspend fun publishCamera() {
         val proc = lensProc ?: LensRtcProcessor(appCtx, Lens.live).also { lensProc = it }
+        proc.front = front
         val me = room.localParticipant
         repeat(3) { attempt ->
             if (closed) return

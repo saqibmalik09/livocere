@@ -522,6 +522,59 @@ internal fun SeatsSheet(
     }
 }
 
+/**
+ * Host or moderator tapped an empty audio seat: hold it, release it, or
+ * sweep the whole row. A moderator (never the host) also gets "take this
+ * seat" here, since the tap that used to sit them down now opens this sheet.
+ */
+@Composable
+internal fun SeatLockSheet(
+    seat: Int,
+    locked: Boolean,
+    copy: Copy,
+    /** Sit here (moderators only); null hides the row (the host, or a locked seat). */
+    onTake: (() -> Unit)? = null,
+    onLock: (locked: Boolean) -> Unit,
+    onLockAll: (locked: Boolean) -> Unit,
+    onClose: () -> Unit,
+) {
+    LiveSheet(onClose = onClose, background = SolidColor(Color(0xFF17112B))) { _ ->
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = rdp(20)).padding(bottom = rdp(28)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            XaniText(copy.t(Copy.LiveSeatTitle, "n" to "$seat"), Type.LabelBold, color = Color.White, fontSizeOverride = 16f)
+            Spacer(Modifier.height(rdp(14)))
+            if (onTake != null && !locked) {
+                SeatLockRow("🪑", copy.t(Copy.LiveSeatTake)) { onTake(); onClose() }
+            }
+            SeatLockRow("🔒", copy.t(if (locked) Copy.LiveSeatUnlock else Copy.LiveSeatLock)) {
+                onLock(!locked); onClose()
+            }
+            SeatLockRow("🔐", copy.t(Copy.LiveSeatsLockAll)) { onLockAll(true); onClose() }
+            SeatLockRow("🔓", copy.t(Copy.LiveSeatsUnlockAll)) { onLockAll(false); onClose() }
+        }
+    }
+}
+
+@Composable
+private fun SeatLockRow(glyph: String, label: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(rdp(12)))
+            .background(Color.White.copy(alpha = 0.06f))
+            .pressable(pressedScale = 0.97f, onClick = onClick)
+            .padding(horizontal = rdp(14), vertical = rdp(12)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        XaniText(glyph, Type.Label, fontSizeOverride = 14f)
+        Spacer(Modifier.width(rdp(10)))
+        XaniText(label, Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+    }
+    Spacer(Modifier.height(rdp(8)))
+}
+
 @Composable
 private fun StepButton(glyph: String, enabled: Boolean, onClick: () -> Unit) {
     Box(
@@ -586,6 +639,7 @@ internal fun AudioStage(
                                         light = light,
                                         // A muted mic never waves, whatever the SFU heard last.
                                         speaking = bySeat[seat]?.let { it.user.id in speaking && !it.muted } == true,
+                                        locked = seat in stage.lockedSeats,
                                         onTap = { onSeat(seat, bySeat[seat]) },
                                     )
                                 }
@@ -653,6 +707,8 @@ private fun SeatBox(
     copy: Copy,
     light: Boolean,
     speaking: Boolean = false,
+    /** Held by the host/a moderator: the empty box shows a padlock. */
+    locked: Boolean = false,
     onTap: () -> Unit,
 ) {
     val corner = rdp(14)
@@ -679,7 +735,11 @@ private fun SeatBox(
                 Box(
                     Modifier.size(size * 0.42f).clip(CircleShape).background(if (light) Color(0xFF7C3AED).copy(alpha = 0.12f) else Color.White.copy(alpha = 0.08f)),
                     contentAlignment = Alignment.Center,
-                ) { XaniText("+", Type.LabelBold, color = sub, fontSizeOverride = 18f) }
+                ) {
+                    // The padlock is the whole message: this seat is held.
+                    if (locked) XaniText("🔒", Type.LabelBold, color = sub, fontSizeOverride = 13f)
+                    else XaniText("+", Type.LabelBold, color = sub, fontSizeOverride = 18f)
+                }
                 Spacer(Modifier.height(rdp(4)))
                 XaniText(
                     if (seat == 0) copy.t(Copy.LivePeopleHost) else "$seat",
@@ -829,6 +889,7 @@ internal fun StageNotices(copy: Copy, modifier: Modifier = Modifier) {
                 "stage_denied" -> copy.t(Copy.LiveStageDenied)
                 "host_dropped" -> copy.t(Copy.LiveStageDropped)
                 "stage_full", "seat_taken" -> n.message.ifBlank { copy.t(Copy.LiveStageFull) }
+                "seat_locked" -> n.message.ifBlank { copy.t(Copy.LiveSeatLocked) }
                 "pk_sent" -> copy.t(Copy.PkSentNotice)
                 "pk_declined" -> copy.t(Copy.PkDeclined)
                 "pk_expired" -> copy.t(Copy.PkExpired)
