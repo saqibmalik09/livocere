@@ -97,6 +97,12 @@ data class LiveUi(
      * premium wash in [room].tint.
      */
     val styled: Boolean = false,
+    /**
+     * Who is audibly speaking right now (SFU-measured, local voice included).
+     * The audio stage pulses waves around these seats. Bounded by the stage
+     * size; replaced wholesale on every active-speakers event.
+     */
+    val speaking: Set<Long> = emptySet(),
     /** Bounded room chat; newest last. Never grows past [ChatCap]. */
     val chat: List<LiveChatData> = emptyList(),
     /** Coins gifted into this room so far (the senders' spend). */
@@ -463,6 +469,10 @@ object LiveSession {
                     .synced(data.room)
                     .timed(data.time)
             }
+            // The broadcast's first chat line is the host's own arrival —
+            // worded locally like a viewer's walk-in, so the comments never
+            // open on a blank wall. Negative id: a streamed copy may replace it.
+            update { it.copy(chat = (it.chat + selfEnterLine(data.room.id, role = "host")).takeLast(LiveUi.ChatCap)) }
             // Hosting outlives the screen: the typed foreground service keeps
             // capture alive in the background and names the end if the task
             // is swiped away.
@@ -1462,7 +1472,7 @@ object LiveSession {
      * collide with a server line, and marks it as the provisional copy the
      * streamed one (with my gifting level on it) is allowed to replace.
      */
-    private fun selfEnterLine(roomId: Long): LiveChatData {
+    private fun selfEnterLine(roomId: Long, role: String = "viewer"): LiveChatData {
         val me = ProfileStore.state.value
         val myFrame = FrameStore.frames.value[ProfileStore.currentUserId]
         val myBadge = FrameStore.badges.value[ProfileStore.currentUserId]
@@ -1475,7 +1485,7 @@ object LiveSession {
                 username = me.username,
                 fullName = me.displayName,
                 avatarUrl = me.avatarUrl,
-                role = "viewer",
+                role = role,
                 frameUrl = myFrame?.url.orEmpty(),
                 frameMime = myFrame?.mime.orEmpty(),
                 badgeUrl = myBadge?.url.orEmpty(),
@@ -1795,6 +1805,10 @@ object LiveSession {
                 // exists — re-key or they keep watching the handover gap.
                 override fun onLocalVideo(): Unit = post(mine) {
                     update { it.copy(mediaRev = it.mediaRev + 1) }
+                }
+                // Who is talking — the audio room's seat waves, host included.
+                override fun onActiveSpeakers(userIds: Set<Long>): Unit = post(mine) {
+                    update { if (it.speaking == userIds) it else it.copy(speaking = userIds) }
                 }
             })
         }

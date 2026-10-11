@@ -469,24 +469,9 @@ internal fun CreateLiveRoom(
                         XaniText(formatViewers(likes.toInt()), Type.LabelBold, color = ink, fontSizeOverride = 11f)
                     }
                 }
-                // Moderators: who helps run the room. Video keeps this behind
-                // the "…", beside the co-host rules, so the picture is not
-                // covered by chrome; audio has no overflow card, so the shield
-                // stays inline there.
-                if (!config.isVideo) {
-                    Spacer(Modifier.width(rdp(6)))
-                    Box(
-                        Modifier
-                            .size(rdp(28))
-                            .clip(CircleShape)
-                            .background(pill)
-                            .border(1.dp, pillBorder, CircleShape)
-                            .pressable(onClick = { if ((live?.roomId ?: 0L) != 0L) modsSheet = true }),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        ModeratorMark(ink, rdp(14))
-                    }
-                }
+                // Moderators live behind the "…" on both kinds now — video
+                // beside the co-host rules, audio on its own overflow card —
+                // so the top bar stays uncovered chrome.
                 Spacer(Modifier.weight(1f))
                 if (config.isVideo) {
                     // Co-host request and camera rules live in the "…" menu.
@@ -566,6 +551,7 @@ internal fun CreateLiveRoom(
                         stage = if (stage.seats > 0) stage else stage.copy(seats = config.seats.coerceIn(2, StageData.AudioSeatMax)),
                         copy = copy,
                         light = light,
+                        speaking = live?.speaking ?: emptySet(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.TopCenter)
@@ -731,23 +717,7 @@ internal fun CreateLiveRoom(
                         LiveTool(active = micOn, onClick = { LiveSession.toggleMute() }) {
                             CreateIco.Mic(if (micOn) Color.White else Color.White.copy(alpha = 0.35f), rdp(18), off = !micOn)
                         }
-                        // Share before seats: audio has no tools overflow card.
-                        LiveTool(active = true, onClick = {
-                            val id = live?.roomId ?: 0L
-                            if (id != 0L) LiveShare.share(ctx, scope, copy, brand, id)
-                        }) {
-                            VectorCanvas(
-                                shapes = listOf(
-                                    VShape.D(
-                                        "M4 12v8a2 2 0 002 2h12a2 2 0 002-2v-8M16 6l-4-4-4 4M12 2v13",
-                                        stroke(Color.White, 1.7f),
-                                    ),
-                                ),
-                                viewport = 24f,
-                                modifier = Modifier.size(rdp(18)),
-                            )
-                        }
-                        // "…": seats and the background pick live here.
+                        // "…": background, seats, moderators and share live here.
                         LiveTool(active = toolsMenu, onClick = { toolsMenu = !toolsMenu }) {
                             MoreMark(Color.White, rdp(18))
                         }
@@ -922,8 +892,8 @@ internal fun CreateLiveRoom(
         }
 
         // Audio "…": the same tap-away card as video's, with the audio room's
-        // own tools — repaint the background (premium tinted washes) and grow
-        // the seats.
+        // own tools — repaint the background (premium tinted washes), grow the
+        // seats, run the moderators and share the broadcast.
         if (toolsMenu && !config.isVideo) {
             Box(
                 Modifier
@@ -950,6 +920,28 @@ internal fun CreateLiveRoom(
                     toolsMenu = false
                     if ((live?.roomId ?: 0L) != 0L) seatsSheet = true
                 }) { CreateIco.Users(Color.White, rdp(18)) }
+                LiveToolMenuItem(label = copy.t(Copy.LiveModerators), onClick = {
+                    toolsMenu = false
+                    if ((live?.roomId ?: 0L) != 0L) modsSheet = true
+                }) { ModeratorMark(Color.White, rdp(20)) }
+                Box(Modifier.fillMaxWidth().padding(horizontal = rdp(12), vertical = rdp(4)).height(1.dp).background(Color.White.copy(alpha = 0.1f)))
+                LiveToolMenuItem(label = copy.t(Copy.LiveShare), onClick = {
+                    val id = live?.roomId ?: 0L
+                    if (id == 0L) return@LiveToolMenuItem
+                    toolsMenu = false
+                    LiveShare.share(ctx, scope, copy, brand, id)
+                }) {
+                    VectorCanvas(
+                        shapes = listOf(
+                            VShape.D(
+                                "M4 12v8a2 2 0 002 2h12a2 2 0 002-2v-8M16 6l-4-4-4 4M12 2v13",
+                                stroke(Color.White, 1.7f),
+                            ),
+                        ),
+                        viewport = 24f,
+                        modifier = Modifier.size(rdp(20)),
+                    )
+                }
             }
         }
 

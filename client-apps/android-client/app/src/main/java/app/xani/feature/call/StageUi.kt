@@ -1,5 +1,10 @@
 package app.xani.feature.call
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -544,6 +549,8 @@ internal fun AudioStage(
     copy: Copy,
     modifier: Modifier = Modifier,
     light: Boolean = false,
+    /** Who is audibly speaking right now — their seats pulse waves. */
+    speaking: Set<Long> = emptySet(),
     onSeat: (seat: Int, member: StageMemberData?) -> Unit,
 ) {
     val total = stage.seats.coerceIn(1, StageData.AudioSeatMax)
@@ -577,6 +584,8 @@ internal fun AudioStage(
                                         size = cellW,
                                         copy = copy,
                                         light = light,
+                                        // A muted mic never waves, whatever the SFU heard last.
+                                        speaking = bySeat[seat]?.let { it.user.id in speaking && !it.muted } == true,
                                         onTap = { onSeat(seat, bySeat[seat]) },
                                     )
                                 }
@@ -589,6 +598,41 @@ internal fun AudioStage(
             }
         }
     }
+}
+
+/**
+ * The "this seat is talking" waves: two soft rings swelling out of the
+ * avatar and fading as they go, plus a steady rim so the state reads even
+ * between pulses. The animated value is only read inside the draw pass, so
+ * a room full of talkers re-draws these circles without recomposing the
+ * grid. Green on purpose — it reads as "live voice" on the light wash, the
+ * dark wash and every banner tint alike.
+ */
+@Composable
+private fun SpeakingWaves(modifier: Modifier = Modifier) {
+    val glow = Color(0xFF34D399)
+    val t = rememberInfiniteTransition(label = "speaking").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 1200, easing = LinearEasing)),
+        label = "wave",
+    )
+    Box(
+        modifier.drawBehind {
+            val base = size.minDimension / 2f
+            val reach = base * 0.42f
+            fun ring(p: Float) {
+                drawCircle(
+                    color = glow.copy(alpha = (1f - p) * 0.5f),
+                    radius = base + reach * p,
+                    style = Stroke(width = 2.dp.toPx()),
+                )
+            }
+            ring(t.value)
+            ring((t.value + 0.5f) % 1f)
+            drawCircle(color = glow.copy(alpha = 0.85f), radius = base + 1.dp.toPx(), style = Stroke(width = 1.5.dp.toPx()))
+        },
+    )
 }
 
 /** 6 per row when each cell stays usable; 5 on a narrow phone. */
@@ -608,6 +652,7 @@ private fun SeatBox(
     size: Dp,
     copy: Copy,
     light: Boolean,
+    speaking: Boolean = false,
     onTap: () -> Unit,
 ) {
     val corner = rdp(14)
@@ -657,7 +702,10 @@ private fun SeatBox(
             .pressable(pressedScale = 0.95f, onClick = onTap),
     ) {
         Column(Modifier.fillMaxSize().padding(top = size * 0.16f, start = rdp(3), end = rdp(3)), horizontalAlignment = Alignment.CenterHorizontally) {
-            PersonAvatar(p.id, name, p.avatarUrl, size * 0.56f, frameUrl = p.frameUrl, frameMime = p.frameMime)
+            Box(contentAlignment = Alignment.Center) {
+                if (speaking) SpeakingWaves(Modifier.matchParentSize())
+                PersonAvatar(p.id, name, p.avatarUrl, size * 0.56f, frameUrl = p.frameUrl, frameMime = p.frameMime)
+            }
             Spacer(Modifier.height(rdp(3)))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(2))) {
                 XaniText(name, Type.Micro, color = ink, fontSizeOverride = if (size >= rdp(60)) 10f else 8.5f, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -76,6 +76,13 @@ interface RtcRoom {
         fun onRemoteAudio(userId: Long, present: Boolean) = Unit
 
         /**
+         * Who is audibly speaking right now, this device's own voice included.
+         * The audio room draws its seat waves from this; the SFU computes the
+         * levels, so every device in the room agrees on who is talking.
+         */
+        fun onActiveSpeakers(userIds: Set<Long>) = Unit
+
+        /**
          * Our own camera track was published or replaced. The host's renderer
          * only exists once that track does, and for a broadcast with no remote
          * publishers nothing else fires afterwards — without this the host

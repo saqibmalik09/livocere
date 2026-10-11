@@ -581,6 +581,7 @@ internal fun LiveViewerScreen(
                         AudioStage(
                             stage = stage,
                             copy = copy,
+                            speaking = session.speaking,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .align(Alignment.TopCenter)

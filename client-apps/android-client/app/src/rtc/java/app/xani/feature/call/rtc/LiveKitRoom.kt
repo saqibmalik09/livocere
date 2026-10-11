@@ -233,6 +233,11 @@ internal class LiveKitRoom(
             is RoomEvent.Reconnected -> listener.onLink(RtcLink.Connected)
             is RoomEvent.Disconnected -> if (!closed) listener.onLink(RtcLink.Closed)
             is RoomEvent.ParticipantConnected, is RoomEvent.ParticipantDisconnected -> publishParticipants()
+            // Who is talking, the local voice included — the SFU measures the
+            // levels and tells everyone, so all devices draw the same waves.
+            is RoomEvent.ActiveSpeakersChanged -> listener.onActiveSpeakers(
+                e.speakers.mapNotNull { it.identity?.value?.toLongOrNull() }.toSet(),
+            )
             is RoomEvent.TrackSubscribed -> {
                 // A track that arrives while playback is muted (viewer in the
                 // background, host re-published) must land silent too.
