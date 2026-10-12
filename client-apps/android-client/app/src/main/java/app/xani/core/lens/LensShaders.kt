@@ -164,6 +164,7 @@ uniform float uSlim;
 uniform float uGlow;
 
 uniform int uFaceCount;
+uniform float uFaceFade;
 uniform vec4 uFace[3];
 uniform vec2 uEyeL[3];
 uniform vec2 uEyeR[3];
@@ -240,11 +241,13 @@ float faceMask(vec2 uv) {
     for (int i = 0; i < 3; i++) {
         if (i >= uFaceCount) break;
         vec2 d = (uv - uFace[i].xy) * asp();
-        vec2 r = uFace[i].zw * asp();
+        // Slightly taller than wide so forehead→chin is covered as one face.
+        vec2 r = uFace[i].zw * asp() * vec2(1.02, 1.08);
         float e = length(d / max(r, vec2(1e-4)));
-        m = max(m, 1.0 - smoothstep(0.80, 1.12, e));
+        // Tight feather (~face-relative): stops background spill / trailing oval.
+        m = max(m, 1.0 - smoothstep(0.90, 1.05, e));
     }
-    return m;
+    return m * clamp(uFaceFade, 0.0, 1.0);
 }
 
 float skinProb(vec3 c) {
@@ -312,28 +315,43 @@ void main() {
                  + texture(uSmooth, uv + vec2(-st.x,  st.y)).rgb
                  + texture(uSmooth, uv + vec2( st.x, -st.y)).rgb
                  + texture(uSmooth, uv + vec2(-st.x, -st.y)).rgb) * 0.15;
-        float region = uFaceCount > 0 ? faceMask(uv) : 0.7;
+        // No face → no beauty. A 0.7 full-frame fallback painted a flash when
+        // tracking dropped and fought the trailing oval on motion.
+        float region = uFaceCount > 0 ? faceMask(uv) : 0.0;
         float skin = region * skinProb(src);
         vec3 hp = src - sm;
         // Smooth the blotch, keep the pore: the bilateral kills mid-scale
         // unevenness, and adding a slice of the fine high-pass back on top is
-        // what separates "clear skin" from the waxy all-blur look. The slice
-        // thins as the slider rises — Porcelain is allowed to be porcelain.
-        col = mix(src, sm, min(1.0, uSmoothAmt * 1.35) * skin);
-        col += hp * ((0.30 - 0.14 * uSmoothAmt) * skin);
-        // Clarity: full strength off-skin (hair, eyes, lashes), reduced on
-        // skin — features pop without resurrecting what was just smoothed.
-        col += hp * uSharpen * (1.8 * (1.0 - skin) + 0.7 * skin);
-        col = mix(col, pow(max(col, vec3(0.0)), vec3(1.0 - 0.52 * uWhiten)), skin);
+        // what separates "clear skin" from the waxy all-blur look.
+        col = mix(src, sm, min(1.0, uSmoothAmt * 1.25) * skin);
+        col += hp * ((0.28 - 0.12 * uSmoothAmt) * skin);
+        // Sharpen near eyes (features), not at the soft mask rim — (1-skin)
+        // used to max high-pass exactly where whitening faded → dark rings.
+        float feature = 0.0;
+        for (int i = 0; i < 3; i++) {
+            if (i >= uFaceCount) break;
+            float ie = distance(uEyeL[i] * asp(), uEyeR[i] * asp());
+            float el = length((uv - uEyeL[i]) * asp()) / max(ie * 0.38, 1e-4);
+            float er = length((uv - uEyeR[i]) * asp()) / max(ie * 0.38, 1e-4);
+            feature = max(feature, 1.0 - smoothstep(0.55, 1.15, min(el, er)));
+        }
+        float sharpenW = uSharpen * region * (0.50 * skin + 0.90 * feature);
+        col += hp * sharpenW;
+        // Luma-preserving midtone lift (keep Cb/Cr). Gamma pow bleached cheeks
+        // and left darker folds → "whitening with shadow".
+        float y0 = dot(col, LUMA);
+        float lift = uWhiten * 0.20 * smoothstep(0.10, 0.48, y0) * (1.0 - smoothstep(0.70, 0.98, y0));
+        float y1 = clamp(y0 + lift * skin, 0.0, 1.0);
+        col = mix(col, col * (y1 / max(y0, 1e-3)), skin);
         float lum = dot(col, LUMA);
-        col += skin * uGlow * 0.20 * smoothstep(0.42, 0.92, lum) * vec3(1.0, 0.93, 0.86);
-        // The "camera got better" lift: a gentle S-curve for micro-contrast
-        // and a touch of vibrance, frame-wide, scaled by the preset strength.
-        // This is what makes beauty read as a cleaner sensor, not just blur.
-        float q = clamp(uSmoothAmt * 0.6 + uSharpen * 0.8, 0.0, 1.0);
-        col = mix(col, col * col * (3.0 - 2.0 * col), 0.12 * q);
+        col += skin * uGlow * 0.12 * smoothstep(0.45, 0.88, lum) * (1.0 - smoothstep(0.88, 1.0, lum))
+             * vec3(1.0, 0.94, 0.88);
+        // Micro-contrast only when whitening is low — otherwise it re-crushes
+        // the shadows the lift just opened.
+        float q = clamp(uSmoothAmt * 0.5 + uSharpen * 0.7, 0.0, 1.0) * (1.0 - 0.85 * uWhiten);
+        col = mix(col, col * col * (3.0 - 2.0 * col), 0.08 * q);
         float lq = dot(col, LUMA);
-        col = clamp(mix(vec3(lq), col, 1.0 + 0.18 * q), 0.0, 1.0);
+        col = clamp(mix(vec3(lq), col, 1.0 + 0.12 * q), 0.0, 1.0);
     }
 
     if (uBgMode > 0) {

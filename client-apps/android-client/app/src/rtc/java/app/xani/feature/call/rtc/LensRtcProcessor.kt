@@ -44,6 +44,10 @@ internal class LensRtcProcessor(
      * means by "mirror".
      */
     @Volatile var front = true
+        set(value) {
+            if (field != value) pipeline?.resetTracking()
+            field = value
+        }
 
     /**
      * The host's own renderer. It cannot read the published track: LiveKit

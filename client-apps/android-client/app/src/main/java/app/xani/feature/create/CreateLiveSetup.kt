@@ -62,7 +62,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import app.xani.core.lens.Beauty
 import app.xani.core.lens.Lens
 import app.xani.core.lens.LensCatalog
 import app.xani.core.lens.LensTray
@@ -647,11 +646,9 @@ private fun LiveSetupForm(
 /**
  * The viewfinder before Go Live: a rounded card with the camera through
  * [Lens.live] and the full effect tray riding the picture's lower edge,
- * Beauty category first so Auto is one tap away. Until the host has chosen
- * anything, Auto is the starting point — a host expects to look finished
- * before being seen, and Off stays one tap away. Camera permission is asked
- * here (it was previously asked at Go LIVE; answering now means the room
- * opens without a dialog in the way).
+ * Beauty category first. Auto is the [LensState] default (Off stays one tap
+ * away). Camera permission is asked here (it was previously asked at Go LIVE;
+ * answering now means the room opens without a dialog in the way).
  */
 @Composable
 private fun LiveSetupPreview(copy: Copy, front: Boolean, enabled: Boolean) {
@@ -665,13 +662,6 @@ private fun LiveSetupPreview(copy: Copy, front: Boolean, enabled: Boolean) {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { camOk = it }
     LaunchedEffect(enabled) {
         if (enabled && !camOk) ask.launch(Manifest.permission.CAMERA)
-    }
-    // One write, only while nothing was chosen; a host's own pick (including
-    // Off) is never overridden, and the room resets the controller on end.
-    LaunchedEffect(Unit) {
-        if (Lens.live.value.beauty == Beauty.Off) {
-            LensCatalog.beautyPreset("b.auto")?.let { Lens.live.setBeauty(it.beauty) }
-        }
     }
     Box(
         Modifier

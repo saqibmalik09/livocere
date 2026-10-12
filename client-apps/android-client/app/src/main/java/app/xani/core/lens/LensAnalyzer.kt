@@ -18,6 +18,11 @@ import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * One tracked face in frame coordinates: u right, v up, both 0..1.
@@ -45,9 +50,20 @@ internal class FaceInfo(
         mouth.lerp(o.mouth, t), chin.lerp(o.chin, t), forehead.lerp(o.forehead, t),
     )
 
-    /** The whole face translated: how the smoother applies velocity prediction. */
+    /** Translate the whole face: used for velocity prediction. */
     fun shift(dx: Float, dy: Float): FaceInfo = FaceInfo(
         id, cx + dx, cy + dy, rx, ry,
+        PointF(eyeL.x + dx, eyeL.y + dy), PointF(eyeR.x + dx, eyeR.y + dy),
+        PointF(nose.x + dx, nose.y + dy), PointF(mouth.x + dx, mouth.y + dy),
+        PointF(chin.x + dx, chin.y + dy), PointF(forehead.x + dx, forehead.y + dy),
+    )
+
+    /** Translate and grow/shrink the ellipse for near/far motion. */
+    fun predict(dx: Float, dy: Float, drx: Float, dry: Float): FaceInfo = FaceInfo(
+        id,
+        cx + dx, cy + dy,
+        (rx + drx).coerceIn(0.02f, 0.9f),
+        (ry + dry).coerceIn(0.02f, 0.9f),
         PointF(eyeL.x + dx, eyeL.y + dy), PointF(eyeR.x + dx, eyeR.y + dy),
         PointF(nose.x + dx, nose.y + dy), PointF(mouth.x + dx, mouth.y + dy),
         PointF(chin.x + dx, chin.y + dy), PointF(forehead.x + dx, forehead.y + dy),
@@ -63,14 +79,20 @@ internal class Analysis(
     val segW: Int,
     val segH: Int,
     val serial: Long,
+    /** Wall time when this frame was handed to ML — for lead / age. */
+    val captureNs: Long,
 )
 
 /**
- * ML Kit face contours + selfie segmentation on a small RGBA readback of the
- * frame. Bundled models, no download, works offline. Strictly one round in
- * flight: when the chip is slow the frame rate stays, the mask just updates
- * less often. Results are published through a volatile and picked up by the
- * GL thread on its next frame — no cross-thread GL.
+ * ML Kit face + selfie segmentation on a small RGBA readback of the frame.
+ * Bundled models, no download, works offline. Strictly one round in flight:
+ * when the chip is slow the frame rate stays, the mask just updates less
+ * often. Results are published through a volatile and picked up by the GL
+ * thread on its next frame — no cross-thread GL.
+ *
+ * Beauty alone uses a landmarks-only detector (no contours): contours are
+ * expensive and were paid for every beauty frame while the beauty mask only
+ * used the AABB. Contours turn on when masks/warp need forehead/oval points.
  */
 internal class LensAnalyzer {
     @Volatile var latest: Analysis? = null
@@ -78,18 +100,29 @@ internal class LensAnalyzer {
 
     private val busy = AtomicBoolean(false)
     private val serial = AtomicInteger(0)
+    private val acceptedSerial = AtomicLong(0)
     private val executor: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "lens-ml").apply { isDaemon = true } }
-    private var faceDetector: FaceDetector? = null
+    private var faceFast: FaceDetector? = null
+    private var faceFull: FaceDetector? = null
     private var segmenter: Segmenter? = null
     @Volatile private var released = false
 
     val isBusy: Boolean get() = busy.get()
+    /** Completions skipped because a newer serial was already published. */
+    val staleDrops: Int get() = stale.get()
+    private val stale = AtomicInteger(0)
+
+    /** Forget the last result — camera flipped or the host tore the session down. */
+    fun dropLatest() {
+        latest = null
+    }
 
     /**
      * Analyse [bitmap] (upright, row 0 top). The bitmap is read until the
      * callbacks complete — the caller must not reuse it while [isBusy].
+     * [contours] true when masks need oval points; beauty-only leaves it false.
      */
-    fun submit(bitmap: Bitmap, faces: Boolean, seg: Boolean): Boolean {
+    fun submit(bitmap: Bitmap, faces: Boolean, seg: Boolean, contours: Boolean = false, captureNs: Long = System.nanoTime()): Boolean {
         if (released || (!faces && !seg)) return false
         if (!busy.compareAndSet(false, true)) return false
         val image = runFeature(null) { InputImage.fromBitmap(bitmap, 0) }
@@ -107,15 +140,27 @@ internal class LensAnalyzer {
         val h = bitmap.height
         fun done() {
             if (pending.decrementAndGet() == 0) {
-                // Raw measurements out. Smoothing happens at render rate in the
-                // pipeline, where it can also predict motion — doing it here at
-                // analysis rate only adds a second stage of lag.
-                latest = Analysis(faceOut, segOut, segW, segH, id)
+                // Reject out-of-order / stale completions: only the newest
+                // accepted serial advances the published result.
+                var prev: Long
+                do {
+                    prev = acceptedSerial.get()
+                    if (id <= prev) {
+                        stale.incrementAndGet()
+                        busy.set(false)
+                        return
+                    }
+                } while (!acceptedSerial.compareAndSet(prev, id))
+                latest = Analysis(faceOut, segOut, segW, segH, id, captureNs)
                 busy.set(false)
             }
         }
         if (faces) {
-            val det = faceDetector ?: buildFaces().also { faceDetector = it }
+            val det = if (contours) {
+                faceFull ?: buildFaces(contours = true).also { faceFull = it }
+            } else {
+                faceFast ?: buildFaces(contours = false).also { faceFast = it }
+            }
             det.process(image)
                 .addOnSuccessListener(executor) { list ->
                     faceOut = runFeature(emptyList()) { list.take(3).mapIndexed { i, f -> toInfo(f, i, w, h) } }
@@ -142,16 +187,21 @@ internal class LensAnalyzer {
 
     fun release() {
         released = true
-        runFeature(Unit) { faceDetector?.close() }
+        runFeature(Unit) { faceFast?.close() }
+        runFeature(Unit) { faceFull?.close() }
         runFeature(Unit) { segmenter?.close() }
-        faceDetector = null
+        faceFast = null
+        faceFull = null
         segmenter = null
     }
 
-    private fun buildFaces(): FaceDetector = FaceDetection.getClient(
+    private fun buildFaces(contours: Boolean): FaceDetector = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-            .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
+            .setContourMode(
+                if (contours) FaceDetectorOptions.CONTOUR_MODE_ALL
+                else FaceDetectorOptions.CONTOUR_MODE_NONE,
+            )
             .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
             .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
             .setMinFaceSize(0.12f)
@@ -166,12 +216,19 @@ internal class LensAnalyzer {
             .build(),
     )
 
+    /**
+     * Whole-face ellipse from landmarks (and contour oval when present), not
+     * the inflated AABB that spilled beauty onto hair and walls. Forehead→chin
+     * sets vertical coverage so the mask is the face, not a cheek blotch.
+     */
     private fun toInfo(face: Face, index: Int, w: Int, h: Int): FaceInfo {
         fun n(p: PointF): PointF = PointF(p.x / w, 1f - p.y / h)
         val box = face.boundingBox
         val oval = face.getContour(FaceContour.FACE)?.points
-        val forehead = oval?.getOrNull(0)?.let(::n) ?: PointF(box.exactCenterX() / w, 1f - box.top.toFloat() / h)
-        val chin = oval?.getOrNull(18)?.let(::n) ?: PointF(box.exactCenterX() / w, 1f - box.bottom.toFloat() / h)
+        val forehead = oval?.getOrNull(0)?.let(::n)
+            ?: PointF(box.exactCenterX() / w, 1f - (box.top + box.height() * 0.08f) / h)
+        val chin = oval?.getOrNull(18)?.let(::n)
+            ?: PointF(box.exactCenterX() / w, 1f - box.bottom.toFloat() / h)
         val eyeL = (face.getLandmark(FaceLandmark.LEFT_EYE)?.position ?: centroid(face.getContour(FaceContour.LEFT_EYE)?.points))
             ?.let(::n) ?: PointF(box.left + box.width() * 0.32f, box.top + box.height() * 0.4f).let(::n)
         val eyeR = (face.getLandmark(FaceLandmark.RIGHT_EYE)?.position ?: centroid(face.getContour(FaceContour.RIGHT_EYE)?.points))
@@ -180,12 +237,47 @@ internal class LensAnalyzer {
             ?.let(::n) ?: PointF(box.exactCenterX(), box.top + box.height() * 0.6f).let(::n)
         val mouth = (face.getLandmark(FaceLandmark.MOUTH_BOTTOM)?.position ?: centroid(face.getContour(FaceContour.UPPER_LIP_TOP)?.points))
             ?.let(::n) ?: PointF(box.exactCenterX(), box.top + box.height() * 0.78f).let(::n)
+
+        val eyeMidX = (eyeL.x + eyeR.x) * 0.5f
+        val eyeMidY = (eyeL.y + eyeR.y) * 0.5f
+        val ie = hypot(eyeL.x - eyeR.x, eyeL.y - eyeR.y).coerceAtLeast(0.04f)
+        var cx: Float
+        var cy: Float
+        var rx: Float
+        var ry: Float
+        // When the oval is present (masks / warp), hull extents are the face,
+        // not an inflated AABB. Beauty-only has no contour — landmarks below.
+        if (oval != null && oval.size >= 8) {
+            var minX = 1f
+            var maxX = 0f
+            var minY = 1f
+            var maxY = 0f
+            for (p in oval) {
+                val q = n(p)
+                minX = min(minX, q.x)
+                maxX = max(maxX, q.x)
+                minY = min(minY, q.y)
+                maxY = max(maxY, q.y)
+            }
+            cx = ((minX + maxX) * 0.5f).coerceIn(0.05f, 0.95f)
+            cy = ((minY + maxY) * 0.5f).coerceIn(0.05f, 0.95f)
+            rx = ((maxX - minX) * 0.50f).coerceIn(0.06f, 0.42f)
+            ry = ((maxY - minY) * 0.50f).coerceIn(0.06f, 0.55f)
+        } else {
+            val top = max(forehead.y, eyeMidY + ie * 0.85f)
+            val bot = min(chin.y, mouth.y - ie * 0.35f)
+            cy = ((top + bot) * 0.5f).coerceIn(0.05f, 0.95f)
+            ry = (abs(top - bot) * 0.52f).coerceIn(0.06f, 0.55f)
+            rx = (ie * 1.15f).coerceIn(0.06f, 0.42f).coerceAtMost(box.width() * 0.45f / w)
+            cx = eyeMidX.coerceIn(0.05f, 0.95f)
+        }
+
         return FaceInfo(
             id = face.trackingId ?: (-1 - index),
-            cx = box.exactCenterX() / w,
-            cy = 1f - box.exactCenterY() / h,
-            rx = box.width() * 0.52f / w,
-            ry = box.height() * 0.56f / h,
+            cx = cx,
+            cy = cy.coerceIn(0.05f, 0.95f),
+            rx = rx,
+            ry = ry,
             eyeL = eyeL,
             eyeR = eyeR,
             nose = nose,

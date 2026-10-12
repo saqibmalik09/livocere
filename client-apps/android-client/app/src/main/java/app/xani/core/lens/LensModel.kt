@@ -37,6 +37,8 @@ data class Beauty(
 
     companion object {
         val Off = Beauty()
+        /** Default live/post look — same numbers as catalogue `b.auto`. */
+        val Auto = Beauty(smooth = 0.60f, whiten = 0.15f, sharpen = 0.24f, glow = 0.12f)
     }
 }
 
@@ -110,20 +112,17 @@ data class MaskLayer(
 }
 
 data class LensState(
-    val beauty: Beauty = Beauty.Off,
+    /** Auto beauty on by default for live and post; Off stays one tap in the tray. */
+    val beauty: Beauty = Beauty.Auto,
     val lookId: String = LensCatalog.NaturalLook,
     val background: Background = Background.None,
     val masks: List<String> = emptyList(),
     /**
-     * Publish the frame flipped horizontally, so viewers see exactly what the
-     * host sees in their own preview — a mirror, the way every selfie surface
-     * behaves (raise the left hand, it moves on the left of the screen). On
-     * by default for the front camera; the live renderer ignores it on the
-     * rear camera, where a mirror image is simply wrong. The host can turn
-     * it off from the video ⋯ menu if they want the true camera (left of
-     * the face on the right of the frame).
+     * Publish the frame flipped horizontally (selfie mirror). Off by default
+     * so left/right match the true camera; the host can turn it on from the
+     * video ⋯ menu. The live renderer ignores it on the rear camera.
      */
-    val mirror: Boolean = true,
+    val mirror: Boolean = false,
 ) {
     /**
      * Nothing to do: the engine copies the frame through untouched.
@@ -155,7 +154,9 @@ data class LensCaps(
         // frame" self-throttles to what the chip can do — and a fast chip gets
         // the freshest tracking instead of a fixed stale cadence.
         fun forDevice(tier: DeviceClass): LensCaps = when (tier) {
-            DeviceClass.Low -> LensCaps(background = false, masks = true, workLongEdge = 640, analyzeEvery = 2)
+            // Beauty-only no longer pays for contours; every-frame analysis is
+            // cheaper than every-2nd-frame with CONTOUR_MODE_ALL.
+            DeviceClass.Low -> LensCaps(background = false, masks = true, workLongEdge = 640, analyzeEvery = 1)
             DeviceClass.Mid -> LensCaps(background = true, masks = true, workLongEdge = 960, analyzeEvery = 1)
             DeviceClass.High -> LensCaps(background = true, masks = true, workLongEdge = 1280, analyzeEvery = 1)
         }
@@ -224,22 +225,18 @@ object LensCatalog {
     data class BeautyPreset(val id: String, val name: String, val beauty: Beauty, val glyph: String)
 
     // No preset moves geometry (eyes / slim stay 0): a warped jaw or bulged
-    // eye on a moving face is the single loudest "cheap filter" tell, and the
-    // ask is clear, smooth, bright skin — not a different face. The Beauty
-    // fields stay for server packs that want them deliberately.
-    // Strengths sit high on purpose: the shader applies them through a skin
-    // mask and a texture-keeping high-pass, so the number on paper always
-    // lands softer on the face. Lower values were read as "does nothing".
+    // eye on a moving face is the single loudest "cheap filter" tell. Strength
+    // comes from a tighter whole-face mask + luma lift, not high whiten numbers
+    // that painted a white disc with dark jaw rings.
     val beauty: List<BeautyPreset> = listOf(
         BeautyPreset("b.off", "Off", Beauty.Off, "○"),
-        // The one-tap answer: strong clean-up, real texture kept, bright skin.
-        BeautyPreset("b.auto", "Auto", Beauty(smooth = 0.74f, whiten = 0.34f, sharpen = 0.44f, glow = 0.22f), "🪄"),
-        BeautyPreset("b.soft", "Soft", Beauty(smooth = 0.60f, whiten = 0.12f, sharpen = 0.22f, glow = 0.08f), "✦"),
-        BeautyPreset("b.natural", "Natural", Beauty(smooth = 0.74f, whiten = 0.26f, sharpen = 0.32f, glow = 0.16f), "✧"),
-        BeautyPreset("b.glow", "Glow", Beauty(smooth = 0.82f, whiten = 0.40f, sharpen = 0.34f, glow = 0.62f), "✨"),
-        BeautyPreset("b.glam", "Glam", Beauty(smooth = 0.90f, whiten = 0.48f, sharpen = 0.40f, glow = 0.50f), "💄"),
-        BeautyPreset("b.porcelain", "Porcelain", Beauty(smooth = 1.00f, whiten = 0.60f, sharpen = 0.42f, glow = 0.55f), "🤍"),
-        BeautyPreset("b.sculpt", "Sculpt", Beauty(smooth = 0.62f, whiten = 0.16f, sharpen = 0.68f, glow = 0.10f), "🪞"),
+        BeautyPreset("b.auto", "Auto", Beauty.Auto, "🪄"),
+        BeautyPreset("b.soft", "Soft", Beauty(smooth = 0.48f, whiten = 0.10f, sharpen = 0.16f, glow = 0.06f), "✦"),
+        BeautyPreset("b.natural", "Natural", Beauty(smooth = 0.56f, whiten = 0.14f, sharpen = 0.22f, glow = 0.10f), "✧"),
+        BeautyPreset("b.glow", "Glow", Beauty(smooth = 0.62f, whiten = 0.14f, sharpen = 0.20f, glow = 0.42f), "✨"),
+        BeautyPreset("b.glam", "Glam", Beauty(smooth = 0.72f, whiten = 0.22f, sharpen = 0.26f, glow = 0.28f), "💄"),
+        BeautyPreset("b.porcelain", "Porcelain", Beauty(smooth = 0.82f, whiten = 0.26f, sharpen = 0.22f, glow = 0.30f), "🤍"),
+        BeautyPreset("b.sculpt", "Sculpt", Beauty(smooth = 0.50f, whiten = 0.10f, sharpen = 0.48f, glow = 0.08f), "🪞"),
     )
 
     val looks: List<Look> = listOf(

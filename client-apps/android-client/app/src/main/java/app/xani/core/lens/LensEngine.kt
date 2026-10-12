@@ -90,6 +90,7 @@ internal class LensEngine(
             this.bufW = bufW
             this.bufH = bufH
             this.sensorOrientation = sensorOrientation
+            if (this.front != front) pipeline?.resetTracking()
             this.front = front
             this.displayRotation = displayRotation
             if (inputST == null) {
