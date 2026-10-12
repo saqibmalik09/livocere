@@ -76,6 +76,7 @@ internal class LiveKitRoom(
      */
     secondary: Boolean = false,
 ) : RtcRoom {
+    private val isSecondary = secondary
     /**
      * Whether this session has ever published a camera — what [localView] is
      * gated on. It starts as the join flag and turns on when the camera does:
@@ -89,7 +90,7 @@ internal class LiveKitRoom(
     private val room: Room = LiveKit.create(
         app,
         options(DeviceClass.read(app), publish, hardwareH264),
-        overrides = if (secondary) {
+        overrides = if (isSecondary) {
             LiveKitOverrides(
                 audioOptions = AudioOptions(
                     audioOutputType = AudioType.MediaAudioType(),
