@@ -117,10 +117,11 @@ interface RtcEngine {
      *
      * `secondary` is a second room on a device that already has one — the PK
      * watch seat. It must leave device audio routing alone: the primary room
-     * chose the mode (call audio with echo cancellation for a publisher), so
-     * the second room plays its sound as plain media and never installs its
-     * own routing handler — two handlers fighting over the audio mode, and the
-     * loser's reset on close, is broken voice for the rest of the broadcast.
+     * chose the mode (call audio with echo cancellation for a publisher). The
+     * second room plays as media and installs a no-op audio handler so
+     * connect/disconnect never take focus or change MODE — two handlers
+     * fighting, and the loser's reset on close, is broken voice for the rest
+     * of the broadcast.
      */
     fun joinRoom(
         url: String,

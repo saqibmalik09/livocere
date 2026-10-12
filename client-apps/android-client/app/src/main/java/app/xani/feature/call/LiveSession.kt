@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import java.util.UUID
 
 enum class LiveRole { Host, Guest, Viewer }
@@ -693,16 +694,22 @@ object LiveSession {
                     "live_pk" -> {
                         val phase = data.str("phase")
                         if (phase == "ended") {
-                            closePkRoom()
                             // This room is still on air either way: the fight
                             // going away never ends a broadcast. When it went
                             // because the opponent closed their own live, the
                             // arena is held briefly to say they left instead of
                             // the split picture vanishing unexplained.
+                            //
+                            // Fold the picture first, then drop the watch room.
+                            // close() releases the opponent's TextureViewRenderer
+                            // while PkArena still holds it if the order is the
+                            // other way — the crash after tapping End (result
+                            // window, then this frame or the result X).
                             if (data.str("reason") == "host_left") holdPkLeft() else {
                                 pkLeftHold?.cancel(); pkLeftHold = null
                                 update { it.copy(pk = null) }
                             }
+                            dropPkWatch()
                         } else {
                             val pk = runFeature(null) { PkData.from(data) }
                             // Only a battle this room is a side of; a frame for
@@ -1213,8 +1220,8 @@ object LiveSession {
         val pk = ui.pk ?: return
         if (!pk.showingResult) return
         pkDismissed = pk.id to pk.round
-        closePkRoom()
         update { it.copy(pk = null) }
+        dropPkWatch()
     }
 
     /**
@@ -1251,7 +1258,7 @@ object LiveSession {
             // Resolved here, not at the call: a viewer can be told about the
             // fight before the primary seat has built the engine.
             val eng = engine ?: RtcEngineFactory.create(app)?.also { engine = it } ?: return@launch
-            pkRoom = runFeature(null) {
+            val joined = runFeature(null) {
                 eng.joinRoom(
                     sfu.url,
                     sfu.token,
@@ -1277,8 +1284,14 @@ object LiveSession {
                     },
                     secondary = true,
                 )
+            } ?: return@launch
+            // Folded while the seat was connecting: this room was never
+            // mounted, so it can close now without waiting for composition.
+            if (mine != session || gen != pkWatchGen) {
+                runFeature(Unit) { joined.close() }
+                return@launch
             }
-            if (mine != session) closePkRoom()
+            pkRoom = joined
         }
     }
 
@@ -1323,6 +1336,26 @@ object LiveSession {
         }
     }
 
+    /**
+     * Drop the opponent watch seat after the arena is gone from composition.
+     * [LiveSession.scope] is Main.immediate, so a launch there would close in
+     * this frame while PkArena still holds the renderers. Queued Main + a
+     * yield lets the next composition detach them first.
+     */
+    private fun dropPkWatch() {
+        pkWatchGen++
+        val doomed = pkRoom
+        pkRoom = null
+        pkVideo.clear()
+        pkAudio.clear()
+        if (doomed == null) return
+        scope.launch(Dispatchers.Main) {
+            yield()
+            runFeature(Unit) { doomed.close() }
+        }
+    }
+
+    /** Tear the watch seat down now — the whole live is going, not just the fight. */
     private fun closePkRoom() {
         pkWatchGen++
         pkRoom?.let { runFeature(Unit) { it.close() } }

@@ -2,6 +2,7 @@ package app.xani.feature.call.rtc
 
 import android.content.Context
 import android.view.View
+import android.view.ViewGroup
 import app.xani.core.device.DeviceClass
 import app.xani.core.isolate.runFeature
 import app.xani.core.lens.Lens
@@ -14,6 +15,7 @@ import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
 import io.livekit.android.RoomOptions
 import io.livekit.android.audio.AudioSwitchHandler
+import io.livekit.android.audio.NoAudioHandler
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.renderer.TextureViewRenderer
@@ -65,9 +67,12 @@ internal class LiveKitRoom(
     hardwareH264: Boolean,
     /**
      * A second room beside a live one: do not touch device audio routing.
-     * Plain media playback, no AudioSwitch handler — the SDK default is a
-     * phone call, and a second call handler fights the primary room's and
-     * resets the audio mode when this room closes mid-broadcast.
+     * The SDK default takes audio focus and sets MODE_NORMAL (media) or
+     * MODE_IN_COMMUNICATION (call). A second handler fights the primary
+     * room's echo cancellation during PK and resets the mode on close,
+     * which is the "voice is broken for the rest of the broadcast" report.
+     * Playback still works — WebRTC plays through the existing output;
+     * only AudioManager is left alone.
      */
     secondary: Boolean = false,
 ) : RtcRoom {
@@ -85,7 +90,12 @@ internal class LiveKitRoom(
         app,
         options(DeviceClass.read(app), publish, hardwareH264),
         overrides = if (secondary) {
-            LiveKitOverrides(audioOptions = AudioOptions(audioOutputType = AudioType.MediaAudioType()))
+            LiveKitOverrides(
+                audioOptions = AudioOptions(
+                    audioOutputType = AudioType.MediaAudioType(),
+                    audioHandler = NoAudioHandler(),
+                ),
+            )
         } else {
             LiveKitOverrides(audioOptions = audioOptions(app, publish))
         },
@@ -362,9 +372,9 @@ internal class LiveKitRoom(
         // frame can land on a renderer we are about to release.
         runFeature(Unit) { lensProc?.release() }
         lensProc = null
-        runFeature(Unit) { localView?.release() }
+        dropRenderer(localView)
         localView = null
-        views.values.forEach { v -> runFeature(Unit) { v.release() } }
+        views.values.forEach { dropRenderer(it) }
         views.clear()
         remoteTracks.clear()
         // Leaving tears down peer connections, the encoder and the EGL context:
@@ -375,6 +385,17 @@ internal class LiveKitRoom(
             runFeature(Unit) { r.disconnect() }
             runFeature(Unit) { r.release() }
         }, "livekit-close").start()
+    }
+
+    /**
+     * TextureViewRenderer.release() while still parented is a native crash
+     * (EGL surface torn down under a view Compose still owns). Steal it out
+     * of whatever FrameLayout VideoSurface put it in, then release.
+     */
+    private fun dropRenderer(v: TextureViewRenderer?) {
+        if (v == null) return
+        (v.parent as? ViewGroup)?.removeView(v)
+        runFeature(Unit) { v.release() }
     }
 
     private fun RemoteParticipant.userId(): Long? = identity?.value?.toLongOrNull()
