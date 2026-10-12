@@ -60,16 +60,28 @@ fun LiveChatLine(
     enterLabel: String = "",
     /** How a "leave" system line reads after the name ("has left the room"). */
     leaveLabel: String = "",
+    /**
+     * How a "gift" system line reads after the name. Arguments are the gift
+     * title (from [LiveChatData.text]) and the receiver's display name.
+     * Callers pass a localised [app.xani.i18n.Copy.LiveGiftSentLine].
+     */
+    giftLabel: ((String, String) -> String)? = null,
 ) {
     val name = m.user.fullName.ifBlank { m.user.username }.ifBlank { "…" }
+    val to = m.to?.let { p -> p.fullName.ifBlank { p.username } }?.takeIf { it.isNotBlank() }
     val body = when (m.event) {
         "like" -> likeLabel.ifBlank { "❤️" }
         "enter" -> enterLabel.ifBlank { "👋" }
         "leave" -> leaveLabel.ifBlank { "…" }
+        "gift" -> {
+            val gift = m.text.ifBlank { "gift" }
+            val toName = to.orEmpty()
+            giftLabel?.invoke(gift, toName)
+                ?: if (toName.isNotEmpty()) "sent $gift to $toName" else "sent $gift"
+        }
         else -> m.text
     }
     val settled = m.id != 0L
-    val to = m.to?.let { p -> p.fullName.ifBlank { p.username } }?.takeIf { it.isNotBlank() }
     val gestures = if (onHold != null || onUser != null) {
         Modifier.combinedClickable(onClick = { onUser?.invoke() }, onLongClick = { if (settled) onHold?.invoke() })
     } else Modifier
@@ -99,7 +111,9 @@ fun LiveChatLine(
                 if (m.user.mod) {
                     XaniText("MOD", Type.LabelBold, color = Color(0xFF34D399), fontSizeOverride = 8f, modifier = Modifier.clip(RoundedCornerShape(rdp(4))).background(Color(0x3334D399)).padding(horizontal = rdp(4), vertical = rdp(1)))
                 }
-                if (to != null) {
+                // Gift lines already name the receiver in the body ("sent X to Y");
+                // a second "@Y" chip would double the name.
+                if (to != null && m.event != "gift") {
                     XaniText("@$to", Type.LabelBold, color = Color(0xFFA78BFA), fontSizeOverride = nameSize, maxLines = 1)
                 }
             }
@@ -111,6 +125,7 @@ fun LiveChatLine(
                         "like" -> Color(0xFFF9A8D4)
                         "enter" -> Color(0xFF6EE7B7)
                         "leave" -> Color.White.copy(alpha = 0.55f)
+                        "gift" -> Color(0xFFFDE68A)
                         else -> Color.White.copy(alpha = if (settled) 0.92f else 0.6f)
                     },
                     fontSizeOverride = textSize,

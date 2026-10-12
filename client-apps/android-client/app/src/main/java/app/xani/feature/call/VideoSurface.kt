@@ -30,13 +30,24 @@ fun VideoSurface(view: View, modifier: Modifier = Modifier) {
     AndroidView(
         factory = { FrameLayout(it) },
         update = { box ->
-            runFeature(Unit) {
-                if (view.parent === box) return@runFeature
-                (view.parent as? ViewGroup)?.removeView(view)
-                if (view.parent != null) return@runFeature
-                box.removeAllViews()
-                box.addView(view, MATCH_PARENT, MATCH_PARENT)
+            // Two surfaces of the same person can compose in one frame (full
+            // screen → PK half on first accept). removeView is sync, but a
+            // sibling AndroidView may still hold the child until its own
+            // update runs — retry on the next pulse instead of leaving an
+            // empty half or throwing on addView.
+            fun attach(attempt: Int) {
+                runFeature(Unit) {
+                    if (view.parent === box) return@runFeature
+                    (view.parent as? ViewGroup)?.removeView(view)
+                    if (view.parent != null) {
+                        if (attempt < 8) box.post { attach(attempt + 1) }
+                        return@runFeature
+                    }
+                    box.removeAllViews()
+                    box.addView(view, MATCH_PARENT, MATCH_PARENT)
+                }
             }
+            attach(0)
         },
         modifier = modifier,
     )

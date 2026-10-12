@@ -666,6 +666,7 @@ internal fun LiveViewerScreen(
                         likeLabel = copy.t(Copy.LiveSentLike),
                         enterLabel = copy.t(Copy.LiveEnteredRoom),
                         leaveLabel = copy.t(Copy.LiveLeftRoom),
+                        giftLabel = { gift, to -> copy.t(Copy.LiveGiftSentLine, "gift" to gift, "to" to to) },
                     )
                 }
             }

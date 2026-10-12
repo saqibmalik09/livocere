@@ -11,7 +11,6 @@ import (
 
 	"xani.dev/identity/internal/gifting"
 	gstore "xani.dev/identity/internal/gifting/store"
-	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
 )
@@ -81,7 +80,7 @@ func (s *Service) sendEngine(ctx context.Context, r *room, roomID, sender, recei
 		return SendGiftResult{}, err
 	}
 	if !res.Replayed && notify {
-		s.hub.PublishRoom(roomID, live.Event{Kind: KindGift, Rev: res.Gift.AtMs, Data: res.Gift})
+		s.publishGift(r, res.Gift)
 	}
 	return res, nil
 }
@@ -151,7 +150,7 @@ func (s *Service) sendEngineMulti(ctx context.Context, r *room, roomID, sender i
 	out.Gift.Receiver = out.Gift.Receivers[0]
 	out.Replayed = applied == 0
 	if applied > 0 && notifyAny {
-		s.hub.PublishRoom(roomID, live.Event{Kind: KindGift, Rev: out.Gift.AtMs, Data: out.Gift})
+		s.publishGift(r, out.Gift)
 	}
 	return out, nil
 }

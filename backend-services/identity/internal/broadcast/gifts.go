@@ -590,9 +590,9 @@ func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGif
 	s.stageCoins(r, receiver, res.Gift.TotalCoins)
 	s.pkCoins(r, receiver, res.Gift.TotalCoins)
 
-	// One publish for the whole room. Non-blocking; a wedged socket sheds,
-	// it never holds the sender's reply.
-	s.hub.PublishRoom(roomID, live.Event{Kind: KindGift, Rev: ev.AtMs, Data: ev})
+	// One publish for the whole room (and the PK partner room while a fight
+	// is on). Non-blocking; a wedged socket sheds, it never holds the reply.
+	s.publishGift(r, ev)
 
 	// Balances: the sender's is in hand; the receiver's is one read, off the
 	// sender's path. Both streams learn the new numbers without a refresh.
@@ -718,7 +718,7 @@ func (s *Service) sendLegacyMulti(ctx context.Context, r *room, roomID, sender i
 
 	// ONE publish for the whole bundle: the room plays one animation, the
 	// banner names everyone, and each receiver's wallet already moved above.
-	s.hub.PublishRoom(roomID, live.Event{Kind: KindGift, Rev: ev.AtMs, Data: ev})
+	s.publishGift(r, ev)
 
 	if s.wallets != nil {
 		s.wallets.BalanceMoved(sender, senderBal)
@@ -739,6 +739,75 @@ func (s *Service) sendLegacyMulti(ctx context.Context, r *room, roomID, sender i
 		}()
 	}
 	return SendGiftResult{Gift: ev, Balance: bal}, nil
+}
+
+// publishGift puts the gift frame on the sender's room stream and, during a
+// PK, on the partner room too — both hosts and every viewer who accepted the
+// fight must see the same animation. The partner copy rewrites RoomID and
+// carries that room's own coin totals so each side's pill stays honest.
+// A system chat line ("gift") rides along so the comment list names who sent
+// what to whom; the device localises the verb from Event.
+func (s *Service) publishGift(r *room, ev GiftEvent) {
+	if r == nil || s.hub == nil {
+		return
+	}
+	s.hub.PublishRoom(r.id, live.Event{Kind: KindGift, Rev: ev.AtMs, Data: ev})
+	s.giftChatLine(r, ev)
+
+	b := r.pk.Load()
+	if b == nil {
+		return
+	}
+	otherID := b.left
+	if r.id == b.left {
+		otherID = b.right
+	}
+	if otherID == 0 || otherID == r.id {
+		return
+	}
+	other := s.get(otherID)
+	if other == nil || other.ended.Load() || other.pk.Load() != b {
+		return
+	}
+	mirror := ev
+	mirror.RoomID = id64(other.id)
+	// This gift landed in r's ledger; the partner room's totals are unchanged.
+	// Send their current counters so clients never adopt the other side's pill.
+	mirror.RoomCoins = other.giftCoins.Load()
+	mirror.RoomDiamonds = other.giftDiamonds.Load()
+	s.hub.PublishRoom(other.id, live.Event{Kind: KindGift, Rev: ev.AtMs, Data: mirror})
+	s.giftChatLine(other, mirror)
+}
+
+// giftChatLine announces one gift on the room's chat stream. Text is the gift
+// title; To is who received it; Event "gift" lets the device word the line.
+// PublishRoom (not per-user fanout) so every seat in a stadium live sees it
+// the same way they see the animation — including the PK partner room.
+func (s *Service) giftChatLine(r *room, ev GiftEvent) {
+	if r == nil || s.hub == nil {
+		return
+	}
+	targets := ev.Receivers
+	if len(targets) == 0 {
+		targets = []Person{ev.Receiver}
+	}
+	now := ev.AtMs
+	if now == 0 {
+		now = time.Now().UnixMilli()
+	}
+	title := strings.TrimSpace(ev.Gift.Title)
+	for i := range targets {
+		to := targets[i]
+		if to.ID == "" {
+			continue
+		}
+		recv := to
+		line := ChatLine{
+			ID: id64(s.ids()), RoomID: id64(r.id),
+			User: ev.Sender, To: &recv, Text: title, Event: "gift", AtMs: now,
+		}
+		s.hub.PublishRoom(r.id, live.Event{Kind: KindChat, Rev: now, Data: line})
+	}
 }
 
 // SubscribeRoom opens the room stream for someone inside. nil at the cap.

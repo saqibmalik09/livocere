@@ -640,6 +640,20 @@ object LiveSession {
                 val data = frame.obj("data") ?: frame
                 when (name) {
                     "live_gift" -> deliverGift(LiveGiftEvent.from(data))
+                    // Gift system lines (and any future room-scoped chat) arrive
+                    // on the room stream so a stadium live and both PK sides
+                    // see the same comment without a per-user fanout.
+                    "live_chat" -> {
+                        val line = LiveChatData.from(data)
+                        if (line.roomId == roomId) {
+                            update {
+                                val base = if (line.event == "enter") {
+                                    it.chat.filterNot { m -> m.event == "enter" && m.user.id == line.user.id }
+                                } else it.chat
+                                it.copy(chat = base.settle(line))
+                            }
+                        }
+                    }
                     "live_enter" -> {
                         val ev = LiveEnterEvent.from(data)
                         if (ev.roomId == (_state.value?.roomId ?: 0L) && ev.entranceUrl.isNotEmpty()) {
@@ -750,7 +764,15 @@ object LiveSession {
     /** One settled gift frame from any path: dedupe by id, then fan out and count. */
     private fun deliverGift(ev: LiveGiftEvent) {
         val ui = _state.value ?: return
-        if (ev.roomId != ui.roomId) return
+        val mine = ui.roomId
+        val fromHere = ev.roomId == mine
+        // PK partner frames (older servers that did not rewrite room_id) still
+        // play the animation for everyone who accepted the fight; never adopt
+        // the other room's coin totals into this room's pill.
+        val fromPkPartner = !fromHere && ui.pk != null && (
+            ev.roomId == ui.pk.left.roomId || ev.roomId == ui.pk.right.roomId
+        )
+        if (!fromHere && !fromPkPartner) return
         if (ev.id != 0L) {
             synchronized(seenGifts) {
                 if (!seenGifts.add(ev.id)) return
@@ -762,7 +784,7 @@ object LiveSession {
             }
         }
         _gifts.tryEmit(ev)
-        noteRoomCoins(ev.roomCoins, ev.roomDiamonds)
+        if (fromHere) noteRoomCoins(ev.roomCoins, ev.roomDiamonds)
     }
 
     private const val SEEN_CAP = 2048
@@ -1246,6 +1268,17 @@ object LiveSession {
         val gen = pkWatchGen
         pkWatchPending = true
         scope.launch {
+            // First-accept crash on some devices: building a second LiveKit Room
+            // in the same frame as the primary seat (or as PkArena first
+            // composes) races EGL / TextureView init. One yield + a short
+            // settle is enough; HLS already paints the other half until the
+            // watch track lands. Second connect is warm and rarely hits it.
+            yield()
+            delay(PkWatchSettleMs)
+            if (mine != session || gen != pkWatchGen) {
+                pkWatchPending = false
+                return@launch
+            }
             val r = try { Xani.calls.pkWatchSeat(roomId) } finally { pkWatchPending = false }
             val sfu = r.value
             if (mine != session || gen != pkWatchGen) return@launch
@@ -1366,6 +1399,9 @@ object LiveSession {
 
     /** How long the arena stays up saying the opponent left. */
     private const val PkLeftHoldMs = 8_000L
+
+    /** Settle before opening the PK watch seat (see [openPkWatch]). */
+    private const val PkWatchSettleMs = 80L
 
     fun toggleCamera() {
         val ui = _state.value ?: return
