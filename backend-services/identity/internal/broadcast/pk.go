@@ -430,6 +430,9 @@ func (s *Service) PkWatchSeat(user, roomID int64) (call.RoomJoin, error) {
 	if roomID == b.left {
 		otherID = b.right
 	}
+	if otherID == roomID {
+		return call.RoomJoin{}, httpx.E(http.StatusConflict, "no_pk", "There is no other live to watch.")
+	}
 	other := s.get(otherID)
 	if other == nil || other.ended.Load() {
 		return call.RoomJoin{}, httpx.E(http.StatusConflict, "not_live", "The other live has ended.")

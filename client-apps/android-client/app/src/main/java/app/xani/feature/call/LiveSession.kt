@@ -520,9 +520,6 @@ object LiveSession {
             // put on my screen here. The streamed copy (which carries my
             // levels) replaces it when it lands.
             update { it.copy(chat = (it.chat + selfEnterLine(roomId)).takeLast(LiveUi.ChatCap)) }
-            // Walked into a fight already in progress: the other half comes
-            // from the opponent's room, the same seat the hosts use.
-            if (data.room.pk != null) openPkWatch(roomId)
             val sfu = data.sfu
             if (data.mode == "sfu" && sfu != null) {
                 join(sfu, publish = false, video = true)
@@ -530,6 +527,10 @@ object LiveSession {
                 // HLS: the player view owns playback; the session is live once the URL is known.
                 if (data.hlsUrl.isBlank()) fail("live_unavailable") else update { it.copy(phase = LivePhase.Live) }
             }
+            // After the primary seat, so a PK watch never races the first
+            // joinRoom (two LiveKit rooms constructing on the same engine
+            // in one frame) and never asks for a renderer before `room` exists.
+            if (data.room.pk != null) openPkWatch(roomId)
             startHeartbeat(mine, data.mode)
             openRoomStream(mine, roomId)
         }
@@ -1243,6 +1244,10 @@ object LiveSession {
             if (mine != session || gen != pkWatchGen) return@launch
             if (sfu == null || sfu.token.isBlank() || sfu.url.isBlank()) return@launch
             if (pkRoom != null) return@launch
+            // A watch seat for *this* room would be a second LiveKit connection
+            // under the same identity: the SFU kicks the first, the host's own
+            // publisher drops, and the fight reads as "auto ended".
+            if (sfu.room.isNotBlank() && sfu.room == seat?.room) return@launch
             // Resolved here, not at the call: a viewer can be told about the
             // fight before the primary seat has built the engine.
             val eng = engine ?: RtcEngineFactory.create(app)?.also { engine = it } ?: return@launch
@@ -1287,6 +1292,10 @@ object LiveSession {
         when {
             userId == 0L -> null
             userId in pkVideo -> pkRoom?.remoteView(context, userId)
+            // The arena's other half already mounts this room's host renderer.
+            // Handing the same TextureView to a second surface is the viewer
+            // join crash ("child already has a parent").
+            userId == _state.value?.room?.hostId -> null
             userId in mainVideo -> room?.remoteView(context, userId)
             else -> null
         }
@@ -1803,16 +1812,31 @@ object LiveSession {
         seat = sfu
         this.publish = publish
         this.video = video
-        // A fresh room knows nothing about who was publishing in the last one.
+        // Fold the previous primary seat first: two connections under the same
+        // identity in one LiveKit room kick each other, and the kicked room's
+        // Closed event used to schedule a rejoin that then kicked the live one
+        // — the PK "auto ended" the host never asked for.
+        val previous = room
+        if (previous != null) {
+            room = null
+            runFeature(Unit) { previous.close() }
+        }
         mainVideo.clear()
         val mine = session
-        room = runFeature(null) {
+        val holder = arrayOfNulls<RtcRoom>(1)
+        val created = runFeature(null) {
             eng.joinRoom(sfu.url, sfu.token, video, publish, object : RtcRoom.Listener {
                 // Qualified on purpose: an unqualified `onLink` here is this listener's
                 // own override, and post{} would recurse on Main until the ANR dialog.
-                override fun onLink(link: RtcLink): Unit = post(mine) { this@LiveSession.onLink(link) }
+                // Stale rooms (the one we just closed, a PK watch) must not
+                // drive this session's link — their Closed is not our live ending.
+                override fun onLink(link: RtcLink): Unit = post(mine) {
+                    if (room !== holder[0]) return@post
+                    this@LiveSession.onLink(link)
+                }
                 override fun onParticipants(userIds: List<Long>) = Unit
                 override fun onRemoteVideo(userId: Long, present: Boolean): Unit = post(mine) {
+                    if (room !== holder[0]) return@post
                     // Any remote track change re-keys the renderers. The old
                     // host-only filter raced the join: the track event could
                     // land before the room told us who the host is, nothing
@@ -1824,14 +1848,18 @@ object LiveSession {
                 // the sensor up by now, so this is the moment the host's renderer
                 // exists — re-key or they keep watching the handover gap.
                 override fun onLocalVideo(): Unit = post(mine) {
+                    if (room !== holder[0]) return@post
                     update { it.copy(mediaRev = it.mediaRev + 1) }
                 }
                 // Who is talking — the audio room's seat waves, host included.
                 override fun onActiveSpeakers(userIds: Set<Long>): Unit = post(mine) {
+                    if (room !== holder[0]) return@post
                     update { if (it.speaking == userIds) it else it.copy(speaking = userIds) }
                 }
             })
         }
+        holder[0] = created
+        room = created
         if (room == null) { fail("failed"); return }
         // A viewer whose connection flapped while the app was in the background
         // rejoins here with nobody watching: the fresh room must come up silent,

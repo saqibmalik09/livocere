@@ -337,7 +337,17 @@ internal fun PkArena(
     /** Primary room host video for viewers (SFU / HLS already chosen by caller). */
     myHostVideo: (@Composable () -> Unit)? = null,
 ) {
-    val mine = if (pk.left.roomId == myRoomId || pk.left.host.id == myHostId) pk.left else pk.right
+    // Prefer room id, then host id. The old `left matches else right` fallback
+    // swapped the halves when a viewer joined before hostId was on the session
+    // (connecting state is 0): both tiles asked for the same renderer and the
+    // second AndroidView took the process down.
+    val mine = when {
+        myRoomId != 0L && pk.left.roomId == myRoomId -> pk.left
+        myRoomId != 0L && pk.right.roomId == myRoomId -> pk.right
+        myHostId != 0L && pk.left.host.id == myHostId -> pk.left
+        myHostId != 0L && pk.right.host.id == myHostId -> pk.right
+        else -> pk.left
+    }
     val opp = if (mine === pk.left) pk.right else pk.left
     val remain = pkCountdown(pk)
     val leader = when {
@@ -366,7 +376,13 @@ internal fun PkArena(
                     copy = copy,
                     video = null,
                     // Their live is gone: no picture to ask for, say so instead.
-                    remoteOf = if (pk.opponentLeft) null else opp.host.id,
+                    // Same person as this room's host: the other half already
+                    // mounts that renderer; asking again is the parent crash.
+                    remoteOf = when {
+                        pk.opponentLeft -> null
+                        opp.host.id != 0L && (opp.host.id == myHostId || opp.host.id == mine.host.id) -> null
+                        else -> opp.host.id
+                    },
                     gone = pk.opponentLeft,
                     mediaRev = mediaRev,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -511,13 +527,13 @@ private fun PkScoreBar(mine: Long, opp: Long, modifier: Modifier) {
         Row(Modifier.fillMaxSize()) {
             Box(
                 Modifier
-                    .weight(frac)
+                    .weight(frac.coerceIn(0.12f, 0.88f))
                     .fillMaxHeight()
                     .background(Brush.horizontalGradient(listOf(PkBlue, PkPurple))),
             )
             Box(
                 Modifier
-                    .weight(1f - frac)
+                    .weight((1f - frac).coerceIn(0.12f, 0.88f))
                     .fillMaxHeight()
                     .background(Brush.horizontalGradient(listOf(PkPink, PkOrange))),
             )
