@@ -145,6 +145,17 @@ object CreateIco {
     )
 
     @Composable
+    fun Mirror(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        listOf(
+            VShape.D("M12 3v18", stroke(tint, 1.6f)),
+            VShape.D("M8 8L4 12l4 4", stroke(tint, 1.7f)),
+            VShape.D("M16 8l4 4-4 4", stroke(tint, 1.7f)),
+        ),
+        24f,
+        Modifier.size(size),
+    )
+
+    @Composable
     fun Cam(tint: Color, size: Dp = rdp(18), off: Boolean = false) = VectorCanvas(
         buildList {
             add(VShape.Box(2f, 6f, 14f, 12f, 2f, stroke(tint, 1.6f)))

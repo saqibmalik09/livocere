@@ -326,8 +326,12 @@ internal class LiveKitRoom(
     override fun switchCamera() {
         val track = room.localParticipant.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack ?: return
         front = !front
+        lensProc?.front = front
         runFeature(Unit) { track.switchCamera() }
-        localView?.setMirror(front)
+        // Published frames are already upright (and optionally mirrored in the
+        // GPU). Flipping the TextureViewRenderer again swapped left/right for
+        // the host only and stretched the face under SCALE_ASPECT_FILL.
+        localView?.setMirror(false)
     }
 
     override fun localView(context: Context): View? {
@@ -345,7 +349,7 @@ internal class LiveKitRoom(
                 room.initVideoRenderer(it)
                 it.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
                 it.setEnableHardwareScaler(true)
-                it.setMirror(front)
+                it.setMirror(false)
             }
         }
         // Bind on every ask, not just on creation: a rejoin builds a new

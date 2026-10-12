@@ -261,7 +261,7 @@ internal class LensEngine(
             val (ww, wh) = pipe.workSize(workAspect)
             workAspect = ww.toFloat() / wh
             workTex = runFeature(0) {
-                pipe.render(LensSource(inputTex, true, LensMath.sourceMatrix(st, uw, uh, workAspect, rot, front)), workAspect)
+                pipe.render(LensSource(inputTex, true, LensMath.sourceMatrix(st, uw, uh, workAspect, rot, state.mirror && front)), workAspect)
             }
         }
         for (out in listOfNotNull(prev, rec)) {
@@ -276,7 +276,7 @@ internal class LensEngine(
             GLES30.glViewport(0, 0, out.w, out.h)
             val ok = runFeature(false) {
                 if (identity || workTex == 0) {
-                    pipe.blitSource(LensSource(inputTex, true, LensMath.sourceMatrix(st, uw, uh, out.aspect, rot, front)))
+                    pipe.blitSource(LensSource(inputTex, true, LensMath.sourceMatrix(st, uw, uh, out.aspect, rot, state.mirror && front)))
                 } else {
                     pipe.blit2D(workTex, LensMath.coverMatrix(workAspect, out.aspect))
                 }

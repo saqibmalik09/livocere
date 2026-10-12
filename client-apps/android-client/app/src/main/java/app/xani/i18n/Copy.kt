@@ -501,6 +501,8 @@ class Copy(private val lang: String) {
         const val LiveRequestsOff = "live.requests_off"
         const val LiveGuestCamOn = "live.guest_cam_on"
         const val LiveGuestCamOff = "live.guest_cam_off"
+        const val LiveMirrorOn = "live.mirror_on"
+        const val LiveMirrorOff = "live.mirror_off"
         const val LiveSentLike = "live.sent_like"
         const val LiveEnteredRoom = "live.entered_room"
         const val LiveLeftRoom = "live.left_room"
@@ -1740,6 +1742,8 @@ private val En = mapOf(
     Copy.LiveRequestsOff to "Co-host requests off",
     Copy.LiveGuestCamOn to "Co-host cameras allowed",
     Copy.LiveGuestCamOff to "Allow co-host cameras",
+    Copy.LiveMirrorOn to "Mirror on",
+    Copy.LiveMirrorOff to "Mirror off",
     Copy.LiveSentLike to "liked the LIVE ❤️",
     Copy.LiveEnteredRoom to "has entered the room 👋",
     Copy.LiveLeftRoom to "has left the room",

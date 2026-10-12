@@ -117,8 +117,11 @@ data class LensState(
     /**
      * Publish the frame flipped horizontally, so viewers see exactly what the
      * host sees in their own preview — a mirror, the way every selfie surface
-     * behaves. On by default for the front camera; the live renderer ignores
-     * it on the rear camera, where a mirror image is simply wrong.
+     * behaves (raise the left hand, it moves on the left of the screen). On
+     * by default for the front camera; the live renderer ignores it on the
+     * rear camera, where a mirror image is simply wrong. The host can turn
+     * it off from the video ⋯ menu if they want the true camera (left of
+     * the face on the right of the frame).
      */
     val mirror: Boolean = true,
 ) {

@@ -204,6 +204,7 @@ internal fun CreateLiveRoom(
     // Who the gift sheet opens on (a seat tap → gift that person).
     var giftTo by remember { mutableStateOf(0L) }
     var lensOpen by remember { mutableStateOf(false) }
+    val lens by Lens.live.state.collectAsState()
     // Someone in chat: their card (tap) or the reaction row (hold); the moderators list.
     var chatUser by remember { mutableStateOf<LivePersonData?>(null) }
     var reactLine by remember { mutableStateOf<LiveChatData?>(null) }
@@ -999,6 +1000,12 @@ internal fun CreateLiveRoom(
                     toolsMenu = false
                     lensOpen = !lensOpen
                 }) { CreateIco.Beauty(Color.White, rdp(18)) }
+                // Stays open so the host sees the new left/right immediately.
+                LiveToolMenuItem(
+                    label = copy.t(if (lens.mirror) Copy.LiveMirrorOn else Copy.LiveMirrorOff),
+                    on = lens.mirror,
+                    onClick = { Lens.live.setMirror(!lens.mirror) },
+                ) { CreateIco.Mirror(Color.White, rdp(18)) }
                 if (!inPk) {
                     LiveToolMenuItem(label = copy.t(Copy.PkTitle), onClick = {
                         toolsMenu = false
