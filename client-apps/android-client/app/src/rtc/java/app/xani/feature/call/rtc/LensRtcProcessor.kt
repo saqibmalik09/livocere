@@ -213,11 +213,10 @@ internal class LensRtcProcessor(
         val src = LensSource(
             tb.textureId,
             oes,
-            // Mirrored on the wire (front camera, unless the host turns it
-            // off): viewers get exactly the picture the host frames in their
-            // own preview. Baking it into the published frame instead of each
-            // renderer is what makes the self-view, the broadcast, and any
-            // server-side recording agree on which side is which.
+            // Front LiveKit buffers are not pre-mirrored (Camera2 preview is).
+            // [mirror] true (live default) = selfie on the wire, matching the
+            // setup viewfinder; false = true camera. Baked here so self-view,
+            // viewers, and recording agree. See LensEngine's inverse bake.
             LensMath.sourceMatrix(st, tb.width, tb.height, Portrait, rot, state.mirror && front),
         )
         // A look that fails to render still publishes upright, just ungraded —

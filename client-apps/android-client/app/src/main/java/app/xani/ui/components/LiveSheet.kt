@@ -267,13 +267,16 @@ fun LiveSheet(
             }
         }
     }
-    // Whole-surface drag. Children that scroll vertically win their own
-    // gesture (they consume first); everything else — handle, header rows,
-    // horizontal lists, the bottom bar — hands the vertical pull to the sheet.
+    // Whole-surface drag for non-scrolling chrome (handle, bottom bar, gaps).
+    // Must NOT use Initial + requireUnconsumed=false: that stole the gift
+    // grid's vertical scroll before LazyVerticalGrid saw it, so the sheet and
+    // the list fought every frame and the grid felt sticky. Main + unconsumed
+    // lets scrollers win; nestedScroll still pulls the sheet down at list top.
+    // Horizontal rows keep [LocalLiveSheetDrag] (Initial) for sheet-vs-row.
     val surfaceDrag = Modifier.pointerInput(Unit) {
         val tracker = VelocityTracker()
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val down = awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Main)
             tracker.resetTracking()
             // Finger travel, accumulated. Raw positions on this node are relative
             // to the sheet, which this gesture is moving, so feeding them to the

@@ -118,8 +118,9 @@ data class LensState(
     val background: Background = Background.None,
     val masks: List<String> = emptyList(),
     /**
-     * Publish the frame flipped horizontally (selfie mirror). Off by default
-     * so left/right match the true camera; the host can turn it on from the
+     * Publish the frame flipped horizontally (selfie mirror). The live
+     * controller defaults this on so go-live matches the setup preview; post
+     * keeps the data-class default (off). Hosts can still flip it from the
      * video ⋯ menu. The live renderer ignores it on the rear camera.
      */
     val mirror: Boolean = false,
@@ -167,7 +168,7 @@ data class LensCaps(
  * Shared, observable effect state for one camera surface. UI writes, the
  * renderer reads the latest value on every frame — no callbacks into GL.
  */
-class LensController(initial: LensState = LensState()) {
+class LensController(private val initial: LensState = LensState()) {
     private val _state = MutableStateFlow(initial)
     val state: StateFlow<LensState> = _state
 
@@ -196,7 +197,8 @@ class LensController(initial: LensState = LensState()) {
 
     fun clearMasks() = update { it.copy(masks = emptyList()) }
 
-    fun reset() = update { LensState() }
+    /** Back to this controller's defaults (live keeps selfie mirror on). */
+    fun reset() = update { initial }
 
     private inline fun update(f: (LensState) -> LensState) {
         while (true) {
@@ -210,7 +212,10 @@ class LensController(initial: LensState = LensState()) {
 /** Process-wide controllers: one per camera owner, so Create's picks do not leak into a live room. */
 object Lens {
     val post = LensController()
-    val live = LensController()
+    // Selfie mirror on by default: setup CameraPreview and the published
+    // LiveKit path must agree, or go-live flips left/right vs the preview
+    // the host just approved (⋯ still toggles it).
+    val live = LensController(LensState(mirror = true))
 }
 
 /**

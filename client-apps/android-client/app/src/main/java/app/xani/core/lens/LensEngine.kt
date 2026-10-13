@@ -254,6 +254,11 @@ internal class LensEngine(
         }
         val state = controller.value
         val identity = state.identity
+        // Camera2's front SurfaceTexture is already selfie-oriented; LiveKit's
+        // capturer is not. [LensState.mirror] means "selfie" on both paths, so
+        // the preview only adds an extra flip when the host turns mirror OFF
+        // (true-camera). LensRtcProcessor applies [mirror] directly instead.
+        val bakeMirror = front && !state.mirror
         var workTex = 0
         var workAspect = 1f
         if (!identity) {
@@ -262,7 +267,7 @@ internal class LensEngine(
             val (ww, wh) = pipe.workSize(workAspect)
             workAspect = ww.toFloat() / wh
             workTex = runFeature(0) {
-                pipe.render(LensSource(inputTex, true, LensMath.sourceMatrix(st, uw, uh, workAspect, rot, state.mirror && front)), workAspect)
+                pipe.render(LensSource(inputTex, true, LensMath.sourceMatrix(st, uw, uh, workAspect, rot, bakeMirror)), workAspect)
             }
         }
         for (out in listOfNotNull(prev, rec)) {
@@ -277,7 +282,7 @@ internal class LensEngine(
             GLES30.glViewport(0, 0, out.w, out.h)
             val ok = runFeature(false) {
                 if (identity || workTex == 0) {
-                    pipe.blitSource(LensSource(inputTex, true, LensMath.sourceMatrix(st, uw, uh, out.aspect, rot, state.mirror && front)))
+                    pipe.blitSource(LensSource(inputTex, true, LensMath.sourceMatrix(st, uw, uh, out.aspect, rot, bakeMirror)))
                 } else {
                     pipe.blit2D(workTex, LensMath.coverMatrix(workAspect, out.aspect))
                 }
