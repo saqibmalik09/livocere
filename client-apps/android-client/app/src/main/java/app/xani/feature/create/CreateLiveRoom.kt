@@ -624,7 +624,8 @@ internal fun CreateLiveRoom(
                     controller = Lens.live,
                     copy = copy,
                     compact = true,
-                    initial = LensCatalog.Category.Background,
+                    initial = LensCatalog.Category.Beauty,
+                    beautyOnly = true,
                     modifier = Modifier.padding(bottom = rdp(4)),
                 )
             }

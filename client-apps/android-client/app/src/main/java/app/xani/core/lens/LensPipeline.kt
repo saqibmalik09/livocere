@@ -36,12 +36,14 @@ internal class LensSource(
 /**
  * The GPU half of Xani Lens. Context-agnostic: whoever calls owns an EGL
  * context current on this thread ([LensEngine] for Camera2, the RTC video
- * processor for libwebrtc/LiveKit). All GL objects are created lazily on
- * first use and sized to the working canvas, which follows the device class.
+ * processor for libwebrtc/LiveKit — same path for live and later 1:1 calls).
+ * All GL objects are created lazily on first use and sized to the working
+ * canvas, which follows the device class.
  *
- * Per frame with effects on: source → full-res RGBA, half-res bilateral
- * (skin), quarter-res gaussian (background), one composite pass, stickers.
- * With everything off the caller never enters [render] at all.
+ * Per frame with effects on: source → full-res RGBA, same-frame quarter-res
+ * skin mask (full body), half-res bilateral, quarter-res gaussian (background),
+ * one composite pass, stickers. With everything off the caller never enters
+ * [render] at all.
  */
 internal class LensPipeline(
     context: Context,
@@ -57,6 +59,7 @@ internal class LensPipeline(
     private var progBilateral: Prog? = null
     private var progBlur: Prog? = null
     private var progMix: Prog? = null
+    private var progSkin: Prog? = null
     private var progBeauty: Prog? = null
     private var progSticker: Prog? = null
     private var progBgPrep: Prog? = null
@@ -77,7 +80,19 @@ internal class LensPipeline(
     private var segNewW = 0
     private var segNewH = 0
     private var segUpload: ByteBuffer? = null
+    /** Ping-pong full-body skin masks (R8, quarter res). */
+    private var skinA: Target? = null
+    private var skinB: Target? = null
+    private var skinCurIsA = true
+    /** Eighth-res local skin tone (mask, Y, Cb, Cr × mask), widely blurred, same frame. */
+    private var toneA: Target? = null
+    private var toneB: Target? = null
+    private var toneReady = false
     private var whiteTex = 0
+    /** Eased personal skin Cb/Cr for the GPU mask; NaN until first face sample. */
+    private var skinRefCb = Float.NaN
+    private var skinRefCr = Float.NaN
+    private var bodyFade = 0f
 
     private var pbo = 0
     private var pboPending = false
@@ -121,6 +136,7 @@ internal class LensPipeline(
     private val eyeLArr = FloatArray(6)
     private val eyeRArr = FloatArray(6)
     private val chinArr = FloatArray(6)
+    private val mouthArr = FloatArray(6)
 
     private var bgImageUri: Uri? = null
     private var bgImageTex = 0
@@ -175,6 +191,7 @@ internal class LensPipeline(
         runFeature(Unit) { bilateral() }
         runFeature(Unit) { blur() }
         runFeature(Unit) { mix() }
+        runFeature(Unit) { skinProg() }
         runFeature(Unit) { sticker() }
         runFeature(Unit) { bgPrep() }
         val (w, h) = workSize(aspect)
@@ -207,25 +224,35 @@ internal class LensPipeline(
             shownFaces = emptyList()
             holdFaces = emptyList()
             faceFade = 0f
+            bodyFade = 0f
             faceVel.clear()
         }
 
-        // 3. Skin layer: half-res bilateral.
+        // 3. Same-frame full-body skin mask (quarter res) — before bilateral so
+        // tone edges follow this frame, not an ML oval from N ms ago.
         val beauty = state.beauty
-        if (beauty.smooth > 0f || beauty.sharpen > 0f || beauty.whiten > 0f || beauty.glow > 0f) {
+        val needBeauty = beauty.smooth > 0f || beauty.sharpen > 0f || beauty.whiten > 0f || beauty.glow > 0f ||
+            beauty.brightness > 0f || beauty.lightening > 0f || beauty.contrast > 0f ||
+            beauty.redness > 0f || beauty.pinkness > 0f || beauty.lips > 0f
+        if (needBeauty) buildSkinMask(s)
+
+        // 4. Half-res bilateral (any channel that needs smooth/detail).
+        val needSmooth = beauty.smooth > 0f || beauty.sharpen > 0f || beauty.whiten > 0f || beauty.glow > 0f ||
+            beauty.brightness > 0f || beauty.lightening > 0f || beauty.contrast > 0f
+        if (needSmooth) {
             halfT!!.bind()
             blit2D(s.tex)
             val bp = bilateral()
             smoothT!!.bind()
             bp.use()
             bp.set("uTexel", 1f / halfT!!.w, 1f / halfT!!.h)
-            bp.set("uRange", 0.08f + 0.06f * beauty.smooth)
+            bp.set("uRange", 0.08f + 0.08f * beauty.smooth.coerceAtLeast(0.25f))
             GlKit.bind(0, GLES30.GL_TEXTURE_2D, halfT!!.tex, bp.u("uTex"))
             bp.setMat4("uTexMatrix", GlKit.IDENTITY)
             GlKit.drawQuad(bp.aPos, bp.aTex)
         }
 
-        // 4. Background layer.
+        // 5. Background layer.
         val bg = state.background
         var bgMode = 0
         var bgTex = whiteTex
@@ -242,7 +269,7 @@ internal class LensPipeline(
             }
         }
 
-        // 5. Composite: reshape, skin, background, grade.
+        // 6. Composite: reshape, full-body skin, background, grade.
         val look = LensCatalog.look(state.lookId) ?: LensCatalog.look(LensCatalog.NaturalLook)!!
         val out = outT!!
         out.bind()
@@ -253,6 +280,10 @@ internal class LensPipeline(
         GlKit.bind(1, GLES30.GL_TEXTURE_2D, smoothT?.tex ?: s.tex, p.u("uSmooth"))
         GlKit.bind(2, GLES30.GL_TEXTURE_2D, segCur().tex, p.u("uSeg"))
         GlKit.bind(3, GLES30.GL_TEXTURE_2D, bgTex, p.u("uBg"))
+        GlKit.bind(4, GLES30.GL_TEXTURE_2D, if (needBeauty) skinCur().tex else whiteTex, p.u("uSkinMask"))
+        val toneTex = if (needBeauty && toneReady) toneA?.tex else null
+        val evenOn = toneTex != null
+        GlKit.bind(5, GLES30.GL_TEXTURE_2D, toneTex ?: whiteTex, p.u("uTone"))
         p.set("uSize", w.toFloat(), h.toFloat())
         p.set("uSmoothAmt", beauty.smooth)
         p.set("uWhiten", beauty.whiten)
@@ -260,6 +291,21 @@ internal class LensPipeline(
         p.set("uEyes", if (faces.isEmpty()) 0f else beauty.eyes)
         p.set("uSlim", if (faces.isEmpty()) 0f else beauty.slim)
         p.set("uGlow", beauty.glow)
+        p.set("uBrightness", beauty.brightness)
+        p.set("uLightening", beauty.lightening)
+        p.set("uRedness", beauty.redness)
+        p.set("uPinkness", beauty.pinkness)
+        p.set("uFaceContrast", beauty.contrast)
+        p.set("uBodyFade", if (needBeauty) bodyFade else 0f)
+        // Eye-area evenness follows the whitening sliders; both at 0 is off.
+        val whitening = beauty.lightening > 0f || beauty.brightness > 0f
+        val even = if (evenOn && whitening) {
+            (0.35f + 0.55f * beauty.lightening + 0.25f * beauty.brightness).coerceAtMost(0.85f)
+        } else {
+            0f
+        }
+        p.set("uEven", even)
+        p.set("uLips", if (evenOn && faces.isNotEmpty()) beauty.lips else 0f)
         pushFaces(p)
         p.set("uBgMode", bgMode)
         if (bg is Background.Gradient) {
@@ -287,7 +333,7 @@ internal class LensPipeline(
         p.setColor("uHigh", look.highRgb)
         GlKit.drawQuad(p.aPos, p.aTex)
 
-        // 6. Face masks.
+        // 7. Face masks.
         if (state.masks.isNotEmpty() && faces.isNotEmpty()) drawMasks(state, w, h)
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
@@ -307,6 +353,9 @@ internal class LensPipeline(
         holdFaces = emptyList()
         faceVel.clear()
         faceFade = 0f
+        bodyFade = 0f
+        skinRefCb = Float.NaN
+        skinRefCr = Float.NaN
         lastTargetNs = 0L
         lastCaptureNs = 0L
         lastStepNs = 0L
@@ -315,8 +364,10 @@ internal class LensPipeline(
 
     fun release() {
         analyzer.release()
-        listOf(progOes, prog2d, progBilateral, progBlur, progMix, progBeauty, progSticker, progBgPrep).forEach { it?.release() }
-        progOes = null; prog2d = null; progBilateral = null; progBlur = null; progMix = null; progBeauty = null; progSticker = null; progBgPrep = null
+        listOf(progOes, prog2d, progBilateral, progBlur, progMix, progSkin, progBeauty, progSticker, progBgPrep)
+            .forEach { it?.release() }
+        progOes = null; prog2d = null; progBilateral = null; progBlur = null; progMix = null
+        progSkin = null; progBeauty = null; progSticker = null; progBgPrep = null
         dropTargets()
         stickerTex.values.forEach { GlKit.deleteTexture(it) }
         stickerTex.clear()
@@ -332,6 +383,9 @@ internal class LensPipeline(
         anaBmpB?.recycle(); anaBmpB = null
         pendingSubmitA = null
         mlHoldsA = null
+        skinRefCb = Float.NaN
+        skinRefCr = Float.NaN
+        bodyFade = 0f
         io.shutdownNow()
     }
 
@@ -342,6 +396,7 @@ internal class LensPipeline(
     private fun bilateral() = progBilateral ?: Prog(LensShaders.VERT, LensShaders.FRAG_BILATERAL).also { progBilateral = it }
     private fun blur() = progBlur ?: Prog(LensShaders.VERT, LensShaders.FRAG_BLUR).also { progBlur = it }
     private fun mix() = progMix ?: Prog(LensShaders.VERT, LensShaders.FRAG_MIX).also { progMix = it }
+    private fun skinProg() = progSkin ?: Prog(LensShaders.VERT, LensShaders.FRAG_SKIN).also { progSkin = it }
     private fun beautyProg() = progBeauty ?: Prog(LensShaders.VERT, LensShaders.FRAG_BEAUTY).also { progBeauty = it }
     private fun sticker() = progSticker ?: Prog(LensShaders.VERT_STICKER, LensShaders.FRAG_STICKER).also { progSticker = it }
     private fun bgPrep() = progBgPrep ?: Prog(LensShaders.VERT, LensShaders.FRAG_BGPREP).also { progBgPrep = it }
@@ -381,6 +436,13 @@ internal class LensPipeline(
         segA = Target(256, 256, GLES30.GL_R8, GLES30.GL_RED).also { clearWhite(it) }
         segB = Target(256, 256, GLES30.GL_R8, GLES30.GL_RED).also { clearWhite(it) }
         segCurIsA = true
+        val sw = (w / 4).coerceAtLeast(64)
+        val sh = (h / 4).coerceAtLeast(64)
+        skinA = Target(sw, sh, GLES30.GL_R8, GLES30.GL_RED).also { clearBlack(it) }
+        skinB = Target(sw, sh, GLES30.GL_R8, GLES30.GL_RED).also { clearBlack(it) }
+        skinCurIsA = true
+        toneA = Target((w / 8).coerceAtLeast(32), (h / 8).coerceAtLeast(32)).also { clearBlack(it) }
+        toneB = Target((w / 8).coerceAtLeast(32), (h / 8).coerceAtLeast(32)).also { clearBlack(it) }
         if (whiteTex == 0) {
             whiteTex = GlKit.texture2D(1, 1)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, whiteTex)
@@ -399,9 +461,17 @@ internal class LensPipeline(
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
     }
 
+    private fun clearBlack(t: Target) {
+        t.bind()
+        GLES30.glClearColor(0f, 0f, 0f, 1f)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+    }
+
     private fun dropTargets() {
-        listOf(srcT, outT, halfT, smoothT, qA, qB, anaT, segA, segB).forEach { it?.release() }
-        srcT = null; outT = null; halfT = null; smoothT = null; qA = null; qB = null; anaT = null; segA = null; segB = null
+        listOf(srcT, outT, halfT, smoothT, qA, qB, anaT, segA, segB, skinA, skinB, toneA, toneB).forEach { it?.release() }
+        srcT = null; outT = null; halfT = null; smoothT = null; qA = null; qB = null; anaT = null
+        segA = null; segB = null; skinA = null; skinB = null; toneA = null; toneB = null
+        toneReady = false
         GlKit.deleteTexture(segNewTex)
         segNewTex = 0
         segNewW = 0
@@ -409,6 +479,101 @@ internal class LensPipeline(
     }
 
     private fun segCur(): Target = if (segCurIsA) segA!! else segB!!
+    private fun skinCur(): Target = if (skinCurIsA) skinA!! else skinB!!
+
+    /**
+     * Build a same-frame full-body skin mask at quarter resolution.
+     * Uses personal Cb/Cr when ML has sampled cheeks; otherwise a wide gate.
+     * Temporal mix is current-heavy (≥0.62) so the edge cannot lag motion.
+     * Reuses qA/qB only as scratch — blurBackground overwrites them later.
+     */
+    private fun buildSkinMask(src: Target) {
+        val a = qA ?: return
+        val b = qB ?: return
+        val prev = skinCur()
+        val next = if (skinCurIsA) skinB!! else skinA!!
+        val hasRef = skinRefCb.isFinite() && skinRefCr.isFinite()
+        // Ease body fade in once we have a skin ref or a tracked face.
+        val want = when {
+            hasRef -> 1f
+            faces.isNotEmpty() -> 0.85f
+            else -> 0f
+        }
+        bodyFade += (want - bodyFade) * 0.28f
+        toneReady = false
+        if (bodyFade < 0.02f && want <= 0f) {
+            bodyFade = 0f
+            return
+        }
+
+        a.bind()
+        val sp = skinProg()
+        sp.use()
+        sp.setMat4("uTexMatrix", GlKit.IDENTITY)
+        GlKit.bind(0, GLES30.GL_TEXTURE_2D, src.tex, sp.u("uTex"))
+        if (hasRef) {
+            sp.set("uSkinRef", skinRefCb, skinRefCr)
+            sp.set("uSkinTol", 0.055f)
+            sp.set("uHasRef", 1f)
+        } else {
+            sp.set("uSkinRef", 0.45f, 0.58f)
+            sp.set("uSkinTol", 0.08f)
+            sp.set("uHasRef", 0f)
+        }
+        GlKit.drawQuad(sp.aPos, sp.aTex)
+
+        // Two separable blur rounds: a smooth mask means every adjustment
+        // fades gradually across the face, so dark features keep their shape
+        // instead of getting hard, posterized outlines.
+        val bp = blur()
+        bp.use()
+        bp.setMat4("uTexMatrix", GlKit.IDENTITY)
+        repeat(2) {
+            b.bind()
+            bp.set("uDir", 1.6f / a.w, 0f)
+            GlKit.bind(0, GLES30.GL_TEXTURE_2D, a.tex, bp.u("uTex"))
+            GlKit.drawQuad(bp.aPos, bp.aTex)
+            a.bind()
+            bp.set("uDir", 0f, 1.6f / a.h)
+            GlKit.bind(0, GLES30.GL_TEXTURE_2D, b.tex, bp.u("uTex"))
+            GlKit.drawQuad(bp.aPos, bp.aTex)
+        }
+
+        // Local skin tone: downsample to eighth res, then a wide blur (about
+        // 9% of frame width) so each pixel sees the skin around its eye area.
+        // No temporal blend, so it follows motion with zero lag.
+        val ta = toneA
+        val tb = toneB
+        if (ta != null && tb != null) {
+            ta.bind()
+            blit2D(a.tex)
+            bp.use()
+            bp.setMat4("uTexMatrix", GlKit.IDENTITY)
+            repeat(3) {
+                tb.bind()
+                bp.set("uDir", 2.0f / ta.w, 0f)
+                GlKit.bind(0, GLES30.GL_TEXTURE_2D, ta.tex, bp.u("uTex"))
+                GlKit.drawQuad(bp.aPos, bp.aTex)
+                ta.bind()
+                bp.set("uDir", 0f, 2.0f / ta.h)
+                GlKit.bind(0, GLES30.GL_TEXTURE_2D, tb.tex, bp.u("uTex"))
+                GlKit.drawQuad(bp.aPos, bp.aTex)
+            }
+            toneReady = true
+        }
+
+        next.bind()
+        val m = mix()
+        m.use()
+        m.setMat4("uTexMatrix", GlKit.IDENTITY)
+        GlKit.bind(0, GLES30.GL_TEXTURE_2D, prev.tex, m.u("uPrev"))
+        GlKit.bind(1, GLES30.GL_TEXTURE_2D, a.tex, m.u("uNext"))
+        // Current frame ≥0.62 — never lag the leading edge of a moving arm/face.
+        m.set("uMix", 0.68f)
+        m.set("uFlipNext", 0)
+        GlKit.drawQuad(m.aPos, m.aTex)
+        skinCurIsA = !skinCurIsA
+    }
 
     private fun round16(v: Int): Int = ((v + 8) / 16 * 16).coerceAtLeast(64)
 
@@ -517,12 +682,22 @@ internal class LensPipeline(
             )
         }
         // Lead ≈ detection age + half analysis interval, capped.
-        faceLead = min(age * 0.85f + dtA * 0.35f, 0.14f)
+        // Skin mask is same-frame, so lead only matters for eyes/warp now.
+        faceLead = min(age * 0.75f + dtA * 0.30f, 0.10f)
         targetFaces = a.faces
         if (a.faces.isNotEmpty()) {
             holdFaces = a.faces
             holdUntilNs = now + FaceHoldNs
             faceFade = 1f
+        }
+        if (a.hasSkinRef) {
+            if (!skinRefCb.isFinite()) {
+                skinRefCb = a.skinCb
+                skinRefCr = a.skinCr
+            } else {
+                skinRefCb += (a.skinCb - skinRefCb) * 0.22f
+                skinRefCr += (a.skinCr - skinRefCr) * 0.22f
+            }
         }
         val seg = a.seg ?: return
         if (a.segW <= 0 || a.segH <= 0 || seg.size < a.segW * a.segH) return
@@ -617,13 +792,15 @@ internal class LensPipeline(
             eyeRArr[i * 2 + 1] = f?.eyeR?.y ?: 0f
             chinArr[i * 2] = f?.chin?.x ?: 0f
             chinArr[i * 2 + 1] = f?.chin?.y ?: 0f
+            mouthArr[i * 2] = f?.mouth?.x ?: 0f
+            mouthArr[i * 2 + 1] = f?.mouth?.y ?: 0f
         }
         p.set("uFaceCount", n)
-        p.set("uFaceFade", faceFade)
         GLES30.glUniform4fv(p.u("uFace"), 3, faceArr, 0)
         GLES30.glUniform2fv(p.u("uEyeL"), 3, eyeLArr, 0)
         GLES30.glUniform2fv(p.u("uEyeR"), 3, eyeRArr, 0)
         GLES30.glUniform2fv(p.u("uChin"), 3, chinArr, 0)
+        GLES30.glUniform2fv(p.u("uMouth"), 3, mouthArr, 0)
     }
 
     /** Sampled, debug-only — never logs every frame. */
@@ -640,7 +817,8 @@ internal class LensPipeline(
         Log.i(
             "XaniLens",
             "ageMs=${appliedAgeNs / 1_000_000} detectHz=${traceDetects / sec} fps=${traceFrames / sec} " +
-                "stale=${analyzer.staleDrops} lost=$lostCount faces=${faces.size} fade=$faceFade",
+                "stale=${analyzer.staleDrops} lost=$lostCount faces=${faces.size} fade=$faceFade " +
+                "body=$bodyFade skinRef=${skinRefCb.isFinite()} tracker=mlkit",
         )
         lastTraceNs = now
         traceFrames = 0
@@ -818,8 +996,9 @@ internal class LensPipeline(
 
     private companion object {
         /** How long to keep the last face after ML drops it, then fade out. */
-        const val FaceHoldNs = 180_000_000L
-
+        // Brief ML misses must not hard-cut beauty (host/viewer blink). ~400 ms
+        // hold with fade keeps the last ellipse while the detector recovers.
+        const val FaceHoldNs = 400_000_000L
         val FLIP_V: FloatArray = FloatArray(16).also {
             Matrix.setIdentityM(it, 0)
             Matrix.translateM(it, 0, 0f, 1f, 0f)

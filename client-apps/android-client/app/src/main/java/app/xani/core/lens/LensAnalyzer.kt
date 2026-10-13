@@ -23,6 +23,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * One tracked face in frame coordinates: u right, v up, both 0..1.
@@ -81,7 +82,12 @@ internal class Analysis(
     val serial: Long,
     /** Wall time when this frame was handed to ML — for lead / age. */
     val captureNs: Long,
-)
+    /** Personal skin Cb/Cr (0..1) from cheek/forehead patches; NaN if unknown. */
+    val skinCb: Float = Float.NaN,
+    val skinCr: Float = Float.NaN,
+) {
+    val hasSkinRef: Boolean get() = skinCb.isFinite() && skinCr.isFinite()
+}
 
 /**
  * ML Kit face + selfie segmentation on a small RGBA readback of the frame.
@@ -93,6 +99,11 @@ internal class Analysis(
  * Beauty alone uses a landmarks-only detector (no contours): contours are
  * expensive and were paid for every beauty frame while the beauty mask only
  * used the AABB. Contours turn on when masks/warp need forehead/oval points.
+ *
+ * Skin-tone reference is sampled on the ML thread from cheek/forehead
+ * patches so the same-frame GPU body mask stays tight on this person and
+ * does not brighten walls or clothes. The detector itself stays FAST —
+ * lag-free beauty comes from the GPU skin pass, not from slower ML.
  */
 internal class LensAnalyzer {
     @Volatile var latest: Analysis? = null
@@ -106,7 +117,9 @@ internal class LensAnalyzer {
     private var faceFull: FaceDetector? = null
     private var segmenter: Segmenter? = null
     @Volatile private var released = false
-
+    /** Last good personal skin ref — survives brief face misses. */
+    private var holdSkinCb = Float.NaN
+    private var holdSkinCr = Float.NaN
     val isBusy: Boolean get() = busy.get()
     /** Completions skipped because a newer serial was already published. */
     val staleDrops: Int get() = stale.get()
@@ -115,6 +128,8 @@ internal class LensAnalyzer {
     /** Forget the last result — camera flipped or the host tore the session down. */
     fun dropLatest() {
         latest = null
+        holdSkinCb = Float.NaN
+        holdSkinCr = Float.NaN
     }
 
     /**
@@ -136,6 +151,8 @@ internal class LensAnalyzer {
         var segOut: ByteArray? = null
         var segW = 0
         var segH = 0
+        var skinCb = Float.NaN
+        var skinCr = Float.NaN
         val w = bitmap.width
         val h = bitmap.height
         fun done() {
@@ -151,7 +168,14 @@ internal class LensAnalyzer {
                         return
                     }
                 } while (!acceptedSerial.compareAndSet(prev, id))
-                latest = Analysis(faceOut, segOut, segW, segH, id, captureNs)
+                if (skinCb.isFinite() && skinCr.isFinite()) {
+                    holdSkinCb = skinCb
+                    holdSkinCr = skinCr
+                } else if (holdSkinCb.isFinite()) {
+                    skinCb = holdSkinCb
+                    skinCr = holdSkinCr
+                }
+                latest = Analysis(faceOut, segOut, segW, segH, id, captureNs, skinCb, skinCr)
                 busy.set(false)
             }
         }
@@ -163,7 +187,17 @@ internal class LensAnalyzer {
             }
             det.process(image)
                 .addOnSuccessListener(executor) { list ->
-                    faceOut = runFeature(emptyList()) { list.take(3).mapIndexed { i, f -> toInfo(f, i, w, h) } }
+                    runFeature(Unit) {
+                        faceOut = list.take(3).mapIndexed { i, f -> toInfo(f, i, w, h) }
+                        val primary = faceOut.firstOrNull()
+                        if (primary != null) {
+                            val ref = sampleSkinRef(bitmap, primary)
+                            if (ref != null) {
+                                skinCb = ref[0]
+                                skinCr = ref[1]
+                            }
+                        }
+                    }
                     done()
                 }
                 .addOnFailureListener(executor) { done() }
@@ -193,6 +227,8 @@ internal class LensAnalyzer {
         faceFast = null
         faceFull = null
         segmenter = null
+        holdSkinCb = Float.NaN
+        holdSkinCr = Float.NaN
     }
 
     private fun buildFaces(contours: Boolean): FaceDetector = FaceDetection.getClient(
@@ -204,7 +240,8 @@ internal class LensAnalyzer {
             )
             .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
             .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
-            .setMinFaceSize(0.12f)
+            // Slightly smaller min face: mid-shot / arm's-length live still tracks.
+            .setMinFaceSize(0.08f)
             .enableTracking()
             .build(),
     )
@@ -296,6 +333,52 @@ internal class LensAnalyzer {
             y += p.y
         }
         return PointF(x / points.size, y / points.size)
+    }
+
+    /**
+     * Average Cb/Cr from cheek + forehead patches on the analysis bitmap.
+     * Bitmap is row-0-top; FaceInfo uv has v=0 at bottom — convert before sample.
+     * Cheap (≤45 pixels) and runs only on the ML executor.
+     */
+    private fun sampleSkinRef(bmp: Bitmap, face: FaceInfo): FloatArray? {
+        val w = bmp.width
+        val h = bmp.height
+        if (w < 8 || h < 8) return null
+        fun px(u: Float, vUp: Float): Int {
+            val x = (u * (w - 1)).roundToInt().coerceIn(0, w - 1)
+            val y = ((1f - vUp) * (h - 1)).roundToInt().coerceIn(0, h - 1)
+            return bmp.getPixel(x, y)
+        }
+        // Mid-cheek left/right + forehead — avoid eyes/lips/hair.
+        val midY = (face.eyeL.y + face.nose.y) * 0.5f
+        val cheekSpread = face.rx * 0.55f
+        val samples = intArrayOf(
+            px(face.cx - cheekSpread, midY),
+            px(face.cx + cheekSpread, midY),
+            px(face.forehead.x, face.forehead.y - face.ry * 0.12f),
+            px(face.cx - cheekSpread * 0.55f, midY - face.ry * 0.08f),
+            px(face.cx + cheekSpread * 0.55f, midY - face.ry * 0.08f),
+        )
+        var sumCb = 0.0
+        var sumCr = 0.0
+        var n = 0
+        for (argb in samples) {
+            val r = ((argb shr 16) and 0xFF) / 255.0
+            val g = ((argb shr 8) and 0xFF) / 255.0
+            val b = (argb and 0xFF) / 255.0
+            val y = 0.299 * r + 0.587 * g + 0.114 * b
+            // Skip near-black / clipped highlights (shadows, glare).
+            if (y < 0.12 || y > 0.92) continue
+            val cb = 0.564 * (b - y) + 0.5
+            val cr = 0.713 * (r - y) + 0.5
+            // Keep only skin-like chroma so hair/bg patches cannot poison the ref.
+            if (cb < 0.30 || cb > 0.58 || cr < 0.48 || cr > 0.78) continue
+            sumCb += cb
+            sumCr += cr
+            n++
+        }
+        if (n < 2) return null
+        return floatArrayOf((sumCb / n).toFloat(), (sumCr / n).toFloat())
     }
 
     private fun toBytes(mask: SegmentationMask): ByteArray {

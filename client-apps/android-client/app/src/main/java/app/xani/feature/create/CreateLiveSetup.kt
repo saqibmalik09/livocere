@@ -709,6 +709,7 @@ private fun LiveSetupPreview(copy: Copy, front: Boolean, enabled: Boolean) {
                 copy = copy,
                 compact = true,
                 initial = LensCatalog.Category.Beauty,
+                beautyOnly = true,
             )
         }
     }

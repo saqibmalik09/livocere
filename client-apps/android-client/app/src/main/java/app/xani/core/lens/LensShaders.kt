@@ -121,6 +121,50 @@ void main() {
 }
 """
 
+    /**
+     * Same-frame skin probability at quarter res. Uses a personal Cb/Cr
+     * reference when available so arms/neck/chest match the face without
+     * brightening walls or clothes. Falls back to a wide YCbCr gate.
+     * Output alpha carries data, so this target must be drawn with blending off.
+     */
+    const val FRAG_SKIN = """#version 300 es
+precision mediump float;
+uniform sampler2D uTex;
+uniform vec2 uSkinRef;
+uniform float uSkinTol;
+uniform float uHasRef;
+in vec2 vTex;
+out vec4 o;
+const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+void main() {
+    vec3 c = texture(uTex, vTex).rgb;
+    float y = dot(c, LUMA);
+    float cb = 0.564 * (c.b - y) + 0.5;
+    float cr = 0.713 * (c.r - y) + 0.5;
+    float m;
+    if (uHasRef > 0.5) {
+        float dcb = (cb - uSkinRef.x) / max(uSkinTol, 1e-3);
+        float dcr = (cr - uSkinRef.y) / max(uSkinTol * 1.05, 1e-3);
+        float d = dcb * dcb + dcr * dcr;
+        // Soft falloff: shadowed under/over-eye skin drifts in chroma and
+        // must still count partially, or it stays dark next to whitened cheeks.
+        m = exp(-d * 0.95);
+        // Low luma floor so shadowed skin is included; deep black (pupils,
+        // beard) still falls out gradually.
+        m *= smoothstep(0.05, 0.16, y) * (1.0 - smoothstep(0.93, 0.99, y));
+    } else {
+        m = smoothstep(0.27, 0.36, cb) * (1.0 - smoothstep(0.52, 0.60, cb))
+          * smoothstep(0.49, 0.54, cr) * (1.0 - smoothstep(0.69, 0.77, cr));
+        m = clamp(m * 1.55, 0.0, 1.0);
+        m *= smoothstep(0.10, 0.20, y) * (1.0 - smoothstep(0.92, 0.99, y));
+    }
+    m = clamp(m, 0.0, 1.0);
+    // r = mask; gba = luma / chroma weighted by mask. Blurred wide, gba / r
+    // is the local skin tone around each pixel (used to even out eye areas).
+    o = vec4(m, m * y, m * cb, m * cr);
+}
+"""
+
     /** Face-anchored art, premultiplied alpha. */
     const val VERT_STICKER = """#version 300 es
 in vec2 aPos;
@@ -144,6 +188,10 @@ void main() { o = texture(uTex, vTex) * uAlpha; }
     /**
      * The main pass: reshape → skin → background → colour grade, in one
      * fragment program so the frame is read once at full resolution.
+     *
+     * Tone / smooth use the same-frame uSkinMask (full visible skin: face,
+     * neck, arms, chest). Face landmarks only drive warp + eye brightening,
+     * so motion cannot leave an un-beautified edge on the body.
      */
     const val FRAG_BEAUTY = """#version 300 es
 precision highp float;
@@ -154,6 +202,8 @@ uniform sampler2D uSrc;
 uniform sampler2D uSmooth;
 uniform sampler2D uSeg;
 uniform sampler2D uBg;
+uniform sampler2D uSkinMask;
+uniform sampler2D uTone;
 uniform vec2 uSize;
 
 uniform float uSmoothAmt;
@@ -162,13 +212,21 @@ uniform float uSharpen;
 uniform float uEyes;
 uniform float uSlim;
 uniform float uGlow;
+uniform float uBrightness;
+uniform float uLightening;
+uniform float uRedness;
+uniform float uPinkness;
+uniform float uFaceContrast;
+uniform float uBodyFade;
+uniform float uEven;
+uniform float uLips;
 
 uniform int uFaceCount;
-uniform float uFaceFade;
 uniform vec4 uFace[3];
 uniform vec2 uEyeL[3];
 uniform vec2 uEyeR[3];
 uniform vec2 uChin[3];
+uniform vec2 uMouth[3];
 
 uniform int uBgMode;
 uniform vec3 uBgTop;
@@ -236,35 +294,22 @@ vec2 warp(vec2 uv) {
     return p;
 }
 
-float faceMask(vec2 uv) {
-    float m = 0.0;
-    for (int i = 0; i < 3; i++) {
-        if (i >= uFaceCount) break;
-        vec2 d = (uv - uFace[i].xy) * asp();
-        // Slightly taller than wide so forehead→chin is covered as one face.
-        vec2 r = uFace[i].zw * asp() * vec2(1.02, 1.08);
-        float e = length(d / max(r, vec2(1e-4)));
-        // Tight feather (~face-relative): stops background spill / trailing oval.
-        m = max(m, 1.0 - smoothstep(0.90, 1.05, e));
-    }
-    return m * clamp(uFaceFade, 0.0, 1.0);
-}
-
-float skinProb(vec3 c) {
-    float y = dot(c, LUMA);
-    float cb = 0.564 * (c.b - y) + 0.5;
-    float cr = 0.713 * (c.r - y) + 0.5;
-    // Wider gate + harder clamp than the textbook ranges: under warm or dim
-    // room light half a real face used to fall out of the mask, and a beauty
-    // slider that only half-applies is read as "the filter does nothing".
-    // The face ellipse still bounds it, so hair and walls stay untouched.
-    float m = smoothstep(0.27, 0.36, cb) * (1.0 - smoothstep(0.52, 0.60, cb))
-            * smoothstep(0.49, 0.54, cr) * (1.0 - smoothstep(0.69, 0.77, cr));
-    return clamp(m * 1.7, 0.0, 1.0);
-}
-
 float hash(vec2 p) {
     return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+// Raise luma by dy without blowing up colour in dark pixels: half additive
+// grey, half hue-preserving scale with a floored denominator. A pure
+// col * (y2 / y) ratio multiplies shadows several times and posterizes them.
+vec3 liftLuma(vec3 c, float dy) {
+    float y = dot(c, LUMA);
+    return c + dy * (0.45 + 0.55 * c / max(y, 0.20));
+}
+
+vec3 ycbcrToRgb(float y, vec2 cbcr) {
+    float cb = cbcr.x - 0.5;
+    float cr = cbcr.y - 0.5;
+    return vec3(y + 1.402 * cr, y - 0.344136 * cb - 0.714136 * cr, y + 1.772 * cb);
 }
 
 // Joint-bilateral upsample of the low-res person mask, guided by the full-res
@@ -304,7 +349,10 @@ void main() {
     vec3 src = texture(uSrc, uv).rgb;
     vec3 col = src;
 
-    if (uSmoothAmt > 0.0 || uSharpen > 0.0 || uWhiten > 0.0 || uGlow > 0.0) {
+    bool beautyOn = uSmoothAmt > 0.0 || uSharpen > 0.0 || uWhiten > 0.0 || uGlow > 0.0
+                 || uBrightness > 0.0 || uLightening > 0.0 || uRedness > 0.0
+                 || uPinkness > 0.0 || uFaceContrast > 0.0 || uLips > 0.0;
+    if (beautyOn) {
         // Widen the bilateral's reach with four diagonal taps of the half-res
         // smooth layer: blotches larger than the 7×7 kernel used to survive
         // every slider position, which read as "the filter is weak". Four
@@ -315,43 +363,105 @@ void main() {
                  + texture(uSmooth, uv + vec2(-st.x,  st.y)).rgb
                  + texture(uSmooth, uv + vec2( st.x, -st.y)).rgb
                  + texture(uSmooth, uv + vec2(-st.x, -st.y)).rgb) * 0.15;
-        // No face → no beauty. A 0.7 full-frame fallback painted a flash when
-        // tracking dropped and fought the trailing oval on motion.
-        float region = uFaceCount > 0 ? faceMask(uv) : 0.0;
-        float skin = region * skinProb(src);
+        // Whole-body skin from the same-frame mask only. No landmark zones in
+        // tone: anything driven by async ML trails motion and leaves patches.
+        // The mask is low-res and blurred, so every adjustment below varies
+        // smoothly across the face: no per-pixel on/off edges to posterize.
+        float skin = texture(uSkinMask, uv).r * clamp(uBodyFade, 0.0, 1.0);
         vec3 hp = src - sm;
-        // Smooth the blotch, keep the pore: the bilateral kills mid-scale
-        // unevenness, and adding a slice of the fine high-pass back on top is
-        // what separates "clear skin" from the waxy all-blur look.
-        col = mix(src, sm, min(1.0, uSmoothAmt * 1.25) * skin);
-        col += hp * ((0.28 - 0.12 * uSmoothAmt) * skin);
-        // Sharpen near eyes (features), not at the soft mask rim — (1-skin)
-        // used to max high-pass exactly where whitening faded → dark rings.
-        float feature = 0.0;
-        for (int i = 0; i < 3; i++) {
-            if (i >= uFaceCount) break;
-            float ie = distance(uEyeL[i] * asp(), uEyeR[i] * asp());
-            float el = length((uv - uEyeL[i]) * asp()) / max(ie * 0.38, 1e-4);
-            float er = length((uv - uEyeR[i]) * asp()) / max(ie * 0.38, 1e-4);
-            feature = max(feature, 1.0 - smoothstep(0.55, 1.15, min(el, er)));
+        // Stronger smooth curve (up to ~1.55 mix) while restoring fine high-pass
+        // so 100% Face Smooth is clear, not wax.
+        float smAmt = min(1.0, uSmoothAmt * 1.55);
+        col = mix(src, sm, smAmt * skin);
+        col += hp * ((0.30 - 0.14 * uSmoothAmt) * skin);
+        // Clarity: restores fine texture on skin only, so walls and clothes
+        // never get sharpened.
+        col += hp * (uSharpen * 0.60 * skin);
+        // Brightness: luminous midtone lift.
+        float yB = dot(col, LUMA);
+        float brightLift = uBrightness * 0.26 * smoothstep(0.10, 0.50, yB) * (1.0 - smoothstep(0.70, 0.96, yB));
+        col = liftLuma(col, brightLift * skin);
+        // Lightening: fairer, even complexion. Peaks in the lower midtones so
+        // shadowed skin (under/over eye) is lifted more than cheeks, but it
+        // tapers to zero in deep shadow so eyes, brows and beard keep depth.
+        float yL = dot(col, LUMA);
+        float lightLift = uLightening * 0.28 * smoothstep(0.12, 0.38, yL) * (1.0 - smoothstep(0.60, 0.92, yL));
+        col = liftLuma(col, lightLift * skin);
+        // Evenness: skin darker than the skin around it (under-eye circles,
+        // upper lid, under-brow shadow) is lifted toward that local tone and
+        // its brown/purple cast pulled toward local skin colour. Same-frame,
+        // no landmarks, so it cannot trail motion. Local shading that matches
+        // its neighbours (jaw, nose, neck) is left alone.
+        vec4 tone = texture(uTone, uv);
+        if (uEven > 0.0 && tone.r > 0.04) {
+            float localY = tone.g / tone.r;
+            vec2 localC = tone.ba / tone.r;
+            // Raw (pre-lift) smoothed luma vs raw local skin luma.
+            float ys = dot(sm, LUMA);
+            float rel = ys / max(localY, 1e-3);
+            // Wide, smooth gate: pupils, lashes, brows, beard (rel below ~0.4)
+            // untouched; lid / under-brow / under-eye (rel 0.55..0.95) full.
+            float gate = smoothstep(0.38, 0.72, rel);
+            // Lids and under-brow skin is often weak in the per-pixel mask
+            // (shadow shifts its colour); the blurred map says it sits inside
+            // skin, so it counts here too.
+            float area = max(skin, smoothstep(0.30, 0.65, tone.r) * clamp(uBodyFade, 0.0, 1.0));
+            float dy = clamp(localY - ys, 0.0, 0.50) * uEven * area * gate;
+            col = liftLuma(col, dy);
+            float k = clamp(dy * 4.0, 0.0, 0.6);
+            col = mix(col, ycbcrToRgb(dot(col, LUMA), localC), k);
         }
-        float sharpenW = uSharpen * region * (0.50 * skin + 0.90 * feature);
-        col += hp * sharpenW;
-        // Luma-preserving midtone lift (keep Cb/Cr). Gamma pow bleached cheeks
-        // and left darker folds → "whitening with shadow".
+        // Legacy whiten (Create presets) — milder than lightening.
         float y0 = dot(col, LUMA);
-        float lift = uWhiten * 0.20 * smoothstep(0.10, 0.48, y0) * (1.0 - smoothstep(0.70, 0.98, y0));
-        float y1 = clamp(y0 + lift * skin, 0.0, 1.0);
-        col = mix(col, col * (y1 / max(y0, 1e-3)), skin);
+        float lift = uWhiten * 0.18 * smoothstep(0.12, 0.48, y0) * (1.0 - smoothstep(0.70, 0.96, y0));
+        col = liftLuma(col, lift * skin);
+        // Redness: pull Cr toward neutral on skin (not green push / full desat).
+        float yR = dot(col, LUMA);
+        float cr = 0.713 * (col.r - yR) + 0.5;
+        float redW = uRedness * skin * smoothstep(0.54, 0.62, cr);
+        col = mix(col, vec3(yR) * 0.15 + col * 0.85 * vec3(0.92, 1.0, 1.02), redW * 0.45);
+        // Pinkness: tiny warm blush; auto-throttled if still very red.
+        float yP = dot(col, LUMA);
+        float crP = 0.713 * (col.r - yP) + 0.5;
+        float pinkW = uPinkness * skin * smoothstep(0.18, 0.55, yP)
+                    * (1.0 - smoothstep(0.78, 0.98, yP)) * (1.0 - smoothstep(0.62, 0.72, crP));
+        col += vec3(0.045, 0.018, 0.022) * pinkW;
         float lum = dot(col, LUMA);
-        col += skin * uGlow * 0.12 * smoothstep(0.45, 0.88, lum) * (1.0 - smoothstep(0.88, 1.0, lum))
+        col += skin * uGlow * 0.14 * smoothstep(0.45, 0.88, lum) * (1.0 - smoothstep(0.88, 1.0, lum))
              * vec3(1.0, 0.94, 0.88);
-        // Micro-contrast only when whitening is low — otherwise it re-crushes
-        // the shadows the lift just opened.
-        float q = clamp(uSmoothAmt * 0.5 + uSharpen * 0.7, 0.0, 1.0) * (1.0 - 0.85 * uWhiten);
-        col = mix(col, col * col * (3.0 - 2.0 * col), 0.08 * q);
-        float lq = dot(col, LUMA);
-        col = clamp(mix(vec3(lq), col, 1.0 + 0.12 * q), 0.0, 1.0);
+        // Skin contrast: gentle S-curve, capped so 100% never crushes shadows.
+        if (uFaceContrast > 0.0) {
+            vec3 x = clamp(col, 0.0, 1.0);
+            col = mix(col, x * x * (3.0 - 2.0 * x), min(uFaceContrast * 0.45, 0.40) * skin);
+        }
+        // Lip Pink: lips are found by colour in this frame (clearly redder
+        // than the surrounding skin), inside a loose mouth area that only
+        // rules out cheeks and clothes. The colour test sets the real edge,
+        // so tracking delay cannot shift the tint. Nothing else is touched.
+        if (uLips > 0.0 && tone.r > 0.04) {
+            float mouthArea = 0.0;
+            for (int i = 0; i < 3; i++) {
+                if (i >= uFaceCount) break;
+                float ie = distance(uEyeL[i] * asp(), uEyeR[i] * asp());
+                vec2 c = uMouth[i] + vec2(0.0, ie * 0.10);
+                vec2 d = (uv - c) * asp() / max(vec2(ie * 0.95, ie * 0.60), vec2(1e-4));
+                mouthArea = max(mouthArea, 1.0 - smoothstep(0.75, 1.25, length(d)));
+            }
+            float yS = dot(src, LUMA);
+            float crS = 0.713 * (src.r - yS) + 0.5;
+            float localCr = tone.a / tone.r;
+            float localY = tone.g / tone.r;
+            // Redder than skin; not the dark mouth interior / beard; not teeth.
+            float lipColor = smoothstep(0.010, 0.040, crS - localCr)
+                           * smoothstep(0.35, 0.60, yS / max(localY, 1e-3));
+            float lipW = lipColor * mouthArea * uLips;
+            if (lipW > 0.0) {
+                float yL = dot(col, LUMA);
+                vec3 pink = ycbcrToRgb(clamp(yL + 0.03, 0.0, 1.0), vec2(0.515, 0.630));
+                col = mix(col, pink, clamp(lipW * 0.65, 0.0, 0.65));
+            }
+        }
+        col = clamp(col, 0.0, 1.0);
     }
 
     if (uBgMode > 0) {

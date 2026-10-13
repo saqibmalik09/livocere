@@ -14,32 +14,103 @@ import kotlinx.coroutines.flow.StateFlow
  * B2B catalogue) is just more rows in the same tables — nothing here is an
  * enum the renderer switches on.
  *
- * Every surface that owns a camera (Create, Go Live, 1:1 calls) reads the
- * state through a [LensController]; the engine that renders it is chosen by
- * the host (Camera2 → [LensEngine], libwebrtc/LiveKit → the video processor).
+ * Every surface that owns a camera (Create, Go Live, later 1:1 / private
+ * calls) reads the state through a [LensController]; the engine that renders
+ * it is chosen by the host (Camera2 → [LensEngine], libwebrtc/LiveKit → the
+ * video processor). Beauty tone applies to full-body skin via a same-frame
+ * GPU mask; face ML only anchors eyes/warp and the skin-tone reference.
  */
 data class Beauty(
-    /** Edge-preserving skin smoothing, 0..1. */
+    /** Edge-preserving skin smoothing, 0..1 (Face Smooth). */
     val smooth: Float = 0f,
-    /** Skin brightening, 0..1. */
+    /** Legacy midtone lift kept for Create presets; live uses [lightening]. */
     val whiten: Float = 0f,
-    /** Micro-contrast on non-skin detail (hair, eyes, lashes), 0..1. */
+    /** Feature clarity / micro-contrast, 0..1 (Clarity). */
     val sharpen: Float = 0f,
-    /** Eye enlargement, 0..0.3. */
+    /** Eye enlargement, 0..0.3 — unused on live (reshape off). */
     val eyes: Float = 0f,
-    /** Jaw slimming, 0..0.3. */
+    /** Jaw slimming, 0..0.3 — unused on live (reshape off). */
     val slim: Float = 0f,
-    /** Warm "glow" lift on skin highlights, 0..1. */
+    /** Warm highlight glow, 0..1 — Create presets; mild in Auto. */
     val glow: Float = 0f,
+    /** Luminous midtone brightness on skin, 0..1. */
+    val brightness: Float = 0f,
+    /** Complexion lightening / evenness, separate from [brightness], 0..1. */
+    val lightening: Float = 0f,
+    /** Reduce blotchy facial redness, 0..1. */
+    val redness: Float = 0f,
+    /** Subtle healthy pink blush on midtones, 0..1. */
+    val pinkness: Float = 0f,
+    /** Face-region contrast, 0..1 (not full-frame Looks contrast). */
+    val contrast: Float = 0f,
+    /** Natural pink tint on the lips only, 0..1 (Lip Pink). */
+    val lips: Float = 0f,
 ) {
-    val active: Boolean get() = smooth > 0f || whiten > 0f || sharpen > 0f || eyes > 0f || slim > 0f || glow > 0f
-    val needsFace: Boolean get() = eyes > 0f || slim > 0f || smooth > 0f || whiten > 0f || glow > 0f
+    val active: Boolean
+        get() = smooth > 0f || whiten > 0f || sharpen > 0f || eyes > 0f || slim > 0f || glow > 0f ||
+            brightness > 0f || lightening > 0f || redness > 0f || pinkness > 0f || contrast > 0f || lips > 0f
+
+    /** Face ML still runs for tone: it seeds the skin-tone reference and the mouth area for lips. */
+    val needsFace: Boolean
+        get() = eyes > 0f || slim > 0f || smooth > 0f || whiten > 0f || glow > 0f ||
+            brightness > 0f || lightening > 0f || redness > 0f || pinkness > 0f || contrast > 0f || lips > 0f
+
+    fun channel(ch: BeautyChannel): Float = when (ch) {
+        BeautyChannel.Brightness -> brightness
+        BeautyChannel.Lightening -> lightening
+        BeautyChannel.FaceSmooth -> smooth
+        BeautyChannel.Redness -> redness
+        BeautyChannel.Clarity -> sharpen
+        BeautyChannel.Pinkness -> pinkness
+        BeautyChannel.Contrast -> contrast
+        BeautyChannel.LipPink -> lips
+    }
+
+    fun withChannel(ch: BeautyChannel, value: Float): Beauty {
+        val v = value.coerceIn(0f, 1f)
+        return when (ch) {
+            BeautyChannel.Brightness -> copy(brightness = v)
+            BeautyChannel.Lightening -> copy(lightening = v)
+            BeautyChannel.FaceSmooth -> copy(smooth = v)
+            BeautyChannel.Redness -> copy(redness = v)
+            BeautyChannel.Clarity -> copy(sharpen = v)
+            BeautyChannel.Pinkness -> copy(pinkness = v)
+            BeautyChannel.Contrast -> copy(contrast = v)
+            BeautyChannel.LipPink -> copy(lips = v)
+        }
+    }
 
     companion object {
         val Off = Beauty()
-        /** Default live/post look — same numbers as catalogue `b.auto`. */
-        val Auto = Beauty(smooth = 0.60f, whiten = 0.15f, sharpen = 0.24f, glow = 0.12f)
+        /**
+         * Live default: even, fairer whole-body skin with a natural glow.
+         * Clarity/pink/contrast stay moderate so it never reads as a mask.
+         */
+        val Auto = Beauty(
+            smooth = 0.65f,
+            whiten = 0.08f,
+            sharpen = 0.12f,
+            glow = 0.08f,
+            brightness = 0.42f,
+            lightening = 0.40f,
+            redness = 0.18f,
+            pinkness = 0.15f,
+            contrast = 0f,
+            lips = 0.45f,
+        )
     }
+}
+
+/** Live beauty tray channels — UI 0..100 maps to [Beauty] 0..1. */
+enum class BeautyChannel {
+    Brightness,
+    Lightening,
+    FaceSmooth,
+    Redness,
+    Clarity,
+    Pinkness,
+    Contrast,
+    LipPink,
 }
 
 /** Colour grade. All neutral at zero; `saturation`/`contrast` are deltas. */
@@ -118,10 +189,10 @@ data class LensState(
     val background: Background = Background.None,
     val masks: List<String> = emptyList(),
     /**
-     * Publish the frame flipped horizontally (selfie mirror). The live
-     * controller defaults this on so go-live matches the setup preview; post
-     * keeps the data-class default (off). Hosts can still flip it from the
-     * video ⋯ menu. The live renderer ignores it on the rear camera.
+     * Publish the frame flipped horizontally (selfie mirror). Both the post
+     * and live controllers default this on so every front-camera screen
+     * matches. Hosts can still flip it from the live video ⋯ menu. The
+     * renderers ignore it on the rear camera.
      */
     val mirror: Boolean = false,
 ) {
@@ -179,6 +250,11 @@ class LensController(private val initial: LensState = LensState()) {
 
     fun setBeauty(b: Beauty) = update { it.copy(beauty = b) }
 
+    /** Independent live channel write; does not rewrite other channels. */
+    fun setBeautyChannel(ch: BeautyChannel, value01: Float) = update {
+        it.copy(beauty = it.beauty.withChannel(ch, value01))
+    }
+
     fun setLook(id: String) = update { it.copy(lookId = if (LensCatalog.look(id) != null) id else LensCatalog.NaturalLook) }
 
     fun setBackground(bg: Background) = update { it.copy(background = if (caps.background || bg.isNone) bg else it.background) }
@@ -211,10 +287,10 @@ class LensController(private val initial: LensState = LensState()) {
 
 /** Process-wide controllers: one per camera owner, so Create's picks do not leak into a live room. */
 object Lens {
-    val post = LensController()
-    // Selfie mirror on by default: setup CameraPreview and the published
-    // LiveKit path must agree, or go-live flips left/right vs the preview
-    // the host just approved (⋯ still toggles it).
+    // Selfie mirror on by default for both: post, live setup and the
+    // published LiveKit path must agree, or the front camera flips
+    // left/right between screens (live ⋯ still toggles it).
+    val post = LensController(LensState(mirror = true))
     val live = LensController(LensState(mirror = true))
 }
 
@@ -229,19 +305,17 @@ object LensCatalog {
 
     data class BeautyPreset(val id: String, val name: String, val beauty: Beauty, val glyph: String)
 
-    // No preset moves geometry (eyes / slim stay 0): a warped jaw or bulged
-    // eye on a moving face is the single loudest "cheap filter" tell. Strength
-    // comes from a tighter whole-face mask + luma lift, not high whiten numbers
-    // that painted a white disc with dark jaw rings.
+    // Create/post tray still lists named presets. Live uses channel +/− UI.
+    // No preset moves geometry (eyes / slim stay 0).
     val beauty: List<BeautyPreset> = listOf(
         BeautyPreset("b.off", "Off", Beauty.Off, "○"),
         BeautyPreset("b.auto", "Auto", Beauty.Auto, "🪄"),
-        BeautyPreset("b.soft", "Soft", Beauty(smooth = 0.48f, whiten = 0.10f, sharpen = 0.16f, glow = 0.06f), "✦"),
-        BeautyPreset("b.natural", "Natural", Beauty(smooth = 0.56f, whiten = 0.14f, sharpen = 0.22f, glow = 0.10f), "✧"),
-        BeautyPreset("b.glow", "Glow", Beauty(smooth = 0.62f, whiten = 0.14f, sharpen = 0.20f, glow = 0.42f), "✨"),
-        BeautyPreset("b.glam", "Glam", Beauty(smooth = 0.72f, whiten = 0.22f, sharpen = 0.26f, glow = 0.28f), "💄"),
-        BeautyPreset("b.porcelain", "Porcelain", Beauty(smooth = 0.82f, whiten = 0.26f, sharpen = 0.22f, glow = 0.30f), "🤍"),
-        BeautyPreset("b.sculpt", "Sculpt", Beauty(smooth = 0.50f, whiten = 0.10f, sharpen = 0.48f, glow = 0.08f), "🪞"),
+        BeautyPreset("b.soft", "Soft", Beauty(smooth = 0.48f, whiten = 0.10f, sharpen = 0.16f, glow = 0.06f, brightness = 0.20f, lightening = 0.12f), "✦"),
+        BeautyPreset("b.natural", "Natural", Beauty(smooth = 0.56f, whiten = 0.14f, sharpen = 0.22f, glow = 0.10f, brightness = 0.28f, lightening = 0.18f), "✧"),
+        BeautyPreset("b.glow", "Glow", Beauty(smooth = 0.62f, whiten = 0.14f, sharpen = 0.20f, glow = 0.42f, brightness = 0.36f, lightening = 0.22f, pinkness = 0.10f), "✨"),
+        BeautyPreset("b.glam", "Glam", Beauty(smooth = 0.72f, whiten = 0.22f, sharpen = 0.26f, glow = 0.28f, brightness = 0.40f, lightening = 0.30f, redness = 0.18f, pinkness = 0.14f, contrast = 0.14f), "💄"),
+        BeautyPreset("b.porcelain", "Porcelain", Beauty(smooth = 0.82f, whiten = 0.26f, sharpen = 0.22f, glow = 0.30f, brightness = 0.42f, lightening = 0.40f, redness = 0.24f, pinkness = 0.10f, contrast = 0.12f), "🤍"),
+        BeautyPreset("b.sculpt", "Sculpt", Beauty(smooth = 0.50f, whiten = 0.10f, sharpen = 0.48f, glow = 0.08f, brightness = 0.22f, contrast = 0.28f), "🪞"),
     )
 
     val looks: List<Look> = listOf(

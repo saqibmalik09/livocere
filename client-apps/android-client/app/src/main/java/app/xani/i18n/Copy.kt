@@ -662,6 +662,15 @@ class Copy(private val lang: String) {
         const val CreateLooks = "create.looks"
         const val CreateBackground = "create.background"
         const val CreateMasks = "create.masks"
+        const val CreateBeautyAuto = "create.beauty_auto"
+        const val CreateBeautyBrightness = "create.beauty_brightness"
+        const val CreateBeautyLightening = "create.beauty_lightening"
+        const val CreateBeautyFaceSmooth = "create.beauty_face_smooth"
+        const val CreateBeautyRedness = "create.beauty_redness"
+        const val CreateBeautyClarity = "create.beauty_clarity"
+        const val CreateBeautyPinkness = "create.beauty_pinkness"
+        const val CreateBeautyContrast = "create.beauty_contrast"
+        const val CreateBeautyLipPink = "create.beauty_lip_pink"
         const val CreateEffects = "create.effects"
         const val CreateLensOff = "create.lens_off"
         const val CreateBgBlur = "create.bg_blur"
@@ -1903,6 +1912,15 @@ private val En = mapOf(
     Copy.CreateLooks to "Looks",
     Copy.CreateBackground to "Background",
     Copy.CreateMasks to "Masks",
+    Copy.CreateBeautyAuto to "Auto",
+    Copy.CreateBeautyBrightness to "Brightness",
+    Copy.CreateBeautyLightening to "Lightening",
+    Copy.CreateBeautyFaceSmooth to "Face Smooth",
+    Copy.CreateBeautyRedness to "Redness",
+    Copy.CreateBeautyClarity to "Clarity",
+    Copy.CreateBeautyPinkness to "Pinkness",
+    Copy.CreateBeautyContrast to "Contrast",
+    Copy.CreateBeautyLipPink to "Lip Pink",
     Copy.CreateEffects to "Effects",
     Copy.CreateLensOff to "Off",
     Copy.CreateBgBlur to "Blur",
