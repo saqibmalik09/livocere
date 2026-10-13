@@ -5,6 +5,7 @@ import android.graphics.Matrix
 import android.opengl.GLES30
 import android.os.Handler
 import android.os.Looper
+import app.xani.core.debug.AgentDebugLog
 import app.xani.core.device.DeviceClass
 import app.xani.core.isolate.runFeature
 import app.xani.core.lens.Lens
@@ -21,6 +22,7 @@ import livekit.org.webrtc.VideoProcessor
 import livekit.org.webrtc.VideoSink
 import livekit.org.webrtc.YuvConverter
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Host-side GPU processor: the same [LensPipeline] Create uses, applied to the
@@ -70,12 +72,18 @@ internal class LensRtcProcessor(
         @Volatile var busy = false
     }
 
-    // Six: the encoder and the host's renderer hold a slot each at the same
-    // time, and a brief encoder stall (thermal dip mid-broadcast) holds a few
-    // more. A pool that runs dry costs a frame — dropped under a replaced
-    // background, raw fallback otherwise — so the margin is cheap insurance
-    // (~2 MB a slot at the working size).
-    private val pool = Array(6) { Slot() }
+    // Encoder + host self-view hold a slot each; a thermal/encoder stall holds
+    // more. Under live+beauty the old size of 6 ran dry every few hundred ms
+    // (busySlots=6) and the raw fallback flashed un-mirrored / un-graded
+    // frames — the "mirror on flickers" report. Extra slots are cheap (~2 MB);
+    // a dry pool now drops the frame instead of undoing geometry.
+    private val pool = Array(12) { Slot() }
+    // #region agent log
+    private val dbgFrames = AtomicInteger(0)
+    private val dbgRawWhileMirror = AtomicInteger(0)
+    private val dbgPoolDry = AtomicInteger(0)
+    private var dbgLastPath = ""
+    // #endregion
 
     init {
         controller.caps = caps
@@ -100,19 +108,72 @@ internal class LensRtcProcessor(
 
     override fun onFrameCaptured(frame: VideoFrame) {
         val out = runFeature(null) { process(frame) }
-        // Raw fallback keeps a live from going black when the pipeline cannot
-        // serve a frame — but not when a replaced background is on: the raw
-        // frame is the host's real room, and one of them flashing through the
-        // virtual background every time the pool runs dry is both the
-        // "background glitches after a while" report and a privacy leak.
-        // Dropping a single frame at 30 fps is invisible; the room is not.
-        if (out == null && !controller.value.background.isNone) return
-        val send = out ?: frame
+        val st = controller.value
+        // `process` always bakes upright crop (+ optional mirror / look). Raw
+        // undoes that: with mirror on, pool-dry fallback flipped L/R every
+        // missed slot (the on/off flicker). Same class as the virtual-
+        // background leak — drop the frame; one miss at 30 fps is invisible.
+        if (out == null) {
+            // #region agent log
+            val n = dbgFrames.incrementAndGet()
+            if (st.mirror && front) dbgRawWhileMirror.incrementAndGet()
+            if (dbgLastPath != "drop") {
+                dbgLastPath = "drop"
+                AgentDebugLog.log(
+                    "H1",
+                    "LensRtcProcessor.onFrameCaptured",
+                    "drop_instead_of_raw",
+                    mapOf(
+                        "mirror" to st.mirror,
+                        "front" to front,
+                        "frame" to n,
+                        "poolDry" to dbgPoolDry.get(),
+                        "busySlots" to pool.count { it.busy },
+                        "runId" to "post-fix",
+                    ),
+                )
+            }
+            // #endregion
+            return
+        }
+        // #region agent log
+        val n = dbgFrames.incrementAndGet()
+        if (dbgLastPath != "processed") {
+            dbgLastPath = "processed"
+            AgentDebugLog.log(
+                "H1",
+                "LensRtcProcessor.onFrameCaptured",
+                "path_switch",
+                mapOf(
+                    "path" to "processed",
+                    "mirror" to st.mirror,
+                    "front" to front,
+                    "frame" to n,
+                    "poolDry" to dbgPoolDry.get(),
+                    "runId" to "post-fix",
+                ),
+            )
+        } else if (n % 90 == 0) {
+            AgentDebugLog.log(
+                "H1",
+                "LensRtcProcessor.onFrameCaptured",
+                "heartbeat",
+                mapOf(
+                    "path" to "processed",
+                    "mirror" to st.mirror,
+                    "front" to front,
+                    "frame" to n,
+                    "poolDry" to dbgPoolDry.get(),
+                    "runId" to "post-fix",
+                ),
+            )
+        }
+        // #endregion
         // Encoder first: the wire must not wait on a local renderer, and a
         // renderer that throws must not cost viewers a frame.
-        sink?.onFrame(send)
-        for (m in mirrors) runFeature(Unit) { m.onFrame(send) }
-        if (send !== frame) send.release()
+        sink?.onFrame(out)
+        for (m in mirrors) runFeature(Unit) { m.onFrame(out) }
+        out.release()
     }
 
     /**
@@ -163,7 +224,13 @@ internal class LensRtcProcessor(
         // geometry is not something a filter gets to break.
         val work = if (state.identity) 0 else runFeature(0) { pipe.render(src, Portrait) }
         val (w, h) = pipe.workSize(Portrait)
-        val slot = nextSlot(w, h) ?: return null
+        val slot = nextSlot(w, h)
+        if (slot == null) {
+            // #region agent log
+            dbgPoolDry.incrementAndGet()
+            // #endregion
+            return null
+        }
         val dst = slot.target ?: return null
         dst.bind()
         if (work == 0) pipe.blitSource(src) else pipe.blit2D(work)
