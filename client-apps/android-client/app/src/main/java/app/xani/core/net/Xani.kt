@@ -3,6 +3,7 @@ package app.xani.core.net
 import android.content.Context
 import app.xani.BuildConfig
 import app.xani.core.isolate.CrashLog
+import app.xani.i18n.AppLang
 import app.xani.core.media.AssetCache
 import app.xani.feature.call.CallController
 import app.xani.feature.call.LiveSession
@@ -151,6 +152,7 @@ object Xani {
             // Before anything else: a death during startup is the one we most
             // need the reason for.
             CrashLog.install(app)
+            AppLang.attach(app)
             deviceKey = DeviceIdentity.key(app)
             google = googleProvider
             api = ApiClient(baseUrl = baseUrl(), userAgent = userAgent(), appVersion = AppGate.version)

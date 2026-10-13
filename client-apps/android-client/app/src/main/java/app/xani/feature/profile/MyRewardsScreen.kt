@@ -614,7 +614,7 @@ private fun RewardDetailSheet(copy: Copy, id: Long, zone: ZoneId, onClose: () ->
                         if (r.issuedAtMs > 0L) Fact(copy.t(Copy.RewardsAddedAt), fmtTime(r.issuedAtMs, z, fullFmt))
                         if (r.claimedAtMs > 0L) Fact(copy.t(Copy.RewardsStatusClaimed), fmtTime(r.claimedAtMs, z, fullFmt))
                         if (r.balanceBefore != null && r.balanceAfter != null) Fact(copy.t(Copy.RewardsBalance), "${r.balanceBefore} → ${r.balanceAfter}")
-                        Fact(copy.t(Copy.RewardsRole), if (r.role == "cohost") copy.t(Copy.MyLiveCohost) else "Host")
+                        Fact(copy.t(Copy.RewardsRole), if (r.role == "cohost") copy.t(Copy.MyLiveCohost) else copy.t(Copy.RewardsHost))
                         if (r.note.isNotEmpty()) Fact("·", r.note)
                     }
                     if (d.timeline.isNotEmpty()) {

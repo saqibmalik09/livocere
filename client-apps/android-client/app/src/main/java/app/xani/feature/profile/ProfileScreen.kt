@@ -471,6 +471,7 @@ fun ProfileScreen(
                         }
                         "terms" -> route = ProfileRoute.Terms
                         "find_friends" -> route = ProfileRoute.FindFriends
+                        "language" -> route = ProfileRoute.Language
                         "switch" -> {
                             route = ProfileRoute.Home
                             accountSheet = true
@@ -479,6 +480,10 @@ fun ProfileScreen(
                 },
             )
             ProfileRoute.Blocked -> BlockedAccountsScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Settings },
+            )
+            ProfileRoute.Language -> LanguageScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Settings },
             )

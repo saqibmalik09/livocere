@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import app.xani.core.net.ShelfCategoryData
 import app.xani.core.net.StoreShelfData
+import app.xani.i18n.AppLang
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -52,6 +53,26 @@ internal data class StoreScope(
     companion object {
         val All = StoreScope(0L, "", "bag")
     }
+}
+
+/**
+ * Known shop kinds are translated. A category the app does not recognise
+ * keeps the title the server sent.
+ */
+private fun shelfTitle(copy: Copy, kind: String, title: String): String {
+    if (AppLang.current.value == AppLang.English) return title
+    val key = shelfKindKey(kind) ?: shelfKindKey(title) ?: return title
+    return copy.t(key)
+}
+
+/** Known shop kinds, from the server kind or from a title such as "VIP". */
+private fun shelfKindKey(raw: String): String? = when (raw.trim().lowercase().trimEnd('s')) {
+    "frame" -> Copy.StoreKindFrames
+    "badge" -> Copy.StoreKindBadges
+    "entrance", "entry" -> Copy.StoreKindEntrance
+    "vip", "crown" -> Copy.StoreKindVip
+    "bubble" -> Copy.StoreKindBubbles
+    else -> null
 }
 
 /** "VIP" → vip, "Frames" → frame, "Entry" → entrance: the box icon when the admin picked none. */
@@ -87,13 +108,14 @@ internal fun StoreShelfRow(copy: Copy, shelf: StoreShelfData, now: Long, onOpen:
         // still usually names one in its title ("VIP", "Frames"): a brand-new
         // category draws its own glyph, not the generic bag.
         val icon = c.icon.ifEmpty { c.kind }.ifEmpty { iconFromTitle(c.title) }
+        val title = shelfTitle(copy, c.kind.ifEmpty { icon }, c.title)
         boxes += { m ->
             StoreBox(
-                title = c.title,
+                title = title,
                 icon = icon,
                 state = shelfState(c, now),
                 modifier = m,
-                onClick = { onOpen(StoreScope(c.id, c.title, icon)) },
+                onClick = { onOpen(StoreScope(c.id, title, icon)) },
             )
         }
     }

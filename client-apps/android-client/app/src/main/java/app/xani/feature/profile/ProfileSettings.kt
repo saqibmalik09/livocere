@@ -17,11 +17,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import app.xani.feature.main.LocalFeedBottomReserve
+import app.xani.i18n.AppLang
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -166,6 +169,7 @@ private fun SettingsGroup(
             .clip(RoundedCornerShape(rdp(16)))
             .background(Color.White),
     ) {
+        val lang by AppLang.current.collectAsState()
         items.forEachIndexed { i, (label, key) ->
             Row(
                 Modifier
@@ -175,6 +179,15 @@ private fun SettingsGroup(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 XaniText(label, Type.Label, color = ProfileTokens.Text, fontSizeOverride = 15f, modifier = Modifier.weight(1f))
+                if (key == "language") {
+                    XaniText(
+                        AppLang.label(lang),
+                        Type.Caption,
+                        color = Color(0xFFAAAAAA),
+                        fontSizeOverride = 13f,
+                        modifier = Modifier.padding(end = rdp(8)),
+                    )
+                }
                 ProfileIco.Chevron(Color(0xFFCCCCCC), rdp(16))
             }
             if (i < items.lastIndex) {
