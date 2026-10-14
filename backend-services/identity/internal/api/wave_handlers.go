@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 
 	"xani.dev/identity/internal/games"
@@ -49,11 +51,19 @@ func (h *handlers) waveUserInfo(w http.ResponseWriter, r *http.Request) {
 func (h *handlers) waveSubmitFlow(w http.ResponseWriter, r *http.Request) {
 	token, ok := httpx.Bearer(r)
 	if !ok {
+		// #region agent log
+		agentDebugLog("H5", "wave_handlers.go:waveSubmitFlow", "missing bearer", map[string]any{})
+		// #endregion
 		writeWave(w, http.StatusOK, false, "Missing or invalid token", nil)
 		return
 	}
 	claims, err := h.svc.VerifyAccess(token)
 	if err != nil {
+		// #region agent log
+		agentDebugLog("H5", "wave_handlers.go:waveSubmitFlow", "token verify failed", map[string]any{
+			"err": err.Error(),
+		})
+		// #endregion
 		writeWave(w, http.StatusOK, false, "Invalid token or user not found", nil)
 		return
 	}
@@ -65,12 +75,26 @@ func (h *handlers) waveSubmitFlow(w http.ResponseWriter, r *http.Request) {
 		GameName      string `json:"gameName"`
 	}
 	// Wave payloads may carry optional fields we do not model; decode loosely.
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	rawBody, _ := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	dec := json.NewDecoder(bytes.NewReader(rawBody))
 	if err := dec.Decode(&req); err != nil {
+		// #region agent log
+		agentDebugLog("H1", "wave_handlers.go:waveSubmitFlow", "json decode failed", map[string]any{
+			"err":  err.Error(),
+			"body": string(rawBody),
+		})
+		// #endregion
 		writeWave(w, http.StatusOK, false, "Invalid request body", nil)
 		return
 	}
+	// #region agent log
+	agentDebugLog("H1", "wave_handlers.go:waveSubmitFlow", "decoded submitFlow", map[string]any{
+		"userId": claims.UserID, "type": req.Type, "betAmount": req.BetAmount,
+		"txId": req.TransactionID, "gameName": req.GameName, "body": string(rawBody),
+	})
+	// #endregion
 
+	before, _ := h.games.UserInfo(r.Context(), claims.UserID)
 	player, err := h.games.SubmitFlow(
 		r.Context(), claims.UserID, req.BetAmount, req.Type,
 		req.TransactionID, req.GameName,
@@ -78,17 +102,60 @@ func (h *handlers) waveSubmitFlow(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if games.Insufficient(err) {
 			cur, _ := h.games.UserInfo(r.Context(), claims.UserID)
+			// #region agent log
+			agentDebugLog("H2", "wave_handlers.go:waveSubmitFlow", "insufficient funds", map[string]any{
+				"userId": claims.UserID, "type": req.Type, "betAmount": req.BetAmount,
+				"balanceBefore": before.Balance, "balanceNow": cur.Balance,
+			})
+			// #endregion
 			writeWave(w, http.StatusOK, false, "Not enough balance.", cur)
 			return
 		}
 		msg := "Could not update balance."
+		code := ""
 		var api *httpx.Error
 		if errors.As(err, &api) && api.Message != "" {
 			msg = api.Message
+			code = api.Code
 		}
+		// #region agent log
+		agentDebugLog("H2", "wave_handlers.go:waveSubmitFlow", "SubmitFlow error", map[string]any{
+			"userId": claims.UserID, "type": req.Type, "betAmount": req.BetAmount,
+			"txId": req.TransactionID, "code": code, "msg": msg, "err": err.Error(),
+			"balanceBefore": before.Balance,
+		})
+		// #endregion
 		writeWave(w, http.StatusOK, false, msg, nil)
 		return
 	}
+	// #region agent log
+	expected := req.BetAmount
+	if req.Type == 1 {
+		expected = -req.BetAmount
+	} else if req.Type != 2 {
+		expected = 0
+	}
+	agentDebugLog("H3", "wave_handlers.go:waveSubmitFlow", "SubmitFlow ok", map[string]any{
+		"userId": claims.UserID, "type": req.Type, "betAmount": req.BetAmount,
+		"txId": req.TransactionID, "balanceBefore": before.Balance,
+		"balanceAfter": player.Balance, "delta": player.Balance - before.Balance,
+		"expectedDelta": expected,
+	})
+	// #endregion
+	// #region agent log
+	if req.Type == 2 && player.Balance == before.Balance {
+		agentDebugLog("H3", "wave_handlers.go:waveSubmitFlow", "credit applied but balance unchanged", map[string]any{
+			"userId": claims.UserID, "betAmount": req.BetAmount, "txId": req.TransactionID,
+			"balance": player.Balance,
+		})
+	}
+	if req.Type == 2 && player.Balance-before.Balance != req.BetAmount && player.Balance != before.Balance {
+		agentDebugLog("H4", "wave_handlers.go:waveSubmitFlow", "credit delta mismatch vs amount", map[string]any{
+			"userId": claims.UserID, "betAmount": req.BetAmount,
+			"delta": player.Balance - before.Balance, "balanceAfter": player.Balance,
+		})
+	}
+	// #endregion
 	// A credit (type 2) is a win: a strip on every live room's screen. Off
 	// the money path — the credit is already applied and never waits on it.
 	// games.win_strip_min lets the dashboard raise the bar for the announce.

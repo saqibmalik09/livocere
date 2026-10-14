@@ -15,6 +15,7 @@ package profile
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -23,6 +24,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -464,6 +466,13 @@ func (s *Service) Move(ctx context.Context, in EntryInput) (BalanceView, error) 
 		PeerID: in.PeerID, ActorID: in.ActorID, Note: note,
 	})
 	if err != nil {
+		// #region agent log
+		if in.Kind == store.WalletGameBet || in.Kind == store.WalletGameWin {
+			agentProfileLog("H2", "profile.Move ApplyEntry error", map[string]any{
+				"userId": in.UserID, "kind": in.Kind, "coins": in.Coins, "ref": ref, "err": err.Error(),
+			})
+		}
+		// #endregion
 		if store.CheckViolation(err) {
 			return BalanceView{}, httpx.E(http.StatusConflict, "insufficient_funds",
 				"That balance is not high enough.")
@@ -475,6 +484,14 @@ func (s *Service) Move(ctx context.Context, in EntryInput) (BalanceView, error) 
 		Coins: balance.Coins, Diamonds: balance.Diamonds,
 		Beans: balance.Beans, Rev: balance.Rev,
 	}
+	// #region agent log
+	if in.Kind == store.WalletGameBet || in.Kind == store.WalletGameWin {
+		agentProfileLog("H3", "profile.Move ApplyEntry result", map[string]any{
+			"userId": in.UserID, "kind": in.Kind, "coins": in.Coins, "ref": ref,
+			"applied": applied, "coinsAfter": out.Coins,
+		})
+	}
+	// #endregion
 	if !applied {
 		return out, nil // replay: nothing moved, so nothing to broadcast
 	}
@@ -700,3 +717,32 @@ func mapStoreErr(err error) error {
 			"Something went wrong. Please try again.")
 	}
 }
+
+// #region agent log
+var agentProfileLogMu sync.Mutex
+
+func agentProfileLog(hypothesisID, message string, data map[string]any) {
+	payload := map[string]any{
+		"sessionId": "f45a4d", "runId": "pre-fix", "hypothesisId": hypothesisID,
+		"location": "profile/service.go:Move", "message": message,
+		"data": data, "timestamp": time.Now().UnixMilli(),
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	b = append(b, '\n')
+	agentProfileLogMu.Lock()
+	defer agentProfileLogMu.Unlock()
+	for _, p := range []string{`c:\projects\tiktok-global-platform\debug-f45a4d.log`, `debug-f45a4d.log`} {
+		f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			continue
+		}
+		_, _ = f.Write(b)
+		_ = f.Close()
+		return
+	}
+}
+
+// #endregion
