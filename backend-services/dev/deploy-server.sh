@@ -159,11 +159,26 @@ DEPLOY_BRANCH="$(git -C "$GIT_ROOT_FOR_BRAND" rev-parse --abbrev-ref HEAD 2>/dev
 case "$DEPLOY_BRANCH" in
   zevolive)
     GOOGLE_CLIENT_IDS_DEFAULT=""
-    MEDIA_PUBLIC_BASE_DEFAULT="https://api.omnilive.online/media"
+    MEDIA_BLOCK=$(cat <<'MEDIAEOF'
+MEDIA_STORE=s3
+MEDIA_S3_ENDPOINT=https://sgp1.digitaloceanspaces.com
+MEDIA_S3_REGION=sgp1
+MEDIA_S3_BUCKET=wavetechnologies
+MEDIA_S3_PREFIX=zevolive
+MEDIA_S3_PATH_STYLE=0
+MEDIA_S3_ACCESS_KEY=DO00U64NEP7YLFCLMK8Q
+MEDIA_S3_SECRET_KEY=psQc1mb4R/16HHVqRm7w4nt16wSk+3cEh90+FT57o74
+MEDIA_PUBLIC_BASE=https://wavetechnologies.sgp1.cdn.digitaloceanspaces.com/zevolive
+MEDIAEOF
+)
     ;;
   *)
     GOOGLE_CLIENT_IDS_DEFAULT="478634587205-js6vd3832ag5sdtkndi9b9cjt2ad6feg.apps.googleusercontent.com,478634587205-kj50e24sv6buu7m66jhprl6ca73hk1ao.apps.googleusercontent.com"
-    MEDIA_PUBLIC_BASE_DEFAULT="https://api.smilee.online/media"
+    MEDIA_BLOCK=$(cat <<'MEDIAEOF'
+MEDIA_STORE=fs
+MEDIA_PUBLIC_BASE=https://api.smilee.online/media
+MEDIAEOF
+)
     ;;
 esac
 
@@ -191,17 +206,14 @@ AUTH_ACCESS_TTL=72h
 # Returns verification/reset codes in the API response. Testing only — there is no
 # SMTP provider yet, so codes otherwise appear only in \`journalctl -u xani-identity\`.
 AUTH_ECHO_CODES=0
-# Local disk media for first boot (nginx serves MEDIA_FS_ROOT at MEDIA_PUBLIC_BASE).
-# update-server.sh may later flip MaxLive to Spaces; Zevolive stays on fs until
-# you configure a dedicated bucket.
-MEDIA_STORE=fs
+# Media (scratch dirs always on disk; object store is MEDIA_STORE).
 MEDIA_FS_ROOT=${MEDIA_ROOT}
 MEDIA_WORK_DIR=${MEDIA_WORK}
 MEDIA_WORKERS=1
-MEDIA_PUBLIC_BASE=${MEDIA_PUBLIC_BASE_DEFAULT}
 MEDIA_MAX_VIDEO_SECONDS=600
 MEDIA_MAX_VIDEO_MB=500
 MEDIA_MAX_IMAGE_MB=500
+${MEDIA_BLOCK}
 EOF
 chmod 600 "$ENV_FILE"
 

@@ -57,3 +57,15 @@ journalctl -u xani-identity -n 40 --no-pager
 - Debug: `cd client-apps && .\android.bat`
 
 Create Google OAuth clients for `online.omnilive.app` before enabling Sign-In — do not reuse MaxLive ids.
+
+## Media (DigitalOcean Spaces)
+
+| Setting | Value |
+|---------|--------|
+| Bucket | `wavetechnologies` |
+| Region | `sgp1` |
+| Prefix | `zevolive/` |
+| Origin | `https://wavetechnologies.sgp1.digitaloceanspaces.com` |
+| Public CDN base | `https://wavetechnologies.sgp1.cdn.digitaloceanspaces.com/zevolive` |
+
+`update-server.sh` / first-boot `deploy-server.sh` write these into `/opt/xani/backend-services/dev/.env`. Enable **CDN** on the Space in the DO console if the CDN host 404s. File listing of the bucket confirms the `zevolive/` folder exists.

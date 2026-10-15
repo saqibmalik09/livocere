@@ -132,8 +132,21 @@ case "$DEPLOY_BRANCH" in
   zevolive)
     DEFAULT_TURN_HOST="turn.omnilive.online"
     DEFAULT_SFU_HOST="sfu.omnilive.online"
-    ensure_env "MEDIA_STORE" "fs"
-    ensure_env "MEDIA_PUBLIC_BASE" "https://api.omnilive.online/media"
+    # Zevolive Spaces: bucket wavetechnologies (sgp1), prefix zevolive/
+    # Origin: https://wavetechnologies.sgp1.digitaloceanspaces.com
+    SPACES_REGION="sgp1"
+    SPACES_BUCKET="wavetechnologies"
+    SPACES_FOLDER="zevolive"
+    set_env "MEDIA_STORE" "s3"
+    set_env "MEDIA_S3_ENDPOINT" "https://${SPACES_REGION}.digitaloceanspaces.com"
+    set_env "MEDIA_S3_REGION" "$SPACES_REGION"
+    set_env "MEDIA_S3_BUCKET" "$SPACES_BUCKET"
+    set_env "MEDIA_S3_PREFIX" "$SPACES_FOLDER"
+    set_env "MEDIA_S3_PATH_STYLE" "0"
+    set_env "MEDIA_S3_ACCESS_KEY" "DO00U64NEP7YLFCLMK8Q"
+    set_env "MEDIA_S3_SECRET_KEY" "psQc1mb4R/16HHVqRm7w4nt16wSk+3cEh90+FT57o74"
+    # Prefer Spaces CDN; fall back to origin if CDN is not enabled on the Space.
+    set_env "MEDIA_PUBLIC_BASE" "https://${SPACES_BUCKET}.${SPACES_REGION}.cdn.digitaloceanspaces.com/${SPACES_FOLDER}"
     ensure_env "MEDIA_FS_ROOT" "$MEDIA_ROOT"
     ensure_env "MEDIA_WORK_DIR" "$MEDIA_WORK"
     ensure_env "MEDIA_WORKERS" "1"
