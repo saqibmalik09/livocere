@@ -27,6 +27,17 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
+# Fresh Zevolive droplet: install nginx (+ certbot for the next step). Does not
+# replace existing sites; only ensures the packages and directory layout exist.
+if ! command -v nginx >/dev/null 2>&1 || [ ! -d /etc/nginx/sites-available ]; then
+  echo "==> installing nginx (and certbot for TLS later)"
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -y
+  apt-get install -y --no-install-recommends nginx certbot python3-certbot-nginx
+  mkdir -p /etc/nginx/sites-available /etc/nginx/sites-enabled
+  systemctl enable --now nginx
+fi
+
 CONF=/etc/nginx/sites-available/xani-identity
 LINK=/etc/nginx/sites-enabled/xani-identity
 
