@@ -305,7 +305,8 @@ object LensCatalog {
 
     data class BeautyPreset(val id: String, val name: String, val beauty: Beauty, val glyph: String)
 
-    // Create/post tray still lists named presets. Live uses channel +/− UI.
+    // Named presets kept for server packs / saved drafts; the tray on every
+    // surface now shows Off, Auto and per-channel 0–100 circles instead.
     // No preset moves geometry (eyes / slim stay 0).
     val beauty: List<BeautyPreset> = listOf(
         BeautyPreset("b.off", "Off", Beauty.Off, "○"),

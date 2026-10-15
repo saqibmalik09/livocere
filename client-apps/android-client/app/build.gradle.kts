@@ -217,6 +217,14 @@ dependencies {
     implementation("com.google.mlkit:face-detection:16.1.7")
     implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
 
+    // MediaPipe Face Landmarker: the AR-effects-grade tracker (GPU delegate,
+    // 478 3D landmarks, LIVE_STREAM mode) that keeps masks locked to fast head
+    // movement where ML Kit's contour detector lags. Bundled model lives at
+    // assets/face_landmarker.task. LensTracking falls back to ML Kit at
+    // runtime if this ever fails to load, so removing the dep/model is still
+    // safe and never a crash.
+    implementation("com.google.mediapipe:tasks-vision:0.10.26.1")
+
     // Installs the merged baseline profile (ours from src/main/baseline-prof.txt plus
     // the ones shipped inside the Compose artifacts) on API 26-30, where the platform
     // will not do it itself. Without this, the first run of every install interprets

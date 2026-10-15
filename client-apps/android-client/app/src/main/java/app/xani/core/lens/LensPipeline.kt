@@ -44,6 +44,16 @@ internal class LensSource(
  * skin mask (full body), half-res bilateral, quarter-res gaussian (background),
  * one composite pass, stickers. With everything off the caller never enters
  * [render] at all.
+ *
+ * Frame-synchronised effects: beauty is lag-free because its skin mask is
+ * computed from the frame being drawn. Masks and background depend on ML
+ * results, which — however fast the tracker — describe a frame captured a
+ * couple of renders ago; drawing them on the newest frame trails every pan
+ * and head turn by 2–3 frames. So with masks/background on, the source goes
+ * into a small ring and the effect chain renders the frame from
+ * [SyncDelay] renders back: the one the trackers analysed. Output is ~66 ms
+ * behind the camera (below A/V sync detectability) and the mask sits on the
+ * pixels it was measured from — the same way the AR-effects apps do it.
  */
 internal class LensPipeline(
     context: Context,
@@ -51,7 +61,7 @@ internal class LensPipeline(
     private val caps: LensCaps,
 ) {
     private val app = context.applicationContext
-    private val analyzer = LensAnalyzer()
+    private val analyzer = LensAnalyzer(app)
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "lens-io").apply { isDaemon = true } }
 
     private var progOes: Prog? = null
@@ -66,7 +76,17 @@ internal class LensPipeline(
 
     private var pw = 0
     private var ph = 0
-    private var srcT: Target? = null
+    /**
+     * Full-res source ring: frame N lands in slot N % [SyncRing]. With
+     * masks/background on, the effect chain draws slot N - [SyncDelay] — the
+     * frame the trackers analysed — so results land on their own pixels.
+     * Otherwise everything uses slot 0 and there is no delay.
+     */
+    private val srcRing = arrayOfNulls<Target>(SyncRing)
+    private val ringFrame = LongArray(SyncRing) { -1L }
+    private val ringNs = LongArray(SyncRing)
+    /** Capture time of the frame on screen this render (= now unless synced). */
+    private var displayNs = 0L
     private var halfT: Target? = null
     private var smoothT: Target? = null
     private var qA: Target? = null
@@ -96,16 +116,26 @@ internal class LensPipeline(
 
     private var pbo = 0
     private var pboPending = false
-    /** Two bitmaps so a new readback can land while ML still owns the other. */
+    /** GPU fence after glReadPixels: lets the end of the same render hand the frame to the trackers without a stall. */
+    private var readFence = 0L
+    /** Two bitmaps so a new readback can land while a tracker still owns the other. */
     private var anaBmpA: Bitmap? = null
     private var anaBmpB: Bitmap? = null
-    private var anaWriteA = true
-    /** Newest mapped frame waiting for ML; -1 none. Prefer newest when behind. */
+    /** Newest mapped frame waiting for a tracker; null none. Prefer newest when behind. */
     private var pendingSubmitA: Boolean? = null
     private var pendingCaptureNs = 0L
-    private var mlHoldsA: Boolean? = null
+    /** Wall time glReadPixels was issued for the in-flight PBO readback — not map time. */
+    private var readbackCaptureNs = 0L
+    /** Which buffer (A/true, B/false) each tracker currently holds; null = neither. Independent
+     *  so a slow segmentation round never forces an overwrite of the frame face is still reading. */
+    private var faceHoldsA: Boolean? = null
+    private var segHoldsA: Boolean? = null
     private var frame = 0L
-    private var seenSerial = -1L
+    private var seenFaceSerial = -1L
+    private var seenSegSerial = -1L
+    /** Most recent face displacement, for segmentation's blend-mix heuristic — may be a frame
+     *  or two stale against the seg round it's applied to now that the two are decoupled. */
+    private var lastFaceMotion = 0f
     private var faces: List<FaceInfo> = emptyList()
     /** 1 = full beauty mask; fades to 0 after a short hold when tracking drops. */
     private var faceFade = 1f
@@ -120,7 +150,6 @@ internal class LensPipeline(
     private var holdUntilNs = 0L
     /** Per id: vx, vy, vrx, vry in uv/sec. */
     private val faceVel = HashMap<Int, FloatArray>()
-    private var faceLead = 0f
     private var lastTargetNs = 0L
     private var lastCaptureNs = 0L
     private var lastStepNs = 0L
@@ -129,6 +158,8 @@ internal class LensPipeline(
     private var lastTraceNs = 0L
     private var traceFrames = 0
     private var traceDetects = 0
+    private var traceSyncFrames = 0
+    private var traceSyncHits = 0
 
     private val stickerTex = HashMap<String, Int>()
     private val quad: FloatBuffer = ByteBuffer.allocateDirect(16 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
@@ -196,6 +227,10 @@ internal class LensPipeline(
         runFeature(Unit) { bgPrep() }
         val (w, h) = workSize(aspect)
         runFeature(Unit) { ensureTargets(w, h) }
+        // Same reasoning as the shaders above: MediaPipe's model load + GPU
+        // delegate build is a few hundred ms on a mid chip, paid here behind
+        // camera-open instead of on the first frame a face is tracked.
+        runFeature(Unit) { analyzer.prewarmFace() }
     }
 
     /**
@@ -206,17 +241,41 @@ internal class LensPipeline(
         val state = controller.value
         val (w, h) = workSize(aspect)
         ensureTargets(w, h)
-        val s = srcT!!
         frame++
+        val now = System.nanoTime()
 
-        // 1. Source → full-res working frame.
-        s.bind()
+        // 1. Source → full-res working frame, into this frame's ring slot.
+        // Only masks/background pay the sync delay; beauty alone is already
+        // same-frame and stays at zero latency.
+        val needsSync = (state.masks.isNotEmpty() && caps.masks) ||
+            (state.background != Background.None && caps.background)
+        val curSlot = if (needsSync) (frame % SyncRing).toInt() else 0
+        val cur = srcRing[curSlot]!!
+        cur.bind()
         blitSource(src)
+        ringFrame[curSlot] = frame
+        ringNs[curSlot] = now
 
-        // 2. ML analysis on a small copy, bounded to one round in flight.
+        // The frame the effect chain draws: SyncDelay renders back when the
+        // ring has it, else the newest (first frames after a toggle / flip).
+        var s = cur
+        displayNs = now
+        if (needsSync) {
+            traceSyncFrames++
+            val shownFrame = frame - SyncDelay
+            val slot = (shownFrame % SyncRing).toInt()
+            if (shownFrame >= 1 && ringFrame[slot] == shownFrame) {
+                s = srcRing[slot]!!
+                displayNs = ringNs[slot]
+            }
+        }
+
+        // 2. ML analysis on a small copy of the *newest* frame. Face and
+        // segmentation are each bounded to one round in flight, independently.
         if (state.needsFace || state.needsSegmentation) {
-            analyze(state)
-            consumeAnalysis()
+            analyze(state, cur, now)
+            consumeFaces()
+            consumeSeg()
             advanceFaces()
         } else {
             faces = emptyList()
@@ -336,6 +395,12 @@ internal class LensPipeline(
         // 7. Face masks.
         if (state.masks.isNotEmpty() && faces.isNotEmpty()) drawMasks(state, w, h)
 
+        // 8. If the GPU has already finished this frame's readback, hand it to
+        // the trackers now instead of at the top of the next render — buys the
+        // ML a full frame of headroom, so its result is ready when this frame
+        // reaches the screen SyncDelay renders from now. Never blocks.
+        if (state.needsFace || state.needsSegmentation) drainReadback(state, opportunistic = true)
+
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         if (BuildConfig.DEBUG) tracePace()
         return out.tex
@@ -359,7 +424,11 @@ internal class LensPipeline(
         lastTargetNs = 0L
         lastCaptureNs = 0L
         lastStepNs = 0L
-        seenSerial = -1L
+        lastFaceMotion = 0f
+        seenFaceSerial = -1L
+        seenSegSerial = -1L
+        // Ring holds the old camera's last frames — don't show them after a flip.
+        ringFrame.fill(-1L)
     }
 
     fun release() {
@@ -379,10 +448,13 @@ internal class LensPipeline(
             GLES30.glDeleteBuffers(1, intArrayOf(pbo), 0)
             pbo = 0
         }
+        deleteFence()
+        pboPending = false
         anaBmpA?.recycle(); anaBmpA = null
         anaBmpB?.recycle(); anaBmpB = null
         pendingSubmitA = null
-        mlHoldsA = null
+        faceHoldsA = null
+        segHoldsA = null
         skinRefCb = Float.NaN
         skinRefCr = Float.NaN
         bodyFade = 0f
@@ -404,11 +476,12 @@ internal class LensPipeline(
     // ─── targets ─────────────────────────────────────────────────────────────
 
     private fun ensureTargets(w: Int, h: Int) {
-        if (w == pw && h == ph && srcT != null) return
+        if (w == pw && h == ph && srcRing[0] != null) return
         dropTargets()
         pw = w
         ph = h
-        srcT = Target(w, h)
+        for (i in 0 until SyncRing) srcRing[i] = Target(w, h)
+        ringFrame.fill(-1L)
         outT = Target(w, h)
         halfT = Target(w / 2, h / 2)
         smoothT = Target(w / 2, h / 2)
@@ -421,9 +494,9 @@ internal class LensPipeline(
         anaBmpB?.recycle()
         anaBmpA = Bitmap.createBitmap(aw, ah, Bitmap.Config.ARGB_8888)
         anaBmpB = Bitmap.createBitmap(aw, ah, Bitmap.Config.ARGB_8888)
-        anaWriteA = true
         pendingSubmitA = null
-        mlHoldsA = null
+        faceHoldsA = null
+        segHoldsA = null
         if (pbo == 0) {
             val ids = IntArray(1)
             GLES30.glGenBuffers(1, ids, 0)
@@ -432,6 +505,7 @@ internal class LensPipeline(
         GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, pbo)
         GLES30.glBufferData(GLES30.GL_PIXEL_PACK_BUFFER, aw * ah * 4, null, GLES30.GL_STREAM_READ)
         GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
+        deleteFence()
         pboPending = false
         segA = Target(256, 256, GLES30.GL_R8, GLES30.GL_RED).also { clearWhite(it) }
         segB = Target(256, 256, GLES30.GL_R8, GLES30.GL_RED).also { clearWhite(it) }
@@ -468,8 +542,13 @@ internal class LensPipeline(
     }
 
     private fun dropTargets() {
-        listOf(srcT, outT, halfT, smoothT, qA, qB, anaT, segA, segB, skinA, skinB, toneA, toneB).forEach { it?.release() }
-        srcT = null; outT = null; halfT = null; smoothT = null; qA = null; qB = null; anaT = null
+        listOf(outT, halfT, smoothT, qA, qB, anaT, segA, segB, skinA, skinB, toneA, toneB).forEach { it?.release() }
+        for (i in 0 until SyncRing) {
+            srcRing[i]?.release()
+            srcRing[i] = null
+        }
+        ringFrame.fill(-1L)
+        outT = null; halfT = null; smoothT = null; qA = null; qB = null; anaT = null
         segA = null; segB = null; skinA = null; skinB = null; toneA = null; toneB = null
         toneReady = false
         GlKit.deleteTexture(segNewTex)
@@ -579,79 +658,131 @@ internal class LensPipeline(
 
     // ─── analysis ────────────────────────────────────────────────────────────
 
-    private fun analyze(state: LensState) {
+    /**
+     * Drain last frame's readback (if the end-of-frame pass did not already),
+     * then start this frame's: a 256px flipped copy of [cur] read back through
+     * the PBO, tagged with [captureNs] so the smoother knows the frame's age.
+     */
+    private fun analyze(state: LensState, cur: Target, captureNs: Long) {
+        val ana = anaT ?: return
+        drainReadback(state, opportunistic = false)
+        // Start a new readback while trackers work — latest-frame pipeline.
+        if (pboPending) return
+        if (frame % caps.analyzeEvery != 0L) return
+        // Flip V so the bitmap comes out row-0-top for the detectors.
+        ana.bind()
+        blit2D(cur.tex, FLIP_V)
+        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, pbo)
+        GLES30.glReadBuffer(GLES30.GL_COLOR_ATTACHMENT0)
+        readbackCaptureNs = captureNs
+        GLES30.glReadPixels(0, 0, ana.w, ana.h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, 0)
+        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
+        deleteFence()
+        readFence = runFeature(0L) { GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0) }
+        pboPending = true
+    }
+
+    /** True when the GPU has completed everything up to the fence. Never waits (timeout 0). */
+    private fun fenceSignaled(): Boolean {
+        if (readFence == 0L) return false
+        val r = GLES30.glClientWaitSync(readFence, 0, 0L)
+        return r == GLES30.GL_ALREADY_SIGNALED || r == GLES30.GL_CONDITION_SATISFIED
+    }
+
+    private fun deleteFence() {
+        if (readFence != 0L) {
+            GLES30.glDeleteSync(readFence)
+            readFence = 0L
+        }
+    }
+
+    /**
+     * Map the finished PBO readback into a free bitmap and hand it to whichever
+     * tracker is idle. [opportunistic] (end of render) only maps once the GPU
+     * fence has signalled — never a stall; the start-of-render call maps
+     * unconditionally, by which point the copy is long done.
+     */
+    private fun drainReadback(state: LensState, opportunistic: Boolean) {
         val ana = anaT ?: return
         val a = anaBmpA ?: return
         val b = anaBmpB ?: return
-        // Finish last readback even while ML is busy — blocking here was the
-        // main stall (PBO held until isBusy cleared, so no newer capture).
-        if (pboPending) {
+        // Finish last readback even while a tracker is busy — blocking here
+        // was the main stall (PBO held until busy cleared, so no newer capture).
+        if (pboPending && (!opportunistic || fenceSignaled())) {
+            deleteFence()
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, pbo)
             val mapped = GLES30.glMapBufferRange(
                 GLES30.GL_PIXEL_PACK_BUFFER, 0, ana.w * ana.h * 4, GLES30.GL_MAP_READ_BIT,
             ) as? ByteBuffer
             if (mapped != null) {
-                // Prefer a slot ML is not reading; overwrite pending if needed.
-                val intoA = when (mlHoldsA) {
-                    true -> false
-                    false -> true
-                    null -> anaWriteA
-                }
-                val dest = if (intoA) a else b
-                runFeature(Unit) {
-                    mapped.order(ByteOrder.nativeOrder())
-                    mapped.position(0)
-                    dest.copyPixelsFromBuffer(mapped)
+                // A buffer is off-limits while a tracker is mid-flight on it,
+                // or while it still holds a capture some requested tracker
+                // has not had a turn at yet. Face and seg clear their own
+                // hold independently (below), so a slow segmentation round
+                // never forces an overwrite of the frame face is still
+                // reading — drop this readback entirely on the rare frame
+                // where both buffers are spoken for, rather than corrupt one
+                // a detector is actively processing.
+                val aHeld = faceHoldsA == true || segHoldsA == true || pendingSubmitA == true
+                val bHeld = faceHoldsA == false || segHoldsA == false || pendingSubmitA == false
+                if (!aHeld || !bHeld) {
+                    val intoA = !aHeld
+                    val dest = if (intoA) a else b
+                    runFeature(Unit) {
+                        mapped.order(ByteOrder.nativeOrder())
+                        mapped.position(0)
+                        dest.copyPixelsFromBuffer(mapped)
+                    }
+                    pendingSubmitA = intoA
+                    // The frame's own capture time (stamped in analyze() when
+                    // glReadPixels was issued), not map time — mapping can
+                    // trail the GPU copy by a frame, which under-counted
+                    // staleness and left the dead-reckoning lead a frame
+                    // short of the face's true position.
+                    pendingCaptureNs = readbackCaptureNs
                 }
                 GLES30.glUnmapBuffer(GLES30.GL_PIXEL_PACK_BUFFER)
-                pendingSubmitA = intoA
-                pendingCaptureNs = System.nanoTime()
-                anaWriteA = !intoA
             }
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
             pboPending = false
         }
-        // Hand newest pending frame to ML when free; drop older by overwrite.
-        // Clear hold when ML is idle (including after a stale reject that never
-        // published a new serial).
-        if (!analyzer.isBusy) mlHoldsA = null
+        // Hand the newest pending frame to whichever tracker is free; drop
+        // older by overwrite. Each tracker clears its own hold independently
+        // (including after a stale reject that never published a new
+        // serial), so segmentation's cadence never throttles face.
+        if (!analyzer.isFaceBusy) faceHoldsA = null
+        if (!analyzer.isSegBusy) segHoldsA = null
         val pending = pendingSubmitA
-        if (pending != null && !analyzer.isBusy) {
+        if (pending != null) {
             val bmp = if (pending) a else b
             val needContours = state.masks.isNotEmpty() ||
                 state.beauty.eyes > 0f || state.beauty.slim > 0f
-            val ok = analyzer.submit(
-                bmp,
-                faces = state.needsFace,
-                seg = state.needsSegmentation && caps.background,
-                contours = needContours,
-                captureNs = pendingCaptureNs,
-            )
-            if (ok) {
-                mlHoldsA = pending
-                pendingSubmitA = null
+            var faceTook = false
+            var segTook = false
+            if (state.needsFace && !analyzer.isFaceBusy) {
+                if (analyzer.submitFace(bmp, needContours, pendingCaptureNs)) {
+                    faceHoldsA = pending
+                    faceTook = true
+                }
             }
+            if (state.needsSegmentation && caps.background && !analyzer.isSegBusy) {
+                if (analyzer.submitSeg(bmp, pendingCaptureNs)) {
+                    segHoldsA = pending
+                    segTook = true
+                }
+            }
+            val faceDone = !state.needsFace || faceTook
+            val segDone = !(state.needsSegmentation && caps.background) || segTook
+            if (faceDone && segDone) pendingSubmitA = null
         }
-        // Start a new readback while ML works — latest-frame pipeline.
-        if (pboPending) return
-        if (frame % caps.analyzeEvery != 0L) return
-        // Flip V so the bitmap comes out row-0-top for ML Kit.
-        ana.bind()
-        blit2D(srcT!!.tex, FLIP_V)
-        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, pbo)
-        GLES30.glReadBuffer(GLES30.GL_COLOR_ATTACHMENT0)
-        GLES30.glReadPixels(0, 0, ana.w, ana.h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, 0)
-        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
-        pboPending = true
     }
 
-    private fun consumeAnalysis() {
-        val a = analyzer.latest ?: return
-        if (a.serial == seenSerial) return
-        // Stale completion (should already be filtered in the analyzer).
-        if (a.serial < seenSerial) return
-        seenSerial = a.serial
-        mlHoldsA = null
+    /** Consume the latest independently-published face round, if newer than the last one shown. */
+    private fun consumeFaces() {
+        val a = analyzer.latestFaces ?: return
+        if (a.serial <= seenFaceSerial) return
+        seenFaceSerial = a.serial
+        faceHoldsA = null
         traceDetects++
         val now = System.nanoTime()
         appliedAgeNs = now - a.captureNs
@@ -662,8 +793,6 @@ internal class LensPipeline(
         }
         lastCaptureNs = a.captureNs
         lastTargetNs = now
-        // Detection age when applied → lead so the mask aims at render time.
-        val age = ((now - a.captureNs) / 1e9f).coerceIn(0f, 0.25f)
         var motion = 0f
         val prevTargets = targetFaces
         faceVel.clear()
@@ -681,9 +810,7 @@ internal class LensPipeline(
                 (dry / dtA).coerceIn(-1f, 1f),
             )
         }
-        // Lead ≈ detection age + half analysis interval, capped.
-        // Skin mask is same-frame, so lead only matters for eyes/warp now.
-        faceLead = min(age * 0.75f + dtA * 0.30f, 0.10f)
+        lastFaceMotion = motion
         targetFaces = a.faces
         if (a.faces.isNotEmpty()) {
             holdFaces = a.faces
@@ -699,8 +826,15 @@ internal class LensPipeline(
                 skinRefCr += (a.skinCr - skinRefCr) * 0.22f
             }
         }
-        val seg = a.seg ?: return
-        if (a.segW <= 0 || a.segH <= 0 || seg.size < a.segW * a.segH) return
+    }
+
+    /** Consume the latest independently-published segmentation round, if newer than the last one shown. */
+    private fun consumeSeg() {
+        val a = analyzer.latestSeg ?: return
+        if (a.serial <= seenSegSerial) return
+        seenSegSerial = a.serial
+        segHoldsA = null
+        if (a.segW <= 0 || a.segH <= 0 || a.seg.size < a.segW * a.segH) return
         if (segNewTex == 0 || segNewW != a.segW || segNewH != a.segH) {
             GlKit.deleteTexture(segNewTex)
             segNewTex = GlKit.texture2D(a.segW, a.segH, GLES30.GL_R8, GLES30.GL_RED)
@@ -710,7 +844,7 @@ internal class LensPipeline(
         }
         val buf = segUpload ?: return
         buf.clear()
-        buf.put(seg, 0, a.segW * a.segH)
+        buf.put(a.seg, 0, a.segW * a.segH)
         buf.position(0)
         GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, segNewTex)
@@ -725,17 +859,28 @@ internal class LensPipeline(
         m.setMat4("uTexMatrix", GlKit.IDENTITY)
         GlKit.bind(0, GLES30.GL_TEXTURE_2D, prev.tex, m.u("uPrev"))
         GlKit.bind(1, GLES30.GL_TEXTURE_2D, segNewTex, m.u("uNext"))
-        m.set("uMix", if (a.faces.isEmpty()) 0.78f else (0.62f + motion * 6f).coerceAtMost(0.92f))
+        // Current-frame heavy, and almost entirely current under motion: the
+        // temporal blend exists to calm edge flicker at rest, but any held
+        // history is a stale silhouette the moment the person moves — the
+        // "background smears behind me" lag. Flicker is invisible in motion.
+        // Uses the latest known face motion, which may be a round or two
+        // stale now that face and seg are decoupled — fine for a heuristic.
+        m.set("uMix", if (targetFaces.isEmpty()) 0.85f else (0.66f + lastFaceMotion * 8f).coerceAtMost(0.97f))
         m.set("uFlipNext", 1)
         GlKit.drawQuad(m.aPos, m.aTex)
         segCurIsA = !segCurIsA
     }
 
     /**
-     * Render-rate smoother: ease toward the latest measurement extrapolated
-     * by position + scale velocity over [faceLead]. Rest tau ~45 ms; under
-     * motion ~10 ms; large jumps snap. On brief track loss, hold then fade —
-     * never invent a full-frame beauty region.
+     * Render-rate smoother: ease toward the latest measurement dead-reckoned
+     * (position + scale velocity) from its capture time to *this* rendered
+     * frame. The old fixed per-detection lead left the aim standing still
+     * between ML rounds, so a mask trailed a moving face by most of the
+     * detection interval; re-extrapolating every frame keeps the sticker on
+     * the face the way the same-frame GPU mask keeps beauty on the skin. At
+     * rest velocity is ~0, so nothing jitters. Rest tau ~45 ms; under motion
+     * ~10 ms; large jumps snap. On brief track loss, hold then fade — never
+     * invent a full-frame beauty region.
      */
     private fun advanceFaces() {
         val now = System.nanoTime()
@@ -758,11 +903,18 @@ internal class LensPipeline(
             return
         }
         faceFade = 1f
+        // Measurement capture → the frame on screen. Frame-synced (masks /
+        // background) that is the same frame, so lead is 0 and the sticker sits
+        // exactly where it was measured; unsynced (beauty warp) it is capture →
+        // now. Slightly damped so a stop never overshoots; capped so an ML stall
+        // cannot fling the prediction.
+        if (displayNs == lastCaptureNs) traceSyncHits++
+        val lead = ((displayNs - lastCaptureNs) / 1e9f).coerceIn(0f, 0.16f) * 0.85f
         val prev = shownFaces.associateBy { it.id }
         faces = targetFaces.map { t ->
             val v = faceVel[t.id]
             val aim = if (v != null) {
-                t.predict(v[0] * faceLead, v[1] * faceLead, v[2] * faceLead, v[3] * faceLead)
+                t.predict(v[0] * lead, v[1] * lead, v[2] * lead, v[3] * lead)
             } else {
                 t
             }
@@ -814,15 +966,19 @@ internal class LensPipeline(
         val dt = now - lastTraceNs
         if (dt < 2_000_000_000L) return
         val sec = dt / 1e9f
+        val tracker = if (LensTracking.engine == LensTracking.Engine.MediaPipe) "mediapipe" else "mlkit"
         Log.i(
             "XaniLens",
             "ageMs=${appliedAgeNs / 1_000_000} detectHz=${traceDetects / sec} fps=${traceFrames / sec} " +
                 "stale=${analyzer.staleDrops} lost=$lostCount faces=${faces.size} fade=$faceFade " +
-                "body=$bodyFade skinRef=${skinRefCb.isFinite()} tracker=mlkit",
+                "body=$bodyFade skinRef=${skinRefCb.isFinite()} tracker=$tracker " +
+                "sync=$traceSyncHits/$traceSyncFrames",
         )
         lastTraceNs = now
         traceFrames = 0
         traceDetects = 0
+        traceSyncFrames = 0
+        traceSyncHits = 0
     }
 
     // ─── background ──────────────────────────────────────────────────────────
@@ -918,7 +1074,9 @@ internal class LensPipeline(
     private fun drawMasks(state: LensState, w: Int, h: Int) {
         val sp = sticker()
         sp.use()
-        sp.set("uAlpha", 1f)
+        // Follows the tracking hold: a brief ML miss fades the mask out with
+        // the beauty region instead of popping it off the face.
+        sp.set("uAlpha", faceFade)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         for (id in state.masks) {
@@ -999,6 +1157,15 @@ internal class LensPipeline(
         // Brief ML misses must not hard-cut beauty (host/viewer blink). ~400 ms
         // hold with fade keeps the last ellipse while the detector recovers.
         const val FaceHoldNs = 400_000_000L
+
+        /**
+         * Renders between a frame's capture and its display with masks /
+         * background on. Two frames (~66 ms at 30 fps) covers readback + a
+         * MediaPipe/ML Kit round on a mid chip, and is below the threshold at
+         * which video trailing audio becomes noticeable. Ring = delay + 1.
+         */
+        const val SyncDelay = 2L
+        const val SyncRing = 3
         val FLIP_V: FloatArray = FloatArray(16).also {
             Matrix.setIdentityM(it, 0)
             Matrix.translateM(it, 0, 0f, 1f, 0f)

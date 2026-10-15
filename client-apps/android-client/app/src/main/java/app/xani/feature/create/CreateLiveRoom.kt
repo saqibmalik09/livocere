@@ -631,7 +631,6 @@ internal fun CreateLiveRoom(
                     copy = copy,
                     compact = true,
                     initial = LensCatalog.Category.Beauty,
-                    beautyOnly = true,
                     modifier = Modifier
                         .padding(horizontal = rdp(8))
                         .padding(bottom = rdp(4))

@@ -1,8 +1,19 @@
 package app.xani.core.lens
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.PointF
+import android.util.Log
 import app.xani.core.isolate.runFeature
+import com.google.mediapipe.framework.image.BitmapExtractor
+import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.framework.image.MPImage
+import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
+import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.core.Delegate
+import com.google.mediapipe.tasks.vision.core.RunningMode
+import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
+import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarkerResult
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceContour
@@ -28,7 +39,8 @@ import kotlin.math.roundToInt
 /**
  * One tracked face in frame coordinates: u right, v up, both 0..1.
  * Everything the shaders and the sticker pass need, nothing more.
- * [id] is ML Kit's tracking id, stable across frames for the same face, so
+ * [id] is a tracking id stable across frames for the same face (ML Kit's own
+ * id, or a nearest-centroid id we assign for MediaPipe, which has none), so
  * the render-rate smoother can match measurements to what it is showing.
  */
 internal class FaceInfo(
@@ -73,14 +85,15 @@ internal class FaceInfo(
     private fun PointF.lerp(o: PointF, t: Float) = PointF(x + (o.x - x) * t, y + (o.y - y) * t)
 }
 
-/** Result of one analysis round. `seg` is a row-major 8-bit person mask, row 0 at the TOP. */
-internal class Analysis(
+/**
+ * Result of one face-tracking round. Published independently of
+ * segmentation so a slow background round never withholds a fresh face
+ * position from the render-rate smoother.
+ */
+internal class FaceResult(
     val faces: List<FaceInfo>,
-    val seg: ByteArray?,
-    val segW: Int,
-    val segH: Int,
     val serial: Long,
-    /** Wall time when this frame was handed to ML — for lead / age. */
+    /** Wall time the source frame was captured (at glReadPixels, not PBO map) — for lead / age. */
     val captureNs: Long,
     /** Personal skin Cb/Cr (0..1) from cheek/forehead patches; NaN if unknown. */
     val skinCb: Float = Float.NaN,
@@ -89,133 +102,150 @@ internal class Analysis(
     val hasSkinRef: Boolean get() = skinCb.isFinite() && skinCr.isFinite()
 }
 
+/** Result of one segmentation round. `seg` is a row-major 8-bit person mask, row 0 at the TOP. */
+internal class SegResult(
+    val seg: ByteArray,
+    val segW: Int,
+    val segH: Int,
+    val serial: Long,
+    val captureNs: Long,
+)
+
 /**
- * ML Kit face + selfie segmentation on a small RGBA readback of the frame.
- * Bundled models, no download, works offline. Strictly one round in flight:
- * when the chip is slow the frame rate stays, the mask just updates less
- * often. Results are published through a volatile and picked up by the GL
- * thread on its next frame — no cross-thread GL.
+ * Face tracking (MediaPipe Face Landmarker by default, ML Kit as the
+ * automatic fallback) + ML Kit selfie segmentation on a small RGBA readback
+ * of the frame. Face and segmentation are independent in-flight rounds —
+ * each has its own busy flag and publishes its own result the instant it
+ * finishes, so a slow segmentation pass never delays a fresh face position
+ * reaching the render-rate smoother. Results are published through volatiles
+ * and picked up by the GL thread on its next frame — no cross-thread GL.
  *
  * Beauty alone uses a landmarks-only detector (no contours): contours are
  * expensive and were paid for every beauty frame while the beauty mask only
- * used the AABB. Contours turn on when masks/warp need forehead/oval points.
+ * used the AABB. Contours (ML Kit fallback path only — MediaPipe always
+ * returns full 478-point geometry) turn on when masks/warp need
+ * forehead/oval points.
  *
- * Skin-tone reference is sampled on the ML thread from cheek/forehead
- * patches so the same-frame GPU body mask stays tight on this person and
- * does not brighten walls or clothes. The detector itself stays FAST —
- * lag-free beauty comes from the GPU skin pass, not from slower ML.
+ * Skin-tone reference is sampled on the detector's own thread from
+ * cheek/forehead patches so the same-frame GPU body mask stays tight on this
+ * person and does not brighten walls or clothes. The detector itself stays
+ * fast/lean — lag-free beauty comes from the GPU skin pass, not from slower
+ * ML.
  */
-internal class LensAnalyzer {
-    @Volatile var latest: Analysis? = null
+internal class LensAnalyzer(context: Context) {
+    private val context = context.applicationContext
+
+    @Volatile var latestFaces: FaceResult? = null
         private set
 
-    private val busy = AtomicBoolean(false)
-    private val serial = AtomicInteger(0)
-    private val acceptedSerial = AtomicLong(0)
+    @Volatile var latestSeg: SegResult? = null
+        private set
+
+    private val busyFace = AtomicBoolean(false)
+    private val busySeg = AtomicBoolean(false)
+    private val faceSerial = AtomicInteger(0)
+    private val acceptedFaceSerial = AtomicLong(0)
+    private val segSerial = AtomicInteger(0)
+    private val acceptedSegSerial = AtomicLong(0)
+    private val staleFace = AtomicInteger(0)
+    private val staleSeg = AtomicInteger(0)
     private val executor: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "lens-ml").apply { isDaemon = true } }
     private var faceFast: FaceDetector? = null
     private var faceFull: FaceDetector? = null
     private var segmenter: Segmenter? = null
+    private var faceLandmarker: FaceLandmarker? = null
+    @Volatile private var mpUnavailable = false
     @Volatile private var released = false
+
+    // Only one MediaPipe (or ML Kit face) call is ever in flight — guarded by
+    // busyFace — so these are safe to read in the result/error callback
+    // without a map; @Volatile for cross-thread visibility (MediaPipe calls
+    // back on its own internal thread, not the submitting GL thread).
+    @Volatile private var pendingFaceSerial = 0L
+    @Volatile private var pendingFaceCaptureNs = 0L
+    private var lastMpTsMs = 0L
+    private var busyFaceSinceNs = 0L
+
+    /** Nearest-centroid id assignment: MediaPipe has no built-in tracking id. */
+    private val mpTracks = HashMap<Int, PointF>()
+    private var nextMpId = 0
+
     /** Last good personal skin ref — survives brief face misses. */
     private var holdSkinCb = Float.NaN
     private var holdSkinCr = Float.NaN
-    val isBusy: Boolean get() = busy.get()
+    val isFaceBusy: Boolean get() = busyFace.get()
+    val isSegBusy: Boolean get() = busySeg.get()
+    val isBusy: Boolean get() = isFaceBusy || isSegBusy
     /** Completions skipped because a newer serial was already published. */
-    val staleDrops: Int get() = stale.get()
-    private val stale = AtomicInteger(0)
+    val staleDrops: Int get() = staleFace.get() + staleSeg.get()
+
+    /**
+     * Load the model and build the GPU delegate ahead of the first frame
+     * that needs a face, on this thread (GL, with the EGL context MediaPipe's
+     * GPU delegate needs) — so the first live/post frame never pays a
+     * multi-hundred-ms model-load stall. No-op once built, or if ML Kit is
+     * already the active engine.
+     */
+    fun prewarmFace() {
+        if (LensTracking.engine == LensTracking.Engine.MediaPipe) ensureFaceLandmarker()
+    }
 
     /** Forget the last result — camera flipped or the host tore the session down. */
     fun dropLatest() {
-        latest = null
+        latestFaces = null
+        latestSeg = null
         holdSkinCb = Float.NaN
         holdSkinCr = Float.NaN
+        mpTracks.clear()
     }
 
     /**
-     * Analyse [bitmap] (upright, row 0 top). The bitmap is read until the
-     * callbacks complete — the caller must not reuse it while [isBusy].
-     * [contours] true when masks need oval points; beauty-only leaves it false.
+     * Analyse [bitmap] (upright, row 0 top) for faces. The bitmap is read
+     * until the result/error callback fires — the caller must not reuse it
+     * while [isFaceBusy]. [contours] only matters for the ML Kit fallback
+     * path; MediaPipe always returns full landmark geometry.
      */
-    fun submit(bitmap: Bitmap, faces: Boolean, seg: Boolean, contours: Boolean = false, captureNs: Long = System.nanoTime()): Boolean {
-        if (released || (!faces && !seg)) return false
-        if (!busy.compareAndSet(false, true)) return false
+    fun submitFace(bitmap: Bitmap, contours: Boolean, captureNs: Long): Boolean {
+        if (released) return false
+        if (busyFace.get() && System.nanoTime() - busyFaceSinceNs > FaceStallNs) {
+            // MediaPipe/ML Kit never called back for a full second-plus —
+            // a dropped live-stream frame must not freeze tracking for the
+            // rest of the session. Treat it as a miss and try again.
+            busyFace.set(false)
+        }
+        if (!busyFace.compareAndSet(false, true)) return false
+        busyFaceSinceNs = System.nanoTime()
+        val accepted = when (LensTracking.engine) {
+            LensTracking.Engine.MediaPipe -> submitFaceMediaPipe(bitmap, contours, captureNs)
+            LensTracking.Engine.MlKit -> submitFaceMlKit(bitmap, contours, captureNs)
+        }
+        if (!accepted) busyFace.set(false)
+        return accepted
+    }
+
+    /**
+     * Analyse [bitmap] for the person-segmentation mask. Independent busy
+     * flag from [submitFace] — segmentation's own cadence never gates face.
+     */
+    fun submitSeg(bitmap: Bitmap, captureNs: Long): Boolean {
+        if (released) return false
+        if (!busySeg.compareAndSet(false, true)) return false
         val image = runFeature(null) { InputImage.fromBitmap(bitmap, 0) }
         if (image == null) {
-            busy.set(false)
+            busySeg.set(false)
             return false
         }
-        val pending = AtomicInteger((if (faces) 1 else 0) + (if (seg) 1 else 0))
-        val id = serial.incrementAndGet().toLong()
-        var faceOut: List<FaceInfo> = emptyList()
-        var segOut: ByteArray? = null
-        var segW = 0
-        var segH = 0
-        var skinCb = Float.NaN
-        var skinCr = Float.NaN
-        val w = bitmap.width
-        val h = bitmap.height
-        fun done() {
-            if (pending.decrementAndGet() == 0) {
-                // Reject out-of-order / stale completions: only the newest
-                // accepted serial advances the published result.
-                var prev: Long
-                do {
-                    prev = acceptedSerial.get()
-                    if (id <= prev) {
-                        stale.incrementAndGet()
-                        busy.set(false)
-                        return
-                    }
-                } while (!acceptedSerial.compareAndSet(prev, id))
-                if (skinCb.isFinite() && skinCr.isFinite()) {
-                    holdSkinCb = skinCb
-                    holdSkinCr = skinCr
-                } else if (holdSkinCb.isFinite()) {
-                    skinCb = holdSkinCb
-                    skinCr = holdSkinCr
+        val id = segSerial.incrementAndGet().toLong()
+        val s = segmenter ?: buildSegmenter().also { segmenter = it }
+        s.process(image)
+            .addOnSuccessListener(executor) { mask ->
+                runFeature(Unit) {
+                    val bytes = toBytes(mask)
+                    publishSeg(bytes, mask.width, mask.height, id, captureNs)
                 }
-                latest = Analysis(faceOut, segOut, segW, segH, id, captureNs, skinCb, skinCr)
-                busy.set(false)
+                busySeg.set(false)
             }
-        }
-        if (faces) {
-            val det = if (contours) {
-                faceFull ?: buildFaces(contours = true).also { faceFull = it }
-            } else {
-                faceFast ?: buildFaces(contours = false).also { faceFast = it }
-            }
-            det.process(image)
-                .addOnSuccessListener(executor) { list ->
-                    runFeature(Unit) {
-                        faceOut = list.take(3).mapIndexed { i, f -> toInfo(f, i, w, h) }
-                        val primary = faceOut.firstOrNull()
-                        if (primary != null) {
-                            val ref = sampleSkinRef(bitmap, primary)
-                            if (ref != null) {
-                                skinCb = ref[0]
-                                skinCr = ref[1]
-                            }
-                        }
-                    }
-                    done()
-                }
-                .addOnFailureListener(executor) { done() }
-        }
-        if (seg) {
-            val s = segmenter ?: buildSegmenter().also { segmenter = it }
-            s.process(image)
-                .addOnSuccessListener(executor) { mask ->
-                    runFeature(Unit) {
-                        val bytes = toBytes(mask)
-                        segOut = bytes
-                        segW = mask.width
-                        segH = mask.height
-                    }
-                    done()
-                }
-                .addOnFailureListener(executor) { done() }
-        }
+            .addOnFailureListener(executor) { busySeg.set(false) }
         return true
     }
 
@@ -224,11 +254,243 @@ internal class LensAnalyzer {
         runFeature(Unit) { faceFast?.close() }
         runFeature(Unit) { faceFull?.close() }
         runFeature(Unit) { segmenter?.close() }
+        releaseFaceLandmarker()
         faceFast = null
         faceFull = null
         segmenter = null
         holdSkinCb = Float.NaN
         holdSkinCr = Float.NaN
+        mpTracks.clear()
+    }
+
+    // ─── MediaPipe face path (default) ───────────────────────────────────────
+
+    private fun submitFaceMediaPipe(bitmap: Bitmap, contours: Boolean, captureNs: Long): Boolean {
+        val landmarker = ensureFaceLandmarker() ?: return submitFaceMlKit(bitmap, contours, captureNs)
+        var tsMs = captureNs / 1_000_000L
+        if (tsMs <= lastMpTsMs) tsMs = lastMpTsMs + 1
+        lastMpTsMs = tsMs
+        pendingFaceSerial = faceSerial.incrementAndGet().toLong()
+        pendingFaceCaptureNs = captureNs
+        val image = runFeature(null) { BitmapImageBuilder(bitmap).build() }
+        if (image == null) return false
+        val ok = runFeature(false) {
+            landmarker.detectAsync(image, tsMs)
+            true
+        }
+        if (!ok) {
+            LensTracking.demoteToMlKit("detectAsync threw")
+            releaseFaceLandmarker()
+            return submitFaceMlKit(bitmap, contours, captureNs)
+        }
+        return true
+    }
+
+    /** Lazily built on first use, on whichever thread first needs it (the GL thread here). */
+    private fun ensureFaceLandmarker(): FaceLandmarker? {
+        faceLandmarker?.let { return it }
+        if (mpUnavailable) return null
+        val gpu = runFeature(null) { buildFaceLandmarker(Delegate.GPU) }
+        if (gpu != null) {
+            faceLandmarker = gpu
+            return gpu
+        }
+        // GPU delegate can fail on devices without the right GL/driver
+        // support — retry once on CPU before giving up for the session.
+        val cpu = runFeature(null) { buildFaceLandmarker(Delegate.CPU) }
+        if (cpu != null) {
+            faceLandmarker = cpu
+            return cpu
+        }
+        mpUnavailable = true
+        LensTracking.demoteToMlKit("init failed (GPU and CPU delegate)")
+        return null
+    }
+
+    private fun buildFaceLandmarker(delegate: Delegate): FaceLandmarker {
+        val base = BaseOptions.builder()
+            .setModelAssetPath(MpModelAsset)
+            .setDelegate(delegate)
+            .build()
+        val options = FaceLandmarker.FaceLandmarkerOptions.builder()
+            .setBaseOptions(base)
+            .setRunningMode(RunningMode.LIVE_STREAM)
+            .setNumFaces(3)
+            .setMinFaceDetectionConfidence(0.5f)
+            .setMinTrackingConfidence(0.5f)
+            .setMinFacePresenceConfidence(0.5f)
+            .setResultListener(::onMpResult)
+            .setErrorListener(::onMpError)
+            .build()
+        return FaceLandmarker.createFromOptions(context, options)
+    }
+
+    private fun releaseFaceLandmarker() {
+        val lm = faceLandmarker
+        faceLandmarker = null
+        if (lm != null) runFeature(Unit) { lm.close() }
+    }
+
+    private fun onMpResult(result: FaceLandmarkerResult, input: MPImage) {
+        val serial = pendingFaceSerial
+        val captureNs = pendingFaceCaptureNs
+        runFeature(Unit) {
+            val landmarksPerFace = result.faceLandmarks()
+            val ids = matchMpIds(landmarksPerFace.map(::faceCenterMp))
+            val faceOut = landmarksPerFace.mapIndexed { i, lm -> toInfoMediaPipe(lm, ids[i]) }
+            var skinCb = Float.NaN
+            var skinCr = Float.NaN
+            val primary = faceOut.firstOrNull()
+            if (primary != null) {
+                val bmp = runFeature(null) { BitmapExtractor.extract(input) }
+                if (bmp != null) {
+                    val ref = sampleSkinRef(bmp, primary)
+                    if (ref != null) {
+                        skinCb = ref[0]
+                        skinCr = ref[1]
+                    }
+                }
+            }
+            publishFace(faceOut, serial, captureNs, skinCb, skinCr)
+        }
+        busyFace.set(false)
+    }
+
+    private fun onMpError(error: RuntimeException) {
+        // Runs on MediaPipe's own callback thread, not the GL thread that
+        // created the landmarker — close() belongs on that thread (see
+        // submitFaceMediaPipe's catch), so just demote and stop using it.
+        // LensTracking.engine flips here, so ensureFaceLandmarker() is never
+        // reached again this session; release() closes it at teardown.
+        Log.w("XaniLens", "MediaPipe face detection error: ${error.message}")
+        mpUnavailable = true
+        LensTracking.demoteToMlKit("inference error: ${error.message}")
+        busyFace.set(false)
+    }
+
+    private fun faceCenterMp(lm: List<NormalizedLandmark>): PointF {
+        var minX = 1f
+        var maxX = 0f
+        var minY = 1f
+        var maxY = 0f
+        for (p in lm) {
+            val x = p.x()
+            val y = 1f - p.y()
+            if (x < minX) minX = x
+            if (x > maxX) maxX = x
+            if (y < minY) minY = y
+            if (y > maxY) maxY = y
+        }
+        return PointF((minX + maxX) * 0.5f, (minY + maxY) * 0.5f)
+    }
+
+    /** Nearest-centroid match to the previous round's ids; new/lost faces get a fresh/dropped id. */
+    private fun matchMpIds(centers: List<PointF>): List<Int> {
+        val consumed = HashSet<Int>()
+        val ids = IntArray(centers.size)
+        for ((ci, c) in centers.withIndex()) {
+            var bestId = -1
+            var bestDist = 0.3f
+            for ((id, prev) in mpTracks) {
+                if (id in consumed) continue
+                val d = hypot(c.x - prev.x, c.y - prev.y)
+                if (d < bestDist) {
+                    bestDist = d
+                    bestId = id
+                }
+            }
+            val id = if (bestId >= 0) bestId else nextMpId++
+            consumed.add(id)
+            ids[ci] = id
+        }
+        mpTracks.clear()
+        for ((ci, c) in centers.withIndex()) mpTracks[ids[ci]] = c
+        return ids.toList()
+    }
+
+    /**
+     * Ellipse from the full 478-point extent (MediaPipe's contour oval
+     * equivalent); eyes/nose/mouth/chin/forehead from the canonical
+     * landmark indices used throughout MediaPipe's own face-effects samples.
+     * v-flipped to this pipeline's u-right/v-up convention.
+     */
+    private fun toInfoMediaPipe(lm: List<NormalizedLandmark>, id: Int): FaceInfo {
+        fun n(i: Int): PointF {
+            val p = lm[i]
+            return PointF(p.x(), 1f - p.y())
+        }
+        val forehead = n(10)
+        val chin = n(152)
+        val nose = n(1)
+        val mouth = n(17)
+        val eyeLOuter = n(33)
+        val eyeLInner = n(133)
+        val eyeL = PointF((eyeLOuter.x + eyeLInner.x) * 0.5f, (eyeLOuter.y + eyeLInner.y) * 0.5f)
+        val eyeROuter = n(362)
+        val eyeRInner = n(263)
+        val eyeR = PointF((eyeROuter.x + eyeRInner.x) * 0.5f, (eyeROuter.y + eyeRInner.y) * 0.5f)
+
+        var minX = 1f
+        var maxX = 0f
+        var minY = 1f
+        var maxY = 0f
+        for (p in lm) {
+            val x = p.x()
+            val y = 1f - p.y()
+            if (x < minX) minX = x
+            if (x > maxX) maxX = x
+            if (y < minY) minY = y
+            if (y > maxY) maxY = y
+        }
+
+        return FaceInfo(
+            id = id,
+            cx = ((minX + maxX) * 0.5f).coerceIn(0.05f, 0.95f),
+            cy = ((minY + maxY) * 0.5f).coerceIn(0.05f, 0.95f),
+            rx = ((maxX - minX) * 0.50f).coerceIn(0.06f, 0.42f),
+            ry = ((maxY - minY) * 0.50f).coerceIn(0.06f, 0.55f),
+            eyeL = eyeL,
+            eyeR = eyeR,
+            nose = nose,
+            mouth = mouth,
+            chin = chin,
+            forehead = forehead,
+        )
+    }
+
+    // ─── ML Kit face path (automatic fallback) ───────────────────────────────
+
+    private fun submitFaceMlKit(bitmap: Bitmap, contours: Boolean, captureNs: Long): Boolean {
+        val image = runFeature(null) { InputImage.fromBitmap(bitmap, 0) }
+        if (image == null) return false
+        val id = faceSerial.incrementAndGet().toLong()
+        val det = if (contours) {
+            faceFull ?: buildFaces(contours = true).also { faceFull = it }
+        } else {
+            faceFast ?: buildFaces(contours = false).also { faceFast = it }
+        }
+        val w = bitmap.width
+        val h = bitmap.height
+        det.process(image)
+            .addOnSuccessListener(executor) { list ->
+                runFeature(Unit) {
+                    val faceOut = list.take(3).mapIndexed { i, f -> toInfo(f, i, w, h) }
+                    var skinCb = Float.NaN
+                    var skinCr = Float.NaN
+                    val primary = faceOut.firstOrNull()
+                    if (primary != null) {
+                        val ref = sampleSkinRef(bitmap, primary)
+                        if (ref != null) {
+                            skinCb = ref[0]
+                            skinCr = ref[1]
+                        }
+                    }
+                    publishFace(faceOut, id, captureNs, skinCb, skinCr)
+                }
+                busyFace.set(false)
+            }
+            .addOnFailureListener(executor) { busyFace.set(false) }
+        return true
     }
 
     private fun buildFaces(contours: Boolean): FaceDetector = FaceDetection.getClient(
@@ -243,13 +505,6 @@ internal class LensAnalyzer {
             // Slightly smaller min face: mid-shot / arm's-length live still tracks.
             .setMinFaceSize(0.08f)
             .enableTracking()
-            .build(),
-    )
-
-    private fun buildSegmenter(): Segmenter = Segmentation.getClient(
-        SelfieSegmenterOptions.Builder()
-            .setDetectorMode(SelfieSegmenterOptions.STREAM_MODE)
-            .enableRawSizeMask()
             .build(),
     )
 
@@ -335,10 +590,52 @@ internal class LensAnalyzer {
         return PointF(x / points.size, y / points.size)
     }
 
+    // ─── shared publishing / skin sample / segmentation ──────────────────────
+
+    private fun publishFace(faces: List<FaceInfo>, serial: Long, captureNs: Long, skinCb: Float, skinCr: Float) {
+        var prev: Long
+        do {
+            prev = acceptedFaceSerial.get()
+            if (serial <= prev) {
+                staleFace.incrementAndGet()
+                return
+            }
+        } while (!acceptedFaceSerial.compareAndSet(prev, serial))
+        var cb = skinCb
+        var cr = skinCr
+        if (cb.isFinite() && cr.isFinite()) {
+            holdSkinCb = cb
+            holdSkinCr = cr
+        } else if (holdSkinCb.isFinite()) {
+            cb = holdSkinCb
+            cr = holdSkinCr
+        }
+        latestFaces = FaceResult(faces, serial, captureNs, cb, cr)
+    }
+
+    private fun publishSeg(seg: ByteArray, w: Int, h: Int, serial: Long, captureNs: Long) {
+        var prev: Long
+        do {
+            prev = acceptedSegSerial.get()
+            if (serial <= prev) {
+                staleSeg.incrementAndGet()
+                return
+            }
+        } while (!acceptedSegSerial.compareAndSet(prev, serial))
+        latestSeg = SegResult(seg, w, h, serial, captureNs)
+    }
+
+    private fun buildSegmenter(): Segmenter = Segmentation.getClient(
+        SelfieSegmenterOptions.Builder()
+            .setDetectorMode(SelfieSegmenterOptions.STREAM_MODE)
+            .enableRawSizeMask()
+            .build(),
+    )
+
     /**
      * Average Cb/Cr from cheek + forehead patches on the analysis bitmap.
      * Bitmap is row-0-top; FaceInfo uv has v=0 at bottom — convert before sample.
-     * Cheap (≤45 pixels) and runs only on the ML executor.
+     * Cheap (≤45 pixels) and runs only on the detector's own callback thread.
      */
     private fun sampleSkinRef(bmp: Bitmap, face: FaceInfo): FloatArray? {
         val w = bmp.width
@@ -391,5 +688,12 @@ internal class LensAnalyzer {
             out[i] = (f * 255f).toInt().coerceIn(0, 255).toByte()
         }
         return out
+    }
+
+    private companion object {
+        const val MpModelAsset = "face_landmarker.task"
+
+        /** Treat a dropped live-stream frame as a miss, not a permanent stall. */
+        const val FaceStallNs = 1_500_000_000L
     }
 }
