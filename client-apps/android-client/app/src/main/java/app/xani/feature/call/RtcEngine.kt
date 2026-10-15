@@ -105,6 +105,25 @@ interface RtcRoom {
 
     fun localView(context: Context): View?
     fun remoteView(context: Context, userId: Long): View?
+
+    /**
+     * A renderer taken out of its room: it keeps painting its last frame
+     * for as long as it stays in the window, and the holder must [release]
+     * it when done (bounded — never hold one for long).
+     */
+    interface FrozenView {
+        val view: View
+        fun release()
+    }
+
+    /**
+     * Take [userId]'s renderer out of this room before [close], so the frame
+     * it holds survives a connection swap (viewer ↔ co-host) instead of the
+     * surface flashing empty until the next room's first keyframe. Null when
+     * no renderer was ever asked for; default null for engines without video.
+     */
+    fun freezeRemoteView(userId: Long): FrozenView? = null
+
     fun close()
 }
 

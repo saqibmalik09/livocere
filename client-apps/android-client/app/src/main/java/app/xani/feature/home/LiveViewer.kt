@@ -616,17 +616,16 @@ internal fun LiveViewerScreen(
                 LiveHeartsLayer(hearts, Modifier.fillMaxWidth().height(rdp(120)))
             }
 
-            // Co-hosts: 1 2 3 4 on the far side from the comments, directly
-            // above them. Below the weighted spacer, so the row rides the
-            // bottom cluster with the chat and the action bar and keeps its
-            // place as the room fills, instead of sitting over the picture.
+            // Co-hosts: 1 2 3 4 down the right edge, the last tile just above
+            // the chat — same stack as the host's screen. Below the weighted
+            // spacer, so the stack rides the bottom cluster with the chat and
+            // the action bar and keeps its place as the room fills.
             if (session != null && !session.over && !audioRoom &&
                 !(inPk && pk != null) && stage.guests.isNotEmpty()
             ) {
                 CoHostRail(
                     stage = stage,
                     mediaRev = session.mediaRev,
-                    horizontal = true,
                     modifier = Modifier
                         .align(Alignment.End)
                         .padding(horizontal = rdp(14))
@@ -865,6 +864,7 @@ internal fun LiveViewerScreen(
                         copy = copy,
                         brand = brand,
                         roomId = stream.roomId,
+                        hostName = stream.name.ifBlank { stream.host },
                         onDone = { exitSheet = false },
                     )
                 },
@@ -1023,6 +1023,18 @@ internal fun LiveViewerScreen(
  * The door of a private room: asked on the listing tap, before anything joins.
  * [wrong] is set when the server refused the previous attempt.
  */
+/** Private-room password: exactly [Length] characters, counted like the server (code points, trimmed). */
+internal object RoomPassword {
+    const val Length = 5
+
+    /** Caps typing at [Length] characters without splitting an emoji. */
+    fun limit(input: String): String =
+        if (input.codePointCount(0, input.length) <= Length) input
+        else input.substring(0, input.offsetByCodePoints(0, Length))
+
+    fun isValid(input: String): Boolean = input.trim().let { it.codePointCount(0, it.length) == Length }
+}
+
 @Composable
 internal fun LivePasswordDialog(
     stream: LiveTile,
@@ -1083,12 +1095,12 @@ internal fun LivePasswordDialog(
             ) {
                 BasicTextField(
                     value = text,
-                    onValueChange = { text = it.take(32) },
+                    onValueChange = { text = RoomPassword.limit(it) },
                     singleLine = true,
                     textStyle = Type.Label.copy(color = Color.White),
                     cursorBrush = SolidColor(Color(0xFFEC4899)),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { if (text.isNotBlank()) onJoin(text.trim()) }),
+                    keyboardActions = KeyboardActions(onGo = { if (RoomPassword.isValid(text)) onJoin(text.trim()) }),
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
                     decorationBox = { inner ->
@@ -1126,7 +1138,7 @@ internal fun LivePasswordDialog(
                 ) {
                     XaniText(copy.t(Copy.LivePasswordCancel), Type.LabelBold, color = Color.White, fontSizeOverride = 14f)
                 }
-                val ready = text.isNotBlank()
+                val ready = RoomPassword.isValid(text)
                 Box(
                     Modifier
                         .weight(1f)

@@ -172,6 +172,7 @@ internal fun CreateLiveRoom(
     val stage = live?.stage ?: StageData.Empty
     val requests = live?.requests ?: emptyList()
     val requestsOpen = live?.room?.requests ?: true
+    val shareHostName = live?.room?.host?.let { it.fullName.ifBlank { it.username } }.orEmpty()
     // The bridge preview runs only until the server has opened the room. From
     // then on the encoder owns the sensor: two clients on one camera evict each
     // other in a loop, and that loop is what froze the host's screen.
@@ -953,7 +954,7 @@ internal fun CreateLiveRoom(
                     val id = live?.roomId ?: 0L
                     if (id == 0L) return@LiveToolMenuItem
                     toolsMenu = false
-                    LiveShare.share(ctx, scope, copy, brand, id)
+                    LiveShare.share(ctx, scope, copy, brand, id, hostName = shareHostName)
                 }) {
                     VectorCanvas(
                         shapes = listOf(
@@ -1049,7 +1050,7 @@ internal fun CreateLiveRoom(
                     val id = live?.roomId ?: 0L
                     if (id == 0L) return@LiveToolMenuItem
                     toolsMenu = false
-                    LiveShare.share(ctx, scope, copy, brand, id)
+                    LiveShare.share(ctx, scope, copy, brand, id, hostName = shareHostName)
                 }) {
                     VectorCanvas(
                         shapes = listOf(

@@ -369,6 +369,17 @@ internal class LiveKitRoom(
         }
     }
 
+    override fun freezeRemoteView(userId: Long): RtcRoom.FrozenView? {
+        val v = views.remove(userId) ?: return null
+        // Off the track now, so no frame lands on it while the room folds
+        // underneath; the one on screen stays until the holder releases it.
+        remoteTracks[userId]?.let { t -> runFeature(Unit) { t.removeRenderer(v) } }
+        return object : RtcRoom.FrozenView {
+            override val view: View get() = v
+            override fun release() = dropRenderer(v)
+        }
+    }
+
     override fun close() {
         if (closed) return
         closed = true

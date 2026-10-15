@@ -101,9 +101,9 @@ private const val RailTiles = 4
 /**
  * The co-hosts: up to [RailTiles] pictures numbered 1..4 in seat order, then
  * one "…" chip for the rest. Both screens keep them on the far side from the
- * comments and directly above them: the host's screen stacks them down the
- * right edge ([horizontal] false), a viewer's lays them left → right on the
- * right ([horizontal] true). Nothing else sits there, so the tiles never land
+ * comments and directly above them, stacked down the right edge
+ * ([horizontal] false); [horizontal] true lays them left → right on the
+ * right instead. Nothing else sits there, so the tiles never land
  * on the chat or the action chrome. Tapping a tile opens that person; the chip
  * opens the full list.
  */

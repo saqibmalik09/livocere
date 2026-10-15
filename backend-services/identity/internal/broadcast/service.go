@@ -34,6 +34,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -87,6 +88,9 @@ const (
 	AudiencePrivate = "private"
 
 	maxPasswordLen = 32
+	// A new private room's password is exactly this many characters (runes).
+	// Join keeps the looser maxPasswordLen so rooms opened before this rule still open.
+	roomPasswordLen = 5
 	// bcrypt cost 10 ≈ 60 ms per check; with the per-user attempt limiter
 	// below, guessing a room password from a phone is not a strategy.
 	passwordCost = 10
@@ -701,6 +705,9 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 	}
 	if audience == AudiencePrivate && password == "" {
 		return StartResult{}, httpx.E(http.StatusBadRequest, "password_required", "Set a password for a private live.")
+	}
+	if audience == AudiencePrivate && utf8.RuneCountInString(password) != roomPasswordLen {
+		return StartResult{}, httpx.E(http.StatusBadRequest, "invalid_password", "Password must be exactly 5 characters.")
 	}
 	var passHash string
 	if password != "" {

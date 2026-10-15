@@ -1,0 +1,67 @@
+---
+description: Live-production change discipline — reuse before adding, never remove unrelated code, think at 2B users / 500M concurrent
+alwaysApply: true
+---
+
+# This app is LIVE in production
+
+Real users, real money, 500M concurrent. A "small" edit can lag every phone, stall every request, or silently break a feature nobody was looking at. Work like a surgeon, not a renovator. Performance budgets and forbidden patterns live in `realtime-production.mdc` — this file is about **how** to change code.
+
+## 1. Find what already exists (before writing anything)
+
+Most requests touch a feature that is already partly built. Duplicates create two sources of truth and ambiguity forever.
+
+- `Grep` the domain words (e.g. `withdraw`, `exchange`, `recharge`, `gift`, `follow`) across client **and** backend before creating a file or function.
+- Typical homes — extend these, don't fork them:
+  - Android UI/state: `client-apps/android-client/.../app/xani/feature/<feature>/` (`*Screen.kt`, `*Store.kt`)
+  - Android network: `.../app/xani/core/net/<Domain>Api.kt` (e.g. `WalletApi.kt`)
+  - Backend HTTP: `backend-services/identity/internal/api/<domain>_handlers.go`
+  - Backend data: `backend-services/identity/internal/store/<domain>.go` (e.g. `withdraw.go`, `transactions.go`)
+  - Copy/i18n: `.../app/xani/i18n/Copy.kt` (all languages together, never English-only)
+- Read the existing flow end to end (screen → store → API → handler → store → DB). Then decide: does it already meet the requirement, need a small extension, or truly need something new? Say which in your reply.
+- Prefer adding an optional parameter / new branch / new method next to the existing one over a parallel `NewWithdrawV2` path.
+
+## 2. Blast radius — never break what wasn't asked about
+
+1. List everything else in the file/component you're touching. Anything not in the request must behave **identically** afterward.
+2. `Grep` every caller of a symbol before changing its signature, return shape, JSON key, event name, or DB column. Update all callers in the same change or keep it backward compatible.
+3. Do **not** delete, rename, or "clean up" code, fields, enum values, routes, or strings the task didn't mention — old app versions in the wild still send/read them.
+4. No half-migrations: if you move a flow to a new path, every caller moves, or the old path stays working.
+5. Never rewrite a working implementation because it "looks cleaner". Fix the root cause in the smallest scope.
+
+## 3. Ask instead of guessing
+
+Stop and ask the user (AskQuestion) when:
+- Two existing implementations look like they do the same thing and you can't tell which is canonical.
+- The fix needs a schema change, API contract change, or removal of anything.
+- The requirement could be satisfied by changing an existing feature **or** adding a new one — let the user pick.
+- You can't explain the failure mode of your own change.
+
+## 4. Code shape
+
+- Short, readable, one responsibility per function. Names say what it is: `pendingWithdrawals`, not `list2` / `data` / `tmp`.
+- Reuse the module's existing patterns (state holders, result types, error helpers) — don't introduce a second style.
+- Right data structure for the hot path: maps/sets for lookup, bounded queues, cursor pagination. No O(n²) over feeds/chats/members.
+- No new dependency for something a few lines do. Every library adds APK/IPA size and startup cost.
+
+## 5. Device, network, battery
+
+- Must work on a cheap Android on 2G/3G: small payloads, cursor paging, retries with backoff + idempotency, show cached data first.
+- Nothing heavy on the main thread; no per-frame allocations, timers, or listeners that outlive the screen.
+- Survive rotate, background/foreground, reconnect, and a 5-hour session without growth in memory, sockets, or timers.
+
+## 6. Data and realtime
+
+- Normalized schema; indexes for every new query's `WHERE` + `ORDER BY`. No query per item in a list.
+- Migrations: expand → backfill → contract across releases. Never drop/rename a live column in one step.
+- Writes publish an event so every surface updates live — no "pull to refresh to see it".
+- Security server-side: authz on every handler, validate input, never trust client prices/amounts, never log tokens/OTP/PII.
+
+## 7. Before saying "done"
+
+- [ ] I searched for and reused existing code for this feature (named the files in my reply).
+- [ ] Nothing outside the request changed behavior; all callers of anything I touched still work.
+- [ ] No extra per-request DB call, per-frame work, or unbounded list/cache/listener.
+- [ ] Works offline/slow network and after reconnect; i18n added for every language.
+- [ ] Built and linted the touched module (`go build ./...` / `go vet`, Gradle `assembleDebug`/lint).
+- [ ] Summary states: what changed, what intentionally did **not** change, how it was verified.

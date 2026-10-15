@@ -162,8 +162,11 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
             cur.repeats += 1
             return
         }
-        val tail = queue.lastOrNull()
-        if (tail != null && (tail.sender.id shl 20) xor tail.gift.id == key) {
+        // Merge into the same sender+gift anywhere in the queue, not just the
+        // tail: in a busy room another gift lands between two taps of a lucky
+        // streak, and a tail-only check split it into counter-less plays.
+        // Keeps at most one queued entry per key, which [queueRepeats] relies on.
+        if (queue.any { (it.sender.id shl 20) xor it.gift.id == key }) {
             queueRepeats[key] = (queueRepeats[key] ?: 1) + 1
             return
         }

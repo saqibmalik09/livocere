@@ -70,6 +70,7 @@ import app.xani.core.net.RewardEligibility
 import app.xani.core.net.StageData
 import app.xani.feature.call.LiveWash
 import app.xani.feature.call.rememberCallPermissions
+import app.xani.feature.home.RoomPassword
 import app.xani.feature.inbox.CameraPreview
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
@@ -152,8 +153,8 @@ internal fun CreateLiveFlow(
         else -> 0
     }
     val audioReady = broadcast == LiveBroadcast.Audio && resolvedSeats > 0
-    // A private room without a password is refused by the server; gate it here.
-    val passwordOk = audience != LiveAudience.Private || password.isNotBlank()
+    // The server refuses a private room unless the password is exactly 5 characters; gate it here.
+    val passwordOk = audience != LiveAudience.Private || RoomPassword.isValid(password)
     val canGoVideo = broadcast == LiveBroadcast.Video && passwordOk
     val canNextAudio = audioReady && passwordOk
     // "Will this live earn rewards?" — asked per broadcast type, shown under the button.
@@ -572,7 +573,7 @@ private fun LiveSetupForm(
                     ) {
                         BasicTextField(
                             value = password,
-                            onValueChange = { onPassword(it.take(32)) },
+                            onValueChange = { onPassword(RoomPassword.limit(it)) },
                             textStyle = Type.Label.copy(color = CreateTokens.LiveInk),
                             cursorBrush = SolidColor(CreateTokens.LiveAccent),
                             modifier = Modifier.fillMaxWidth(),

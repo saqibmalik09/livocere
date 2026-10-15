@@ -9,11 +9,6 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +21,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -47,7 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
@@ -56,6 +50,8 @@ import app.xani.core.net.GameCard
 import app.xani.core.net.Xani
 import app.xani.feature.main.GamesMark
 import app.xani.i18n.Copy
+import app.xani.ui.components.LiveSheet
+import app.xani.ui.components.LocalLiveSheetDrag
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Dark
@@ -194,61 +190,25 @@ internal fun halfSheetFraction(percent: Int): Float {
 /**
  * Half-mode game: a partial-height sheet layered over the live broadcast, so
  * the stream keeps playing behind it. Height follows Wave's suggested percent
- * for the half tray. Slide-up + fade scrim; reverse on dismiss.
+ * for the half tray. Same [LiveSheet] motion as the gift sheet: the grab strip
+ * and header follow the finger and swipe it away; the game's WebView keeps
+ * every touch on the game, so play never moves the sheet.
  */
 @Composable
 internal fun GameHalfSheet(game: GameCard, url: String, onClose: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    val slide = remember { Animatable(1f) }
-    val scrim = remember { Animatable(0f) }
-    var closing by remember { mutableStateOf(false) }
     val fraction = halfSheetFraction(game.sheetHeightPercent)
-
-    fun dismiss() {
-        if (closing) return
-        closing = true
-        scope.launch {
-            launch { scrim.animateTo(0f, tween(180, easing = FastOutSlowInEasing)) }
-            slide.animateTo(1f, tween(240, easing = FastOutSlowInEasing))
-            onClose()
-        }
-    }
-
-    BackHandler(onBack = ::dismiss)
-    LaunchedEffect(Unit) {
-        launch { scrim.animateTo(1f, tween(220, easing = FastOutSlowInEasing)) }
-        slide.animateTo(
-            0f,
-            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-        )
-    }
-
-    Box(Modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = scrim.value * 0.48f }
-                .background(Color.Black)
-                .pressable(pressedScale = 1f, onClick = ::dismiss),
-        )
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .fillMaxHeight(fraction)
-                .graphicsLayer { translationY = size.height * slide.value }
-                .clip(RoundedCornerShape(topStart = rdp(20), topEnd = rdp(20)))
-                .background(Color.Black),
-        ) {
+    LiveSheet(onClose = onClose, background = SolidColor(Color.Black)) { close ->
+        Column(Modifier.fillMaxWidth().fillMaxHeight(fraction)) {
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .then(LocalLiveSheetDrag.current)
                     .background(Color(0xFF12121C))
                     .padding(horizontal = rdp(12), vertical = rdp(8)),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(rdp(10)),
             ) {
-                GameBackButton(onClick = ::dismiss)
+                GameBackButton(onClick = close)
                 XaniText(
                     game.name,
                     Type.LabelBold,
@@ -262,11 +222,10 @@ internal fun GameHalfSheet(game: GameCard, url: String, onClose: () -> Unit) {
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 GameWebView(
                     url = url,
-                    onClose = ::dismiss,
+                    onClose = close,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            Spacer(Modifier.navigationBarsPadding())
         }
     }
 }
@@ -278,30 +237,12 @@ internal fun GameHalfSheet(game: GameCard, url: String, onClose: () -> Unit) {
  */
 @Composable
 internal fun GamesCatalogSheet(copy: Copy, onPick: (GameCard) -> Unit, onClose: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    val slide = remember { Animatable(1f) }
-    val scrim = remember { Animatable(0f) }
-    var closing by remember { mutableStateOf(false) }
     var games by remember { mutableStateOf<List<GameCard>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    // Set by a tile tap; the sheet slides out first, then the game opens.
+    var picked by remember { mutableStateOf<GameCard?>(null) }
 
-    fun dismiss() {
-        if (closing) return
-        closing = true
-        scope.launch {
-            launch { scrim.animateTo(0f, tween(180, easing = FastOutSlowInEasing)) }
-            slide.animateTo(1f, tween(240, easing = FastOutSlowInEasing))
-            onClose()
-        }
-    }
-
-    BackHandler(onBack = ::dismiss)
     LaunchedEffect(Unit) {
-        launch { scrim.animateTo(1f, tween(220, easing = FastOutSlowInEasing)) }
-        slide.animateTo(
-            0f,
-            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-        )
         val page = Xani.games.catalog().value
         games = when {
             page == null -> emptyList()
@@ -312,36 +253,19 @@ internal fun GamesCatalogSheet(copy: Copy, onPick: (GameCard) -> Unit, onClose: 
         loading = false
     }
 
-    Box(Modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = scrim.value * 0.48f }
-                .background(Color.Black)
-                .pressable(pressedScale = 1f, onClick = ::dismiss),
-        )
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .fillMaxHeight(0.55f)
-                .graphicsLayer { translationY = size.height * slide.value }
-                .clip(RoundedCornerShape(topStart = rdp(22), topEnd = rdp(22)))
-                .background(Color(0xFF0C0C14))
-                .navigationBarsPadding(),
-        ) {
-            Box(
-                Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(top = rdp(10))
-                    .size(width = rdp(38), height = rdp(4))
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.18f)),
-            )
+    // Same [LiveSheet] motion as the gift sheet: hold anywhere and drag, the
+    // grid pulls the sheet down once it is at its top, a flick dismisses.
+    LiveSheet(
+        onClose = { picked?.let(onPick) ?: onClose() },
+        background = SolidColor(Color(0xFF0C0C14)),
+    ) { close ->
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.55f)) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = rdp(18), vertical = rdp(12)),
+                    .then(LocalLiveSheetDrag.current)
+                    .padding(horizontal = rdp(18))
+                    .padding(bottom = rdp(12)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 GamesMark(size = rdp(24), tint = Dark.PrimarySoft)
@@ -349,10 +273,10 @@ internal fun GamesCatalogSheet(copy: Copy, onPick: (GameCard) -> Unit, onClose: 
                 XaniText(copy.t(Copy.GamesTitle), Type.LabelBold, color = Color.White, fontSizeOverride = 17f)
             }
             when {
-                loading && games.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                loading && games.isEmpty() -> Box(Modifier.fillMaxSize().then(LocalLiveSheetDrag.current), contentAlignment = Alignment.Center) {
                     XaniText(copy.t(Copy.GamesLoading), Type.Caption, color = Dark.Dim)
                 }
-                games.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                games.isEmpty() -> Box(Modifier.fillMaxSize().then(LocalLiveSheetDrag.current), contentAlignment = Alignment.Center) {
                     XaniText(copy.t(Copy.GamesEmpty), Type.Caption, color = Dark.Dim, align = TextAlign.Center)
                 }
                 else -> LazyVerticalGrid(
@@ -364,13 +288,9 @@ internal fun GamesCatalogSheet(copy: Copy, onPick: (GameCard) -> Unit, onClose: 
                 ) {
                     items(games, key = { it.gameId }) { game ->
                         GameSheetTile(game = game, onOpen = {
-                            if (closing) return@GameSheetTile
-                            closing = true
-                            scope.launch {
-                                launch { scrim.animateTo(0f, tween(160, easing = FastOutSlowInEasing)) }
-                                slide.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
-                                onPick(game)
-                            }
+                            if (picked != null) return@GameSheetTile
+                            picked = game
+                            close()
                         })
                     }
                 }

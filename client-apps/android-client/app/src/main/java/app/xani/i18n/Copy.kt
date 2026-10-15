@@ -359,6 +359,7 @@ class Copy(private val lang: String) {
         const val LiveShareLinkCopied = "live.share_link_copied"
         const val LiveShareLinkPending = "live.share_link_pending"
         const val LiveShareBody = "live.share_body"
+        const val LiveShareBodyHost = "live.share_body_host"
         const val LiveClose = "live.close"
         const val LiveCloseSub = "live.close_sub"
         const val LiveCancelStay = "live.cancel_stay"
@@ -1611,6 +1612,7 @@ private val En = mapOf(
     Copy.LiveShareLinkCopied to "Live link copied",
     Copy.LiveShareLinkPending to "Link isn’t ready yet. Try again in a moment.",
     Copy.LiveShareBody to "Watch me live on {app}",
+    Copy.LiveShareBodyHost to "Watch {name} live on {app}",
     Copy.LiveClose to "Close",
     Copy.LiveCloseSub to "Leave this stream",
     Copy.LiveCancelStay to "Cancel, stay in stream",
@@ -1732,7 +1734,7 @@ private val En = mapOf(
     Copy.LivePrivate to "Private",
     Copy.LiveFriends to "Friends",
     Copy.LivePasswordTitle to "This live is private",
-    Copy.LivePasswordHint to "Enter the password",
+    Copy.LivePasswordHint to "Enter the 5-character password",
     Copy.LivePasswordJoin to "Join",
     Copy.LivePasswordWrong to "That password is not correct. Try again.",
     Copy.LivePasswordCancel to "Cancel",
@@ -1947,7 +1949,7 @@ private val En = mapOf(
     Copy.CreateAudiencePublicSub to "Everyone",
     Copy.CreateAudienceFriendsSub to "Following",
     Copy.CreateAudiencePrivateSub to "Password",
-    Copy.CreatePasswordHint to "Set a room password…",
+    Copy.CreatePasswordHint to "Set a 5-character room password…",
     Copy.CreateNextSeats to "Next — Review Seats",
     Copy.CreateSelectSeats to "Select seats to continue",
     Copy.CreateArrangeRoom to "Arrange Room",

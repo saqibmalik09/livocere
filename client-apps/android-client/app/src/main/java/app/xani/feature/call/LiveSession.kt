@@ -302,6 +302,20 @@ object LiveSession {
     private val mainVideo = HashSet<Long>()
     private val pkVideo = HashSet<Long>()
     /**
+     * The host's last frame across a connection swap (viewer → co-host and
+     * back). The swap closes one SFU room and opens another, and the new
+     * room's renderer paints nothing until its first keyframe — a second or
+     * more on a slow link — during which the viewer saw the wash and read it
+     * as the host's camera going off. The old renderer is taken out of the
+     * closing room instead, stays on screen frozen, and makes way once the
+     * new room has the host's track and a beat to decode it, or at
+     * [FrozenHostMaxMs] regardless: a host whose camera really is off must
+     * not be shown as a stale picture for long.
+     */
+    private var frozenHost: RtcRoom.FrozenView? = null
+    private var frozenHostJob: Job? = null
+    private var frozenAtMs = 0L
+    /**
      * Whose voice the PK watch room is playing. The arena's HLS fallback asks
      * before unmuting: the CDN copy of the opponent runs seconds behind the
      * SFU audio, and both at once is the "voice is wrong in PK" report.
@@ -1068,6 +1082,7 @@ object LiveSession {
     private fun goUp(sfu: RoomJoinData, seat: Int) {
         val ui = _state.value ?: return
         if (ui.over) return
+        freezeHostFrame()
         room?.let { runFeature(Unit) { it.close() } }
         room = null
         satAtMs = SystemClock.elapsedRealtime()
@@ -1124,6 +1139,7 @@ object LiveSession {
             update { it.copy(stageBusy = false) }
             return
         }
+        freezeHostFrame()
         room?.let { runFeature(Unit) { it.close() } }
         room = null
         pendingDoor = null
@@ -1156,6 +1172,37 @@ object LiveSession {
             if (data.mode == "sfu" && door != null) join(door, publish = false, video = true)
             else if (data.hlsUrl.isBlank()) fail("live_unavailable") else update { it.copy(phase = LivePhase.Live) }
         }
+    }
+
+    /** Take the host's renderer out of the room about to close (see [frozenHost]). */
+    private fun freezeHostFrame() {
+        val r = room ?: return
+        val hostId = _state.value?.room?.hostId ?: return
+        if (hostId == 0L) return
+        releaseHostFrame()
+        frozenHost = runFeature(null) { r.freezeRemoteView(hostId) } ?: return
+        frozenAtMs = SystemClock.elapsedRealtime()
+        holdHostFrame(FrozenHostMaxMs)
+    }
+
+    /** Let the frozen frame go after [ms], never later than [FrozenHostMaxMs] from the freeze. */
+    private fun holdHostFrame(ms: Long) {
+        val left = FrozenHostMaxMs - (SystemClock.elapsedRealtime() - frozenAtMs)
+        val wait = ms.coerceAtMost(left).coerceAtLeast(0L)
+        frozenHostJob?.cancel()
+        frozenHostJob = scope.launch {
+            delay(wait)
+            releaseHostFrame()
+        }
+    }
+
+    private fun releaseHostFrame() {
+        frozenHostJob?.cancel(); frozenHostJob = null
+        val held = frozenHost ?: return
+        frozenHost = null
+        runFeature(Unit) { held.release() }
+        // Re-key the canvas: hostView() now answers with the live room's renderer.
+        update { it.copy(mediaRev = it.mediaRev + 1) }
     }
 
     /** A co-host's picture for their tile; null until their track lands. */
@@ -1400,6 +1447,11 @@ object LiveSession {
     /** How long the arena stays up saying the opponent left. */
     private const val PkLeftHoldMs = 8_000L
 
+    /** How long the host's frozen frame may bridge a connection swap, whatever happens. */
+    private const val FrozenHostMaxMs = 6_000L
+    /** After the new room subscribes the host's track: time for its first keyframe. */
+    private const val FrozenHostSettleMs = 1_000L
+
     /** Settle before opening the PK watch seat (see [openPkWatch]). */
     private const val PkWatchSettleMs = 80L
 
@@ -1599,6 +1651,8 @@ object LiveSession {
 
     /** Host's stream for SFU viewers/guests; null on the HLS path. */
     fun hostView(context: Context): View? = runFeature(null) {
+        // Mid-swap: the previous room's frame, until the new one can paint.
+        frozenHost?.let { return@runFeature it.view }
         val hostId = _state.value?.room?.hostId ?: return@runFeature null
         if (hostId == 0L) return@runFeature null
         room?.remoteView(context, hostId)
@@ -1911,6 +1965,11 @@ object LiveSession {
                     // land before the room told us who the host is, nothing
                     // bumped afterwards, and the viewer stared at black.
                     if (present) mainVideo += userId else mainVideo -= userId
+                    // The swapped-in room has the host's track again: give the
+                    // first keyframe a beat to land, then drop the frozen frame.
+                    if (present && frozenHost != null && userId == _state.value?.room?.hostId) {
+                        holdHostFrame(FrozenHostSettleMs)
+                    }
                     update { it.copy(mediaRev = it.mediaRev + 1) }
                 }
                 // Our own camera went live. The bridge preview has already given
@@ -2104,6 +2163,7 @@ object LiveSession {
         coinsFlush?.cancel(); coinsFlush = null
         coinsSeen.set(0L)
         diamondsSeen.set(0L)
+        releaseHostFrame()
         room?.let { runFeature(Unit) { it.close() } }
         room = null
         mainVideo.clear()
