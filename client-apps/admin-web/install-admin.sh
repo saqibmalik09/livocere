@@ -63,6 +63,14 @@ if [ "$SKIP_BUILD" != "1" ]; then
   fi
   echo "==> build admin-web (VITE_API_BASE_URL empty → same-origin /v1)"
   cd "$APP_DIR"
+  if [ ! -d node_modules ] || [ ! -x node_modules/.bin/tsc ]; then
+    echo "==> npm ci (or npm install) — tsc missing"
+    if [ -f package-lock.json ]; then
+      npm ci
+    else
+      npm install
+    fi
+  fi
   # Empty base so production fetch('/v1/...') hits this host; nginx proxies to identity.
   VITE_API_BASE_URL= VITE_APP_NAME="${VITE_APP_NAME:-Xani}" npm run build
 fi
