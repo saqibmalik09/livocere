@@ -1,0 +1,380 @@
+package app.xani.core.lens
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
+import app.xani.i18n.Copy
+import app.xani.ui.components.XaniText
+import app.xani.ui.components.pressable
+import app.xani.ui.theme.Type
+import app.xani.ui.theme.rdp
+import kotlin.math.roundToInt
+
+/**
+ * Snapchat-style category rail + circular carousel. Writes [LensController]
+ * only — the GPU reads the latest state on the next camera frame, so picking
+ * a look never remounts the TextureView or the live comment overlay.
+ *
+ * One tray for every camera surface (post, live setup preview, live room):
+ * Beauty / Looks / Background / Masks, same chips everywhere. Beauty is
+ * Off, Auto and one circle per [BeautyChannel]; tapping a channel circle
+ * opens a 0–100 slider above the carousel while every other category keeps
+ * its one-tap toggle. [compact] is the live strip: shorter chips so chat
+ * stays on screen.
+ */
+@Composable
+fun LensTray(
+    controller: LensController,
+    copy: Copy,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    initial: LensCatalog.Category = LensCatalog.Category.Looks,
+) {
+    val state by controller.state.collectAsState()
+    var cat by remember { mutableStateOf(initial) }
+    var channel by remember { mutableStateOf<BeautyChannel?>(null) }
+    val pickBg = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) controller.setBackground(Background.Image(uri))
+    }
+    val chip = if (compact) rdp(56) else rdp(68)
+    Column(modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = rdp(12)),
+            horizontalArrangement = Arrangement.spacedBy(rdp(6)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CatChip(copy.t(Copy.CreateBeauty), cat == LensCatalog.Category.Beauty) { cat = LensCatalog.Category.Beauty }
+            CatChip(copy.t(Copy.CreateLooks), cat == LensCatalog.Category.Looks) { cat = LensCatalog.Category.Looks }
+            if (controller.caps.background) {
+                CatChip(copy.t(Copy.CreateBackground), cat == LensCatalog.Category.Background) {
+                    cat = LensCatalog.Category.Background
+                }
+            }
+            if (controller.caps.masks) {
+                CatChip(copy.t(Copy.CreateMasks), cat == LensCatalog.Category.Masks) { cat = LensCatalog.Category.Masks }
+            }
+        }
+        Spacer(Modifier.height(rdp(8)))
+        if (cat == LensCatalog.Category.Beauty) {
+            // Fixed-height row so the carousel does not jump when a channel
+            // is picked; empty until the host taps a circle.
+            val ch = channel
+            Box(Modifier.fillMaxWidth().height(rdp(30)).padding(horizontal = rdp(16))) {
+                if (ch != null) {
+                    BeautyChannelSlider(
+                        label = beautyChannelLabel(ch, copy),
+                        pct = pctOf(state.beauty.channel(ch)),
+                        compact = compact,
+                        onChangeNow = { controller.setBeautyChannel(ch, it / 100f) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(rdp(8)))
+        }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = rdp(12)),
+            horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            when (cat) {
+                LensCatalog.Category.Beauty -> {
+                    item(key = "b.off") {
+                        LensChip(copy.t(Copy.CreateLensOff), "○", BeautyOff, !state.beauty.active, chip) {
+                            controller.setBeauty(Beauty.Off)
+                        }
+                    }
+                    item(key = "b.auto") {
+                        LensChip(copy.t(Copy.CreateBeautyAuto), "🪄", BeautyInk, state.beauty == Beauty.Auto, chip) {
+                            controller.setBeauty(Beauty.Auto)
+                        }
+                    }
+                    items(BeautyChannel.entries, key = { it.name }) { c ->
+                        val pct = pctOf(state.beauty.channel(c))
+                        // The circle's ink deepens with the amount, so a glance
+                        // at the rail shows which channels are doing work.
+                        val ink = BeautyInk.copy(alpha = 0.30f + 0.70f * (pct / 100f))
+                        LensChip(beautyChannelLabel(c, copy), "$pct", ink, channel == c, chip) { channel = c }
+                    }
+                }
+                LensCatalog.Category.Looks -> items(LensCatalog.looks, key = { it.id }) { look ->
+                    val on = state.lookId == look.id
+                    LensChip(look.name, null, argb(look.swatch), on, chip, swatch = argb(look.swatch)) {
+                        controller.setLook(look.id)
+                    }
+                }
+                LensCatalog.Category.Background -> {
+                    items(LensCatalog.backgrounds, key = { LensCatalog.backgroundId(it) }) { bg ->
+                        val on = sameBg(state.background, bg)
+                        val (label, color) = bgLabel(bg, copy)
+                        LensChip(label, glyphOf(bg), color, on, chip, swatch = color) { controller.setBackground(bg) }
+                    }
+                    item(key = "bg.photo") {
+                        LensChip(copy.t(Copy.CreateBannerPhoto), "🖼", Color(0xFF6366F1), state.background is Background.Image, chip) {
+                            pickBg.launch(
+                                androidx.activity.result.PickVisualMediaRequest(
+                                    ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                ),
+                            )
+                        }
+                    }
+                }
+                LensCatalog.Category.Masks -> items(LensCatalog.masks, key = { it.id }) { mask ->
+                    val on = mask.id in state.masks
+                    LensChip(mask.name, mask.glyph, Color(0xFFA855F7), on, chip) { controller.toggleMask(mask.id) }
+                }
+            }
+        }
+    }
+}
+
+private val BeautyInk = Color(0xFFEC4899)
+private val BeautyOff = Color(0xFF374151)
+
+private fun pctOf(value01: Float): Int = (value01 * 100f + 0.5f).toInt().coerceIn(0, 100)
+
+/**
+ * `Label ──────●──── 42%`. Drawn with plain boxes — no material dependency,
+ * no per-frame allocation. Tap or drag anywhere on the track; writes go to
+ * the controller at touch rate and the GPU picks up the latest on the next
+ * frame, so the preview follows the thumb live.
+ */
+@Composable
+private fun BeautyChannelSlider(
+    label: String,
+    pct: Int,
+    compact: Boolean,
+    onChangeNow: (Int) -> Unit,
+) {
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    // The gesture coroutines below outlive a channel switch (their key is only
+    // the layout direction), so they must read the current callback, not the
+    // one captured when the slider first appeared — otherwise picking
+    // Lightening after Brightness kept writing to Brightness.
+    val onChange by rememberUpdatedState(onChangeNow)
+    Row(Modifier.fillMaxWidth().height(rdp(30)), verticalAlignment = Alignment.CenterVertically) {
+        XaniText(
+            label,
+            Type.LabelBold,
+            color = Color.White,
+            fontSizeOverride = if (compact) 11f else 12f,
+            maxLines = 1,
+            modifier = Modifier.width(rdp(if (compact) 72 else 84)),
+        )
+        val thumb = rdp(18)
+        var trackPx by remember { mutableIntStateOf(0) }
+        Box(
+            Modifier
+                .weight(1f)
+                .height(rdp(30))
+                .onSizeChanged { trackPx = it.width }
+                .pointerInput(rtl) {
+                    detectTapGestures { onChange(pctAtX(it.x, size.width, rtl)) }
+                }
+                .pointerInput(rtl) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { onChange(pctAtX(it.x, size.width, rtl)) },
+                    ) { change, _ ->
+                        change.consume()
+                        onChange(pctAtX(change.position.x, size.width, rtl))
+                    }
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(rdp(3))
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.28f)),
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth(pct / 100f)
+                    .height(rdp(3))
+                    .clip(CircleShape)
+                    .background(Color.White),
+            )
+            Box(
+                Modifier
+                    .offset {
+                        val travel = (trackPx - thumb.roundToPx()).coerceAtLeast(0)
+                        IntOffset((travel * pct / 100f).roundToInt(), 0)
+                    }
+                    .size(thumb)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .border(rdp(1), Color.Black.copy(alpha = 0.18f), CircleShape),
+            )
+        }
+        XaniText(
+            "$pct%",
+            Type.LabelBold,
+            color = Color(0xFFFDE68A),
+            fontSizeOverride = 12f,
+            align = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.width(rdp(42)),
+        )
+    }
+}
+
+private fun pctAtX(x: Float, widthPx: Int, rtl: Boolean): Int {
+    if (widthPx <= 0) return 0
+    val f = (x / widthPx).coerceIn(0f, 1f)
+    return ((if (rtl) 1f - f else f) * 100f).roundToInt()
+}
+
+private fun beautyChannelLabel(ch: BeautyChannel, copy: Copy): String = when (ch) {
+    BeautyChannel.Brightness -> copy.t(Copy.CreateBeautyBrightness)
+    BeautyChannel.Lightening -> copy.t(Copy.CreateBeautyLightening)
+    BeautyChannel.FaceSmooth -> copy.t(Copy.CreateBeautyFaceSmooth)
+    BeautyChannel.Redness -> copy.t(Copy.CreateBeautyRedness)
+    BeautyChannel.Clarity -> copy.t(Copy.CreateBeautyClarity)
+    BeautyChannel.Pinkness -> copy.t(Copy.CreateBeautyPinkness)
+    BeautyChannel.Contrast -> copy.t(Copy.CreateBeautyContrast)
+    BeautyChannel.LipPink -> copy.t(Copy.CreateBeautyLipPink)
+}
+
+@Composable
+private fun CatChip(label: String, on: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(rdp(16)))
+            .background(if (on) Color.White else Color.White.copy(alpha = 0.16f))
+            .pressable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = rdp(12), vertical = rdp(6)),
+    ) {
+        XaniText(label, Type.LabelBold, color = if (on) Color(0xFF111111) else Color.White, fontSizeOverride = 12f)
+    }
+}
+
+@Composable
+private fun LensChip(
+    label: String,
+    glyph: String?,
+    fallback: Color,
+    on: Boolean,
+    size: androidx.compose.ui.unit.Dp,
+    swatch: Color? = null,
+    onClick: () -> Unit,
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier
+                .size(size)
+                .clip(CircleShape)
+                .then(
+                    if (on) Modifier.border(rdp(2.5f), Color.White, CircleShape)
+                    else Modifier.border(rdp(1f), Color.White.copy(alpha = 0.25f), CircleShape),
+                )
+                .background(swatch ?: fallback)
+                .pressable(role = Role.Button, pressedScale = 0.92f, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (glyph != null) {
+                XaniText(glyph, Type.Label, color = Color.White, fontSizeOverride = if (size > rdp(60)) 22f else 18f)
+            }
+        }
+        Spacer(Modifier.height(rdp(4)))
+        XaniText(
+            label,
+            Type.Micro,
+            color = if (on) Color.White else Color.White.copy(alpha = 0.7f),
+            fontSizeOverride = 10f,
+            maxLines = 1,
+        )
+    }
+}
+
+private fun sameBg(a: Background, b: Background): Boolean = when {
+    a is Background.None && b is Background.None -> true
+    a is Background.Blur && b is Background.Blur -> true
+    a is Background.Gradient && b is Background.Gradient -> a.id == b.id
+    else -> false
+}
+
+private fun glyphOf(bg: Background): String = when (bg) {
+    Background.None -> "🚫"
+    Background.Blur -> "🌫"
+    is Background.Gradient -> "🎨"
+    is Background.Image -> "🖼"
+}
+
+private fun bgLabel(bg: Background, copy: Copy): Pair<String, Color> = when (bg) {
+    Background.None -> copy.t(Copy.CreateLensOff) to Color(0xFF374151)
+    Background.Blur -> copy.t(Copy.CreateBgBlur) to Color(0xFF64748B)
+    is Background.Gradient -> bg.id.removePrefix("bg.").replaceFirstChar { it.uppercase() } to argb(bg.top)
+    is Background.Image -> copy.t(Copy.CreateBannerPhoto) to Color(0xFF6366F1)
+}
+
+/** Live-room effects button: opens the tray without covering comments. */
+@Composable
+fun LensLiveButton(on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .size(rdp(40))
+            .clip(CircleShape)
+            .background(if (on) Color.White else Color.Black.copy(alpha = 0.45f))
+            .border(rdp(1), Color.White.copy(alpha = 0.2f), CircleShape)
+            .pressable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        XaniText("✦", Type.LabelBold, color = if (on) Color(0xFF111111) else Color.White, fontSizeOverride = 16f)
+    }
+}
+
+/** Scrim under the post carousel so the rings read on a bright scene. */
+fun lensTrayScrim(): Brush = Brush.verticalGradient(
+    listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)),
+)
+
+private fun argb(c: Int): Color = Color(
+    red = ((c shr 16) and 0xFF) / 255f,
+    green = ((c shr 8) and 0xFF) / 255f,
+    blue = (c and 0xFF) / 255f,
+    alpha = ((c ushr 24) and 0xFF) / 255f,
+)

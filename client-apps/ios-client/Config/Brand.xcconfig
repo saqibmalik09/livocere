@@ -1,0 +1,17 @@
+// Zevolive brand (zevolive branch). Mirrors ../../brand.env.
+// NOTE: xcconfig treats `//` as a comment, so URLs must be escaped as
+//       https:$()/$()/api.example.com
+
+APP_NAME = Zevolive
+APP_WORDMARK = zevolive
+APP_TAGLINE =
+
+APP_BUNDLE_ID = online.omnilive.app
+
+SPLASH_MIN_MS = 900
+
+API_BASE_URL = https:$()/$()/api.omnilive.online
+
+// Create Zevolive-specific iOS OAuth clients — do not reuse MaxLive ids.
+GOOGLE_IOS_CLIENT_ID =
+GOOGLE_IOS_URL_SCHEME =

@@ -1,16 +1,17 @@
 # Branches
 
-| Branch    | Contains                                   | Deployed where        |
-|-----------|--------------------------------------------|-----------------------|
-| `main`    | Everything: backend, dashboard, **app clients** | —                |
-| `maxlive` | Backend (`backend-services/`) + dashboard (`client-apps/admin-web/`) **only** | MaxLive servers |
-| `omni`    | Omni-brand app (`APP_ID=app.wavetechnologies`) | Omni               |
+| Branch     | Contains                                                         | Deployed where                          |
+|------------|------------------------------------------------------------------|-----------------------------------------|
+| `main`     | Everything: backend, dashboard, **app clients**                  | —                                       |
+| `maxlive`  | Backend + dashboard (`admin-web`) **only** (no app clients)      | MaxLive / smilee.online                 |
+| `zevolive` | Full clone of MaxLive stack: backend + admin-web + **Android/iOS/native** | Zevolive / omnilive.online (`139.59.72.116`) |
+| `omni`     | Omni-brand app (`APP_ID=app.wavetechnologies`)                   | Omni                                    |
 
 ## `maxlive` never carries app client code
 
 For security the servers that pull `maxlive` must not receive the Android /
 iOS / native-core sources, brand or store identity, or release tooling. App
-code is developed and kept on `main`.
+code for MaxLive development stays on `main`.
 
 Guard hooks enforce this locally. Install once per clone:
 
@@ -23,6 +24,21 @@ git config core.hooksPath .githooks
 - `pre-push` — refuse to push a `maxlive` tip whose tree still contains app
   code, however it got there.
 
+## `zevolive` is a full product branch
+
+Created from `maxlive`, then given the full MaxLive app client tree (Android,
+iOS, native-core, release bats) and rebranded for Zevolive:
+
+| Surface | Value |
+|---------|--------|
+| DNS | `api` / `admin` / `db` / `sfu` / `turn` `.omnilive.online` → `139.59.72.116` |
+| Package / bundle | `online.omnilive.app` |
+| API | `https://api.omnilive.online` |
+| Server checklist | `infra/rtc/OMNILIVE.md` |
+| Nginx (api+db) | `backend-services/dev/install-omnilive.sh` |
+
+Do **not** merge `brand.env` / `gradle.properties` across brands.
+
 ## Moving a backend fix between branches
 
 ```bash
@@ -30,10 +46,10 @@ git checkout maxlive
 git merge main -- backend-services client-apps/admin-web   # or cherry-pick the backend commit
 ```
 
-If a merge drags `client-apps/android-client` along, the hook stops it; drop
-those paths (`git rm -r --cached client-apps/android-client …`) before committing.
+If a merge drags `client-apps/android-client` onto `maxlive`, the hook stops it;
+drop those paths before committing. Onto `zevolive`, app clients are expected.
 
-## App brands (`main` vs `omni`)
+## App brands (`main` / `maxlive` app vs `zevolive` vs `omni`)
 
 Kotlin sources stay under `package app.xani` on purpose (internal namespace).
 Do **not** rename packages when rebranding — change `APP_ID` only.

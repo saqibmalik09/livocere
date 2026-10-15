@@ -1,21 +1,21 @@
----
-description: Branch policy — maxlive is backend + dashboard only; app client code lives on main (and omni for the Omni brand)
-alwaysApply: true
----
-
-# Branches (`main` / `maxlive` / `omni`)
+# Branches (`main` / `maxlive` / `zevolive` / `omni`)
 
 | Branch | Contains | `APP_ID` |
 |--------|----------|----------|
 | `main` | backend + dashboard + **app clients** | that branch’s `gradle.properties` |
 | `maxlive` | backend (`backend-services/`) + dashboard (`client-apps/admin-web/`) **only** | — |
+| `zevolive` | full MaxLive clone: backend + admin-web + Android/iOS/native (Zevolive / omnilive.online) | `online.omnilive.app` |
 | `omni` | Omni-brand app | `app.wavetechnologies` |
 
 ## `maxlive` must never receive app client code
 
-Security: the servers that pull `maxlive` must not get Android / iOS / native-core sources, brand or store identity, or release tooling. Before committing on `maxlive`, check `git branch --show-current`; anything under `client-apps/` other than `client-apps/admin-web/` is forbidden there. App work is committed on `main`. Hooks in `.githooks/` enforce this (`git config core.hooksPath .githooks`); never bypass them with `--no-verify`.
+Security: the servers that pull `maxlive` must not get Android / iOS / native-core sources, brand or store identity, or release tooling. Before committing on `maxlive`, check `git branch --show-current`; anything under `client-apps/` other than `client-apps/admin-web/` is forbidden there. App work for MaxLive is committed on `main`. Hooks in `.githooks/` enforce this (`git config core.hooksPath .githooks`); never bypass them with `--no-verify`.
 
-## Do not on a cross-brand merge (`main` ↔ `omni`)
+## `zevolive` is a full product branch
+
+Created from `maxlive` then given the MaxLive app client tree, rebranded for Zevolive (`online.omnilive.app`, `api.omnilive.online`). App + web + iOS + Android **are** expected on this branch. Deploy checklist: `infra/rtc/OMNILIVE.md`. Nginx: `backend-services/dev/install-omnilive.sh`.
+
+## Do not on a cross-brand merge (`main` ↔ `omni` ↔ `zevolive`)
 
 - Overwrite `client-apps/android-client/gradle.properties` or `client-apps/brand.env`
 - Copy Google OAuth IDs, API keys, or signing secrets between brands

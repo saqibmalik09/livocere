@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
-# Deploy / refresh the Xani media plane on the Smilee droplet:
-#   TURN  → turn.smilee.online  (coturn, host network)
-#   SFU   → sfu.smilee.online   (LiveKit behind nginx TLS on 443)
+# Deploy / refresh the Xani media plane (TURN + SFU).
+#
+# Smilee (maxlive):
+#   TURN  → turn.smilee.online   SFU → sfu.smilee.online   IP 168.144.65.62
+# Zevolive (zevolive branch / omnilive.online):
+#   sudo RTC_PUBLIC_IP=139.59.72.116 \
+#     RTC_TURN_HOST=turn.omnilive.online RTC_SFU_HOST=sfu.omnilive.online \
+#     bash infra/rtc/deploy.sh
 #
 # First time OR after every pull:
 #   sudo bash /root/Xani/infra/rtc/deploy.sh
@@ -24,13 +29,26 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 GIT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 RTC_LIVE="${RTC_LIVE:-/opt/xani/rtc}"
 ENV_FILE="$RTC_LIVE/.env"
-PUBLIC_IP="${RTC_PUBLIC_IP:-168.144.65.62}"
-TURN_HOST="${RTC_TURN_HOST:-turn.smilee.online}"
-SFU_HOST="${RTC_SFU_HOST:-sfu.smilee.online}"
+DEPLOY_BRANCH="$(git -C "$GIT_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)"
+case "$DEPLOY_BRANCH" in
+  zevolive)
+    DEFAULT_PUBLIC_IP="139.59.72.116"
+    DEFAULT_TURN_HOST="turn.omnilive.online"
+    DEFAULT_SFU_HOST="sfu.omnilive.online"
+    ;;
+  *)
+    DEFAULT_PUBLIC_IP="168.144.65.62"
+    DEFAULT_TURN_HOST="turn.smilee.online"
+    DEFAULT_SFU_HOST="sfu.smilee.online"
+    ;;
+esac
+PUBLIC_IP="${RTC_PUBLIC_IP:-$DEFAULT_PUBLIC_IP}"
+TURN_HOST="${RTC_TURN_HOST:-$DEFAULT_TURN_HOST}"
+SFU_HOST="${RTC_SFU_HOST:-$DEFAULT_SFU_HOST}"
 HLS_DIR="${RTC_HLS_DIR:-/var/lib/xani/live}"
 TLS_DIR="/etc/letsencrypt/live/${TURN_HOST}"
 
-echo "==> Xani RTC  turn=${TURN_HOST}  sfu=${SFU_HOST}  ip=${PUBLIC_IP}"
+echo "==> Xani RTC  branch=${DEPLOY_BRANCH}  turn=${TURN_HOST}  sfu=${SFU_HOST}  ip=${PUBLIC_IP}"
 
 # ─── 1) pull ─────────────────────────────────────────────────────────────────
 if [ -d "$GIT_ROOT/.git" ]; then

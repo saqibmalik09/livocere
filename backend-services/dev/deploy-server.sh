@@ -12,6 +12,10 @@
 #
 # On the droplet:
 #   sudo bash /opt/xani/backend-services/dev/deploy-server.sh
+#
+# Zevolive (branch zevolive / omnilive.online): same script. After this, run
+#   sudo bash backend-services/dev/install-omnilive.sh
+# See infra/rtc/OMNILIVE.md for the full checklist (Postgres → nginx → admin → RTC).
 
 set -euo pipefail
 
@@ -148,6 +152,19 @@ if [ -z "$SEED" ]; then
   exit 1
 fi
 
+# Brand-specific Google OAuth: MaxLive ids on smilee; Zevolive starts empty
+# (create clients for online.omnilive.app, then set GOOGLE_CLIENT_IDS in .env).
+GIT_ROOT_FOR_BRAND="$(cd "$REPO_DIR/.." && pwd)"
+DEPLOY_BRANCH="$(git -C "$GIT_ROOT_FOR_BRAND" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)"
+case "$DEPLOY_BRANCH" in
+  zevolive)
+    GOOGLE_CLIENT_IDS_DEFAULT=""
+    ;;
+  *)
+    GOOGLE_CLIENT_IDS_DEFAULT="478634587205-js6vd3832ag5sdtkndi9b9cjt2ad6feg.apps.googleusercontent.com,478634587205-kj50e24sv6buu7m66jhprl6ca73hk1ao.apps.googleusercontent.com"
+    ;;
+esac
+
 ENV_FILE="$APP_DIR/dev/.env"
 umask 077
 cat > "$ENV_FILE" <<EOF
@@ -157,7 +174,7 @@ PASETO_SEED=${SEED}
 CELL_ID=0
 WORKER_ID=0
 # Comma-separated Google OAuth client ids (web + iOS). ID-token audience must match.
-GOOGLE_CLIENT_IDS=478634587205-js6vd3832ag5sdtkndi9b9cjt2ad6feg.apps.googleusercontent.com,478634587205-kj50e24sv6buu7m66jhprl6ca73hk1ao.apps.googleusercontent.com
+GOOGLE_CLIENT_IDS=${GOOGLE_CLIENT_IDS_DEFAULT}
 # Session: 72-day sliding refresh window (1728h = 72 × 24h). Silent renew slides
 # the deadline forward, so active use never expires; 72 days of no use does.
 AUTH_REFRESH_TTL=1728h

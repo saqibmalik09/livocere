@@ -159,21 +159,33 @@ set_env "MEDIA_MAX_IMAGE_MB" "500"
 # ─── RTC: TURN + SFU (secrets come from /opt/xani/rtc/.env) ──────────────────
 # Run infra/rtc/deploy.sh first so that file exists. We copy the shared secrets
 # into identity's env; never invent new ones here or TURN verification breaks.
+# Host defaults follow the git branch: zevolive → omnilive.online, else smilee.
+DEPLOY_BRANCH="$(git -C "$GIT_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)"
+case "$DEPLOY_BRANCH" in
+  zevolive)
+    DEFAULT_TURN_HOST="turn.omnilive.online"
+    DEFAULT_SFU_HOST="sfu.omnilive.online"
+    ;;
+  *)
+    DEFAULT_TURN_HOST="turn.smilee.online"
+    DEFAULT_SFU_HOST="sfu.smilee.online"
+    ;;
+esac
 RTC_ENV="/opt/xani/rtc/.env"
 if [ -s "$RTC_ENV" ]; then
-  echo "==> wiring RTC from ${RTC_ENV}"
+  echo "==> wiring RTC from ${RTC_ENV} (branch=${DEPLOY_BRANCH})"
   # shellcheck disable=SC1090
   set -a; . "$RTC_ENV"; set +a
-  set_env "RTC_TURN_HOST" "${RTC_TURN_HOST:-turn.smilee.online}"
+  set_env "RTC_TURN_HOST" "${RTC_TURN_HOST:-$DEFAULT_TURN_HOST}"
   set_env "RTC_TURN_SECRET" "${RTC_TURN_SECRET}"
   set_env "RTC_TURN_TLS_PORT" "5349"
-  set_env "RTC_SFU_URL" "wss://${RTC_SFU_HOST:-sfu.smilee.online}"
-  # Prefer the host from the RTC env file; fall back to the smilee hostname.
+  set_env "RTC_SFU_URL" "wss://${RTC_SFU_HOST:-$DEFAULT_SFU_HOST}"
+  # Prefer the host from the RTC env file; fall back to the branch hostname.
   set_env "RTC_SFU_KEY" "${RTC_SFU_KEY}"
   set_env "RTC_SFU_SECRET" "${RTC_SFU_SECRET}"
-  set_env "RTC_STUN_URLS" "stun:stun.l.google.com:19302,stun:${RTC_TURN_HOST:-turn.smilee.online}:3478"
+  set_env "RTC_STUN_URLS" "stun:stun.l.google.com:19302,stun:${RTC_TURN_HOST:-$DEFAULT_TURN_HOST}:3478"
   # HLS origin path once egress is enabled; empty is fine until then.
-  ensure_env "RTC_LIVE_HLS_BASE" "https://sfu.smilee.online/live"
+  ensure_env "RTC_LIVE_HLS_BASE" "https://${RTC_SFU_HOST:-$DEFAULT_SFU_HOST}/live"
   ensure_env "RTC_LIVE_SFU_SEATS" "500"
   ensure_env "RTC_RING_TIMEOUT_SEC" "60"
   ensure_env "RTC_RECONNECT_GRACE_SEC" "150"

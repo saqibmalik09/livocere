@@ -1,0 +1,2250 @@
+package app.xani.feature.call
+
+import android.content.Context
+import android.os.SystemClock
+import android.view.View
+import androidx.compose.runtime.Immutable
+import app.xani.core.isolate.runFeature
+import app.xani.core.net.AppForeground
+import app.xani.core.net.AuthState
+import app.xani.core.net.CallEvent
+import app.xani.core.net.GiftData
+import app.xani.core.net.LiveChatData
+import app.xani.core.net.LiveFeed
+import app.xani.core.net.LiveEnterEvent
+import app.xani.core.net.LiveGameWinEvent
+import app.xani.core.net.LiveGiftEvent
+import app.xani.core.net.LiveBannedData
+import app.xani.core.net.LiveModeratorData
+import app.xani.core.net.bool
+import app.xani.core.net.id
+import app.xani.core.net.int
+import app.xani.core.net.long
+import app.xani.core.net.obj
+import app.xani.core.net.str
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import app.xani.core.net.LivePersonData
+import app.xani.core.net.LiveRoomData
+import app.xani.core.net.LiveSummaryData
+import app.xani.core.net.LiveTimeView
+import app.xani.core.net.PkData
+import app.xani.core.net.PkInviteData
+import app.xani.core.net.PkStartData
+import app.xani.core.net.RoomJoinData
+import app.xani.core.net.StageData
+import app.xani.core.net.StageRequestData
+import app.xani.core.net.StickerData
+import app.xani.core.net.Xani
+import app.xani.feature.call.rtc.RtcEngineFactory
+import app.xani.feature.profile.ProfileStore
+import app.xani.feature.social.FrameStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
+import java.util.UUID
+
+enum class LiveRole { Host, Guest, Viewer }
+
+enum class LivePhase { Connecting, Live, Reconnecting, Ending, Ended }
+
+@Immutable
+data class LiveUi(
+    val roomId: Long,
+    val role: LiveRole,
+    val phase: LivePhase,
+    val room: LiveRoomData,
+    /** sfu | hls — how this device receives (viewers) or sends (host/guest). */
+    val transport: String,
+    /** CDN playlist for HLS viewers; empty on the SFU path. */
+    val hlsUrl: String = "",
+    val viewers: Long = 0,
+    val peakViewers: Long = 0,
+    val muted: Boolean = false,
+    val cameraOff: Boolean = false,
+    /**
+     * host_ended · host_lost · lost · max_length · live_ended · live_unavailable ·
+     * password_required · wrong_password · failed
+     */
+    val endReason: String = "",
+    /** The server's sentence for a refused start/join (copy, not a code); empty otherwise. */
+    val error: String = "",
+    /** Server-side seconds live at the last sync, and the monotonic clock then. */
+    val syncDurationSeconds: Long = 0L,
+    val syncAtMs: Long = 0L,
+    /** The host's end card, from the server; null until End is acknowledged. */
+    val summary: LiveSummaryData? = null,
+    /** Bumped when the media session behind the renderers is replaced; a remember key. */
+    val mediaRev: Int = 0,
+    /**
+     * Host missed a heartbeat: their picture is frozen. Distinct from this
+     * device's own Reconnecting — the viewer is fine, the host is not.
+     */
+    val hostAway: Boolean = false,
+    /**
+     * The host repainted the room mid-broadcast (`live_style`). Until then
+     * the host's own audio room keeps the setup wash it started on — the
+     * default look never moves under them; a pick swaps it for the tinted
+     * premium wash in [room].tint.
+     */
+    val styled: Boolean = false,
+    /**
+     * Who is audibly speaking right now (SFU-measured, local voice included).
+     * The audio stage pulses waves around these seats. Bounded by the stage
+     * size; replaced wholesale on every active-speakers event.
+     */
+    val speaking: Set<Long> = emptySet(),
+    /** Bounded room chat; newest last. Never grows past [ChatCap]. */
+    val chat: List<LiveChatData> = emptyList(),
+    /** Coins gifted into this room so far (the senders' spend). */
+    val roomCoins: Long = 0L,
+    /**
+     * Diamonds actually credited to receivers here after the gift split —
+     * the room's 💎 pill and the host's earnings. Never [roomCoins]: a 70%
+     * policy must show 70 for a 100-coin gift.
+     */
+    val roomDiamonds: Long = 0L,
+    /** The stage: seats, policy, who is up. Replaced wholesale on every `live_stage`. */
+    val stage: StageData = StageData.Empty,
+    /** My seat when on stage (guest); 0 otherwise. */
+    val seat: Int = 0,
+    /** Viewer: my co-host request is with the host. */
+    val requested: Boolean = false,
+    /** Host: who is asking to co-host, oldest first. Bounded to [RequestCap]. */
+    val requests: List<StageRequestData> = emptyList(),
+    /** A sit / stand is in flight: the seat taps ignore a second finger. */
+    val stageBusy: Boolean = false,
+    /** Active PK battle; null when this room is not fighting. */
+    val pk: PkData? = null,
+    /** Incoming PK invite for me as a live host (null when none). */
+    val pkInvite: PkInviteData? = null,
+    /** Hearts tapped in this room so far, by everyone (server total). */
+    val likes: Long = 0L,
+    /** My chat is muted by a moderator until this moment (unix ms); 0 = free. */
+    val mutedUntilMs: Long = 0L,
+    /** The host's moderators in this room, by user id. */
+    val mods: Set<Long> = emptySet(),
+    /**
+     * Host / co-host: the server's verified-time figure from the last ack,
+     * and the monotonic instant it landed. Null for viewers and before the
+     * first ack. The HUD shows [verifiedMs], never the wall clock.
+     */
+    val time: LiveTimeView? = null,
+    val timeAtMs: Long = 0L,
+) {
+    /** Am I publishing (host or on stage)? */
+    val onStage: Boolean get() = role != LiveRole.Viewer
+    /** Can I mute / block / kick here — the host, or one of their moderators. */
+    val canModerate: Boolean get() = role == LiveRole.Host || ProfileStore.currentUserId in mods
+    val chatMuted: Boolean get() = mutedUntilMs > System.currentTimeMillis()
+    val over: Boolean get() = phase == LivePhase.Ended || phase == LivePhase.Ending
+
+    /** The door needs (a different) password; the viewer should be asked again, not told "ended". */
+    val needsPassword: Boolean
+        get() = phase == LivePhase.Ended && (endReason == "password_required" || endReason == "wrong_password")
+
+    /**
+     * Seconds live by the server's clock, advanced locally between syncs. A
+     * phone whose clock drifts, sleeps or reboots mid-broadcast still shows
+     * the same number the summary will.
+     */
+    fun elapsedSeconds(nowMs: Long = SystemClock.elapsedRealtime()): Long {
+        if (syncAtMs == 0L) return 0L
+        return syncDurationSeconds + ((nowMs - syncAtMs) / 1000L).coerceAtLeast(0L)
+    }
+
+    /**
+     * Verified milliseconds in this room — the ledger's figure. Between acks
+     * it advances on the monotonic clock while the server is counting, and
+     * stops by itself once the last ack is older than the allowance: that is
+     * the exact moment the server stops crediting, so the host never watches
+     * a number the record will not back. Before the first ack: 0.
+     */
+    fun verifiedMs(nowMs: Long = SystemClock.elapsedRealtime()): Long {
+        val t = time ?: return 0L
+        if (!t.counting) return t.verifiedMs
+        val since = (nowMs - timeAtMs).coerceAtLeast(0L)
+        return t.verifiedMs + minOf(since, t.allowanceSeconds * 1000L)
+    }
+
+    /** Is verified time moving right now (last ack fresh, server counting)? */
+    fun timeCounting(nowMs: Long = SystemClock.elapsedRealtime()): Boolean {
+        val t = time ?: return false
+        return t.counting && nowMs - timeAtMs <= t.allowanceSeconds * 1000L
+    }
+
+    /** Silence inside this room the server did not count, so far. */
+    val pausedMs: Long get() = time?.pausedMs ?: 0L
+
+    companion object {
+        const val ChatCap = 40
+        const val RequestCap = 50
+    }
+}
+
+/** A one-line notice for the room surface (declined, dropped, seat taken…). */
+@Immutable
+data class LiveNotice(val code: String, val message: String = "")
+
+/**
+ * One live room at a time on this device: hosting, sitting as a guest, or
+ * watching. The host and the first N viewers ride the SFU; the crowd rides
+ * LL-HLS from the CDN, which is how a million people watch without a million
+ * media sessions.
+ *
+ * Liveness is a heartbeat, not a socket: every [heartbeatSeconds] the device
+ * tells the server it is still here and gets the room's clock and audience
+ * back. A dropped link puts the session in Reconnecting and rejoins with the
+ * same seat for up to the server's grace window; only the server ends a room,
+ * and it tells everyone with `live_ended`.
+ */
+object LiveSession {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _state = MutableStateFlow<LiveUi?>(null)
+    val state: StateFlow<LiveUi?> = _state
+
+    /**
+     * Gifts landing in the room this device is in — the sender's own optimistic
+     * preview, the server's settled frame, and everyone else's. The overlay
+     * collects this; nothing is stored, so a stadium room costs no memory here.
+     * Bounded: a burst past 256 undrained frames sheds the oldest, and the
+     * overlay's own queue coalesces combos before anything is drawn.
+     */
+    private val _gifts = MutableSharedFlow<LiveGiftEvent>(
+        replay = 0,
+        extraBufferCapacity = 256,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val gifts: SharedFlow<LiveGiftEvent> = _gifts
+
+    /** A refused send, for the sheet to say why (insufficient_funds, …). */
+    private val _giftErrors = MutableSharedFlow<GiftFailure>(
+        replay = 0,
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val giftErrors: SharedFlow<GiftFailure> = _giftErrors
+
+    /**
+     * Someone with an entrance effect walking into this room. The overlay
+     * plays each for a few seconds; a burst of arrivals sheds the oldest —
+     * an entrance is a moment, not history.
+     *
+     * A short replay buffer carries the race at the door: the enterer's own
+     * frame (and the host's, on go-live) often lands on the per-user stream
+     * BEFORE the live screen has composed its overlay. With replay, the
+     * overlay collects it the moment it exists; it drops anything stale or
+     * already played by [LiveEnterEvent.receivedAtMs] and a seen-set.
+     */
+    private val _entrances = MutableSharedFlow<LiveEnterEvent>(
+        replay = 8,
+        extraBufferCapacity = 16,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val entrances: SharedFlow<LiveEnterEvent> = _entrances
+
+    /**
+     * Someone, somewhere, won in a game: a short centered strip on every live
+     * screen. Small replay for the compose race; stale frames are dropped by
+     * [LiveGameWinEvent.receivedAtMs] in the overlay.
+     */
+    private val _gameWins = MutableSharedFlow<LiveGameWinEvent>(
+        replay = 4,
+        extraBufferCapacity = 16,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val gameWins: SharedFlow<LiveGameWinEvent> = _gameWins
+
+    /** Stage notices for the surface to toast: declined, dropped, seat taken. */
+    private val _notices = MutableSharedFlow<LiveNotice>(
+        replay = 0,
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val notices: SharedFlow<LiveNotice> = _notices
+
+    /** Hearts other people tapped: how many to float this frame. */
+    private val _hearts = MutableSharedFlow<Int>(
+        replay = 0,
+        extraBufferCapacity = 32,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val hearts: SharedFlow<Int> = _hearts
+
+    data class GiftFailure(val clientId: String, val code: String, val message: String)
+
+    private lateinit var app: Context
+    private var attached = false
+    private var engine: RtcEngine? = null
+    private var room: RtcRoom? = null
+    /** Second SFU seat: subscribe-only, the opponent's room during PK. */
+    private var pkRoom: RtcRoom? = null
+    /** A watch-seat request is out; the next frame must not ask again. */
+    private var pkWatchPending = false
+    /** Bumped when the watch seat is dropped, so a reply in flight is stale. */
+    private var pkWatchGen = 0
+    /**
+     * Who is publishing video in each room, read on the UI thread where the
+     * listeners write it. A renderer exists whether or not a track does, so
+     * without this the PK's remote half is a black rectangle instead of the
+     * opponent's HLS or their avatar.
+     */
+    private val mainVideo = HashSet<Long>()
+    private val pkVideo = HashSet<Long>()
+    /**
+     * The host's last frame across a connection swap (viewer → co-host and
+     * back). The swap closes one SFU room and opens another, and the new
+     * room's renderer paints nothing until its first decoded frame — a
+     * second or more on a slow link — during which the viewer saw the wash
+     * and read it as the host's camera going off. The old renderer is taken
+     * out of the closing room instead and stays on screen (see
+     * [frozenHostView]) while the new one is built underneath it, live
+     * already so it can decode; [RtcRoom.Listener.onRemoteFirstFrame] on the
+     * new room is the real signal to let go, [FrozenHostMaxMs] the backstop
+     * for a host whose camera really is off or a swap that never completes.
+     */
+    private var frozenHost: RtcRoom.FrozenView? = null
+    private var frozenHostJob: Job? = null
+    private var frozenAtMs = 0L
+    /**
+     * Whose voice the PK watch room is playing. The arena's HLS fallback asks
+     * before unmuting: the CDN copy of the opponent runs seconds behind the
+     * SFU audio, and both at once is the "voice is wrong in PK" report.
+     */
+    private val pkAudio = HashSet<Long>()
+    /** Result card folded by hand: (fight id, round) that must stay closed. */
+    private var pkDismissed: Pair<Long, Int>? = null
+    /** Holds the arena open after the opponent left, then folds it away. */
+    private var pkLeftHold: Job? = null
+    private var hold: Job? = null
+    private var roomStream: Job? = null
+    private var heartbeat: Job? = null
+    private var rejoin: Job? = null
+    private var session = 0
+    /** Room-stream gift ids already delivered; bounded so a long live never grows it. */
+    private val seenGifts = LinkedHashSet<Long>()
+    private var giftSeq = 0L
+
+    /**
+     * The room total is written to [state] at most every [COINS_TICK_MS]: a
+     * lucky combo lands dozens of frames a second, and each write here
+     * recomposes the whole broadcast screen. The overlay reads the frames
+     * themselves; the pill reads this.
+     */
+    private val coinsSeen = java.util.concurrent.atomic.AtomicLong(0L)
+    private val diamondsSeen = java.util.concurrent.atomic.AtomicLong(0L)
+    private var coinsFlush: Job? = null
+
+    init {
+        // A viewer who backgrounds the app keeps their seat — chat, hearts and
+        // the reconnect clock all survive a quick app switch — but the room
+        // goes silent until they come back. Hosts and on-stage guests are a
+        // call: their audio is kept alive on purpose by the foreground service,
+        // so only off-stage playback is gated here.
+        scope.launch {
+            AppForeground.visible.collect { visible ->
+                val ui = _state.value ?: return@collect
+                if (!ui.onStage) room?.setPlaybackMuted(!visible)
+            }
+        }
+    }
+
+    private fun noteRoomCoins(total: Long, diamonds: Long = -1L) {
+        if (total <= 0L && diamonds <= 0L) return
+        var cur = coinsSeen.get()
+        while (total > cur) {
+            if (coinsSeen.compareAndSet(cur, total)) break
+            cur = coinsSeen.get()
+        }
+        var curD = diamondsSeen.get()
+        while (diamonds > curD) {
+            if (diamondsSeen.compareAndSet(curD, diamonds)) break
+            curD = diamondsSeen.get()
+        }
+        if (coinsFlush?.isActive == true) return
+        coinsFlush = scope.launch {
+            delay(COINS_TICK_MS)
+            val v = coinsSeen.get()
+            val d = diamondsSeen.get()
+            update {
+                var ui = it
+                if (v > ui.roomCoins) ui = ui.copy(roomCoins = v)
+                if (d > ui.roomDiamonds) ui = ui.copy(roomDiamonds = d)
+                ui
+            }
+        }
+    }
+
+    private const val COINS_TICK_MS = 250L
+
+    // The seat we hold, so a rejoin never needs another round-trip to the API.
+    private var seat: RoomJoinData? = null
+    /**
+     * A co-host door minted under a newer camera rule, held until the camera
+     * is actually turned on. Swapping connections the moment the host flips
+     * the rule closed the whole room — on every co-host's screen the host's
+     * video went dark behind a "connecting" flash, for a camera they may
+     * never open. The swap happens at the co-host's own camera tap instead.
+     */
+    private var pendingDoor: RoomJoinData? = null
+    /** Whether the token behind the current guest connection may publish the camera. */
+    private var doorCam = false
+    private var publish = false
+    private var video = false
+    private var heartbeatSeconds = 20
+    private var graceSeconds = 150
+    private var lostAtMs = 0L
+    /** When I last sat down (monotonic), so a stale snapshot cannot unseat me. */
+    private var satAtMs = 0L
+
+    fun attach(context: Context) {
+        if (attached) return
+        attached = true
+        app = context.applicationContext
+        scope.launch { LiveFeed.call.collect { runFeature(Unit) { onEvent(it) } } }
+        // A room this device was hosting when the process died (swiped away,
+        // battery pulled, OS kill): tell the server why. Its clock already
+        // stopped at the last heartbeat + allowance; this only names the end
+        // so the host's record reads "app closed", not "lost".
+        scope.launch {
+            // Wait for a signed-in session: the request must speak for the
+            // host. Signed out for good, the id simply waits for a later launch.
+            Xani.session.state.first { it is AuthState.SignedIn }
+            val stale = LiveHostService.takeHostingRoom(app)
+            if (stale != 0L) runFeature(Unit) { Xani.calls.liveEnd(stale, "app_closed") }
+        }
+    }
+
+    /**
+     * Start broadcasting. A room the host never ended (crash, battery) is
+     * closed by the server on this call, so "already live" cannot block a
+     * host from going live again.
+     */
+    fun goLive(
+        video: Boolean,
+        title: String,
+        tint: String = "",
+        coverUrl: String = "",
+        audience: String = "public",
+        password: String = "",
+        /** Audio: seats including the host (2..45). */
+        seats: Int = 0,
+        /** Video: viewers may ask to co-host. */
+        requests: Boolean = true,
+    ) {
+        // A finished end card left on screen must not block the next go-live.
+        if (_state.value?.over == true) dismiss()
+        if (_state.value != null && _state.value?.over != true) return
+        val mine = ++session
+        val kind = if (video) "video" else "audio"
+        _state.value = LiveUi(0L, LiveRole.Host, LivePhase.Connecting, LiveRoomData(0, 0, kind, title, 0, true), "sfu")
+        hold = scope.launch { LiveFeed.hold() }
+        warmEngine()
+        // One key per go-live. If the reply is lost on the way back, the retry
+        // carries the same key and the server returns the room it already
+        // opened — the seconds verified in between are kept, not restarted.
+        val clientId = UUID.randomUUID().toString()
+        scope.launch {
+            var r = Xani.calls.liveStart(
+                kind, title, tint, coverUrl = coverUrl, audience = audience, password = password,
+                seats = if (video) 0 else seats, requests = requests, clientId = clientId,
+            )
+            if (!r.ok && r.isTransport && mine == session) {
+                delay(1_500)
+                if (mine == session) {
+                    r = Xani.calls.liveStart(
+                        kind, title, tint, coverUrl = coverUrl, audience = audience, password = password,
+                        seats = if (video) 0 else seats, requests = requests, clientId = clientId,
+                    )
+                }
+            }
+            val data = r.value
+            if (mine != session) {
+                // The host left before the server answered: the room it just
+                // opened has nobody behind it, so close it now, not at grace end.
+                if (r.ok && data != null) Xani.calls.liveEnd(data.room.id, "host_ended")
+                return@launch
+            }
+            if (!r.ok || data == null) {
+                fail(r.code.ifBlank { "failed" }, r.message); return@launch
+            }
+            heartbeatSeconds = data.heartbeatSeconds.coerceIn(5, 60)
+            graceSeconds = data.reconnectGraceSeconds.coerceIn(30, 600)
+            update {
+                it.copy(roomId = data.room.id, room = data.room, hlsUrl = data.hlsUrl, stage = data.stage, pk = data.room.pk)
+                    .synced(data.room)
+                    .timed(data.time)
+            }
+            // The broadcast's first chat line is the host's own arrival —
+            // worded locally like a viewer's walk-in, so the comments never
+            // open on a blank wall. Negative id: a streamed copy may replace it.
+            update { it.copy(chat = (it.chat + selfEnterLine(data.room.id, role = "host")).takeLast(LiveUi.ChatCap)) }
+            // Hosting outlives the screen: the typed foreground service keeps
+            // capture alive in the background and names the end if the task
+            // is swiped away.
+            LiveHostService.ensureRunning(app, data.room.id)
+            join(data.sfu, publish = true, video = video)
+            startHeartbeat(mine, "sfu")
+            openRoomStream(mine, data.room.id)
+        }
+    }
+
+    /** Watch. The server picks SFU or HLS; the UI renders whichever it got. */
+    fun watch(roomId: Long, password: String = "") {
+        if (_state.value?.roomId == roomId && _state.value?.over != true) return
+        // A host who minimized their broadcast can browse the app now: a tap
+        // on someone else's tile must not fall through leave() → endLive()
+        // and quietly take their own room down. Hosting is exclusive; ending
+        // it is only ever the exit sheet's explicit act.
+        val cur = _state.value
+        if (cur != null && cur.role == LiveRole.Host && !cur.over) return
+        leave()
+        val mine = ++session
+        _state.value = LiveUi(roomId, LiveRole.Viewer, LivePhase.Connecting, LiveRoomData(roomId, 0, "video", "", 0, true), "hls")
+        hold = scope.launch { LiveFeed.hold() }
+        warmEngine()
+        scope.launch {
+            val r = Xani.calls.liveJoin(roomId, password)
+            if (mine != session) return@launch
+            val data = r.value
+            if (!r.ok || data == null) {
+                fail(if (r.statusCode == 410 || r.code == "not_found") "live_ended" else r.code.ifBlank { "failed" }, r.message)
+                return@launch
+            }
+            heartbeatSeconds = data.heartbeatSeconds.coerceIn(5, 60)
+            graceSeconds = data.reconnectGraceSeconds.coerceIn(30, 600)
+            update {
+                it.copy(
+                    room = data.room, transport = data.mode, hlsUrl = data.hlsUrl, stage = data.stage, pk = data.room.pk,
+                    likes = maxOf(it.likes, data.likes),
+                    mods = if (data.mod) it.mods + ProfileStore.currentUserId else it.mods,
+                ).synced(data.room)
+            }
+            // My own arrival, worded on this device: the server's enter line
+            // fans out on the room stream, which I may subscribe to a beat too
+            // late to catch my own walk-in — so the line everyone else sees is
+            // put on my screen here. The streamed copy (which carries my
+            // levels) replaces it when it lands.
+            update { it.copy(chat = (it.chat + selfEnterLine(roomId)).takeLast(LiveUi.ChatCap)) }
+            val sfu = data.sfu
+            if (data.mode == "sfu" && sfu != null) {
+                join(sfu, publish = false, video = true)
+            } else {
+                // HLS: the player view owns playback; the session is live once the URL is known.
+                if (data.hlsUrl.isBlank()) fail("live_unavailable") else update { it.copy(phase = LivePhase.Live) }
+            }
+            // After the primary seat, so a PK watch never races the first
+            // joinRoom (two LiveKit rooms constructing on the same engine
+            // in one frame) and never asks for a renderer before `room` exists.
+            if (data.room.pk != null) openPkWatch(roomId)
+            startHeartbeat(mine, data.mode)
+            openRoomStream(mine, roomId)
+        }
+    }
+
+    // ─── gifts ───────────────────────────────────────────────────────────────
+
+    /**
+     * Send [gift] to [receiverId] (0 = host). Optimistic: the sender's overlay
+     * plays now under [clientId]; the server's frame settles it (same clientId)
+     * and the balance in the reply is applied at once. A refused send emits on
+     * [giftErrors] and the overlay is told to drop the preview.
+     *
+     * [combo] is the position in a lucky streak; the server records it and
+     * everyone's banner counts up with it.
+     */
+    fun sendGift(gift: GiftData, receiverId: Long, combo: Int = 1, count: Int = 1): String? =
+        sendGift(gift, listOf(receiverId), combo, count)
+
+    /**
+     * Multi-select send: one request, one clientId, one optimistic preview —
+     * however many people were picked. Every receiver gets their own copy on
+     * the server (their own ledger row and split); the sender pays
+     * price × count × receivers. The server's single frame settles the one
+     * preview, so the room never plays the animation per receiver.
+     */
+    fun sendGift(gift: GiftData, receiverIds: List<Long>, combo: Int = 1, count: Int = 1): String? {
+        val ui = _state.value ?: return null
+        if (ui.over || ui.roomId == 0L) return null
+        val tos = receiverIds.map { if (it > 0L) it else ui.room.hostId }.distinct().ifEmpty { listOf(ui.room.hostId) }
+        val to = tos.first()
+        val clientId = "g" + ProfileStore.currentUserId + "-" + System.currentTimeMillis() + "-" + (++giftSeq)
+        val me = ProfileStore.state.value
+        val price = gift.coinPrice * count * tos.size
+        // Local truth first: the coins pill drops now; the server's number
+        // replaces it on reply (or the wallet frame, whichever is first).
+        val optimistic = LiveGiftEvent(
+            id = 0L,
+            roomId = ui.roomId,
+            clientId = clientId,
+            gift = gift,
+            sender = LivePersonData(
+                id = ProfileStore.currentUserId,
+                username = me.username,
+                fullName = me.displayName,
+                avatarUrl = me.avatarUrl,
+                role = when (ui.role) {
+                    LiveRole.Host -> "host"
+                    LiveRole.Guest -> "guest"
+                    LiveRole.Viewer -> "viewer"
+                },
+            ),
+            receiver = LivePersonData(id = to, username = "", fullName = "", avatarUrl = "", role = if (to == ui.room.hostId) "host" else "viewer"),
+            receivers = if (tos.size > 1) {
+                tos.map { LivePersonData(id = it, username = "", fullName = "", avatarUrl = "", role = if (it == ui.room.hostId) "host" else "viewer") }
+            } else {
+                emptyList()
+            },
+            count = count,
+            combo = combo,
+            totalCoins = price,
+            roomCoins = ui.roomCoins + price,
+            // No optimistic diamonds: the split is server policy; the pill
+            // moves on the acked frame, a beat later.
+            roomDiamonds = ui.roomDiamonds,
+            atMs = System.currentTimeMillis(),
+        )
+        _gifts.tryEmit(optimistic)
+        val mine = session
+        val roomId = ui.roomId
+        scope.launch {
+            var r = Xani.gifts.send(roomId, gift.id, to, clientId, count = count, combo = combo, receiverIds = tos)
+            if (!r.ok && r.isTransport) {
+                // Same clientId: the server lands it once whichever attempt got through.
+                delay(400)
+                r = Xani.gifts.send(roomId, gift.id, to, clientId, count = count, combo = combo, receiverIds = tos)
+            }
+            if (mine != session) return@launch
+            val data = r.value
+            if (r.ok && data != null) {
+                ProfileStore.setBalance(data.balance)
+                deliverGift(data.gift)
+            } else if (!r.ok) {
+                _giftErrors.tryEmit(GiftFailure(clientId, r.code, r.message))
+            }
+        }
+        return clientId
+    }
+
+    /**
+     * The room's own stream: gift frames for everyone inside, one publish per
+     * gift however large the room. Held for as long as this device is in the
+     * room; reconnects on its own and resyncs the room total on each connect.
+     */
+    private fun openRoomStream(mine: Int, roomId: Long) {
+        roomStream?.cancel()
+        seenGifts.clear()
+        coinsFlush?.cancel(); coinsFlush = null
+        coinsSeen.set(_state.value?.roomCoins ?: 0L)
+        diamondsSeen.set(_state.value?.roomDiamonds ?: 0L)
+        roomStream = scope.launch {
+            Xani.gifts.stream(roomId) { name, frame ->
+                if (mine != session) return@stream
+                // Frames are `{kind, rev, data}` envelopes, the same shape as the
+                // profile stream; the payload is under `data`.
+                val data = frame.obj("data") ?: frame
+                when (name) {
+                    "live_gift" -> deliverGift(LiveGiftEvent.from(data))
+                    // Gift system lines (and any future room-scoped chat) arrive
+                    // on the room stream so a stadium live and both PK sides
+                    // see the same comment without a per-user fanout.
+                    "live_chat" -> {
+                        val line = LiveChatData.from(data)
+                        if (line.roomId == roomId) {
+                            update {
+                                val base = if (line.event == "enter") {
+                                    it.chat.filterNot { m -> m.event == "enter" && m.user.id == line.user.id }
+                                } else it.chat
+                                it.copy(chat = base.settle(line))
+                            }
+                        }
+                    }
+                    "live_enter" -> {
+                        val ev = LiveEnterEvent.from(data)
+                        if (ev.roomId == (_state.value?.roomId ?: 0L) && ev.entranceUrl.isNotEmpty()) {
+                            _entrances.tryEmit(ev)
+                        }
+                        // Every walk-in is also a chat line, effect or not —
+                        // the whole room (host included) sees who arrived.
+                        noteEnter(ev.user, ev.roomId, ev.atMs)
+                    }
+                    "live_room" -> noteRoomCoins(data.long("gift_coins", -1L), data.long("gift_diamonds", -1L))
+                    // A game win somewhere on the platform. My own is dropped:
+                    // the game screen already celebrated it.
+                    "live_game_win" -> if (data.id("room_id") == roomId) {
+                        val ev = LiveGameWinEvent.from(data)
+                        if (ev.user.id != ProfileStore.currentUserId && ev.amount > 0) _gameWins.tryEmit(ev)
+                    }
+                    // Hearts from someone else: float them and move the total.
+                    // Mine are already on screen (and counted on the reply).
+                    "live_like" -> if (data.id("room_id") == roomId) {
+                        val total = data.long("likes")
+                        val n = data.int("n").coerceIn(0, 12)
+                        val from = data.id("user_id")
+                        update { if (total > it.likes) it.copy(likes = total) else it }
+                        if (from != ProfileStore.currentUserId && n > 0) _hearts.tryEmit(n)
+                    }
+                    "live_chat_react" -> if (data.id("room_id") == roomId) {
+                        val lineId = data.id("line_id")
+                        val emoji = data.str("emoji")
+                        val add = data.str("op", "add") == "add"
+                        val from = data.id("user_id").let { if (it != 0L) it else data.obj("user")?.id("id") ?: 0L }
+                        if (lineId != 0L && emoji.isNotEmpty() && from != ProfileStore.currentUserId) {
+                            update { it.copy(chat = it.chat.react(lineId, emoji, add, mine = false)) }
+                        }
+                    }
+                    "live_mods" -> if (data.id("room_id") == roomId) {
+                        val who = data.obj("user")?.id("id") ?: 0L
+                        val on = data.bool("mod")
+                        if (who != 0L) update { it.copy(mods = if (on) it.mods + who else it.mods - who) }
+                    }
+                    // The host repainted the room: wash, viewer backdrops and
+                    // the listing card all move from this one frame.
+                    "live_style" -> if (data.id("room_id") == roomId) {
+                        val tint = data.str("tint")
+                        if (tint.isNotEmpty()) {
+                            update { it.copy(room = it.room.copy(tint = tint), styled = true) }
+                        }
+                    }
+                    "live_stage" -> {
+                        val st = StageData.from(data)
+                        if (st.roomId == roomId) scope.launch { runFeature(Unit) { onStage(st) } }
+                    }
+                    "live_pk" -> {
+                        val phase = data.str("phase")
+                        if (phase == "ended") {
+                            // This room is still on air either way: the fight
+                            // going away never ends a broadcast. When it went
+                            // because the opponent closed their own live, the
+                            // arena is held briefly to say they left instead of
+                            // the split picture vanishing unexplained.
+                            //
+                            // Fold the picture first, then drop the watch room.
+                            // close() releases the opponent's TextureViewRenderer
+                            // while PkArena still holds it if the order is the
+                            // other way — the crash after tapping End (result
+                            // window, then this frame or the result X).
+                            if (data.str("reason") == "host_left") holdPkLeft() else {
+                                pkLeftHold?.cancel(); pkLeftHold = null
+                                update { it.copy(pk = null) }
+                            }
+                            dropPkWatch()
+                        } else {
+                            val pk = runFeature(null) { PkData.from(data) }
+                            // Only a battle this room is a side of; a frame for
+                            // another room (stale stream) cannot repaint ours.
+                            // A result card this host folded away stays folded:
+                            // late frames for the same finished round (the
+                            // opponent's rematch vote) must not reopen the
+                            // arena. A new round fighting again always does.
+                            val folded = pkDismissed?.let { (id, round) ->
+                                pk != null && pk.id == id && pk.round == round && !pk.fighting
+                            } == true
+                            if (pk != null && pk.id != 0L && !folded && (pk.left.roomId == roomId || pk.right.roomId == roomId)) {
+                                if (pk.fighting) pkDismissed = null
+                                pkLeftHold?.cancel(); pkLeftHold = null
+                                update { it.copy(pk = pk) }
+                                // Everyone in the room watches the other half
+                                // from the opponent's room, viewers included.
+                                openPkWatch(roomId)
+                            }
+                        }
+                    }
+                    "live_ended" -> scope.launch {
+                        runFeature(Unit) {
+                            onEvent(
+                                CallEvent.LiveEnded(
+                                    data.id("room_id"),
+                                    data.str("reason"),
+                                    data.obj("summary")?.let(LiveSummaryData::from),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** One settled gift frame from any path: dedupe by id, then fan out and count. */
+    private fun deliverGift(ev: LiveGiftEvent) {
+        val ui = _state.value ?: return
+        val mine = ui.roomId
+        val fromHere = ev.roomId == mine
+        // PK partner frames (older servers that did not rewrite room_id) still
+        // play the animation for everyone who accepted the fight; never adopt
+        // the other room's coin totals into this room's pill.
+        val fromPkPartner = !fromHere && ui.pk != null && (
+            ev.roomId == ui.pk.left.roomId || ev.roomId == ui.pk.right.roomId
+        )
+        if (!fromHere && !fromPkPartner) return
+        if (ev.id != 0L) {
+            synchronized(seenGifts) {
+                if (!seenGifts.add(ev.id)) return
+                if (seenGifts.size > SEEN_CAP) {
+                    val iter = seenGifts.iterator()
+                    var n = SEEN_CAP / 4
+                    while (n > 0 && iter.hasNext()) { iter.next(); iter.remove(); n-- }
+                }
+            }
+        }
+        _gifts.tryEmit(ev)
+        if (fromHere) noteRoomCoins(ev.roomCoins, ev.roomDiamonds)
+    }
+
+    private const val SEEN_CAP = 2048
+
+    /**
+     * Host ends for everyone. Media stops now; the state stays until the
+     * server's summary lands so the end card shows the server's clock.
+     */
+    fun endLive(reason: String = "host_ended") {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.over) return
+        stopMedia()
+        update { it.copy(phase = LivePhase.Ending, endReason = reason) }
+        if (ui.roomId == 0L) {
+            // Start still in flight: bumping the session makes its reply close
+            // the room instead of joining it (see goLive).
+            teardown()
+            update { it.copy(phase = LivePhase.Ended) }
+            return
+        }
+        val mine = session
+        scope.launch {
+            var r = Xani.calls.liveEnd(ui.roomId, reason)
+            if (!r.ok && r.isTransport) {
+                delay(600)
+                r = Xani.calls.liveEnd(ui.roomId, reason)
+            }
+            if (mine != session) return@launch
+            val sum = r.value?.takeIf { r.ok }
+            update {
+                it.copy(
+                    phase = LivePhase.Ended,
+                    // Offline at the very end: the card still shows what we know; the
+                    // server's sweeper closes the room and records the same duration.
+                    summary = sum ?: LiveSummaryData(
+                        roomId = it.roomId,
+                        durationSeconds = it.elapsedSeconds().toInt(),
+                        peakViewers = it.peakViewers.toInt(),
+                        totalJoins = 0,
+                        uniqueViewers = 0,
+                        reason = reason,
+                        verifiedMs = it.verifiedMs(),
+                        pausedMs = it.pausedMs,
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * Leave the surface. A host who has not ended yet ends (a screen going
+     * away must never leave a ghost room); a viewer releases the seat; a
+     * session already over is simply dismissed.
+     */
+    fun leave() {
+        val ui = _state.value ?: return
+        if (ui.over) { dismiss(); return }
+        if (ui.role == LiveRole.Host) { endLive(); return }
+        val mine = session
+        teardown()
+        _state.value = null
+        if (ui.roomId == 0L) return
+        scope.launch {
+            Xani.calls.liveLeave(ui.roomId, ui.transport)
+            if (mine != session) return@launch
+        }
+    }
+
+    /** Drop a finished session (after the end card / host-ended dialog was acknowledged). */
+    fun dismiss() {
+        teardown()
+        _state.value = null
+    }
+
+    fun toggleMute() {
+        val ui = _state.value ?: return
+        if (ui.role == LiveRole.Viewer) return
+        val muted = !ui.muted
+        update { it.copy(muted = muted) }
+        room?.setMuted(muted)
+        // My seat box everywhere shows the same mic; a blip here costs only
+        // the icon, the track itself is already muted.
+        if (ui.roomId != 0L) {
+            val mine = session
+            scope.launch {
+                val r = Xani.calls.stageMute(ui.roomId, muted)
+                if (mine != session) return@launch
+                // The server can refuse an unmute (a moderator disabled this
+                // account's mic). Re-mute the real track and say why — the
+                // optimistic icon alone must never leak audio.
+                if (!r.ok && !muted) {
+                    update { it.copy(muted = true) }
+                    room?.setMuted(true)
+                    _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+                }
+            }
+        }
+    }
+
+    // ─── stage: co-hosts (video) and seats (audio) ───────────────────────────
+
+    /** One `live_stage` frame: the whole stage, replaced. */
+    private fun onStage(st: StageData) {
+        val ui = _state.value ?: return
+        if (st.roomId != ui.roomId || st.rev < ui.stage.rev) return
+        val me = ProfileStore.currentUserId
+        val mine = st.member(me)
+        update {
+            it.copy(
+                stage = st,
+                seat = if (it.role == LiveRole.Host) 0 else mine?.seat ?: it.seat,
+                // My request is answered the moment I am up, or moot when the door closes.
+                requested = it.requested && mine == null && st.requests,
+                room = it.room.copy(seats = if (st.kind == "audio") st.seats else it.room.seats, requests = st.requests),
+            )
+        }
+        // The snapshot says I am not up, and I sat long enough ago for that to
+        // be the truth rather than a frame from before I sat: step down. This
+        // is the safety net under live_stage_off.
+        if (ui.role == LiveRole.Guest && mine == null && SystemClock.elapsedRealtime() - satAtMs > STAGE_SETTLE_MS) {
+            stepDown(null, "host_dropped")
+        }
+    }
+
+    private const val STAGE_SETTLE_MS = 5_000L
+
+    /** Viewer (video): ask the host to co-host. A second tap withdraws. */
+    fun requestStage() {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Viewer || ui.roomId == 0L || ui.over) return
+        val cancel = ui.requested
+        update { it.copy(requested = !cancel) }
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.stageRequest(ui.roomId, cancel = cancel)
+            if (mine != session) return@launch
+            if (!r.ok && !cancel) {
+                update { it.copy(requested = false) }
+                _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            }
+        }
+    }
+
+    /** Host: accept | reject | drop one person. Optimistic on the queue. */
+    fun decideStage(userId: Long, op: String) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over) return
+        if (op == "accept" || op == "reject") {
+            update { it.copy(requests = it.requests.filterNot { q -> q.user.id == userId }) }
+        }
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.stageDecide(ui.roomId, userId, op)
+            if (mine != session) return@launch
+            if (!r.ok) _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+        }
+    }
+
+    /** Host: open or close co-host requests (video). */
+    /**
+     * Host picks a new background colour mid-broadcast. Optimistic: the
+     * host's own wash moves on the tap; the server's `live_style` frame
+     * carries it to every viewer and the Live tab. A refusal rolls the
+     * host's wash back so they see the pick did not land.
+     */
+    fun setStyle(tint: String) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over || tint.isEmpty()) return
+        val before = ui.room.tint to ui.styled
+        update { it.copy(room = it.room.copy(tint = tint), styled = true) }
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.liveStyle(ui.roomId, tint)
+            if (mine != session) return@launch
+            if (r.value == null) {
+                update { it.copy(room = it.room.copy(tint = before.first), styled = before.second) }
+            }
+        }
+    }
+
+    /**
+     * Host or moderator holds a seat (or, all, the whole row) so nobody can
+     * sit there. Enforced server-side; the stage frame repaints every device,
+     * and the answered view settles this one at once.
+     */
+    fun setSeatLock(seat: Int, locked: Boolean, all: Boolean = false) {
+        val ui = _state.value ?: return
+        if (ui.roomId == 0L || ui.over) return
+        val allowed = ui.role == LiveRole.Host || ProfileStore.currentUserId in ui.mods
+        if (!allowed) return
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.stageLock(ui.roomId, seat = seat, locked = locked, all = all)
+            if (mine != session) return@launch
+            val v = r.value
+            if (v != null) scope.launch { runFeature(Unit) { onStage(v) } }
+            else _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+        }
+    }
+
+    fun setStageRequests(open: Boolean) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over) return
+        update { it.copy(room = it.room.copy(requests = open), stage = it.stage.copy(requests = open)) }
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.stageSettings(ui.roomId, requests = open)
+            if (mine != session) return@launch
+            r.value?.let { onStage(it) }
+        }
+    }
+
+    /**
+     * Host (video): let co-hosts turn their camera on, or keep them to the mic.
+     * The server re-issues every co-host's seat under the new rule.
+     */
+    fun setGuestCam(on: Boolean) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over || ui.room.kind != "video") return
+        update { it.copy(stage = it.stage.copy(guestCam = on)) }
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.stageSettings(ui.roomId, guestCam = on)
+            if (mine != session) return@launch
+            val st = r.value
+            if (r.ok && st != null) onStage(st) else if (!r.ok) {
+                update { it.copy(stage = it.stage.copy(guestCam = !on)) }
+                _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            }
+        }
+    }
+
+    /** Host (audio): grow (or shrink to the last occupied) the seat count. Nobody moves. */
+    fun setSeats(n: Int) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over) return
+        val want = n.coerceIn(2, StageData.AudioSeatMax)
+        if (want == ui.stage.seats) return
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.stageSettings(ui.roomId, seats = want)
+            if (mine != session) return@launch
+            val st = r.value
+            if (r.ok && st != null) onStage(st) else if (!r.ok) _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+        }
+    }
+
+    /** Viewer (audio): sit on [seat] (0 = first free). The reply's door makes me a publisher. */
+    fun takeSeat(seat: Int) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Viewer || ui.roomId == 0L || ui.over || ui.stageBusy) return
+        update { it.copy(stageBusy = true) }
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.stageTake(ui.roomId, seat)
+            if (mine != session) return@launch
+            val data = r.value
+            if (r.ok && data != null) {
+                goUp(data.sfu, data.seat)
+            } else {
+                update { it.copy(stageBusy = false) }
+                _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            }
+        }
+    }
+
+    /** Guest: step down and keep watching. The seat frees; I stay in the room. */
+    fun leaveStage() {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Guest || ui.roomId == 0L || ui.over || ui.stageBusy) return
+        update { it.copy(stageBusy = true) }
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.stageLeave(ui.roomId)
+            if (mine != session) return@launch
+            stepDown(r.value, "left")
+        }
+    }
+
+    /** Swap my viewer seat for a publishing one at [seat]. */
+    private fun goUp(sfu: RoomJoinData, seat: Int) {
+        val ui = _state.value ?: return
+        if (ui.over) return
+        freezeHostFrame()
+        room?.let { runFeature(Unit) { it.close() } }
+        room = null
+        satAtMs = SystemClock.elapsedRealtime()
+        // The seat token's sources follow the rule at mint time (guestGrant).
+        pendingDoor = null
+        doorCam = ui.stage.guestCam
+        update {
+            it.copy(
+                role = LiveRole.Guest, transport = "sfu", phase = LivePhase.Connecting,
+                seat = seat, requested = false, stageBusy = false, muted = false,
+                // The camera is opt-in: even when the host allows co-host
+                // cameras, mine stays off until I tap the camera button.
+                cameraOff = true,
+                // My co-host clock starts at the server's zero on the first ack.
+                time = null, timeAtMs = 0L,
+            )
+        }
+        // On stage I am being counted: keep capture alive off-screen too.
+        LiveHostService.ensureRunning(app, 0L)
+        // Mic only. The host's rule opens the camera *option* (and the seat
+        // token's sources); turning it on is my choice via toggleCamera().
+        join(sfu, publish = true, video = false)
+    }
+
+    /** Still on stage, new door: the host changed the co-host camera rule. */
+    private fun regrant(sfu: RoomJoinData, guestCam: Boolean) {
+        val ui = _state.value ?: return
+        if (ui.over || ui.role != LiveRole.Guest) return
+        // The rule is a door, not a switch. Whichever way it moved my camera
+        // goes off: losing it is forced, and gaining it only puts the button
+        // on screen — turning it on is mine to do, never the host's. The
+        // server clears every co-host's camera on the same change, so the
+        // tiles other people see agree with this.
+        //
+        // The connection, though, stays. Rejoining here closed the whole room
+        // on every rule flip: each co-host lost the host's video behind a
+        // one-second "connecting" flash for a camera they may never open.
+        // Losing the camera needs no new token — the track just stops — and
+        // gaining one only matters at the co-host's own tap, so the fresh
+        // door waits in [pendingDoor] until then (minted for hours, it keeps).
+        update { it.copy(cameraOff = true, stage = it.stage.copy(guestCam = guestCam)) }
+        room?.setVideoEnabled(false)
+        pendingDoor = if (guestCam && !doorCam) sfu else null
+    }
+
+    /**
+     * Back to the audience: close the publishing session and reopen a
+     * subscribe-only one — the door in hand if the server gave one, else a
+     * fresh Join. Never an ending: the room is still there to watch.
+     */
+    private fun stepDown(sfu: RoomJoinData?, reason: String) {
+        val ui = _state.value ?: return
+        if (ui.over || ui.role != LiveRole.Guest) {
+            update { it.copy(stageBusy = false) }
+            return
+        }
+        freezeHostFrame()
+        room?.let { runFeature(Unit) { it.close() } }
+        room = null
+        pendingDoor = null
+        doorCam = false
+        update {
+            it.copy(
+                role = LiveRole.Viewer, phase = LivePhase.Connecting, seat = 0, muted = false, cameraOff = false,
+                stageBusy = false, requested = false,
+                stage = it.stage.copy(members = it.stage.members.filterNot { m -> m.user.id == ProfileStore.currentUserId }),
+                time = null, timeAtMs = 0L,
+            )
+        }
+        if (reason == "host_dropped") _notices.tryEmit(LiveNotice("host_dropped"))
+        if (sfu != null) {
+            join(sfu, publish = false, video = true)
+            return
+        }
+        val mine = session
+        val roomId = ui.roomId
+        scope.launch {
+            val r = Xani.calls.liveJoin(roomId)
+            if (mine != session) return@launch
+            val data = r.value
+            if (!r.ok || data == null) {
+                fail(if (r.statusCode == 410 || r.code == "not_found") "live_ended" else r.code.ifBlank { "failed" }, r.message)
+                return@launch
+            }
+            update { it.copy(transport = data.mode, hlsUrl = data.hlsUrl, stage = data.stage).synced(data.room) }
+            val door = data.sfu
+            if (data.mode == "sfu" && door != null) join(door, publish = false, video = true)
+            else if (data.hlsUrl.isBlank()) fail("live_unavailable") else update { it.copy(phase = LivePhase.Live) }
+        }
+    }
+
+    /** Take the host's renderer out of the room about to close (see [frozenHost]). */
+    private fun freezeHostFrame() {
+        val r = room ?: return
+        val hostId = _state.value?.room?.hostId ?: return
+        if (hostId == 0L) return
+        releaseHostFrame()
+        frozenHost = runFeature(null) { r.freezeRemoteView(hostId) } ?: return
+        frozenAtMs = SystemClock.elapsedRealtime()
+        holdHostFrame(FrozenHostMaxMs)
+        // stepDown() can still be mid liveJoin() here (no room yet): without
+        // this the frozen frame sits unseen until that request resolves.
+        update { it.copy(mediaRev = it.mediaRev + 1) }
+    }
+
+    /** Let the frozen frame go after [ms], never later than [FrozenHostMaxMs] from the freeze. */
+    private fun holdHostFrame(ms: Long) {
+        val left = FrozenHostMaxMs - (SystemClock.elapsedRealtime() - frozenAtMs)
+        val wait = ms.coerceAtMost(left).coerceAtLeast(0L)
+        frozenHostJob?.cancel()
+        frozenHostJob = scope.launch {
+            delay(wait)
+            releaseHostFrame()
+        }
+    }
+
+    private fun releaseHostFrame() {
+        frozenHostJob?.cancel(); frozenHostJob = null
+        val held = frozenHost ?: return
+        frozenHost = null
+        runFeature(Unit) { held.release() }
+        // Re-key the canvas: hostView() now answers with the live room's renderer.
+        update { it.copy(mediaRev = it.mediaRev + 1) }
+    }
+
+    /** A co-host's picture for their tile; null until their track lands. */
+    fun remoteView(context: Context, userId: Long): View? = runFeature(null) {
+        if (userId == 0L) return@runFeature null
+        room?.remoteView(context, userId)
+    }
+
+    // ─── PK battles ──────────────────────────────────────────────────────────
+
+    /** Host: invite [userId] for [durationSec] (60..3600). */
+    fun invitePk(userId: Long, durationSec: Int) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over) return
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.pkInvite(ui.roomId, userId, durationSec)
+            if (mine != session) return@launch
+            _notices.tryEmit(if (r.ok) LiveNotice("pk_sent") else LiveNotice(r.code.ifBlank { "failed" }, r.message))
+        }
+    }
+
+    fun acceptPkInvite() {
+        val inv = _state.value?.pkInvite ?: return
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.pkAccept(inv.id)
+            if (mine != session) return@launch
+            val data = r.value
+            if (r.ok && data != null) {
+                pkDismissed = null
+                update { it.copy(pk = data.pk, pkInvite = null) }
+                openPkWatch(_state.value?.roomId ?: 0L)
+            } else if (!r.ok) {
+                update { it.copy(pkInvite = null) }
+                _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            }
+        }
+    }
+
+    fun declinePkInvite() {
+        val inv = _state.value?.pkInvite ?: return
+        update { it.copy(pkInvite = null) }
+        scope.launch { Xani.calls.pkDecline(inv.id) }
+    }
+
+    /**
+     * Stop the fight. Either side may: each host sends their own room id and
+     * the server checks they are one of the two, so this works the same for
+     * the inviter and the one who accepted. The result still shows for its
+     * window afterwards, so this is not an end to the broadcast.
+     */
+    fun endPk() {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L) return
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.pkEnd(ui.roomId)
+            // A refusal used to be silent, which read as a dead button.
+            if (mine == session && !r.ok) {
+                _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            }
+        }
+    }
+
+    fun rematchPk(durationSec: Int = 0) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L) return
+        scope.launch {
+            val r = Xani.calls.pkRematch(ui.roomId, durationSec)
+            if (!r.ok) _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+        }
+    }
+
+    /**
+     * The host said no to a rematch: fold the result card away and give the
+     * broadcast its full frame back now, instead of sitting through the
+     * result window. Local only — the server's window runs out on its own,
+     * and the frame guard keeps this round's late frames (the opponent's
+     * rematch vote, a score replay) from reopening the arena.
+     */
+    fun dismissPkResult() {
+        val ui = _state.value ?: return
+        val pk = ui.pk ?: return
+        if (!pk.showingResult) return
+        pkDismissed = pk.id to pk.round
+        update { it.copy(pk = null) }
+        dropPkWatch()
+    }
+
+    /**
+     * Watch the opponent's room for the other half of the arena: a
+     * subscribe-only seat the server mints, joined with no mic and no camera.
+     *
+     * Deliberately not the mirror image — publishing our own camera into their
+     * room. That needs a second capture of the one camera on this phone, and
+     * Android hands the sensor to the newest opener and takes it from the
+     * older one: the host's own broadcast goes black and dies at its next
+     * heartbeat, so one host ending the fight took the other's live with it.
+     * One extra subscription costs nothing here; the SFU already has the
+     * track. Idempotent, and a failure is not fatal — the half falls back to
+     * the opponent's HLS, then their avatar.
+     */
+    private fun openPkWatch(roomId: Long) {
+        // Score frames arrive several times a second during a fight and every
+        // one of them asks for the seat: the room we already have, and the one
+        // request still in flight, are both an answer.
+        if (roomId == 0L || pkRoom != null || pkWatchPending) return
+        val mine = session
+        val gen = pkWatchGen
+        pkWatchPending = true
+        scope.launch {
+            // First-accept crash on some devices: building a second LiveKit Room
+            // in the same frame as the primary seat (or as PkArena first
+            // composes) races EGL / TextureView init. One yield + a short
+            // settle is enough; HLS already paints the other half until the
+            // watch track lands. Second connect is warm and rarely hits it.
+            yield()
+            delay(PkWatchSettleMs)
+            if (mine != session || gen != pkWatchGen) {
+                pkWatchPending = false
+                return@launch
+            }
+            val r = try { Xani.calls.pkWatchSeat(roomId) } finally { pkWatchPending = false }
+            val sfu = r.value
+            if (mine != session || gen != pkWatchGen) return@launch
+            if (sfu == null || sfu.token.isBlank() || sfu.url.isBlank()) return@launch
+            if (pkRoom != null) return@launch
+            // A watch seat for *this* room would be a second LiveKit connection
+            // under the same identity: the SFU kicks the first, the host's own
+            // publisher drops, and the fight reads as "auto ended".
+            if (sfu.room.isNotBlank() && sfu.room == seat?.room) return@launch
+            // Resolved here, not at the call: a viewer can be told about the
+            // fight before the primary seat has built the engine.
+            val eng = engine ?: RtcEngineFactory.create(app)?.also { engine = it } ?: return@launch
+            val joined = runFeature(null) {
+                eng.joinRoom(
+                    sfu.url,
+                    sfu.token,
+                    video = true,
+                    publish = false,
+                    listener = object : RtcRoom.Listener {
+                        override fun onLink(link: RtcLink) = Unit
+                        override fun onParticipants(userIds: List<Long>) = Unit
+                        // The opponent's track landed (or went): re-key the
+                        // arena's remote half. This room has no bearing on our
+                        // own link, so nothing here reconnects or ends the live.
+                        override fun onRemoteVideo(userId: Long, present: Boolean): Unit = post(mine) {
+                            if (present) pkVideo += userId else pkVideo -= userId
+                            update { it.copy(mediaRev = it.mediaRev + 1) }
+                        }
+                        // Their voice landing (or going) re-keys the arena the
+                        // same way, so the HLS fallback mutes the moment the
+                        // live audio takes over instead of doubling it.
+                        override fun onRemoteAudio(userId: Long, present: Boolean): Unit = post(mine) {
+                            val changed = if (present) pkAudio.add(userId) else pkAudio.remove(userId)
+                            if (changed) update { it.copy(mediaRev = it.mediaRev + 1) }
+                        }
+                    },
+                    secondary = true,
+                )
+            } ?: return@launch
+            // Folded while the seat was connecting: this room was never
+            // mounted, so it can close now without waiting for composition.
+            if (mine != session || gen != pkWatchGen) {
+                runFeature(Unit) { joined.close() }
+                return@launch
+            }
+            pkRoom = joined
+        }
+    }
+
+    /**
+     * The opponent's picture during a PK; null until their track lands, so the
+     * half can fall back to their HLS instead of painting an empty renderer.
+     * Their own room first; the primary room covers a peer that still
+     * cross-publishes into ours (iOS, web).
+     */
+    fun pkRemoteView(context: Context, userId: Long): View? = runFeature(null) {
+        when {
+            userId == 0L -> null
+            userId in pkVideo -> pkRoom?.remoteView(context, userId)
+            // The arena's other half already mounts this room's host renderer.
+            // Handing the same TextureView to a second surface is the viewer
+            // join crash ("child already has a parent").
+            userId == _state.value?.room?.hostId -> null
+            userId in mainVideo -> room?.remoteView(context, userId)
+            else -> null
+        }
+    }
+
+    /** True while the PK watch room is playing [userId]'s live voice. */
+    fun pkAudioLive(userId: Long): Boolean = userId in pkAudio
+
+    /**
+     * The opponent closed their live. Keep the arena on screen on a local
+     * phase for [PkLeftHoldMs] so their half reads "left", then fold it away
+     * and give this broadcast the full frame back. This room is untouched —
+     * it keeps streaming until its own host ends it.
+     */
+    private fun holdPkLeft() {
+        val pk = _state.value?.pk ?: return
+        if (pk.opponentLeft) return
+        update { it.copy(pk = pk.copy(phase = PkData.PhaseLeft)) }
+        val mine = session
+        pkLeftHold?.cancel()
+        pkLeftHold = scope.launch {
+            delay(PkLeftHoldMs)
+            if (mine != session) return@launch
+            update { if (it.pk?.opponentLeft == true) it.copy(pk = null) else it }
+        }
+    }
+
+    /**
+     * Drop the opponent watch seat after the arena is gone from composition.
+     * [LiveSession.scope] is Main.immediate, so a launch there would close in
+     * this frame while PkArena still holds the renderers. Queued Main + a
+     * yield lets the next composition detach them first.
+     */
+    private fun dropPkWatch() {
+        pkWatchGen++
+        val doomed = pkRoom
+        pkRoom = null
+        pkVideo.clear()
+        pkAudio.clear()
+        if (doomed == null) return
+        scope.launch(Dispatchers.Main) {
+            yield()
+            runFeature(Unit) { doomed.close() }
+        }
+    }
+
+    /** Tear the watch seat down now — the whole live is going, not just the fight. */
+    private fun closePkRoom() {
+        pkWatchGen++
+        pkRoom?.let { runFeature(Unit) { it.close() } }
+        pkRoom = null
+        pkVideo.clear()
+        pkAudio.clear()
+    }
+
+    /** How long the arena stays up saying the opponent left. */
+    private const val PkLeftHoldMs = 8_000L
+
+    /**
+     * How long the host's frozen frame may bridge a connection swap, whatever
+     * happens. The normal exit is [onRemoteFirstFrame] firing on the new
+     * room; this is the backstop for a host whose camera really is off, or a
+     * swap that never completes — the viewer must see the truth eventually.
+     */
+    private const val FrozenHostMaxMs = 6_000L
+
+    /** Settle before opening the PK watch seat (see [openPkWatch]). */
+    private const val PkWatchSettleMs = 80L
+
+    fun toggleCamera() {
+        val ui = _state.value ?: return
+        if (ui.role == LiveRole.Viewer) return
+        if (ui.role == LiveRole.Guest && !ui.stage.guestCam) return
+        val on = ui.cameraOff
+        update { it.copy(cameraOff = !on) }
+        // The host opened the camera rule after I sat down: the token behind
+        // this connection cannot publish video, and the camera-capable door
+        // from that regrant has been waiting for exactly this tap. Swap
+        // connections now — the one moment a reconnect is the user's own ask.
+        val held = pendingDoor
+        if (on && ui.role == LiveRole.Guest && held != null) {
+            pendingDoor = null
+            doorCam = true
+            room?.let { runFeature(Unit) { it.close() } }
+            room = null
+            join(held, publish = true, video = true)
+        } else {
+            room?.setVideoEnabled(on)
+        }
+        if (ui.role != LiveRole.Guest || ui.roomId == 0L) return
+        // Tell the room whose camera is on. Without this every device has to
+        // guess from the host's rule, and the guess is "all of them" — six
+        // co-hosts appear to go live the moment the host opens the door.
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.stageCam(ui.roomId, on)
+            if (mine != session) return@launch
+            // A server that predates this endpoint answers 404 not_found
+            // ("endpoint doesn't exist"). The camera itself is fine — only
+            // the roster's cam dot is a guess there — so the tap must not be
+            // rolled back or shouted about over a reconciliation call.
+            if (r.statusCode == 404 && r.code == "not_found") return@launch
+            // Refused (the host closed the door between the tap and the
+            // call): put the real track back off, or the SFU drops it and the
+            // tile shows a camera nobody is publishing.
+            if (!r.ok && on) {
+                update { it.copy(cameraOff = true) }
+                room?.setVideoEnabled(false)
+                _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            }
+        }
+    }
+
+    fun switchCamera() = room?.switchCamera() ?: Unit
+
+    /**
+     * Publish mic (and camera in a video room) again to match the UI state.
+     * A viewer promoted to guest joins the SFU before the runtime permission
+     * prompt has been answered — LiveKit's enable then fails and the seat is
+     * a silent, black tile. The screen calls this once the grant lands.
+     */
+    fun republish() {
+        val ui = _state.value ?: return
+        if (ui.role == LiveRole.Viewer || ui.over) return
+        val r = room ?: return
+        r.setMuted(ui.muted)
+        val camAllowed = ui.role == LiveRole.Host || ui.stage.guestCam
+        if (ui.room.kind == "video" && camAllowed) r.setVideoEnabled(!ui.cameraOff)
+    }
+
+    /** Host invites a viewer up as a guest (they get `live_guest` with an SFU seat). */
+    fun inviteGuest(userId: Long) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L) return
+        scope.launch { Xani.calls.liveGuest(ui.roomId, userId) }
+    }
+
+    /**
+     * Send a chat line. Optimistic: the bubble appears now and settles when
+     * the server echoes the same [clientId]. Empty / over-cap text is ignored.
+     * [to] is the first person the text @mentions (if any); it rides the same
+     * field an aimed sticker uses, so nothing changes on the wire.
+     */
+    fun sendChat(text: String, to: LivePersonData? = null) = sendLine(text, sticker = null, to = to)
+
+    /**
+     * Send a [sticker] from the tray as a chat line, optionally aimed at [to]
+     * (a person in the room; the line reads "@name" with the sticker under
+     * it). Optimistic like text: the picture shows now, settles on the echo.
+     */
+    fun sendSticker(sticker: StickerData, to: LivePersonData? = null) = sendLine("", sticker, to)
+
+    private fun sendLine(text: String, sticker: StickerData?, to: LivePersonData?) {
+        val ui = _state.value ?: return
+        if (ui.over || ui.roomId == 0L) return
+        val body = text.trim().take(200)
+        if (body.isEmpty() && sticker == null) return
+        val target = to?.takeIf { it.id != 0L && it.id != ProfileStore.currentUserId }
+        val clientId = UUID.randomUUID().toString()
+        val me = ProfileStore.state.value
+        // My worn frame and badge dress the optimistic bubble; the server echo
+        // settles the line with the same values, so nothing flickers.
+        val myFrame = FrameStore.frames.value[ProfileStore.currentUserId]
+        val myBadge = FrameStore.badges.value[ProfileStore.currentUserId]
+        val optimistic = LiveChatData(
+            id = 0L,
+            roomId = ui.roomId,
+            clientId = clientId,
+            user = LivePersonData(
+                id = ProfileStore.currentUserId,
+                username = me.username,
+                fullName = me.displayName,
+                avatarUrl = me.avatarUrl,
+                role = when (ui.role) {
+                    LiveRole.Host -> "host"
+                    LiveRole.Guest -> "guest"
+                    LiveRole.Viewer -> "viewer"
+                },
+                frameUrl = myFrame?.url.orEmpty(),
+                frameMime = myFrame?.mime.orEmpty(),
+                badgeUrl = myBadge?.url.orEmpty(),
+                badgeMime = myBadge?.mime.orEmpty(),
+            ),
+            text = body,
+            atMs = System.currentTimeMillis(),
+            sticker = sticker,
+            to = target,
+        )
+        update { it.copy(chat = (it.chat + optimistic).takeLast(LiveUi.ChatCap)) }
+        val mine = session
+        val roomId = ui.roomId
+        scope.launch {
+            val r = Xani.calls.liveChat(roomId, body, clientId, stickerId = sticker?.id ?: 0L, toUserId = target?.id ?: 0L)
+            if (mine != session) return@launch
+            val line = r.value
+            if (r.ok && line != null) {
+                update { it.copy(chat = it.chat.settle(line)) }
+            } else if (!r.ok) {
+                // Drop the optimistic bubble so a refused send does not linger.
+                update { it.copy(chat = it.chat.filterNot { m -> m.clientId == clientId && m.id == 0L }) }
+                if (r.code == "live_muted") _notices.tryEmit(LiveNotice("chat_muted"))
+            }
+        }
+    }
+
+    /**
+     * Someone walked in: one "entered" line in chat for the whole room. Fed by
+     * the server's enter chat line AND the live_enter frame (an older server
+     * may only send the latter), so the newest copy replaces any earlier line
+     * for the same person instead of stacking duplicates.
+     */
+    private fun noteEnter(user: LivePersonData, roomId: Long, atMs: Long) {
+        if (user.id == 0L || roomId == 0L) return
+        val ui = _state.value ?: return
+        if (ui.roomId != roomId) return
+        val at = if (atMs > 0) atMs else System.currentTimeMillis()
+        val line = LiveChatData(
+            // Negative = provisional (the server's copy replaces it); the user
+            // bits keep two same-millisecond arrivals from sharing a list key.
+            id = -((at shl 10) or (user.id and 1023L)).coerceAtLeast(1L),
+            roomId = roomId,
+            clientId = "",
+            user = user,
+            text = "",
+            atMs = at,
+            event = "enter",
+        )
+        update {
+            val rest = it.chat.filterNot { m -> m.event == "enter" && m.user.id == user.id }
+            it.copy(chat = (rest + line).takeLast(LiveUi.ChatCap))
+        }
+    }
+
+    /**
+     * "I entered the room", built locally at join. Negative id: it can never
+     * collide with a server line, and marks it as the provisional copy the
+     * streamed one (with my gifting level on it) is allowed to replace.
+     */
+    private fun selfEnterLine(roomId: Long, role: String = "viewer"): LiveChatData {
+        val me = ProfileStore.state.value
+        val myFrame = FrameStore.frames.value[ProfileStore.currentUserId]
+        val myBadge = FrameStore.badges.value[ProfileStore.currentUserId]
+        return LiveChatData(
+            id = -System.currentTimeMillis(),
+            roomId = roomId,
+            clientId = "",
+            user = LivePersonData(
+                id = ProfileStore.currentUserId,
+                username = me.username,
+                fullName = me.displayName,
+                avatarUrl = me.avatarUrl,
+                role = role,
+                frameUrl = myFrame?.url.orEmpty(),
+                frameMime = myFrame?.mime.orEmpty(),
+                badgeUrl = myBadge?.url.orEmpty(),
+                badgeMime = myBadge?.mime.orEmpty(),
+            ),
+            text = "",
+            atMs = System.currentTimeMillis(),
+            event = "enter",
+        )
+    }
+
+    fun localView(context: Context): View? = runFeature(null) { room?.localView(context) }
+
+    /** Host's stream for SFU viewers/guests; null on the HLS path. */
+    fun hostView(context: Context): View? = runFeature(null) {
+        val hostId = _state.value?.room?.hostId ?: return@runFeature null
+        if (hostId == 0L) return@runFeature null
+        room?.remoteView(context, hostId)
+    }
+
+    /**
+     * The outgoing room's last frame of the host, mid connection-swap (see
+     * [frozenHost]). The surface draws this over [hostView] until the new
+     * room's renderer has actually painted, instead of the two trading places
+     * on a guess — the new renderer must stay attached to decode at all, so
+     * both exist on screen at once for that short overlap.
+     */
+    fun frozenHostView(): View? = frozenHost?.view
+
+    // ─── internals ───────────────────────────────────────────────────────────
+
+    private fun onEvent(e: CallEvent) {
+        val ui = _state.value ?: return
+        when (e) {
+            is CallEvent.LiveViewers -> if (e.roomId == ui.roomId) update {
+                it.copy(viewers = e.viewers, peakViewers = maxOf(it.peakViewers, e.viewers))
+            }
+            is CallEvent.LiveHost -> if (e.roomId == ui.roomId && ui.role != LiveRole.Host) {
+                update { it.copy(hostAway = e.away, room = it.room.copy(hostAway = e.away)) }
+            }
+            is CallEvent.LiveChat -> if (e.message.roomId == ui.roomId) {
+                update {
+                    // The server's enter line supersedes any provisional copy
+                    // (my own worded at join, or one synthesized off the
+                    // live_enter frame), so nobody's arrival prints twice.
+                    val base = if (e.message.event == "enter") {
+                        it.chat.filterNot { m -> m.event == "enter" && m.user.id == e.message.user.id }
+                    } else it.chat
+                    it.copy(chat = base.settle(e.message))
+                }
+            }
+            is CallEvent.LiveEnded -> if (e.roomId == ui.roomId && ui.phase != LivePhase.Ended) {
+                stopMedia()
+                update {
+                    it.copy(
+                        phase = LivePhase.Ended,
+                        endReason = e.reason.ifBlank { "host_ended" },
+                        summary = e.summary ?: it.summary,
+                        hostAway = false,
+                    )
+                }
+            }
+            is CallEvent.LiveGuest -> if (e.roomId == ui.roomId) {
+                when {
+                    // Promoted (accepted or invited): swap the viewer seat for a publishing one.
+                    ui.role == LiveRole.Viewer && !e.regrant -> goUp(e.sfu, e.seat)
+                    ui.role == LiveRole.Guest && e.regrant -> regrant(e.sfu, e.guestCam)
+                    else -> Unit
+                }
+            }
+            is CallEvent.LiveStageRequest -> if (e.roomId == ui.roomId && ui.role == LiveRole.Host) update {
+                val rest = it.requests.filterNot { q -> q.user.id == e.user.id }
+                it.copy(
+                    requests = if (e.op == "remove") rest else (rest + StageRequestData(e.user, e.atMs)).takeLast(LiveUi.RequestCap),
+                )
+            }
+            is CallEvent.LiveStageDenied -> if (e.roomId == ui.roomId) {
+                update { it.copy(requested = false) }
+                _notices.tryEmit(LiveNotice("stage_denied"))
+            }
+            is CallEvent.LiveStageOff -> if (e.roomId == ui.roomId && ui.role == LiveRole.Guest) {
+                stepDown(e.sfu, e.reason)
+            }
+            is CallEvent.LivePkInvite -> {
+                when (e.invite.op) {
+                    // Invitee side: the inviter withdrew or the clock ran out.
+                    "remove" -> update {
+                        if (it.pkInvite?.id == e.invite.id) it.copy(pkInvite = null) else it
+                    }
+                    // Inviter side: the answer (or the lack of one).
+                    "declined" -> if (ui.role == LiveRole.Host) _notices.tryEmit(LiveNotice("pk_declined"))
+                    "expired" -> if (ui.role == LiveRole.Host) _notices.tryEmit(LiveNotice("pk_expired"))
+                    else -> if (!ui.over && ui.pk == null) update { it.copy(pkInvite = e.invite) }
+                }
+            }
+            is CallEvent.LivePkStart -> if (ui.role == LiveRole.Host) {
+                pkDismissed = null
+                update { it.copy(pk = e.start.pk, pkInvite = null) }
+                openPkWatch(ui.roomId)
+            }
+            // A moderator showed me the door: the room ends for this device
+            // with its own reason, so the surface says so instead of "host ended".
+            is CallEvent.LiveKicked -> if (e.roomId == ui.roomId && ui.role != LiveRole.Host && !ui.over) {
+                stopMedia()
+                update { it.copy(phase = LivePhase.Ended, endReason = e.reason.ifBlank { "kicked" }, hostAway = false) }
+                _notices.tryEmit(LiveNotice(e.reason.ifBlank { "kicked" }))
+            }
+            is CallEvent.LiveMuted -> if (e.roomId == ui.roomId) {
+                update { it.copy(mutedUntilMs = e.untilMs) }
+                _notices.tryEmit(LiveNotice(if (e.untilMs > 0) "chat_muted" else "chat_unmuted"))
+            }
+            is CallEvent.LiveMods -> if (e.roomId == ui.roomId) {
+                update { it.copy(mods = if (e.mod) it.mods + e.user.id else it.mods - e.user.id) }
+                if (e.user.id == ProfileStore.currentUserId) _notices.tryEmit(LiveNotice(if (e.mod) "made_mod" else "mod_removed"))
+            }
+            // Entrances arrive on the per-user stream (the room fanout targets
+            // each person's own channel), so this is where everyone — including
+            // the person walking in — actually hears about them. A frame for
+            // this room OR one landing while the room id is still unknown (the
+            // join/start reply in flight — the host's own entrance on go-live
+            // races the start reply) is buffered; the overlay filters by room.
+            is CallEvent.LiveEnter -> {
+                if (e.enter.entranceUrl.isNotEmpty() &&
+                    (ui.roomId == 0L || e.enter.roomId == ui.roomId)
+                ) {
+                    _entrances.tryEmit(e.enter)
+                }
+                // The same frame also words the arrival in chat; noteEnter
+                // replaces any copy the room stream already delivered.
+                noteEnter(e.enter.user, e.enter.roomId, e.enter.atMs)
+            }
+            else -> Unit
+        }
+    }
+
+    // ─── hearts · reactions · moderation ─────────────────────────────────────
+
+    private var likePending = 0
+    private var likeFlush: Job? = null
+    private var likeLineRoom = 0L
+    private var likeLineAtMs = 0L
+
+    /**
+     * One heart tapped. Taps are batched: the first starts a short timer,
+     * every tap until it fires adds one, then a single request carries the
+     * count. The room sees them as one frame; my own screen already floated
+     * each heart the moment the finger landed.
+     */
+    fun like() {
+        val ui = _state.value ?: return
+        if (ui.over || ui.roomId == 0L) return
+        likePending++
+        update { it.copy(likes = it.likes + 1) }
+        ownLikeLine(ui)
+        if (likeFlush?.isActive == true) return
+        val mine = session
+        val roomId = ui.roomId
+        likeFlush = scope.launch {
+            delay(700)
+            val n = likePending
+            likePending = 0
+            if (n <= 0 || mine != session) return@launch
+            val r = Xani.calls.like(roomId, n)
+            if (mine != session) return@launch
+            r.value?.let { total -> update { if (total > it.likes) it.copy(likes = total) else it } }
+        }
+    }
+
+    /**
+     * My own "liked the LIVE" line in the comment lane, drawn the moment the
+     * finger lands: the server fans the same system line to everyone else and
+     * skips me, so one tap puts one line on every screen without a round-trip.
+     * Same one-line-a-minute gap per person as the server keeps, so a tap
+     * storm stays a single line.
+     */
+    private fun ownLikeLine(ui: LiveUi) {
+        val now = System.currentTimeMillis()
+        if (ui.roomId != likeLineRoom) {
+            likeLineRoom = ui.roomId
+            likeLineAtMs = 0L
+        }
+        if (now - likeLineAtMs < 60_000L) return
+        likeLineAtMs = now
+        val me = ProfileStore.state.value
+        val myFrame = FrameStore.frames.value[ProfileStore.currentUserId]
+        val myBadge = FrameStore.badges.value[ProfileStore.currentUserId]
+        val line = LiveChatData(
+            // Local-only line: negative, so it never collides with a server id.
+            id = -now,
+            roomId = ui.roomId,
+            clientId = "",
+            user = LivePersonData(
+                id = ProfileStore.currentUserId,
+                username = me.username,
+                fullName = me.displayName,
+                avatarUrl = me.avatarUrl,
+                role = when (ui.role) {
+                    LiveRole.Host -> "host"
+                    LiveRole.Guest -> "guest"
+                    LiveRole.Viewer -> "viewer"
+                },
+                frameUrl = myFrame?.url.orEmpty(),
+                frameMime = myFrame?.mime.orEmpty(),
+                badgeUrl = myBadge?.url.orEmpty(),
+                badgeMime = myBadge?.mime.orEmpty(),
+            ),
+            text = "",
+            atMs = now,
+            event = "like",
+        )
+        update { it.copy(chat = (it.chat + line).takeLast(LiveUi.ChatCap)) }
+    }
+
+    /** Put [emoji] on chat line [line] for everyone (tap the same one again to take it off). */
+    fun reactChat(line: LiveChatData, emoji: String) {
+        val ui = _state.value ?: return
+        if (ui.over || ui.roomId == 0L || line.id == 0L || emoji.isEmpty()) return
+        if (ui.chatMuted) { _notices.tryEmit(LiveNotice("chat_muted")); return }
+        val remove = line.myReaction == emoji
+        update { it.copy(chat = it.chat.react(line.id, emoji, add = !remove, mine = true)) }
+        val mine = session
+        val roomId = ui.roomId
+        scope.launch {
+            val r = Xani.calls.reactChat(roomId, line.id, emoji, remove)
+            if (mine != session) return@launch
+            if (!r.ok) {
+                update { it.copy(chat = it.chat.react(line.id, emoji, add = remove, mine = true)) }
+                _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            }
+        }
+    }
+
+    /**
+     * Host or moderator: [action] mute | unmute | block | unblock | kick on
+     * [userId], [minutes] for the timed ones. The server answers with the
+     * moment it lifts; the room learns through its own frames.
+     */
+    fun moderate(userId: Long, action: String, minutes: Int = 0, then: (ok: Boolean, untilMs: Long) -> Unit = { _, _ -> }) {
+        val ui = _state.value ?: return
+        if (ui.over || ui.roomId == 0L || !ui.canModerate || userId == 0L) return
+        val mine = session
+        val roomId = ui.roomId
+        scope.launch {
+            val r = Xani.calls.moderate(roomId, userId, action, minutes)
+            if (mine != session) return@launch
+            if (!r.ok) _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            else _notices.tryEmit(LiveNotice("mod_$action"))
+            then(r.ok, r.value ?: 0L)
+        }
+    }
+
+    /** Host: make [userId] a moderator for [days] (≤ 0 removes). */
+    fun setModerator(userId: Long, days: Int, then: (ok: Boolean) -> Unit = {}) {
+        val ui = _state.value ?: return
+        if (ui.over || ui.roomId == 0L || ui.role != LiveRole.Host || userId == 0L) return
+        val mine = session
+        val roomId = ui.roomId
+        scope.launch {
+            val r = Xani.calls.setModerator(roomId, userId, days)
+            if (mine != session) return@launch
+            if (!r.ok) _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
+            else update { it.copy(mods = if (days > 0) it.mods + userId else it.mods - userId) }
+            then(r.ok)
+        }
+    }
+
+    /** Host / moderator: the current moderator list, or null when refused. */
+    suspend fun moderators(): List<LiveModeratorData>? {
+        val ui = _state.value ?: return null
+        if (ui.roomId == 0L) return null
+        val r = Xani.calls.moderators(ui.roomId)
+        val items = r.value ?: return null
+        update { it.copy(mods = items.map { m -> m.user.id }.toSet()) }
+        return items
+    }
+
+    /**
+     * Host / moderator: who was blocked or removed in this live, or null when
+     * refused (or the server predates the endpoint — the sheet shows nothing
+     * rather than an error).
+     */
+    suspend fun sessionBans(): List<LiveBannedData>? {
+        val ui = _state.value ?: return null
+        if (ui.roomId == 0L) return null
+        return Xani.calls.sessionBans(ui.roomId).value
+    }
+
+    /**
+     * The Live tab is on screen: build the engine now, while the user is
+     * still choosing a room. On a cold start the factory, native libraries
+     * and GPU context take longer than the join request on a low-end phone,
+     * and join() then built them on Main before the first frame could show.
+     * The engine lives for the process once built, so this only moves the
+     * cost to a moment nobody is waiting on.
+     */
+    fun prewarm() {
+        if (!attached) return
+        warmEngine()
+    }
+
+    /**
+     * Build the media engine (factory + GPU context, ~150 ms) off Main while
+     * the start/join request is in flight, so join() finds it ready and the
+     * frame that shows the room never waits on it.
+     */
+    private fun warmEngine() {
+        if (engine != null || !RtcEngineFactory.AVAILABLE) return
+        scope.launch {
+            val e = withContext(Dispatchers.Default) { RtcEngineFactory.create(app) } ?: return@launch
+            if (engine == null) engine = e else runFeature(Unit) { e.release() }
+        }
+    }
+
+    private fun join(sfu: RoomJoinData, publish: Boolean, video: Boolean) {
+        val eng = engine ?: RtcEngineFactory.create(app)?.also { engine = it }
+        if (eng == null) { fail("live_unavailable"); return }
+        seat = sfu
+        this.publish = publish
+        this.video = video
+        // Fold the previous primary seat first: two connections under the same
+        // identity in one LiveKit room kick each other, and the kicked room's
+        // Closed event used to schedule a rejoin that then kicked the live one
+        // — the PK "auto ended" the host never asked for.
+        val previous = room
+        if (previous != null) {
+            room = null
+            runFeature(Unit) { previous.close() }
+        }
+        mainVideo.clear()
+        val mine = session
+        val holder = arrayOfNulls<RtcRoom>(1)
+        val created = runFeature(null) {
+            eng.joinRoom(sfu.url, sfu.token, video, publish, object : RtcRoom.Listener {
+                // Qualified on purpose: an unqualified `onLink` here is this listener's
+                // own override, and post{} would recurse on Main until the ANR dialog.
+                // Stale rooms (the one we just closed, a PK watch) must not
+                // drive this session's link — their Closed is not our live ending.
+                override fun onLink(link: RtcLink): Unit = post(mine) {
+                    if (room !== holder[0]) return@post
+                    this@LiveSession.onLink(link)
+                }
+                override fun onParticipants(userIds: List<Long>) = Unit
+                override fun onRemoteVideo(userId: Long, present: Boolean): Unit = post(mine) {
+                    if (room !== holder[0]) return@post
+                    // Any remote track change re-keys the renderers. The old
+                    // host-only filter raced the join: the track event could
+                    // land before the room told us who the host is, nothing
+                    // bumped afterwards, and the viewer stared at black.
+                    if (present) mainVideo += userId else mainVideo -= userId
+                    update { it.copy(mediaRev = it.mediaRev + 1) }
+                }
+                // The swapped-in room has actually painted the host's first
+                // frame: the frozen one from the old room has done its job.
+                override fun onRemoteFirstFrame(userId: Long): Unit = post(mine) {
+                    if (room !== holder[0]) return@post
+                    if (frozenHost != null && userId == _state.value?.room?.hostId) releaseHostFrame()
+                }
+                // Our own camera went live. The bridge preview has already given
+                // the sensor up by now, so this is the moment the host's renderer
+                // exists — re-key or they keep watching the handover gap.
+                override fun onLocalVideo(): Unit = post(mine) {
+                    if (room !== holder[0]) return@post
+                    update { it.copy(mediaRev = it.mediaRev + 1) }
+                }
+                // Who is talking — the audio room's seat waves, host included.
+                override fun onActiveSpeakers(userIds: Set<Long>): Unit = post(mine) {
+                    if (room !== holder[0]) return@post
+                    update { if (it.speaking == userIds) it else it.copy(speaking = userIds) }
+                }
+            })
+        }
+        holder[0] = created
+        room = created
+        if (room == null) { fail("failed"); return }
+        // A viewer whose connection flapped while the app was in the background
+        // rejoins here with nobody watching: the fresh room must come up silent,
+        // the same way the foreground collector left the old one.
+        if (!publish && !AppForeground.visible.value) room?.setPlaybackMuted(true)
+        update { it.copy(mediaRev = it.mediaRev + 1) }
+    }
+
+    private fun onLink(link: RtcLink) {
+        val ui = _state.value ?: return
+        if (ui.over) return
+        when (link) {
+            RtcLink.Connected -> {
+                lostAtMs = 0L
+                rejoin?.cancel(); rejoin = null
+                update { it.copy(phase = LivePhase.Live) }
+            }
+            RtcLink.Disconnected, RtcLink.Failed -> {
+                // The room client resumes on its own; we only show it and start the clock.
+                if (lostAtMs == 0L) lostAtMs = SystemClock.elapsedRealtime()
+                update { it.copy(phase = LivePhase.Reconnecting) }
+            }
+            RtcLink.Closed -> {
+                // The client gave up: rebuild the session on the same seat, backing off,
+                // until the server's grace window closes. Weak Wi-Fi is not an ending.
+                if (lostAtMs == 0L) lostAtMs = SystemClock.elapsedRealtime()
+                update { it.copy(phase = LivePhase.Reconnecting) }
+                scheduleRejoin()
+            }
+            RtcLink.New, RtcLink.Connecting -> Unit
+        }
+    }
+
+    private fun scheduleRejoin() {
+        if (rejoin?.isActive == true) return
+        val mine = session
+        rejoin = scope.launch {
+            var wait = 1_000L
+            while (mine == session) {
+                val ui = _state.value ?: return@launch
+                if (ui.over) return@launch
+                val down = SystemClock.elapsedRealtime() - lostAtMs
+                if (down > graceSeconds * 1000L) {
+                    if (ui.role == LiveRole.Host) endLive("lost") else {
+                        stopMedia()
+                        update { it.copy(phase = LivePhase.Ended, endReason = "lost") }
+                    }
+                    return@launch
+                }
+                delay(wait)
+                if (mine != session) return@launch
+                val s = seat ?: return@launch
+                room?.let { runFeature(Unit) { it.close() } }
+                room = null
+                join(s, publish, video)
+                // join() fires Connected (which cancels us) or Closed (which lets the loop continue).
+                wait = (wait * 2).coerceAtMost(10_000L)
+                delay(8_000L) // give the attempt time to settle before another
+            }
+        }
+    }
+
+    /**
+     * Presence + clock sync. A missed beat is the network, not the end; the
+     * server's grace decides that and says so with `live=false`.
+     */
+    private fun startHeartbeat(mine: Int, mode: String) {
+        heartbeat?.cancel()
+        heartbeat = scope.launch {
+            // A beat the server never saw is silence on the ledger. After a
+            // miss the next beat goes out in a few seconds, not a full
+            // interval, so one dropped packet on a weak link does not cost
+            // the host a split; a dead link backs off to the normal cadence.
+            var wait = heartbeatSeconds * 1000L
+            var misses = 0
+            while (mine == session) {
+                delay(wait)
+                val ui = _state.value ?: return@launch
+                if (mine != session || ui.over || ui.roomId == 0L) return@launch
+                val r = Xani.calls.liveHeartbeat(ui.roomId, if (ui.role == LiveRole.Viewer) mode else "sfu")
+                if (mine != session) return@launch
+                val data = r.value
+                if (r.ok || !r.isTransport) {
+                    misses = 0
+                    wait = heartbeatSeconds * 1000L
+                } else {
+                    misses++
+                    wait = if (misses <= QUICK_RETRIES) QUICK_RETRY_MS * misses else heartbeatSeconds * 1000L
+                }
+                when {
+                    r.ok && data != null && !data.live -> {
+                        stopMedia()
+                        // Prefer the server's summary when the stream carries one;
+                        // otherwise keep the clock we already synced so the end card
+                        // still shows how long the live ran.
+                        update {
+                            it.copy(
+                                phase = LivePhase.Ended,
+                                endReason = if (it.role == LiveRole.Host) "lost" else "host_ended",
+                                summary = it.summary ?: LiveSummaryData(
+                                    roomId = it.roomId,
+                                    durationSeconds = it.elapsedSeconds().toInt(),
+                                    peakViewers = it.peakViewers.toInt(),
+                                    totalJoins = 0,
+                                    uniqueViewers = 0,
+                                    reason = if (it.role == LiveRole.Host) "lost" else "host_ended",
+                                    verifiedMs = it.verifiedMs(),
+                                    pausedMs = it.pausedMs,
+                                ),
+                                hostAway = false,
+                            )
+                        }
+                        return@launch
+                    }
+                    r.ok && data != null -> update { it.synced(data.room).timed(data.time) }
+                    r.statusCode == 404 || r.statusCode == 410 -> {
+                        stopMedia()
+                        update {
+                            it.copy(
+                                phase = LivePhase.Ended,
+                                endReason = "host_ended",
+                                summary = it.summary ?: LiveSummaryData(
+                                    roomId = it.roomId,
+                                    durationSeconds = it.elapsedSeconds().toInt(),
+                                    peakViewers = it.peakViewers.toInt(),
+                                    totalJoins = 0,
+                                    uniqueViewers = 0,
+                                    reason = "host_ended",
+                                ),
+                                hostAway = false,
+                            )
+                        }
+                        return@launch
+                    }
+                    else -> Unit // transport blip: keep the media session, try again next beat
+                }
+            }
+        }
+    }
+
+    private fun LiveUi.synced(room: LiveRoomData): LiveUi = copy(
+        room = if (room.id != 0L) room else this.room,
+        viewers = room.viewers,
+        roomCoins = maxOf(roomCoins, room.giftCoins),
+        roomDiamonds = maxOf(roomDiamonds, room.giftDiamonds),
+        peakViewers = maxOf(peakViewers, room.viewers, room.peakViewers),
+        syncDurationSeconds = room.durationSeconds,
+        syncAtMs = SystemClock.elapsedRealtime(),
+        // Heartbeat carries host_away so a mid-gap join learns the same truth.
+        hostAway = if (role == LiveRole.Host) false else room.hostAway,
+        pk = room.pk ?: pk,
+    )
+
+    /** A verified-time ack landed (host / co-host); viewers get none and keep null. */
+    private fun LiveUi.timed(t: LiveTimeView?): LiveUi =
+        if (t == null) this else copy(time = t, timeAtMs = SystemClock.elapsedRealtime())
+
+    private const val QUICK_RETRIES = 3
+    private const val QUICK_RETRY_MS = 2_500L
+
+    private fun fail(reason: String, message: String = "") {
+        teardown()
+        update { it.copy(phase = LivePhase.Ended, endReason = reason, error = message, hostAway = false) }
+    }
+
+    /** Media and timers stop; the state stays so the surface can show why. */
+    private fun stopMedia() {
+        pendingDoor = null
+        doorCam = false
+        heartbeat?.cancel(); heartbeat = null
+        rejoin?.cancel(); rejoin = null
+        roomStream?.cancel(); roomStream = null
+        coinsFlush?.cancel(); coinsFlush = null
+        coinsSeen.set(0L)
+        diamondsSeen.set(0L)
+        releaseHostFrame()
+        room?.let { runFeature(Unit) { it.close() } }
+        room = null
+        mainVideo.clear()
+        closePkRoom()
+        pkLeftHold?.cancel(); pkLeftHold = null
+        seat = null
+        lostAtMs = 0L
+        // Ending on purpose: the next launch must not report an "app closed".
+        if (attached) LiveHostService.clearHostingRoom(app)
+    }
+
+    private fun teardown() {
+        session++
+        stopMedia()
+        hold?.cancel(); hold = null
+    }
+
+    private inline fun update(f: (LiveUi) -> LiveUi) {
+        _state.value = _state.value?.let(f)
+    }
+
+    private fun post(mine: Int, f: () -> Unit) {
+        scope.launch { if (mine == session) runFeature(Unit, f) }
+    }
+}
+
+/** Replace an optimistic bubble (same clientId, id=0) or append; never grow past the cap. */
+private fun List<LiveChatData>.settle(line: LiveChatData): List<LiveChatData> {
+    val i = indexOfFirst { it.clientId.isNotEmpty() && it.clientId == line.clientId }
+    val next = if (i >= 0) toMutableList().also { it[i] = line } else {
+        if (any { it.id != 0L && it.id == line.id }) this else this + line
+    }
+    return next.takeLast(LiveUi.ChatCap)
+}
+
+/**
+ * Move one emoji on one line: count up or down, and remember mine. A line
+ * this device never had (scrolled off, joined late) is left alone.
+ */
+private fun List<LiveChatData>.react(lineId: Long, emoji: String, add: Boolean, mine: Boolean): List<LiveChatData> {
+    val i = indexOfFirst { it.id == lineId }
+    if (i < 0) return this
+    val line = this[i]
+    val counts = line.reactions.toMutableMap()
+    var my = line.myReaction
+    if (mine) {
+        // One reaction per person: swapping takes the old one off first.
+        if (my.isNotEmpty() && my != emoji) counts[my] = ((counts[my] ?: 1) - 1).coerceAtLeast(0)
+        my = if (add) emoji else ""
+    }
+    counts[emoji] = ((counts[emoji] ?: 0) + if (add) 1 else -1).coerceAtLeast(0)
+    counts.entries.removeAll { it.value <= 0 }
+    return toMutableList().also { it[i] = line.copy(reactions = counts, myReaction = my) }
+}
