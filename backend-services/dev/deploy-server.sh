@@ -162,6 +162,9 @@ GOOGLE_CLIENT_IDS=478634587205-js6vd3832ag5sdtkndi9b9cjt2ad6feg.apps.googleuserc
 # the deadline forward, so active use never expires; 72 days of no use does.
 AUTH_REFRESH_TTL=1728h
 AUTH_REFRESH_SLIDE=1
+# Access (bearer) token lifetime: 72h, so game pages and long broadcasts are
+# never cut off mid-session; the app renews it silently off the refresh token.
+AUTH_ACCESS_TTL=72h
 # Returns verification/reset codes in the API response. Testing only — there is no
 # SMTP provider yet, so codes otherwise appear only in \`journalctl -u xani-identity\`.
 AUTH_ECHO_CODES=0

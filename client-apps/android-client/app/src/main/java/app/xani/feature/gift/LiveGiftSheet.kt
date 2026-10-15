@@ -155,6 +155,20 @@ internal fun LiveGiftSheet(
         }
     }
     val leaves: List<GiftLeafData> = remember(roots) { roots.flatMap { it.allGifts } }
+    // Where each gift lives (its tab, its sub-tab) and whether it is lucky —
+    // lucky inherits down the tree the same way the grid draws it, so a lucky
+    // gift inside a sub-category combos too (a top-level-only lookup here
+    // sent those with combo 1 and the sender never saw a counter).
+    val giftHomes: Map<Long, GiftHome> = remember(roots) {
+        val m = HashMap<Long, GiftHome>()
+        fun walk(node: GiftCategoryNode, rootId: Long, subId: Long, luckyAbove: Boolean) {
+            val lucky = luckyAbove || node.lucky
+            node.gifts.forEach { leaf -> m.putIfAbsent(leaf.id, GiftHome(rootId, subId, lucky || leaf.gift.lucky)) }
+            node.children.forEach { walk(it, rootId, if (subId == 0L) it.id else subId, lucky) }
+        }
+        roots.forEach { walk(it, it.id, 0L, false) }
+        m
+    }
     // A refusal is a modal over the sheet, never a line inside it.
     var dialog by remember { mutableStateOf<GiftDialog?>(null) }
 
@@ -226,6 +240,15 @@ internal fun LiveGiftSheet(
     // tree (or the flat catalog) is here; keep the selection across reloads.
     LaunchedEffect(roots) {
         if (roots.isEmpty()) return@LaunchedEffect
+        // The rule tree landing mid-streak (it reads ~1 s after the flat
+        // catalog) must not break the combo: keep the gift selected and
+        // follow it to its tab if the tabs moved, so the counter stays put.
+        val home = giftHomes[selectedId]
+        if (combo > 0 && home != null && leaves.firstOrNull { it.id == selectedId }?.state?.allowed == true) {
+            val tab = roots.firstOrNull { it.id == categoryId }
+            if (tab == null || tab.allGifts.none { it.id == selectedId }) { categoryId = home.rootId; subId = home.subId }
+            return@LaunchedEffect
+        }
         if (roots.none { it.id == categoryId }) { categoryId = roots[0].id; subId = 0L }
         val root = roots.first { it.id == categoryId }
         if (subId != 0L && root.children.none { it.id == subId }) subId = 0L
@@ -283,9 +306,9 @@ internal fun LiveGiftSheet(
     val selected = selectedLeaf?.gift
     // Lucky is the category's flag from the dashboard (the server folds it into
     // the gift too). Only a lucky gift combos; everything else sends once.
-    val selectedLucky = remember(selected, roots) {
+    val selectedLucky = remember(selected, giftHomes) {
         val g = selected
-        g != null && (g.lucky || roots.firstOrNull { it.id == g.categoryId }?.lucky == true)
+        g != null && (g.lucky || giftHomes[g.id]?.lucky == true)
     }
     // Reads the snapshot's exact number: a recharge landing on the wallet
     // stream recomposes this sheet, so the pill moves without reopening.
@@ -574,6 +597,9 @@ internal fun LiveGiftSheet(
 }
 
 /** How long the sheet waits for the lane to pick up the send, and how long it hides at most. */
+/** A gift's place in the tree: top tab, sub tab (0 = none) and inherited lucky flag. */
+private data class GiftHome(val rootId: Long, val subId: Long, val lucky: Boolean)
+
 private const val HIDDEN_MIN_MS = 350L
 private const val HIDDEN_MAX_MS = 8_000L
 

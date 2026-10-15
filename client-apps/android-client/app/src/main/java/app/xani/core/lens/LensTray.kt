@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,7 +109,7 @@ fun LensTray(
                         label = beautyChannelLabel(ch, copy),
                         pct = pctOf(state.beauty.channel(ch)),
                         compact = compact,
-                        onChange = { controller.setBeautyChannel(ch, it / 100f) },
+                        onChangeNow = { controller.setBeautyChannel(ch, it / 100f) },
                     )
                 }
             }
@@ -186,9 +187,14 @@ private fun BeautyChannelSlider(
     label: String,
     pct: Int,
     compact: Boolean,
-    onChange: (Int) -> Unit,
+    onChangeNow: (Int) -> Unit,
 ) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    // The gesture coroutines below outlive a channel switch (their key is only
+    // the layout direction), so they must read the current callback, not the
+    // one captured when the slider first appeared — otherwise picking
+    // Lightening after Brightness kept writing to Brightness.
+    val onChange by rememberUpdatedState(onChangeNow)
     Row(Modifier.fillMaxWidth().height(rdp(30)), verticalAlignment = Alignment.CenterVertically) {
         XaniText(
             label,

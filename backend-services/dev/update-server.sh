@@ -114,6 +114,9 @@ ensure_env "GOOGLE_CLIENT_IDS" \
 # ends after 72 days of no use. 1728h = 72 × 24h.
 set_env "AUTH_REFRESH_TTL" "1728h"
 set_env "AUTH_REFRESH_SLIDE" "1"
+# Access (bearer) token: 72h. Game pages and long broadcasts hold this token,
+# and the old 10-minute default cut them off mid-session.
+set_env "AUTH_ACCESS_TTL" "72h"
 
 # ─── media: storage, public prefix, processing ───────────────────────────────
 # Objects live in DigitalOcean Spaces (S3 API, SigV4 — no AWS SDK, no AWS).

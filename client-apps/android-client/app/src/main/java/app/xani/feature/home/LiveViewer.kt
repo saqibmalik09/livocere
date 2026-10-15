@@ -110,6 +110,9 @@ import app.xani.feature.gift.LiveGiftSheet
 import app.xani.feature.gift.LiveStickerSheet
 import app.xani.feature.gift.StickerMark
 import app.xani.feature.call.LiveChatLine
+import app.xani.feature.call.LiveMentions
+import app.xani.feature.call.MentionStrip
+import app.xani.feature.call.rememberMentionPeople
 import app.xani.feature.gift.formatCoins
 import app.xani.feature.gift.rememberGiftOverlayState
 import app.xani.feature.main.GamesMark
@@ -203,6 +206,18 @@ internal fun LiveViewerScreen(
     }
     val session = live?.takeIf { it.roomId == stream.roomId }
     val stage = session?.stage ?: StageData.Empty
+    // `@` in the draft: who in the room can be named. No network until the
+    // first `@`; the strip sits just above the action bar.
+    val mentionQuery = LiveMentions.query(chatDraft)
+    val mentionPeople = rememberMentionPeople(stream.roomId, session?.chat ?: emptyList(), session?.stage, wanted = mentionQuery != null)
+    fun sendDraft() {
+        val t = chatDraft.trim()
+        if (t.isNotEmpty()) {
+            LiveSession.sendChat(t, LiveMentions.firstMentioned(t, mentionPeople))
+            chatDraft = ""
+        }
+        composing = false
+    }
     val myRole = session?.role ?: LiveRole.Viewer
     val pk = session?.pk
     val inPk = pk != null && pk.phase != "ended"
@@ -704,10 +719,19 @@ internal fun LiveViewerScreen(
                         enterLabel = copy.t(Copy.LiveEnteredRoom),
                         leaveLabel = copy.t(Copy.LiveLeftRoom),
                         giftLabel = { gift, to -> copy.t(Copy.LiveGiftSentLine, "gift" to gift, "to" to to) },
+                        stickerLabel = { to -> copy.t(Copy.LiveStickerSentLine, "to" to to) },
                     )
                 }
             }
 
+            if ((composing || chatDraft.isNotBlank()) && mentionQuery != null) {
+                MentionStrip(
+                    people = mentionPeople,
+                    query = mentionQuery,
+                    modifier = Modifier.padding(bottom = rdp(4)),
+                    onPick = { chatDraft = LiveMentions.apply(chatDraft, it).take(200) },
+                )
+            }
             // Action bar. Resting: a comment bubble and the tools (gift box,
             // games, heart, more). Composing: the field takes the row, Send
             // beside it; the tools come back when the message is away.
@@ -737,14 +761,7 @@ internal fun LiveViewerScreen(
                             cursorBrush = SolidColor(Color.White),
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = {
-                                val t = chatDraft.trim()
-                                if (t.isNotEmpty()) {
-                                    LiveSession.sendChat(t)
-                                    chatDraft = ""
-                                }
-                                composing = false
-                            }),
+                            keyboardActions = KeyboardActions(onSend = { sendDraft() }),
                             modifier = Modifier.fillMaxWidth().focusRequester(chatFocus),
                             decorationBox = { inner ->
                                 Box {
@@ -771,11 +788,7 @@ internal fun LiveViewerScreen(
                             .height(rdp(40))
                             .clip(RoundedCornerShape(rdp(20)))
                             .background(Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))))
-                            .pressable(pressedScale = 0.92f, onClick = {
-                                val t = chatDraft.trim()
-                                if (t.isNotEmpty()) { LiveSession.sendChat(t); chatDraft = "" }
-                                composing = false
-                            })
+                            .pressable(pressedScale = 0.92f, onClick = { sendDraft() })
                             .padding(horizontal = rdp(16)),
                         contentAlignment = Alignment.Center,
                     ) {

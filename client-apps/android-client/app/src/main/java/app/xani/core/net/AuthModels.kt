@@ -205,8 +205,10 @@ data class Tokens(
         val Empty = Tokens("", "", 0L, 0L)
 
         fun from(json: JSONObject, nowMillis: Long): Tokens {
-            val accessIn = json.long("access_expires_in", 600L)
-            val refreshIn = json.long("refresh_expires_in", 72 * 3600L)
+            // Fallbacks match the server defaults (72h access, 72-day refresh)
+            // for a reply that omits them; the server's numbers always win.
+            val accessIn = json.long("access_expires_in", 72 * 3600L)
+            val refreshIn = json.long("refresh_expires_in", 72 * 24 * 3600L)
             return Tokens(
                 accessToken = json.str("access_token"),
                 refreshToken = json.str("refresh_token"),

@@ -1533,8 +1533,10 @@ object LiveSession {
     /**
      * Send a chat line. Optimistic: the bubble appears now and settles when
      * the server echoes the same [clientId]. Empty / over-cap text is ignored.
+     * [to] is the first person the text @mentions (if any); it rides the same
+     * field an aimed sticker uses, so nothing changes on the wire.
      */
-    fun sendChat(text: String) = sendLine(text, sticker = null, to = null)
+    fun sendChat(text: String, to: LivePersonData? = null) = sendLine(text, sticker = null, to = to)
 
     /**
      * Send a [sticker] from the tray as a chat line, optionally aimed at [to]

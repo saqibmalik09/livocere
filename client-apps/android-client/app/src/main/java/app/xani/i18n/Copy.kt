@@ -162,6 +162,7 @@ class Copy(private val lang: String) {
         const val GiftingCashback = "gifting.cashback"
         const val LiveStickers = "live.stickers"
         const val LiveStickerTo = "live.sticker_to"
+        const val LiveStickerSentLine = "live.sticker_sent_line"
         const val LiveStickerEveryone = "live.sticker_everyone"
         const val LiveStickerEmpty = "live.sticker_empty"
         const val LiveStickerLoading = "live.sticker_loading"
@@ -1415,6 +1416,7 @@ private val En = mapOf(
     Copy.GiftingCashback to "+{n} back",
     Copy.LiveStickers to "Stickers",
     Copy.LiveStickerTo to "To",
+    Copy.LiveStickerSentLine to "sent {to} a sticker",
     Copy.LiveStickerEveryone to "Everyone",
     Copy.LiveStickerEmpty to "No stickers yet.",
     Copy.LiveStickerLoading to "Loading stickers…",
@@ -2543,6 +2545,7 @@ private val Zh = mapOf(
     Copy.ProfileBio to "创作者 · 舞者 · 追梦人",
     Copy.ProfileSave to "保存",
     Copy.FeatureUnavailable to "该功能暂时不可用。",
+    Copy.LiveStickerSentLine to "给 {to} 发了一个贴纸",
     Copy.YouHandle to "@you_{wordmark}",
 )
 
@@ -2581,6 +2584,7 @@ private val Ar = mapOf(
     Copy.ProfileBio to "صانع محتوى · راقص · حالم",
     Copy.ProfileSave to "حفظ",
     Copy.FeatureUnavailable to "هذا القسم غير متاح مؤقتًا.",
+    Copy.LiveStickerSentLine to "أرسل ملصقًا إلى {to}",
     Copy.YouHandle to "@you_{wordmark}",
     Copy.ProfileSettings to "الإعدادات",
     Copy.ProfileDrawerAccount to "الحساب",
@@ -2928,6 +2932,7 @@ private val Bn = mapOf(
     Copy.ProfileBio to "ক্রিয়েটর · ড্যান্সার · স্বপ্নদ্রষ্টা",
     Copy.ProfileSave to "সেভ",
     Copy.FeatureUnavailable to "এই অংশটি এখন বন্ধ আছে।",
+    Copy.LiveStickerSentLine to "{to}-কে একটি স্টিকার পাঠিয়েছে",
     Copy.YouHandle to "@you_{wordmark}",
     Copy.ProfileSettings to "সেটিংস",
     Copy.ProfileDrawerAccount to "অ্যাকাউন্ট",
@@ -3275,6 +3280,7 @@ private val Fil = mapOf(
     Copy.ProfileBio to "Creator · Mananayaw · Mapangarapin",
     Copy.ProfileSave to "I-save",
     Copy.FeatureUnavailable to "Hindi available ang bahaging ito sa ngayon.",
+    Copy.LiveStickerSentLine to "nagpadala ng sticker kay {to}",
     Copy.YouHandle to "@you_{wordmark}",
     Copy.ProfileSettings to "Mga Setting",
     Copy.ProfileDrawerAccount to "Account",
@@ -3622,6 +3628,7 @@ private val Ru = mapOf(
     Copy.ProfileBio to "Автор · Танцор · Мечтатель",
     Copy.ProfileSave to "Сохранить",
     Copy.FeatureUnavailable to "Раздел временно недоступен.",
+    Copy.LiveStickerSentLine to "отправил(а) стикер {to}",
     Copy.YouHandle to "@you_{wordmark}",
 )
 
@@ -3660,6 +3667,7 @@ private val Ur = mapOf(
     Copy.ProfileBio to "کریٹر · ڈانسر · خواب دیکھنے والا",
     Copy.ProfileSave to "محفوظ",
     Copy.FeatureUnavailable to "یہ حصہ عارضی طور پر دستیاب نہیں۔",
+    Copy.LiveStickerSentLine to "نے {to} کو ایک اسٹیکر بھیجا",
     Copy.YouHandle to "@you_{wordmark}",
 )
 
@@ -3698,6 +3706,7 @@ private val Hi = mapOf(
     Copy.ProfileBio to "क्रिएटर · डांसर · सपने देखने वाला",
     Copy.ProfileSave to "सेव",
     Copy.FeatureUnavailable to "यह भाग अभी उपलब्ध नहीं है।",
+    Copy.LiveStickerSentLine to "ने {to} को एक स्टिकर भेजा",
     Copy.YouHandle to "@you_{wordmark}",
 )
 
@@ -3739,6 +3748,7 @@ private val Fr = mapOf(
     Copy.ProfileBio to "Créateur · Danseur · Rêveur",
     Copy.ProfileSave to "Enregistrer",
     Copy.FeatureUnavailable to "Cette section est temporairement indisponible.",
+    Copy.LiveStickerSentLine to "a envoyé un sticker à {to}",
     Copy.YouHandle to "@you_{wordmark}",
 )
 
@@ -3777,5 +3787,6 @@ private val Nl = mapOf(
     Copy.ProfileBio to "Maker · Danser · Dromer",
     Copy.ProfileSave to "Bewaar",
     Copy.FeatureUnavailable to "Dit onderdeel is tijdelijk niet beschikbaar.",
+    Copy.LiveStickerSentLine to "stuurde {to} een sticker",
     Copy.YouHandle to "@you_{wordmark}",
 )

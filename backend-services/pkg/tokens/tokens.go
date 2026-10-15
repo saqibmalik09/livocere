@@ -1,9 +1,10 @@
 // Package tokens issues and verifies PASETO v4.public access tokens.
 //
 // Verification needs only the Ed25519 public key — the edge/gateway verifies
-// locally in microseconds with zero database round trips. Access tokens are
-// short-lived; revocation between expiries is handled by the refresh-token
-// family plus a cache bitmap, never a per-request DB lookup.
+// locally in microseconds with zero database round trips. Revocation between
+// expiries is handled by the refresh-token family plus the cached grants
+// engine (bans and permission changes land there), never a per-request DB
+// lookup.
 package tokens
 
 import (
@@ -11,14 +12,37 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	paseto "aidanwoods.dev/go-paseto"
 )
 
-// AccessTTL is the access-token lifetime. Short by design.
-const AccessTTL = 10 * time.Minute
+// AccessTTL is the access-token lifetime.
+//
+// Default is 72 hours: the bearer is also what the embedded game pages and
+// long broadcasts hold, and a 10-minute token logged those out mid-session.
+// Override with AUTH_ACCESS_TTL (Go duration, e.g. "72h" or "10m") without a
+// code change; anything under a minute or unparsable keeps the default. The
+// refresh token (AUTH_REFRESH_TTL, 72 days sliding) still owns the session
+// itself — this only sets how often the app has to silently renew.
+var AccessTTL = loadAccessTTL()
+
+// DefaultAccessTTL is what AccessTTL falls back to without an override.
+const DefaultAccessTTL = 72 * time.Hour
+
+func loadAccessTTL() time.Duration {
+	if v := strings.TrimSpace(os.Getenv("AUTH_ACCESS_TTL")); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d >= time.Minute {
+			return d
+		}
+		slog.Warn("AUTH_ACCESS_TTL invalid; using 72h default", "value", v)
+	}
+	return DefaultAccessTTL
+}
 
 // Claims are the verified contents of an access token.
 type Claims struct {
