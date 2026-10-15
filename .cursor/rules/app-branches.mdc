@@ -1,22 +1,25 @@
 ---
-description: MaxLive vs Omni app branches — keep package, brand env, and credentials branch-local on merge
+description: Branch policy — maxlive is backend + dashboard only; app client code lives on main (and omni for the Omni brand)
 alwaysApply: true
 ---
 
-# App branches (`maxlive` / `omni`)
+# Branches (`main` / `maxlive` / `omni`)
 
-Two apps share this repo. Kotlin package `app.xani` is internal only.
+| Branch | Contains | `APP_ID` |
+|--------|----------|----------|
+| `main` | backend + dashboard + **app clients** | that branch’s `gradle.properties` |
+| `maxlive` | backend (`backend-services/`) + dashboard (`client-apps/admin-web/`) **only** | — |
+| `omni` | Omni-brand app | `app.wavetechnologies` |
 
-| Branch | Store package (`APP_ID`) |
-|--------|---------------------------|
-| `maxlive` | that branch’s `gradle.properties` |
-| `omni` | `app.wavetechnologies` |
+## `maxlive` must never receive app client code
 
-## Do not on a cross-brand merge
+Security: the servers that pull `maxlive` must not get Android / iOS / native-core sources, brand or store identity, or release tooling. Before committing on `maxlive`, check `git branch --show-current`; anything under `client-apps/` other than `client-apps/admin-web/` is forbidden there. App work is committed on `main`. Hooks in `.githooks/` enforce this (`git config core.hooksPath .githooks`); never bypass them with `--no-verify`.
+
+## Do not on a cross-brand merge (`main` ↔ `omni`)
 
 - Overwrite `client-apps/android-client/gradle.properties` or `client-apps/brand.env`
 - Copy Google OAuth IDs, API keys, or signing secrets between brands
-- Rename Kotlin packages to match the brand
+- Rename Kotlin packages (`app.xani` is internal only) to match the brand
 
 ## Brand UI
 

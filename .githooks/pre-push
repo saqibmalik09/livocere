@@ -1,0 +1,15 @@
+#!/bin/sh
+# Refuses to push any commit to the remote `maxlive` branch whose tree still
+# contains app client code — however it got there (merge, cherry-pick,
+# --no-verify commit). Checks the tree being pushed, not the diff.
+. "$(dirname "$0")/guard-maxlive.sh"
+
+zero=0000000000000000000000000000000000000000
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$remote_ref" = "refs/heads/maxlive" ] || continue
+  [ "$local_sha" = "$zero" ] && continue # branch deletion
+  bad=$(git ls-tree -r --name-only "$local_sha" -- client-apps/ | app_paths | head -n 20)
+  [ -z "$bad" ] || fail "$bad
+    …"
+done
+exit 0

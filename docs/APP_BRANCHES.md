@@ -1,13 +1,42 @@
-# App branches (MaxLive vs Omni)
+# Branches
 
-This repo ships **two apps** from one codebase:
+| Branch    | Contains                                   | Deployed where        |
+|-----------|--------------------------------------------|-----------------------|
+| `main`    | Everything: backend, dashboard, **app clients** | —                |
+| `maxlive` | Backend (`backend-services/`) + dashboard (`client-apps/admin-web/`) **only** | MaxLive servers |
+| `omni`    | Omni-brand app (`APP_ID=app.wavetechnologies`) | Omni               |
 
-| Branch    | App     | Android `applicationId`   |
-|-----------|---------|---------------------------|
-| `maxlive` | MaxLive | (that branch’s `APP_ID`)  |
-| `omni`    | Omni    | `app.wavetechnologies`    |
+## `maxlive` never carries app client code
 
-## What users see
+For security the servers that pull `maxlive` must not receive the Android /
+iOS / native-core sources, brand or store identity, or release tooling. App
+code is developed and kept on `main`.
+
+Guard hooks enforce this locally. Install once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+- `pre-commit` / `pre-merge-commit` — refuse a commit on `maxlive` that adds or
+  edits anything under `client-apps/` other than `client-apps/admin-web/`.
+- `pre-push` — refuse to push a `maxlive` tip whose tree still contains app
+  code, however it got there.
+
+## Moving a backend fix between branches
+
+```bash
+git checkout maxlive
+git merge main -- backend-services client-apps/admin-web   # or cherry-pick the backend commit
+```
+
+If a merge drags `client-apps/android-client` along, the hook stops it; drop
+those paths (`git rm -r --cached client-apps/android-client …`) before committing.
+
+## App brands (`main` vs `omni`)
+
+Kotlin sources stay under `package app.xani` on purpose (internal namespace).
+Do **not** rename packages when rebranding — change `APP_ID` only.
 
 | Surface | Source |
 |---------|--------|
@@ -15,29 +44,10 @@ This repo ships **two apps** from one codebase:
 | Launcher label / icon | `sync-brand.ps1` from dashboard, then rebuild |
 | Play Store package | `APP_ID` in `gradle.properties` / `brand.env` |
 
-Kotlin sources stay under `package app.xani` on purpose (internal namespace). Do **not** rename packages when rebranding — change `APP_ID` only.
-
-## Merge fixes without copying identity
-
-```bash
-git config merge.ours.driver true   # once per clone
-git checkout omni
-# fix bug, commit
-git checkout maxlive
-git merge omni
-# gradle.properties / brand.env stay MaxLive (merge=ours)
-```
-
 **Never merge across brands:**
 
 - `client-apps/android-client/gradle.properties`
 - `client-apps/brand.env`
 - Google OAuth client IDs, API keys, signing keystores, `.env` secrets
 
-## Omni setup checklist
-
-1. Branch `omni` — `APP_ID=app.wavetechnologies`
-2. Create Google Cloud OAuth clients for `app.wavetechnologies` and `.debug`
-3. Point `API_BASE_URL` at Omni’s identity API
-4. Set dashboard branding (name, logo) — app reads it live
-5. Run `sync-brand.ps1` before release builds for launcher name/icon
+(`.gitattributes` marks these `merge=ours`; run `git config merge.ours.driver true` once per clone.)

@@ -4,3 +4,6 @@ client-apps/android-client/gradle.properties merge=ours
 client-apps/brand.env merge=ours
 client-apps/admin-web/.env.example merge=ours
 docs/APP_BRANCHES.md merge=ours
+
+# Git hooks run under sh on every OS: keep them LF or they fail to start.
+.githooks/* text eol=lf

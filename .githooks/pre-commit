@@ -1,0 +1,11 @@
+#!/bin/sh
+# Blocks a commit on `maxlive` that adds or edits app client code.
+# Deletions pass, so removing app code from the branch is always allowed.
+. "$(dirname "$0")/guard-maxlive.sh"
+
+branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null)
+[ "$branch" = "maxlive" ] || exit 0
+
+bad=$(git diff --cached --name-only --diff-filter=ACMR | app_paths)
+[ -z "$bad" ] || fail "$bad"
+exit 0
