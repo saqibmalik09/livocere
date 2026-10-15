@@ -159,11 +159,17 @@ DEPLOY_BRANCH="$(git -C "$GIT_ROOT_FOR_BRAND" rev-parse --abbrev-ref HEAD 2>/dev
 case "$DEPLOY_BRANCH" in
   zevolive)
     GOOGLE_CLIENT_IDS_DEFAULT=""
+    MEDIA_PUBLIC_BASE_DEFAULT="https://api.omnilive.online/media"
     ;;
   *)
     GOOGLE_CLIENT_IDS_DEFAULT="478634587205-js6vd3832ag5sdtkndi9b9cjt2ad6feg.apps.googleusercontent.com,478634587205-kj50e24sv6buu7m66jhprl6ca73hk1ao.apps.googleusercontent.com"
+    MEDIA_PUBLIC_BASE_DEFAULT="https://api.smilee.online/media"
     ;;
 esac
+
+MEDIA_ROOT="/var/lib/xani/media"
+MEDIA_WORK="/var/lib/xani/media-work"
+mkdir -p "$MEDIA_ROOT" "$MEDIA_WORK"
 
 ENV_FILE="$APP_DIR/dev/.env"
 umask 077
@@ -185,6 +191,17 @@ AUTH_ACCESS_TTL=72h
 # Returns verification/reset codes in the API response. Testing only — there is no
 # SMTP provider yet, so codes otherwise appear only in \`journalctl -u xani-identity\`.
 AUTH_ECHO_CODES=0
+# Local disk media for first boot (nginx serves MEDIA_FS_ROOT at MEDIA_PUBLIC_BASE).
+# update-server.sh may later flip MaxLive to Spaces; Zevolive stays on fs until
+# you configure a dedicated bucket.
+MEDIA_STORE=fs
+MEDIA_FS_ROOT=${MEDIA_ROOT}
+MEDIA_WORK_DIR=${MEDIA_WORK}
+MEDIA_WORKERS=1
+MEDIA_PUBLIC_BASE=${MEDIA_PUBLIC_BASE_DEFAULT}
+MEDIA_MAX_VIDEO_SECONDS=600
+MEDIA_MAX_VIDEO_MB=500
+MEDIA_MAX_IMAGE_MB=500
 EOF
 chmod 600 "$ENV_FILE"
 
@@ -199,6 +216,7 @@ echo "==> migrate + build"
 
 id xani >/dev/null 2>&1 || useradd --system --home "$APP_DIR" --shell /usr/sbin/nologin xani
 chown -R xani:xani "$APP_DIR"
+chown -R xani:xani "$MEDIA_ROOT" "$MEDIA_WORK"
 
 cat > /etc/systemd/system/xani-identity.service <<EOF
 [Unit]

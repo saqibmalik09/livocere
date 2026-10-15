@@ -119,36 +119,47 @@ set_env "AUTH_REFRESH_SLIDE" "1"
 set_env "AUTH_ACCESS_TTL" "72h"
 
 # ─── media: storage, public prefix, processing ───────────────────────────────
-# Objects live in DigitalOcean Spaces (S3 API, SigV4 — no AWS SDK, no AWS).
-# One bucket is shared with other apps, so everything of ours sits under the
-# `xani/` folder: the driver prepends it to every key and MEDIA_PUBLIC_BASE
-# ends with it, so DB rows still hold relative keys like v/2026/09/…/720p.mp4.
-# Renditions are written public-read and served by the Spaces CDN; staging
-# parts and kept originals are private. The droplet's disk is only scratch.
-#
-# The keys below are forced (set_env) so an already-provisioned server flips
-# from local disk to Spaces on the next deploy. To fall back to local disk set
-# MEDIA_STORE=fs in .env by hand and comment the set_env block out.
+# MaxLive (smilee): DigitalOcean Spaces under the shared `xani/` prefix.
+# Zevolive (omnilive): local disk served by nginx at /media until a dedicated
+# bucket is configured — do not force MaxLive Spaces keys onto this brand.
 MEDIA_ROOT="/var/lib/xani/media"
 MEDIA_WORK="/var/lib/xani/media-work"
 NGINX_SITE="/etc/nginx/sites-available/xani-identity"
 API_DOMAIN="$(grep -m1 -oE 'server_name[[:space:]]+[^; ]+' "$NGINX_SITE" 2>/dev/null | awk '{print $2}' || true)"
-SPACES_REGION="sfo3"
-SPACES_BUCKET="pikachulive"
-SPACES_FOLDER="xani"
-set_env "MEDIA_STORE" "s3"
-set_env "MEDIA_S3_ENDPOINT" "https://${SPACES_REGION}.digitaloceanspaces.com"
-set_env "MEDIA_S3_REGION" "$SPACES_REGION"
-set_env "MEDIA_S3_BUCKET" "$SPACES_BUCKET"
-set_env "MEDIA_S3_PREFIX" "$SPACES_FOLDER"
-set_env "MEDIA_S3_PATH_STYLE" "0"
-set_env "MEDIA_S3_ACCESS_KEY" "DO00263GUA9Y9QB7EQ8D"
-set_env "MEDIA_S3_SECRET_KEY" "m3K50z7cghG7dq+ZqD0Gma160VCxQrrf0tTddHQZuYg"
-set_env "MEDIA_PUBLIC_BASE" "https://${SPACES_BUCKET}.${SPACES_REGION}.cdn.digitaloceanspaces.com/${SPACES_FOLDER}"
-# Local disk stays configured as the fallback target and for scratch.
-ensure_env "MEDIA_FS_ROOT" "$MEDIA_ROOT"
-ensure_env "MEDIA_WORK_DIR" "$MEDIA_WORK"
-ensure_env "MEDIA_WORKERS" "1"
+
+DEPLOY_BRANCH="$(git -C "$GIT_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)"
+case "$DEPLOY_BRANCH" in
+  zevolive)
+    DEFAULT_TURN_HOST="turn.omnilive.online"
+    DEFAULT_SFU_HOST="sfu.omnilive.online"
+    ensure_env "MEDIA_STORE" "fs"
+    ensure_env "MEDIA_PUBLIC_BASE" "https://api.omnilive.online/media"
+    ensure_env "MEDIA_FS_ROOT" "$MEDIA_ROOT"
+    ensure_env "MEDIA_WORK_DIR" "$MEDIA_WORK"
+    ensure_env "MEDIA_WORKERS" "1"
+    ;;
+  *)
+    DEFAULT_TURN_HOST="turn.smilee.online"
+    DEFAULT_SFU_HOST="sfu.smilee.online"
+    # Objects live in DigitalOcean Spaces (S3 API, SigV4 — no AWS SDK, no AWS).
+    # Forced (set_env) so an already-provisioned MaxLive server flips to Spaces.
+    SPACES_REGION="sfo3"
+    SPACES_BUCKET="pikachulive"
+    SPACES_FOLDER="xani"
+    set_env "MEDIA_STORE" "s3"
+    set_env "MEDIA_S3_ENDPOINT" "https://${SPACES_REGION}.digitaloceanspaces.com"
+    set_env "MEDIA_S3_REGION" "$SPACES_REGION"
+    set_env "MEDIA_S3_BUCKET" "$SPACES_BUCKET"
+    set_env "MEDIA_S3_PREFIX" "$SPACES_FOLDER"
+    set_env "MEDIA_S3_PATH_STYLE" "0"
+    set_env "MEDIA_S3_ACCESS_KEY" "DO00263GUA9Y9QB7EQ8D"
+    set_env "MEDIA_S3_SECRET_KEY" "m3K50z7cghG7dq+ZqD0Gma160VCxQrrf0tTddHQZuYg"
+    set_env "MEDIA_PUBLIC_BASE" "https://${SPACES_BUCKET}.${SPACES_REGION}.cdn.digitaloceanspaces.com/${SPACES_FOLDER}"
+    ensure_env "MEDIA_FS_ROOT" "$MEDIA_ROOT"
+    ensure_env "MEDIA_WORK_DIR" "$MEDIA_WORK"
+    ensure_env "MEDIA_WORKERS" "1"
+    ;;
+esac
 # Ceilings the app reads from /v1/config, so raising them here raises them in the
 # client on its next launch. set_env, not ensure_env: an earlier deploy already
 # wrote the old numbers into the env file.
@@ -159,18 +170,6 @@ set_env "MEDIA_MAX_IMAGE_MB" "500"
 # ─── RTC: TURN + SFU (secrets come from /opt/xani/rtc/.env) ──────────────────
 # Run infra/rtc/deploy.sh first so that file exists. We copy the shared secrets
 # into identity's env; never invent new ones here or TURN verification breaks.
-# Host defaults follow the git branch: zevolive → omnilive.online, else smilee.
-DEPLOY_BRANCH="$(git -C "$GIT_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)"
-case "$DEPLOY_BRANCH" in
-  zevolive)
-    DEFAULT_TURN_HOST="turn.omnilive.online"
-    DEFAULT_SFU_HOST="sfu.omnilive.online"
-    ;;
-  *)
-    DEFAULT_TURN_HOST="turn.smilee.online"
-    DEFAULT_SFU_HOST="sfu.smilee.online"
-    ;;
-esac
 RTC_ENV="/opt/xani/rtc/.env"
 if [ -s "$RTC_ENV" ]; then
   echo "==> wiring RTC from ${RTC_ENV} (branch=${DEPLOY_BRANCH})"
