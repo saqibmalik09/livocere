@@ -621,13 +621,23 @@ internal fun CreateLiveRoom(
             }
 
             if (lensOpen && config.isVideo) {
+                // A glass panel behind the tray. The chips, channel labels and
+                // percentages drew straight over the camera, and on a bright
+                // scene the white text vanished (the setup screen already backs
+                // this same tray with a scrim). Dark enough for white text on
+                // any scene, same ink family as the rest of the room chrome.
                 LensTray(
                     controller = Lens.live,
                     copy = copy,
                     compact = true,
                     initial = LensCatalog.Category.Beauty,
                     beautyOnly = true,
-                    modifier = Modifier.padding(bottom = rdp(4)),
+                    modifier = Modifier
+                        .padding(horizontal = rdp(8))
+                        .padding(bottom = rdp(4))
+                        .clip(RoundedCornerShape(rdp(18)))
+                        .background(CreateTokens.Viewfinder.copy(alpha = 0.85f))
+                        .padding(vertical = rdp(10)),
                 )
             }
 
