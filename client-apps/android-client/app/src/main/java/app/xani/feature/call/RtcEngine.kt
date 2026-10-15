@@ -68,6 +68,15 @@ interface RtcRoom {
         fun onRemoteVideo(userId: Long, present: Boolean)
 
         /**
+         * [userId]'s renderer has actually painted a frame — not just that a
+         * track subscribed. A connection swap (viewer ↔ co-host) keeps the
+         * old room's last frame on screen until this fires, so the gap is
+         * never longer than the real decode time. Default no-op for engines
+         * (or renderers) that cannot report it; the fixed cap is the fallback.
+         */
+        fun onRemoteFirstFrame(userId: Long) = Unit
+
+        /**
          * The remote side's voice started (or stopped) playing from this
          * room. The PK arena uses it to silence the opponent's HLS fallback:
          * the CDN copy of the same person runs seconds behind the SFU track,

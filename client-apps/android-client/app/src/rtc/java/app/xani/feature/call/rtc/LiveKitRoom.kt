@@ -38,6 +38,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import livekit.org.webrtc.EglRenderer
 import livekit.org.webrtc.RendererCommon
 
 /**
@@ -360,12 +361,26 @@ internal class LiveKitRoom(
     }
 
     override fun remoteView(context: Context, userId: Long): View? {
-        return views[userId] ?: TextureViewRenderer(context).also {
-            room.initVideoRenderer(it)
-            it.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
-            it.setEnableHardwareScaler(true)
-            remoteTracks[userId]?.let { t -> runFeature(Unit) { t.addRenderer(it) } }
-            views[userId] = it
+        return views[userId] ?: TextureViewRenderer(context).also { renderer ->
+            room.initVideoRenderer(renderer)
+            renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+            renderer.setEnableHardwareScaler(true)
+            // First painted frame on a fresh renderer (the new room on a
+            // connection swap). EglRenderer frame listeners are one-shot by
+            // contract — it drops the listener from its list *before* calling
+            // onFrame — so nothing here removes it: removeFrameListener() on
+            // the render thread, which is where onFrame runs, throws and took
+            // the whole app down on the host's first frame. Scale 0 skips the
+            // bitmap readback; this only needs the moment, never the pixels.
+            // The callback is on the render thread: hop to Main like every
+            // other event this room delivers. After close() the scope is
+            // cancelled and the launch is simply dropped.
+            val onFirst = EglRenderer.FrameListener { _ ->
+                runFeature(Unit) { scope.launch { runFeature(Unit) { listener.onRemoteFirstFrame(userId) } } }
+            }
+            renderer.addFrameListener(onFirst, 0f)
+            remoteTracks[userId]?.let { t -> runFeature(Unit) { t.addRenderer(renderer) } }
+            views[userId] = renderer
         }
     }
 

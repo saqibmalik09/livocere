@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import app.xani.core.media.RemoteImage
+import app.xani.feature.call.LiveSession
 import app.xani.core.net.BannerData
 import app.xani.core.net.MediaConfig
 import app.xani.feature.main.LocalFeedBottomReserve
@@ -87,7 +88,12 @@ internal fun LiveBrowsePane(
     var bannerIdx by remember { mutableIntStateOf(0) }
     val banners by BannerStore.items.collectAsState()
 
-    LaunchedEffect(Unit) { BannerStore.load() }
+    LaunchedEffect(Unit) {
+        BannerStore.load()
+        // Browsing lives is the moment before joining one: have the media
+        // engine built, so the tap goes straight to the connection.
+        LiveSession.prewarm()
+    }
 
     // Banner auto-advance — 3.2s loop; images already cached / prefetching.
     LaunchedEffect(banners.size) {

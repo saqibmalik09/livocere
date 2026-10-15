@@ -68,6 +68,7 @@ import app.xani.feature.call.PkArena
 import app.xani.feature.call.RaiseHandMark
 import app.xani.feature.call.StageNotices
 import app.xani.feature.call.StagePersonSheet
+import app.xani.feature.call.LayeredVideoSurface
 import app.xani.feature.call.VideoSurface
 import app.xani.feature.call.rememberCallPermissions
 import app.xani.feature.create.CreateIco
@@ -94,6 +95,8 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.xani.core.isolate.runFeature
+import app.xani.core.media.RemoteImage
+import app.xani.core.net.MediaConfig
 import app.xani.core.net.PersonData
 import app.xani.core.net.Xani
 import app.xani.feature.games.LiveGamesOverlay
@@ -316,6 +319,32 @@ internal fun LiveViewerScreen(
             contentAlignment = Alignment.Center,
         ) {
             XaniText(stream.initials, Type.Wordmark, color = Color.White.copy(alpha = 0.14f), fontSizeOverride = 88f)
+            // Under the video: the live's card picture, or the host's face.
+            // The first frame is a network round trip or three away (join,
+            // SFU connect, keyframe) — a second or more on a slow link — and a
+            // tinted block with initials for that long read as "camera off".
+            // The grid already decoded this image at this size, so it is on
+            // screen in the same frame as the room; the renderer paints over
+            // it. Audio rooms keep the wash (the seats draw on it); so does PK.
+            if (!audioRoom && !inPk) {
+                val poster = remember(stream.coverUrl, stream.avatarUrl, session?.room?.coverUrl, session?.room?.host?.avatarUrl) {
+                    val cover = stream.coverUrl.ifEmpty { session?.room?.coverUrl.orEmpty() }
+                    val face = stream.avatarUrl.ifEmpty { session?.room?.host?.avatarUrl.orEmpty() }
+                    val url = if (cover.startsWith("http")) cover else MediaConfig.url(cover.ifEmpty { null })
+                    url.ifEmpty { MediaConfig.avatarUrl(face) }
+                }
+                if (poster.isNotEmpty()) {
+                    RemoteImage(url = poster, modifier = Modifier.fillMaxSize(), maxEdge = 720, fallback = Color.Transparent)
+                }
+            }
+            // A connection swap (promoted to co-host, stepped back down): the
+            // outgoing room's last frame of the host, until the new room's
+            // renderer (drawn in the sfu branch below) has actually painted.
+            // Only ever non-null mid-swap on a video sfu session; null for
+            // audio rooms, PK, HLS and the steady state either side of a swap.
+            val frozenHost = if (session != null) {
+                remember(session.roomId, session.mediaRev) { LiveSession.frozenHostView() }
+            } else null
             if (stream.roomId != 0L) {
                 when {
                     session == null || session.over -> Unit
@@ -337,14 +366,23 @@ internal fun LiveViewerScreen(
                                 hostRetry++
                             }
                         }
-                        // Keyed on the renderer instance: AndroidView runs its factory
-                        // once, so a rejoin (new room, new renderer) would otherwise
-                        // keep painting the released one — a black host, at random.
-                        if (host != null) VideoSurface(host, Modifier.fillMaxSize())
+                        // One container for both: the live renderer underneath,
+                        // already attached and decoding, the frozen frame of the
+                        // outgoing room over it until the live one has painted.
+                        // Two separate surfaces detached the frozen view when the
+                        // live slot changed renderer, and a detached TextureView
+                        // drops its picture — the wash came back mid-swap.
+                        if (host != null || frozenHost != null) {
+                            LayeredVideoSurface(live = host, frozen = frozenHost, modifier = Modifier.fillMaxSize())
+                        }
                     }
                     session.hlsUrl.isNotBlank() -> HlsPlayerView(session.hlsUrl, Modifier.fillMaxSize())
                 }
-                if (session?.phase == LivePhase.Connecting) {
+                // Suppressed while the frozen frame still covers the screen:
+                // the host's picture is right there, "Connecting…" would be
+                // pure noise. It returns on its own if the swap outlives the
+                // frozen frame's cap, same as any other slow join.
+                if (session?.phase == LivePhase.Connecting && frozenHost == null) {
                     XaniText(
                         copy.t(Copy.InboxConnecting),
                         Type.LabelBold,

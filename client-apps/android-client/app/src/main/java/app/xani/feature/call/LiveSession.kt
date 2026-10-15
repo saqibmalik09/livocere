@@ -304,13 +304,14 @@ object LiveSession {
     /**
      * The host's last frame across a connection swap (viewer → co-host and
      * back). The swap closes one SFU room and opens another, and the new
-     * room's renderer paints nothing until its first keyframe — a second or
-     * more on a slow link — during which the viewer saw the wash and read it
-     * as the host's camera going off. The old renderer is taken out of the
-     * closing room instead, stays on screen frozen, and makes way once the
-     * new room has the host's track and a beat to decode it, or at
-     * [FrozenHostMaxMs] regardless: a host whose camera really is off must
-     * not be shown as a stale picture for long.
+     * room's renderer paints nothing until its first decoded frame — a
+     * second or more on a slow link — during which the viewer saw the wash
+     * and read it as the host's camera going off. The old renderer is taken
+     * out of the closing room instead and stays on screen (see
+     * [frozenHostView]) while the new one is built underneath it, live
+     * already so it can decode; [RtcRoom.Listener.onRemoteFirstFrame] on the
+     * new room is the real signal to let go, [FrozenHostMaxMs] the backstop
+     * for a host whose camera really is off or a swap that never completes.
      */
     private var frozenHost: RtcRoom.FrozenView? = null
     private var frozenHostJob: Job? = null
@@ -1183,6 +1184,9 @@ object LiveSession {
         frozenHost = runFeature(null) { r.freezeRemoteView(hostId) } ?: return
         frozenAtMs = SystemClock.elapsedRealtime()
         holdHostFrame(FrozenHostMaxMs)
+        // stepDown() can still be mid liveJoin() here (no room yet): without
+        // this the frozen frame sits unseen until that request resolves.
+        update { it.copy(mediaRev = it.mediaRev + 1) }
     }
 
     /** Let the frozen frame go after [ms], never later than [FrozenHostMaxMs] from the freeze. */
@@ -1447,10 +1451,13 @@ object LiveSession {
     /** How long the arena stays up saying the opponent left. */
     private const val PkLeftHoldMs = 8_000L
 
-    /** How long the host's frozen frame may bridge a connection swap, whatever happens. */
+    /**
+     * How long the host's frozen frame may bridge a connection swap, whatever
+     * happens. The normal exit is [onRemoteFirstFrame] firing on the new
+     * room; this is the backstop for a host whose camera really is off, or a
+     * swap that never completes — the viewer must see the truth eventually.
+     */
     private const val FrozenHostMaxMs = 6_000L
-    /** After the new room subscribes the host's track: time for its first keyframe. */
-    private const val FrozenHostSettleMs = 1_000L
 
     /** Settle before opening the PK watch seat (see [openPkWatch]). */
     private const val PkWatchSettleMs = 80L
@@ -1651,12 +1658,19 @@ object LiveSession {
 
     /** Host's stream for SFU viewers/guests; null on the HLS path. */
     fun hostView(context: Context): View? = runFeature(null) {
-        // Mid-swap: the previous room's frame, until the new one can paint.
-        frozenHost?.let { return@runFeature it.view }
         val hostId = _state.value?.room?.hostId ?: return@runFeature null
         if (hostId == 0L) return@runFeature null
         room?.remoteView(context, hostId)
     }
+
+    /**
+     * The outgoing room's last frame of the host, mid connection-swap (see
+     * [frozenHost]). The surface draws this over [hostView] until the new
+     * room's renderer has actually painted, instead of the two trading places
+     * on a guess — the new renderer must stay attached to decode at all, so
+     * both exist on screen at once for that short overlap.
+     */
+    fun frozenHostView(): View? = frozenHost?.view
 
     // ─── internals ───────────────────────────────────────────────────────────
 
@@ -1917,6 +1931,19 @@ object LiveSession {
     }
 
     /**
+     * The Live tab is on screen: build the engine now, while the user is
+     * still choosing a room. On a cold start the factory, native libraries
+     * and GPU context take longer than the join request on a low-end phone,
+     * and join() then built them on Main before the first frame could show.
+     * The engine lives for the process once built, so this only moves the
+     * cost to a moment nobody is waiting on.
+     */
+    fun prewarm() {
+        if (!attached) return
+        warmEngine()
+    }
+
+    /**
      * Build the media engine (factory + GPU context, ~150 ms) off Main while
      * the start/join request is in flight, so join() finds it ready and the
      * frame that shows the room never waits on it.
@@ -1965,12 +1992,13 @@ object LiveSession {
                     // land before the room told us who the host is, nothing
                     // bumped afterwards, and the viewer stared at black.
                     if (present) mainVideo += userId else mainVideo -= userId
-                    // The swapped-in room has the host's track again: give the
-                    // first keyframe a beat to land, then drop the frozen frame.
-                    if (present && frozenHost != null && userId == _state.value?.room?.hostId) {
-                        holdHostFrame(FrozenHostSettleMs)
-                    }
                     update { it.copy(mediaRev = it.mediaRev + 1) }
+                }
+                // The swapped-in room has actually painted the host's first
+                // frame: the frozen one from the old room has done its job.
+                override fun onRemoteFirstFrame(userId: Long): Unit = post(mine) {
+                    if (room !== holder[0]) return@post
+                    if (frozenHost != null && userId == _state.value?.room?.hostId) releaseHostFrame()
                 }
                 // Our own camera went live. The bridge preview has already given
                 // the sensor up by now, so this is the moment the host's renderer

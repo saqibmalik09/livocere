@@ -52,3 +52,49 @@ fun VideoSurface(view: View, modifier: Modifier = Modifier) {
         modifier = modifier,
     )
 }
+
+/**
+ * Two renderers of the same picture in one container: [live] underneath,
+ * [frozen] over it.
+ *
+ * A connection swap (viewer ↔ co-host) hands the outgoing room's renderer
+ * over as [frozen] while the new room's [live] is built beneath it. A
+ * TextureView loses its picture the instant it leaves the window, so the
+ * two cannot be separate [VideoSurface]s: the moment the live slot changed
+ * renderer its `removeAllViews` detached the frozen one, and the viewer got
+ * the wash anyway. Here the frozen view is never removed and re-added — the
+ * live one is inserted under it, and the frozen one simply goes once the
+ * live one has painted. Stealing from another container follows the same
+ * rules as [VideoSurface].
+ */
+@Composable
+fun LayeredVideoSurface(live: View?, frozen: View?, modifier: Modifier = Modifier) {
+    AndroidView(
+        factory = { FrameLayout(it) },
+        update = { box ->
+            fun attach(attempt: Int) {
+                runFeature(Unit) {
+                    val want = listOfNotNull(live, frozen)
+                    for (i in box.childCount - 1 downTo 0) {
+                        if (box.getChildAt(i) !in want) box.removeViewAt(i)
+                    }
+                    var busy = false
+                    want.forEachIndexed { index, v ->
+                        if (v.parent === box) return@forEachIndexed
+                        (v.parent as? ViewGroup)?.removeView(v)
+                        if (v.parent != null) { busy = true; return@forEachIndexed }
+                        box.addView(v, index.coerceAtMost(box.childCount), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                    }
+                    // The frozen frame draws last. bringChildToFront reorders
+                    // in place — no detach, so its picture survives.
+                    if (frozen != null && frozen.parent === box && box.indexOfChild(frozen) != box.childCount - 1) {
+                        box.bringChildToFront(frozen)
+                    }
+                    if (busy && attempt < 8) box.post { attach(attempt + 1) }
+                }
+            }
+            attach(0)
+        },
+        modifier = modifier,
+    )
+}
