@@ -487,7 +487,10 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
         Box(
             Modifier
                 .fillMaxWidth()
-                .aspectRatio(3f / 4f)
+                // 15:16 is the 3:4 frame 20% shorter, so more of the listing
+                // fits on screen. Covers are still uploaded at 3:4 and are
+                // centre-cropped into this one by ContentScale.Crop.
+                .aspectRatio(15f / 16f)
                 .drawWithCache {
                     val brush = Brush.linearGradient(
                         colors = listOf(color, Color(0xFF0A0514)),
@@ -497,8 +500,8 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                     onDrawBehind { drawRect(brush) }
                 },
         ) {
-            // The host's picture, stored at exactly this card's 3:4 frame. A host
-            // who picked no cover shows their profile picture, not a bare tint:
+            // The host's picture, cropped into the card frame. A host who
+            // picked no cover shows their profile picture, not a bare tint:
             // the listing is faces, and a coloured block reads as broken.
             val coverUrl = remember(tile.coverUrl, tile.avatarUrl) {
                 val cover = if (tile.coverUrl.startsWith("http")) tile.coverUrl else MediaConfig.url(tile.coverUrl.ifEmpty { null })

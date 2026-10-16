@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -222,7 +223,11 @@ private fun MineTab(copy: Copy, joinPrefill: String, joinPrefillRole: String, on
         codes = runFeature(emptyList()) { Xani.roles.myCodes().value ?: emptyList() }
     }
 
-    LazyColumn(Modifier.fillMaxSize()) {
+    // imePadding: the join form sits at the bottom of this list, so without it
+    // the keyboard covers the fields and the Apply button with nothing to
+    // scroll to. Shrinking the list instead lets Compose bring the focused
+    // field into view.
+    LazyColumn(Modifier.fillMaxSize().imePadding()) {
         when {
             failed -> item(key = "failed") { Failed(copy) { reloadKey++ } }
             memberships == null -> item(key = "loading") { Loading() }
