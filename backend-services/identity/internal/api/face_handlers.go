@@ -3,10 +3,14 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"xani.dev/identity/internal/blob"
 	"xani.dev/identity/internal/settings"
@@ -112,6 +116,45 @@ func (h *handlers) facesStatus(w http.ResponseWriter, r *http.Request, p princip
 
 // ─── admin routes (faces.review) ─────────────────────────────────────────────
 
+// requireFacesReview gates face admin routes. Platform reach on a membership
+// (admin / administrator) is enough; ScopeGlobal-only CanSlug misses that.
+func (h *handlers) requireFacesReview(next authedHandler) authedHandler {
+	return func(w http.ResponseWriter, r *http.Request, p principal) {
+		if !p.Grants.HasAny("faces.review") && !p.Grants.Platform("faces.review") {
+			httpx.WriteError(w, httpx.E(http.StatusForbidden, "forbidden",
+				"You do not have permission to review faces."))
+			return
+		}
+		next(w, r, p)
+	}
+}
+
+// faceListErr maps list/query failures to an actionable admin message.
+// face.* routes are administrator-only, so surfacing SQLSTATE here is safe and
+// beats a opaque "internal" when the schema drifted.
+func faceListErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "face_identities") && strings.Contains(msg, "does not exist") {
+		return httpx.E(http.StatusServiceUnavailable, "face_schema_missing",
+			"Face tables are not installed yet. Re-run update-server.sh after postgresql-16-pgvector is installed.")
+	}
+	if strings.Contains(msg, "type \"vector\" does not exist") || strings.Contains(msg, "extension \"vector\"") {
+		return httpx.E(http.StatusServiceUnavailable, "face_pgvector_missing",
+			"pgvector is not enabled. sudo apt-get install -y postgresql-16-pgvector && sudo -u postgres psql -d xani -c 'CREATE EXTENSION IF NOT EXISTS vector;'")
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		slog.Error("face list query failed", "code", pgErr.Code, "message", pgErr.Message, "detail", pgErr.Detail)
+		return httpx.E(http.StatusInternalServerError, "face_list_failed",
+			fmt.Sprintf("Face list failed (%s): %s", pgErr.Code, pgErr.Message))
+	}
+	slog.Error("face list failed", "err", err)
+	return httpx.E(http.StatusInternalServerError, "face_list_failed", msg)
+}
+
 // adminFacesList pages face identities with status filter + username search.
 // GET /v1/admin/faces?status=&q=&before_id=&limit=
 func (h *handlers) adminFacesList(w http.ResponseWriter, r *http.Request, p principal) {
@@ -123,20 +166,7 @@ func (h *handlers) adminFacesList(w http.ResponseWriter, r *http.Request, p prin
 		Status: int16(status), Q: q.Get("q"), BeforeID: before, Limit: limit,
 	})
 	if err != nil {
-		// Migration 00067 missing (pgvector not installed / migrate aborted) is the
-		// usual cause of a 500 on an empty Faces page — say so instead of "internal".
-		msg := err.Error()
-		if strings.Contains(msg, "face_identities") && strings.Contains(msg, "does not exist") {
-			httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "face_schema_missing",
-				"Face tables are not installed yet. On the server: install postgresql-16-pgvector, CREATE EXTENSION vector, then re-run update-server.sh."))
-			return
-		}
-		if strings.Contains(msg, "type \"vector\" does not exist") || strings.Contains(msg, "extension \"vector\"") {
-			httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "face_pgvector_missing",
-				"pgvector is not enabled. On the server: sudo apt-get install -y postgresql-16-pgvector && sudo -u postgres psql -d xani -c 'CREATE EXTENSION IF NOT EXISTS vector;' then re-run update-server.sh."))
-			return
-		}
-		httpx.WriteError(w, err)
+		httpx.WriteError(w, faceListErr(err))
 		return
 	}
 	next := ""

@@ -313,10 +313,10 @@ func (s *Store) ListFaceIdentities(ctx context.Context, f FaceListFilter) ([]Fac
 		where = append(where, fmt.Sprintf(cond, n))
 	}
 	if f.Status != 0 {
-		add("fi.status = $%d", f.Status)
+		add("fi.status = $%d", int32(f.Status))
 	}
 	if q := strings.TrimSpace(f.Q); q != "" {
-		add("u.username ILIKE $%d", q+"%")
+		add("u.username::text ILIKE $%d", q+"%")
 	}
 	if f.BeforeID > 0 {
 		add("fi.id < $%d", f.BeforeID)
@@ -325,9 +325,9 @@ func (s *Store) ListFaceIdentities(ctx context.Context, f FaceListFilter) ([]Fac
 	args = append(args, f.Limit)
 	rows, err := s.pool.Query(ctx,
 		`SELECT fi.id, fi.user_id, fi.model_version, fi.image_key, fi.thumb_key,
-		        fi.status, fi.quality, COALESCE(fi.matches, '[]'::jsonb), fi.device_id, fi.verified_by,
-		        fi.created_at, fi.updated_at,
-		        COALESCE(u.username, ''), COALESCE(u.full_name, '')
+		        fi.status, fi.quality, COALESCE(fi.matches, '[]'::jsonb)::text,
+		        fi.device_id, fi.verified_by, fi.created_at, fi.updated_at,
+		        COALESCE(u.username::text, ''), COALESCE(u.full_name, '')
 		 FROM face_identities fi
 		 LEFT JOIN users u ON u.id = fi.user_id
 		 WHERE `+strings.Join(where, " AND ")+`
@@ -340,14 +340,16 @@ func (s *Store) ListFaceIdentities(ctx context.Context, f FaceListFilter) ([]Fac
 	out := make([]FaceIdentity, 0, f.Limit)
 	for rows.Next() {
 		var fi FaceIdentity
+		var matchesText string
 		if err := rows.Scan(&fi.ID, &fi.UserID, &fi.ModelVersion, &fi.ImageKey,
-			&fi.ThumbKey, &fi.Status, &fi.Quality, &fi.Matches, &fi.DeviceID,
+			&fi.ThumbKey, &fi.Status, &fi.Quality, &matchesText, &fi.DeviceID,
 			&fi.VerifiedBy, &fi.CreatedAt, &fi.UpdatedAt, &fi.Username, &fi.FullName); err != nil {
 			return nil, err
 		}
-		if len(fi.Matches) == 0 {
-			fi.Matches = json.RawMessage("[]")
+		if matchesText == "" {
+			matchesText = "[]"
 		}
+		fi.Matches = json.RawMessage(matchesText)
 		out = append(out, fi)
 	}
 	return out, rows.Err()

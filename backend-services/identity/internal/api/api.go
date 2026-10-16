@@ -552,14 +552,17 @@ func New(d Deps) http.Handler {
 	post("/v1/face/verify", loginLimit, h.authed(h.facesVerify))
 	get("/v1/face/status", readLimit, h.authed(h.facesStatus))
 	get("/v1/face/attempts/{id}", readLimit, h.authed(h.facesAttempt))
-	get("/v1/admin/faces", readLimit, h.authed(h.requirePerm("faces.review", h.adminFacesList)))
+	// faces.review is granted at platform reach on admin/administrator. Use
+	// HasAny (not ScopeGlobal-only CanSlug) so membership-held platform reach
+	// is enough — same pattern as other role-engine gates.
+	get("/v1/admin/faces", readLimit, h.authed(h.requireFacesReview(h.adminFacesList)))
 	get("/v1/admin/faces/settings", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFaceSettingsGet)))
 	put("/v1/admin/faces/settings", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFaceSettingsPut)))
-	get("/v1/admin/faces/attempts", readLimit, h.authed(h.requirePerm("faces.review", h.adminFacesAttempts)))
-	get("/v1/admin/faces/{userId}", readLimit, h.authed(h.requirePerm("faces.review", h.adminFacesDetail)))
-	get("/v1/admin/faces/{userId}/image", readLimit, h.authed(h.requirePerm("faces.review", h.adminFacesImage)))
-	post("/v1/admin/faces/{userId}/approve", loginLimit, h.authed(h.requirePerm("faces.review", h.adminFacesApprove)))
-	post("/v1/admin/faces/{userId}/reject", loginLimit, h.authed(h.requirePerm("faces.review", h.adminFacesReject)))
+	get("/v1/admin/faces/attempts", readLimit, h.authed(h.requireFacesReview(h.adminFacesAttempts)))
+	get("/v1/admin/faces/{userId}", readLimit, h.authed(h.requireFacesReview(h.adminFacesDetail)))
+	get("/v1/admin/faces/{userId}/image", readLimit, h.authed(h.requireFacesReview(h.adminFacesImage)))
+	post("/v1/admin/faces/{userId}/approve", loginLimit, h.authed(h.requireFacesReview(h.adminFacesApprove)))
+	post("/v1/admin/faces/{userId}/reject", loginLimit, h.authed(h.requireFacesReview(h.adminFacesReject)))
 
 	// ─── role engine: referral codes + my surfaces ──────────────────────────
 	post("/v1/referral/redeem", loginLimit, h.authed(h.referralRedeem))
