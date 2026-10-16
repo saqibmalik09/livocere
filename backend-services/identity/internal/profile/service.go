@@ -153,7 +153,9 @@ type View struct {
 	FullName      string `json:"full_name"`
 	Email         string `json:"email"`
 	EmailVerified bool   `json:"email_verified"`
-	AvatarURL     string `json:"avatar_url"`
+	// FaceVerified: the account passed face verification (the ID check badge).
+	FaceVerified bool   `json:"face_verified"`
+	AvatarURL    string `json:"avatar_url"`
 	Bio           string `json:"bio"`
 	Status        string `json:"status"`
 	Location      string `json:"location"`
@@ -538,6 +540,10 @@ func (s *Service) viewOf(ctx context.Context, p store.Profile) View {
 		v.SentCoins, v.ReceivedCoins = p.SentCoins, p.ReceivedCoins
 		v.SenderLevel = s.levels.Sender(ctx, p.SentCoins)
 		v.ReceiverLevel = s.levels.Receiver(ctx, p.ReceivedCoins)
+	}
+	// One indexed read, and only on a cache miss — the hot path stays a map hit.
+	if st, err := s.store.FaceStatus(ctx, p.UserID); err == nil {
+		v.FaceVerified = st == store.FaceVerifiedS
 	}
 	return v
 }

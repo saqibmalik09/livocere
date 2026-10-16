@@ -71,6 +71,7 @@ apt-get update -y
 # postgresql-16 is the default on Ubuntu 24.04. Do NOT apt-get install golang-* (1.22).
 apt-get install -y --no-install-recommends \
   postgresql-16 postgresql-contrib-16 postgresql-client-16 \
+  postgresql-16-pgvector \
   curl unzip ca-certificates rsync xz-utils
 
 # --- PostgreSQL 16: localhost only, never 3306 ---
@@ -113,6 +114,9 @@ GRANT ALL PRIVILEGES ON DATABASE ${DB_NAME} TO ${DB_USER};
 SQL
 
 sudo -u postgres psql -p "$PG_PORT" -d "$DB_NAME" <<SQL
+-- pgvector is not a trusted extension on noble, so the app user cannot
+-- CREATE EXTENSION itself; migration 00067's IF NOT EXISTS then no-ops.
+CREATE EXTENSION IF NOT EXISTS vector;
 GRANT ALL ON SCHEMA public TO ${DB_USER};
 ALTER SCHEMA public OWNER TO ${DB_USER};
 GRANT ALL ON ALL TABLES IN SCHEMA public TO ${DB_USER};
@@ -153,7 +157,7 @@ if [ -z "$SEED" ]; then
 fi
 
 # Brand-specific Google OAuth: MaxLive ids on smilee; Zevolive starts empty
-# (create clients for online.omnilive.app, then set GOOGLE_CLIENT_IDS in .env).
+# (create clients for com.zevolivetech.android, then set GOOGLE_CLIENT_IDS in .env).
 GIT_ROOT_FOR_BRAND="$(cd "$REPO_DIR/.." && pwd)"
 DEPLOY_BRANCH="$(git -C "$GIT_ROOT_FOR_BRAND" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)"
 case "$DEPLOY_BRANCH" in
@@ -214,6 +218,10 @@ MEDIA_MAX_VIDEO_SECONDS=600
 MEDIA_MAX_VIDEO_MB=500
 MEDIA_MAX_IMAGE_MB=500
 ${MEDIA_BLOCK}
+# Face verification sidecar (install: sudo bash ${APP_DIR}/face/install.sh).
+# The feature stays off until face.enabled is flipped in the dashboard.
+FACE_SVC_URL=http://127.0.0.1:7810
+FACE_WORKERS=3
 EOF
 chmod 600 "$ENV_FILE"
 

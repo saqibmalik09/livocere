@@ -4,7 +4,7 @@
 |--------|----------|----------|
 | `main` | backend + dashboard + **app clients** | that branch’s `gradle.properties` |
 | `maxlive` | backend (`backend-services/`) + dashboard (`client-apps/admin-web/`) **only** | — |
-| `zevolive` | full MaxLive clone: backend + admin-web + Android/iOS/native (Zevolive / omnilive.online) | `online.omnilive.app` |
+| `zevolive` | full MaxLive clone: backend + admin-web + Android/iOS/native (Zevolive / omnilive.online) | `com.zevolivetech.android` |
 | `omni` | Omni-brand app | `app.wavetechnologies` |
 
 ## `maxlive` must never receive app client code

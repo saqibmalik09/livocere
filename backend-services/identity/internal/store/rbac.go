@@ -90,6 +90,12 @@ type RolePolicy struct {
 		// upline's referral code); the new upline approves or rejects.
 		ShiftUpline bool `json:"shift_upline"`
 	} `json:"membership"`
+	// Face: applications for this role demand a verified face identity.
+	// Enforced server-side at apply AND re-checked at approval; no effect
+	// while the global face.enabled switch is off.
+	Face struct {
+		Required bool `json:"required"`
+	} `json:"face"`
 }
 
 // Role is a definition: identity (uid/code/slug), display (title), lifecycle,

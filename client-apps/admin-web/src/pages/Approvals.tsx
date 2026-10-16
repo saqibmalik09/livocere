@@ -20,6 +20,7 @@ import { Card, Field, TextArea } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
 import { Drawer, MembershipPicker, Select, StatusPill, UserPicker } from '../ui/Org'
 import { DynamicForm, FormAnswers, validateAnswers } from '../ui/RoleForm'
+import { facesApi, faceStatusLabel, FACE_STATUS } from '../lib/faces'
 
 export function ApprovalsPage() {
   const { id } = useParams()
@@ -342,6 +343,7 @@ function RequestDrawer({ id, onClose, onChanged, onFlash }: { id: string; onClos
             <dt>Person</dt>
             <dd>
               {personLabel(v.subject)} <span className="muted">@{v.subject.username}</span>
+              <FaceChip userId={v.subject_user_id} />
             </dd>
             <dt>Role</dt>
             <dd>
@@ -462,6 +464,38 @@ function RequestDrawer({ id, onClose, onChanged, onFlash }: { id: string; onClos
 }
 
 /** What the chosen person already holds, so the assigner sees their tree before adding to it. */
+/**
+ * The applicant's face-verification standing, next to their name in the
+ * drawer. Only reviewers with faces.review see anything; accounts without a
+ * face record show nothing (the server answers 404, which we swallow).
+ */
+function FaceChip({ userId }: { userId: string }) {
+  const { can } = useAuth()
+  const allowed = can('faces.review')
+  const [status, setStatus] = useState(0)
+  useEffect(() => {
+    if (!allowed || !userId) return
+    let alive = true
+    void facesApi.detail(userId).then((r) => {
+      if (alive && r.ok) setStatus(r.data.identity.status)
+    })
+    return () => {
+      alive = false
+    }
+  }, [allowed, userId])
+  if (!status) return null
+  const good = status === FACE_STATUS.verified
+  return (
+    <span
+      className="chip"
+      style={{ marginLeft: 8, color: good ? '#0a7d33' : '#8a5a00', fontWeight: 600 }}
+      title="Face verification status"
+    >
+      Face: {faceStatusLabel[status]}
+    </span>
+  )
+}
+
 function CurrentRoles({ userId }: { userId: string }) {
   const [org, setOrg] = useState<Organisation | null>(null)
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')

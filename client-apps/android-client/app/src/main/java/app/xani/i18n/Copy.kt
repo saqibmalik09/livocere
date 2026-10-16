@@ -986,6 +986,32 @@ class Copy(private val lang: String) {
         const val RolesFormMin = "roles.form_min"
         const val RolesFormMax = "roles.form_max"
         const val RolesFormFix = "roles.form_fix"
+        // Face verification capture + outcomes.
+        const val FaceTitle = "face.title"
+        const val FaceIntro = "face.intro"
+        const val FaceHintCenter = "face.hint_center"
+        const val FaceHintCloser = "face.hint_closer"
+        const val FaceHintBack = "face.hint_back"
+        const val FaceHintLight = "face.hint_light"
+        const val FaceHintStill = "face.hint_still"
+        const val FaceHintOne = "face.hint_one"
+        const val FaceHintFront = "face.hint_front"
+        const val FaceTurnLeft = "face.turn_left"
+        const val FaceTurnRight = "face.turn_right"
+        const val FaceCapture = "face.capture"
+        const val FaceChecking = "face.checking"
+        const val FaceOkVerified = "face.ok_verified"
+        const val FacePendingMsg = "face.pending_msg"
+        const val FaceReviewMsg = "face.review_msg"
+        const val FaceDuplicateMsg = "face.duplicate_msg"
+        const val FaceMismatchMsg = "face.mismatch_msg"
+        const val FaceSpoofMsg = "face.spoof_msg"
+        const val FaceQualityMsg = "face.quality_msg"
+        const val FaceChallengeFailMsg = "face.challenge_fail_msg"
+        const val FaceErrorMsg = "face.error_msg"
+        const val FaceRequiredMsg = "face.required_msg"
+        const val FaceRetry = "face.retry"
+        const val FaceClose = "face.close"
         const val RolesApproveNow = "roles.approve_now"
         const val RolesApproveNowHint = "roles.approve_now_hint"
         const val RolesSendForApproval = "roles.send_for_approval"
@@ -2240,6 +2266,31 @@ private val En = mapOf(
     Copy.RolesFormMin to "Minimum {n}",
     Copy.RolesFormMax to "Maximum {n}",
     Copy.RolesFormFix to "Check the highlighted answers.",
+    Copy.FaceTitle to "Face verification",
+    Copy.FaceIntro to "Position your face in the oval. It captures automatically when everything looks right.",
+    Copy.FaceHintCenter to "Center your face in the oval",
+    Copy.FaceHintCloser to "Move closer",
+    Copy.FaceHintBack to "Move back a little",
+    Copy.FaceHintLight to "Find more light",
+    Copy.FaceHintStill to "Hold still…",
+    Copy.FaceHintOne to "Only you in the frame",
+    Copy.FaceHintFront to "Look straight at the camera",
+    Copy.FaceTurnLeft to "Slowly turn your head to the left",
+    Copy.FaceTurnRight to "Slowly turn your head to the right",
+    Copy.FaceCapture to "Capture",
+    Copy.FaceChecking to "Verifying…",
+    Copy.FaceOkVerified to "Face verified",
+    Copy.FacePendingMsg to "Submitted. We'll confirm shortly.",
+    Copy.FaceReviewMsg to "Your verification is being reviewed.",
+    Copy.FaceDuplicateMsg to "This face is already registered to another account.",
+    Copy.FaceMismatchMsg to "This doesn't match the face verified on this account.",
+    Copy.FaceSpoofMsg to "Liveness check failed. Use your real face in good light.",
+    Copy.FaceQualityMsg to "Image quality too low. Try again with better light.",
+    Copy.FaceChallengeFailMsg to "We couldn't confirm the movement. Try again.",
+    Copy.FaceErrorMsg to "Verification is busy. Try again in a moment.",
+    Copy.FaceRequiredMsg to "This role requires face verification.",
+    Copy.FaceRetry to "Try again",
+    Copy.FaceClose to "Close",
     Copy.RolesApproveNow to "Approve now",
     Copy.RolesApproveNowHint to "Activate immediately instead of sending for approval.",
     Copy.RolesSendForApproval to "Send for approval",
@@ -2752,6 +2803,31 @@ private val Ar = mapOf(
     Copy.RolesPickRole to "قدّم بصفة",
     Copy.RolesNotePlaceholder to "ملاحظة للمسؤول (اختياري)",
     Copy.RolesApplied to "أُرسل الطلب. سنبلغك بعد المراجعة.",
+    Copy.FaceTitle to "التحقق من الوجه",
+    Copy.FaceIntro to "ضع وجهك داخل الإطار البيضاوي. يتم الالتقاط تلقائيًا عندما يكون كل شيء مناسبًا.",
+    Copy.FaceHintCenter to "ضع وجهك في منتصف الإطار",
+    Copy.FaceHintCloser to "اقترب أكثر",
+    Copy.FaceHintBack to "ابتعد قليلًا",
+    Copy.FaceHintLight to "ابحث عن إضاءة أفضل",
+    Copy.FaceHintStill to "اثبت مكانك…",
+    Copy.FaceHintOne to "يجب أن تكون وحدك في الصورة",
+    Copy.FaceHintFront to "انظر مباشرة إلى الكاميرا",
+    Copy.FaceTurnLeft to "أدر رأسك ببطء إلى اليسار",
+    Copy.FaceTurnRight to "أدر رأسك ببطء إلى اليمين",
+    Copy.FaceCapture to "التقاط",
+    Copy.FaceChecking to "جارٍ التحقق…",
+    Copy.FaceOkVerified to "تم التحقق من الوجه",
+    Copy.FacePendingMsg to "تم الإرسال. سنؤكد قريبًا.",
+    Copy.FaceReviewMsg to "طلب التحقق قيد المراجعة.",
+    Copy.FaceDuplicateMsg to "هذا الوجه مسجل بالفعل في حساب آخر.",
+    Copy.FaceMismatchMsg to "هذا لا يطابق الوجه الموثق في هذا الحساب.",
+    Copy.FaceSpoofMsg to "فشل فحص الحيوية. استخدم وجهك الحقيقي في إضاءة جيدة.",
+    Copy.FaceQualityMsg to "جودة الصورة منخفضة جدًا. حاول مجددًا بإضاءة أفضل.",
+    Copy.FaceChallengeFailMsg to "تعذر تأكيد الحركة. حاول مرة أخرى.",
+    Copy.FaceErrorMsg to "خدمة التحقق مشغولة. حاول بعد قليل.",
+    Copy.FaceRequiredMsg to "يتطلب هذا الدور التحقق من الوجه.",
+    Copy.FaceRetry to "إعادة المحاولة",
+    Copy.FaceClose to "إغلاق",
     Copy.RolesCopyCode to "نسخ الرمز",
     Copy.RolesShareLink to "مشاركة الرابط",
     Copy.RolesLinkCopied to "تم نسخ الرابط",
@@ -3047,6 +3123,31 @@ private val Bn = mapOf(
     Copy.RolesNotePlaceholder to "আপলাইনের জন্য নোট (ঐচ্ছিক)",
     Copy.RolesApply to "আবেদন",
     Copy.RolesApplied to "আবেদন পাঠানো হয়েছে। পর্যালোচনার পর জানানো হবে।",
+    Copy.FaceTitle to "মুখ যাচাই",
+    Copy.FaceIntro to "ডিম্বাকৃতির ভেতরে মুখ রাখুন। সব ঠিক থাকলে স্বয়ংক্রিয়ভাবে ছবি উঠবে।",
+    Copy.FaceHintCenter to "মুখটি ফ্রেমের মাঝে রাখুন",
+    Copy.FaceHintCloser to "আরও কাছে আসুন",
+    Copy.FaceHintBack to "একটু দূরে যান",
+    Copy.FaceHintLight to "আরও আলোতে যান",
+    Copy.FaceHintStill to "স্থির থাকুন…",
+    Copy.FaceHintOne to "ফ্রেমে শুধু আপনি থাকুন",
+    Copy.FaceHintFront to "সরাসরি ক্যামেরার দিকে তাকান",
+    Copy.FaceTurnLeft to "ধীরে মাথা বাঁ দিকে ঘোরান",
+    Copy.FaceTurnRight to "ধীরে মাথা ডান দিকে ঘোরান",
+    Copy.FaceCapture to "ছবি তুলুন",
+    Copy.FaceChecking to "যাচাই হচ্ছে…",
+    Copy.FaceOkVerified to "মুখ যাচাই সম্পন্ন",
+    Copy.FacePendingMsg to "জমা হয়েছে। শিগগিরই নিশ্চিত করা হবে।",
+    Copy.FaceReviewMsg to "আপনার যাচাই পর্যালোচনাধীন।",
+    Copy.FaceDuplicateMsg to "এই মুখ ইতিমধ্যে অন্য অ্যাকাউন্টে নিবন্ধিত।",
+    Copy.FaceMismatchMsg to "এটি এই অ্যাকাউন্টের যাচাইকৃত মুখের সাথে মেলে না।",
+    Copy.FaceSpoofMsg to "লাইভনেস পরীক্ষা ব্যর্থ। ভালো আলোতে আসল মুখ ব্যবহার করুন।",
+    Copy.FaceQualityMsg to "ছবির মান খুব কম। ভালো আলোতে আবার চেষ্টা করুন।",
+    Copy.FaceChallengeFailMsg to "নড়াচড়া নিশ্চিত করা যায়নি। আবার চেষ্টা করুন।",
+    Copy.FaceErrorMsg to "যাচাই ব্যস্ত। একটু পরে চেষ্টা করুন।",
+    Copy.FaceRequiredMsg to "এই ভূমিকার জন্য মুখ যাচাই প্রয়োজন।",
+    Copy.FaceRetry to "আবার চেষ্টা করুন",
+    Copy.FaceClose to "বন্ধ করুন",
     Copy.RolesMyCodes to "আমার রেফারেল কোড",
     Copy.RolesCopied to "কোড কপি হয়েছে",
     Copy.RolesCopyCode to "কোড কপি",
@@ -3395,6 +3496,31 @@ private val Fil = mapOf(
     Copy.RolesNotePlaceholder to "Tala para sa upline (opsyonal)",
     Copy.RolesApply to "Mag-apply",
     Copy.RolesApplied to "Naipadala ang application. Aabisuhan ka pagkatapos suriin.",
+    Copy.FaceTitle to "Face verification",
+    Copy.FaceIntro to "Ilagay ang mukha mo sa loob ng oval. Awtomatikong kukunan kapag maayos na ang lahat.",
+    Copy.FaceHintCenter to "Igitna ang mukha mo sa oval",
+    Copy.FaceHintCloser to "Lumapit pa",
+    Copy.FaceHintBack to "Lumayo nang kaunti",
+    Copy.FaceHintLight to "Humanap ng mas maliwanag na lugar",
+    Copy.FaceHintStill to "Huwag gumalaw…",
+    Copy.FaceHintOne to "Ikaw lang dapat ang nasa frame",
+    Copy.FaceHintFront to "Tumingin nang diretso sa camera",
+    Copy.FaceTurnLeft to "Dahan-dahang ilingon ang ulo pakaliwa",
+    Copy.FaceTurnRight to "Dahan-dahang ilingon ang ulo pakanan",
+    Copy.FaceCapture to "Kunan",
+    Copy.FaceChecking to "Bine-verify…",
+    Copy.FaceOkVerified to "Na-verify ang mukha",
+    Copy.FacePendingMsg to "Naipasa na. Kukumpirmahin namin kaagad.",
+    Copy.FaceReviewMsg to "Sinusuri pa ang iyong verification.",
+    Copy.FaceDuplicateMsg to "Nakarehistro na ang mukhang ito sa ibang account.",
+    Copy.FaceMismatchMsg to "Hindi ito tugma sa na-verify na mukha ng account na ito.",
+    Copy.FaceSpoofMsg to "Nabigo ang liveness check. Gamitin ang totoong mukha sa maliwanag na lugar.",
+    Copy.FaceQualityMsg to "Masyadong mababa ang kalidad ng larawan. Subukan ulit sa mas maliwanag.",
+    Copy.FaceChallengeFailMsg to "Hindi nakumpirma ang galaw. Subukan ulit.",
+    Copy.FaceErrorMsg to "Abala ang verification. Subukan ulit mamaya.",
+    Copy.FaceRequiredMsg to "Kailangan ng face verification para sa role na ito.",
+    Copy.FaceRetry to "Subukan ulit",
+    Copy.FaceClose to "Isara",
     Copy.RolesMyCodes to "Aking mga referral code",
     Copy.RolesCopied to "Nakopya ang code",
     Copy.RolesCopyCode to "Kopyahin ang code",

@@ -51,12 +51,12 @@ journalctl -u xani-identity -n 40 --no-pager
 
 `zevolive` carries Android + iOS + admin-web (full MaxLive clone, rebranded).
 
-- Package / bundle: `online.omnilive.app`
+- Package / bundle: `com.zevolivetech.android` (must match live Play Store for updates)
 - API: `https://api.omnilive.online`
 - Release: `cd client-apps && .\release.bat 1.0.0`
 - Debug: `cd client-apps && .\android.bat`
 
-Create Google OAuth clients for `online.omnilive.app` before enabling Sign-In — do not reuse MaxLive ids.
+Create Google OAuth clients for `com.zevolivetech.android` before enabling Sign-In — do not reuse MaxLive ids.
 
 ## Media (DigitalOcean Spaces)
 

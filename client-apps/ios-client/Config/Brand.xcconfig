@@ -6,7 +6,7 @@ APP_NAME = Zevolive
 APP_WORDMARK = zevolive
 APP_TAGLINE =
 
-APP_BUNDLE_ID = online.omnilive.app
+APP_BUNDLE_ID = com.zevolivetech.android
 
 SPLASH_MIN_MS = 900
 

@@ -21,7 +21,10 @@ type PersonView struct {
 	FullName  string `json:"full_name"`
 	AvatarURL string `json:"avatar_url,omitempty"`
 	Verified  bool   `json:"verified"`
-	Followers int32  `json:"followers"`
+	// FaceVerified: passed face verification (only filled on the single
+	// profile read — list rows skip it so lists stay at two probes).
+	FaceVerified bool  `json:"face_verified,omitempty"`
+	Followers    int32 `json:"followers"`
 	// Following is true when the caller follows this person.
 	Following bool `json:"following"`
 	// FollowsYou is true when this person follows the caller (mutual hint).
@@ -136,6 +139,9 @@ func (s *Service) Person(ctx context.Context, viewerID, id int64) (PersonView, e
 		t := totals[id]
 		out.SentCoins, out.ReceivedCoins = t.SentCoins, t.ReceivedCoins
 		out.SenderLevel, out.ReceiverLevel = s.levels.Sender(ctx, t.SentCoins), s.levels.Receiver(ctx, t.ReceivedCoins)
+	}
+	if st, err := s.store.FaceStatus(ctx, id); err == nil {
+		out.FaceVerified = st == store.FaceVerifiedS
 	}
 	return out, nil
 }

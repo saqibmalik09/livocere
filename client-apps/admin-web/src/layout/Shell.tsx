@@ -125,6 +125,7 @@ const NAV: NavEntry[] = [
     label: 'Organization',
     children: [
       { to: '/approvals', label: 'Approvals', anyOf: ['requests.approve', 'requests.view'], badge: 'approvals' },
+      { to: '/faces', label: 'Face verification', perm: 'faces.review' },
       { to: '/members', label: 'Members', perm: 'memberships.view' },
       { to: '/roles', label: 'Roles', perm: 'roles.view' },
       { to: '/permissions', label: 'Permissions', perm: 'admin.manage_permissions' },

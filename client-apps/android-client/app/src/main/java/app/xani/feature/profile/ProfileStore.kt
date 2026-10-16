@@ -560,7 +560,7 @@ object ProfileStore {
                 bio = if (keepTyped) current.bio else data.bio,
                 status = if (keepTyped) current.status else data.status,
                 gender = if (keepTyped) current.gender else data.gender.toGender(current.gender),
-                verified = data.emailVerified,
+                verified = data.emailVerified || data.faceVerified,
                 // The picture is never locally authored beyond the upload's own
                 // preview, so the server's key always wins here.
                 avatarUrl = data.avatarUrl,

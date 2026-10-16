@@ -17,6 +17,7 @@ import (
 	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/chat"
 	"xani.dev/identity/internal/contacts"
+	"xani.dev/identity/internal/face"
 	"xani.dev/identity/internal/games"
 	"xani.dev/identity/internal/levels"
 	"xani.dev/identity/internal/live"
@@ -48,6 +49,7 @@ type handlers struct {
 	gifts    *media.GiftAssets // nil: gift uploads answer 503
 	levels   *levels.Resolver  // nil: level routes answer 503
 	roles    *roles.Service
+	faces    *face.Service
 	rewards  *rewards.Service // nil: reward routes answer 503
 	gifting  *gifting.Service // nil: gifting routes answer 503
 	gstore   *gstore.Store
@@ -83,6 +85,7 @@ type Deps struct {
 	GiftAssets     *media.GiftAssets
 	Levels         *levels.Resolver
 	Roles          *roles.Service
+	Faces          *face.Service
 	Rewards        *rewards.Service
 	Gifting        *gifting.Service
 	Store          *store.Store
@@ -102,7 +105,7 @@ func New(d Deps) http.Handler {
 	h := &handlers{
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
 		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, stories: d.Stories, covers: d.LiveCovers,
-		gifts: d.GiftAssets, levels: d.Levels, roles: d.Roles, rewards: d.Rewards, store: d.Store, hub: d.Hub,
+		gifts: d.GiftAssets, levels: d.Levels, roles: d.Roles, faces: d.Faces, rewards: d.Rewards, store: d.Store, hub: d.Hub,
 		contacts: d.Contacts, ids: d.IDs, gifting: d.Gifting,
 		mediaBase: d.MediaBase, webBase: strings.TrimRight(d.WebBase, "/"),
 		reconnectGrace: d.ReconnectGrace, metricsToken: strings.TrimSpace(d.MetricsToken),
@@ -540,6 +543,23 @@ func New(d Deps) http.Handler {
 	post("/v1/requests/{id}/approve", loginLimit, h.authed(h.requestDecide("approve")))
 	post("/v1/requests/{id}/reject", loginLimit, h.authed(h.requestDecide("reject")))
 	post("/v1/requests/{id}/cancel", loginLimit, h.authed(h.requestDecide("cancel")))
+
+	// ─── face verification ──────────────────────────────────────────────────
+	// Challenge + capture + poll for the app; list/decide/settings for the
+	// console. Images live under the private o/faces/ prefix and are only
+	// served through the perm-gated image route — never the CDN.
+	post("/v1/face/challenge", loginLimit, h.authed(h.facesChallenge))
+	post("/v1/face/verify", loginLimit, h.authed(h.facesVerify))
+	get("/v1/face/status", readLimit, h.authed(h.facesStatus))
+	get("/v1/face/attempts/{id}", readLimit, h.authed(h.facesAttempt))
+	get("/v1/admin/faces", readLimit, h.authed(h.requirePerm("faces.review", h.adminFacesList)))
+	get("/v1/admin/faces/settings", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFaceSettingsGet)))
+	put("/v1/admin/faces/settings", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminFaceSettingsPut)))
+	get("/v1/admin/faces/attempts", readLimit, h.authed(h.requirePerm("faces.review", h.adminFacesAttempts)))
+	get("/v1/admin/faces/{userId}", readLimit, h.authed(h.requirePerm("faces.review", h.adminFacesDetail)))
+	get("/v1/admin/faces/{userId}/image", readLimit, h.authed(h.requirePerm("faces.review", h.adminFacesImage)))
+	post("/v1/admin/faces/{userId}/approve", loginLimit, h.authed(h.requirePerm("faces.review", h.adminFacesApprove)))
+	post("/v1/admin/faces/{userId}/reject", loginLimit, h.authed(h.requirePerm("faces.review", h.adminFacesReject)))
 
 	// ─── role engine: referral codes + my surfaces ──────────────────────────
 	post("/v1/referral/redeem", loginLimit, h.authed(h.referralRedeem))

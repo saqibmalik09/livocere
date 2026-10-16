@@ -32,7 +32,7 @@ iOS, native-core, release bats) and rebranded for Zevolive:
 | Surface | Value |
 |---------|--------|
 | DNS | `api` / `admin` / `db` / `sfu` / `turn` `.omnilive.online` → `139.59.72.116` |
-| Package / bundle | `online.omnilive.app` |
+| Package / bundle | `com.zevolivetech.android` (live Play listing) |
 | API | `https://api.omnilive.online` |
 | Server checklist | `infra/rtc/OMNILIVE.md` |
 | Nginx (api+db) | `backend-services/dev/install-omnilive.sh` |

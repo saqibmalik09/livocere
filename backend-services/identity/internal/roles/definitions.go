@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"xani.dev/identity/internal/settings"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
 )
@@ -507,6 +508,9 @@ func (s *Service) SetRoleForm(ctx context.Context, a Actor, ref string, fields s
 type ApplicationForm struct {
 	Role   RoleBrief        `json:"role"`
 	Fields store.FormFields `json:"fields"`
+	// FaceRequired tells the app to run face verification before submitting.
+	// The server enforces it on submit regardless of what the app does.
+	FaceRequired bool `json:"face_required"`
 }
 
 // ApplicationFormFor returns the form of an active role for any signed-in
@@ -523,7 +527,11 @@ func (s *Service) ApplicationFormFor(ref string) (ApplicationForm, error) {
 	if fields == nil {
 		fields = store.FormFields{}
 	}
-	return ApplicationForm{Role: s.roleBrief(r.ID), Fields: fields}, nil
+	return ApplicationForm{
+		Role:         s.roleBrief(r.ID),
+		Fields:       fields,
+		FaceRequired: r.Policy.Face.Required && s.settings.Bool(settings.KeyFaceEnabled, false),
+	}, nil
 }
 
 // SetRoleStatus moves a definition through Draft → Active ⇄ Suspended → Retired.

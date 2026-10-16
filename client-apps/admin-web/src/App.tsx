@@ -14,6 +14,7 @@ const ProfilePage = lazy(() => import('./pages/Profile').then((m) => ({ default:
 const RolesPage = lazy(() => import('./pages/Roles').then((m) => ({ default: m.RolesPage })))
 const ApprovalsPage = lazy(() => import('./pages/Approvals').then((m) => ({ default: m.ApprovalsPage })))
 const MembersPage = lazy(() => import('./pages/Members').then((m) => ({ default: m.MembersPage })))
+const FacesPage = lazy(() => import('./pages/Faces').then((m) => ({ default: m.FacesPage })))
 const MemberDetailPage = lazy(() => import('./pages/Members').then((m) => ({ default: m.MemberDetailPage })))
 const AuditPage = lazy(() => import('./pages/Audit').then((m) => ({ default: m.AuditPage })))
 const PermissionsPage = lazy(() => import('./pages/Permissions').then((m) => ({ default: m.PermissionsPage })))
@@ -448,6 +449,14 @@ function AppRoutes() {
             element={
               <RequirePerm anyOf={['requests.approve', 'requests.view', 'memberships.create']}>
                 <ApprovalsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="faces"
+            element={
+              <RequirePerm perm="faces.review">
+                <FacesPage />
               </RequirePerm>
             }
           />

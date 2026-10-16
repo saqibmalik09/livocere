@@ -103,6 +103,8 @@ class ApiClient internal constructor(
         bytes: ByteArray,
         sha256Hex: String = "",
         contentType: String = "application/octet-stream",
+        /** "PUT" by default; face verification POSTs its multipart capture. */
+        method: String = "PUT",
         map: (JSONObject) -> T,
     ): ApiResponse<T> {
         if (baseUrl.isBlank()) {
@@ -111,7 +113,7 @@ class ApiClient internal constructor(
         var bearer = tokens?.accessToken() ?: return ApiResponse.sessionExpired()
         var attempt = 0
         while (true) {
-            val raw = withContext(Dispatchers.IO) { executePut(path, bytes, sha256Hex, contentType, bearer) }
+            val raw = withContext(Dispatchers.IO) { executePut(path, bytes, sha256Hex, contentType, bearer, method) }
             if (raw.status == HttpURLConnection.HTTP_UNAUTHORIZED && attempt == 0) {
                 bearer = tokens?.renew(bearer) ?: return ApiResponse.sessionExpired()
                 attempt++
@@ -220,11 +222,12 @@ class ApiClient internal constructor(
         sha256Hex: String,
         contentType: String,
         bearer: String,
+        method: String = "PUT",
     ): RawResponse {
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL(buildUrl(path, emptyMap())).openConnection() as HttpURLConnection).apply {
-                requestMethod = "PUT"
+                requestMethod = method
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = UPLOAD_READ_TIMEOUT_MS
                 instanceFollowRedirects = false

@@ -28,6 +28,7 @@ import (
 	"xani.dev/identity/internal/chat"
 	"xani.dev/identity/internal/config"
 	"xani.dev/identity/internal/contacts"
+	"xani.dev/identity/internal/face"
 	"xani.dev/identity/internal/games"
 	"xani.dev/identity/internal/gifting"
 	gstore "xani.dev/identity/internal/gifting/store"
@@ -387,6 +388,16 @@ func serve() error {
 	})
 	go rolesSvc.Run(ctx)
 
+	// Face verification: bounded queue in front of the local xani-face sidecar
+	// (detect + embed + anti-spoof), pgvector duplicate search, fail-closed.
+	// Off until face.enabled is flipped in the dashboard.
+	faceSvc := face.New(face.Deps{
+		Store: st, Blob: objects, Settings: cache, IDs: ids.Next,
+		SidecarURL: os.Getenv("FACE_SVC_URL"),
+		Workers:    envInt("FACE_WORKERS", 3),
+	})
+	faceSvc.Run(workersCtx)
+
 	gamesSvc := &games.Service{
 		Profiles:  profiles,
 		Catalog:   games.NewCatalogSource(),
@@ -407,6 +418,7 @@ func serve() error {
 			Games: gamesSvc, Calls: callSvc, Live: liveSvc, Stories: storySvc, LiveCovers: covers, GiftAssets: giftAssets,
 			Store: st, IDs: ids.Next, Hub: hub, MediaBase: cfg.Media.PublicBase, WebBase: cfg.WebBase, Levels: levelSvc,
 			Roles:          rolesSvc,
+			Faces:          faceSvc,
 			Rewards:        rewardSvc,
 			Gifting:        giftSvc,
 			Contacts:       contactsSvc,
@@ -446,6 +458,19 @@ func serve() error {
 		defer cancel()
 		return server.Shutdown(shutdownCtx)
 	}
+}
+
+// envInt reads an integer env var with a default.
+func envInt(key string, def int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	n := 0
+	if _, err := fmt.Sscanf(v, "%d", &n); err != nil || n <= 0 {
+		return def
+	}
+	return n
 }
 
 // avatarsOrNil keeps a nil *media.Avatars out of the interface. Assigning a

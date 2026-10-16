@@ -14,6 +14,8 @@ data class PersonData(
     val fullName: String,
     val avatarUrl: String,
     val verified: Boolean,
+    /** Passed face verification; only filled on the single-profile read. */
+    val faceVerified: Boolean = false,
     val followers: Int,
     /** The signed-in user follows this person. */
     val following: Boolean,
@@ -42,6 +44,7 @@ data class PersonData(
             fullName = json.str("full_name"),
             avatarUrl = json.str("avatar_url"),
             verified = json.bool("verified"),
+            faceVerified = json.bool("face_verified"),
             followers = json.int("followers"),
             following = json.bool("following"),
             followsYou = json.bool("follows_you"),

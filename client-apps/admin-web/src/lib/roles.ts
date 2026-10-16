@@ -54,6 +54,8 @@ export type Policy = {
   recruitment: { self_apply: boolean; referral_apply: boolean }
   /** Member self-service switches; may be absent on roles saved before them. */
   membership?: { leave_upline: boolean; remove_downline: boolean; shift_upline: boolean }
+  /** Face verification gate; absent on roles saved before it (off). */
+  face?: { required: boolean }
 }
 
 /** Field types a role's application form may use (server vocabulary). */

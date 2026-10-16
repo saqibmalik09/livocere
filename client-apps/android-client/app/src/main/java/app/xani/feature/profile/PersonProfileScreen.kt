@@ -239,7 +239,7 @@ fun PersonProfileScreen(
                                 color = ProfileTokens.Text,
                                 fontSizeOverride = 20f,
                             )
-                            if (person?.verified == true) ProfileIco.Verified(rdp(16))
+                            if (person?.verified == true || person?.faceVerified == true) ProfileIco.Verified(rdp(16))
                             LevelMark(person?.senderLevel, rdp(20))
                             LevelMark(person?.receiverLevel, rdp(20))
                         }

@@ -75,6 +75,24 @@ const (
 	// KeyUsernameChangeDays is how many days an account waits between
 	// username changes. Dashboard-set; the profile service reads it live.
 	KeyUsernameChangeDays = "profile.username_change_days"
+
+	// Face verification. Enabled ships off until the xani-face sidecar is
+	// deployed; every other knob has a safe default and is dashboard-set.
+	KeyFaceEnabled = "face.enabled"
+	// KeyFaceAutoApprove: a clean capture (liveness + quality pass, no
+	// ambiguous neighbour) verifies without a human. Ambiguity always waits.
+	KeyFaceAutoApprove = "face.auto_approve"
+	// Cosine-similarity bands. >= match: same face. review..match: ambiguous,
+	// goes to a human. Model-specific — calibrate before trusting auto-approve.
+	KeyFaceMatchThreshold  = "face.match_threshold"
+	KeyFaceReviewThreshold = "face.review_threshold"
+	// KeyFaceMaxAccountsPerFace: how many accounts one physical face may
+	// verify (1 = strict). Account N+1 on the same face is an anomaly.
+	KeyFaceMaxAccountsPerFace = "face.max_accounts_per_face"
+	KeyFaceMinQuality         = "face.min_quality"
+	KeyFaceMaxPerHour         = "face.max_attempts_per_hour"
+	KeyFaceMaxPerDay          = "face.max_attempts_per_day"
+	KeyFaceChallengeTTLSecs   = "face.challenge_ttl_secs"
 )
 
 const refreshEvery = 30 * time.Second
@@ -213,6 +231,17 @@ func (c *Cache) StringList(key string) []string {
 
 // Int reads an arbitrary integer setting.
 func (c *Cache) Int(key string, def int) int { return c.num(key, def) }
+
+// Float reads an arbitrary numeric setting (def when absent or non-positive).
+func (c *Cache) Float(key string, def float64) float64 {
+	if v, ok := c.raw(key); ok {
+		var f float64
+		if json.Unmarshal(v, &f) == nil && f > 0 {
+			return f
+		}
+	}
+	return def
+}
 
 // Bool reads an arbitrary boolean setting.
 func (c *Cache) Bool(key string, def bool) bool { return c.boolean(key, def) }

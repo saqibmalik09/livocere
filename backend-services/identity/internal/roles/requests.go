@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"xani.dev/identity/internal/settings"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
 )
@@ -326,6 +327,9 @@ func (s *Service) Apply(ctx context.Context, a Actor, in ApplyInput) (RequestVie
 				"This role is by invitation only. Ask your upline for a referral code.")
 		}
 	}
+	if err := s.requireFaceVerified(ctx, role, a.UserID); err != nil {
+		return RequestView{}, err
+	}
 	formData, err := validateForm(role, in.Form)
 	if err != nil {
 		return RequestView{}, err
@@ -334,6 +338,25 @@ func (s *Service) Apply(ctx context.Context, a Actor, in ApplyInput) (RequestVie
 		kind: store.RequestApply, subjectID: a.UserID, role: role, parentID: parentID, codeID: codeID,
 		note: in.Note, form: formData, idem: in.IdempotencyKey,
 	})
+}
+
+// requireFaceVerified gates applications for roles whose policy demands a
+// verified face. Checked at apply AND re-checked at approval time — the
+// identity may have been flagged or rejected since the request was opened.
+// Fail closed: a status read error blocks, it never waves the check through.
+func (s *Service) requireFaceVerified(ctx context.Context, role store.Role, subjectID int64) error {
+	if !role.Policy.Face.Required || !s.settings.Bool(settings.KeyFaceEnabled, false) {
+		return nil
+	}
+	st, err := s.st.FaceStatus(ctx, subjectID)
+	if err != nil {
+		return wrap("face status", err)
+	}
+	if st != store.FaceVerifiedS {
+		return httpx.E(http.StatusForbidden, "face_required",
+			"This role requires face verification. Complete it in the app and try again.")
+	}
+	return nil
 }
 
 // validateForm checks a candidate's answers against the role's application
@@ -782,6 +805,11 @@ func (s *Service) executeApproval(ctx context.Context, tx pgx.Tx, a Actor, req s
 
 	switch req.Kind {
 	case store.RequestAssign, store.RequestApply:
+		if req.Kind == store.RequestApply {
+			if err := s.requireFaceVerified(ctx, role, req.SubjectUserID); err != nil {
+				return store.RoleRequest{}, err
+			}
+		}
 		parentRole, parent, err := s.parentRoleOf(ctx, req.ParentID)
 		if err != nil {
 			return store.RoleRequest{}, err

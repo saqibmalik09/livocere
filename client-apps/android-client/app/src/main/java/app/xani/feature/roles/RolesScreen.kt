@@ -41,8 +41,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.xani.core.isolate.runFeature
 import app.xani.core.net.ApiResponse
+import app.xani.core.net.ApplicationFormData
 import app.xani.core.net.AuthState
 import app.xani.core.net.CodeInfoData
 import app.xani.core.net.FormFieldData
@@ -393,6 +396,11 @@ private fun JoinWithCode(copy: Copy, prefill: String, prefillRole: String, onDon
     var form by remember { mutableStateOf<List<FormFieldData>?>(null) }
     val answers = remember { mutableStateMapOf<String, String>() }
     var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    // Face verification gate: the role's form says whether it is required;
+    // the server enforces it again on apply (error code "face_required").
+    var faceRequired by remember { mutableStateOf(false) }
+    var faceVerified by remember { mutableStateOf(false) }
+    var showFaceVerify by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     // A tapped referral link lands here with the code (and often the role) known.
@@ -427,8 +435,14 @@ private fun JoinWithCode(copy: Copy, prefill: String, prefillRole: String, onDon
         form = null
         answers.clear()
         fieldErrors = emptyMap()
+        faceRequired = false
         if (roleSlug.isEmpty()) return@LaunchedEffect
-        form = runFeature(emptyList()) { Xani.roles.applicationForm(roleSlug).value?.fields ?: emptyList() }
+        val fd = runFeature(null as ApplicationFormData?) { Xani.roles.applicationForm(roleSlug).value }
+        form = fd?.fields ?: emptyList()
+        faceRequired = fd?.faceRequired == true
+        if (faceRequired && !faceVerified) {
+            faceVerified = runFeature(false) { Xani.face.status().value?.faceVerified == true }
+        }
     }
 
     Column(Modifier.fillMaxWidth().padding(rdp(18)).padding(top = rdp(6))) {
@@ -503,6 +517,10 @@ private fun JoinWithCode(copy: Copy, prefill: String, prefillRole: String, onDon
                         error = copy.t(Copy.RolesFormFix)
                         return@PrimaryCta
                     }
+                    if (faceRequired && !faceVerified) {
+                        showFaceVerify = true
+                        return@PrimaryCta
+                    }
                     busy = true
                     error = ""
                     scope.launch {
@@ -511,6 +529,14 @@ private fun JoinWithCode(copy: Copy, prefill: String, prefillRole: String, onDon
                         }
                         busy = false
                         if (r == null || !r.ok) {
+                            // The server is the authority: an un-verified face
+                            // bounces here even if the form said otherwise.
+                            if (r?.code == "face_required") {
+                                faceRequired = true
+                                faceVerified = false
+                                showFaceVerify = true
+                                return@launch
+                            }
                             error = r?.message ?: copy.t(Copy.RolesLoadFailed)
                             if (r != null && r.fields.isNotEmpty()) fieldErrors = r.fields
                             return@launch
@@ -522,6 +548,19 @@ private fun JoinWithCode(copy: Copy, prefill: String, prefillRole: String, onDon
                     }
                 },
             )
+        }
+    }
+    if (showFaceVerify) {
+        // Full-screen capture flow on top of the join form; verifying flips
+        // the local flag so the next Apply tap goes straight through.
+        Dialog(
+            onDismissRequest = { showFaceVerify = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            FaceVerifyScreen(copy) { verified ->
+                showFaceVerify = false
+                if (verified) faceVerified = true
+            }
         }
     }
 }
