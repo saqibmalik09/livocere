@@ -1,21 +1,27 @@
 #!/usr/bin/env bash
-# One-command update: identity API + admin console.
+# One-command update: identity API + face sidecar + admin console.
 #
-# On the droplet:
+# On the droplet (Zevolive: branch zevolive, checkout ~/Xani):
 #   cd ~/Xani && git pull --ff-only && sudo bash backend-services/dev/update-server.sh
 #   # after first run you can also:
 #   sudo xani-deploy
+#   # thin alias of this script:
+#   sudo bash backend-services/dev/deploy.sh
 #
 # What it does:
 #   1. git pull          in the checkout (e.g. ~/Xani)
-#   2. rsync             → /opt/xani/backend-services  (never touches .env)
-#   3. migrate           pending SQL (goose)
-#   4. build + restart   identity (xani-identity)
-#   5. build admin-web   npm run build → dist/  (same-origin /v1)
-#   6. reload nginx      (and pm2 xani-admin if that process exists)
+#   2. rsync             → /opt/xani/backend-services  (never touches .env;
+#                        preserves face/venv + face/models)
+#   3. face sidecar      pgvector apt + CREATE EXTENSION, FACE_* env,
+#                        face/install.sh (venv, models, systemd xani-face)
+#   4. migrate           pending SQL (goose; includes 00067 face)
+#   5. build + restart   identity (xani-identity)
+#   6. build admin-web   npm run build → dist/  (same-origin /v1)
+#   7. reload nginx      (and pm2 xani-admin if that process exists)
 #
-# Postgres, pgweb, certbot, MySQL, phpMyAdmin, Laravel are left alone.
+# Postgres data, pgweb, certbot, MySQL, phpMyAdmin, Laravel are left alone.
 # Existing /opt/xani/backend-services/dev/.env is NEVER overwritten.
+# Face feature stays off until dashboard face.enabled is flipped.
 # First-time admin TLS: sudo bash client-apps/admin-web/install-admin.sh
 
 set -euo pipefail
@@ -78,6 +84,8 @@ if [ "$(readlink -f "$REPO_DIR")" != "$(readlink -f "$APP_DIR")" ]; then
     --exclude 'dev/pgweb.exe' \
     --exclude 'identity-server' \
     --exclude 'identity-server.new' \
+    --exclude 'face/venv' \
+    --exclude 'face/models' \
     --exclude '.git' \
     "$REPO_DIR/" "$APP_DIR/"
 else
@@ -233,6 +241,44 @@ if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; 
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg
 fi
 echo "    $(ffmpeg -version 2>/dev/null | head -n1 || echo 'ffmpeg: NOT INSTALLED — uploads will queue until it is')"
+
+# ─── face: pgvector + sidecar (xani-face) ────────────────────────────────────
+# Migration 00067 needs the vector extension. On Ubuntu 24.04 only postgres
+# can CREATE EXTENSION (not trusted for the app role). install.sh is
+# idempotent: venv + model pins + systemd on 127.0.0.1:7810.
+PG_PORT="${PG_PORT:-5432}"
+DB_NAME="${DB_NAME:-xani}"
+if ! dpkg -s postgresql-16-pgvector >/dev/null 2>&1; then
+  echo "==> installing postgresql-16-pgvector"
+  DEBIAN_FRONTEND=noninteractive apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql-16-pgvector
+fi
+if sudo -u postgres psql -p "$PG_PORT" -d "$DB_NAME" -tAc "SELECT 1 FROM pg_extension WHERE extname='vector'" 2>/dev/null | grep -q 1; then
+  echo "==> pgvector already enabled on ${DB_NAME}"
+else
+  echo "==> CREATE EXTENSION vector on ${DB_NAME}"
+  sudo -u postgres psql -p "$PG_PORT" -d "$DB_NAME" -c "CREATE EXTENSION IF NOT EXISTS vector;"
+fi
+
+ensure_env "FACE_SVC_URL" "http://127.0.0.1:7810"
+ensure_env "FACE_WORKERS" "3"
+
+FACE_INSTALL="${APP_DIR}/face/install.sh"
+SKIP_FACE="${SKIP_FACE:-0}"
+if [ "$SKIP_FACE" = "1" ]; then
+  echo "==> face sidecar skipped (SKIP_FACE=1)"
+elif [ ! -f "$FACE_INSTALL" ]; then
+  echo "WARN: ${FACE_INSTALL} missing — face verify will stay pending until install." >&2
+else
+  echo "==> face sidecar (install.sh)"
+  FACE_DIR="${APP_DIR}/face" bash "$FACE_INSTALL"
+  if curl -fsS --max-time 5 "http://127.0.0.1:7810/healthz" >/dev/null 2>&1; then
+    echo "    xani-face healthy"
+  else
+    echo "WARN: xani-face healthz failed — identity will fail-closed (pending review)." >&2
+    journalctl -u xani-face -n 30 --no-pager >&2 || true
+  fi
+fi
 
 set -a
 # shellcheck disable=SC1090
@@ -457,7 +503,9 @@ else
 fi
 
 echo
-echo "OK  identity + admin-web"
+echo "OK  identity + face + admin-web"
+echo "Face stays off until dashboard Settings → Face verification → face.enabled."
 echo "Next time:  cd ~/Xani && git pull --ff-only && sudo bash backend-services/dev/update-server.sh"
 echo "       or:  sudo xani-deploy"
+echo "       or:  sudo bash backend-services/dev/deploy.sh"
 exit 0

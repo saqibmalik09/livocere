@@ -141,6 +141,7 @@ if [ "$(readlink -f "$REPO_DIR")" != "$(readlink -f "$APP_DIR")" ]; then
   rsync -a --delete \
     --exclude 'dev/pgsql' --exclude 'dev/pgdata' --exclude 'dev/.env' \
     --exclude 'dev/*.zip' --exclude 'dev/pgweb.exe' \
+    --exclude 'face/venv' --exclude 'face/models' \
     "$REPO_DIR/" "$APP_DIR/"
 fi
 
@@ -237,6 +238,13 @@ echo "==> migrate + build"
 id xani >/dev/null 2>&1 || useradd --system --home "$APP_DIR" --shell /usr/sbin/nologin xani
 chown -R xani:xani "$APP_DIR"
 chown -R xani:xani "$MEDIA_ROOT" "$MEDIA_WORK"
+
+# Face sidecar (optional on first boot; feature off until dashboard face.enabled).
+if [ -f "$APP_DIR/face/install.sh" ] && [ "${SKIP_FACE:-0}" != "1" ]; then
+  echo "==> face sidecar"
+  FACE_DIR="$APP_DIR/face" bash "$APP_DIR/face/install.sh" || \
+    echo "WARN: face install failed — identity still starts; flip face.enabled only after healthz." >&2
+fi
 
 cat > /etc/systemd/system/xani-identity.service <<EOF
 [Unit]

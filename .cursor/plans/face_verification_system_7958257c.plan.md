@@ -143,6 +143,39 @@ Client-side MediaPipe is **user experience only** — a modified client can bypa
 - Selfie storage: private Spaces prefix (`zevolive/faces/`), served only through an authz endpoint honoring `face.visibility_role_ids`, access logged.
 - Deploy: sidecar via `update-server.sh` (venv + models ~150MB, systemd, `FACE_SVC_URL` env). Rollback = stop sidecar + `face.enabled=false`; migration is expand-only so no schema rollback needed.
 
+## Deploy on Zevo (`~/Xani`, branch `zevolive`)
+
+`update-server.sh` (and alias `deploy.sh` / `xani-deploy`) now does the full stack: pull → rsync (keeps `face/venv` + `face/models`) → pgvector apt + `CREATE EXTENSION` → `FACE_SVC_URL` env → `face/install.sh` (venv, models, `xani-face` systemd) → goose migrate (00067) → identity build/restart → admin-web build → nginx reload.
+
+**On the droplet (after this commit is pushed to `origin/zevolive`):**
+
+```bash
+cd ~/Xani
+git fetch --prune origin
+git checkout zevolive
+git pull --ff-only origin zevolive
+sudo bash backend-services/dev/update-server.sh
+```
+
+Same thing via alias:
+
+```bash
+cd ~/Xani && git pull --ff-only && sudo bash backend-services/dev/deploy.sh
+# after first successful run:
+sudo xani-deploy
+```
+
+**Verify after deploy:**
+
+```bash
+curl -fsS http://127.0.0.1:7810/healthz          # xani-face
+curl -fsS http://127.0.0.1:8081/healthz          # identity
+systemctl status xani-face xani-identity --no-pager
+sudo -u postgres psql -d xani -c "\dx vector"
+```
+
+Face stays **off** until dashboard Settings → Face verification → `face.enabled`. Skip sidecar on a deploy with `SKIP_FACE=1 sudo bash backend-services/dev/update-server.sh`.
+
 ## Admin dashboard (admin-web)
 
 - **Faces** page (`/faces`): cursor-paginated (50/page, `Page<T>` pattern), status chips (pending review / verified / duplicates / rejected / unverified), indexed search. Row: thumbnail (only if viewer allowed), username, status, match score + decision reason, model version, roles count, device count, linked duplicate IDs; approve/reject.
