@@ -325,10 +325,11 @@ func (s *Store) ListFaceIdentities(ctx context.Context, f FaceListFilter) ([]Fac
 	args = append(args, f.Limit)
 	rows, err := s.pool.Query(ctx,
 		`SELECT fi.id, fi.user_id, fi.model_version, fi.image_key, fi.thumb_key,
-		        fi.status, fi.quality, fi.matches, fi.device_id, fi.verified_by,
-		        fi.created_at, fi.updated_at, u.username, COALESCE(u.full_name, '')
+		        fi.status, fi.quality, COALESCE(fi.matches, '[]'::jsonb), fi.device_id, fi.verified_by,
+		        fi.created_at, fi.updated_at,
+		        COALESCE(u.username, ''), COALESCE(u.full_name, '')
 		 FROM face_identities fi
-		 JOIN users u ON u.id = fi.user_id
+		 LEFT JOIN users u ON u.id = fi.user_id
 		 WHERE `+strings.Join(where, " AND ")+`
 		 ORDER BY fi.id DESC
 		 LIMIT $`+strconv.Itoa(n), args...)
@@ -343,6 +344,9 @@ func (s *Store) ListFaceIdentities(ctx context.Context, f FaceListFilter) ([]Fac
 			&fi.ThumbKey, &fi.Status, &fi.Quality, &fi.Matches, &fi.DeviceID,
 			&fi.VerifiedBy, &fi.CreatedAt, &fi.UpdatedAt, &fi.Username, &fi.FullName); err != nil {
 			return nil, err
+		}
+		if len(fi.Matches) == 0 {
+			fi.Matches = json.RawMessage("[]")
 		}
 		out = append(out, fi)
 	}

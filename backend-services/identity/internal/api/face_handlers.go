@@ -123,6 +123,19 @@ func (h *handlers) adminFacesList(w http.ResponseWriter, r *http.Request, p prin
 		Status: int16(status), Q: q.Get("q"), BeforeID: before, Limit: limit,
 	})
 	if err != nil {
+		// Migration 00067 missing (pgvector not installed / migrate aborted) is the
+		// usual cause of a 500 on an empty Faces page — say so instead of "internal".
+		msg := err.Error()
+		if strings.Contains(msg, "face_identities") && strings.Contains(msg, "does not exist") {
+			httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "face_schema_missing",
+				"Face tables are not installed yet. On the server: install postgresql-16-pgvector, CREATE EXTENSION vector, then re-run update-server.sh."))
+			return
+		}
+		if strings.Contains(msg, "type \"vector\" does not exist") || strings.Contains(msg, "extension \"vector\"") {
+			httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "face_pgvector_missing",
+				"pgvector is not enabled. On the server: sudo apt-get install -y postgresql-16-pgvector && sudo -u postgres psql -d xani -c 'CREATE EXTENSION IF NOT EXISTS vector;' then re-run update-server.sh."))
+			return
+		}
 		httpx.WriteError(w, err)
 		return
 	}

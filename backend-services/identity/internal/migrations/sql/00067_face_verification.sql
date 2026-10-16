@@ -5,8 +5,10 @@
 -- private o/ prefix; rows hold keys only.
 --
 -- Requires the pgvector extension package on the database host
--- (Ubuntu 24.04: apt-get install postgresql-16-pgvector). deploy-server.sh
--- installs it before migrating.
+-- (Ubuntu 24.04: apt-get install postgresql-16-pgvector).
+-- update-server.sh / deploy-server.sh create the extension as the postgres
+-- OS user BEFORE this migration (noble does not trust CREATE EXTENSION for
+-- the app role). IF NOT EXISTS is then a no-op here.
 CREATE EXTENSION IF NOT EXISTS vector;
 
 -- One row per account. status: 1 pending (processing / awaiting review),

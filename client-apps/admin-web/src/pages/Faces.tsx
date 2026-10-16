@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   FACE_STATUS,
@@ -7,6 +7,7 @@ import {
   fetchFaceImage,
   type FaceAttempt,
   type FaceIdentity,
+  type FaceMatch,
 } from '../lib/faces'
 import { when } from '../lib/roles'
 import { Button } from '../ui/Button'
@@ -24,27 +25,29 @@ const TABS: { value: number; label: string }[] = [
   { value: 0, label: 'All' },
 ]
 
-const statusColor: Record<number, string> = {
-  1: '#8a5a00',
-  2: '#0a7d33',
-  3: '#8a5a00',
-  4: '#b42318',
-  5: '#b42318',
+function parseMatches(raw: FaceIdentity['matches']): FaceMatch[] {
+  if (!raw) return []
+  if (Array.isArray(raw)) return raw
+  return []
+}
+
+function bestScore(matches: FaceMatch[]): number | null {
+  if (!matches.length) return null
+  return Math.max(...matches.map((m) => m.score))
 }
 
 function FacePill({ status }: { status: number }) {
-  return (
-    <span
-      className="chip"
-      style={{ color: statusColor[status] || '#444', fontWeight: 600 }}
-    >
-      {faceStatusLabel[status] || status}
-    </span>
-  )
+  const cls =
+    status === FACE_STATUS.verified
+      ? 'on'
+      : status === FACE_STATUS.rejected || status === FACE_STATUS.duplicate
+        ? 'off'
+        : 'warn'
+  return <span className={`status-pill ${cls}`}>{faceStatusLabel[status] || status}</span>
 }
 
 /** Authenticated thumbnail: fetch with the bearer, render the object URL. */
-function FaceThumb({ userId, size = 44 }: { userId: string; size?: number }) {
+function FaceThumb({ userId, size = 56 }: { userId: string; size?: number }) {
   const [src, setSrc] = useState('')
   useEffect(() => {
     let alive = true
@@ -61,10 +64,11 @@ function FaceThumb({ userId, size = 44 }: { userId: string; size?: number }) {
       alt=""
       width={size}
       height={size}
-      style={{ borderRadius: 8, objectFit: 'cover', background: '#eee' }}
+      className="face-thumb"
+      style={{ width: size, height: size }}
     />
   ) : (
-    <div style={{ width: size, height: size, borderRadius: 8, background: '#eee' }} />
+    <div className="face-thumb face-thumb--empty" style={{ width: size, height: size }} />
   )
 }
 
@@ -86,10 +90,15 @@ export function FacesPage() {
   const load = useCallback(
     async (cursor: string, append: boolean) => {
       setLoading(true)
-      const r = await facesApi.list({ status: status || undefined, q: q.trim() || undefined, before_id: cursor || undefined })
+      const r = await facesApi.list({
+        status: status || undefined,
+        q: q.trim() || undefined,
+        before_id: cursor || undefined,
+      })
       setLoading(false)
       if (!r.ok) {
         setError(r.message)
+        if (!append) setItems([])
         return
       }
       setError('')
@@ -104,95 +113,95 @@ export function FacesPage() {
     return () => clearTimeout(t)
   }, [load])
 
+  const emptyHint = useMemo(() => {
+    if (status === FACE_STATUS.review) return 'No faces waiting for review. Clean captures verify themselves.'
+    if (status === FACE_STATUS.duplicate) return 'No duplicate-face flags right now.'
+    if (status === 0) return 'No face records yet. They appear when someone submits verification.'
+    return `No ${faceStatusLabel[status]?.toLowerCase() || ''} faces.`
+  }, [status])
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+    <div className="faces-page">
       <div className="page-head">
         <h1>Face verification</h1>
         <p>
-          Clean captures verify automatically. This queue is only what the engine could not decide: lookalike
-          matches, duplicate faces and low-confidence captures.
+          Review lookalike matches and flagged captures. Verified faces are account-level — one face, many
+          roles — and stay off until you flip Settings → Face verification.
         </p>
       </div>
       {error ? <div className="err-banner">{error}</div> : null}
       {ok ? <div className="ok-banner">{ok}</div> : null}
+
       <Card>
-        <div className="org-toolbar">
-          <div className="chip-row" style={{ marginTop: 0 }}>
+        <div className="faces-toolbar">
+          <div className="faces-tabs" role="tablist">
             {TABS.map((t) => (
               <button
                 key={t.value}
                 type="button"
-                className="chip"
+                role="tab"
+                aria-selected={status === t.value}
+                className={`faces-tab${status === t.value ? ' faces-tab--on' : ''}`}
                 onClick={() => setStatus(t.value)}
-                style={{
-                  cursor: 'pointer',
-                  border: status === t.value ? '1px solid #4f46e5' : '1px solid transparent',
-                  fontWeight: status === t.value ? 700 : 400,
-                }}
               >
                 {t.label}
               </button>
             ))}
           </div>
-          <div className="org-toolbar-grow">
+          <div className="faces-search">
             <Field label="Search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Username prefix" />
           </div>
         </div>
+
         {loading && items.length === 0 ? (
           <PageLoader label="Loading faces…" />
         ) : items.length === 0 ? (
-          <p className="muted" style={{ marginTop: 16 }}>
-            Nothing here — clean captures verify themselves.
-          </p>
-        ) : (
-          <div className="table-wrap" style={{ marginTop: 16 }}>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th></th>
-                  <th>Account</th>
-                  <th>Status</th>
-                  <th>Quality</th>
-                  <th>Nearby faces</th>
-                  <th>Submitted</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((f) => (
-                  <tr key={f.id}>
-                    <td>
-                      <FaceThumb userId={f.user_id} />
-                    </td>
-                    <td>
-                      <Link to={`/users/${f.user_id}`}>{f.full_name || `@${f.username || f.user_id}`}</Link>
-                      <div className="muted">@{f.username || f.user_id}</div>
-                    </td>
-                    <td>
-                      <FacePill status={f.status} />
-                    </td>
-                    <td>{(f.quality * 100).toFixed(0)}%</td>
-                    <td>
-                      {f.matches?.length ? (
-                        <span className="muted">
-                          {f.matches.length} · best {(Math.max(...f.matches.map((m) => m.score)) * 100).toFixed(0)}%
-                        </span>
-                      ) : (
-                        <span className="muted">—</span>
-                      )}
-                    </td>
-                    <td>{when(f.created_at)}</td>
-                    <td>
-                      <Button size="sm" variant="secondary" onClick={() => setOpen(f)}>
-                        Review
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="faces-empty">
+            <strong>Nothing in this queue</strong>
+            <p className="muted">{emptyHint}</p>
           </div>
+        ) : (
+          <ul className="faces-list">
+            {items.map((f) => {
+              const matches = parseMatches(f.matches)
+              const best = bestScore(matches)
+              return (
+                <li key={f.id} className="faces-row">
+                  <FaceThumb userId={f.user_id} size={64} />
+                  <div className="faces-row-main">
+                    <div className="faces-row-top">
+                      <Link className="faces-name" to={`/users/${f.user_id}`}>
+                        {f.full_name || `@${f.username || f.user_id}`}
+                      </Link>
+                      <FacePill status={f.status} />
+                    </div>
+                    <div className="faces-row-meta muted">
+                      <span>@{f.username || f.user_id}</span>
+                      <span>·</span>
+                      <span>Quality {(f.quality * 100).toFixed(0)}%</span>
+                      {best != null ? (
+                        <>
+                          <span>·</span>
+                          <span>
+                            {matches.length} nearby · best {(best * 100).toFixed(0)}%
+                          </span>
+                        </>
+                      ) : null}
+                      <span>·</span>
+                      <span>{when(f.created_at)}</span>
+                    </div>
+                  </div>
+                  <div className="faces-row-actions">
+                    <Button size="sm" variant="secondary" onClick={() => setOpen(f)}>
+                      Review
+                    </Button>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
         )}
+
         {next ? (
           <div className="form-actions" style={{ marginTop: 12 }}>
             <Button variant="secondary" loading={loading} onClick={() => void load(next, true)}>
@@ -201,6 +210,7 @@ export function FacesPage() {
           </div>
         ) : null}
       </Card>
+
       {open ? (
         <ReviewDrawer
           f={open}
@@ -222,6 +232,7 @@ function ReviewDrawer({ f, onClose, onDone }: { f: FaceIdentity; onClose: () => 
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [needForce, setNeedForce] = useState(false)
+  const matches = parseMatches(f.matches)
 
   useEffect(() => {
     let alive = true
@@ -242,8 +253,6 @@ function ReviewDrawer({ f, onClose, onDone }: { f: FaceIdentity; onClose: () => 
     const r = kind === 'approve' ? await facesApi.approve(f.user_id, force) : await facesApi.reject(f.user_id)
     setBusy('')
     if (!r.ok) {
-      // The approval-time recheck found another verified account with this
-      // face; approving now needs an explicit override.
       if (r.code === 'face_duplicate') {
         setNeedForce(true)
         setError(r.message)
@@ -258,48 +267,56 @@ function ReviewDrawer({ f, onClose, onDone }: { f: FaceIdentity; onClose: () => 
   return (
     <Drawer title={`@${f.username || f.user_id}`} onClose={onClose}>
       {error ? <div className="err-banner">{error}</div> : null}
-      <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
+      <div className="face-review-hero">
         {full ? (
-          <img src={full} alt="" style={{ width: 180, borderRadius: 12, objectFit: 'cover' }} />
+          <img src={full} alt="" className="face-review-photo" />
         ) : (
-          <div style={{ width: 180, height: 180, borderRadius: 12, background: '#eee' }} />
+          <div className="face-review-photo face-review-photo--empty" />
         )}
         <div>
           <p style={{ margin: 0 }}>
             <FacePill status={f.status} /> · quality {(f.quality * 100).toFixed(0)}%
           </p>
-          <p className="muted" style={{ margin: '6px 0 0' }}>
-            Model {f.model_version} · submitted {when(f.created_at)}
+          <p className="muted" style={{ margin: '8px 0 0' }}>
+            Model {f.model_version || '—'} · submitted {when(f.created_at)}
           </p>
-          <p style={{ margin: '6px 0 0' }}>
+          <p style={{ margin: '8px 0 0' }}>
             <Link to={`/users/${f.user_id}`}>Open account</Link>
           </p>
         </div>
       </div>
-      {f.matches?.length ? (
-        <div>
-          <div style={{ fontSize: 13, fontWeight: 700, margin: '12px 0 6px' }}>Similar faces</div>
-          {f.matches.map((m) => (
-            <p key={m.user_id} style={{ margin: '2px 0' }}>
-              <Link to={`/users/${m.user_id}`}>User {m.user_id}</Link>{' '}
-              <span className="muted">
-                · {(m.score * 100).toFixed(0)}% similar · {faceStatusLabel[m.status] || m.status}
-              </span>
-            </p>
-          ))}
+
+      {matches.length ? (
+        <div className="face-review-block">
+          <div className="face-review-label">Similar faces</div>
+          <ul className="face-match-list">
+            {matches.map((m) => (
+              <li key={m.user_id}>
+                <Link to={`/users/${m.user_id}`}>User {m.user_id}</Link>
+                <span className="muted">
+                  {' '}
+                  · {(m.score * 100).toFixed(0)}% · {faceStatusLabel[m.status] || m.status}
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
       ) : null}
+
       {attempts.length ? (
-        <div>
-          <div style={{ fontSize: 13, fontWeight: 700, margin: '12px 0 6px' }}>Recent attempts</div>
-          {attempts.slice(0, 8).map((a) => (
-            <p key={a.id} style={{ margin: '2px 0' }} className="muted">
-              {when(a.created_at)} · {a.outcome || 'processing'}
-              {a.reason ? ` — ${a.reason}` : ''}
-            </p>
-          ))}
+        <div className="face-review-block">
+          <div className="face-review-label">Recent attempts</div>
+          <ul className="face-attempt-list">
+            {attempts.slice(0, 8).map((a) => (
+              <li key={a.id} className="muted">
+                {when(a.created_at)} · {a.outcome || 'processing'}
+                {a.reason ? ` — ${a.reason}` : ''}
+              </li>
+            ))}
+          </ul>
         </div>
       ) : null}
+
       <div className="form-actions">
         {needForce ? (
           <Button variant="danger" loading={busy === 'approve'} onClick={() => void act('approve', true)}>
