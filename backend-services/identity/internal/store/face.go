@@ -327,9 +327,10 @@ func (s *Store) ListFaceIdentities(ctx context.Context, f FaceListFilter) ([]Fac
 		`SELECT fi.id, fi.user_id, fi.model_version, fi.image_key, fi.thumb_key,
 		        fi.status, fi.quality, COALESCE(fi.matches, '[]'::jsonb)::text,
 		        fi.device_id, fi.verified_by, fi.created_at, fi.updated_at,
-		        COALESCE(u.username::text, ''), COALESCE(u.full_name, '')
+		        COALESCE(u.username::text, ''), COALESCE(p.full_name, '')
 		 FROM face_identities fi
 		 LEFT JOIN users u ON u.id = fi.user_id
+		 LEFT JOIN profiles p ON p.user_id = fi.user_id
 		 WHERE `+strings.Join(where, " AND ")+`
 		 ORDER BY fi.id DESC
 		 LIMIT $`+strconv.Itoa(n), args...)
