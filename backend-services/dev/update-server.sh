@@ -242,43 +242,8 @@ if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; 
 fi
 echo "    $(ffmpeg -version 2>/dev/null | head -n1 || echo 'ffmpeg: NOT INSTALLED — uploads will queue until it is')"
 
-# ─── face: pgvector + sidecar (xani-face) ────────────────────────────────────
-# Migration 00067 needs the vector extension. On Ubuntu 24.04 only postgres
-# can CREATE EXTENSION (not trusted for the app role). install.sh is
-# idempotent: venv + model pins + systemd on 127.0.0.1:7810.
-PG_PORT="${PG_PORT:-5432}"
-DB_NAME="${DB_NAME:-xani}"
-if ! dpkg -s postgresql-16-pgvector >/dev/null 2>&1; then
-  echo "==> installing postgresql-16-pgvector"
-  DEBIAN_FRONTEND=noninteractive apt-get update -qq
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql-16-pgvector
-fi
-if sudo -u postgres psql -p "$PG_PORT" -d "$DB_NAME" -tAc "SELECT 1 FROM pg_extension WHERE extname='vector'" 2>/dev/null | grep -q 1; then
-  echo "==> pgvector already enabled on ${DB_NAME}"
-else
-  echo "==> CREATE EXTENSION vector on ${DB_NAME}"
-  sudo -u postgres psql -p "$PG_PORT" -d "$DB_NAME" -c "CREATE EXTENSION IF NOT EXISTS vector;"
-fi
-
 ensure_env "FACE_SVC_URL" "http://127.0.0.1:7810"
 ensure_env "FACE_WORKERS" "3"
-
-FACE_INSTALL="${APP_DIR}/face/install.sh"
-SKIP_FACE="${SKIP_FACE:-0}"
-if [ "$SKIP_FACE" = "1" ]; then
-  echo "==> face sidecar skipped (SKIP_FACE=1)"
-elif [ ! -f "$FACE_INSTALL" ]; then
-  echo "WARN: ${FACE_INSTALL} missing — face verify will stay pending until install." >&2
-else
-  echo "==> face sidecar (install.sh)"
-  FACE_DIR="${APP_DIR}/face" bash "$FACE_INSTALL"
-  if curl -fsS --max-time 5 "http://127.0.0.1:7810/healthz" >/dev/null 2>&1; then
-    echo "    xani-face healthy"
-  else
-    echo "WARN: xani-face healthz failed — identity will fail-closed (pending review)." >&2
-    journalctl -u xani-face -n 30 --no-pager >&2 || true
-  fi
-fi
 
 set -a
 # shellcheck disable=SC1090
@@ -378,11 +343,48 @@ else
   echo "WARN: nginx config is invalid; not reloading." >&2
 fi
 
-# ─── 3) migrations ───────────────────────────────────────────────────────────
+# ─── 3) pgvector + face sidecar (must run before migrate 00067) ──────────────
+# "extension vector is not available" = OS package missing. Ubuntu 24.04:
+# postgresql-16-pgvector. Only the postgres OS user can CREATE EXTENSION on
+# noble (not trusted for the app role); migration IF NOT EXISTS then no-ops.
+PG_PORT="${PG_PORT:-5432}"
+DB_NAME="${DB_NAME:-xani}"
+echo "==> pgvector"
+if ! dpkg -s postgresql-16-pgvector >/dev/null 2>&1; then
+  echo "    installing postgresql-16-pgvector"
+  DEBIAN_FRONTEND=noninteractive apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql-16-pgvector \
+    || { echo "ERROR: apt install postgresql-16-pgvector failed. Enable universe:  sudo add-apt-repository universe && apt-get update" >&2; exit 1; }
+fi
+if ! sudo -u postgres psql -p "$PG_PORT" -d "$DB_NAME" -tAc "SELECT 1 FROM pg_available_extensions WHERE name='vector'" 2>/dev/null | grep -q 1; then
+  echo "ERROR: package installed but extension 'vector' is not available to Postgres. Check: dpkg -L postgresql-16-pgvector" >&2
+  exit 1
+fi
+sudo -u postgres psql -p "$PG_PORT" -d "$DB_NAME" -c "CREATE EXTENSION IF NOT EXISTS vector;"
+echo "    vector extension ready on ${DB_NAME}"
+
+FACE_INSTALL="${APP_DIR}/face/install.sh"
+SKIP_FACE="${SKIP_FACE:-0}"
+if [ "$SKIP_FACE" = "1" ]; then
+  echo "==> face sidecar skipped (SKIP_FACE=1)"
+elif [ ! -f "$FACE_INSTALL" ]; then
+  echo "WARN: ${FACE_INSTALL} missing — face verify will stay pending until install." >&2
+else
+  echo "==> face sidecar (install.sh)"
+  FACE_DIR="${APP_DIR}/face" bash "$FACE_INSTALL"
+  if curl -fsS --max-time 5 "http://127.0.0.1:7810/healthz" >/dev/null 2>&1; then
+    echo "    xani-face healthy"
+  else
+    echo "WARN: xani-face healthz failed — identity will fail-closed (pending review)." >&2
+    journalctl -u xani-face -n 30 --no-pager >&2 || true
+  fi
+fi
+
+# ─── 4) migrations ───────────────────────────────────────────────────────────
 echo "==> migrate"
 (cd "$APP_DIR/identity" && go run ./cmd/identity migrate)
 
-# ─── 4) build (atomic) ───────────────────────────────────────────────────────
+# ─── 5) build (atomic) ───────────────────────────────────────────────────────
 echo "==> build"
 (cd "$APP_DIR/identity" && go build -o "$APP_DIR/identity-server.new" ./cmd/identity)
 mv -f "$APP_DIR/identity-server.new" "$APP_DIR/identity-server"
@@ -405,7 +407,7 @@ exec bash "${DEPLOY_SCRIPT}" "\$@"
 EOF
 chmod 755 "$INSTALL_BIN"
 
-# ─── 5) restart + health ─────────────────────────────────────────────────────
+# ─── 6) restart + health ─────────────────────────────────────────────────────
 echo "==> restart ${SERVICE}"
 systemctl daemon-reload
 systemctl restart "$SERVICE"
@@ -462,7 +464,7 @@ if [ "$IDENTITY_OK" != "1" ]; then
   exit 1
 fi
 
-# ─── 6) admin-web: build + reload ────────────────────────────────────────────
+# ─── 7) admin-web: build + reload ────────────────────────────────────────────
 # Static SPA under client-apps/admin-web/dist. Nginx already serves it when
 # install-admin.sh ran once; we only rebuild and reload (skip certbot).
 ADMIN_WEB="${GIT_ROOT}/client-apps/admin-web"
