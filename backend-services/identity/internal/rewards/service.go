@@ -10,6 +10,8 @@ package rewards
 
 import (
 	"context"
+	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -60,8 +62,12 @@ type Metrics struct {
 	LateIssues                                                      atomic.Int64 // issue delay > RealtimeSLAms
 	WorstIssueDelayMs, LastSweepMs, LastEventLagMs                  atomic.Int64
 	LastEventID                                                     atomic.Int64
-	ByState                                                         sync.Map // state → *atomic.Int64
-	BySource                                                        sync.Map // source|asset → *atomic.Int64
+	// Gift-level ladder, snapshot path and audit (migration 00069).
+	ProgressSnapshotHit, ProgressSnapshotMiss, ProgressPushes atomic.Int64
+	ReconcileCandidates, Purged                                atomic.Int64
+	ByState                                                    sync.Map // state → *atomic.Int64
+	BySource                                                   sync.Map // source|asset → *atomic.Int64
+	ByTier                                                     sync.Map // tier kind | block reason → *atomic.Int64
 }
 
 func (m *Metrics) count(mp *sync.Map, k string) {
@@ -111,11 +117,17 @@ type counter struct{ a *atomic.Int64 }
 
 func (c counter) Inc() { c.a.Add(1) }
 
+type tierVec struct{ m *Metrics }
+
+func (v tierVec) WithLabelValues(k string) labelled { return labelled{m: v.m, mp: &v.m.ByTier, key: k} }
+
 type metricsView struct {
-	thresholds stateVec
-	issued     sourceVec
-	issueDelay delayObs
-	duplicates counter
+	thresholds   stateVec
+	issued       sourceVec
+	issueDelay   delayObs
+	duplicates   counter
+	tierResolved tierVec // key: tier kind
+	tierBlocked  tierVec // key: block reason
 }
 
 // Service is the reward engine.
@@ -136,6 +148,12 @@ type Service struct {
 	m       Metrics
 	metrics metricsView
 
+	// Realtime progress dedupe: last pushed snapshot hash per (user, campaign).
+	lastProgress  sync.Map
+	lastProgressN atomic.Int64
+	// lastDeepDay: business day (unix of its date) of the last deep reconcile.
+	lastDeepDay atomic.Int64
+
 	startedAt time.Time
 }
 
@@ -147,6 +165,7 @@ func New(ctx context.Context, d Deps) (*Service, error) {
 	}
 	s.metrics = metricsView{
 		thresholds: stateVec{&s.m}, issued: sourceVec{&s.m}, issueDelay: delayObs{&s.m}, duplicates: counter{&s.m.Duplicates},
+		tierResolved: tierVec{&s.m}, tierBlocked: tierVec{&s.m},
 	}
 	size := d.Settings.Int(KeyHintChannelSize, 10000)
 	if size < 256 {
@@ -221,6 +240,61 @@ func (s *Service) GiftTx(now time.Time) (time.Time, int, time.Duration) {
 // reward day, week, month and displayed timestamp follows it.
 func (s *Service) Calendar() livetime.Calendar { return s.time.Calendar() }
 
+// progressPusher is the optional realtime side of a Notifier (HubNotifier
+// has it; tests and headless deployments need not).
+type progressPusher interface {
+	Progress(userID int64, revision int64, status any)
+}
+
+// pushProgress sends a changed campaign snapshot to a live user's hub
+// stream. The snapshot is hashed without its timestamps so a pass that
+// changed nothing visible (same level, same hour, same reason) is not
+// pushed; the per-user last hash lives in a bounded map (hosts live now).
+func (s *Service) pushProgress(userID int64, st CampaignStatus) {
+	p, ok := s.notifier.(progressPusher)
+	if !ok {
+		return
+	}
+	key := progressKey{userID, st.CampaignID}
+	h := progressHash(st)
+	if prev, seen := s.lastProgress.Load(key); seen && prev.(uint64) == h {
+		return
+	}
+	s.lastProgress.Store(key, h)
+	if n := s.lastProgressN.Add(1); n > progressHashCap {
+		// Bounded: drop the whole map rather than grow. The only cost is one
+		// extra push per live host after the reset.
+		s.lastProgress.Range(func(k, _ any) bool { s.lastProgress.Delete(k); return true })
+		s.lastProgressN.Store(0)
+	}
+	s.m.ProgressPushes.Add(1)
+	p.Progress(userID, st.Revision, st)
+}
+
+type progressKey struct{ user, campaign int64 }
+
+// progressHashCap bounds the dedupe map (~32 B per entry).
+const progressHashCap = 1 << 20
+
+// progressHash covers what the HUD renders; computed_at / revision /
+// next_due_at are excluded so time passing alone does not push.
+func progressHash(st CampaignStatus) uint64 {
+	h := fnv.New64a()
+	w := func(parts ...any) {
+		for _, p := range parts {
+			fmt.Fprint(h, p, '|')
+		}
+	}
+	w(st.Eligible, st.Reason, st.NextMs, st.NextAmount, st.NextAsset, st.Count, len(st.Pending), st.Stale)
+	for _, p := range st.Pending {
+		w(p.ThresholdMs, p.Status, p.Reason)
+	}
+	if l := st.Ladder; l != nil {
+		w(l.TierKey, l.Rate, l.ReceivedCoins, l.RemainingCoins, l.HoursPaidToday, l.TodayTotal, l.Unlocked, l.NewHost)
+	}
+	return h.Sum64()
+}
+
 // Run starts every worker and blocks until ctx is done.
 func (s *Service) Run(ctx context.Context) {
 	var wg sync.WaitGroup
@@ -245,6 +319,7 @@ func (s *Service) Run(ctx context.Context) {
 	run("outbox", s.runOutbox)
 	run("reconcile", s.runReconcile)
 	run("repair", s.runRepair)
+	run("purge", s.runPurge)
 	run("reload", s.runReload)
 	wg.Wait()
 }

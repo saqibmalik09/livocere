@@ -49,6 +49,17 @@ type CampaignView struct {
 	// Floor is the threshold treated as already consumed in this period by
 	// reset_to_level_no (0 = none): levels at or below it are skipped, not owed.
 	Floor int64
+	// Consumed is the highest threshold already paid in this period (incl. Floor).
+	Consumed int64
+	// DayCount is the locked per-day issue counter (paid hours today for a
+	// repeating reward); CapToday the tier's cap when a ladder applies.
+	DayCount  int
+	DayAmount int64
+	// Ladder is the resolved gift-level tier for the next hour (nil = no ladder).
+	Ladder *TierResolution
+	// Received coins in the period and account age, the ladder's inputs.
+	Received   int64
+	AccountAge time.Duration
 }
 
 type target struct {
@@ -328,7 +339,7 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 			view.Pending = append(view.Pending, row)
 			continue
 		}
-		out, err := s.issue(ctx, tx, &prog, row, pv, t.per, ver, reach, state, at, source, cal, paidMax, asOf)
+		out, err := s.issue(ctx, tx, &prog, row, pv, t.per, ver, reach, state, at, source, cal, paidMax, asOf, condCS)
 		if err != nil {
 			return nil, err
 		}
@@ -366,6 +377,11 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 		above = consumedNow
 	}
 	view.Count = prog.TotalCount
+	view.Consumed = consumedNow
+	// Day counter as the HUD will see it: rolled to today when stale.
+	if prog.DayKey != nil && livetime.DayFromDate(*prog.DayKey) == cal.DayOf(at) {
+		view.DayCount, view.DayAmount = prog.DayCount, prog.DayAmount
+	}
 	view.NextMs = v.NextThreshold(above)
 	if view.NextMs > 0 {
 		view.RemainingMs = view.NextMs - ver.Ms
@@ -377,6 +393,8 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 			view.NextDueAt = at.Add(time.Duration(view.RemainingMs) * time.Millisecond)
 		}
 	}
+	view.Eligible, view.Reason, view.Trail = s.eligibleNow(ctx, snap, cs, v, t.per, ver, role, mode, live, view.NextMs, at)
+	s.applyLadder(ctx, cs, v, t.per, role, at, view)
 	var due *time.Time
 	if !view.NextDueAt.IsZero() {
 		d := view.NextDueAt
@@ -386,11 +404,45 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 	if sessionStart, ok := snap.SessionStart[t.per.SessionKey]; ok {
 		sessStart = &sessionStart
 	}
-	if err := s.st.UpsertRewardProgressHint(ctx, t.campaignID, userID, t.per.Key, v.ID, t.per.SessionKey, sessStart, view.NextMs, due, at); err != nil {
+	// The display snapshot rides on the same statement as the hint: one
+	// write per evaluation, read by primary key by the HUD and the roster.
+	status := s.campaignStatus(*view, at)
+	rev, err := s.st.UpsertRewardProgressHint(ctx, t.campaignID, userID, t.per.Key, v.ID, t.per.SessionKey, sessStart, view.NextMs, due, at, jsonb(status))
+	if err != nil {
 		slog.Warn("rewards: progress hint", "user", userID, "err", err)
+	} else if live {
+		status.Revision = rev
+		s.pushProgress(userID, status)
 	}
-	view.Eligible, view.Reason, view.Trail = s.eligibleNow(ctx, snap, cs, v, t.per, ver, role, mode, live, view.NextMs, at)
 	return view, nil
+}
+
+// applyLadder resolves the gift-level tier for the next hour and folds it
+// into the view: amount of the next hour, the reason it would not pay, and
+// the inputs the HUD shows (received coins, hours today / cap). Inputs are
+// the cached snapshot reads; nothing is queried again.
+func (s *Service) applyLadder(ctx context.Context, cs *ConditionSnapshot, v *Policy, per Period, role int16, at time.Time, view *CampaignView) {
+	if v == nil || !v.HasLadder() {
+		return
+	}
+	received, age, err := cs.ladderInputs(ctx, per, at)
+	if err != nil {
+		return
+	}
+	tr := v.resolveRateTier(received, age)
+	view.Ladder, view.Received, view.AccountAge = &tr, received, age
+	if !tr.OK {
+		if view.Eligible {
+			view.Eligible, view.Reason = false, ReasonRateNotUnlocked
+		}
+		view.NextAmount, view.NextAsset = 0, ""
+		return
+	}
+	view.NextAsset, view.NextAmount = tr.Tier.Asset, tierAmount(tr.Tier, role)
+	if tr.Tier.MaxHoursPerDay > 0 && view.DayCount >= tr.Tier.MaxHoursPerDay && view.Eligible {
+		view.Eligible, view.Reason = false, ReasonTierMaxHours
+		view.NextDueAt = time.Time{}
+	}
 }
 
 // resumeFloor applies reset_to_level_no: for a person the campaign has paid
@@ -489,6 +541,7 @@ func (s *Service) dryRunView(ctx context.Context, snap *TimeSnapshot, cs *Condit
 	if view.Floor > consumed {
 		consumed = view.Floor
 	}
+	view.Consumed = consumed
 	above := ver.Ms
 	if consumed > above {
 		above = consumed
@@ -511,14 +564,19 @@ func (s *Service) dryRunView(ctx context.Context, snap *TimeSnapshot, cs *Condit
 		}
 	}
 	if ps, err := s.st.RewardProgressForUser(ctx, snap.UserID); err == nil {
+		today := cs.cal.DayOf(at)
 		for _, p := range ps {
 			if p.CampaignID == v.CampaignID && p.PeriodKey == per.Key {
 				view.Count = p.TotalCount
+				if p.DayKey != nil && livetime.DayFromDate(*p.DayKey) == today {
+					view.DayCount, view.DayAmount = p.DayCount, p.DayAmount
+				}
 			}
 		}
 	}
 	live := snap.Open != nil
 	view.Eligible, view.Reason, view.Trail = s.eligibleNow(ctx, snap, cs, v, per, ver, role, mode, live, view.NextMs, at)
+	s.applyLadder(ctx, cs, v, per, role, at, view)
 	return view, nil
 }
 
@@ -541,14 +599,14 @@ type outcome struct {
 // UPDATE; the threshold row is locked here. paidMax is the highest
 // threshold already paid in this period (including skipped levels); asOf
 // is the instant the row is judged at (the deadline for a late decision).
-func (s *Service) issue(ctx context.Context, tx store.DB, prog *store.RewardProgress, row store.RewardThreshold, v *Policy, per Period, ver Verified, reach Reach, condState json.RawMessage, at time.Time, source string, cal livetime.Calendar, paidMax int64, asOf time.Time) (outcome, error) {
+func (s *Service) issue(ctx context.Context, tx store.DB, prog *store.RewardProgress, row store.RewardThreshold, v *Policy, per Period, ver Verified, reach Reach, condState json.RawMessage, at time.Time, source string, cal livetime.Calendar, paidMax int64, asOf time.Time, cs *ConditionSnapshot) (outcome, error) {
 	// Counters roll over under the lock: no midnight worker.
 	today := cal.DayOf(at)
 	week := cal.WeekOf(today)
 	month := livetime.MonthOf(today)
 	if prog.DayKey == nil || livetime.DayFromDate(*prog.DayKey) != today {
 		d := today.Date()
-		prog.DayKey, prog.DayCount = &d, 0
+		prog.DayKey, prog.DayCount, prog.DayAmount = &d, 0, 0
 	}
 	if prog.WeekKey == nil || livetime.DayFromDate(*prog.WeekKey) != week {
 		w := week.Date()
@@ -631,6 +689,44 @@ func (s *Service) issue(ctx context.Context, tx store.DB, prog *store.RewardProg
 	}
 
 	asset, amount, _ := v.Amount(row.ThresholdMs, reach.Role)
+	ev := map[string]any{
+		"verified_ms": ver.Ms, "required_ms": row.ThresholdMs, "audio_ms": ver.AudioMs, "video_ms": ver.VideoMs,
+		"host_ms": ver.HostMs, "cohost_ms": ver.CohostMs, "historical_ms": ver.HistMs, "session": ver.Session,
+		"reached_at": reach.At.UTC().Format(time.RFC3339Nano), "role": roleName(reach.Role), "mode": modeName(reach.Mode),
+		"mode_rule": v.ModeRule, "time_requirement": v.TimeRequirement, "version_no": v.VersionNo, "period": per.Key,
+		"source": source, "evaluated_at": at.UTC().Format(time.RFC3339Nano),
+	}
+	if v.HasLadder() {
+		// Gift-level ladder: the tier prices this hour and caps the day. The
+		// inputs come from the same cached snapshot the conditions used;
+		// everything needed to replay the decision goes into the evidence.
+		received, age, err := cs.ladderInputs(ctx, per, reach.At)
+		if err != nil {
+			return outcome{}, err
+		}
+		tr := v.resolveRateTier(received, age)
+		if !tr.OK {
+			// Nothing unlocked yet: judged again on the next pass (next
+			// hour, sweeper or hint); the deadline expires it otherwise.
+			s.metrics.tierBlocked.WithLabelValues(ReasonRateNotUnlocked).Inc()
+			return block(ReasonRateNotUnlocked, time.Time{})
+		}
+		if tr.Tier.MaxHoursPerDay > 0 && prog.DayCount >= tr.Tier.MaxHoursPerDay {
+			s.metrics.tierBlocked.WithLabelValues(ReasonTierMaxHours).Inc()
+			return block(ReasonTierMaxHours, cal.End(today))
+		}
+		asset, amount = tr.Tier.Asset, tierAmount(tr.Tier, reach.Role)
+		ev["tier_key"], ev["tier_name"], ev["tier_kind"] = tr.Tier.Key, tr.Tier.Name, tr.Tier.Kind
+		ev["rate"], ev["received_coins"], ev["max_hours_per_day"] = amount, received, tr.Tier.MaxHoursPerDay
+		ev["hour_no_today"] = prog.DayCount + 1
+		if age >= 0 {
+			ev["account_age_days"] = int64(age.Hours() / 24)
+		}
+		if !per.Start.IsZero() {
+			ev["period_start"], ev["period_end"] = per.Start.UTC().Format(time.RFC3339), per.End.UTC().Format(time.RFC3339)
+		}
+		s.metrics.tierResolved.WithLabelValues(tr.Tier.Kind).Inc()
+	}
 	if amount <= 0 || !validAsset(asset) {
 		return block(ReasonRoleNotAllowed, time.Time{})
 	}
@@ -642,13 +738,7 @@ func (s *Service) issue(ctx context.Context, tx store.DB, prog *store.RewardProg
 		}
 	}
 
-	evidence := jsonb(map[string]any{
-		"verified_ms": ver.Ms, "required_ms": row.ThresholdMs, "audio_ms": ver.AudioMs, "video_ms": ver.VideoMs,
-		"host_ms": ver.HostMs, "cohost_ms": ver.CohostMs, "historical_ms": ver.HistMs, "session": ver.Session,
-		"reached_at": reach.At.UTC().Format(time.RFC3339Nano), "role": roleName(reach.Role), "mode": modeName(reach.Mode),
-		"mode_rule": v.ModeRule, "time_requirement": v.TimeRequirement, "version_no": v.VersionNo, "period": per.Key,
-		"source": source, "evaluated_at": at.UTC().Format(time.RFC3339Nano),
-	})
+	evidence := jsonb(ev)
 	var periodStart, periodEnd *time.Time
 	if !per.Start.IsZero() {
 		ps := per.Start
@@ -732,6 +822,7 @@ func (s *Service) issue(ctx context.Context, tx store.DB, prog *store.RewardProg
 	}
 	prog.TotalCount++
 	prog.DayCount++
+	prog.DayAmount += amount
 	prog.WeekCount++
 	prog.MonthCount++
 	prog.LastRewardAt = &at

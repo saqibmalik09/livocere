@@ -2,6 +2,7 @@ package rewards
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -68,6 +69,12 @@ func Render(cal livetime.Calendar, l store.RewardLedgerRow, campaignName string)
 	if l.Role == RoleCohost {
 		role = "co-host"
 	}
+	// Gift-level ladder: the hour's tier is in the evidence (no extra read).
+	tier := evidenceString(l.Evidence, "tier_name")
+	what := fmtDur(l.RequiredMs) + " of " + role + " time"
+	if tier != "" {
+		what = fmt.Sprintf("%s paid hour at %s", ordinalHour(l), tier)
+	}
 	switch l.EntryKind {
 	case EntryReversal:
 		msg.Title = "Reward reversed"
@@ -76,37 +83,44 @@ func Render(cal livetime.Calendar, l store.RewardLedgerRow, campaignName string)
 	case EntryManual:
 		msg.Title = "Reward added"
 		msg.Body = fmt.Sprintf("You received %s (%s).", amt, campaignName)
-		msg.StatusLabel = "Added"
+		msg.StatusLabel = "Added to wallet"
 	default:
 		switch st {
 		case "added":
 			msg.Title = fmt.Sprintf("+%s", amt)
-			msg.Body = fmt.Sprintf("%s of %s time on %s — %s added at %s.", fmtDur(l.RequiredMs), role, day, amt, msg.AddedAt)
-			msg.StatusLabel = "Added"
+			msg.Body = fmt.Sprintf("%s on %s — %s added at %s.", what, day, amt, msg.AddedAt)
+			msg.StatusLabel = "Added to wallet"
 		case "claimable":
 			msg.Title = fmt.Sprintf("%s ready to claim", amt)
-			msg.Body = fmt.Sprintf("%s of %s time on %s — tap to claim.", fmtDur(l.RequiredMs), role, day)
-			msg.StatusLabel = "Claimable"
+			msg.Body = fmt.Sprintf("%s on %s — tap to claim.", what, day)
+			msg.StatusLabel = "Waiting to claim"
 		case "claimed":
 			msg.Title = fmt.Sprintf("+%s", amt)
-			msg.Body = fmt.Sprintf("%s of %s time on %s — claimed.", fmtDur(l.RequiredMs), role, day)
+			msg.Body = fmt.Sprintf("%s on %s — claimed.", what, day)
 			msg.StatusLabel = "Claimed"
 		case "expired":
 			msg.Title = fmt.Sprintf("%s expired", amt)
-			msg.Body = fmt.Sprintf("The claim window for %s of %s time on %s closed.", fmtDur(l.RequiredMs), role, day)
+			msg.Body = fmt.Sprintf("The claim window for %s on %s closed.", what, day)
 			msg.StatusLabel = "Expired"
 		case "cancelled":
 			msg.Title = "Reward cancelled"
-			msg.Body = fmt.Sprintf("%s for %s on %s was cancelled.", amt, fmtDur(l.RequiredMs), day)
+			msg.Body = fmt.Sprintf("%s for %s on %s was cancelled.", amt, what, day)
 			msg.StatusLabel = "Cancelled"
 		default:
 			msg.Title = fmt.Sprintf("%s earned", amt)
-			msg.Body = fmt.Sprintf("%s of %s time on %s — being added.", fmtDur(l.RequiredMs), role, day)
-			msg.StatusLabel = "Pending"
+			msg.Body = fmt.Sprintf("%s on %s — being added.", what, day)
+			msg.StatusLabel = "Pending — being added"
 		}
 	}
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Campaign: %s\n", campaignName)
+	if tier != "" {
+		fmt.Fprintf(&sb, "Level: %s · %s per hour", tier, fmtAmount(l.Asset, evidenceInt(l.Evidence, "rate")))
+		if rc := evidenceInt(l.Evidence, "received_coins"); rc > 0 {
+			fmt.Fprintf(&sb, " · %d coins received this period", rc)
+		}
+		sb.WriteString("\n")
+	}
 	fmt.Fprintf(&sb, "Reward day: %s (%s)\n", day, cal.Loc)
 	fmt.Fprintf(&sb, "Required: %s · Verified: %s\n", fmtDur(l.RequiredMs), fmtDur(l.VerifiedMs))
 	if !l.ThresholdReachedAt.IsZero() {
@@ -127,6 +141,54 @@ func Render(cal livetime.Calendar, l store.RewardLedgerRow, campaignName string)
 	}
 	msg.Detail = strings.TrimRight(sb.String(), "\n")
 	return msg
+}
+
+// evidenceString / evidenceInt read one key of a ledger row's evidence
+// without a struct per shape; missing = zero.
+func evidenceString(raw []byte, key string) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return ""
+	}
+	var s string
+	_ = json.Unmarshal(m[key], &s)
+	return s
+}
+
+func evidenceInt(raw []byte, key string) int64 {
+	if len(raw) == 0 {
+		return 0
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return 0
+	}
+	var n int64
+	_ = json.Unmarshal(m[key], &n)
+	return n
+}
+
+// ordinalHour words the hour index of a ladder payout ("2nd" of the day
+// when the evidence knows it, otherwise the hour number in the period).
+func ordinalHour(l store.RewardLedgerRow) string {
+	n := evidenceInt(l.Evidence, "hour_no_today")
+	if n <= 0 {
+		n = int64(l.LevelNo)
+	}
+	suffix := "th"
+	switch {
+	case n%100 >= 11 && n%100 <= 13:
+	case n%10 == 1:
+		suffix = "st"
+	case n%10 == 2:
+		suffix = "nd"
+	case n%10 == 3:
+		suffix = "rd"
+	}
+	return fmt.Sprintf("%d%s", n, suffix)
 }
 
 // notify delivers one outbox row.

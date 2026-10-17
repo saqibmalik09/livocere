@@ -86,12 +86,19 @@ func (h *handlers) myRewardHistory(w http.ResponseWriter, r *http.Request, p pri
 		httpx.WriteError(w, err)
 		return
 	}
+	// A user's own history is bounded to reward.history_max_days (40 by
+	// default): the keyset page never walks older than that.
+	floor := h.rewards.HistoryFloor(now)
+	if f.From.IsZero() || f.From.Before(floor) {
+		f.From = floor
+	}
 	page, err := h.rewards.UserHistory(r.Context(), p.UserID, now, f)
 	if err != nil {
 		rewardErr(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"days": page.Days, "cursor": page.Cursor, "calendar": h.rewards.CalendarInfo(now)})
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"days": page.Days, "cursor": page.Cursor, "calendar": h.rewards.CalendarInfo(now),
+		"history_days": h.rewards.HistoryMaxDays()})
 }
 
 // myRewardDetail: GET /v1/me/rewards/{id}
@@ -136,7 +143,9 @@ func (h *handlers) myRewardEligibility(w http.ResponseWriter, r *http.Request, p
 	case "video":
 		mode = rewards.ModeVideo
 	}
-	el, err := h.rewards.UserEligibilityAs(r.Context(), p.UserID, time.Now(), role, mode)
+	// Live users read the stored snapshot (primary-key probes, no
+	// re-evaluation on the request path); the pre-live sheet dry-runs.
+	el, err := h.rewards.UserProgress(r.Context(), p.UserID, time.Now(), role, mode)
 	if err != nil {
 		rewardErr(w, err)
 		return
@@ -296,15 +305,24 @@ func (h *handlers) adminRewardSearch(w http.ResponseWriter, r *http.Request, _ p
 		return
 	}
 	now := time.Now()
+	briefs, _ := h.rewards.LevelBriefs(r.Context(), ids, now)
 	out := make([]map[string]any, 0, len(hits))
 	for _, hit := range hits {
 		j := modHitJSON(hit)
 		if sum, err := h.rewards.UserSummary(r.Context(), hit.ID, now, "month", "", ""); err == nil {
 			j["month"] = map[string]any{"added": sum.Added, "live_ms": sum.LiveMs, "count": sum.Count}
 		}
+		j["levels"] = levelBriefsJSON(briefs[hit.ID])
 		out = append(out, j)
 	}
 	httpx.WriteList(w, "OK", out, "")
+}
+
+func levelBriefsJSON(b []rewards.LevelBrief) []rewards.LevelBrief {
+	if b == nil {
+		return []rewards.LevelBrief{}
+	}
+	return b
 }
 
 // adminRewardUser: GET /v1/admin/rewards/users/{id}?range&from&to — the
@@ -342,7 +360,16 @@ func (h *handlers) adminRewardUser(w http.ResponseWriter, r *http.Request, _ pri
 	for _, x := range resets {
 		rs = append(rs, timeResetJSON(x))
 	}
-	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"user": person, "explain": ex, "summary": sum, "time": timeNow, "enabled": h.rewards.Enabled(), "resets": rs})
+	// Open checks for this host (wrong tier, missing hour, over limit, …)
+	// so a wrongly paid or missed reward is on the host's own page.
+	checks := make([]map[string]any, 0, 8)
+	if rows, err := h.store.RewardFindingsFiltered(r.Context(), store.RewardFindingFilter{UserID: id, Limit: 50}); err == nil {
+		for _, f := range rows {
+			checks = append(checks, rewardFindingJSON(f))
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"user": person, "explain": ex, "summary": sum, "time": timeNow, "enabled": h.rewards.Enabled(), "resets": rs,
+		"checks": checks, "history_days": h.rewards.HistoryMaxDays()})
 }
 
 // adminRewardRoster: GET /v1/admin/rewards/roster?day=YYYY-MM-DD — everyone
@@ -366,12 +393,16 @@ func (h *handlers) adminRewardRoster(w http.ResponseWriter, r *http.Request, _ p
 	for _, hit := range hits {
 		byID[hit.ID] = hit
 	}
+	// Level / next-payout column from the stored snapshots: one batch per
+	// campaign, never an evaluation per row.
+	briefs, _ := h.rewards.LevelBriefs(r.Context(), ids, time.Now())
 	items := make([]map[string]any, 0, len(res.Entries))
 	for _, e := range res.Entries {
 		j := rosterEntryJSON(e)
 		if hit, ok := byID[e.UserID]; ok {
 			j["user"] = modHitJSON(hit)
 		}
+		j["levels"] = levelBriefsJSON(briefs[e.UserID])
 		items = append(items, j)
 	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
@@ -691,7 +722,10 @@ type versionInput struct {
 	CycleEveryDays   int     `json:"cycle_every_days"`
 	CycleAnchor      string  `json:"cycle_anchor"`
 	ResetToLevelNo   int     `json:"reset_to_level_no"`
-	Levels           []struct {
+	// RateTiers: optional gift-level ladder for repeating rewards (see
+	// rewards.RateTier). Absent / null = plain repeating reward.
+	RateTiers json.RawMessage `json:"rate_tiers"`
+	Levels    []struct {
 		ThresholdMs  int64  `json:"threshold_ms"`
 		Asset        string `json:"asset"`
 		Amount       int64  `json:"amount"`
@@ -744,7 +778,7 @@ func (in versionInput) toStore(campaignID int64) store.RewardVersion {
 		NotifyPush: in.NotifyPush, NotifyNotice: in.NotifyNotice, NotifyLiveToast: in.NotifyLiveToast, NotifyTitle: in.NotifyTitle,
 		NotifyBody: in.NotifyBody, Conditions: in.Conditions, EditorSnapshot: in.EditorSnapshot, Note: in.Note,
 		CycleWeekdays: in.CycleWeekdays, CycleDaysOfMonth: in.CycleDaysOfMonth, CycleEveryDays: in.CycleEveryDays,
-		CycleAnchor: dayLabel(in.CycleAnchor), ResetToLevelNo: in.ResetToLevelNo,
+		CycleAnchor: dayLabel(in.CycleAnchor), ResetToLevelNo: in.ResetToLevelNo, RateTiers: in.RateTiers,
 	}
 	for _, l := range in.Levels {
 		v.Levels = append(v.Levels, store.RewardLevel{ThresholdMs: l.ThresholdMs, Asset: l.Asset, Amount: l.Amount, AmountCohost: l.AmountCohost, Label: l.Label,
@@ -798,13 +832,20 @@ func versionJSON(v store.RewardVersion) map[string]any {
 		"notify_body": v.NotifyBody, "conditions": rawOrEmpty(v.Conditions), "condition_types": v.ConditionTypes,
 		"editor_snapshot": rawOrEmpty(v.EditorSnapshot), "note": v.Note, "created_at": v.CreatedAt, "levels": levels,
 		"cycle_weekdays": cw, "cycle_days_of_month": cdm, "cycle_every_days": v.CycleEveryDays, "cycle_anchor": dayLabelJSON(v.CycleAnchor),
-		"reset_to_level_no": resetTo,
+		"reset_to_level_no": resetTo, "rate_tiers": rawArrayOrEmpty(v.RateTiers),
 	}
 }
 
 func rawOrEmpty(j json.RawMessage) json.RawMessage {
 	if len(j) == 0 {
 		return json.RawMessage(`{}`)
+	}
+	return j
+}
+
+func rawArrayOrEmpty(j json.RawMessage) json.RawMessage {
+	if len(j) == 0 || string(j) == "null" {
+		return json.RawMessage(`[]`)
 	}
 	return j
 }
@@ -970,15 +1011,21 @@ func (h *handlers) adminRewardFindings(w http.ResponseWriter, r *http.Request, _
 		return
 	}
 	q := r.URL.Query()
-	var userID, before int64
+	f := store.RewardFindingFilter{IncludeResolved: q.Get("resolved") == "1", Kind: q.Get("kind"), PeriodKey: q.Get("period_key"), Limit: queryLimit(r, 50, 200)}
 	if v := q.Get("user_id"); v != "" {
-		userID, _ = strconv.ParseInt(v, 10, 64)
+		f.UserID, _ = strconv.ParseInt(v, 10, 64)
+	}
+	if v := q.Get("campaign_id"); v != "" {
+		f.CampaignID, _ = strconv.ParseInt(v, 10, 64)
+	}
+	if v := q.Get("severity"); v != "" {
+		f.MinSeverity, _ = strconv.Atoi(v)
 	}
 	if v := q.Get("cursor"); v != "" {
-		before, _ = strconv.ParseInt(v, 10, 64)
+		f.BeforeID, _ = strconv.ParseInt(v, 10, 64)
 	}
-	limit := queryLimit(r, 50, 200)
-	rows, err := h.store.RewardFindings(r.Context(), q.Get("resolved") == "1", q.Get("kind"), userID, before, limit)
+	limit := f.Limit
+	rows, err := h.store.RewardFindingsFiltered(r.Context(), f)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return

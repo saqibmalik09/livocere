@@ -2,6 +2,7 @@ package rewards
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
 	"time"
 
@@ -136,22 +137,49 @@ func dayLabel(cal livetime.Calendar, d, today livetime.Day) string {
 	return d.Date().Format("Mon 02 Jan")
 }
 
-// rangeFor maps a range word to business days [from, to].
-func rangeFor(cal livetime.Calendar, now time.Time, rng string, from, to string) (livetime.Day, livetime.Day, string) {
+// HistoryMaxDays is how far back a user's own rewards pages reach
+// (settings `reward.history_max_days`, 40 by default; admin pages are not
+// bounded by it). Storage keeps everything; this bounds the user read.
+func (s *Service) HistoryMaxDays() int {
+	n := s.settings.Int(KeyHistoryMaxDays, 40)
+	if n < 1 {
+		n = 1
+	}
+	if n > 400 {
+		n = 400
+	}
+	return n
+}
+
+// HistoryFloor is the earliest instant a user's own history may start.
+func (s *Service) HistoryFloor(now time.Time) time.Time {
+	cal := s.Calendar()
+	return cal.Start(cal.DayOf(now).AddDays(-(s.HistoryMaxDays() - 1)))
+}
+
+// rangeFor maps a range word to business days [from, to], never earlier
+// than maxDays back.
+func rangeFor(cal livetime.Calendar, now time.Time, rng string, from, to string, maxDays int) (livetime.Day, livetime.Day, string) {
 	today := cal.DayOf(now)
+	floor := today.AddDays(-(maxDays - 1))
+	clamp := func(f, t livetime.Day, label string) (livetime.Day, livetime.Day, string) {
+		if f.Before(floor) {
+			f = floor
+		}
+		return f, t, label
+	}
 	switch rng {
 	case "week":
-		w := cal.WeekOf(today)
-		return w, today, "week"
+		return clamp(cal.WeekOf(today), today, "week")
 	case "month":
-		return livetime.MonthOf(today), today, "month"
+		return clamp(livetime.MonthOf(today), today, "month")
 	case "all":
-		return today.AddDays(-365), today, "all"
+		return clamp(today.AddDays(-365), today, "all")
 	case "custom":
 		f, err1 := livetime.ParseDay(from)
 		t, err2 := livetime.ParseDay(to)
 		if err1 == nil && err2 == nil && !t.Before(f) && t.AddDays(-366).Before(f) {
-			return f, t, "custom"
+			return clamp(f, t, "custom")
 		}
 		return today, today, "today"
 	}
@@ -161,7 +189,7 @@ func rangeFor(cal livetime.Calendar, now time.Time, rng string, from, to string)
 // UserSummary builds the header + per-day rows for one range.
 func (s *Service) UserSummary(ctx context.Context, userID int64, now time.Time, rng, from, to string) (Summary, error) {
 	cal := s.Calendar()
-	f, t, label := rangeFor(cal, now, rng, from, to)
+	f, t, label := rangeFor(cal, now, rng, from, to, s.HistoryMaxDays())
 	today := cal.DayOf(now)
 	out := Summary{Range: label, From: f.String(), To: t.String(),
 		Earned: map[string]int64{}, Added: map[string]int64{}, Claimable: map[string]int64{}, Pending: map[string]int64{}}
@@ -362,6 +390,51 @@ type CampaignStatus struct {
 	Delivery    string      `json:"delivery"`
 	Conditions  []LeafState   `json:"conditions"`
 	Pending     []PendingView `json:"pending"`
+	// Ladder: gift-level ladder state (nil when the campaign has none).
+	Ladder *LadderStatus `json:"ladder,omitempty"`
+	// Snapshot bookkeeping: when this status was computed, its revision,
+	// and whether it is older than reward.progress_stale_sec (a refresh
+	// has been queued; the numbers shown are the last verified ones).
+	ComputedAt time.Time `json:"computed_at"`
+	Revision   int64     `json:"revision,omitempty"`
+	Stale      bool      `json:"stale,omitempty"`
+}
+
+// LadderStatus is the host's position on a gift-level ladder: the level
+// pricing the next hour, the one after it, and the day cap.
+type LadderStatus struct {
+	TierKey       string `json:"tier_key,omitempty"`
+	TierName      string `json:"tier_name,omitempty"`
+	TierKind      string `json:"tier_kind,omitempty"`
+	Rate          int64  `json:"rate"`          // per paid hour, for the current role
+	Asset         string `json:"asset,omitempty"`
+	ReceivedCoins int64  `json:"received_coins"` // in this period, as of computed_at
+	NextTierName  string `json:"next_tier_name,omitempty"`
+	NextTierMin   int64  `json:"next_tier_min,omitempty"`
+	NextTierRate  int64  `json:"next_tier_rate,omitempty"`
+	RemainingCoins int64 `json:"remaining_coins"` // to the next level (0 = top)
+	HoursPaidToday int   `json:"hours_paid_today"`
+	CapHoursToday  int   `json:"cap_hours_today"` // 0 = no cap
+	TodayTotal     int64 `json:"today_total"`      // exact amount paid today in this campaign (progress counter)
+	NewHost        bool  `json:"new_host"`
+	NewHostDaysLeft int  `json:"new_host_days_left,omitempty"`
+	Unlocked       bool  `json:"unlocked"` // false = no level reached yet (RATE_NOT_UNLOCKED)
+	Tiers          []TierView `json:"tiers"`
+}
+
+// TierView is one ladder step as the HUD and the admin page list them.
+type TierView struct {
+	Key            string `json:"key"`
+	Name           string `json:"name"`
+	Kind           string `json:"kind"`
+	MinReceived    int64  `json:"min_received"`
+	NewHostDays    int    `json:"new_host_days,omitempty"`
+	Amount         int64  `json:"amount"`
+	AmountCohost   *int64 `json:"amount_cohost,omitempty"`
+	Asset          string `json:"asset"`
+	MaxHoursPerDay int    `json:"max_hours_per_day"`
+	Current        bool   `json:"current"`
+	Reached        bool   `json:"reached"`
 }
 
 type LevelView struct {
@@ -399,54 +472,11 @@ func (s *Service) UserEligibilityAs(ctx context.Context, userID int64, now time.
 		return Eligibility{}, err
 	}
 	out := Eligibility{Live: res.Live, Counting: res.Counting, Calendar: s.CalendarInfo(res.At), Campaigns: []CampaignStatus{}, Claimable: []ClaimableSummary{}}
-	paid := map[int64]map[string]int64{}
 	for _, c := range res.Campaigns {
 		if c.Version == nil || !c.Version.campaignLive() {
 			continue
 		}
-		cs := CampaignStatus{CampaignID: c.Campaign.ID, Campaign: c.Campaign.Name, PeriodKind: c.Period.Kind, PeriodKey: c.Period.Key,
-			Eligible: c.Eligible, Reason: c.Reason, VerifiedMs: c.Verified.Ms, NextMs: c.NextMs, RemainingMs: c.RemainingMs,
-			NextAmount: c.NextAmount, NextAsset: c.NextAsset, Count: c.Count, MaxTotal: c.MaxTotal, ModeRule: c.Version.ModeRule,
-			Delivery: c.Version.Delivery, Conditions: c.Trail, Roles: []string{}, Levels: []LevelView{}, Pending: []PendingView{}}
-		if cs.Conditions == nil {
-			cs.Conditions = []LeafState{}
-		}
-		if !c.NextDueAt.IsZero() {
-			t := c.NextDueAt
-			cs.NextDueAt = &t
-		}
-		for _, r := range c.Version.EligibleRoles {
-			cs.Roles = append(cs.Roles, roleName(r))
-		}
-		if paid[c.Campaign.ID] == nil {
-			paid[c.Campaign.ID] = map[string]int64{}
-		}
-		consumed, _ := s.st.ConsumedMaxThreshold(ctx, s.st.Pool(), c.Campaign.ID, userID, c.Period.Key)
-		if c.Version.RewardMode == RewardFixedLevels {
-			for _, l := range c.Version.Levels {
-				skipped := c.Floor > 0 && l.ThresholdMs <= c.Floor && consumed < l.ThresholdMs
-				cs.Levels = append(cs.Levels, LevelView{ThresholdMs: l.ThresholdMs, Asset: l.Asset, Amount: l.Amount, AmountCohost: l.AmountCohost,
-					Label: l.Label, Reached: c.Verified.Ms >= l.ThresholdMs, Paid: consumed >= l.ThresholdMs, Skipped: skipped,
-					HasRules: c.Version.LevelCond(l.ThresholdMs) != nil || levelHasSchedule(l) || levelHasCaps(l) || l.RequiresPrevious})
-			}
-		} else {
-			// Show the next three repeating steps.
-			start := consumed
-			for i := 0; i < 3; i++ {
-				th := c.Version.NextThreshold(start)
-				if th == 0 {
-					break
-				}
-				cs.Levels = append(cs.Levels, LevelView{ThresholdMs: th, Asset: c.Version.RepeatAsset, Amount: c.Version.RepeatAmount,
-					AmountCohost: c.Version.RepeatAmountCohost, Reached: c.Verified.Ms >= th})
-				start = th
-			}
-		}
-		for _, p := range c.Pending {
-			cs.Pending = append(cs.Pending, PendingView{ThresholdMs: p.ThresholdMs, Status: p.Status, Reason: p.ReasonCode,
-				ReachedAt: p.FirstReachedAt, NextEvalAt: p.NextEvalAt, Deadline: p.QualificationDeadline})
-		}
-		out.Campaigns = append(out.Campaigns, cs)
+		out.Campaigns = append(out.Campaigns, s.campaignStatus(c, res.At))
 	}
 	sort.Slice(out.Campaigns, func(i, j int) bool { return out.Campaigns[i].CampaignID < out.Campaigns[j].CampaignID })
 	out.Claimable, _ = s.ClaimableNow(ctx, userID, res.At)
@@ -454,6 +484,236 @@ func (s *Service) UserEligibilityAs(ctx context.Context, userID int64, now time.
 		out.Claimable = []ClaimableSummary{}
 	}
 	return out, nil
+}
+
+// UserProgress is the HUD read. For a live user it returns the stored
+// snapshots — one primary-key probe per active campaign on reward_progress,
+// written by the last evaluation — and never re-evaluates on the request
+// path. A snapshot older than reward.progress_stale_sec is returned as is,
+// flagged stale, and one coalesced refresh is queued through the dirty
+// marker. A user who is not live (pre-live sheet), or a campaign that has
+// no snapshot yet, falls back to the dry-run (UserEligibilityAs).
+//
+// The client advances verified_ms / remaining_ms locally from computed_at
+// while `counting`; nothing time-only is a reason to re-evaluate.
+func (s *Service) UserProgress(ctx context.Context, userID int64, now time.Time, assumeRole, assumeMode int16) (Eligibility, error) {
+	open, live, err := s.st.LiveTimeOpenByUser(ctx, s.st.Pool(), userID)
+	if err != nil || !live {
+		if err == nil {
+			s.m.ProgressSnapshotMiss.Add(1)
+		}
+		return s.UserEligibilityAs(ctx, userID, now, assumeRole, assumeMode)
+	}
+	cal := s.Calendar()
+	type want struct {
+		p   *Policy
+		per Period
+	}
+	var (
+		ids  []int64
+		keys []string
+		ws   []want
+	)
+	for _, cid := range s.set.ActiveCampaigns(now) {
+		p := s.set.Current(cid, now)
+		if p == nil || !p.campaignLive() {
+			continue
+		}
+		if p.PeriodKind == PeriodSession {
+			// Session periods are keyed by the open seat; the dry-run knows it.
+			s.m.ProgressSnapshotMiss.Add(1)
+			return s.UserEligibilityAs(ctx, userID, now, assumeRole, assumeMode)
+		}
+		per := periodForPolicy(cal, p, now)
+		ids, keys, ws = append(ids, cid), append(keys, per.Key), append(ws, want{p, per})
+	}
+	views, err := s.st.RewardProgressViews(ctx, userID, ids, keys)
+	if err != nil {
+		return Eligibility{}, err
+	}
+	byKey := make(map[int64]store.RewardProgressView, len(views))
+	for _, v := range views {
+		byKey[v.CampaignID] = v
+	}
+	stale := time.Duration(s.settings.Int(KeyProgressStaleSec, 900)) * time.Second
+	deb := time.Duration(s.settings.Int(KeyDirtyDebounceMs, 2000)) * time.Millisecond
+	end := open.LastSeenAt.Add(time.Duration(open.AllowanceMs) * time.Millisecond)
+	out := Eligibility{Live: true, Counting: !end.Before(now), Calendar: s.CalendarInfo(now), Campaigns: make([]CampaignStatus, 0, len(ws)), Claimable: []ClaimableSummary{}}
+	refresh := false
+	for _, w := range ws {
+		v, ok := byKey[w.p.CampaignID]
+		if !ok || len(v.View) <= 2 || v.LastEvaluatedAt == nil {
+			// No snapshot yet (first pass after going live is in flight).
+			s.m.ProgressSnapshotMiss.Add(1)
+			_ = store.MarkRewardDirty(ctx, s.st.Pool(), userID, DirtyTime, deb)
+			return s.UserEligibilityAs(ctx, userID, now, assumeRole, assumeMode)
+		}
+		var cs CampaignStatus
+		if err := json.Unmarshal(v.View, &cs); err != nil {
+			s.m.ProgressSnapshotMiss.Add(1)
+			return s.UserEligibilityAs(ctx, userID, now, assumeRole, assumeMode)
+		}
+		cs.Revision = v.Revision
+		if now.Sub(*v.LastEvaluatedAt) > stale {
+			cs.Stale = true
+			refresh = true
+		}
+		out.Campaigns = append(out.Campaigns, cs)
+	}
+	if refresh {
+		_ = store.MarkRewardDirty(ctx, s.st.Pool(), userID, DirtyTime, deb)
+	}
+	s.m.ProgressSnapshotHit.Add(1)
+	sort.Slice(out.Campaigns, func(i, j int) bool { return out.Campaigns[i].CampaignID < out.Campaigns[j].CampaignID })
+	// Same claimable totals as the full path (one indexed read).
+	out.Claimable, _ = s.ClaimableNow(ctx, userID, now)
+	if out.Claimable == nil {
+		out.Claimable = []ClaimableSummary{}
+	}
+	return out, nil
+}
+
+// LevelBrief is the roster / search column for one host on one campaign:
+// the stored snapshot's headline numbers, no evaluation.
+type LevelBrief struct {
+	CampaignID     int64     `json:"campaign_id,string"`
+	Campaign       string    `json:"campaign"`
+	PeriodKey      string    `json:"period_key"`
+	Eligible       bool      `json:"eligible"`
+	Reason         string    `json:"reason,omitempty"`
+	NextAmount     int64     `json:"next_amount"`
+	NextAsset      string    `json:"next_asset,omitempty"`
+	RemainingMs    int64     `json:"remaining_ms"`
+	Count          int       `json:"rewards_in_period"`
+	Ladder         *LadderStatus `json:"ladder,omitempty"`
+	ComputedAt     time.Time `json:"computed_at"`
+	Revision       int64     `json:"revision"`
+	Stale          bool      `json:"stale,omitempty"`
+}
+
+// LevelBriefs reads the current-period snapshot of every active campaign
+// for a list of users: one primary-key batch per campaign, so a roster of
+// 2 000 hosts costs as many queries as there are campaigns. Users with no
+// snapshot yet are simply absent.
+func (s *Service) LevelBriefs(ctx context.Context, userIDs []int64, now time.Time) (map[int64][]LevelBrief, error) {
+	out := make(map[int64][]LevelBrief, len(userIDs))
+	if len(userIDs) == 0 {
+		return out, nil
+	}
+	cal := s.Calendar()
+	stale := time.Duration(s.settings.Int(KeyProgressStaleSec, 900)) * time.Second
+	for _, cid := range s.set.ActiveCampaigns(now) {
+		p := s.set.Current(cid, now)
+		if p == nil || !p.campaignLive() || p.PeriodKind == PeriodSession {
+			continue
+		}
+		per := periodForPolicy(cal, p, now)
+		views, err := s.st.RewardProgressViewsForUsers(ctx, cid, per.Key, userIDs)
+		if err != nil {
+			return nil, err
+		}
+		camp, _ := s.campaign(cid)
+		for uid, v := range views {
+			if len(v.View) <= 2 {
+				continue
+			}
+			var cs CampaignStatus
+			if json.Unmarshal(v.View, &cs) != nil {
+				continue
+			}
+			b := LevelBrief{CampaignID: cid, Campaign: camp.Name, PeriodKey: per.Key, Eligible: cs.Eligible, Reason: cs.Reason,
+				NextAmount: cs.NextAmount, NextAsset: cs.NextAsset, RemainingMs: cs.RemainingMs, Count: cs.Count, Ladder: cs.Ladder,
+				ComputedAt: cs.ComputedAt, Revision: v.Revision}
+			if v.LastEvaluatedAt != nil && now.Sub(*v.LastEvaluatedAt) > stale {
+				b.Stale = true
+			}
+			out[uid] = append(out[uid], b)
+		}
+	}
+	return out, nil
+}
+
+// campaignStatus renders one evaluated campaign for the HUD, the pre-live
+// sheet, the admin host page and the stored progress snapshot. Pure: every
+// input is already in the CampaignView, so the snapshot written at
+// evaluation time and the dry-run answer are the same function of the
+// same numbers.
+func (s *Service) campaignStatus(c CampaignView, at time.Time) CampaignStatus {
+	cs := CampaignStatus{CampaignID: c.Campaign.ID, Campaign: c.Campaign.Name, PeriodKind: c.Period.Kind, PeriodKey: c.Period.Key,
+		Eligible: c.Eligible, Reason: c.Reason, VerifiedMs: c.Verified.Ms, NextMs: c.NextMs, RemainingMs: c.RemainingMs,
+		NextAmount: c.NextAmount, NextAsset: c.NextAsset, Count: c.Count, MaxTotal: c.MaxTotal, ModeRule: c.Version.ModeRule,
+		Delivery: c.Version.Delivery, Conditions: c.Trail, Roles: []string{}, Levels: []LevelView{}, Pending: []PendingView{},
+		ComputedAt: at}
+	if cs.Conditions == nil {
+		cs.Conditions = []LeafState{}
+	}
+	if !c.NextDueAt.IsZero() {
+		t := c.NextDueAt
+		cs.NextDueAt = &t
+	}
+	for _, r := range c.Version.EligibleRoles {
+		cs.Roles = append(cs.Roles, roleName(r))
+	}
+	consumed := c.Consumed
+	if c.Version.RewardMode == RewardFixedLevels {
+		for _, l := range c.Version.Levels {
+			skipped := c.Floor > 0 && l.ThresholdMs <= c.Floor && consumed < l.ThresholdMs
+			cs.Levels = append(cs.Levels, LevelView{ThresholdMs: l.ThresholdMs, Asset: l.Asset, Amount: l.Amount, AmountCohost: l.AmountCohost,
+				Label: l.Label, Reached: c.Verified.Ms >= l.ThresholdMs, Paid: consumed >= l.ThresholdMs, Skipped: skipped,
+				HasRules: c.Version.LevelCond(l.ThresholdMs) != nil || levelHasSchedule(l) || levelHasCaps(l) || l.RequiresPrevious})
+		}
+	} else {
+		// Show the next three repeating steps, priced at the current rate.
+		asset, amount, cohost := c.Version.RepeatAsset, c.Version.RepeatAmount, c.Version.RepeatAmountCohost
+		if c.Ladder != nil && c.Ladder.OK {
+			asset, amount, cohost = c.Ladder.Tier.Asset, c.Ladder.Tier.Amount, c.Ladder.Tier.AmountCohost
+		}
+		start := consumed
+		for i := 0; i < 3; i++ {
+			th := c.Version.NextThreshold(start)
+			if th == 0 {
+				break
+			}
+			cs.Levels = append(cs.Levels, LevelView{ThresholdMs: th, Asset: asset, Amount: amount, AmountCohost: cohost, Reached: c.Verified.Ms >= th})
+			start = th
+		}
+	}
+	for _, p := range c.Pending {
+		cs.Pending = append(cs.Pending, PendingView{ThresholdMs: p.ThresholdMs, Status: p.Status, Reason: p.ReasonCode,
+			ReachedAt: p.FirstReachedAt, NextEvalAt: p.NextEvalAt, Deadline: p.QualificationDeadline})
+	}
+	if c.Ladder != nil {
+		cs.Ladder = ladderStatus(c)
+	}
+	return cs
+}
+
+// ladderStatus folds the resolved tier into the display shape.
+func ladderStatus(c CampaignView) *LadderStatus {
+	tr := c.Ladder
+	ls := &LadderStatus{ReceivedCoins: c.Received, HoursPaidToday: c.DayCount, TodayTotal: c.DayAmount, Unlocked: tr.OK, Tiers: []TierView{}}
+	if tr.OK {
+		ls.TierKey, ls.TierName, ls.TierKind, ls.Asset = tr.Tier.Key, tr.Tier.Name, tr.Tier.Kind, tr.Tier.Asset
+		ls.Rate = c.NextAmount
+		ls.CapHoursToday = tr.Tier.MaxHoursPerDay
+		ls.NewHost = tr.NewHost
+		if tr.NewHost && c.AccountAge >= 0 {
+			left := tr.Tier.NewHostDays - int(c.AccountAge.Hours()/24)
+			if left < 0 {
+				left = 0
+			}
+			ls.NewHostDaysLeft = left
+		}
+	}
+	if tr.Next != nil {
+		ls.NextTierName, ls.NextTierMin, ls.NextTierRate, ls.RemainingCoins = tr.Next.Name, tr.Next.MinReceived, tr.Next.Amount, tr.Remaining
+	}
+	for _, t := range c.Version.RateTiers() {
+		ls.Tiers = append(ls.Tiers, TierView{Key: t.Key, Name: t.Name, Kind: t.Kind, MinReceived: t.MinReceived, NewHostDays: t.NewHostDays,
+			Amount: t.Amount, AmountCohost: t.AmountCohost, Asset: t.Asset, MaxHoursPerDay: t.MaxHoursPerDay,
+			Current: tr.OK && t.Key == tr.Tier.Key, Reached: t.Kind == TierWeekly && c.Received >= t.MinReceived})
+	}
+	return ls
 }
 
 // Explain is the admin debugger: the eligibility view plus raw snapshot
@@ -745,7 +1005,7 @@ type PlatformBucket struct {
 
 func (s *Service) PlatformStats(ctx context.Context, now time.Time, bucket string, from, to string, campaignID int64) ([]PlatformBucket, error) {
 	cal := s.Calendar()
-	f, t, _ := rangeFor(cal, now, "custom", from, to)
+	f, t, _ := rangeFor(cal, now, "custom", from, to, 400) // admin: not bounded by the user history limit
 	if from == "" || to == "" {
 		today := cal.DayOf(now)
 		switch bucket {

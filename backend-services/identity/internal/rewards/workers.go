@@ -2,9 +2,11 @@ package rewards
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"time"
 
+	"xani.dev/identity/internal/livetime"
 	"xani.dev/identity/internal/store"
 )
 
@@ -335,43 +337,238 @@ func (s *Service) runReconcile(ctx context.Context) {
 	s.tick(ctx, KeyReconcileIntervalSec, 300, func(ctx context.Context) {
 		s.m.ReconcileRuns.Add(1)
 		cal := s.Calendar()
-		today := cal.DayOf(time.Now())
+		now := time.Now()
+		today := cal.DayOf(now)
 		recent := s.settings.Int(KeyReconcileRecent, 2)
 		from := cal.Start(today.AddDays(-recent))
 		to := cal.End(today)
+		interval := s.dur(KeyReconcileIntervalSec, 300)
+		pace := s.pacer(KeyReconcilePerSec, 20)
+		defer pace.Stop()
+
+		// Every interval: only people the realtime path may have left
+		// behind — a due hint older than one interval, or live without a
+		// fresh evaluation. At 100K live hosts that is a handful, not 100K.
+		limit := int(interval.Seconds()) * s.settings.Int(KeyReconcilePerSec, 20)
+		if limit < 100 {
+			limit = 100
+		}
+		users, err := s.st.RewardReconcileCandidates(ctx, now, interval, limit)
+		if err == nil {
+			s.m.ReconcileCandidates.Add(int64(len(users)))
+			for _, u := range users {
+				if !pace.wait(ctx) {
+					return
+				}
+				s.reconcileUser(ctx, u, from, to)
+			}
+		}
+
+		// Once per business day: the deep pass over everyone who was live
+		// in the window (missing hours) and every ledger row of the window
+		// (wallet drift, ladder replay, period and day-cap checks).
+		if s.lastDeepDay.Load() == int64(today.Date().Unix()) {
+			return
+		}
 		var after int64
 		for {
 			users, err := s.st.LiveTimeUsersOnDays(ctx, from, to, after, 1000)
 			if err != nil || len(users) == 0 {
-				return
+				break
 			}
 			for _, u := range users {
 				after = u
-				s.reconcileUser(ctx, u, from, to)
-				if ctx.Err() != nil {
+				if !pace.wait(ctx) {
 					return
 				}
+				s.reconcileUser(ctx, u, from, to)
 			}
 			if len(users) < 1000 {
 				break
 			}
 		}
-		// Wallet drift: rewards paid in window vs wallet entries.
 		after = 0
 		for {
 			users, err := s.st.RewardLedgerUsersBetween(ctx, from, to, after, 1000)
 			if err != nil || len(users) == 0 {
-				return
+				break
 			}
 			for _, u := range users {
 				after = u
-				s.checkWalletDrift(ctx, u, from, to)
+				if !pace.wait(ctx) {
+					return
+				}
+				s.auditLedger(ctx, u, from, to)
 			}
 			if len(users) < 1000 {
 				break
 			}
 		}
+		s.lastDeepDay.Store(int64(today.Date().Unix()))
 	})
+}
+
+// pacer bounds a worker to N operations per second (settings-driven),
+// so an audit pass never competes with payouts for the database.
+type pacer struct{ t *time.Ticker }
+
+func (s *Service) pacer(key string, def int) pacer {
+	per := s.settings.Int(key, def)
+	if per < 1 {
+		per = 1
+	}
+	if per > 1000 {
+		per = 1000
+	}
+	return pacer{t: time.NewTicker(time.Second / time.Duration(per))}
+}
+
+func (p pacer) wait(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-p.t.C:
+		return true
+	}
+}
+
+func (p pacer) Stop() { p.t.Stop() }
+
+// runPurge trims the operational tables on a bounded schedule: sent
+// outbox rows, resolved findings, finished repairs and abandoned dirty
+// markers past their retention. The ledger, thresholds and daily
+// aggregates are never purged here (history is kept; the user read is
+// bounded by reward.history_max_days instead).
+func (s *Service) runPurge(ctx context.Context) {
+	s.tick(ctx, KeyPurgeIntervalSec, 600, func(ctx context.Context) {
+		now := time.Now()
+		days := func(key string, def int) time.Time {
+			d := s.settings.Int(key, def)
+			if d < 1 {
+				d = def
+			}
+			return now.Add(-time.Duration(d) * 24 * time.Hour)
+		}
+		const batch = 5000
+		steps := []func() (int64, error){
+			func() (int64, error) { return s.st.PurgeRewardOutbox(ctx, days(KeyRetentionOutboxDays, 7), batch) },
+			func() (int64, error) { return s.st.PurgeRewardFindings(ctx, days(KeyRetentionFindingsDays, 90), batch) },
+			func() (int64, error) { return s.st.PurgeRewardRepairs(ctx, days(KeyRetentionFindingsDays, 90), batch) },
+			func() (int64, error) { return s.st.PurgeRewardDirty(ctx, days(KeyRetentionDirtyDays, 7), batch) },
+		}
+		for _, step := range steps {
+			n, err := step()
+			if err != nil {
+				slog.Warn("rewards: purge", "err", err)
+				continue
+			}
+			s.m.Purged.Add(n)
+			if ctx.Err() != nil {
+				return
+			}
+		}
+	})
+}
+
+// auditLedger replays every reward of one user in the window against the
+// rules that produced it, from the evidence the issue path recorded:
+//   - LEDGER_NO_WALLET: an added reward without its wallet entry;
+//   - WRONG_TIER / AMOUNT_MISMATCH: the ladder tier or amount for the
+//     recorded inputs (received coins, account age) is not what was paid;
+//   - PERIOD_MISMATCH: the row's period is not the period containing the
+//     moment the hour was completed;
+//   - OVER_LIMIT: more paid hours on one day than the tier's cap.
+//
+// One ledger read per user (≤500 rows); no re-evaluation.
+func (s *Service) auditLedger(ctx context.Context, userID int64, from, to time.Time) {
+	rows, err := s.st.RewardLedgerPage(ctx, store.RewardLedgerFilter{UserID: userID, From: from, To: to, Limit: 500})
+	if err != nil {
+		return
+	}
+	cal := s.Calendar()
+	type dayKey struct {
+		campaign int64
+		day      string
+	}
+	hours := map[dayKey]int{}
+	caps := map[dayKey]int{}
+	for _, r := range rows {
+		if r.EntryKind != EntryEarn || r.Status == LedCancelled {
+			continue
+		}
+		if r.WalletEntryRef != nil && (r.Status == LedIssued || r.Status == LedClaimed) {
+			if ok, err := s.st.WalletEntryExists(ctx, *r.WalletEntryRef); err == nil && !ok {
+				s.finding(ctx, store.RewardFinding{Kind: FindLedgerNoWallet, Severity: 4, UserID: userID, CampaignID: r.CampaignID,
+					PeriodKey: r.PeriodKey, ThresholdMs: r.RequiredMs, LedgerID: &r.ID, Detail: jsonb(map[string]any{"ref": *r.WalletEntryRef})})
+			}
+		}
+		v := s.set.Version(r.VersionID)
+		if v == nil {
+			continue
+		}
+		if v.PeriodKind != PeriodSession && v.PeriodKind != PeriodLifetime && !r.ThresholdReachedAt.IsZero() {
+			if want := periodForPolicy(cal, v, r.ThresholdReachedAt).Key; want != r.PeriodKey {
+				s.finding(ctx, store.RewardFinding{Kind: FindPeriodMismatch, Severity: 3, UserID: userID, CampaignID: r.CampaignID,
+					PeriodKey: r.PeriodKey, ThresholdMs: r.RequiredMs, LedgerID: &r.ID,
+					Detail: jsonb(map[string]any{"expected_period": want, "reached_at": r.ThresholdReachedAt})})
+			}
+		}
+		if !v.HasLadder() {
+			continue
+		}
+		tierKey := evidenceString(r.Evidence, "tier_key")
+		if tierKey == "" {
+			continue // paid before the ladder existed on this version: plain repeating amount
+		}
+		received := evidenceInt(r.Evidence, "received_coins")
+		age := time.Duration(-1)
+		if d := evidenceInt(r.Evidence, "account_age_days"); d >= 0 && hasEvidence(r.Evidence, "account_age_days") {
+			age = time.Duration(d) * 24 * time.Hour
+		}
+		tr := v.resolveRateTier(received, age)
+		switch {
+		case !tr.OK:
+			s.finding(ctx, store.RewardFinding{Kind: FindWrongTier, Severity: 4, UserID: userID, CampaignID: r.CampaignID,
+				PeriodKey: r.PeriodKey, ThresholdMs: r.RequiredMs, LedgerID: &r.ID,
+				Detail: jsonb(map[string]any{"paid_tier": tierKey, "expected_tier": "", "received_coins": received, "amount": r.Amount})})
+		case tr.Tier.Key != tierKey:
+			s.finding(ctx, store.RewardFinding{Kind: FindWrongTier, Severity: 4, UserID: userID, CampaignID: r.CampaignID,
+				PeriodKey: r.PeriodKey, ThresholdMs: r.RequiredMs, LedgerID: &r.ID,
+				Detail: jsonb(map[string]any{"paid_tier": tierKey, "expected_tier": tr.Tier.Key, "received_coins": received,
+					"amount": r.Amount, "expected_amount": tierAmount(tr.Tier, r.Role)})})
+		case tierAmount(tr.Tier, r.Role) != r.Amount || tr.Tier.Asset != r.Asset:
+			s.finding(ctx, store.RewardFinding{Kind: FindAmountMismatch, Severity: 4, UserID: userID, CampaignID: r.CampaignID,
+				PeriodKey: r.PeriodKey, ThresholdMs: r.RequiredMs, LedgerID: &r.ID,
+				Detail: jsonb(map[string]any{"tier": tierKey, "expected_amount": tierAmount(tr.Tier, r.Role), "amount": r.Amount,
+					"expected_asset": tr.Tier.Asset, "asset": r.Asset})})
+		}
+		if tr.OK && tr.Tier.MaxHoursPerDay > 0 {
+			k := dayKey{r.CampaignID, livetime.DayFromDate(r.RewardDay).String()}
+			hours[k]++
+			if tr.Tier.MaxHoursPerDay > caps[k] {
+				caps[k] = tr.Tier.MaxHoursPerDay
+			}
+		}
+	}
+	for k, n := range hours {
+		if c := caps[k]; c > 0 && n > c {
+			s.finding(ctx, store.RewardFinding{Kind: FindOverLimit, Severity: 4, UserID: userID, CampaignID: k.campaign,
+				PeriodKey: "d:" + k.day, Detail: jsonb(map[string]any{"paid_hours": n, "max_hours_per_day": c, "day": k.day})})
+		}
+	}
+}
+
+// hasEvidence reports whether a key is present in the evidence blob.
+func hasEvidence(raw []byte, key string) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return false
+	}
+	_, ok := m[key]
+	return ok
 }
 
 // reconcileUser: a dry evaluation; any reached-but-unpaid threshold whose

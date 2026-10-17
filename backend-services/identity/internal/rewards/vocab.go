@@ -186,6 +186,9 @@ const (
 	ReasonLevelMaxPerMonth   = "LEVEL_MAX_PER_MONTH"
 	ReasonLevelSchedule      = "LEVEL_SCHEDULE"
 	ReasonLevelPreviousUnpaid = "LEVEL_PREVIOUS_UNPAID"
+	// Gift-level ladder (migration 00069).
+	ReasonRateNotUnlocked = "RATE_NOT_UNLOCKED" // no tier unlocked for this hour yet
+	ReasonTierMaxHours    = "TIER_MAX_HOURS"    // the tier's paid hours for today are used up
 )
 
 // Condition types. Each declares the operators, windows and dirty mask it
@@ -283,6 +286,8 @@ func Vocabulary() map[string]any {
 		"weekdays": []map[string]any{{"id": 0, "name": "sunday"}, {"id": 1, "name": "monday"}, {"id": 2, "name": "tuesday"}, {"id": 3, "name": "wednesday"},
 			{"id": 4, "name": "thursday"}, {"id": 5, "name": "friday"}, {"id": 6, "name": "saturday"}},
 		"level_reasons": []string{ReasonLevelMaxTotal, ReasonLevelMaxPerDay, ReasonLevelMaxPerWeek, ReasonLevelMaxPerMonth, ReasonLevelSchedule, ReasonLevelPreviousUnpaid},
+		"tier_kinds":    []string{TierWeekly, TierNewHost},
+		"tier_reasons":  []string{ReasonRateNotUnlocked, ReasonTierMaxHours},
 		"reward_modes":      []string{RewardFixedLevels, RewardRepeating},
 		"deliveries":        []string{DeliveryDirect, DeliveryClaim},
 		"claim_rules":       []string{ClaimImmediate, ClaimRelative, ClaimCalendarDays, ClaimFixedDates},
@@ -294,7 +299,8 @@ func Vocabulary() map[string]any {
 		"condition_limits":  map[string]int{"depth": maxCondDepth, "groups": maxCondGroups, "leaves": maxCondLeaves},
 		"finding_kinds": []string{FindTimePassNoThreshold, FindEligibleNotIssued, FindLateIssue, FindLedgerNoWallet, FindWalletNoLedger,
 			FindClaimedNoClaim, FindAmountMismatch, FindVersionMismatch, FindOverLimit, FindCounterDrift, FindProjectionDrift,
-			FindSegmentOverlap, FindStuckOutbox, FindStuckPending, FindClaimExpired, FindRewardBeforeReach},
+			FindSegmentOverlap, FindStuckOutbox, FindStuckPending, FindClaimExpired, FindRewardBeforeReach,
+			FindWrongTier, FindPeriodMismatch, FindProgressDrift},
 		"sla_ms": map[string]int64{"realtime": RealtimeSLAms, "worst_case": WorstCaseSLAms},
 	}
 }
@@ -325,6 +331,13 @@ const (
 	KeyRetentionDirtyDays = "reward.retention_dirty_days"
 	KeyHintChannelSize    = "reward.hint_channel_size"
 	KeyReconcileIntervalSec = "reward.reconcile_interval_sec"
+	// Migration 00069.
+	KeyHistoryMaxDays        = "reward.history_max_days"
+	KeyProgressStaleSec      = "reward.progress_stale_sec"
+	KeyReconcilePerSec       = "reward.reconcile_per_sec"
+	KeyRetentionOutboxDays   = "reward.retention_outbox_days"
+	KeyRetentionFindingsDays = "reward.retention_findings_days"
+	KeyPurgeIntervalSec      = "reward.purge_interval_sec"
 )
 
 // Finding kinds (reconciler).
@@ -345,6 +358,10 @@ const (
 	FindStuckPending        = "STUCK_PENDING"
 	FindClaimExpired        = "CLAIM_EXPIRED"
 	FindRewardBeforeReach   = "REWARD_BEFORE_THRESHOLD"
+	// Gift-level ladder replay (migration 00069).
+	FindWrongTier      = "WRONG_TIER"       // the tier recorded does not match the ladder for the recorded inputs
+	FindPeriodMismatch = "PERIOD_MISMATCH"  // ledger period_key is not the period containing reached_at
+	FindProgressDrift  = "PROGRESS_MISMATCH" // stored snapshot disagrees with a fresh dry-run
 )
 
 // Outbox channels.

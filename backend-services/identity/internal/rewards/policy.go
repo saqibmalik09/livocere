@@ -2,6 +2,7 @@ package rewards
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
 	"sync"
 	"time"
@@ -19,10 +20,69 @@ type Policy struct {
 	byMs       map[int64]store.RewardLevel
 	levelCond  map[int64]*condNode // per-level tree by threshold_ms (nil = none)
 	cycle      cycleRule           // period_kind = cycle
+	// Gift-level ladder (repeating rewards only). weeklyTiers ascending by
+	// MinReceived; newHost nil when the ladder has no new-host tier.
+	weeklyTiers []RateTier
+	newHost     *RateTier
+}
+
+// RateTier is one row of the gift-level ladder stored in
+// reward_policy_versions.rate_tiers. The ladder decides the amount and the
+// daily hour cap of each paid hour of a repeating reward:
+//
+//	weekly    unlocked when coins received in the period >= MinReceived
+//	new_host  applies during the first NewHostDays after signup, until a
+//	          weekly tier above zero is unlocked
+//
+// Resolution is deterministic and in memory (see resolveRateTier); no row
+// per tier or per user exists anywhere.
+type RateTier struct {
+	Kind           string `json:"kind"` // weekly | new_host
+	Key            string `json:"key"`  // stable id inside the version
+	Name           string `json:"name"`
+	MinReceived    int64  `json:"min_received"`
+	NewHostDays    int    `json:"new_host_days"`
+	Amount         int64  `json:"amount"`
+	AmountCohost   *int64 `json:"amount_cohost,omitempty"`
+	Asset          string `json:"asset"`
+	MaxHoursPerDay int    `json:"max_hours_per_day"`
+}
+
+const (
+	TierWeekly  = "weekly"
+	TierNewHost = "new_host"
+)
+
+func parseRateTiers(raw []byte) ([]RateTier, error) {
+	if len(raw) <= 2 {
+		return nil, nil
+	}
+	var tiers []RateTier
+	if err := json.Unmarshal(raw, &tiers); err != nil {
+		return nil, err
+	}
+	return tiers, nil
 }
 
 func newPolicy(v store.RewardVersion, c store.RewardCampaign) (*Policy, error) {
 	p := &Policy{RewardVersion: v, Campaign: c, byMs: map[int64]store.RewardLevel{}, levelCond: map[int64]*condNode{}}
+	if v.RewardMode == RewardRepeating {
+		tiers, err := parseRateTiers(v.RateTiers)
+		if err != nil {
+			return nil, err
+		}
+		for i := range tiers {
+			t := tiers[i]
+			if t.Kind == TierNewHost {
+				if p.newHost == nil {
+					p.newHost = &t
+				}
+				continue
+			}
+			p.weeklyTiers = append(p.weeklyTiers, t)
+		}
+		sort.SliceStable(p.weeklyTiers, func(i, j int) bool { return p.weeklyTiers[i].MinReceived < p.weeklyTiers[j].MinReceived })
+	}
 	if len(v.Conditions) > 2 { // more than "{}"
 		n, err := parseConditions(v.Conditions)
 		if err != nil {
@@ -82,6 +142,12 @@ func (p *Policy) dirtyMask() int {
 	}
 	for _, n := range p.levelCond {
 		m |= n.dirtyMask()
+	}
+	// A gift-level ladder reads coins received: a gift can unlock the next
+	// level (or a RATE_NOT_UNLOCKED hour), so the receiver is re-evaluated
+	// (debounced, coalesced per user by the dirty marker).
+	if p.HasLadder() {
+		m |= DirtyGiftsReceived
 	}
 	return m
 }
@@ -152,6 +218,71 @@ func (p *Policy) Amount(thresholdMs int64, role int16) (asset string, amount int
 		amt = *l.AmountCohost
 	}
 	return l.Asset, amt, l
+}
+
+// HasLadder reports whether paid hours take their amount from rate_tiers.
+func (p *Policy) HasLadder() bool { return len(p.weeklyTiers) > 0 || p.newHost != nil }
+
+// RateTiers lists the ladder for display: weekly ascending, new host last.
+func (p *Policy) RateTiers() []RateTier {
+	out := make([]RateTier, 0, len(p.weeklyTiers)+1)
+	out = append(out, p.weeklyTiers...)
+	if p.newHost != nil {
+		out = append(out, *p.newHost)
+	}
+	return out
+}
+
+// TierResolution is the single answer every path (payout, HUD snapshot,
+// admin preview, reconciler replay) gets for "which tier pays this hour".
+type TierResolution struct {
+	Tier      RateTier
+	OK        bool      // false = no tier unlocked (RATE_NOT_UNLOCKED)
+	Next      *RateTier // next weekly tier above the received total (nil = top)
+	Remaining int64     // coins still needed for Next
+	NewHost   bool      // the new-host tier applied
+}
+
+// resolveRateTier is the one deterministic ladder rule:
+//
+//  1. the highest weekly tier with MinReceived > 0 and MinReceived <= received;
+//  2. else the new-host tier while accountAge <= NewHostDays;
+//  3. else the weekly tier with MinReceived == 0;
+//  4. else nothing (the hour stays blocked until gifts unlock a tier).
+//
+// Received coins in a period only grow (gifts are never reversed), so the
+// weekly tier never lowers inside a period. Account age is judged at the
+// instant the hour was reached, so a host crossing NewHostDays mid-period
+// keeps the new-host rate for hours reached before the cut and not after.
+func (p *Policy) resolveRateTier(received int64, accountAge time.Duration) TierResolution {
+	var res TierResolution
+	n := len(p.weeklyTiers)
+	// First weekly tier strictly above received (binary search on the sorted ladder).
+	i := sort.Search(n, func(i int) bool { return p.weeklyTiers[i].MinReceived > received })
+	if i < n {
+		nx := p.weeklyTiers[i]
+		res.Next, res.Remaining = &nx, nx.MinReceived-received
+	}
+	if i > 0 && p.weeklyTiers[i-1].MinReceived > 0 {
+		res.Tier, res.OK = p.weeklyTiers[i-1], true
+		return res
+	}
+	if p.newHost != nil && p.newHost.NewHostDays > 0 && accountAge >= 0 && accountAge <= time.Duration(p.newHost.NewHostDays)*24*time.Hour {
+		res.Tier, res.OK, res.NewHost = *p.newHost, true, true
+		return res
+	}
+	if i > 0 { // the zero-threshold tier
+		res.Tier, res.OK = p.weeklyTiers[i-1], true
+	}
+	return res
+}
+
+// tierAmount is the amount a tier pays a role (co-host falls back to host).
+func tierAmount(t RateTier, role int16) int64 {
+	if role == RoleCohost && t.AmountCohost != nil {
+		return *t.AmountCohost
+	}
+	return t.Amount
 }
 
 // ReachedThresholds lists thresholds with consumedMax < t <= verified.

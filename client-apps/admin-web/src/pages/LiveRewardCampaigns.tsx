@@ -106,7 +106,37 @@ type Version = {
   cycle_every_days: number
   cycle_anchor?: string | null
   reset_to_level_no: number
+  // Optional gift-level ladder for a repeating reward: the level reached by
+  // coins received in the period prices each paid hour. [] = plain repeating.
+  rate_tiers: RateTier[]
 }
+
+/** One ladder step (server: rewards.RateTier). */
+type RateTier = {
+  kind: 'weekly' | 'new_host'
+  key?: string
+  name: string
+  min_received: number
+  new_host_days?: number
+  amount: number
+  amount_cohost?: number | null
+  asset: string
+  max_hours_per_day: number
+}
+
+/** The starter ladder (same as the seeded "Weekly host reward" draft). */
+const STARTER_LADDER = (asset: string): RateTier[] => [
+  { kind: 'weekly', name: 'Level 1', min_received: 0, amount: 1000, asset, max_hours_per_day: 2 },
+  { kind: 'weekly', name: 'Level 2', min_received: 150_000, amount: 3000, asset, max_hours_per_day: 2 },
+  { kind: 'weekly', name: 'Level 3', min_received: 300_000, amount: 5000, asset, max_hours_per_day: 2 },
+  { kind: 'weekly', name: 'Level 4', min_received: 900_000, amount: 12_000, asset, max_hours_per_day: 2 },
+  { kind: 'weekly', name: 'Level 5', min_received: 1_200_000, amount: 18_000, asset, max_hours_per_day: 2 },
+  { kind: 'new_host', name: 'New Signup', min_received: 0, new_host_days: 6, amount: 4000, asset, max_hours_per_day: 2 },
+]
+
+const weeklyTiers = (v: Version) => (v.rate_tiers || []).filter((t) => t.kind === 'weekly').sort((a, b) => a.min_received - b.min_received)
+const newHostTier = (v: Version) => (v.rate_tiers || []).find((t) => t.kind === 'new_host')
+const hasLadder = (v: Version) => v.reward_mode === 'repeating' && (v.rate_tiers || []).length > 0
 
 type Campaign = { id: string; name: string; description: string; status: string; created_at: string; active_version?: Version }
 
@@ -160,6 +190,7 @@ const blank = (): Version => ({
   cycle_every_days: 0,
   cycle_anchor: null,
   reset_to_level_no: 1,
+  rate_tiers: [],
 })
 
 // ─── level rules / cycle helpers ─────────────────────────────────────────────
@@ -371,9 +402,19 @@ function describePolicy(v: Version, vocab: Vocab | null, userRoles: UserRole[]):
   const cohostNote = (host: number, co: number | null | undefined) => (co != null && co !== host ? ` (co-host ${co})` : '')
   const amt = (n: number | null | undefined, asset: string) => (n ? `${n} ${asset || '{asset}'}` : `{amount} ${asset || '{asset}'}`)
   const sortedLevels = [...v.levels].sort((a, b) => a.threshold_ms - b.threshold_ms)
+  const ladderWords = () => {
+    const w = weeklyTiers(v)
+    const nh = newHostTier(v)
+    const step = (t: RateTier) => `${amt(t.amount, t.asset)}${cohostNote(t.amount, t.amount_cohost)} per ${v.repeat_interval_ms ? mins(v.repeat_interval_ms) : '{minutes}'}${t.max_hours_per_day ? ` (max ${t.max_hours_per_day} a day)` : ''}`
+    const lines = w.map((t) => `${t.name || 'level'} from ${t.min_received.toLocaleString()} coins received this period: ${step(t)}`)
+    if (nh) lines.push(`${nh.name || 'new host'} (account up to ${nh.new_host_days} days old, while no level above the first is reached): ${step(nh)}`)
+    return `the rate of the level reached by coins received in the period — ${list(lines, 'and')}`
+  }
   const reward =
     v.reward_mode === 'repeating'
-      ? `${amt(v.repeat_amount, v.repeat_asset)}${cohostNote(v.repeat_amount, v.repeat_amount_cohost)} every ${v.repeat_interval_ms ? mins(v.repeat_interval_ms) : '{minutes}'} of live time`
+      ? hasLadder(v)
+        ? ladderWords()
+        : `${amt(v.repeat_amount, v.repeat_asset)}${cohostNote(v.repeat_amount, v.repeat_amount_cohost)} every ${v.repeat_interval_ms ? mins(v.repeat_interval_ms) : '{minutes}'} of live time`
       : v.levels.length === 0
         ? '{levels not set}'
         : list(
@@ -829,7 +870,9 @@ function RuleSummary({ v }: { v: Version }) {
   const roles = v.eligible_roles.map((r) => (r === 1 ? 'host' : 'cohost')).join('/')
   const reward =
     v.reward_mode === 'repeating'
-      ? `${v.repeat_amount} ${v.repeat_asset} every ${fmtMs(v.repeat_interval_ms, { seconds: false })}`
+      ? hasLadder(v)
+        ? `${weeklyTiers(v).length} gift level${weeklyTiers(v).length === 1 ? '' : 's'}${newHostTier(v) ? ' + new host' : ''} · ${weeklyTiers(v).map((t) => t.amount).join('/')} ${v.repeat_asset} per ${fmtMs(v.repeat_interval_ms, { seconds: false })}`
+        : `${v.repeat_amount} ${v.repeat_asset} every ${fmtMs(v.repeat_interval_ms, { seconds: false })}`
       : v.levels.map((l) => `${fmtMs(l.threshold_ms, { seconds: false })}→${l.amount} ${l.asset}`).join(', ')
   const ruled = v.reward_mode === 'fixed_levels' ? [...v.levels].sort((a, b) => a.threshold_ms - b.threshold_ms).map((l, i) => (levelHasRules(l) ? i + 1 : 0)).filter(Boolean) : []
   return (
@@ -1021,6 +1064,153 @@ function isGroup(n: CondNode): n is CondGroup {
   return 'all' in n || 'any' in n
 }
 
+/**
+ * Levels by gifts received (optional). Each paid interval is priced by the
+ * highest level whose coins-received threshold the host has reached in the
+ * current period; a new-host level applies while the account is young and
+ * no level above the first is reached. Stored as `rate_tiers` on the
+ * version — no extra rows, the server resolves the level in memory.
+ */
+function LadderEditor({ v, assets, onChange }: { v: Version; assets: string[]; onChange: (tiers: RateTier[]) => void }) {
+  const tiers = v.rate_tiers || []
+  const weekly = weeklyTiers(v)
+  const nh = newHostTier(v)
+  const setTier = (t: RateTier, patch: Partial<RateTier>) => onChange(tiers.map((x) => (x === t ? { ...x, ...patch } : x)))
+  const remove = (t: RateTier) => onChange(tiers.filter((x) => x !== t))
+  const addWeekly = () => {
+    const last = weekly[weekly.length - 1]
+    onChange([
+      ...tiers,
+      { kind: 'weekly', name: `Level ${weekly.length + 1}`, min_received: last ? last.min_received * 2 || 100_000 : 0, amount: last ? last.amount * 2 : 1000, asset: v.repeat_asset || assets[0], max_hours_per_day: last?.max_hours_per_day ?? 2 },
+    ])
+  }
+  const addNewHost = () => onChange([...tiers, { kind: 'new_host', name: 'New host', min_received: 0, new_host_days: 6, amount: weekly[0]?.amount ?? 1000, asset: v.repeat_asset || assets[0], max_hours_per_day: weekly[0]?.max_hours_per_day ?? 2 }])
+  const num = (t: RateTier, k: 'min_received' | 'amount' | 'max_hours_per_day' | 'new_host_days', val: string) => setTier(t, { [k]: Math.max(0, Math.round(Number(val) || 0)) } as Partial<RateTier>)
+  const cell = { padding: '4px 6px' }
+  const periodWord = v.period_kind === 'cycle' ? 'cycle' : v.period_kind === 'rolling_days' ? 'window' : v.period_kind
+  return (
+    <div style={{ marginTop: 14, borderTop: '1px solid var(--border, #e5e7eb)', paddingTop: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+        <div>
+          <strong>Levels by gifts received</strong> <span className="muted">(optional)</span>
+          <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+            Each paid {v.repeat_interval_ms ? fmtMs(v.repeat_interval_ms, { seconds: false }) : 'interval'} pays the rate of the highest level whose coins-received threshold the host has reached this {periodWord}.
+            Coins received reset with the {periodWord}; the level is worked out in memory from the gift totals the engine already keeps, so adding levels adds no load.
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {tiers.length === 0 ? (
+            <Button size="sm" variant="ghost" onClick={() => onChange(STARTER_LADDER(v.repeat_asset || assets[0]))}>
+              Prefill starter ladder
+            </Button>
+          ) : null}
+          <Button size="sm" variant="ghost" onClick={addWeekly}>
+            + Level
+          </Button>
+          {!nh ? (
+            <Button size="sm" variant="ghost" onClick={addNewHost}>
+              + New host rate
+            </Button>
+          ) : null}
+        </div>
+      </div>
+      {tiers.length ? (
+        <table className="table" style={{ marginTop: 8 }}>
+          <thead>
+            <tr>
+              <th>Level</th>
+              <th>Name</th>
+              <th>From coins received</th>
+              <th>Pays / interval (host)</th>
+              <th>Co-host (blank = same)</th>
+              <th>Asset</th>
+              <th>Max paid / day (0 = none)</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {weekly.map((t, i) => (
+              <tr key={`w${i}`}>
+                <td style={cell}>L{i + 1}</td>
+                <td style={cell}>
+                  <input className="admin-context-select" value={t.name} onChange={(e) => setTier(t, { name: e.target.value })} />
+                </td>
+                <td style={cell}>
+                  <input className="admin-context-select" type="number" min={0} value={t.min_received} onChange={(e) => num(t, 'min_received', e.target.value)} />
+                </td>
+                <td style={cell}>
+                  <input className="admin-context-select" type="number" min={1} value={t.amount} onChange={(e) => num(t, 'amount', e.target.value)} />
+                </td>
+                <td style={cell}>
+                  <input className="admin-context-select" type="number" min={0} value={t.amount_cohost ?? ''} onChange={(e) => setTier(t, { amount_cohost: e.target.value === '' ? null : Number(e.target.value) })} />
+                </td>
+                <td style={cell}>
+                  <select className="admin-context-select" value={t.asset} onChange={(e) => setTier(t, { asset: e.target.value })}>
+                    {assets.map((a) => (
+                      <option key={a}>{a}</option>
+                    ))}
+                  </select>
+                </td>
+                <td style={cell}>
+                  <input className="admin-context-select" type="number" min={0} max={24} value={t.max_hours_per_day} onChange={(e) => num(t, 'max_hours_per_day', e.target.value)} />
+                </td>
+                <td style={cell}>
+                  <Button size="sm" variant="ghost" onClick={() => remove(t)}>
+                    Remove
+                  </Button>
+                </td>
+              </tr>
+            ))}
+            {nh ? (
+              <tr key="nh" style={{ background: 'var(--surface-2, #f8fafc)' }}>
+                <td style={cell}>New</td>
+                <td style={cell}>
+                  <input className="admin-context-select" value={nh.name} onChange={(e) => setTier(nh, { name: e.target.value })} />
+                </td>
+                <td style={cell}>
+                  <span className="muted" style={{ fontSize: 12 }}>account up to</span>{' '}
+                  <input className="admin-context-select" type="number" min={1} max={365} style={{ width: 64 }} value={nh.new_host_days ?? 6} onChange={(e) => num(nh, 'new_host_days', e.target.value)} />{' '}
+                  <span className="muted" style={{ fontSize: 12 }}>days old</span>
+                </td>
+                <td style={cell}>
+                  <input className="admin-context-select" type="number" min={1} value={nh.amount} onChange={(e) => num(nh, 'amount', e.target.value)} />
+                </td>
+                <td style={cell}>
+                  <input className="admin-context-select" type="number" min={0} value={nh.amount_cohost ?? ''} onChange={(e) => setTier(nh, { amount_cohost: e.target.value === '' ? null : Number(e.target.value) })} />
+                </td>
+                <td style={cell}>
+                  <select className="admin-context-select" value={nh.asset} onChange={(e) => setTier(nh, { asset: e.target.value })}>
+                    {assets.map((a) => (
+                      <option key={a}>{a}</option>
+                    ))}
+                  </select>
+                </td>
+                <td style={cell}>
+                  <input className="admin-context-select" type="number" min={0} max={24} value={nh.max_hours_per_day} onChange={(e) => num(nh, 'max_hours_per_day', e.target.value)} />
+                </td>
+                <td style={cell}>
+                  <Button size="sm" variant="ghost" onClick={() => remove(nh)}>
+                    Remove
+                  </Button>
+                </td>
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+      ) : null}
+      {tiers.length ? (
+        <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
+          Reads as: a host at {weekly[0]?.name || 'the first level'} earns {weekly[0]?.amount ?? 0} {weekly[0]?.asset || v.repeat_asset} per paid {v.repeat_interval_ms ? fmtMs(v.repeat_interval_ms, { seconds: false }) : 'interval'}
+          {weekly[1] ? `; once ${weekly[1].min_received.toLocaleString()} coins are received this ${periodWord}, the next paid hour is at ${weekly[1].name} (${weekly[1].amount})` : ''}
+          {nh ? `. A host whose account is at most ${nh.new_host_days} days old earns ${nh.amount} instead until a level above ${weekly[0]?.name || 'the first'} is reached` : ''}.
+          {weekly.some((t) => t.max_hours_per_day) ? ' Hours past a level’s daily cap are shown as waiting for the next day and are not paid.' : ''}
+          {(v.period_kind === 'session' || v.period_kind === 'lifetime') ? ' Levels need a day, week, month, rolling or cycle period.' : ''}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 function VersionEditor() {
   const { id = '', fromVersion } = useParams()
   const navigate = useNavigate()
@@ -1040,7 +1230,7 @@ function VersionEditor() {
       const r = await get<{ versions: Version[] }>(`/v1/admin/rewards/campaigns/${id}`)
       if (!r.ok) return
       const src = r.data.versions.find((x) => x.id === fromVersion)
-      if (src) setV({ ...src, id: '', status: 'draft', effective_from: undefined, effective_to: undefined, note: `Copied from v${src.version_no}` })
+      if (src) setV({ ...src, rate_tiers: src.rate_tiers || [], id: '', status: 'draft', effective_from: undefined, effective_to: undefined, note: `Copied from v${src.version_no}` })
     })()
   }, [id, fromVersion])
 
@@ -1049,6 +1239,8 @@ function VersionEditor() {
   const payload = useMemo(
     () => ({
       ...v,
+      // Ladder only makes sense for a repeating reward; keys are server-assigned.
+      rate_tiers: v.reward_mode === 'repeating' ? (v.rate_tiers || []).map((t) => ({ ...t, amount_cohost: t.amount_cohost ?? null })) : [],
       levels: v.levels.map((l) => ({
         ...l,
         amount_cohost: l.amount_cohost ?? null,
@@ -1190,17 +1382,25 @@ function VersionEditor() {
           ))}
         </div>
         {v.reward_mode === 'repeating' ? (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
-            <Field label="Every (minutes)" type="number" value={minutes(v.repeat_interval_ms)} onChange={(e) => set('repeat_interval_ms', fromMinutes(e.target.value))} />
-            <Select label="Asset" value={v.repeat_asset} options={vocab.assets} onChange={(x) => set('repeat_asset', x)} />
-            <Field label="Amount (host)" type="number" value={v.repeat_amount} onChange={(e) => set('repeat_amount', Number(e.target.value) || 0)} />
-            <Field
-              label="Amount (co-host, blank = same)"
-              type="number"
-              value={v.repeat_amount_cohost ?? ''}
-              onChange={(e) => set('repeat_amount_cohost', e.target.value === '' ? null : Number(e.target.value))}
-            />
-          </div>
+          <>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
+              <Field label="Every (minutes)" type="number" value={minutes(v.repeat_interval_ms)} onChange={(e) => set('repeat_interval_ms', fromMinutes(e.target.value))} />
+              <Select label="Asset" value={v.repeat_asset} options={vocab.assets} onChange={(x) => set('repeat_asset', x)} />
+              <Field
+                label={hasLadder(v) ? 'Base amount (used only without levels)' : 'Amount (host)'}
+                type="number"
+                value={v.repeat_amount}
+                onChange={(e) => set('repeat_amount', Number(e.target.value) || 0)}
+              />
+              <Field
+                label="Amount (co-host, blank = same)"
+                type="number"
+                value={v.repeat_amount_cohost ?? ''}
+                onChange={(e) => set('repeat_amount_cohost', e.target.value === '' ? null : Number(e.target.value))}
+              />
+            </div>
+            <LadderEditor v={v} assets={vocab.assets} onChange={(tiers) => set('rate_tiers', tiers)} />
+          </>
         ) : (
           <table className="table">
             <thead>

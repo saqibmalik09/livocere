@@ -123,15 +123,43 @@ func (s *Service) Validate(v *store.RewardVersion) error {
 			}
 		}
 		v.RepeatIntervalMs, v.RepeatAmount, v.RepeatAsset, v.RepeatAmountCohost = 0, 0, "", nil
+		v.RateTiers = json.RawMessage(`[]`)
 	case RewardRepeating:
 		if v.RepeatIntervalMs < 60_000 {
 			return verr("repeat_interval_ms", "interval must be at least 1 minute")
 		}
-		if !validAsset(v.RepeatAsset) {
-			return verr("repeat_asset", "unknown asset %q", v.RepeatAsset)
+		tiers, err := validateRateTiers(v, s.settings.Int(KeyMaxLevels, 20))
+		if err != nil {
+			return err
 		}
-		if v.RepeatAmount <= 0 {
-			return verr("repeat_amount", "amount must be positive")
+		if len(tiers) > 0 {
+			// The ladder prices each hour. The plain amount/asset is the base
+			// rate the editor may leave blank: it is filled from the first
+			// level (the schema requires a positive repeat amount) and shown
+			// as the rate of a ladder with nothing unlocked. Issue never uses
+			// it while a ladder exists.
+			if v.RepeatAsset == "" {
+				v.RepeatAsset = tiers[0].Asset
+			}
+			if !validAsset(v.RepeatAsset) {
+				return verr("repeat_asset", "unknown asset %q", v.RepeatAsset)
+			}
+			if v.RepeatAmount < 0 {
+				return verr("repeat_amount", "amount cannot be negative")
+			}
+			if v.RepeatAmount == 0 {
+				v.RepeatAmount = tiers[0].Amount
+			}
+			if v.PeriodKind == PeriodSession || v.PeriodKind == PeriodLifetime {
+				return verr("rate_tiers", "gift levels need a day, week, month, rolling or cycle period")
+			}
+		} else {
+			if !validAsset(v.RepeatAsset) {
+				return verr("repeat_asset", "unknown asset %q", v.RepeatAsset)
+			}
+			if v.RepeatAmount <= 0 {
+				return verr("repeat_amount", "amount must be positive")
+			}
 		}
 		if v.MaxTotal == 0 && v.MaxPerDay == 0 && v.PeriodKind == PeriodLifetime {
 			return verr("max_total", "a lifetime repeating reward needs a total or daily cap")
@@ -270,6 +298,103 @@ func validateCycle(v *store.RewardVersion) error {
 
 // validateLevelRules checks one level's own rules; conditions are parsed
 // with the version tree so condition_types stay complete.
+// validateRateTiers checks and normalises the gift-level ladder: weekly
+// thresholds unique and ascending, positive amounts, valid assets, hour
+// caps 0..24, at most one new-host tier. Keys and names are filled so the
+// ledger evidence and the HUD can name a tier without the version.
+func validateRateTiers(v *store.RewardVersion, max int) ([]RateTier, error) {
+	tiers, err := parseRateTiers(v.RateTiers)
+	if err != nil {
+		return nil, verr("rate_tiers", "not a valid list of levels")
+	}
+	if len(tiers) == 0 {
+		v.RateTiers = json.RawMessage(`[]`)
+		return nil, nil
+	}
+	if len(tiers) > max {
+		return nil, verr("rate_tiers", "at most %d levels", max)
+	}
+	field := func(i int, name string) string { return fmt.Sprintf("rate_tiers[%d].%s", i, name) }
+	seenMin := map[int64]int{}
+	seenKey := map[string]bool{}
+	newHosts := 0
+	weekly := 0
+	for i := range tiers {
+		t := &tiers[i]
+		t.Name = strings.TrimSpace(t.Name)
+		t.Key = strings.TrimSpace(t.Key)
+		switch t.Kind {
+		case TierWeekly:
+			weekly++
+			if t.MinReceived < 0 {
+				return nil, verr(field(i, "min_received"), "cannot be negative")
+			}
+			if j, dup := seenMin[t.MinReceived]; dup {
+				return nil, verr(field(i, "min_received"), "same coins threshold as level %d", j+1)
+			}
+			seenMin[t.MinReceived] = i
+			t.NewHostDays = 0
+			if t.Key == "" {
+				t.Key = fmt.Sprintf("w%d", t.MinReceived)
+			}
+			if t.Name == "" {
+				t.Name = fmt.Sprintf("Level %d", weekly)
+			}
+		case TierNewHost:
+			newHosts++
+			if newHosts > 1 {
+				return nil, verr(field(i, "kind"), "only one new-host level")
+			}
+			if t.NewHostDays < 1 || t.NewHostDays > 365 {
+				return nil, verr(field(i, "new_host_days"), "days after signup are 1..365")
+			}
+			t.MinReceived = 0
+			if t.Key == "" {
+				t.Key = "new_host"
+			}
+			if t.Name == "" {
+				t.Name = "New host"
+			}
+		default:
+			return nil, verr(field(i, "kind"), "level type must be weekly or new_host")
+		}
+		if seenKey[t.Key] {
+			return nil, verr(field(i, "key"), "duplicate level key %q", t.Key)
+		}
+		seenKey[t.Key] = true
+		if len(t.Name) > 80 {
+			return nil, verr(field(i, "name"), "name is at most 80 characters")
+		}
+		if !validAsset(t.Asset) {
+			return nil, verr(field(i, "asset"), "unknown asset %q", t.Asset)
+		}
+		if t.Amount <= 0 {
+			return nil, verr(field(i, "amount"), "reward per hour must be positive")
+		}
+		if t.AmountCohost != nil && *t.AmountCohost < 0 {
+			return nil, verr(field(i, "amount_cohost"), "co-host amount cannot be negative")
+		}
+		if t.MaxHoursPerDay < 0 || t.MaxHoursPerDay > 24 {
+			return nil, verr(field(i, "max_hours_per_day"), "max paid hours per day are 0..24")
+		}
+	}
+	if weekly == 0 {
+		return nil, verr("rate_tiers", "add at least one weekly level (a new-host level alone pays nobody after the first days)")
+	}
+	sort.SliceStable(tiers, func(i, j int) bool {
+		if tiers[i].Kind != tiers[j].Kind {
+			return tiers[i].Kind == TierWeekly
+		}
+		return tiers[i].MinReceived < tiers[j].MinReceived
+	})
+	b, err := json.Marshal(tiers)
+	if err != nil {
+		return nil, verr("rate_tiers", "cannot store the levels")
+	}
+	v.RateTiers = b
+	return tiers, nil
+}
+
 func validateLevelRules(l *store.RewardLevel, i int) error {
 	field := func(name string) string { return fmt.Sprintf("levels[%d].%s", i, name) }
 	for name, n := range map[string]int{"max_total": l.MaxTotal, "max_per_day": l.MaxPerDay, "max_per_week": l.MaxPerWeek, "max_per_month": l.MaxPerMonth} {

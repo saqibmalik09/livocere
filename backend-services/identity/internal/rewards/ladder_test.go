@@ -1,0 +1,298 @@
+package rewards
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"xani.dev/identity/internal/store"
+)
+
+// The seeded ladder (migration 00070), as the editor stores it.
+const seedLadder = `[
+ {"kind":"weekly","key":"l1","name":"Level 1","min_received":0,"amount":1000,"asset":"coins","max_hours_per_day":2},
+ {"kind":"weekly","key":"l2","name":"Level 2","min_received":150000,"amount":3000,"asset":"coins","max_hours_per_day":2},
+ {"kind":"weekly","key":"l3","name":"Level 3","min_received":300000,"amount":5000,"asset":"coins","max_hours_per_day":2},
+ {"kind":"weekly","key":"l4","name":"Level 4","min_received":900000,"amount":12000,"asset":"coins","max_hours_per_day":2},
+ {"kind":"weekly","key":"l5","name":"Level 5","min_received":1200000,"amount":18000,"asset":"coins","max_hours_per_day":2},
+ {"kind":"new_host","key":"new_host","name":"New Signup","new_host_days":6,"amount":4000,"asset":"coins","max_hours_per_day":2}
+]`
+
+func ladderPolicy(t *testing.T, tiers string) *Policy {
+	t.Helper()
+	v := store.RewardVersion{
+		ID: 12, CampaignID: 3, VersionNo: 1, Status: "active", EffectiveFrom: ptr(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)),
+		EligibleRoles: []int16{RoleHost, RoleCohost}, ModeRule: ModeRuleCombined, TimeRequirement: TimeAccumulated,
+		PeriodKind: PeriodCycle, CycleWeekdays: []int16{1}, RewardMode: RewardRepeating, RepeatIntervalMs: 60 * minute,
+		RepeatAsset: AssetCoins, RepeatAmount: 1000, Delivery: DeliveryDirect, ChangeBehavior: BehaviorNewPeriods,
+		RateTiers: json.RawMessage(tiers),
+	}
+	p, err := newPolicy(v, store.RewardCampaign{ID: 3, Name: "Weekly host reward", Status: "active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+const day = 24 * time.Hour
+
+// ─── resolver: the one rule every path shares ────────────────────────────────
+
+func TestResolveRateTierPrecedence(t *testing.T) {
+	p := ladderPolicy(t, seedLadder)
+	if !p.HasLadder() || len(p.RateTiers()) != 6 {
+		t.Fatal("ladder not loaded")
+	}
+	cases := []struct {
+		name     string
+		received int64
+		age      time.Duration
+		tier     string
+		ok       bool
+		next     string
+		remain   int64
+		newHost  bool
+	}{
+		{"old host, no gifts → level 1", 0, 400 * day, "l1", true, "l2", 150000, false},
+		{"new host, no gifts → new signup", 0, 2 * day, "new_host", true, "l2", 150000, true},
+		{"new host exactly 6 days → still new", 0, 6 * day, "new_host", true, "l2", 150000, true},
+		{"new host 6 days + 1s → level 1", 0, 6*day + time.Second, "l1", true, "l2", 150000, false},
+		{"new host just under level 2 → new signup", 149999, 1 * day, "new_host", true, "l2", 1, true},
+		{"new host reaches level 2 → weekly wins", 150000, 1 * day, "l2", true, "l3", 150000, false},
+		{"boundary exactly level 3", 300000, 400 * day, "l3", true, "l4", 600000, false},
+		{"between 4 and 5", 1000000, 400 * day, "l4", true, "l5", 200000, false},
+		{"top level", 5000000, 1 * day, "l5", true, "", 0, false},
+		{"unknown account age → never new host", 0, -1, "l1", true, "l2", 150000, false},
+	}
+	for _, c := range cases {
+		r := p.resolveRateTier(c.received, c.age)
+		if r.OK != c.ok || r.Tier.Key != c.tier || r.NewHost != c.newHost {
+			t.Fatalf("%s: got %+v", c.name, r)
+		}
+		if c.next == "" {
+			if r.Next != nil {
+				t.Fatalf("%s: expected no next tier, got %+v", c.name, *r.Next)
+			}
+		} else if r.Next == nil || r.Next.Key != c.next || r.Remaining != c.remain {
+			t.Fatalf("%s: next %+v remaining %d", c.name, r.Next, r.Remaining)
+		}
+	}
+}
+
+func TestResolveRateTierWithoutZeroLevel(t *testing.T) {
+	// No level at 0 coins: an old host with few gifts has nothing unlocked
+	// (RATE_NOT_UNLOCKED), a new host still gets the starter rate.
+	p := ladderPolicy(t, `[
+	 {"kind":"weekly","name":"Silver","min_received":1000,"amount":500,"asset":"coins","max_hours_per_day":1},
+	 {"kind":"new_host","new_host_days":3,"amount":200,"asset":"coins","max_hours_per_day":2}]`)
+	r := p.resolveRateTier(0, 30*day)
+	if r.OK {
+		t.Fatalf("expected nothing unlocked, got %+v", r)
+	}
+	if r.Next == nil || r.Remaining != 1000 {
+		t.Fatalf("next must still be reported: %+v", r)
+	}
+	if r = p.resolveRateTier(0, 1*day); !r.OK || !r.NewHost || r.Tier.Amount != 200 {
+		t.Fatalf("new host: %+v", r)
+	}
+	if r = p.resolveRateTier(1000, 1*day); !r.OK || r.NewHost || r.Tier.Amount != 500 {
+		t.Fatalf("weekly beats new host: %+v", r)
+	}
+}
+
+func TestTierAmountCohostFallback(t *testing.T) {
+	host := RateTier{Amount: 1000}
+	if tierAmount(host, RoleCohost) != 1000 || tierAmount(host, RoleHost) != 1000 {
+		t.Fatal("co-host falls back to the host amount")
+	}
+	co := RateTier{Amount: 1000, AmountCohost: ptr(int64(400))}
+	if tierAmount(co, RoleCohost) != 400 || tierAmount(co, RoleHost) != 1000 {
+		t.Fatal("explicit co-host amount")
+	}
+}
+
+func TestEmptyLadderIsPlainRepeating(t *testing.T) {
+	p := ladderPolicy(t, `[]`)
+	if p.HasLadder() || len(p.RateTiers()) != 0 {
+		t.Fatal("empty ladder must not change a repeating reward")
+	}
+	if p.dirtyMask()&DirtyGiftsReceived != 0 {
+		t.Fatal("no ladder → gifts do not wake the host")
+	}
+	if asset, amount, _ := p.Amount(60*minute, RoleHost); asset != AssetCoins || amount != 1000 {
+		t.Fatalf("plain amount: %s %d", asset, amount)
+	}
+	if ladderPolicy(t, seedLadder).dirtyMask()&DirtyGiftsReceived == 0 {
+		t.Fatal("ladder → a received gift re-evaluates the host")
+	}
+}
+
+// ─── validation (the editor's contract) ──────────────────────────────────────
+
+func TestValidateRateTiers(t *testing.T) {
+	s := &Service{settings: fakeSettings{}}
+	base := func(tiers string) store.RewardVersion {
+		return store.RewardVersion{
+			EligibleRoles: []int16{RoleHost}, ModeRule: ModeRuleCombined, TimeRequirement: TimeAccumulated,
+			PeriodKind: PeriodCycle, CycleWeekdays: []int16{1}, RewardMode: RewardRepeating, RepeatIntervalMs: 60 * minute,
+			Delivery: DeliveryDirect, RateTiers: json.RawMessage(tiers),
+		}
+	}
+	v := base(seedLadder)
+	if err := s.Validate(&v); err != nil {
+		t.Fatal(err)
+	}
+	// Base rate / asset filled from the first level so the schema's
+	// repeat_amount > 0 check holds and the editor may leave them blank.
+	if v.RepeatAsset != AssetCoins || v.RepeatAmount != 1000 {
+		t.Fatalf("base rate: %s %d", v.RepeatAsset, v.RepeatAmount)
+	}
+	tiers, err := parseRateTiers(v.RateTiers)
+	if err != nil || len(tiers) != 6 || tiers[5].Kind != TierNewHost {
+		t.Fatalf("stored ladder: %v %+v", err, tiers)
+	}
+
+	// Unordered input is stored sorted; blank keys and names are filled.
+	v = base(`[{"kind":"weekly","min_received":500,"amount":2,"asset":"coins"},{"kind":"weekly","min_received":0,"amount":1,"asset":"coins"}]`)
+	if err := s.Validate(&v); err != nil {
+		t.Fatal(err)
+	}
+	tiers, _ = parseRateTiers(v.RateTiers)
+	if tiers[0].MinReceived != 0 || tiers[0].Key != "w0" || tiers[0].Name != "Level 2" || tiers[1].Key != "w500" {
+		t.Fatalf("defaults: %+v", tiers)
+	}
+
+	bad := map[string]string{
+		"duplicate threshold": `[{"kind":"weekly","min_received":0,"amount":1,"asset":"coins"},{"kind":"weekly","min_received":0,"amount":2,"asset":"coins"}]`,
+		"two new-host levels": `[{"kind":"weekly","min_received":0,"amount":1,"asset":"coins"},{"kind":"new_host","new_host_days":3,"amount":2,"asset":"coins"},{"kind":"new_host","new_host_days":4,"amount":2,"asset":"coins"}]`,
+		"new host alone":      `[{"kind":"new_host","new_host_days":3,"amount":2,"asset":"coins"}]`,
+		"zero amount":         `[{"kind":"weekly","min_received":0,"amount":0,"asset":"coins"}]`,
+		"unknown asset":       `[{"kind":"weekly","min_received":0,"amount":1,"asset":"gold"}]`,
+		"unknown kind":        `[{"kind":"monthly","min_received":0,"amount":1,"asset":"coins"}]`,
+		"cap over 24":         `[{"kind":"weekly","min_received":0,"amount":1,"asset":"coins","max_hours_per_day":25}]`,
+		"days out of range":   `[{"kind":"weekly","min_received":0,"amount":1,"asset":"coins"},{"kind":"new_host","new_host_days":0,"amount":2,"asset":"coins"}]`,
+		"not a list":          `{"kind":"weekly"}`,
+	}
+	for name, tiers := range bad {
+		v := base(tiers)
+		if err := s.Validate(&v); err == nil {
+			t.Fatalf("%s: expected a validation error", name)
+		}
+	}
+	// A ladder needs a calendar period (the week it measures gifts in).
+	v = base(seedLadder)
+	v.PeriodKind, v.CycleWeekdays = PeriodLifetime, nil
+	if err := s.Validate(&v); err == nil {
+		t.Fatal("lifetime period with a ladder must be refused")
+	}
+	// Fixed levels never carry a ladder.
+	f := base(seedLadder)
+	f.RewardMode, f.RepeatIntervalMs = RewardFixedLevels, 0
+	f.Levels = []store.RewardLevel{{ThresholdMs: 10 * minute, Asset: AssetCoins, Amount: 1}}
+	if err := s.Validate(&f); err != nil || string(f.RateTiers) != "[]" {
+		t.Fatalf("fixed levels: %v %s", err, f.RateTiers)
+	}
+}
+
+// ─── gift wake-up split ──────────────────────────────────────────────────────
+
+func TestDirtyBitsMatchStore(t *testing.T) {
+	if store.RewardDirtyGiftsReceived != DirtyGiftsReceived || store.RewardDirtyGiftsSent != DirtyGiftsSent {
+		t.Fatal("store mirrors of the dirty bits drifted")
+	}
+	// A gift to a host with a ladder wakes the host only.
+	parts := store.RewardDirtyParties(7, 9, DirtyGiftsReceived)
+	if len(parts) != 1 || parts[7] != DirtyGiftsReceived {
+		t.Fatalf("receiver only: %+v", parts)
+	}
+	parts = store.RewardDirtyParties(7, 9, DirtyGiftsReceived|DirtyGiftsSent|DirtyRole)
+	if parts[7] != DirtyGiftsReceived || parts[9] != DirtyGiftsSent || len(parts) != 2 {
+		t.Fatalf("split: %+v", parts)
+	}
+	if len(store.RewardDirtyParties(7, 9, DirtyRole|DirtyTime)) != 0 {
+		t.Fatal("non-gift bits never come from a gift")
+	}
+	// Self-gift edge: both shares land on the same user.
+	if parts = store.RewardDirtyParties(5, 5, DirtyGiftsReceived|DirtyGiftsSent); parts[5] != DirtyGiftsReceived|DirtyGiftsSent {
+		t.Fatalf("self: %+v", parts)
+	}
+}
+
+// ─── snapshot / push dedupe / history bound ──────────────────────────────────
+
+func TestProgressHashIgnoresClock(t *testing.T) {
+	a := CampaignStatus{CampaignID: 1, Eligible: true, NextMs: 60 * minute, NextAmount: 1000, ComputedAt: time.Unix(1, 0), Revision: 1,
+		Ladder: &LadderStatus{TierKey: "l1", Rate: 1000, ReceivedCoins: 10, HoursPaidToday: 1}}
+	b := a
+	b.ComputedAt, b.Revision, b.RemainingMs, b.VerifiedMs = time.Unix(999, 0), 2, 123, 456
+	if progressHash(a) != progressHash(b) {
+		t.Fatal("time passing alone must not push")
+	}
+	c := a
+	c.Ladder = &LadderStatus{TierKey: "l2", Rate: 3000, ReceivedCoins: 150000, HoursPaidToday: 1}
+	if progressHash(a) == progressHash(c) {
+		t.Fatal("a level change must push")
+	}
+	d := a
+	d.Ladder = &LadderStatus{TierKey: "l1", Rate: 1000, ReceivedCoins: 10, HoursPaidToday: 2}
+	if progressHash(a) == progressHash(d) {
+		t.Fatal("a paid hour must push")
+	}
+}
+
+func TestLadderStatusShape(t *testing.T) {
+	p := ladderPolicy(t, seedLadder)
+	tr := p.resolveRateTier(200000, 400*day)
+	view := CampaignView{Campaign: store.RewardCampaign{ID: 3, Name: "W"}, Version: p, Ladder: &tr, Received: 200000,
+		AccountAge: 400 * day, DayCount: 1, DayAmount: 3000, NextAmount: 3000, NextAsset: AssetCoins}
+	ls := ladderStatus(view)
+	if ls.TierKey != "l2" || ls.Rate != 3000 || ls.NextTierName != "Level 3" || ls.RemainingCoins != 100000 {
+		t.Fatalf("%+v", ls)
+	}
+	if ls.HoursPaidToday != 1 || ls.CapHoursToday != 2 || ls.TodayTotal != 3000 || !ls.Unlocked || ls.NewHost {
+		t.Fatalf("%+v", ls)
+	}
+	if len(ls.Tiers) != 6 || !ls.Tiers[1].Current || !ls.Tiers[0].Reached || !ls.Tiers[1].Reached || ls.Tiers[2].Reached {
+		t.Fatalf("tiers: %+v", ls.Tiers)
+	}
+	nh := p.resolveRateTier(0, 2*day)
+	view.Ladder, view.Received, view.AccountAge = &nh, 0, 2*day
+	if ls = ladderStatus(view); !ls.NewHost || ls.NewHostDaysLeft != 4 {
+		t.Fatalf("new host days left: %+v", ls)
+	}
+}
+
+func TestRangeForClampsToHistoryLimit(t *testing.T) {
+	cal := karachi(t)
+	now := at(cal, 2026, 3, 20, 12, 0)
+	f, _, _ := rangeFor(cal, now, "all", "", "", 40)
+	if cal.DayOf(now).AddDays(-39) != f {
+		t.Fatalf("all → 40 days: %s", f)
+	}
+	f, _, _ = rangeFor(cal, now, "custom", "2026-01-01", "2026-03-20", 40)
+	if cal.DayOf(now).AddDays(-39) != f {
+		t.Fatalf("custom clamped: %s", f)
+	}
+	f, _, _ = rangeFor(cal, now, "week", "", "", 400)
+	if f != cal.WeekOf(cal.DayOf(now)) {
+		t.Fatalf("week unchanged under a wide limit: %s", f)
+	}
+}
+
+// ─── evidence helpers used by notifications and the ledger audit ─────────────
+
+func TestEvidenceHelpers(t *testing.T) {
+	ev := []byte(`{"tier_name":"Level 2","rate":3000,"received_coins":160000,"hour_no_today":2,"account_age_days":0}`)
+	if evidenceString(ev, "tier_name") != "Level 2" || evidenceInt(ev, "rate") != 3000 || evidenceInt(ev, "missing") != 0 {
+		t.Fatal("evidence reads")
+	}
+	if !hasEvidence(ev, "account_age_days") || hasEvidence(ev, "nope") || hasEvidence(nil, "x") {
+		t.Fatal("hasEvidence")
+	}
+	if ordinalHour(store.RewardLedgerRow{Evidence: ev}) != "2nd" {
+		t.Fatal("ordinal")
+	}
+	if ordinalHour(store.RewardLedgerRow{LevelNo: 11}) != "11th" || ordinalHour(store.RewardLedgerRow{LevelNo: 23}) != "23rd" {
+		t.Fatal("ordinal suffixes")
+	}
+}

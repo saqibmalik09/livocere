@@ -102,7 +102,10 @@ type RewardVersion struct {
 	CycleEveryDays   int        // every N days from CycleAnchor
 	CycleAnchor      *time.Time // DATE
 	ResetToLevelNo   int        // 1 = start every period at level 1
-	Levels           []RewardLevel
+	// RateTiers: gift-level ladder for repeating rewards (migration 00069).
+	// JSON array; "[]" = plain repeating reward.
+	RateTiers json.RawMessage
+	Levels    []RewardLevel
 }
 
 const rewardVersionCols = `id, campaign_id, version_no, status, effective_from, effective_to, activated_by, activated_at,
@@ -112,7 +115,7 @@ const rewardVersionCols = `id, campaign_id, version_no, status, effective_from, 
 	delivery, claim_rule, claim_after_ms, claim_expires_ms, claim_days_of_month, claim_from, claim_until,
 	claim_min, claim_max_per_request, claim_max_per_day, notify_push, notify_notice, notify_live_toast, notify_title, notify_body,
 	conditions, condition_types, editor_snapshot, created_by, note,
-	cycle_weekdays, cycle_days_of_month, cycle_every_days, cycle_anchor, reset_to_level_no, created_at`
+	cycle_weekdays, cycle_days_of_month, cycle_every_days, cycle_anchor, reset_to_level_no, rate_tiers, created_at`
 
 func scanRewardVersion(row rowScanner) (RewardVersion, error) {
 	var v RewardVersion
@@ -123,7 +126,7 @@ func scanRewardVersion(row rowScanner) (RewardVersion, error) {
 		&v.Delivery, &v.ClaimRule, &v.ClaimAfterMs, &v.ClaimExpiresMs, &v.ClaimDaysOfMonth, &v.ClaimFrom, &v.ClaimUntil,
 		&v.ClaimMin, &v.ClaimMaxPerRequest, &v.ClaimMaxPerDay, &v.NotifyPush, &v.NotifyNotice, &v.NotifyLiveToast, &v.NotifyTitle, &v.NotifyBody,
 		&v.Conditions, &v.ConditionTypes, &v.EditorSnapshot, &v.CreatedBy, &v.Note,
-		&v.CycleWeekdays, &v.CycleDaysOfMonth, &v.CycleEveryDays, &v.CycleAnchor, &v.ResetToLevelNo, &v.CreatedAt)
+		&v.CycleWeekdays, &v.CycleDaysOfMonth, &v.CycleEveryDays, &v.CycleAnchor, &v.ResetToLevelNo, &v.RateTiers, &v.CreatedAt)
 	if noRows(err) {
 		return RewardVersion{}, ErrNotFound
 	}
@@ -211,7 +214,7 @@ func (s *Store) InsertRewardVersion(ctx context.Context, db DB, v RewardVersion)
 		`INSERT INTO reward_policy_versions (`+rewardVersionCols+`)
 		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,
 		         $29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,
-		         $49,$50,$51,$52,$53,now())`,
+		         $49,$50,$51,$52,$53,$54,now())`,
 		v.ID, v.CampaignID, v.VersionNo, v.Status, v.EffectiveFrom, v.EffectiveTo, v.ActivatedBy, v.ActivatedAt,
 		v.ChangeBehavior, v.ResetProgress, v.EligibleRoles, v.ModeRule, v.TimeRequirement, v.MinSessionMs, v.PeriodKind, v.RollingDays,
 		v.IncludeHistorical, v.RewardMode, v.RepeatIntervalMs, v.RepeatAsset, v.RepeatAmount, v.RepeatAmountCohost,
@@ -219,7 +222,7 @@ func (s *Store) InsertRewardVersion(ctx context.Context, db DB, v RewardVersion)
 		v.Delivery, v.ClaimRule, v.ClaimAfterMs, v.ClaimExpiresMs, v.ClaimDaysOfMonth, v.ClaimFrom, v.ClaimUntil,
 		jsonOrEmpty(v.ClaimMin), jsonOrEmpty(v.ClaimMaxPerRequest), v.ClaimMaxPerDay, v.NotifyPush, v.NotifyNotice, v.NotifyLiveToast, v.NotifyTitle, v.NotifyBody,
 		jsonOrEmpty(v.Conditions), v.ConditionTypes, jsonOrEmpty(v.EditorSnapshot), v.CreatedBy, v.Note,
-		v.CycleWeekdays, v.CycleDaysOfMonth, v.CycleEveryDays, v.CycleAnchor, v.ResetToLevelNo)
+		v.CycleWeekdays, v.CycleDaysOfMonth, v.CycleEveryDays, v.CycleAnchor, v.ResetToLevelNo, jsonArrayOrEmpty(v.RateTiers))
 	if err != nil {
 		return err
 	}
@@ -246,6 +249,13 @@ func (s *Store) InsertRewardVersion(ctx context.Context, db DB, v RewardVersion)
 func jsonOrEmpty(j json.RawMessage) json.RawMessage {
 	if len(j) == 0 {
 		return json.RawMessage(`{}`)
+	}
+	return j
+}
+
+func jsonArrayOrEmpty(j json.RawMessage) json.RawMessage {
+	if len(j) == 0 {
+		return json.RawMessage(`[]`)
 	}
 	return j
 }
@@ -640,6 +650,8 @@ type RewardProgress struct {
 	WeekCount        int
 	MonthKey         *time.Time
 	MonthCount       int
+	// DayAmount: amount paid on DayKey in this period (reset with DayCount).
+	DayAmount int64
 }
 
 // LockRewardProgress is the per-period serialisation point used by every
@@ -654,11 +666,11 @@ func (s *Store) LockRewardProgress(ctx context.Context, db DB, campaignID, userI
 	var p RewardProgress
 	err := db.QueryRow(ctx,
 		`SELECT campaign_id, user_id, period_key, version_id_hint, session_key, session_started_at, next_threshold_ms, next_due_at,
-		        last_evaluated_at, last_reward_at, total_count, day_key, day_count, week_key, week_count, month_key, month_count
+		        last_evaluated_at, last_reward_at, total_count, day_key, day_count, week_key, week_count, month_key, month_count, day_amount
 		 FROM reward_progress WHERE campaign_id = $1 AND user_id = $2 AND period_key = $3 FOR UPDATE`,
 		campaignID, userID, periodKey).
 		Scan(&p.CampaignID, &p.UserID, &p.PeriodKey, &p.VersionIDHint, &p.SessionKey, &p.SessionStartedAt, &p.NextThresholdMs, &p.NextDueAt,
-			&p.LastEvaluatedAt, &p.LastRewardAt, &p.TotalCount, &p.DayKey, &p.DayCount, &p.WeekKey, &p.WeekCount, &p.MonthKey, &p.MonthCount)
+			&p.LastEvaluatedAt, &p.LastRewardAt, &p.TotalCount, &p.DayKey, &p.DayCount, &p.WeekKey, &p.WeekCount, &p.MonthKey, &p.MonthCount, &p.DayAmount)
 	return p, err
 }
 
@@ -667,24 +679,95 @@ func (s *Store) LockRewardProgress(ctx context.Context, db DB, campaignID, userI
 func (s *Store) SaveRewardProgressCounters(ctx context.Context, db DB, p RewardProgress) error {
 	_, err := db.Exec(ctx,
 		`UPDATE reward_progress SET last_reward_at = $4, total_count = $5, day_key = $6, day_count = $7,
-		        week_key = $8, week_count = $9, month_key = $10, month_count = $11, updated_at = now()
+		        week_key = $8, week_count = $9, month_key = $10, month_count = $11, day_amount = $12, updated_at = now()
 		 WHERE campaign_id = $1 AND user_id = $2 AND period_key = $3`,
-		p.CampaignID, p.UserID, p.PeriodKey, p.LastRewardAt, p.TotalCount, p.DayKey, p.DayCount, p.WeekKey, p.WeekCount, p.MonthKey, p.MonthCount)
+		p.CampaignID, p.UserID, p.PeriodKey, p.LastRewardAt, p.TotalCount, p.DayKey, p.DayCount, p.WeekKey, p.WeekCount, p.MonthKey, p.MonthCount, p.DayAmount)
 	return err
 }
 
-// UpsertRewardProgressHint refreshes the realtime hint (never counters).
-func (s *Store) UpsertRewardProgressHint(ctx context.Context, campaignID, userID int64, periodKey string, versionHint int64, sessionKey string, sessionStart *time.Time, nextThresholdMs int64, nextDue *time.Time, at time.Time) error {
-	_, err := s.pool.Exec(ctx,
-		`INSERT INTO reward_progress (campaign_id, user_id, period_key, version_id_hint, session_key, session_started_at, next_threshold_ms, next_due_at, last_evaluated_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+// UpsertRewardProgressHint refreshes the realtime hint (never counters) and,
+// in the same statement, the display snapshot `view` (migration 00069) with
+// a bumped revision. Returns the new revision (0 when view is empty).
+func (s *Store) UpsertRewardProgressHint(ctx context.Context, campaignID, userID int64, periodKey string, versionHint int64, sessionKey string, sessionStart *time.Time, nextThresholdMs int64, nextDue *time.Time, at time.Time, view json.RawMessage) (int64, error) {
+	var rev int64
+	err := s.pool.QueryRow(ctx,
+		`INSERT INTO reward_progress (campaign_id, user_id, period_key, version_id_hint, session_key, session_started_at, next_threshold_ms, next_due_at, last_evaluated_at, view, revision)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,1)
 		 ON CONFLICT (campaign_id, user_id, period_key) DO UPDATE SET
 		   version_id_hint = EXCLUDED.version_id_hint, session_key = EXCLUDED.session_key,
 		   session_started_at = coalesce(reward_progress.session_started_at, EXCLUDED.session_started_at),
 		   next_threshold_ms = EXCLUDED.next_threshold_ms, next_due_at = EXCLUDED.next_due_at,
-		   last_evaluated_at = EXCLUDED.last_evaluated_at, updated_at = now()`,
-		campaignID, userID, periodKey, versionHint, sessionKey, sessionStart, nextThresholdMs, nextDue, at)
-	return err
+		   last_evaluated_at = EXCLUDED.last_evaluated_at,
+		   view = CASE WHEN EXCLUDED.view = '{}'::jsonb THEN reward_progress.view ELSE EXCLUDED.view END,
+		   revision = CASE WHEN EXCLUDED.view = '{}'::jsonb THEN reward_progress.revision ELSE reward_progress.revision + 1 END,
+		   updated_at = now()
+		 RETURNING revision`,
+		campaignID, userID, periodKey, versionHint, sessionKey, sessionStart, nextThresholdMs, nextDue, at, jsonOrEmpty(view)).Scan(&rev)
+	return rev, err
+}
+
+// RewardProgressView is the stored display snapshot of one host in one
+// campaign period: what the HUD and the admin roster show without
+// re-evaluating. Freshness is judged by LastEvaluatedAt.
+type RewardProgressView struct {
+	CampaignID      int64
+	PeriodKey       string
+	Revision        int64
+	LastEvaluatedAt *time.Time
+	NextDueAt       *time.Time
+	View            json.RawMessage
+}
+
+// RewardProgressViews reads the snapshots of one user for the given
+// (campaign, period) pairs: one primary-key probe per pair, never a scan.
+func (s *Store) RewardProgressViews(ctx context.Context, userID int64, campaignIDs []int64, periodKeys []string) ([]RewardProgressView, error) {
+	if len(campaignIDs) == 0 || len(campaignIDs) != len(periodKeys) {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT p.campaign_id, p.period_key, p.revision, p.last_evaluated_at, p.next_due_at, p.view
+		 FROM unnest($2::bigint[], $3::text[]) AS k(campaign_id, period_key)
+		 JOIN reward_progress p ON p.campaign_id = k.campaign_id AND p.user_id = $1 AND p.period_key = k.period_key`,
+		userID, campaignIDs, periodKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RewardProgressView
+	for rows.Next() {
+		var v RewardProgressView
+		if err := rows.Scan(&v.CampaignID, &v.PeriodKey, &v.Revision, &v.LastEvaluatedAt, &v.NextDueAt, &v.View); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// RewardProgressViewsForUsers reads the latest snapshot per user for one
+// campaign period (admin roster / search decoration). Bounded by the ids given.
+func (s *Store) RewardProgressViewsForUsers(ctx context.Context, campaignID int64, periodKey string, userIDs []int64) (map[int64]RewardProgressView, error) {
+	out := map[int64]RewardProgressView{}
+	if len(userIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT user_id, campaign_id, period_key, revision, last_evaluated_at, next_due_at, view
+		 FROM reward_progress WHERE campaign_id = $1 AND period_key = $2 AND user_id = ANY($3::bigint[])`,
+		campaignID, periodKey, userIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var uid int64
+		var v RewardProgressView
+		if err := rows.Scan(&uid, &v.CampaignID, &v.PeriodKey, &v.Revision, &v.LastEvaluatedAt, &v.NextDueAt, &v.View); err != nil {
+			return nil, err
+		}
+		out[uid] = v
+	}
+	return out, rows.Err()
 }
 
 // ClearRewardDue parks every hint of a user who is no longer live.
@@ -720,7 +803,7 @@ func (s *Store) LiveUsersWithoutRewardHint(ctx context.Context, limit int) ([]in
 func (s *Store) RewardProgressForUser(ctx context.Context, userID int64) ([]RewardProgress, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT campaign_id, user_id, period_key, version_id_hint, session_key, session_started_at, next_threshold_ms, next_due_at,
-		        last_evaluated_at, last_reward_at, total_count, day_key, day_count, week_key, week_count, month_key, month_count
+		        last_evaluated_at, last_reward_at, total_count, day_key, day_count, week_key, week_count, month_key, month_count, day_amount
 		 FROM reward_progress WHERE user_id = $1 ORDER BY updated_at DESC LIMIT 200`, userID)
 	if err != nil {
 		return nil, err
@@ -730,7 +813,7 @@ func (s *Store) RewardProgressForUser(ctx context.Context, userID int64) ([]Rewa
 	for rows.Next() {
 		var p RewardProgress
 		if err := rows.Scan(&p.CampaignID, &p.UserID, &p.PeriodKey, &p.VersionIDHint, &p.SessionKey, &p.SessionStartedAt, &p.NextThresholdMs, &p.NextDueAt,
-			&p.LastEvaluatedAt, &p.LastRewardAt, &p.TotalCount, &p.DayKey, &p.DayCount, &p.WeekKey, &p.WeekCount, &p.MonthKey, &p.MonthCount); err != nil {
+			&p.LastEvaluatedAt, &p.LastRewardAt, &p.TotalCount, &p.DayKey, &p.DayCount, &p.WeekKey, &p.WeekCount, &p.MonthKey, &p.MonthCount, &p.DayAmount); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -1273,6 +1356,29 @@ func BumpRewardGiftMetrics(ctx context.Context, db DB, senderID, receiverID, coi
 	return err
 }
 
+// Dirty bits a gift can raise; mirrors rewards.DirtyGiftsReceived /
+// DirtyGiftsSent (asserted equal by the rewards tests). Everything else in
+// the mask (role, policy, time) does not come from a gift.
+const (
+	RewardDirtyGiftsReceived = 1 << 0
+	RewardDirtyGiftsSent     = 1 << 1
+)
+
+// RewardDirtyParties splits a gift's dirty mask between its two parties:
+// the receiver is woken for received-gift bits, the sender for sent-gift
+// bits. A party whose share is zero is not written at all, so a gift to a
+// live host costs one marker row, not two.
+func RewardDirtyParties(receiverID, senderID int64, mask int) map[int64]int {
+	out := make(map[int64]int, 2)
+	if m := mask & RewardDirtyGiftsReceived; m != 0 && receiverID != 0 {
+		out[receiverID] = m
+	}
+	if m := mask & RewardDirtyGiftsSent; m != 0 && senderID != 0 {
+		out[senderID] |= m
+	}
+	return out
+}
+
 // MarkRewardDirty coalesces condition changes per user: the mask ORs in,
 // the due time only ever moves earlier.
 func MarkRewardDirty(ctx context.Context, db DB, userID int64, mask int, debounce time.Duration) error {
@@ -1551,12 +1657,32 @@ func (s *Store) ResolveRewardFinding(ctx context.Context, id, actor int64) error
 }
 
 func (s *Store) RewardFindings(ctx context.Context, includeResolved bool, kind string, userID, beforeID int64, limit int) ([]RewardFinding, error) {
+	return s.RewardFindingsFiltered(ctx, RewardFindingFilter{IncludeResolved: includeResolved, Kind: kind, UserID: userID, BeforeID: beforeID, Limit: limit})
+}
+
+// RewardFindingFilter narrows the findings list; zero values mean "any".
+type RewardFindingFilter struct {
+	IncludeResolved bool
+	Kind            string
+	UserID          int64
+	CampaignID      int64
+	PeriodKey       string
+	MinSeverity     int
+	BeforeID        int64
+	Limit           int
+}
+
+func (s *Store) RewardFindingsFiltered(ctx context.Context, f RewardFindingFilter) ([]RewardFinding, error) {
+	if f.Limit <= 0 {
+		f.Limit = 50
+	}
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, kind, severity, user_id, campaign_id, period_key, threshold_ms, ledger_id, detail, found_at, repaired_at, repair_attempts, next_retry_at, resolved_at, resolved_by
 		 FROM reward_findings
 		 WHERE ($1::boolean OR resolved_at IS NULL) AND ($2::text = '' OR kind = $2::text) AND ($3::bigint = 0 OR user_id = $3::bigint)
 		   AND ($4::bigint = 0 OR id < $4::bigint)
-		 ORDER BY id DESC LIMIT $5`, includeResolved, kind, userID, beforeID, limit)
+		   AND ($6::bigint = 0 OR campaign_id = $6::bigint) AND ($7::text = '' OR period_key = $7::text) AND severity >= $8::int
+		 ORDER BY id DESC LIMIT $5`, f.IncludeResolved, f.Kind, f.UserID, f.BeforeID, f.Limit, f.CampaignID, f.PeriodKey, f.MinSeverity)
 	if err != nil {
 		return nil, err
 	}
@@ -1701,6 +1827,68 @@ func (s *Store) RewardLedgerUsersBetween(ctx context.Context, from, to time.Time
 		return nil, err
 	}
 	return collectInt64s(rows)
+}
+
+// RewardReconcileCandidates is the watermark pass: hosts whose state can be
+// wrong, found by index, never a scan of everyone. (a) a projected wake that
+// was missed by more than grace; (b) a live host nobody evaluated for longer
+// than grace. Healthy hosts cost nothing here.
+func (s *Store) RewardReconcileCandidates(ctx context.Context, now time.Time, grace time.Duration, limit int) ([]int64, error) {
+	cutoff := now.Add(-grace)
+	rows, err := s.pool.Query(ctx,
+		`SELECT DISTINCT user_id FROM (
+		    SELECT user_id FROM reward_progress WHERE next_due_at <= $1::timestamptz
+		    UNION ALL
+		    SELECT o.user_id FROM live_time_open o
+		    WHERE NOT EXISTS (SELECT 1 FROM reward_progress p WHERE p.user_id = o.user_id AND p.last_evaluated_at > $1::timestamptz)
+		 ) c LIMIT $2`, cutoff, limit)
+	if err != nil {
+		return nil, err
+	}
+	return collectInt64s(rows)
+}
+
+// Purge helpers: bounded deletes of finished bookkeeping rows so their
+// indexes stay small. Financial tables (ledger, thresholds, wallet) are
+// never touched here.
+func (s *Store) PurgeRewardOutbox(ctx context.Context, sentBefore time.Time, limit int) (int64, error) {
+	tag, err := s.pool.Exec(ctx,
+		`DELETE FROM reward_outbox WHERE id IN (
+		    SELECT id FROM reward_outbox WHERE state = 'sent' AND sent_at < $1::timestamptz LIMIT $2)`, sentBefore, limit)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (s *Store) PurgeRewardFindings(ctx context.Context, resolvedBefore time.Time, limit int) (int64, error) {
+	tag, err := s.pool.Exec(ctx,
+		`DELETE FROM reward_findings WHERE id IN (
+		    SELECT id FROM reward_findings WHERE resolved_at IS NOT NULL AND resolved_at < $1::timestamptz LIMIT $2)`, resolvedBefore, limit)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (s *Store) PurgeRewardRepairs(ctx context.Context, before time.Time, limit int) (int64, error) {
+	tag, err := s.pool.Exec(ctx,
+		`DELETE FROM reward_repair_queue WHERE id IN (
+		    SELECT id FROM reward_repair_queue WHERE state IN ('done','failed') AND created_at < $1::timestamptz LIMIT $2)`, before, limit)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (s *Store) PurgeRewardDirty(ctx context.Context, before time.Time, limit int) (int64, error) {
+	tag, err := s.pool.Exec(ctx,
+		`DELETE FROM reward_dirty WHERE user_id IN (
+		    SELECT user_id FROM reward_dirty WHERE attempts >= 20 AND updated_at < $1::timestamptz LIMIT $2)`, before, limit)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 // RewardHealthCounts: today's headline numbers from the state table.

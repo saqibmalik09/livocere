@@ -520,7 +520,7 @@ func TestRenderMessageInBusinessCalendar(t *testing.T) {
 	if m.ReachedAt != "Mon 02 Mar 03:30:00" || m.AddedAt != "Mon 02 Mar 03:30:04" {
 		t.Fatalf("times %q %q", m.ReachedAt, m.AddedAt)
 	}
-	if m.Status != "added" || m.StatusLabel != "Added" || m.Title != "+100 coins" {
+	if m.Status != "added" || m.StatusLabel != "Added to wallet" || m.Title != "+100 coins" {
 		t.Fatalf("status/title %q %q %q", m.Status, m.StatusLabel, m.Title)
 	}
 	if m.Before == nil || *m.Before != 900 || *m.After != 1000 {

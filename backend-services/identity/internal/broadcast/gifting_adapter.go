@@ -327,8 +327,8 @@ func RewardsHook(rw Rewards) gstore.TxHook {
 		if mask == 0 {
 			return nil
 		}
-		for _, uid := range []int64{f.ReceiverID, f.SenderID} {
-			if err := store.MarkRewardDirty(ctx, tx, uid, mask, debounce); err != nil {
+		for uid, m := range store.RewardDirtyParties(f.ReceiverID, f.SenderID, mask) {
+			if err := store.MarkRewardDirty(ctx, tx, uid, m, debounce); err != nil {
 				return err
 			}
 		}

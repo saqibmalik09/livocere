@@ -65,3 +65,16 @@ func (n *HubNotifier) Toast(ctx context.Context, userID int64, payload map[strin
 	}
 	return nil
 }
+
+// KindRewardProgress is the per-user hub event carrying one campaign's
+// CampaignStatus after an evaluation changed it. Rev is the snapshot
+// revision, so a client keeps the highest and drops reordered pushes.
+const KindRewardProgress = "reward_progress"
+
+// Progress publishes a changed snapshot to the user's own hub stream. No
+// store write: the snapshot already lives in reward_progress.view.
+func (n *HubNotifier) Progress(userID int64, revision int64, status any) {
+	if n.Hub != nil {
+		n.Hub.Publish(userID, live.Event{Kind: KindRewardProgress, Rev: revision, Data: status})
+	}
+}

@@ -213,8 +213,11 @@ func (s *Store) SendGift(ctx context.Context, in SendGiftInput) (SendGiftResult,
 			return SendGiftResult{}, err
 		}
 		if in.RewardDirtyMask != 0 {
-			for _, uid := range []int64{in.ReceiverID, in.SenderID} {
-				if err := MarkRewardDirty(ctx, tx, uid, in.RewardDirtyMask, in.RewardDebounce); err != nil {
+			// Each party is woken only for the side of the gift that can
+			// change its own conditions (receiver: received bits; sender:
+			// sent bits), so a gift to a host does not re-evaluate the viewer.
+			for uid, mask := range RewardDirtyParties(in.ReceiverID, in.SenderID, in.RewardDirtyMask) {
+				if err := MarkRewardDirty(ctx, tx, uid, mask, in.RewardDebounce); err != nil {
 					return SendGiftResult{}, err
 				}
 			}
