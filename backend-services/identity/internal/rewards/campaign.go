@@ -546,6 +546,50 @@ func (s *Service) SaveDraft(ctx context.Context, actor int64, v store.RewardVers
 	return v, nil
 }
 
+// UpdateDraft rewrites a never-activated version in place so an admin can
+// keep refining levels, checks and the ladder under the same version
+// number. Identity fields (id, campaign, version_no, created_by) come from
+// the stored row, never from the request. Activated versions are immutable
+// — the store returns ErrNotFound for them and the caller gets "not a draft".
+func (s *Service) UpdateDraft(ctx context.Context, actor, id int64, in store.RewardVersion) (store.RewardVersion, error) {
+	old, err := s.st.GetRewardVersion(ctx, id)
+	if err != nil {
+		return store.RewardVersion{}, err
+	}
+	if old.Status != "draft" && old.Status != "validated" {
+		return store.RewardVersion{}, verr("status", "only a draft can be edited; copy v%d to a new version instead", old.VersionNo)
+	}
+	v := in
+	v.ID, v.CampaignID, v.VersionNo, v.CreatedBy, v.CreatedAt = old.ID, old.CampaignID, old.VersionNo, old.CreatedBy, old.CreatedAt
+	if err := s.Validate(&v); err != nil {
+		return store.RewardVersion{}, err
+	}
+	v.Status = "validated"
+	v.EffectiveFrom, v.EffectiveTo, v.ActivatedAt, v.ActivatedBy = nil, nil, nil, nil
+	for i := range v.Levels {
+		v.Levels[i].ID = s.ids()
+		v.Levels[i].VersionID = v.ID
+	}
+	tx, err := s.st.Begin(ctx)
+	if err != nil {
+		return store.RewardVersion{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := s.st.UpdateRewardDraftVersion(ctx, tx, v); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return store.RewardVersion{}, verr("status", "version was activated meanwhile; copy it to a new version instead")
+		}
+		return store.RewardVersion{}, err
+	}
+	if err := s.st.InsertRewardAudit(ctx, tx, s.ids(), actor, v.CampaignID, v.ID, "version.update", old, v); err != nil {
+		return store.RewardVersion{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return store.RewardVersion{}, err
+	}
+	return v, nil
+}
+
 // DeleteDraft removes a never-activated version.
 func (s *Service) DeleteDraft(ctx context.Context, actor, id int64) error {
 	v, err := s.st.GetRewardVersion(ctx, id)

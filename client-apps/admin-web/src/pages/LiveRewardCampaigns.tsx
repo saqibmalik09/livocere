@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, Route, Routes, useNavigate, useParams } from 'react-router-dom'
-import { del, get, patch, post } from '../lib/api'
+import { del, get, patch, post, put } from '../lib/api'
 import { ROLE_STATUS, rolesApi, type RoleView } from '../lib/roles'
 import { Button } from '../ui/Button'
 import { Card, Field, TextArea } from '../ui/Field'
@@ -275,6 +275,7 @@ export function LiveRewardCampaigns() {
       <Route path=":id" element={<CampaignDetail />} />
       <Route path=":id/new" element={<VersionEditor />} />
       <Route path=":id/new/:fromVersion" element={<VersionEditor />} />
+      <Route path=":id/edit/:editVersion" element={<VersionEditor />} />
     </Routes>
   )
 }
@@ -1031,6 +1032,9 @@ function CampaignDetail() {
                   <td style={{ whiteSpace: 'nowrap' }}>
                     {v.status === 'validated' || v.status === 'draft' ? (
                       <>
+                        <Button size="sm" variant="secondary" onClick={() => navigate(`/live-rewards/campaigns/${id}/edit/${v.id}`)} disabled={c.status === 'archived'}>
+                          Edit
+                        </Button>{' '}
                         <Button size="sm" onClick={() => void activate(v)} disabled={c.status === 'archived'}>
                           Activate
                         </Button>{' '}
@@ -1212,7 +1216,7 @@ function LadderEditor({ v, assets, onChange }: { v: Version; assets: string[]; o
 }
 
 function VersionEditor() {
-  const { id = '', fromVersion } = useParams()
+  const { id = '', fromVersion, editVersion } = useParams()
   const navigate = useNavigate()
   const vocab = useVocab()
   const userRoles = useUserRoles()
@@ -1220,19 +1224,38 @@ function VersionEditor() {
   const [error, setError] = useState('')
   const [ok, setOk] = useState('')
   const [busy, setBusy] = useState(false)
+  // Edit mode: the draft is rewritten in place under the same version number.
+  // Loading is tracked so the form never shows a blank rule for a split second.
+  const [loading, setLoading] = useState(Boolean(fromVersion || editVersion))
   const [sim, setSim] = useState({ role: 1, audio_ms: 0, video_ms: 45 * MIN, session_ms: 45 * MIN, already_paid_ms: 0 })
   const [simOut, setSimOut] = useState<SimOut | null>(null)
   const [simFor, setSimFor] = useState<Version | null>(null)
 
   useEffect(() => {
-    if (!fromVersion) return
+    const srcID = editVersion || fromVersion
+    if (!srcID) return
     void (async () => {
       const r = await get<{ versions: Version[] }>(`/v1/admin/rewards/campaigns/${id}`)
-      if (!r.ok) return
-      const src = r.data.versions.find((x) => x.id === fromVersion)
-      if (src) setV({ ...src, rate_tiers: src.rate_tiers || [], id: '', status: 'draft', effective_from: undefined, effective_to: undefined, note: `Copied from v${src.version_no}` })
+      if (!r.ok) {
+        setError(r.message)
+        setLoading(false)
+        return
+      }
+      const src = r.data.versions.find((x) => x.id === srcID)
+      if (!src) {
+        setError('Version not found.')
+      } else if (editVersion) {
+        if (src.status !== 'draft' && src.status !== 'validated') {
+          setError(`v${src.version_no} is ${src.status} and cannot be edited — use "Copy to new" instead.`)
+        }
+        setV({ ...src, rate_tiers: src.rate_tiers || [] })
+      } else {
+        setV({ ...src, rate_tiers: src.rate_tiers || [], id: '', status: 'draft', effective_from: undefined, effective_to: undefined, note: `Copied from v${src.version_no}` })
+      }
+      setLoading(false)
     })()
-  }, [id, fromVersion])
+  }, [id, fromVersion, editVersion])
+  const editable = !editVersion || v.status === 'draft' || v.status === 'validated'
 
   const set = <K extends keyof Version>(k: K, val: Version[K]) => setV((p) => ({ ...p, [k]: val }))
   const setLevel = (i: number, patch: Partial<Level>) => setV((p) => ({ ...p, levels: p.levels.map((x, j) => (j === i ? { ...x, ...patch } : x)) }))
@@ -1271,7 +1294,9 @@ function VersionEditor() {
   }
   const save = async () => {
     setBusy(true)
-    const r = await post<Version>(`/v1/admin/rewards/campaigns/${id}/versions`, payload)
+    const r = editVersion
+      ? await put<Version>(`/v1/admin/rewards/versions/${editVersion}`, payload)
+      : await post<Version>(`/v1/admin/rewards/campaigns/${id}/versions`, payload)
     setBusy(false)
     if (!r.ok) {
       setError(r.message)
@@ -1280,7 +1305,7 @@ function VersionEditor() {
     navigate(`/live-rewards/campaigns/${id}`)
   }
 
-  if (!vocab) return <PageLoader />
+  if (!vocab || loading) return <PageLoader />
   const roleName = (r: number) => vocab.roles.find((x) => x.id === r)?.name || String(r)
   const minutes = (ms: number) => Math.round(ms / MIN)
   const fromMinutes = (s: string) => Math.max(0, Math.round(Number(s) || 0)) * MIN
@@ -1288,8 +1313,12 @@ function VersionEditor() {
   return (
     <div>
       <div className="page-head">
-        <h1>New version</h1>
-        <p>Compose the rule; the server validates against its vocabulary. Nothing pays until you activate.</p>
+        <h1>{editVersion ? `Edit v${v.version_no || ''}` : 'New version'}</h1>
+        <p>
+          {editVersion
+            ? 'Change levels, checks and the ladder, then Update — the draft keeps its version number. Nothing pays until you activate.'
+            : 'Compose the rule; the server validates against its vocabulary. Nothing pays until you activate.'}
+        </p>
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '8px 0 16px' }}>
         <Link to={`/live-rewards/campaigns/${id}`} className="status-pill" style={{ textDecoration: 'none', fontSize: 12 }}>
@@ -1566,9 +1595,14 @@ function VersionEditor() {
         <Button variant="secondary" disabled={busy} onClick={() => void validate()}>
           Validate & simulate
         </Button>
-        <Button disabled={busy} onClick={() => void save()}>
-          Save draft
+        <Button disabled={busy || !editable} onClick={() => void save()}>
+          {editVersion ? `Update v${v.version_no || ''}` : 'Save draft'}
         </Button>
+        {editVersion ? (
+          <Button variant="ghost" disabled={busy} onClick={() => navigate(`/live-rewards/campaigns/${id}/new/${editVersion}`)}>
+            Save as new version instead
+          </Button>
+        ) : null}
       </div>
     </div>
   )

@@ -873,6 +873,30 @@ func (h *handlers) adminRewardVersionCreate(w http.ResponseWriter, r *http.Reque
 	httpx.WriteJSON(w, http.StatusCreated, "Draft saved.", versionJSON(v))
 }
 
+// adminRewardVersionUpdate: PUT /v1/admin/rewards/versions/{id} — rewrite a
+// draft in place (same version number). Activated versions are refused.
+func (h *handlers) adminRewardVersionUpdate(w http.ResponseWriter, r *http.Request, p principal) {
+	if !h.rewardsOn(w) {
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var in versionInput
+	if err := httpx.ReadJSON(w, r, &in, maxBody*4); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	v, err := h.rewards.UpdateDraft(r.Context(), p.UserID, id, in.toStore(0))
+	if err != nil {
+		rewardErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Draft updated.", versionJSON(v))
+}
+
 // adminRewardVersionValidate: POST /v1/admin/rewards/campaigns/{id}/versions/validate — dry validation + simulation.
 func (h *handlers) adminRewardVersionValidate(w http.ResponseWriter, r *http.Request, _ principal) {
 	if !h.rewardsOn(w) {

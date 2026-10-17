@@ -226,6 +226,68 @@ func (s *Store) InsertRewardVersion(ctx context.Context, db DB, v RewardVersion)
 	if err != nil {
 		return err
 	}
+	return s.insertRewardLevels(ctx, db, v)
+}
+
+// UpdateRewardDraftVersion rewrites a never-activated version in place
+// (same id and version_no) and replaces its levels. Levels cascade from the
+// version row, so the DELETE here is only the per-level rows. Activated or
+// retired versions are immutable: zero rows affected → ErrNotFound.
+func (s *Store) UpdateRewardDraftVersion(ctx context.Context, db DB, v RewardVersion) error {
+	if v.EligibleRoles == nil {
+		v.EligibleRoles = []int16{}
+	}
+	if v.ClaimDaysOfMonth == nil {
+		v.ClaimDaysOfMonth = []int16{}
+	}
+	if v.ConditionTypes == nil {
+		v.ConditionTypes = []string{}
+	}
+	if v.CycleWeekdays == nil {
+		v.CycleWeekdays = []int16{}
+	}
+	if v.CycleDaysOfMonth == nil {
+		v.CycleDaysOfMonth = []int16{}
+	}
+	if v.ResetToLevelNo < 1 {
+		v.ResetToLevelNo = 1
+	}
+	tag, err := db.Exec(ctx,
+		`UPDATE reward_policy_versions SET
+		   status = $2, change_behavior = $3, eligible_roles = $4, mode_rule = $5, time_requirement = $6, min_session_ms = $7,
+		   period_kind = $8, rolling_days = $9, include_historical = $10, reward_mode = $11, repeat_interval_ms = $12,
+		   repeat_asset = $13, repeat_amount = $14, repeat_amount_cohost = $15, max_total = $16, max_per_day = $17,
+		   max_per_week = $18, max_per_month = $19, min_interval_ms = $20, qualification_extension_ms = $21,
+		   delivery = $22, claim_rule = $23, claim_after_ms = $24, claim_expires_ms = $25, claim_days_of_month = $26,
+		   claim_from = $27, claim_until = $28, claim_min = $29, claim_max_per_request = $30, claim_max_per_day = $31,
+		   notify_push = $32, notify_notice = $33, notify_live_toast = $34, notify_title = $35, notify_body = $36,
+		   conditions = $37, condition_types = $38, editor_snapshot = $39, note = $40,
+		   cycle_weekdays = $41, cycle_days_of_month = $42, cycle_every_days = $43, cycle_anchor = $44,
+		   reset_to_level_no = $45, rate_tiers = $46
+		 WHERE id = $1 AND status IN ('draft','validated')`,
+		v.ID, v.Status, v.ChangeBehavior, v.EligibleRoles, v.ModeRule, v.TimeRequirement, v.MinSessionMs,
+		v.PeriodKind, v.RollingDays, v.IncludeHistorical, v.RewardMode, v.RepeatIntervalMs,
+		v.RepeatAsset, v.RepeatAmount, v.RepeatAmountCohost, v.MaxTotal, v.MaxPerDay,
+		v.MaxPerWeek, v.MaxPerMonth, v.MinIntervalMs, v.QualificationExtensionMs,
+		v.Delivery, v.ClaimRule, v.ClaimAfterMs, v.ClaimExpiresMs, v.ClaimDaysOfMonth,
+		v.ClaimFrom, v.ClaimUntil, jsonOrEmpty(v.ClaimMin), jsonOrEmpty(v.ClaimMaxPerRequest), v.ClaimMaxPerDay,
+		v.NotifyPush, v.NotifyNotice, v.NotifyLiveToast, v.NotifyTitle, v.NotifyBody,
+		jsonOrEmpty(v.Conditions), v.ConditionTypes, jsonOrEmpty(v.EditorSnapshot), v.Note,
+		v.CycleWeekdays, v.CycleDaysOfMonth, v.CycleEveryDays, v.CycleAnchor,
+		v.ResetToLevelNo, jsonArrayOrEmpty(v.RateTiers))
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM reward_policy_levels WHERE version_id = $1`, v.ID); err != nil {
+		return err
+	}
+	return s.insertRewardLevels(ctx, db, v)
+}
+
+func (s *Store) insertRewardLevels(ctx context.Context, db DB, v RewardVersion) error {
 	for _, l := range v.Levels {
 		dow, dom := l.DaysOfWeek, l.DaysOfMonth
 		if dow == nil {
