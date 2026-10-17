@@ -22,8 +22,9 @@ ALTER TABLE reward_user_metrics
 ALTER TABLE reward_policy_versions
     ADD COLUMN IF NOT EXISTS cycle_per_host BOOLEAN NOT NULL DEFAULT FALSE;
 
-INSERT INTO settings (key, value)
-VALUES ('reward.ladder_diamonds_since', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
+-- value is JSONB: store an RFC3339 string (to_jsonb wraps it in quotes).
+INSERT INTO app_settings (key, value)
+VALUES ('reward.ladder_diamonds_since', to_jsonb(to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')))
 ON CONFLICT (key) DO NOTHING;
 
 -- The seeded "Weekly host reward" draft (00070) becomes a per-host week.
@@ -40,4 +41,4 @@ SET cycle_per_host = FALSE, cycle_weekdays = '{1}'
 WHERE id = 690000000000000002 AND status IN ('draft', 'validated');
 ALTER TABLE reward_policy_versions DROP COLUMN IF EXISTS cycle_per_host;
 ALTER TABLE reward_user_metrics DROP COLUMN IF EXISTS received_diamonds;
-DELETE FROM settings WHERE key = 'reward.ladder_diamonds_since';
+DELETE FROM app_settings WHERE key = 'reward.ladder_diamonds_since';
