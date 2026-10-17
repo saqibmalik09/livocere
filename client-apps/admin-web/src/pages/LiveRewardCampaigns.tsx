@@ -27,9 +27,31 @@ type Vocab = {
   change_behaviors: string[]
   conditions: { type: string; ops: string[]; windows: string[]; numeric: boolean }[]
   condition_limits: { depth: number; groups: number; leaves: number }
+  weekdays?: { id: number; name: string }[]
 }
 
-type Level = { threshold_ms: number; asset: string; amount: number; amount_cohost?: number | null; label?: string }
+/**
+ * One fixed level. The rule fields are optional and all additive: a level
+ * without them behaves exactly as before. They are judged for this level
+ * only, after the version-wide conditions.
+ */
+type Level = {
+  threshold_ms: number
+  asset: string
+  amount: number
+  amount_cohost?: number | null
+  label?: string
+  conditions?: CondNode
+  max_total?: number
+  max_per_day?: number
+  max_per_week?: number
+  max_per_month?: number
+  days_of_week?: number[]
+  days_of_month?: number[]
+  active_from?: string | null
+  active_until?: string | null
+  requires_previous?: boolean
+}
 
 type Version = {
   id: string
@@ -77,6 +99,13 @@ type Version = {
   note: string
   created_at: string
   levels: (Level & { id?: string; level_no?: number })[]
+  // Restart schedule (period_kind = cycle) and the level a returning host
+  // resumes at when a new period opens (1 = start over, today's behaviour).
+  cycle_weekdays: number[]
+  cycle_days_of_month: number[]
+  cycle_every_days: number
+  cycle_anchor?: string | null
+  reset_to_level_no: number
 }
 
 type Campaign = { id: string; name: string; description: string; status: string; created_at: string; active_version?: Version }
@@ -126,7 +155,87 @@ const blank = (): Version => ({
   note: '',
   created_at: '',
   levels: [{ threshold_ms: 30 * MIN, asset: 'coins', amount: 100, amount_cohost: null, label: '' }],
+  cycle_weekdays: [],
+  cycle_days_of_month: [],
+  cycle_every_days: 0,
+  cycle_anchor: null,
+  reset_to_level_no: 1,
 })
+
+// ─── level rules / cycle helpers ─────────────────────────────────────────────
+
+/** Monday-first for display; ids are JavaScript / server weekday numbers (0 = Sunday). */
+const WEEKDAYS: { id: number; short: string; long: string }[] = [
+  { id: 1, short: 'Mon', long: 'Monday' },
+  { id: 2, short: 'Tue', long: 'Tuesday' },
+  { id: 3, short: 'Wed', long: 'Wednesday' },
+  { id: 4, short: 'Thu', long: 'Thursday' },
+  { id: 5, short: 'Fri', long: 'Friday' },
+  { id: 6, short: 'Sat', long: 'Saturday' },
+  { id: 0, short: 'Sun', long: 'Sunday' },
+]
+const weekdayNames = (ids: number[] | undefined, long = false) =>
+  WEEKDAYS.filter((w) => (ids || []).includes(w.id)).map((w) => (long ? w.long : w.short))
+
+/** True when a condition tree has at least one leaf (an empty group is "no conditions"). */
+function condNonEmpty(c: unknown): c is CondNode {
+  if (!c || typeof c !== 'object') return false
+  const n = c as CondNode
+  if (isGroup(n)) return ((n.all || n.any || []) as CondNode[]).some(condNonEmpty)
+  return typeof (n as CondLeaf).type === 'string' && (n as CondLeaf).type !== ''
+}
+
+/** What the server stores: an empty / all-empty tree becomes {} so a half-built group never blocks saving. */
+const cleanCond = (c: unknown): CondNode => (condNonEmpty(c) ? c : {})
+
+function levelHasRules(l: Level): boolean {
+  return (
+    condNonEmpty(l.conditions) ||
+    !!(l.max_total || l.max_per_day || l.max_per_week || l.max_per_month) ||
+    !!(l.days_of_week?.length || l.days_of_month?.length) ||
+    !!(l.active_from || l.active_until) ||
+    !!l.requires_previous
+  )
+}
+
+/** Indices of v.levels in ascending threshold order; the server numbers levels the same way. */
+const levelOrder = (levels: Level[]) => levels.map((_, i) => i).sort((a, b) => levels[a].threshold_ms - levels[b].threshold_ms)
+const levelNoOf = (levels: Level[], i: number) => levelOrder(levels).indexOf(i) + 1
+const levelTitle = (levels: Level[], i: number) => {
+  const l = levels[i]
+  return `Level ${levelNoOf(levels, i)} · ${fmtMs(l.threshold_ms, { seconds: false })} · ${l.amount} ${l.asset}${l.label ? ` — ${l.label}` : ''}`
+}
+
+/** Parses "1, 15, 31" into a clean 1..31 list (or 0..6 for weekdays). */
+const parseDayList = (s: string, lo: number, hi: number) =>
+  Array.from(new Set(s.split(',').map((x) => Math.round(Number(x.trim()))).filter((n) => Number.isFinite(n) && n >= lo && n <= hi))).sort((a, b) => a - b)
+
+/** The restart schedule in words: "every Monday and Thursday". */
+function cycleWords(v: Version): string {
+  if (v.cycle_weekdays?.length) return `every ${list(weekdayNames(v.cycle_weekdays, true))}`
+  if (v.cycle_days_of_month?.length) return `on day${v.cycle_days_of_month.length === 1 ? '' : 's'} ${list(v.cycle_days_of_month.map(String))} of each month`
+  if (v.cycle_every_days > 0) return `every ${v.cycle_every_days} days${v.cycle_anchor ? ` counted from ${v.cycle_anchor}` : ''}`
+  return '{restart schedule not set}'
+}
+
+/** A level's own rules in words, appended after its reward. */
+function levelRuleWords(l: Level, levelNo: number, userRoles: UserRole[]): string[] {
+  const out: string[] = []
+  if (condNonEmpty(l.conditions)) out.push(`only if ${condWords(l.conditions, userRoles)}`)
+  if (l.requires_previous && levelNo > 1) out.push(`only after level ${levelNo - 1} has paid in the same period`)
+  if (l.days_of_week?.length) out.push(`on ${list(weekdayNames(l.days_of_week, true), 'or')} only`)
+  if (l.days_of_month?.length) out.push(`on day${l.days_of_month.length === 1 ? '' : 's'} ${list(l.days_of_month.map(String), 'or')} of the month only`)
+  if (l.active_from && l.active_until) out.push(`from ${l.active_from} to ${l.active_until}`)
+  else if (l.active_from) out.push(`from ${l.active_from}`)
+  else if (l.active_until) out.push(`until ${l.active_until}`)
+  const caps: string[] = []
+  if (l.max_total) caps.push(`${l.max_total} time${l.max_total === 1 ? '' : 's'} in total`)
+  if (l.max_per_day) caps.push(`${l.max_per_day} per day`)
+  if (l.max_per_week) caps.push(`${l.max_per_week} per week`)
+  if (l.max_per_month) caps.push(`${l.max_per_month} per month`)
+  if (caps.length) out.push(`at most ${list(caps)}`)
+  return out
+}
 
 export function LiveRewardCampaigns() {
   return (
@@ -187,6 +296,7 @@ const PERIOD_WORDS: Record<string, (v: Version) => string> = {
   month: () => 'accumulated across the business month',
   lifetime: () => 'accumulated over the whole account lifetime',
   rolling_days: (v) => `accumulated over any rolling ${v.rolling_days}-day window`,
+  cycle: (v) => `accumulated across the campaign's own cycle, which restarts ${cycleWords(v)} (at the Live Time day start)`,
 }
 const WINDOW_WORDS: Record<string, (n?: number) => string> = {
   period: () => 'in the reward period',
@@ -260,15 +370,24 @@ function describePolicy(v: Version, vocab: Vocab | null, userRoles: UserRole[]):
 
   const cohostNote = (host: number, co: number | null | undefined) => (co != null && co !== host ? ` (co-host ${co})` : '')
   const amt = (n: number | null | undefined, asset: string) => (n ? `${n} ${asset || '{asset}'}` : `{amount} ${asset || '{asset}'}`)
+  const sortedLevels = [...v.levels].sort((a, b) => a.threshold_ms - b.threshold_ms)
   const reward =
     v.reward_mode === 'repeating'
       ? `${amt(v.repeat_amount, v.repeat_asset)}${cohostNote(v.repeat_amount, v.repeat_amount_cohost)} every ${v.repeat_interval_ms ? mins(v.repeat_interval_ms) : '{minutes}'} of live time`
       : v.levels.length === 0
         ? '{levels not set}'
         : list(
-            [...v.levels].sort((a, b) => a.threshold_ms - b.threshold_ms).map((l) => `${amt(l.amount, l.asset)}${cohostNote(l.amount, l.amount_cohost)} at ${l.threshold_ms ? mins(l.threshold_ms) : '{minutes}'}${l.label ? ` (${l.label})` : ''}`),
+            sortedLevels.map((l, i) => {
+              const rules = levelRuleWords(l, i + 1, userRoles)
+              return `${amt(l.amount, l.asset)}${cohostNote(l.amount, l.amount_cohost)} at ${l.threshold_ms ? mins(l.threshold_ms) : '{minutes}'}${l.label ? ` (${l.label})` : ''}${rules.length ? ` — ${rules.join('; ')}` : ''}`
+            }),
             'and',
           )
+  const levelRuleLines = v.reward_mode === 'fixed_levels' ? sortedLevels.map((l, i) => ({ no: i + 1, rules: levelRuleWords(l, i + 1, userRoles) })).filter((x) => x.rules.length) : []
+  const resume =
+    v.reward_mode === 'fixed_levels' && v.reset_to_level_no > 1
+      ? `When a new period opens, a host the campaign has paid before resumes at level ${v.reset_to_level_no}: levels below it are skipped, so their first reward of the period is level ${v.reset_to_level_no}. A host's very first period always starts at level 1. Paid rewards and gift totals are never touched.`
+      : ''
 
   const limits: string[] = []
   if (v.max_total) limits.push(`at most ${v.max_total} reward${v.max_total === 1 ? '' : 's'} per ${v.period_kind === 'rolling_days' ? 'window' : v.period_kind}`)
@@ -300,7 +419,8 @@ function describePolicy(v: Version, vocab: Vocab | null, userRoles: UserRole[]):
     `earns ${reward}${cond ? `, provided ${cond}` : ''}. The reward is ${delivery}.` +
     (limits.length ? ` Limits: ${list(limits)}.` : '') +
     hist +
-    grace
+    grace +
+    (resume ? ` ${resume}` : '')
 
   const lines = [
     `Who: ${who}.`,
@@ -308,13 +428,15 @@ function describePolicy(v: Version, vocab: Vocab | null, userRoles: UserRole[]):
     `Time: ${period}${timeReq ? `, ${timeReq}` : ''}.${hist}`,
     `Reward: ${reward}.`,
     cond ? `Conditions: only if ${cond}.${grace}` : 'Conditions: none — time alone earns it.',
+    levelRuleLines.length ? `Level rules: ${levelRuleLines.map((x) => `level ${x.no} ${x.rules.join(', ')}`).join('; ')}.` : 'Level rules: none — every level follows the conditions above.',
+    resume ? `Restart: ${resume}` : '',
     limits.length ? `Limits: ${list(limits)}.` : 'Limits: none.',
     `Delivery: ${delivery}.`,
     `Tells the host by: ${notify.length ? list(notify) : 'nothing (silent)'}.`,
     `When this version is activated over a running one: ${
       v.change_behavior === 'immediate' ? 'applies at once to periods already in progress' : v.change_behavior === 'new_sessions' ? 'applies from the next live session' : 'applies from the next day/week/month period; periods already started keep the old rule'
     }.`,
-  ]
+  ].filter(Boolean)
   return { verdict, lines }
 }
 
@@ -709,11 +831,15 @@ function RuleSummary({ v }: { v: Version }) {
     v.reward_mode === 'repeating'
       ? `${v.repeat_amount} ${v.repeat_asset} every ${fmtMs(v.repeat_interval_ms, { seconds: false })}`
       : v.levels.map((l) => `${fmtMs(l.threshold_ms, { seconds: false })}→${l.amount} ${l.asset}`).join(', ')
+  const ruled = v.reward_mode === 'fixed_levels' ? [...v.levels].sort((a, b) => a.threshold_ms - b.threshold_ms).map((l, i) => (levelHasRules(l) ? i + 1 : 0)).filter(Boolean) : []
   return (
     <span>
       v{v.version_no} · {roles} · {v.mode_rule} · {v.time_requirement} · {v.period_kind}
-      {v.period_kind === 'rolling_days' ? ` ${v.rolling_days}` : ''} · {reward} · {v.delivery}
+      {v.period_kind === 'rolling_days' ? ` ${v.rolling_days}` : ''}
+      {v.period_kind === 'cycle' ? ` (${cycleWords(v)})` : ''} · {reward} · {v.delivery}
       {v.condition_types?.length ? ` · conditions: ${v.condition_types.join(', ')}` : ''}
+      {ruled.length ? ` · level rules on ${list(ruled.map((n) => `L${n}`))}` : ''}
+      {v.reset_to_level_no > 1 ? ` · resumes at L${v.reset_to_level_no}` : ''}
     </span>
   )
 }
@@ -919,7 +1045,22 @@ function VersionEditor() {
   }, [id, fromVersion])
 
   const set = <K extends keyof Version>(k: K, val: Version[K]) => setV((p) => ({ ...p, [k]: val }))
-  const payload = useMemo(() => ({ ...v, levels: v.levels.map((l) => ({ ...l, amount_cohost: l.amount_cohost ?? null })) }), [v])
+  const setLevel = (i: number, patch: Partial<Level>) => setV((p) => ({ ...p, levels: p.levels.map((x, j) => (j === i ? { ...x, ...patch } : x)) }))
+  const payload = useMemo(
+    () => ({
+      ...v,
+      levels: v.levels.map((l) => ({
+        ...l,
+        amount_cohost: l.amount_cohost ?? null,
+        conditions: cleanCond(l.conditions),
+        days_of_week: l.days_of_week || [],
+        days_of_month: l.days_of_month || [],
+        active_from: l.active_from || null,
+        active_until: l.active_until || null,
+      })),
+    }),
+    [v],
+  )
 
   const validate = async () => {
     setBusy(true)
@@ -1013,9 +1154,27 @@ function VersionEditor() {
               if (x === 'session') set('time_requirement', 'single_session')
               else if (v.time_requirement === 'single_session') set('time_requirement', 'accumulated')
             }}
-            hint="Reward day/week/month follow the Live Time calendar (timezone + day start)."
+            hint="Reward day/week/month follow the Live Time calendar (timezone + day start). cycle = the campaign's own restart days (weekdays, dates, or every N days)."
           />
           {v.period_kind === 'rolling_days' ? <Field label="Rolling days" type="number" value={v.rolling_days} onChange={(e) => set('rolling_days', Number(e.target.value) || 0)} /> : null}
+          {v.period_kind === 'cycle' ? <CycleEditor v={v} set={set} /> : null}
+          {v.reward_mode === 'fixed_levels' && v.period_kind !== 'session' && v.period_kind !== 'lifetime' ? (
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span className="muted" style={{ fontSize: 11 }}>
+                When a period restarts, hosts resume at
+              </span>
+              <select className="admin-context-select" value={Math.min(v.reset_to_level_no || 1, Math.max(1, v.levels.length))} onChange={(e) => set('reset_to_level_no', Number(e.target.value) || 1)}>
+                {levelOrder(v.levels).map((i, n) => (
+                  <option key={i} value={n + 1}>
+                    {n === 0 ? 'Level 1 (start over — default)' : levelTitle(v.levels, i)}
+                  </option>
+                ))}
+              </select>
+              <span className="muted" style={{ fontSize: 11 }}>
+                Levels below the chosen one are skipped for hosts the campaign has paid before; a host's first period always starts at level 1. Nothing already paid is touched.
+              </span>
+            </label>
+          ) : null}
           <label style={{ display: 'flex', gap: 6, alignItems: 'center', alignSelf: 'end' }}>
             <input type="checkbox" checked={v.include_historical} onChange={(e) => set('include_historical', e.target.checked)} /> Count historical (backfilled) time
           </label>
@@ -1082,7 +1241,12 @@ function VersionEditor() {
                   <td>
                     <input className="admin-context-select" value={l.label || ''} onChange={(e) => set('levels', v.levels.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
                   </td>
-                  <td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    {levelHasRules(l) ? (
+                      <span className="status-pill on" style={{ fontSize: 11, marginRight: 6 }} title="This level has its own rules (see Level rules below)">
+                        rules
+                      </span>
+                    ) : null}
                     <Button size="sm" variant="ghost" onClick={() => set('levels', v.levels.filter((_, j) => j !== i))}>
                       Remove
                     </Button>
@@ -1111,8 +1275,13 @@ function VersionEditor() {
       </Card>
 
       <Card title="Conditions (optional)">
+        <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
+          Apply to every level. For a rule that belongs to one level only (what it must receive, which days, how many times) use Level rules below.
+        </p>
         <ConditionEditor vocab={vocab} userRoles={userRoles} value={(v.conditions as CondNode) || {}} onChange={(c) => set('conditions', c)} />
       </Card>
+
+      {v.reward_mode === 'fixed_levels' ? <LevelRulesCard v={v} vocab={vocab} userRoles={userRoles} setLevel={setLevel} /> : null}
 
       <Card title="Delivery and notifications">
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
@@ -1202,6 +1371,204 @@ function VersionEditor() {
         </Button>
       </div>
     </div>
+  )
+}
+
+// ─── restart schedule + level rules editors ──────────────────────────────────
+
+/** Weekday toggle chips, Monday first. */
+function DayPick({ value, onChange }: { value: number[]; onChange: (v: number[]) => void }) {
+  return (
+    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+      {WEEKDAYS.map((w) => {
+        const on = value.includes(w.id)
+        return (
+          <button
+            key={w.id}
+            type="button"
+            className="status-pill"
+            onClick={() => onChange(on ? value.filter((x) => x !== w.id) : [...value, w.id].sort((a, b) => a - b))}
+            style={{
+              cursor: 'pointer',
+              fontSize: 11,
+              border: on ? '1px solid var(--accent, #2563eb)' : '1px solid var(--line)',
+              background: on ? 'var(--accent-soft, rgba(37,99,235,.1))' : 'transparent',
+              fontWeight: on ? 600 : 400,
+            }}
+            title={w.long}
+          >
+            {on ? '✓ ' : ''}
+            {w.short}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Comma list of days of the month, kept as a clean 1..31 array. */
+function DaysOfMonthField({ label, value, onChange, hint }: { label: string; value: number[]; onChange: (v: number[]) => void; hint?: string }) {
+  const [text, setText] = useState(value.join(', '))
+  useEffect(() => {
+    // Keep the box in sync when the list changes elsewhere (copy from a version).
+    const clean = parseDayList(text, 1, 31)
+    if (clean.join(',') !== value.join(',')) setText(value.join(', '))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value])
+  return (
+    <Field
+      label={label}
+      value={text}
+      placeholder="e.g. 1, 15"
+      onChange={(e) => {
+        setText(e.target.value)
+        onChange(parseDayList(e.target.value, 1, 31))
+      }}
+      hint={hint}
+    />
+  )
+}
+
+/** The cycle restart schedule: exactly one of weekdays / days of month / every N days. */
+function CycleEditor({ v, set }: { v: Version; set: <K extends keyof Version>(k: K, val: Version[K]) => void }) {
+  const kind: 'weekdays' | 'month_days' | 'every' = v.cycle_every_days > 0 ? 'every' : v.cycle_days_of_month.length > 0 ? 'month_days' : 'weekdays'
+  const pick = (k: typeof kind) => {
+    if (k === kind) return
+    set('cycle_weekdays', [])
+    set('cycle_days_of_month', [])
+    set('cycle_every_days', k === 'every' ? 7 : 0)
+    if (k !== 'every') set('cycle_anchor', null)
+  }
+  return (
+    <div style={{ gridColumn: '1 / -1', border: '1px solid var(--line)', borderRadius: 'var(--radius-sm)', padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div className="muted" style={{ fontSize: 11 }}>
+        Restart days (Live Time timezone, at the day start). Live time counts from the restart; nothing already paid is touched.
+      </div>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        {(
+          [
+            ['weekdays', 'Weekdays'],
+            ['month_days', 'Days of the month'],
+            ['every', 'Every N days'],
+          ] as const
+        ).map(([k, label]) => (
+          <Button key={k} size="sm" variant={kind === k ? 'primary' : 'ghost'} onClick={() => pick(k)}>
+            {label}
+          </Button>
+        ))}
+      </div>
+      {kind === 'weekdays' ? <DayPick value={v.cycle_weekdays} onChange={(x) => set('cycle_weekdays', x)} /> : null}
+      {kind === 'month_days' ? (
+        <DaysOfMonthField label="Restart on days" value={v.cycle_days_of_month} onChange={(x) => set('cycle_days_of_month', x)} hint="A day past the month's end (e.g. 31) means the month's last day." />
+      ) : null}
+      {kind === 'every' ? (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
+          <Field label="Every (days)" type="number" min={2} max={366} value={v.cycle_every_days} onChange={(e) => set('cycle_every_days', Math.max(0, Math.round(Number(e.target.value) || 0)))} />
+          <Field label="First restart on" type="date" value={v.cycle_anchor || ''} onChange={(e) => set('cycle_anchor', e.target.value || null)} hint="Cycles repeat every N days before and after this date." />
+        </div>
+      ) : null}
+      <div className="muted" style={{ fontSize: 11 }}>Reads as: restarts {cycleWords(v)}.</div>
+    </div>
+  )
+}
+
+/** One level's own rules: conditions, chain, day schedule, repeat caps. */
+function LevelRuleEditor({ v, i, vocab, userRoles, setLevel }: { v: Version; i: number; vocab: Vocab; userRoles: UserRole[]; setLevel: (i: number, patch: Partial<Level>) => void }) {
+  const l = v.levels[i]
+  const no = levelNoOf(v.levels, i)
+  const clear = () =>
+    setLevel(i, { conditions: {}, max_total: 0, max_per_day: 0, max_per_week: 0, max_per_month: 0, days_of_week: [], days_of_month: [], active_from: null, active_until: null, requires_previous: false })
+  const words = levelRuleWords(l, no, userRoles)
+  return (
+    <div style={{ border: '1px solid var(--line)', borderRadius: 'var(--radius-sm)', padding: 12, marginTop: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <strong style={{ fontSize: 13 }}>{levelTitle(v.levels, i)}</strong>
+        <span style={{ flex: 1 }} />
+        <Button size="sm" variant="ghost" onClick={clear}>
+          Remove rules
+        </Button>
+      </div>
+
+      <div className="muted" style={{ fontSize: 11, margin: '10px 0 4px' }}>
+        Must also satisfy (for this level only)
+      </div>
+      <ConditionEditor vocab={vocab} userRoles={userRoles} value={(l.conditions as CondNode) || {}} onChange={(c) => setLevel(i, { conditions: c })} />
+
+      {no > 1 ? (
+        <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 10, fontSize: 13 }}>
+          <input type="checkbox" checked={!!l.requires_previous} onChange={(e) => setLevel(i, { requires_previous: e.target.checked })} />
+          Only after level {no - 1} has paid in the same period
+        </label>
+      ) : null}
+
+      <div className="muted" style={{ fontSize: 11, margin: '12px 0 4px' }}>
+        Days this level can pay (Live Time timezone; leave empty for any day)
+      </div>
+      <DayPick value={l.days_of_week || []} onChange={(x) => setLevel(i, { days_of_week: x })} />
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12, marginTop: 8 }}>
+        <DaysOfMonthField label="Days of the month" value={l.days_of_month || []} onChange={(x) => setLevel(i, { days_of_month: x })} />
+        <Field label="From date" type="date" value={l.active_from || ''} onChange={(e) => setLevel(i, { active_from: e.target.value || null })} />
+        <Field label="Until date" type="date" value={l.active_until || ''} onChange={(e) => setLevel(i, { active_until: e.target.value || null })} />
+      </div>
+
+      <div className="muted" style={{ fontSize: 11, margin: '12px 0 4px' }}>
+        Repeat at most (0 = no limit). Counted per host from what was actually paid.
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12 }}>
+        <Field label="In total" type="number" min={0} value={l.max_total || 0} onChange={(e) => setLevel(i, { max_total: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
+        <Field label="Per day" type="number" min={0} value={l.max_per_day || 0} onChange={(e) => setLevel(i, { max_per_day: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
+        <Field label="Per week" type="number" min={0} value={l.max_per_week || 0} onChange={(e) => setLevel(i, { max_per_week: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
+        <Field label="Per month" type="number" min={0} value={l.max_per_month || 0} onChange={(e) => setLevel(i, { max_per_month: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
+      </div>
+
+      <p className="muted" style={{ fontSize: 11, marginTop: 10, marginBottom: 0 }}>
+        Reads as: level {no} pays {words.length ? words.join('; ') : 'whenever its time is reached (no extra rule yet)'}.
+      </p>
+    </div>
+  )
+}
+
+/**
+ * Level rules: pick a level from the ladder above and give it rules of its
+ * own. Levels without rules behave exactly as before.
+ */
+function LevelRulesCard({ v, vocab, userRoles, setLevel }: { v: Version; vocab: Vocab; userRoles: UserRole[]; setLevel: (i: number, patch: Partial<Level>) => void }) {
+  const [pick, setPick] = useState('')
+  const [open, setOpen] = useState<number[]>([])
+  const order = levelOrder(v.levels)
+  const shown = order.filter((i) => levelHasRules(v.levels[i]) || open.includes(i))
+  const free = order.filter((i) => !shown.includes(i))
+  const add = () => {
+    const i = Number(pick)
+    if (!Number.isInteger(i) || i < 0 || i >= v.levels.length) return
+    setOpen((o) => (o.includes(i) ? o : [...o, i]))
+    setPick('')
+  }
+  return (
+    <Card title="Level rules (optional)">
+      <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
+        Rules for one level only, on top of the conditions above: what it must receive (e.g. gift coins in the last 7 days), which days it can pay, whether the level below must pay first, and how many times it may repeat. A level with no rules pays on time alone, as before.
+      </p>
+      {v.levels.length === 0 ? <p className="muted">Add levels in the Reward card first.</p> : null}
+      {shown.map((i) => (
+        <LevelRuleEditor key={i} v={v} i={i} vocab={vocab} userRoles={userRoles} setLevel={setLevel} />
+      ))}
+      {free.length ? (
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: shown.length ? 12 : 0 }}>
+          <select className="admin-context-select" value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Level">
+            <option value="">Choose a level…</option>
+            {free.map((i) => (
+              <option key={i} value={i}>
+                {levelTitle(v.levels, i)}
+              </option>
+            ))}
+          </select>
+          <Button size="sm" variant="secondary" disabled={pick === ''} onClick={add}>
+            Add rules to this level
+          </Button>
+        </div>
+      ) : null}
+    </Card>
   )
 }
 

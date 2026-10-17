@@ -552,6 +552,260 @@ func TestClaimWindowCalendarDays(t *testing.T) {
 	}
 }
 
+// ─── per-level rules + cycle restarts (migration 00068) ─────────────────────
+
+func TestCyclePeriods(t *testing.T) {
+	cal := karachi(t)
+	// Restart every Monday and Thursday. Sat 10 Oct 2026 sits in the cycle
+	// that opened Thu 8 Oct and closes at the start of Mon 12 Oct.
+	wk := cycleRule{Weekdays: []int16{1, 4}}
+	p := cyclePeriod(cal, livetime.Day{Y: 2026, M: 10, D: 10}, wk)
+	if p.Key != "c:2026-10-08:2026-10-12" || !p.Start.Equal(at(cal, 2026, time.October, 8, 4, 0)) || !p.End.Equal(at(cal, 2026, time.October, 12, 4, 0)) {
+		t.Fatalf("weekday cycle %s %v..%v", p.Key, p.Start, p.End)
+	}
+	// A restart day is the first day of its own cycle.
+	if cyclePeriod(cal, livetime.Day{Y: 2026, M: 10, D: 12}, wk).Key != "c:2026-10-12:2026-10-15" {
+		t.Fatal("restart day opens its cycle")
+	}
+	// 1st and 15th; "31" means the last day of short months.
+	dom := cycleRule{DaysOfMonth: []int16{1, 15}}
+	if k := cyclePeriod(cal, livetime.Day{Y: 2026, M: 2, D: 20}, dom).Key; k != "c:2026-02-15:2026-03-01" {
+		t.Fatalf("days-of-month cycle %s", k)
+	}
+	last := cycleRule{DaysOfMonth: []int16{31}}
+	if k := cyclePeriod(cal, livetime.Day{Y: 2026, M: 4, D: 10}, last).Key; k != "c:2026-03-31:2026-04-30" {
+		t.Fatalf("31st clamps to month end: %s", k)
+	}
+	// Every 10 days from 1 Oct: 1, 11, 21, 31 Oct … and before the anchor too.
+	ev := cycleRule{EveryDays: 10, Anchor: livetime.Day{Y: 2026, M: 10, D: 1}}
+	if k := cyclePeriod(cal, livetime.Day{Y: 2026, M: 10, D: 25}, ev).Key; k != "c:2026-10-21:2026-10-31" {
+		t.Fatalf("every-N cycle %s", k)
+	}
+	if k := cyclePeriod(cal, livetime.Day{Y: 2026, M: 9, D: 25}, ev).Key; k != "c:2026-09-21:2026-10-01" {
+		t.Fatalf("every-N before anchor %s", k)
+	}
+	// Keys rebuild their bounds without the version.
+	for _, k := range []string{"c:2026-10-08:2026-10-12", "c:2026-03-31:2026-04-30"} {
+		q, err := ParsePeriodKey(cal, k)
+		if err != nil || q.Key != k || q.Kind != PeriodCycle || !q.End.After(q.Start) {
+			t.Fatalf("parse %s → %+v %v", k, q, err)
+		}
+	}
+	for _, bad := range []string{"c:2026-10-08", "c:2026-10-12:2026-10-08", "c:x:y"} {
+		if _, err := ParsePeriodKey(cal, bad); err == nil {
+			t.Fatalf("must reject %s", bad)
+		}
+	}
+	// periodForPolicy routes cycle versions; other kinds are untouched.
+	v := fixedPolicy(t, 10*minute).RewardVersion
+	v.PeriodKind, v.CycleWeekdays = PeriodCycle, []int16{1, 4}
+	cp, err := newPolicy(v, store.RewardCampaign{Status: "active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if periodForPolicy(cal, cp, at(cal, 2026, time.October, 10, 12, 0)).Key != "c:2026-10-08:2026-10-12" {
+		t.Fatal("periodForPolicy cycle")
+	}
+	if periodForPolicy(cal, fixedPolicy(t, 10*minute), at(cal, 2026, time.October, 10, 12, 0)).Key != "d:2026-10-10" {
+		t.Fatal("periodForPolicy day")
+	}
+}
+
+func TestLevelConditionsScopedToLevel(t *testing.T) {
+	cal := karachi(t)
+	v := fixedPolicy(t, 10*minute, 20*minute, 30*minute).RewardVersion
+	v.Levels[1].Conditions = json.RawMessage(`{"type":"LIVE_MODE","op":"eq","value":"video"}`)
+	p, err := newPolicy(v, store.RewardCampaign{Status: "active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.LevelCond(20*minute) == nil || p.LevelCond(10*minute) != nil || p.LevelCond(30*minute) != nil {
+		t.Fatal("level tree must attach to level 2 only")
+	}
+	if p.dirtyMask()&DirtyTime == 0 {
+		t.Fatal("dirty mask must include level trees")
+	}
+	cs := newConditionSnapshot(nil, cal, 1, at(cal, 2026, time.March, 5, 10, 0))
+	in := evalInput{snap: &TimeSnapshot{}, cs: cs, pol: p, per: dayPeriod(cal, livetime.Day{Y: 2026, M: 3, D: 5}), role: RoleHost, mode: ModeAudio}
+	// Audio host: level 1 and 3 pass (no rule), level 2 fails with its leaf tagged.
+	for _, th := range []int64{10 * minute, 30 * minute} {
+		if ok, trail, _, err := p.evaluateFor(in, th); err != nil || !ok || len(trail) != 0 {
+			t.Fatalf("level %d: %v %v %v", th/minute, ok, trail, err)
+		}
+	}
+	ok, trail, reason, err := p.evaluateFor(in, 20*minute)
+	if err != nil || ok || reason != ReasonModeNotAllowed || len(trail) != 1 || trail[0].LevelNo != 2 || trail[0].Pass {
+		t.Fatalf("level 2: ok=%v reason=%s trail=%+v err=%v", ok, reason, trail, err)
+	}
+	in.mode = ModeVideo
+	if ok, _, _, _ := p.evaluateFor(in, 20*minute); !ok {
+		t.Fatal("video host passes level 2")
+	}
+	// Version tree failing fails every level, level trail still appended.
+	p.Cond, _ = parseConditions(json.RawMessage(`{"type":"LIVE_ROLE","op":"eq","value":"cohost"}`))
+	ok, trail, reason, _ = p.evaluateFor(in, 20*minute)
+	if ok || reason != ReasonRoleNotAllowed || len(trail) != 2 || trail[0].LevelNo != 0 || trail[1].LevelNo != 2 {
+		t.Fatalf("merged trail %v %s %+v", ok, reason, trail)
+	}
+}
+
+func TestLevelScheduleAndChainHelpers(t *testing.T) {
+	// Mon–Wed only.
+	l := store.RewardLevel{DaysOfWeek: []int16{1, 2, 3}}
+	thu := livetime.Day{Y: 2026, M: 10, D: 15}
+	if open, next := levelScheduleOpen(l, thu); open || next.String() != "2026-10-19" {
+		t.Fatalf("thursday closed, opens monday: %v %s", open, next)
+	}
+	if open, _ := levelScheduleOpen(l, livetime.Day{Y: 2026, M: 10, D: 13}); !open {
+		t.Fatal("tuesday open")
+	}
+	// 31st of each month: April has 30 days, so the 30th counts.
+	l = store.RewardLevel{DaysOfMonth: []int16{31}}
+	if open, _ := levelScheduleOpen(l, livetime.Day{Y: 2026, M: 4, D: 30}); !open {
+		t.Fatal("31st clamps to 30 April")
+	}
+	// Date range, inclusive; past the end never reopens.
+	from, until := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
+	l = store.RewardLevel{ActiveFrom: &from, ActiveUntil: &until}
+	if open, _ := levelScheduleOpen(l, livetime.Day{Y: 2026, M: 10, D: 10}); !open {
+		t.Fatal("last day inclusive")
+	}
+	if open, next := levelScheduleOpen(l, livetime.Day{Y: 2026, M: 10, D: 11}); open || !next.IsZero() {
+		t.Fatal("closed for good after the end date")
+	}
+	if open, next := levelScheduleOpen(l, livetime.Day{Y: 2026, M: 9, D: 29}); open || next.String() != "2026-10-01" {
+		t.Fatalf("before the start: %v %s", open, next)
+	}
+	if open, _ := levelScheduleOpen(store.RewardLevel{}, thu); !open {
+		t.Fatal("no schedule = always open")
+	}
+	p := fixedPolicy(t, 10*minute, 20*minute, 30*minute)
+	if p.PreviousThreshold(10*minute) != 0 || p.PreviousThreshold(20*minute) != 10*minute || p.PreviousThreshold(30*minute) != 20*minute || p.PreviousThreshold(25*minute) != 0 {
+		t.Fatal("previous threshold")
+	}
+}
+
+func TestResumeFloorSkipsLowerLevels(t *testing.T) {
+	p := fixedPolicy(t, 10*minute, 20*minute, 30*minute)
+	if p.ResumeFloor() != 0 {
+		t.Fatal("default resumes at level 1")
+	}
+	p.ResetToLevelNo = 3
+	if p.ResumeFloor() != 20*minute {
+		t.Fatalf("resume at 3 → floor is level 2's threshold, got %d", p.ResumeFloor())
+	}
+	// With 25 min verified and the floor applied, only level 3 is outstanding
+	// and the next threshold is 30 min, not 10.
+	if got := p.ReachedThresholds(p.ResumeFloor(), 25*minute); len(got) != 0 {
+		t.Fatalf("levels 1–2 are skipped, got %v", got)
+	}
+	if p.NextThreshold(p.ResumeFloor()) != 30*minute {
+		t.Fatal("next after floor")
+	}
+	if got := p.ReachedThresholds(p.ResumeFloor(), 35*minute); len(got) != 1 || got[0] != 30*minute {
+		t.Fatalf("level 3 pays after the floor: %v", got)
+	}
+	p.ResetToLevelNo = 9 // beyond the ladder: everything but the top level is skipped
+	if p.ResumeFloor() != 30*minute {
+		t.Fatal("floor clamps to the ladder")
+	}
+	rep := repeatingPolicy(t, 10*minute)
+	rep.ResetToLevelNo = 3
+	if rep.ResumeFloor() != 0 {
+		t.Fatal("repeating rewards have no resume level")
+	}
+}
+
+func TestValidateLevelRulesAndCycle(t *testing.T) {
+	s := &Service{settings: fakeSettings{}}
+	base := func() store.RewardVersion {
+		return store.RewardVersion{
+			EligibleRoles: []int16{RoleHost}, ModeRule: ModeRuleCombined, TimeRequirement: TimeAccumulated, PeriodKind: PeriodDay,
+			RewardMode: RewardFixedLevels, Delivery: DeliveryDirect,
+			Levels: []store.RewardLevel{{ThresholdMs: 10 * minute, Asset: AssetCoins, Amount: 1}, {ThresholdMs: 30 * minute, Asset: AssetCoins, Amount: 5}},
+		}
+	}
+	// Level condition types join condition_types; empty trees normalise to {}.
+	v := base()
+	v.Levels[1].Conditions = json.RawMessage(`{"type":"RECEIVED_GIFT_VALUE","op":"gte","window":"rolling_days","window_n":7,"value":500}`)
+	v.Levels[1].DaysOfWeek = []int16{3, 1, 1}
+	v.Levels[1].MaxTotal, v.Levels[1].RequiresPrevious = 3, true
+	if err := s.Validate(&v); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.ConditionTypes) != 1 || v.ConditionTypes[0] != CondReceivedValue {
+		t.Fatalf("condition_types %v", v.ConditionTypes)
+	}
+	if string(v.Levels[0].Conditions) != "{}" || len(v.Levels[1].DaysOfWeek) != 2 || v.Levels[1].DaysOfWeek[0] != 1 {
+		t.Fatalf("normalised level %+v", v.Levels)
+	}
+	bad := base()
+	bad.Levels[1].Conditions = json.RawMessage(`{"type":"NOPE","op":"gte","value":1}`)
+	if err := s.Validate(&bad); err == nil {
+		t.Fatal("bad level condition")
+	}
+	bad = base()
+	bad.Levels[0].RequiresPrevious = true
+	if err := s.Validate(&bad); err == nil {
+		t.Fatal("first level cannot require a previous one")
+	}
+	bad = base()
+	bad.Levels[0].DaysOfWeek = []int16{7}
+	if err := s.Validate(&bad); err == nil {
+		t.Fatal("weekday range")
+	}
+	bad = base()
+	bad.Levels[0].MaxPerDay = -1
+	if err := s.Validate(&bad); err == nil {
+		t.Fatal("negative cap")
+	}
+	// Resume level.
+	r := base()
+	r.ResetToLevelNo = 2
+	if err := s.Validate(&r); err != nil {
+		t.Fatal(err)
+	}
+	r.ResetToLevelNo = 3
+	if err := s.Validate(&r); err == nil {
+		t.Fatal("no level 3")
+	}
+	r = base()
+	r.ResetToLevelNo, r.PeriodKind = 2, PeriodLifetime
+	if err := s.Validate(&r); err == nil {
+		t.Fatal("lifetime never restarts")
+	}
+	// Cycle schedule: exactly one of the three.
+	c := base()
+	c.PeriodKind = PeriodCycle
+	if err := s.Validate(&c); err == nil {
+		t.Fatal("cycle needs a schedule")
+	}
+	c.CycleWeekdays = []int16{4, 1}
+	if err := s.Validate(&c); err != nil || c.CycleWeekdays[0] != 1 || c.CycleAnchor != nil {
+		t.Fatalf("weekday cycle %v %+v", err, c.CycleWeekdays)
+	}
+	c.CycleDaysOfMonth = []int16{15}
+	if err := s.Validate(&c); err == nil {
+		t.Fatal("two schedules at once")
+	}
+	c = base()
+	c.PeriodKind, c.CycleEveryDays = PeriodCycle, 10
+	if err := s.Validate(&c); err == nil {
+		t.Fatal("every-N needs an anchor")
+	}
+	anchor := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	c.CycleAnchor = &anchor
+	if err := s.Validate(&c); err != nil {
+		t.Fatal(err)
+	}
+	// A day period drops any stray cycle fields.
+	d := base()
+	d.CycleWeekdays, d.CycleEveryDays, d.CycleAnchor = []int16{1}, 3, &anchor
+	if err := s.Validate(&d); err != nil || len(d.CycleWeekdays) != 0 || d.CycleEveryDays != 0 || d.CycleAnchor != nil {
+		t.Fatalf("cycle fields cleared for day periods: %v %+v", err, d)
+	}
+}
+
 func TestSimulate(t *testing.T) {
 	p := fixedPolicy(t, 10*minute, 30*minute)
 	out, err := Simulate(p.RewardVersion, SimInput{Role: RoleHost, AudioMs: 5 * minute, VideoMs: 20 * minute})

@@ -372,6 +372,11 @@ type LevelView struct {
 	Label        string `json:"label,omitempty"`
 	Reached      bool   `json:"reached"`
 	Paid         bool   `json:"paid"`
+	// Skipped: below the resume level for this period (reset_to_level_no);
+	// never pays, not owed.
+	Skipped bool `json:"skipped,omitempty"`
+	// HasRules: the level carries its own conditions / schedule / caps.
+	HasRules bool `json:"has_rules,omitempty"`
 }
 
 type PendingView struct {
@@ -419,8 +424,10 @@ func (s *Service) UserEligibilityAs(ctx context.Context, userID int64, now time.
 		consumed, _ := s.st.ConsumedMaxThreshold(ctx, s.st.Pool(), c.Campaign.ID, userID, c.Period.Key)
 		if c.Version.RewardMode == RewardFixedLevels {
 			for _, l := range c.Version.Levels {
+				skipped := c.Floor > 0 && l.ThresholdMs <= c.Floor && consumed < l.ThresholdMs
 				cs.Levels = append(cs.Levels, LevelView{ThresholdMs: l.ThresholdMs, Asset: l.Asset, Amount: l.Amount, AmountCohost: l.AmountCohost,
-					Label: l.Label, Reached: c.Verified.Ms >= l.ThresholdMs, Paid: consumed >= l.ThresholdMs})
+					Label: l.Label, Reached: c.Verified.Ms >= l.ThresholdMs, Paid: consumed >= l.ThresholdMs, Skipped: skipped,
+					HasRules: c.Version.LevelCond(l.ThresholdMs) != nil || levelHasSchedule(l) || levelHasCaps(l) || l.RequiresPrevious})
 			}
 		} else {
 			// Show the next three repeating steps.

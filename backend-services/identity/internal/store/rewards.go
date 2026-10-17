@@ -33,6 +33,17 @@ type RewardLevel struct {
 	Amount       int64
 	AmountCohost *int64
 	Label        string
+	// Per-level rules (migration 00068). Zero values = no rule.
+	Conditions       json.RawMessage // ALL/ANY tree judged after the version tree
+	MaxTotal         int             // times this level may pay one person, ever
+	MaxPerDay        int             // … per business day
+	MaxPerWeek       int             // … per business week
+	MaxPerMonth      int             // … per business month
+	DaysOfWeek       []int16         // 0=Sunday..6=Saturday; empty = any day
+	DaysOfMonth      []int16         // 1..31; empty = any day
+	ActiveFrom       *time.Time      // DATE, inclusive; nil = open
+	ActiveUntil      *time.Time      // DATE, inclusive; nil = open
+	RequiresPrevious bool            // level below must be paid in the same period
 }
 
 type RewardVersion struct {
@@ -85,7 +96,13 @@ type RewardVersion struct {
 	CreatedBy                int64
 	Note                     string
 	CreatedAt                time.Time
-	Levels                   []RewardLevel
+	// Restart schedule (period_kind = cycle) and resume level (migration 00068).
+	CycleWeekdays    []int16    // 0=Sunday..6=Saturday
+	CycleDaysOfMonth []int16    // 1..31
+	CycleEveryDays   int        // every N days from CycleAnchor
+	CycleAnchor      *time.Time // DATE
+	ResetToLevelNo   int        // 1 = start every period at level 1
+	Levels           []RewardLevel
 }
 
 const rewardVersionCols = `id, campaign_id, version_no, status, effective_from, effective_to, activated_by, activated_at,
@@ -94,7 +111,8 @@ const rewardVersionCols = `id, campaign_id, version_no, status, effective_from, 
 	max_total, max_per_day, max_per_week, max_per_month, min_interval_ms, qualification_extension_ms,
 	delivery, claim_rule, claim_after_ms, claim_expires_ms, claim_days_of_month, claim_from, claim_until,
 	claim_min, claim_max_per_request, claim_max_per_day, notify_push, notify_notice, notify_live_toast, notify_title, notify_body,
-	conditions, condition_types, editor_snapshot, created_by, note, created_at`
+	conditions, condition_types, editor_snapshot, created_by, note,
+	cycle_weekdays, cycle_days_of_month, cycle_every_days, cycle_anchor, reset_to_level_no, created_at`
 
 func scanRewardVersion(row rowScanner) (RewardVersion, error) {
 	var v RewardVersion
@@ -104,7 +122,8 @@ func scanRewardVersion(row rowScanner) (RewardVersion, error) {
 		&v.MaxTotal, &v.MaxPerDay, &v.MaxPerWeek, &v.MaxPerMonth, &v.MinIntervalMs, &v.QualificationExtensionMs,
 		&v.Delivery, &v.ClaimRule, &v.ClaimAfterMs, &v.ClaimExpiresMs, &v.ClaimDaysOfMonth, &v.ClaimFrom, &v.ClaimUntil,
 		&v.ClaimMin, &v.ClaimMaxPerRequest, &v.ClaimMaxPerDay, &v.NotifyPush, &v.NotifyNotice, &v.NotifyLiveToast, &v.NotifyTitle, &v.NotifyBody,
-		&v.Conditions, &v.ConditionTypes, &v.EditorSnapshot, &v.CreatedBy, &v.Note, &v.CreatedAt)
+		&v.Conditions, &v.ConditionTypes, &v.EditorSnapshot, &v.CreatedBy, &v.Note,
+		&v.CycleWeekdays, &v.CycleDaysOfMonth, &v.CycleEveryDays, &v.CycleAnchor, &v.ResetToLevelNo, &v.CreatedAt)
 	if noRows(err) {
 		return RewardVersion{}, ErrNotFound
 	}
@@ -179,25 +198,45 @@ func (s *Store) InsertRewardVersion(ctx context.Context, db DB, v RewardVersion)
 	if v.ConditionTypes == nil {
 		v.ConditionTypes = []string{}
 	}
+	if v.CycleWeekdays == nil {
+		v.CycleWeekdays = []int16{}
+	}
+	if v.CycleDaysOfMonth == nil {
+		v.CycleDaysOfMonth = []int16{}
+	}
+	if v.ResetToLevelNo < 1 {
+		v.ResetToLevelNo = 1
+	}
 	_, err := db.Exec(ctx,
 		`INSERT INTO reward_policy_versions (`+rewardVersionCols+`)
 		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,
-		         $29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,now())`,
+		         $29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,
+		         $49,$50,$51,$52,$53,now())`,
 		v.ID, v.CampaignID, v.VersionNo, v.Status, v.EffectiveFrom, v.EffectiveTo, v.ActivatedBy, v.ActivatedAt,
 		v.ChangeBehavior, v.ResetProgress, v.EligibleRoles, v.ModeRule, v.TimeRequirement, v.MinSessionMs, v.PeriodKind, v.RollingDays,
 		v.IncludeHistorical, v.RewardMode, v.RepeatIntervalMs, v.RepeatAsset, v.RepeatAmount, v.RepeatAmountCohost,
 		v.MaxTotal, v.MaxPerDay, v.MaxPerWeek, v.MaxPerMonth, v.MinIntervalMs, v.QualificationExtensionMs,
 		v.Delivery, v.ClaimRule, v.ClaimAfterMs, v.ClaimExpiresMs, v.ClaimDaysOfMonth, v.ClaimFrom, v.ClaimUntil,
 		jsonOrEmpty(v.ClaimMin), jsonOrEmpty(v.ClaimMaxPerRequest), v.ClaimMaxPerDay, v.NotifyPush, v.NotifyNotice, v.NotifyLiveToast, v.NotifyTitle, v.NotifyBody,
-		jsonOrEmpty(v.Conditions), v.ConditionTypes, jsonOrEmpty(v.EditorSnapshot), v.CreatedBy, v.Note)
+		jsonOrEmpty(v.Conditions), v.ConditionTypes, jsonOrEmpty(v.EditorSnapshot), v.CreatedBy, v.Note,
+		v.CycleWeekdays, v.CycleDaysOfMonth, v.CycleEveryDays, v.CycleAnchor, v.ResetToLevelNo)
 	if err != nil {
 		return err
 	}
 	for _, l := range v.Levels {
+		dow, dom := l.DaysOfWeek, l.DaysOfMonth
+		if dow == nil {
+			dow = []int16{}
+		}
+		if dom == nil {
+			dom = []int16{}
+		}
 		if _, err := db.Exec(ctx,
-			`INSERT INTO reward_policy_levels (id, version_id, level_no, threshold_ms, asset, amount, amount_cohost, label)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-			l.ID, v.ID, l.LevelNo, l.ThresholdMs, l.Asset, l.Amount, l.AmountCohost, l.Label); err != nil {
+			`INSERT INTO reward_policy_levels (id, version_id, level_no, threshold_ms, asset, amount, amount_cohost, label,
+			   conditions, max_total, max_per_day, max_per_week, max_per_month, days_of_week, days_of_month, active_from, active_until, requires_previous)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+			l.ID, v.ID, l.LevelNo, l.ThresholdMs, l.Asset, l.Amount, l.AmountCohost, l.Label,
+			jsonOrEmpty(l.Conditions), l.MaxTotal, l.MaxPerDay, l.MaxPerWeek, l.MaxPerMonth, dow, dom, l.ActiveFrom, l.ActiveUntil, l.RequiresPrevious); err != nil {
 			return err
 		}
 	}
@@ -363,7 +402,8 @@ func (s *Store) attachLevels(ctx context.Context, vs []RewardVersion) ([]RewardV
 
 func (s *Store) rewardLevelsFor(ctx context.Context, versionIDs []int64) (map[int64][]RewardLevel, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, version_id, level_no, threshold_ms, asset, amount, amount_cohost, label
+		`SELECT id, version_id, level_no, threshold_ms, asset, amount, amount_cohost, label,
+		        conditions, max_total, max_per_day, max_per_week, max_per_month, days_of_week, days_of_month, active_from, active_until, requires_previous
 		 FROM reward_policy_levels WHERE version_id = ANY($1) ORDER BY version_id, threshold_ms`, versionIDs)
 	if err != nil {
 		return nil, err
@@ -372,12 +412,49 @@ func (s *Store) rewardLevelsFor(ctx context.Context, versionIDs []int64) (map[in
 	out := map[int64][]RewardLevel{}
 	for rows.Next() {
 		var l RewardLevel
-		if err := rows.Scan(&l.ID, &l.VersionID, &l.LevelNo, &l.ThresholdMs, &l.Asset, &l.Amount, &l.AmountCohost, &l.Label); err != nil {
+		if err := rows.Scan(&l.ID, &l.VersionID, &l.LevelNo, &l.ThresholdMs, &l.Asset, &l.Amount, &l.AmountCohost, &l.Label,
+			&l.Conditions, &l.MaxTotal, &l.MaxPerDay, &l.MaxPerWeek, &l.MaxPerMonth, &l.DaysOfWeek, &l.DaysOfMonth, &l.ActiveFrom, &l.ActiveUntil, &l.RequiresPrevious); err != nil {
 			return nil, err
 		}
 		out[l.VersionID] = append(out[l.VersionID], l)
 	}
 	return out, rows.Err()
+}
+
+// RewardLevelCounts is how often one level has paid one person: in total
+// and since the given business-day labels. One index-only scan over the
+// earn rows; cancelled / expired rows never count.
+type RewardLevelCounts struct {
+	Total, Day, Week, Month int
+}
+
+// CountRewardLevelPaid answers the per-level repeat caps. day/week/month
+// are the first labels of the current business day / week / month.
+func (s *Store) CountRewardLevelPaid(ctx context.Context, db DB, campaignID, userID int64, levelNo int, day, week, month time.Time) (RewardLevelCounts, error) {
+	var c RewardLevelCounts
+	err := db.QueryRow(ctx,
+		`SELECT count(*),
+		        count(*) FILTER (WHERE reward_day >= $4),
+		        count(*) FILTER (WHERE reward_day >= $5),
+		        count(*) FILTER (WHERE reward_day >= $6)
+		 FROM reward_ledger
+		 WHERE campaign_id = $1 AND user_id = $2 AND level_no = $3 AND entry_kind = 'earn'
+		   AND status NOT IN ('cancelled','expired')`,
+		campaignID, userID, levelNo, day, week, month).Scan(&c.Total, &c.Day, &c.Week, &c.Month)
+	return c, err
+}
+
+// HasRewardEarnBefore reports whether the person was ever paid by this
+// campaign before `at` (any period). Decides whether a period is their
+// first one, for the resume-at-level rule.
+func (s *Store) HasRewardEarnBefore(ctx context.Context, campaignID, userID int64, at time.Time) (bool, error) {
+	var ok bool
+	err := s.pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM reward_ledger
+		                WHERE campaign_id = $1 AND user_id = $2 AND entry_kind = 'earn'
+		                  AND status NOT IN ('cancelled','expired') AND earned_at < $3)`,
+		campaignID, userID, at).Scan(&ok)
+	return ok, err
 }
 
 func (s *Store) InsertRewardAudit(ctx context.Context, db DB, id, actor, campaign, version int64, action string, before, after any) error {

@@ -72,6 +72,10 @@ const (
 	PeriodMonth    = "month"
 	PeriodLifetime = "lifetime"
 	PeriodRolling  = "rolling_days"
+	// cycle: the campaign's own restart schedule (fixed weekdays, fixed
+	// days of the month, or every N days from an anchor). Boundaries are
+	// business-day starts like every other period.
+	PeriodCycle = "cycle"
 )
 
 const (
@@ -175,6 +179,13 @@ const (
 	ReasonClaimExpired        = "CLAIM_WINDOW_EXPIRED"
 	ReasonWalletFailed        = "WALLET_FAILED"
 	ReasonDuplicatePrevented  = "DUPLICATE_PREVENTED"
+	// Per-level rules (migration 00068).
+	ReasonLevelMaxTotal      = "LEVEL_MAX_TOTAL"
+	ReasonLevelMaxPerDay     = "LEVEL_MAX_PER_DAY"
+	ReasonLevelMaxPerWeek    = "LEVEL_MAX_PER_WEEK"
+	ReasonLevelMaxPerMonth   = "LEVEL_MAX_PER_MONTH"
+	ReasonLevelSchedule      = "LEVEL_SCHEDULE"
+	ReasonLevelPreviousUnpaid = "LEVEL_PREVIOUS_UNPAID"
 )
 
 // Condition types. Each declares the operators, windows and dirty mask it
@@ -268,7 +279,10 @@ func Vocabulary() map[string]any {
 		"assets":            []string{AssetCoins, AssetDiamonds, AssetBeans},
 		"mode_rules":        []string{ModeRuleAudio, ModeRuleVideo, ModeRuleCombined, ModeRuleEither, ModeRuleEach},
 		"time_requirements": []string{TimeAccumulated, TimeSingleSession, TimeAccumulatedMinSes},
-		"period_kinds":      []string{PeriodSession, PeriodDay, PeriodWeek, PeriodMonth, PeriodLifetime, PeriodRolling},
+		"period_kinds":      []string{PeriodSession, PeriodDay, PeriodWeek, PeriodMonth, PeriodLifetime, PeriodRolling, PeriodCycle},
+		"weekdays": []map[string]any{{"id": 0, "name": "sunday"}, {"id": 1, "name": "monday"}, {"id": 2, "name": "tuesday"}, {"id": 3, "name": "wednesday"},
+			{"id": 4, "name": "thursday"}, {"id": 5, "name": "friday"}, {"id": 6, "name": "saturday"}},
+		"level_reasons": []string{ReasonLevelMaxTotal, ReasonLevelMaxPerDay, ReasonLevelMaxPerWeek, ReasonLevelMaxPerMonth, ReasonLevelSchedule, ReasonLevelPreviousUnpaid},
 		"reward_modes":      []string{RewardFixedLevels, RewardRepeating},
 		"deliveries":        []string{DeliveryDirect, DeliveryClaim},
 		"claim_rules":       []string{ClaimImmediate, ClaimRelative, ClaimCalendarDays, ClaimFixedDates},

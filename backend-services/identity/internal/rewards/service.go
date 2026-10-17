@@ -206,8 +206,8 @@ func (s *Service) GiftTx(now time.Time) (time.Time, int, time.Duration) {
 	}
 	mask := 0
 	for _, cid := range s.set.ActiveCampaigns(now) {
-		if p := s.set.Current(cid, now); p != nil && p.Cond != nil {
-			mask |= p.Cond.dirtyMask()
+		if p := s.set.Current(cid, now); p != nil {
+			mask |= p.dirtyMask()
 		}
 	}
 	// Metrics are kept even without conditions so a campaign added later

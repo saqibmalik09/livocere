@@ -684,13 +684,52 @@ type versionInput struct {
 	Conditions               json.RawMessage `json:"conditions"`
 	EditorSnapshot           json.RawMessage `json:"editor_snapshot"`
 	Note                     string          `json:"note"`
-	Levels                   []struct {
+	// Restart schedule (period_kind = cycle) and resume level. Dates are
+	// YYYY-MM-DD business-day labels; absent/empty = unset.
+	CycleWeekdays    []int16 `json:"cycle_weekdays"`
+	CycleDaysOfMonth []int16 `json:"cycle_days_of_month"`
+	CycleEveryDays   int     `json:"cycle_every_days"`
+	CycleAnchor      string  `json:"cycle_anchor"`
+	ResetToLevelNo   int     `json:"reset_to_level_no"`
+	Levels           []struct {
 		ThresholdMs  int64  `json:"threshold_ms"`
 		Asset        string `json:"asset"`
 		Amount       int64  `json:"amount"`
 		AmountCohost *int64 `json:"amount_cohost"`
 		Label        string `json:"label"`
+		// Per-level rules; every field optional.
+		Conditions       json.RawMessage `json:"conditions"`
+		MaxTotal         int             `json:"max_total"`
+		MaxPerDay        int             `json:"max_per_day"`
+		MaxPerWeek       int             `json:"max_per_week"`
+		MaxPerMonth      int             `json:"max_per_month"`
+		DaysOfWeek       []int16         `json:"days_of_week"`
+		DaysOfMonth      []int16         `json:"days_of_month"`
+		ActiveFrom       string          `json:"active_from"`
+		ActiveUntil      string          `json:"active_until"`
+		RequiresPrevious bool            `json:"requires_previous"`
 	} `json:"levels"`
+}
+
+// dayLabel parses a YYYY-MM-DD editor value; anything else is "unset".
+// Validate reports a missing date where one is required.
+func dayLabel(s string) *time.Time {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	t, err := time.Parse("2006-01-02", s)
+	if err != nil {
+		return nil
+	}
+	return &t
+}
+
+func dayLabelJSON(t *time.Time) any {
+	if t == nil {
+		return nil
+	}
+	return t.UTC().Format("2006-01-02")
 }
 
 func (in versionInput) toStore(campaignID int64) store.RewardVersion {
@@ -704,9 +743,14 @@ func (in versionInput) toStore(campaignID int64) store.RewardVersion {
 		ClaimDaysOfMonth: in.ClaimDaysOfMonth, ClaimFrom: in.ClaimFrom, ClaimUntil: in.ClaimUntil, ClaimMaxPerDay: in.ClaimMaxPerDay,
 		NotifyPush: in.NotifyPush, NotifyNotice: in.NotifyNotice, NotifyLiveToast: in.NotifyLiveToast, NotifyTitle: in.NotifyTitle,
 		NotifyBody: in.NotifyBody, Conditions: in.Conditions, EditorSnapshot: in.EditorSnapshot, Note: in.Note,
+		CycleWeekdays: in.CycleWeekdays, CycleDaysOfMonth: in.CycleDaysOfMonth, CycleEveryDays: in.CycleEveryDays,
+		CycleAnchor: dayLabel(in.CycleAnchor), ResetToLevelNo: in.ResetToLevelNo,
 	}
 	for _, l := range in.Levels {
-		v.Levels = append(v.Levels, store.RewardLevel{ThresholdMs: l.ThresholdMs, Asset: l.Asset, Amount: l.Amount, AmountCohost: l.AmountCohost, Label: l.Label})
+		v.Levels = append(v.Levels, store.RewardLevel{ThresholdMs: l.ThresholdMs, Asset: l.Asset, Amount: l.Amount, AmountCohost: l.AmountCohost, Label: l.Label,
+			Conditions: l.Conditions, MaxTotal: l.MaxTotal, MaxPerDay: l.MaxPerDay, MaxPerWeek: l.MaxPerWeek, MaxPerMonth: l.MaxPerMonth,
+			DaysOfWeek: l.DaysOfWeek, DaysOfMonth: l.DaysOfMonth, ActiveFrom: dayLabel(l.ActiveFrom), ActiveUntil: dayLabel(l.ActiveUntil),
+			RequiresPrevious: l.RequiresPrevious})
 	}
 	return v
 }
@@ -714,10 +758,31 @@ func (in versionInput) toStore(campaignID int64) store.RewardVersion {
 func versionJSON(v store.RewardVersion) map[string]any {
 	levels := make([]map[string]any, 0, len(v.Levels))
 	for _, l := range v.Levels {
+		dow, dom := l.DaysOfWeek, l.DaysOfMonth
+		if dow == nil {
+			dow = []int16{}
+		}
+		if dom == nil {
+			dom = []int16{}
+		}
 		levels = append(levels, map[string]any{
 			"id": strconv.FormatInt(l.ID, 10), "level_no": l.LevelNo, "threshold_ms": l.ThresholdMs, "asset": l.Asset,
 			"amount": l.Amount, "amount_cohost": l.AmountCohost, "label": l.Label,
+			"conditions": rawOrEmpty(l.Conditions), "max_total": l.MaxTotal, "max_per_day": l.MaxPerDay, "max_per_week": l.MaxPerWeek,
+			"max_per_month": l.MaxPerMonth, "days_of_week": dow, "days_of_month": dom,
+			"active_from": dayLabelJSON(l.ActiveFrom), "active_until": dayLabelJSON(l.ActiveUntil), "requires_previous": l.RequiresPrevious,
 		})
+	}
+	cw, cdm := v.CycleWeekdays, v.CycleDaysOfMonth
+	if cw == nil {
+		cw = []int16{}
+	}
+	if cdm == nil {
+		cdm = []int16{}
+	}
+	resetTo := v.ResetToLevelNo
+	if resetTo < 1 {
+		resetTo = 1
 	}
 	return map[string]any{
 		"id": strconv.FormatInt(v.ID, 10), "campaign_id": strconv.FormatInt(v.CampaignID, 10), "version_no": v.VersionNo, "status": v.Status,
@@ -732,6 +797,8 @@ func versionJSON(v store.RewardVersion) map[string]any {
 		"notify_push": v.NotifyPush, "notify_notice": v.NotifyNotice, "notify_live_toast": v.NotifyLiveToast, "notify_title": v.NotifyTitle,
 		"notify_body": v.NotifyBody, "conditions": rawOrEmpty(v.Conditions), "condition_types": v.ConditionTypes,
 		"editor_snapshot": rawOrEmpty(v.EditorSnapshot), "note": v.Note, "created_at": v.CreatedAt, "levels": levels,
+		"cycle_weekdays": cw, "cycle_days_of_month": cdm, "cycle_every_days": v.CycleEveryDays, "cycle_anchor": dayLabelJSON(v.CycleAnchor),
+		"reset_to_level_no": resetTo,
 	}
 }
 

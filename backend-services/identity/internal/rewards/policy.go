@@ -6,20 +6,23 @@ import (
 	"sync"
 	"time"
 
+	"xani.dev/identity/internal/livetime"
 	"xani.dev/identity/internal/store"
 )
 
 // Policy is one version of one campaign, parsed and ready to evaluate.
 type Policy struct {
 	store.RewardVersion
-	Campaign  store.RewardCampaign
-	Cond      *condNode // nil = no conditions
-	Thresholds []int64  // fixed levels ascending (fixed_levels only)
+	Campaign   store.RewardCampaign
+	Cond       *condNode // nil = no conditions
+	Thresholds []int64   // fixed levels ascending (fixed_levels only)
 	byMs       map[int64]store.RewardLevel
+	levelCond  map[int64]*condNode // per-level tree by threshold_ms (nil = none)
+	cycle      cycleRule           // period_kind = cycle
 }
 
 func newPolicy(v store.RewardVersion, c store.RewardCampaign) (*Policy, error) {
-	p := &Policy{RewardVersion: v, Campaign: c, byMs: map[int64]store.RewardLevel{}}
+	p := &Policy{RewardVersion: v, Campaign: c, byMs: map[int64]store.RewardLevel{}, levelCond: map[int64]*condNode{}}
 	if len(v.Conditions) > 2 { // more than "{}"
 		n, err := parseConditions(v.Conditions)
 		if err != nil {
@@ -30,9 +33,81 @@ func newPolicy(v store.RewardVersion, c store.RewardCampaign) (*Policy, error) {
 	for _, l := range v.Levels {
 		p.Thresholds = append(p.Thresholds, l.ThresholdMs)
 		p.byMs[l.ThresholdMs] = l
+		if len(l.Conditions) > 2 {
+			n, err := parseConditions(l.Conditions)
+			if err != nil {
+				return nil, err
+			}
+			if n != nil {
+				p.levelCond[l.ThresholdMs] = n
+			}
+		}
 	}
 	sort.Slice(p.Thresholds, func(i, j int) bool { return p.Thresholds[i] < p.Thresholds[j] })
+	if v.PeriodKind == PeriodCycle {
+		p.cycle = cycleRule{Weekdays: v.CycleWeekdays, DaysOfMonth: v.CycleDaysOfMonth, EveryDays: v.CycleEveryDays}
+		if v.CycleAnchor != nil {
+			p.cycle.Anchor = livetime.DayFromDate(*v.CycleAnchor)
+		}
+	}
 	return p, nil
+}
+
+// Level returns the fixed level at a threshold (zero value when none).
+func (p *Policy) Level(thresholdMs int64) (store.RewardLevel, bool) {
+	l, ok := p.byMs[thresholdMs]
+	return l, ok
+}
+
+// LevelCond is the per-level condition tree (nil = none).
+func (p *Policy) LevelCond(thresholdMs int64) *condNode { return p.levelCond[thresholdMs] }
+
+// levelHasCaps reports whether a level carries a repeat cap (one ledger
+// count per issue when true, nothing otherwise).
+func levelHasCaps(l store.RewardLevel) bool {
+	return l.MaxTotal > 0 || l.MaxPerDay > 0 || l.MaxPerWeek > 0 || l.MaxPerMonth > 0
+}
+
+// levelHasSchedule reports whether a level is limited to certain days.
+func levelHasSchedule(l store.RewardLevel) bool {
+	return len(l.DaysOfWeek) > 0 || len(l.DaysOfMonth) > 0 || l.ActiveFrom != nil || l.ActiveUntil != nil
+}
+
+// dirtyMask unions the version tree and every level tree, so a gift wakes
+// a user whose only gift condition sits on one level.
+func (p *Policy) dirtyMask() int {
+	m := 0
+	if p.Cond != nil {
+		m |= p.Cond.dirtyMask()
+	}
+	for _, n := range p.levelCond {
+		m |= n.dirtyMask()
+	}
+	return m
+}
+
+// ResumeFloor is the threshold treated as already consumed when a
+// returning person opens a new period under reset_to_level_no = X: the
+// level just below X. 0 when the rule is off, for repeating rewards, or
+// when X is the first level.
+func (p *Policy) ResumeFloor() int64 {
+	if p.RewardMode != RewardFixedLevels || p.ResetToLevelNo <= 1 || len(p.Thresholds) == 0 {
+		return 0
+	}
+	i := p.ResetToLevelNo - 2 // index of level X-1
+	if i >= len(p.Thresholds) {
+		i = len(p.Thresholds) - 1
+	}
+	return p.Thresholds[i]
+}
+
+// PreviousThreshold is the threshold of the level below (0 for the first).
+func (p *Policy) PreviousThreshold(thresholdMs int64) int64 {
+	i := sort.Search(len(p.Thresholds), func(i int) bool { return p.Thresholds[i] >= thresholdMs })
+	if i == 0 || i >= len(p.Thresholds) || p.Thresholds[i] != thresholdMs {
+		return 0
+	}
+	return p.Thresholds[i-1]
 }
 
 func (p *Policy) roleAllowed(role int16) bool {

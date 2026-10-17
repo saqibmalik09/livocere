@@ -58,8 +58,29 @@ func (s *Service) Validate(v *store.RewardVersion) error {
 		if v.RollingDays < 2 || v.RollingDays > maxDays {
 			return verr("rolling_days", "rolling window must be 2..%d days", maxDays)
 		}
+	case PeriodCycle:
+		if err := validateCycle(v); err != nil {
+			return err
+		}
 	default:
 		return verr("period_kind", "unknown period %q", v.PeriodKind)
+	}
+	if v.PeriodKind != PeriodCycle {
+		v.CycleWeekdays, v.CycleDaysOfMonth, v.CycleEveryDays, v.CycleAnchor = []int16{}, []int16{}, 0, nil
+	}
+	if v.ResetToLevelNo < 1 {
+		v.ResetToLevelNo = 1
+	}
+	if v.ResetToLevelNo > 1 {
+		if v.RewardMode != RewardFixedLevels {
+			return verr("reset_to_level_no", "resuming at a level needs fixed levels")
+		}
+		if v.PeriodKind == PeriodSession || v.PeriodKind == PeriodLifetime {
+			return verr("reset_to_level_no", "a %s period never restarts", v.PeriodKind)
+		}
+		if v.ResetToLevelNo > len(v.Levels) {
+			return verr("reset_to_level_no", "there is no level %d", v.ResetToLevelNo)
+		}
 	}
 	if v.TimeRequirement == TimeSingleSession && v.PeriodKind != PeriodSession {
 		return verr("time_requirement", "single_session requires the session period")
@@ -96,6 +117,9 @@ func (s *Service) Validate(v *store.RewardVersion) error {
 			}
 			if l.AmountCohost != nil && *l.AmountCohost < 0 {
 				return verr(fmt.Sprintf("levels[%d].amount_cohost", i), "co-host amount cannot be negative")
+			}
+			if err := validateLevelRules(l, i); err != nil {
+				return err
 			}
 		}
 		v.RepeatIntervalMs, v.RepeatAmount, v.RepeatAsset, v.RepeatAmountCohost = 0, 0, "", nil
@@ -166,8 +190,20 @@ func (s *Service) Validate(v *store.RewardVersion) error {
 	if err != nil {
 		return verr("conditions", "%s", err.Error())
 	}
+	// condition_types routes gift / role events to the users they can
+	// affect, so a condition living on one level must be listed too.
 	types := map[string]bool{}
 	cond.typesIn(types)
+	for i := range v.Levels {
+		lc, err := parseConditions(v.Levels[i].Conditions)
+		if err != nil {
+			return verr(fmt.Sprintf("levels[%d].conditions", i), "%s", err.Error())
+		}
+		lc.typesIn(types)
+		if lc == nil {
+			v.Levels[i].Conditions = json.RawMessage(`{}`)
+		}
+	}
 	// Arrays must be non-nil: pgx writes a nil slice as NULL and the columns
 	// are NOT NULL — a rule with no conditions would fail to save.
 	v.ConditionTypes = make([]string, 0, len(types))
@@ -193,6 +229,86 @@ func (s *Service) Validate(v *store.RewardVersion) error {
 	v.NotifyTitle = strings.TrimSpace(v.NotifyTitle)
 	v.NotifyBody = strings.TrimSpace(v.NotifyBody)
 	return nil
+}
+
+// validateCycle checks a restart schedule: exactly one of weekdays, days
+// of month, or every-N-days (with its anchor). Lists are de-duplicated and
+// sorted so two editors typing the same rule store the same bytes.
+func validateCycle(v *store.RewardVersion) error {
+	set := 0
+	if len(v.CycleWeekdays) > 0 {
+		set++
+	}
+	if len(v.CycleDaysOfMonth) > 0 {
+		set++
+	}
+	if v.CycleEveryDays > 0 {
+		set++
+	}
+	if set != 1 {
+		return verr("period_kind", "a cycle restarts on weekdays, on days of the month, or every N days — choose one")
+	}
+	var err error
+	if v.CycleWeekdays, err = cleanDayList(v.CycleWeekdays, 0, 6); err != nil {
+		return verr("cycle_weekdays", "weekdays are 0 (Sunday) .. 6 (Saturday)")
+	}
+	if v.CycleDaysOfMonth, err = cleanDayList(v.CycleDaysOfMonth, 1, 31); err != nil {
+		return verr("cycle_days_of_month", "days of the month are 1..31")
+	}
+	if v.CycleEveryDays > 0 {
+		if v.CycleEveryDays < 2 || v.CycleEveryDays > 366 {
+			return verr("cycle_every_days", "every N days must be 2..366 (use the day period for 1)")
+		}
+		if v.CycleAnchor == nil {
+			return verr("cycle_anchor", "pick the date the first cycle starts")
+		}
+	} else {
+		v.CycleAnchor = nil
+	}
+	return nil
+}
+
+// validateLevelRules checks one level's own rules; conditions are parsed
+// with the version tree so condition_types stay complete.
+func validateLevelRules(l *store.RewardLevel, i int) error {
+	field := func(name string) string { return fmt.Sprintf("levels[%d].%s", i, name) }
+	for name, n := range map[string]int{"max_total": l.MaxTotal, "max_per_day": l.MaxPerDay, "max_per_week": l.MaxPerWeek, "max_per_month": l.MaxPerMonth} {
+		if n < 0 {
+			return verr(field(name), "cannot be negative")
+		}
+	}
+	var err error
+	if l.DaysOfWeek, err = cleanDayList(l.DaysOfWeek, 0, 6); err != nil {
+		return verr(field("days_of_week"), "weekdays are 0 (Sunday) .. 6 (Saturday)")
+	}
+	if l.DaysOfMonth, err = cleanDayList(l.DaysOfMonth, 1, 31); err != nil {
+		return verr(field("days_of_month"), "days of the month are 1..31")
+	}
+	if l.ActiveFrom != nil && l.ActiveUntil != nil && l.ActiveUntil.Before(*l.ActiveFrom) {
+		return verr(field("active_until"), "must not be before the start date")
+	}
+	if l.RequiresPrevious && i == 0 {
+		return verr(field("requires_previous"), "the first level has no level below it")
+	}
+	return nil
+}
+
+// cleanDayList de-duplicates, sorts and range-checks a SMALLINT[] list;
+// nil in → empty out (never NULL in the column).
+func cleanDayList(in []int16, lo, hi int16) ([]int16, error) {
+	seen := map[int16]bool{}
+	out := make([]int16, 0, len(in))
+	for _, d := range in {
+		if d < lo || d > hi {
+			return nil, fmt.Errorf("out of range")
+		}
+		if !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out, nil
 }
 
 // CreateCampaign makes a disabled campaign shell. Versions are added separately.

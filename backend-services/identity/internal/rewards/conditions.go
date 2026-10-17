@@ -161,6 +161,76 @@ type LeafState struct {
 	Pass     bool    `json:"pass"`
 	Reason   string  `json:"reason,omitempty"`
 	Remain   float64 `json:"remaining,omitempty"`
+	LevelNo  int     `json:"level_no,omitempty"` // set when the leaf belongs to one level's rules
+}
+
+// evaluateFor judges the version tree and then the per-level tree of the
+// threshold being decided. Trails concatenate (level leaves tagged with
+// their level number); the first failing reason wins; a nil tree passes.
+func (p *Policy) evaluateFor(in evalInput, thresholdMs int64) (bool, []LeafState, string, error) {
+	pass, trail, reason, err := p.Cond.evaluate(in)
+	if err != nil {
+		return false, nil, "", err
+	}
+	lc := p.LevelCond(thresholdMs)
+	if lc == nil {
+		return pass, trail, reason, nil
+	}
+	lpass, ltrail, lreason, err := lc.evaluate(in)
+	if err != nil {
+		return false, nil, "", err
+	}
+	levelNo := p.LevelNo(thresholdMs)
+	for i := range ltrail {
+		ltrail[i].LevelNo = levelNo
+	}
+	trail = append(trail, ltrail...)
+	if !lpass {
+		if reason == "" {
+			reason = lreason
+		}
+		pass = false
+	}
+	return pass, trail, reason, nil
+}
+
+// levelScheduleOpen reports whether a level may pay on business day d, and
+// when it is closed, the first later label on which it opens (zero when no
+// such day exists within a year — the row then simply expires at its
+// deadline).
+func levelScheduleOpen(l store.RewardLevel, d livetime.Day) (bool, livetime.Day) {
+	if !levelHasSchedule(l) {
+		return true, livetime.Day{}
+	}
+	open := func(x livetime.Day) bool {
+		if l.ActiveFrom != nil && x.Before(livetime.DayFromDate(*l.ActiveFrom)) {
+			return false
+		}
+		if l.ActiveUntil != nil && livetime.DayFromDate(*l.ActiveUntil).Before(x) {
+			return false
+		}
+		if len(l.DaysOfWeek) > 0 && !containsDay(l.DaysOfWeek, int16(x.Weekday())) {
+			return false
+		}
+		if len(l.DaysOfMonth) > 0 && !dayOfMonthMatches(l.DaysOfMonth, x) {
+			return false
+		}
+		return true
+	}
+	if open(d) {
+		return true, livetime.Day{}
+	}
+	if l.ActiveUntil != nil && livetime.DayFromDate(*l.ActiveUntil).Before(d) {
+		return false, livetime.Day{} // closed for good
+	}
+	next := d.Next()
+	for i := 0; i < 366; i++ {
+		if open(next) {
+			return false, next
+		}
+		next = next.Next()
+	}
+	return false, livetime.Day{}
 }
 
 // ConditionSnapshot answers gift/role/account questions for one user at

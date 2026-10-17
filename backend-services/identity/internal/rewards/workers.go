@@ -389,6 +389,9 @@ func (s *Service) reconcileUser(ctx context.Context, userID int64, from, to time
 		if err != nil {
 			continue
 		}
+		if c.Floor > consumed {
+			consumed = c.Floor // levels skipped by reset_to_level_no are not owed
+		}
 		for _, th := range c.Version.ReachedThresholds(consumed, c.Verified.Ms) {
 			known := false
 			for _, p := range c.Pending {

@@ -46,6 +46,9 @@ type CampaignView struct {
 	Pending     []store.RewardThreshold
 	Count       int
 	MaxTotal    int
+	// Floor is the threshold treated as already consumed in this period by
+	// reset_to_level_no (0 = none): levels at or below it are skipped, not owed.
+	Floor int64
 }
 
 type target struct {
@@ -110,7 +113,7 @@ func (s *Service) evaluateUser(ctx context.Context, userID int64, source string,
 			}
 			continue
 		}
-		addTarget(cid, periodFor(cal, cur.PeriodKind, cur.RollingDays, at))
+		addTarget(cid, periodForPolicy(cal, cur, at))
 	}
 	for _, row := range pending {
 		per, err := ParsePeriodKey(cal, row.PeriodKey)
@@ -217,6 +220,14 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 		}
 	}
 
+	// Resume level: a returning person's new period starts with the levels
+	// below reset_to_level_no already consumed.
+	floor, err := s.resumeFloor(ctx, v, userID, t.per)
+	if err != nil {
+		return nil, err
+	}
+	view.Floor = floor
+
 	if dryRun {
 		return s.dryRunView(ctx, snap, cs, v, t.per, ver, role, mode, view, at)
 	}
@@ -235,6 +246,12 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 	if err != nil {
 		return nil, err
 	}
+	if floor > consumed {
+		consumed = floor
+	}
+	// paidMax follows issues made in this pass so a level that requires
+	// the one below sees it the moment it pays.
+	paidMax := consumed
 
 	// 1. Project reached thresholds into state rows (version-owned).
 	deadline := s.deadline(cal, v, t.per, snap)
@@ -290,7 +307,7 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 			asOf = *row.QualificationDeadline
 			condCS = newConditionSnapshot(s.st, cal, userID, asOf)
 		}
-		pass, trail, reason, err := pv.Cond.evaluate(evalInput{ctx: ctx, snap: snap, cs: condCS, pol: pv, per: t.per, ver: ver, role: reach.Role, mode: reach.Mode})
+		pass, trail, reason, err := pv.evaluateFor(evalInput{ctx: ctx, snap: snap, cs: condCS, pol: pv, per: t.per, ver: ver, role: reach.Role, mode: reach.Mode}, row.ThresholdMs)
 		if err != nil {
 			return nil, err
 		}
@@ -311,7 +328,7 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 			view.Pending = append(view.Pending, row)
 			continue
 		}
-		out, err := s.issue(ctx, tx, &prog, row, pv, t.per, ver, reach, state, at, source, cal)
+		out, err := s.issue(ctx, tx, &prog, row, pv, t.per, ver, reach, state, at, source, cal, paidMax, asOf)
 		if err != nil {
 			return nil, err
 		}
@@ -321,6 +338,13 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 			view.Pending = append(view.Pending, row)
 		case outIssued:
 			res.Issued = append(res.Issued, out.ledger)
+			if row.ThresholdMs > paidMax {
+				paidMax = row.ThresholdMs
+			}
+		case outDuplicate:
+			if row.ThresholdMs > paidMax {
+				paidMax = row.ThresholdMs
+			}
 		}
 	}
 	if err := s.st.SaveRewardProgressCounters(ctx, tx, prog); err != nil {
@@ -365,8 +389,28 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 	if err := s.st.UpsertRewardProgressHint(ctx, t.campaignID, userID, t.per.Key, v.ID, t.per.SessionKey, sessStart, view.NextMs, due, at); err != nil {
 		slog.Warn("rewards: progress hint", "user", userID, "err", err)
 	}
-	view.Eligible, view.Reason, view.Trail = s.eligibleNow(ctx, snap, cs, v, t.per, ver, role, mode, live)
+	view.Eligible, view.Reason, view.Trail = s.eligibleNow(ctx, snap, cs, v, t.per, ver, role, mode, live, view.NextMs, at)
 	return view, nil
+}
+
+// resumeFloor applies reset_to_level_no: for a person the campaign has paid
+// before this period opened, the levels below X count as consumed. The
+// first period anyone has in a campaign always starts at level 1. One
+// EXISTS over the person's own ledger rows, and only for versions that
+// use the rule.
+func (s *Service) resumeFloor(ctx context.Context, v *Policy, userID int64, per Period) (int64, error) {
+	floor := v.ResumeFloor()
+	if floor == 0 || per.Kind == PeriodSession || per.Kind == PeriodLifetime || per.Start.IsZero() {
+		return 0, nil
+	}
+	seen, err := s.st.HasRewardEarnBefore(ctx, v.CampaignID, userID, per.Start)
+	if err != nil {
+		return 0, err
+	}
+	if !seen {
+		return 0, nil
+	}
+	return floor, nil
 }
 
 // deadline is the instant after which a blocked threshold gets its final
@@ -411,17 +455,28 @@ func (s *Service) blockPending(ctx context.Context, userID int64, t target, reas
 }
 
 // eligibleNow answers "if this person keeps going as they are, will the
-// next threshold pay?" for the HUD and the pre-live sheet.
-func (s *Service) eligibleNow(ctx context.Context, snap *TimeSnapshot, cs *ConditionSnapshot, v *Policy, per Period, ver Verified, role, mode int16, live bool) (bool, string, []LeafState) {
+// next threshold pay?" for the HUD and the pre-live sheet. nextMs is the
+// level being worked toward (0 = none left): its own conditions and day
+// schedule are judged too, so the chip says why before the time is spent.
+// Repeat caps need a ledger count and are left to the issue path, like the
+// version-wide limits.
+func (s *Service) eligibleNow(ctx context.Context, snap *TimeSnapshot, cs *ConditionSnapshot, v *Policy, per Period, ver Verified, role, mode int16, live bool, nextMs int64, at time.Time) (bool, string, []LeafState) {
 	if !v.roleAllowed(role) {
 		return false, ReasonRoleNotAllowed, nil
 	}
 	if !qualifies(v, piece{Role: role, Mode: mode}) {
 		return false, ReasonModeNotAllowed, nil
 	}
-	pass, trail, reason, err := v.Cond.evaluate(evalInput{ctx: ctx, snap: snap, cs: cs, pol: v, per: per, ver: ver, role: role, mode: mode})
+	pass, trail, reason, err := v.evaluateFor(evalInput{ctx: ctx, snap: snap, cs: cs, pol: v, per: per, ver: ver, role: role, mode: mode}, nextMs)
 	if err != nil {
 		return false, "", nil
+	}
+	if pass && nextMs > 0 {
+		if l, ok := v.Level(nextMs); ok {
+			if open, _ := levelScheduleOpen(l, cs.cal.DayOf(at)); !open {
+				return false, ReasonLevelSchedule, trail
+			}
+		}
 	}
 	return pass, reason, trail
 }
@@ -430,6 +485,9 @@ func (s *Service) dryRunView(ctx context.Context, snap *TimeSnapshot, cs *Condit
 	consumed, err := s.st.ConsumedMaxThreshold(ctx, s.st.Pool(), v.CampaignID, snap.UserID, per.Key)
 	if err != nil {
 		return nil, err
+	}
+	if view.Floor > consumed {
+		consumed = view.Floor
 	}
 	above := ver.Ms
 	if consumed > above {
@@ -460,7 +518,7 @@ func (s *Service) dryRunView(ctx context.Context, snap *TimeSnapshot, cs *Condit
 		}
 	}
 	live := snap.Open != nil
-	view.Eligible, view.Reason, view.Trail = s.eligibleNow(ctx, snap, cs, v, per, ver, role, mode, live)
+	view.Eligible, view.Reason, view.Trail = s.eligibleNow(ctx, snap, cs, v, per, ver, role, mode, live, view.NextMs, at)
 	return view, nil
 }
 
@@ -480,8 +538,10 @@ type outcome struct {
 // issue is the only place money is decided. Two valid committed outcomes:
 // the BLOCKED state persisted, or the financial write (ledger + wallet +
 // projections + outbox) persisted. The caller holds the progress row FOR
-// UPDATE; the threshold row is locked here.
-func (s *Service) issue(ctx context.Context, tx store.DB, prog *store.RewardProgress, row store.RewardThreshold, v *Policy, per Period, ver Verified, reach Reach, condState json.RawMessage, at time.Time, source string, cal livetime.Calendar) (outcome, error) {
+// UPDATE; the threshold row is locked here. paidMax is the highest
+// threshold already paid in this period (including skipped levels); asOf
+// is the instant the row is judged at (the deadline for a late decision).
+func (s *Service) issue(ctx context.Context, tx store.DB, prog *store.RewardProgress, row store.RewardThreshold, v *Policy, per Period, ver Verified, reach Reach, condState json.RawMessage, at time.Time, source string, cal livetime.Calendar, paidMax int64, asOf time.Time) (outcome, error) {
 	// Counters roll over under the lock: no midnight worker.
 	today := cal.DayOf(at)
 	week := cal.WeekOf(today)
@@ -528,6 +588,45 @@ func (s *Service) issue(ctx context.Context, tx store.DB, prog *store.RewardProg
 	if v.MinIntervalMs > 0 && prog.LastRewardAt != nil {
 		if nxt := prog.LastRewardAt.Add(time.Duration(v.MinIntervalMs) * time.Millisecond); nxt.After(at) {
 			return block(ReasonMinInterval, nxt)
+		}
+	}
+
+	// Per-level rules (fixed levels only): chain, day schedule, repeat caps.
+	if lv, ok := v.Level(row.ThresholdMs); ok && v.RewardMode == RewardFixedLevels {
+		if lv.RequiresPrevious {
+			if prev := v.PreviousThreshold(row.ThresholdMs); prev > 0 && paidMax < prev {
+				// Re-judged when the level below resolves (same pass or a
+				// later one); the deadline expires it otherwise.
+				return block(ReasonLevelPreviousUnpaid, time.Time{})
+			}
+		}
+		if levelHasSchedule(lv) {
+			judged := cal.DayOf(asOf)
+			if open, next := levelScheduleOpen(lv, judged); !open {
+				var wake time.Time
+				if !next.IsZero() {
+					wake = cal.Start(next)
+				}
+				return block(ReasonLevelSchedule, wake)
+			}
+		}
+		if levelHasCaps(lv) {
+			n, err := s.st.CountRewardLevelPaid(ctx, tx, v.CampaignID, row.UserID, lv.LevelNo, today.Date(), week.Date(), month.Date())
+			if err != nil {
+				return outcome{}, err
+			}
+			switch {
+			case lv.MaxTotal > 0 && n.Total >= lv.MaxTotal:
+				// Final unless a past payment is reversed; look again daily
+				// rather than on every pass (the deadline clamps this).
+				return block(ReasonLevelMaxTotal, at.Add(24*time.Hour))
+			case lv.MaxPerDay > 0 && n.Day >= lv.MaxPerDay:
+				return block(ReasonLevelMaxPerDay, cal.End(today))
+			case lv.MaxPerWeek > 0 && n.Week >= lv.MaxPerWeek:
+				return block(ReasonLevelMaxPerWeek, cal.Start(week.AddDays(7)))
+			case lv.MaxPerMonth > 0 && n.Month >= lv.MaxPerMonth:
+				return block(ReasonLevelMaxPerMonth, cal.Start(livetime.NextMonth(month)))
+			}
 		}
 	}
 
