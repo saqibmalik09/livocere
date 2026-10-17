@@ -749,18 +749,22 @@ type SimInput struct {
 	SessionMs   int64 `json:"session_ms"`
 	AlreadyPaid int64 `json:"already_paid_ms"` // consumed max
 	// Gift-level ladder inputs (ignored when the version has no ladder):
-	// diamonds the host received this period, the account's age in days
-	// (nil = long-established), and hours already paid today (the day cap).
+	// diamonds the host received this period and the account's age in days
+	// (nil = long-established).
 	ReceivedDiamonds int64 `json:"received_diamonds"`
 	AccountAgeDays   *int  `json:"account_age_days"`
-	HoursPaidToday   int   `json:"hours_paid_today"`
+	// HoursPaidToday: rewards already paid today (a count of paid intervals,
+	// whatever their length). Consumed by the version's max_per_day limit
+	// and, with a ladder, the level's max_hours_per_day — exactly as the
+	// issue path reads prog.DayCount.
+	HoursPaidToday int `json:"hours_paid_today"`
 }
 
 type SimAmount struct {
 	ThresholdMs int64  `json:"threshold_ms"`
 	Asset       string `json:"asset"`
 	Amount      int64  `json:"amount"`
-	Blocked     string `json:"blocked,omitempty"` // TIER_MAX_HOURS: reached but past the day cap
+	Blocked     string `json:"blocked,omitempty"` // MAX_PER_DAY / TIER_MAX_HOURS: reached but past a day cap
 }
 
 // SimLadder is what the ladder decided for the simulated hours.
@@ -786,6 +790,10 @@ type SimOutput struct {
 	NextMs     int64       `json:"next_threshold_ms"`
 	Reason     string      `json:"reason,omitempty"`
 	Ladder     *SimLadder  `json:"ladder,omitempty"`
+	// DayLimitBlocked: reached intervals the version's max_per_day refused
+	// (they pay again tomorrow). MaxPerDay echoes the limit applied.
+	DayLimitBlocked int `json:"day_limit_blocked,omitempty"`
+	MaxPerDay       int `json:"max_per_day,omitempty"`
 }
 
 func Simulate(v store.RewardVersion, in SimInput) (SimOutput, error) {
@@ -832,20 +840,28 @@ func Simulate(v store.RewardVersion, in SimInput) (SimOutput, error) {
 		}
 		out.Ladder = lad
 	}
+	// The version's own day limit is a count of paid intervals today, the
+	// same counter the level cap reads — a 5-minute interval with
+	// max_per_day = 2 pays twice (10 minutes) and nothing more that day,
+	// however long the host stays live.
+	out.MaxPerDay = p.MaxPerDay
 	for _, th := range out.Thresholds {
 		asset, amt, _ := p.Amount(th, in.Role)
 		a := SimAmount{ThresholdMs: th, Asset: asset, Amount: amt}
-		if p.HasLadder() {
-			switch {
-			case !tr.OK:
-				a.Asset, a.Amount, a.Blocked = "", 0, out.Ladder.Reason
-			case tr.Tier.MaxHoursPerDay > 0 && paidToday >= tr.Tier.MaxHoursPerDay:
-				a.Asset, a.Amount, a.Blocked = tr.Tier.Asset, 0, ReasonTierMaxHours
-				out.Ladder.CappedHours++
-			default:
-				a.Asset, a.Amount = tr.Tier.Asset, tierAmount(tr.Tier, in.Role)
-				paidToday++
-			}
+		switch {
+		case p.MaxPerDay > 0 && paidToday >= p.MaxPerDay:
+			a.Amount, a.Blocked = 0, ReasonMaxPerDay
+			out.DayLimitBlocked++
+		case !p.HasLadder():
+			paidToday++
+		case !tr.OK:
+			a.Asset, a.Amount, a.Blocked = "", 0, out.Ladder.Reason
+		case tr.Tier.MaxHoursPerDay > 0 && paidToday >= tr.Tier.MaxHoursPerDay:
+			a.Asset, a.Amount, a.Blocked = tr.Tier.Asset, 0, ReasonTierMaxHours
+			out.Ladder.CappedHours++
+		default:
+			a.Asset, a.Amount = tr.Tier.Asset, tierAmount(tr.Tier, in.Role)
+			paidToday++
 		}
 		out.Amounts = append(out.Amounts, a)
 	}
@@ -859,6 +875,9 @@ func Simulate(v store.RewardVersion, in SimInput) (SimOutput, error) {
 	}
 	if out.Reason == "" && p.HasLadder() && !tr.OK && len(out.Thresholds) > 0 {
 		out.Reason = out.Ladder.Reason
+	}
+	if out.Reason == "" && out.DayLimitBlocked > 0 && out.DayLimitBlocked == len(out.Thresholds) {
+		out.Reason = ReasonMaxPerDay // every reached interval refused: today's limit was already used up
 	}
 	return out, nil
 }

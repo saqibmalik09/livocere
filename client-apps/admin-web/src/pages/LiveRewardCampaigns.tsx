@@ -551,7 +551,17 @@ type SimLadderOut = {
   capped_hours?: number
   reason?: string
 }
-type SimOut = { verified_ms: number; thresholds_reached: number[] | null; amounts: SimAmount[] | null; next_threshold_ms: number; reason?: string; ladder?: SimLadderOut | null }
+type SimOut = {
+  verified_ms: number
+  thresholds_reached: number[] | null
+  amounts: SimAmount[] | null
+  next_threshold_ms: number
+  reason?: string
+  ladder?: SimLadderOut | null
+  // Version-level "Max rewards per day": how many reached intervals it refused.
+  day_limit_blocked?: number
+  max_per_day?: number
+}
 
 type SimIn = { role: number; audio_ms: number; video_ms: number; session_ms: number; already_paid_ms: number; received_diamonds: number; account_age_days: number; hours_paid_today: number }
 
@@ -561,8 +571,12 @@ function simWords(v: Version, sim: SimIn, out: SimOut): string {
   const input = v.time_requirement === 'single_session' ? `one session of ${mins(sim.session_ms)}` : `${mins(sim.audio_ms)} audio + ${mins(sim.video_ms)} video`
   if (out.reason === 'ROLE_NOT_ALLOWED') return `A ${role} is not eligible under this rule: nothing is paid.`
   const lad = out.ladder
+  if (out.reason === 'MAX_PER_DAY') return `A ${role} with ${input} counts as ${mins(out.verified_ms)} verified, but today's limit of ${out.max_per_day} reward${out.max_per_day === 1 ? '' : 's'} is already used up (${sim.hours_paid_today} paid today): nothing more is paid until tomorrow, however long they stay live.`
   if (out.reason && out.reason !== 'RATE_NOT_UNLOCKED' && out.reason !== 'LADDER_OFF') return `Not paid: ${out.reason}.`
   const paid = (out.amounts || []).filter((a) => !a.blocked).map((a) => `${a.amount} ${a.asset} at ${mins(a.threshold_ms)}`)
+  const dayCap = out.day_limit_blocked
+    ? ` The daily limit of ${out.max_per_day} reward${out.max_per_day === 1 ? '' : 's'} then stops the remaining ${out.day_limit_blocked} interval${out.day_limit_blocked === 1 ? '' : 's'} — nothing more today, however long they stay live.`
+    : ''
   const already = sim.already_paid_ms ? ` (levels up to ${mins(sim.already_paid_ms)} already paid earlier in the period)` : ''
   const next = out.next_threshold_ms > 0 ? ` Next reward at ${mins(out.next_threshold_ms)} — ${mins(Math.max(0, out.next_threshold_ms - out.verified_ms))} more live time.` : ' No further level in this period.'
   let ladWords = ''
@@ -576,8 +590,8 @@ function simWords(v: Version, sim: SimIn, out: SimOut): string {
     }
     if (lad.capped_hours) ladWords += ` ${lad.capped_hours} hour${lad.capped_hours === 1 ? '' : 's'} blocked by the day cap (${sim.hours_paid_today} already paid today, max ${lad.cap_hours_today}) — they pay again tomorrow.`
   }
-  if (paid.length === 0) return `A ${role} with ${input} counts as ${mins(out.verified_ms)} verified${already}: nothing is paid.${ladWords}${next}`
-  return `A ${role} with ${input} counts as ${mins(out.verified_ms)} verified${already} and receives ${list(paid)}.${ladWords}${next}`
+  if (paid.length === 0) return `A ${role} with ${input} counts as ${mins(out.verified_ms)} verified${already}: nothing is paid.${ladWords}${dayCap}${next}`
+  return `A ${role} with ${input} counts as ${mins(out.verified_ms)} verified${already} and receives ${list(paid)}.${ladWords}${dayCap}${next}`
 }
 
 // ─── set up by live type ─────────────────────────────────────────────────────
@@ -687,7 +701,7 @@ function QuickSetup({ vocab, userRoles, onDone }: { vocab: Vocab | null; userRol
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
         <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. October host rewards" />
         <Select label="Period" value={period} options={['day', 'week', 'month']} onChange={setPeriod} hint="Time adds up across this period, then resets." />
-        <Select label="Asset" value={asset} options={vocab?.assets || ['coins', 'diamonds', 'beans']} onChange={setAsset} />
+        <Select label="Paid in (wallet currency)" value={asset} options={vocab?.assets || ['coins', 'diamonds', 'beans']} onChange={setAsset} />
         <Select label="Delivery" value={delivery} options={['direct', 'claim']} onChange={setDelivery} hint="direct = added the second it is earned" />
       </div>
 
@@ -1186,7 +1200,11 @@ function LadderEditor({ v, assets, onChange, set }: { v: Version; assets: string
   const addNewHost = () => onChange([...tiers, { kind: 'new_host', name: 'New host', min_received: 0, new_host_days: 6, amount: weekly[0]?.amount ?? 1000, asset: v.repeat_asset || assets[0], max_hours_per_day: weekly[0]?.max_hours_per_day ?? 2 }])
   const num = (t: RateTier, k: 'min_received' | 'amount' | 'max_hours_per_day' | 'new_host_days', val: string) => setTier(t, { [k]: Math.max(0, Math.round(Number(val) || 0)) } as Partial<RateTier>)
   const cell = { padding: '4px 6px' }
+  // Narrow inputs: the whole ladder must be readable without sideways scroll.
+  const narrow = { width: 88 }
+  const nameW = { width: 110 }
   const periodWord = v.period_kind === 'cycle' ? 'cycle' : v.period_kind === 'rolling_days' ? 'window' : v.period_kind
+  const intervalWord = v.repeat_interval_ms ? fmtMs(v.repeat_interval_ms, { seconds: false }) : 'interval'
   return (
     <div style={{ marginTop: 14, borderTop: '1px solid var(--border, #e5e7eb)', paddingTop: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
@@ -1232,19 +1250,19 @@ function LadderEditor({ v, assets, onChange, set }: { v: Version; assets: string
         </div>
       </div>
       {tiers.length ? (
-        // minWidth + scroll: eight columns of inputs must never squash into
-        // unusable slivers on a narrow window — the table scrolls sideways.
+        // Compact inputs so all eight columns fit a normal window with no
+        // sideways scroll; overflow is only the fallback for tiny screens.
         <div style={{ overflowX: 'auto', marginTop: 8 }}>
-        <table className="table" style={{ minWidth: 760 }}>
+        <table className="table" style={{ minWidth: 600 }}>
           <thead>
-            <tr>
+            <tr style={{ fontSize: 12 }}>
               <th>Level</th>
               <th>Name</th>
               <th>From diamonds received</th>
-              <th>Pays / interval (host)</th>
+              <th>Pays per {intervalWord} (host)</th>
               <th>Co-host (blank = same)</th>
-              <th>Asset</th>
-              <th>Max paid / day (0 = none)</th>
+              <th title="The wallet currency the host is paid in">Paid in</th>
+              <th title={`Counts paid rewards, not hours: 2 = two ${intervalWord} rewards, then nothing more that day`}>Max rewards / day (0 = no cap)</th>
               <th />
             </tr>
           </thead>
@@ -1253,16 +1271,16 @@ function LadderEditor({ v, assets, onChange, set }: { v: Version; assets: string
               <tr key={`w${i}`}>
                 <td style={cell}>L{i + 1}</td>
                 <td style={cell}>
-                  <input className="admin-context-select" value={t.name} onChange={(e) => setTier(t, { name: e.target.value })} />
+                  <input className="admin-context-select" style={nameW} value={t.name} onChange={(e) => setTier(t, { name: e.target.value })} />
                 </td>
                 <td style={cell}>
-                  <input className="admin-context-select" type="number" min={0} value={t.min_received} onChange={(e) => num(t, 'min_received', e.target.value)} />
+                  <input className="admin-context-select" style={narrow} type="number" min={0} value={t.min_received} onChange={(e) => num(t, 'min_received', e.target.value)} />
                 </td>
                 <td style={cell}>
-                  <input className="admin-context-select" type="number" min={1} value={t.amount} onChange={(e) => num(t, 'amount', e.target.value)} />
+                  <input className="admin-context-select" style={narrow} type="number" min={1} value={t.amount} onChange={(e) => num(t, 'amount', e.target.value)} />
                 </td>
                 <td style={cell}>
-                  <input className="admin-context-select" type="number" min={0} value={t.amount_cohost ?? ''} onChange={(e) => setTier(t, { amount_cohost: e.target.value === '' ? null : Number(e.target.value) })} />
+                  <input className="admin-context-select" style={narrow} type="number" min={0} value={t.amount_cohost ?? ''} onChange={(e) => setTier(t, { amount_cohost: e.target.value === '' ? null : Number(e.target.value) })} />
                 </td>
                 <td style={cell}>
                   <select className="admin-context-select" value={t.asset} onChange={(e) => setTier(t, { asset: e.target.value })}>
@@ -1272,7 +1290,7 @@ function LadderEditor({ v, assets, onChange, set }: { v: Version; assets: string
                   </select>
                 </td>
                 <td style={cell}>
-                  <input className="admin-context-select" type="number" min={0} max={24} value={t.max_hours_per_day} onChange={(e) => num(t, 'max_hours_per_day', e.target.value)} />
+                  <input className="admin-context-select" style={{ width: 64 }} type="number" min={0} max={24} value={t.max_hours_per_day} onChange={(e) => num(t, 'max_hours_per_day', e.target.value)} />
                 </td>
                 <td style={cell}>
                   <Button size="sm" variant="ghost" onClick={() => remove(t)}>
@@ -1285,18 +1303,18 @@ function LadderEditor({ v, assets, onChange, set }: { v: Version; assets: string
               <tr key="nh" style={{ background: 'var(--surface-2, #f8fafc)' }}>
                 <td style={cell}>New</td>
                 <td style={cell}>
-                  <input className="admin-context-select" value={nh.name} onChange={(e) => setTier(nh, { name: e.target.value })} />
+                  <input className="admin-context-select" style={nameW} value={nh.name} onChange={(e) => setTier(nh, { name: e.target.value })} />
+                </td>
+                <td style={{ ...cell, whiteSpace: 'nowrap' }}>
+                  <span className="muted" style={{ fontSize: 12 }}>first</span>{' '}
+                  <input className="admin-context-select" type="number" min={1} max={365} style={{ width: 56 }} value={nh.new_host_days ?? 6} onChange={(e) => num(nh, 'new_host_days', e.target.value)} />{' '}
+                  <span className="muted" style={{ fontSize: 12 }}>days after signup</span>
                 </td>
                 <td style={cell}>
-                  <span className="muted" style={{ fontSize: 12 }}>account up to</span>{' '}
-                  <input className="admin-context-select" type="number" min={1} max={365} style={{ width: 64 }} value={nh.new_host_days ?? 6} onChange={(e) => num(nh, 'new_host_days', e.target.value)} />{' '}
-                  <span className="muted" style={{ fontSize: 12 }}>days old</span>
+                  <input className="admin-context-select" style={narrow} type="number" min={1} value={nh.amount} onChange={(e) => num(nh, 'amount', e.target.value)} />
                 </td>
                 <td style={cell}>
-                  <input className="admin-context-select" type="number" min={1} value={nh.amount} onChange={(e) => num(nh, 'amount', e.target.value)} />
-                </td>
-                <td style={cell}>
-                  <input className="admin-context-select" type="number" min={0} value={nh.amount_cohost ?? ''} onChange={(e) => setTier(nh, { amount_cohost: e.target.value === '' ? null : Number(e.target.value) })} />
+                  <input className="admin-context-select" style={narrow} type="number" min={0} value={nh.amount_cohost ?? ''} onChange={(e) => setTier(nh, { amount_cohost: e.target.value === '' ? null : Number(e.target.value) })} />
                 </td>
                 <td style={cell}>
                   <select className="admin-context-select" value={nh.asset} onChange={(e) => setTier(nh, { asset: e.target.value })}>
@@ -1306,7 +1324,7 @@ function LadderEditor({ v, assets, onChange, set }: { v: Version; assets: string
                   </select>
                 </td>
                 <td style={cell}>
-                  <input className="admin-context-select" type="number" min={0} max={24} value={nh.max_hours_per_day} onChange={(e) => num(nh, 'max_hours_per_day', e.target.value)} />
+                  <input className="admin-context-select" style={{ width: 64 }} type="number" min={0} max={24} value={nh.max_hours_per_day} onChange={(e) => num(nh, 'max_hours_per_day', e.target.value)} />
                 </td>
                 <td style={cell}>
                   <Button size="sm" variant="ghost" onClick={() => remove(nh)}>
@@ -1532,8 +1550,8 @@ function VersionEditor() {
         {v.reward_mode === 'repeating' ? (
           <>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
-              <Field label="Every (minutes)" type="number" value={minutes(v.repeat_interval_ms)} onChange={(e) => set('repeat_interval_ms', fromMinutes(e.target.value))} />
-              <Select label="Asset" value={v.repeat_asset} options={vocab.assets} onChange={(x) => set('repeat_asset', x)} />
+              <Field label="Pays every (minutes of live time)" type="number" value={minutes(v.repeat_interval_ms)} onChange={(e) => set('repeat_interval_ms', fromMinutes(e.target.value))} hint="One reward per interval. Cap how many per day under Limits → Max rewards per day." />
+              <Select label="Paid in (wallet currency)" value={v.repeat_asset} options={vocab.assets} onChange={(x) => set('repeat_asset', x)} />
               <Field
                 label={hasLadder(v) ? 'Base amount (used only without levels)' : 'Amount (host)'}
                 type="number"
@@ -1554,7 +1572,7 @@ function VersionEditor() {
             <thead>
               <tr>
                 <th>Minutes</th>
-                <th>Asset</th>
+                <th title="The wallet currency the host is paid in">Paid in</th>
                 <th>Amount (host)</th>
                 <th>Amount (co-host)</th>
                 <th>Label</th>
@@ -1614,7 +1632,17 @@ function VersionEditor() {
       <Card title="Limits">
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
           <Field label="Max total per period (0 = none)" type="number" value={v.max_total} onChange={(e) => set('max_total', Number(e.target.value) || 0)} />
-          <Field label="Max per day" type="number" value={v.max_per_day} onChange={(e) => set('max_per_day', Number(e.target.value) || 0)} />
+          <Field
+            label="Max rewards per day (0 = no cap)"
+            type="number"
+            value={v.max_per_day}
+            onChange={(e) => set('max_per_day', Number(e.target.value) || 0)}
+            hint={
+              v.reward_mode === 'repeating' && v.repeat_interval_ms
+                ? `Counts paid rewards, not hours: 2 = two ${fmtMs(v.repeat_interval_ms, { seconds: false })} rewards, then nothing more that day however long the host stays live. Applies with or without levels.`
+                : 'Counts paid rewards in the business day.'
+            }
+          />
           <Field label="Max per week" type="number" value={v.max_per_week} onChange={(e) => set('max_per_week', Number(e.target.value) || 0)} />
           <Field label="Max per month" type="number" value={v.max_per_month} onChange={(e) => set('max_per_month', Number(e.target.value) || 0)} />
           <Field label="Min gap between rewards (minutes)" type="number" value={minutes(v.min_interval_ms)} onChange={(e) => set('min_interval_ms', fromMinutes(e.target.value))} />
@@ -1689,9 +1717,9 @@ function VersionEditor() {
             <>
               <Field label="Diamonds received this period" type="number" value={sim.received_diamonds} onChange={(e) => setSim({ ...sim, received_diamonds: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
               <Field label="Account age (days since signup)" type="number" value={sim.account_age_days} onChange={(e) => setSim({ ...sim, account_age_days: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
-              <Field label="Hours already paid today" type="number" value={sim.hours_paid_today} onChange={(e) => setSim({ ...sim, hours_paid_today: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
             </>
           ) : null}
+          <Field label="Rewards already paid today" type="number" value={sim.hours_paid_today} onChange={(e) => setSim({ ...sim, hours_paid_today: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
         </div>
         {hasLadder(v) ? (
           <p className="muted" style={{ fontSize: 12, margin: '8px 0 0' }}>
