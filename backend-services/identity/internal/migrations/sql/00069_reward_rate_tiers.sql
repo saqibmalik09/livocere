@@ -9,10 +9,10 @@
 --     "amount":1000,"amount_cohost":null,"asset":"coins","max_hours_per_day":2},
 --    {"kind":"new_host","key":"new","name":"New Signup","new_host_days":6,
 --     "amount":4000,"asset":"coins","max_hours_per_day":2}]
---   The tier of a paid hour is resolved in memory at issue time from coins
---   received in the period (reward_user_metrics) and account age. No row per
---   tier, no row per user per tier. An empty array = the plain repeating
---   reward of repeat_amount / repeat_asset, unchanged.
+--   The tier of a paid hour is resolved in memory at issue time from
+--   diamonds received in the period (reward_user_metrics, migration 00071)
+--   and account age. No row per tier, no row per user per tier. An empty
+--   array = the plain repeating reward of repeat_amount / repeat_asset.
 --
 -- reward_progress.view / revision  the last computed CampaignStatus for the
 --   host in that period, written by the same statement that already

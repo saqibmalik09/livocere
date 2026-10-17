@@ -125,7 +125,8 @@ type CampaignStatus = {
   delivery: string
   conditions?: LeafState[]
   pending?: { threshold_ms: number; status: string; reason?: string; reached_at: string; next_eval_at?: string; deadline?: string }[]
-  // Gift-level ladder (repeating rewards with levels by coins received).
+  // Gift-level ladder (repeating rewards with levels by diamonds received —
+  // what the host is credited; the sender pays coins).
   ladder?: LadderStatus | null
   computed_at?: string
   revision?: number
@@ -139,17 +140,20 @@ type LadderStatus = {
   tier_kind?: string
   rate: number
   asset?: string
-  received_coins: number
+  received_diamonds: number
   next_tier_name?: string
   next_tier_min?: number
   next_tier_rate?: number
-  remaining_coins: number
+  remaining_diamonds: number
   hours_paid_today: number
   cap_hours_today: number
   today_total: number
   new_host: boolean
   new_host_days_left?: number
   unlocked: boolean
+  // Group switches, flippable on the active version from the campaign page.
+  weekly_on?: boolean
+  new_host_on?: boolean
   tiers: { key: string; name: string; kind: string; min_received: number; new_host_days?: number; amount: number; amount_cohost?: number | null; asset: string; max_hours_per_day: number; current: boolean; reached: boolean }[]
 }
 
@@ -248,7 +252,8 @@ const REASON_TEXT: Record<string, string> = {
   WALLET_FAILED: 'Wallet write failed (will retry)',
   DUPLICATE_PREVENTED: 'Already paid for this level',
   TIME_RESET: 'Cleared by an operator time reset',
-  RATE_NOT_UNLOCKED: 'No gift level reached yet — this hour waits until the first level’s coins are received',
+  RATE_NOT_UNLOCKED: 'No gift level reached yet — this hour waits until the first level’s diamonds are received',
+  LADDER_OFF: 'The level group that would pay this hour is switched off — it waits and resumes when the switch is turned back on',
   TIER_MAX_HOURS: 'Today’s paid hours for this level are used up — more hours pay again tomorrow',
 }
 
@@ -260,7 +265,7 @@ const FINDING_TEXT: Record<string, string> = {
   LEDGER_NO_WALLET: 'Reward recorded but the wallet entry is missing',
   WALLET_NO_LEDGER: 'Wallet entry without a reward record',
   AMOUNT_MISMATCH: 'Paid amount differs from the level’s rate (wrongly paid)',
-  WRONG_TIER: 'Paid at a different gift level than the rules give for the recorded coins (wrongly paid)',
+  WRONG_TIER: 'Paid at a different gift level than the rules give for the recorded diamonds (wrongly paid)',
   OVER_LIMIT: 'More paid hours on one day than the level allows (wrongly paid)',
   PERIOD_MISMATCH: 'Reward recorded under the wrong week / period',
   PROGRESS_MISMATCH: 'Progress shown to the host disagreed with a fresh check',
@@ -549,7 +554,7 @@ export function EngineBanner() {
 }
 
 /**
- * Roster / search column: current level and rate, coins to the next level,
+ * Roster / search column: current level and rate, diamonds to the next level,
  * paid hours today — from the stored snapshot, one line per active campaign.
  */
 function LevelCell({ levels }: { levels?: LevelBrief[] }) {
@@ -566,7 +571,7 @@ function LevelCell({ levels }: { levels?: LevelBrief[] }) {
                 <strong>{l.unlocked ? l.tier_name : 'no level'}</strong>
                 {l.unlocked ? ` ${l.rate.toLocaleString()}/h` : ''}
                 {l.cap_hours_today ? <span className="muted"> · {l.hours_paid_today}/{l.cap_hours_today} h today</span> : l.hours_paid_today ? <span className="muted"> · {l.hours_paid_today} h today</span> : null}
-                {l.next_tier_name ? <div className="muted">{l.remaining_coins.toLocaleString()} coins → {l.next_tier_name}</div> : <div className="muted">top level</div>}
+                {l.next_tier_name ? <div className="muted">{l.remaining_diamonds.toLocaleString()} diamonds → {l.next_tier_name}</div> : <div className="muted">{l.new_host ? 'new-signup window' : 'top level'}</div>}
               </>
             ) : (
               <>
@@ -1217,13 +1222,13 @@ function Bar({ value, max, color }: { value: number; max: number; color?: string
 
 /**
  * The host's gift level, in the words a manager asks for: current level
- * and rate, coins received this period and how many more unlock the next
+ * and rate, diamonds received this period and how many more unlock the next
  * level, paid hours today against the level's cap, and today's total.
  */
 function LadderPanel({ ladder }: { ladder: LadderStatus }) {
   const l = ladder
   const nextMin = l.next_tier_min || 0
-  const prevMin = l.tiers.filter((t) => t.kind === 'weekly' && t.min_received <= l.received_coins).reduce((m, t) => Math.max(m, t.min_received), 0)
+  const prevMin = l.tiers.filter((t) => t.kind === 'weekly' && t.min_received <= l.received_diamonds).reduce((m, t) => Math.max(m, t.min_received), 0)
   const span = nextMin > prevMin ? nextMin - prevMin : 0
   return (
     <div style={{ marginTop: 8, padding: 10, borderRadius: 8, background: 'var(--wash, #f8fafc)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, fontSize: 12 }}>
@@ -1232,19 +1237,23 @@ function LadderPanel({ ladder }: { ladder: LadderStatus }) {
         <div style={{ fontSize: 15, fontWeight: 600 }}>
           {l.unlocked ? l.tier_name : 'None yet'}
           {l.new_host ? <span className="status-pill" style={{ marginLeft: 6, fontSize: 10, background: '#dbeafe', color: '#1e3a8a' }}>new host{l.new_host_days_left != null ? ` · ${l.new_host_days_left}d left` : ''}</span> : null}
+          {l.weekly_on === false ? <span className="status-pill" style={{ marginLeft: 6, fontSize: 10, background: '#fee2e2', color: '#991b1b' }}>weekly off</span> : null}
+          {l.new_host_on === false ? <span className="status-pill" style={{ marginLeft: 6, fontSize: 10, background: '#fee2e2', color: '#991b1b' }}>new-signup off</span> : null}
         </div>
-        <div>{l.unlocked ? <>pays <strong>{l.rate.toLocaleString()} {l.asset}</strong> per paid hour</> : <span style={{ color: '#991b1b' }}>no paid hours until the first level’s coins are received</span>}</div>
+        <div>{l.unlocked ? <>pays <strong>{l.rate.toLocaleString()} {l.asset}</strong> per paid hour</> : <span style={{ color: '#991b1b' }}>no paid hours until the first level’s diamonds are received</span>}</div>
       </div>
       <div>
-        <div className="muted">Coins received this period</div>
-        <div style={{ fontSize: 15, fontWeight: 600 }}>{l.received_coins.toLocaleString()}</div>
+        <div className="muted">Diamonds received this period</div>
+        <div style={{ fontSize: 15, fontWeight: 600 }}>{l.received_diamonds.toLocaleString()}</div>
         {l.next_tier_name ? (
           <>
             <div>
-              <strong>{l.remaining_coins.toLocaleString()}</strong> more → {l.next_tier_name} ({(l.next_tier_rate || 0).toLocaleString()}/h)
+              <strong>{l.remaining_diamonds.toLocaleString()}</strong> more → {l.next_tier_name} ({(l.next_tier_rate || 0).toLocaleString()}/h)
             </div>
-            <Bar value={l.received_coins - prevMin} max={span} />
+            <Bar value={l.received_diamonds - prevMin} max={span} />
           </>
+        ) : l.new_host ? (
+          <div className="muted">new-signup window — the weekly levels start the day it ends</div>
         ) : (
           <div className="muted">top level reached</div>
         )}
@@ -1272,7 +1281,7 @@ function LadderPanel({ ladder }: { ladder: LadderStatus }) {
           <span
             key={t.key}
             className="status-pill"
-            title={t.kind === 'new_host' ? `accounts up to ${t.new_host_days} days old` : `from ${t.min_received.toLocaleString()} coins received`}
+            title={t.kind === 'new_host' ? `accounts up to ${t.new_host_days} days old` : `from ${t.min_received.toLocaleString()} diamonds received`}
             style={{
               fontSize: 11,
               background: t.current ? 'var(--accent-soft)' : t.reached ? '#fef3c7' : 'var(--wash-deep)',
@@ -1296,7 +1305,7 @@ function ChecksCard({ checks }: { checks: Finding[] }) {
   return (
     <Card title={`Checks · ${open.length ? `${open.length} open` : 'all clear'}`}>
       <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
-        The auditor replays every paid hour against the rules that produced it (level for the recorded coins, amount, week, daily cap, wallet entry) and re-derives missing hours. Anything that does not match shows here, on the
+        The auditor replays every paid hour against the rules that produced it (level for the recorded diamonds, amount, week, daily cap, wallet entry) and re-derives missing hours. Anything that does not match shows here, on the
         host’s own page, until it is repaired or resolved.
       </p>
       {!open.length ? (
@@ -1817,7 +1826,7 @@ function RewardDetailPage() {
           <Stat
             label="Gift level for this hour"
             value={String(d.evidence.tier_name)}
-            sub={`${Number(d.evidence.rate || d.amount).toLocaleString()} ${d.asset}/h · ${Number(d.evidence.received_coins || 0).toLocaleString()} coins received${d.evidence.hour_no_today ? ` · hour ${String(d.evidence.hour_no_today)} of the day` : ''}${d.evidence.max_hours_per_day ? ` (max ${String(d.evidence.max_hours_per_day)})` : ''}`}
+            sub={`${Number(d.evidence.rate || d.amount).toLocaleString()} ${d.asset}/h · ${Number(d.evidence.received_diamonds || 0).toLocaleString()} diamonds received${d.evidence.hour_no_today ? ` · hour ${String(d.evidence.hour_no_today)} of the day` : ''}${d.evidence.max_hours_per_day ? ` (max ${String(d.evidence.max_hours_per_day)})` : ''}`}
           />
         ) : null}
       </div>

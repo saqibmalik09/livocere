@@ -189,6 +189,7 @@ const (
 	// Gift-level ladder (migration 00069).
 	ReasonRateNotUnlocked = "RATE_NOT_UNLOCKED" // no tier unlocked for this hour yet
 	ReasonTierMaxHours    = "TIER_MAX_HOURS"    // the tier's paid hours for today are used up
+	ReasonLadderOff       = "LADDER_OFF"        // the group that would pay this hour is switched off (migration 00072)
 )
 
 // Condition types. Each declares the operators, windows and dirty mask it
@@ -338,6 +339,10 @@ const (
 	KeyRetentionOutboxDays   = "reward.retention_outbox_days"
 	KeyRetentionFindingsDays = "reward.retention_findings_days"
 	KeyPurgeIntervalSec      = "reward.purge_interval_sec"
+	// Migration 00071: when the daily gift cache started carrying the
+	// receiver's diamonds. Ladder windows starting earlier read the gift
+	// ledger instead; after one full cycle this never fires again.
+	KeyLadderDiamondsSince = "reward.ladder_diamonds_since"
 )
 
 // Finding kinds (reconciler).

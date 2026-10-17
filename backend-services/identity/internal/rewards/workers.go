@@ -474,7 +474,7 @@ func (s *Service) runPurge(ctx context.Context) {
 // rules that produced it, from the evidence the issue path recorded:
 //   - LEDGER_NO_WALLET: an added reward without its wallet entry;
 //   - WRONG_TIER / AMOUNT_MISMATCH: the ladder tier or amount for the
-//     recorded inputs (received coins, account age) is not what was paid;
+//     recorded inputs (diamonds received, account age) is not what was paid;
 //   - PERIOD_MISMATCH: the row's period is not the period containing the
 //     moment the hour was completed;
 //   - OVER_LIMIT: more paid hours on one day than the tier's cap.
@@ -486,6 +486,8 @@ func (s *Service) auditLedger(ctx context.Context, userID int64, from, to time.T
 		return
 	}
 	cal := s.Calendar()
+	// Per-host cycles anchor at the signup day; one read per audited user.
+	created, _ := s.st.UserCreatedAt(ctx, userID)
 	type dayKey struct {
 		campaign int64
 		day      string
@@ -507,7 +509,7 @@ func (s *Service) auditLedger(ctx context.Context, userID int64, from, to time.T
 			continue
 		}
 		if v.PeriodKind != PeriodSession && v.PeriodKind != PeriodLifetime && !r.ThresholdReachedAt.IsZero() {
-			if want := periodForPolicy(cal, v, r.ThresholdReachedAt).Key; want != r.PeriodKey {
+			if want := periodForPolicy(cal, v, r.ThresholdReachedAt, created).Key; want != r.PeriodKey {
 				s.finding(ctx, store.RewardFinding{Kind: FindPeriodMismatch, Severity: 3, UserID: userID, CampaignID: r.CampaignID,
 					PeriodKey: r.PeriodKey, ThresholdMs: r.RequiredMs, LedgerID: &r.ID,
 					Detail: jsonb(map[string]any{"expected_period": want, "reached_at": r.ThresholdReachedAt})})
@@ -520,21 +522,24 @@ func (s *Service) auditLedger(ctx context.Context, userID int64, from, to time.T
 		if tierKey == "" {
 			continue // paid before the ladder existed on this version: plain repeating amount
 		}
-		received := evidenceInt(r.Evidence, "received_coins")
+		received := evidenceInt(r.Evidence, "received_diamonds")
 		age := time.Duration(-1)
 		if d := evidenceInt(r.Evidence, "account_age_days"); d >= 0 && hasEvidence(r.Evidence, "account_age_days") {
 			age = time.Duration(d) * 24 * time.Hour
 		}
-		tr := v.resolveRateTier(received, age)
+		// Replay under the switch state recorded at pay time (absent =
+		// on), not today's — flipping a switch must not flag history.
+		tr := v.resolveRateTierState(received, age,
+			!hasEvidence(r.Evidence, "weekly_off"), !hasEvidence(r.Evidence, "new_host_off"))
 		switch {
 		case !tr.OK:
 			s.finding(ctx, store.RewardFinding{Kind: FindWrongTier, Severity: 4, UserID: userID, CampaignID: r.CampaignID,
 				PeriodKey: r.PeriodKey, ThresholdMs: r.RequiredMs, LedgerID: &r.ID,
-				Detail: jsonb(map[string]any{"paid_tier": tierKey, "expected_tier": "", "received_coins": received, "amount": r.Amount})})
+				Detail: jsonb(map[string]any{"paid_tier": tierKey, "expected_tier": "", "received_diamonds": received, "amount": r.Amount})})
 		case tr.Tier.Key != tierKey:
 			s.finding(ctx, store.RewardFinding{Kind: FindWrongTier, Severity: 4, UserID: userID, CampaignID: r.CampaignID,
 				PeriodKey: r.PeriodKey, ThresholdMs: r.RequiredMs, LedgerID: &r.ID,
-				Detail: jsonb(map[string]any{"paid_tier": tierKey, "expected_tier": tr.Tier.Key, "received_coins": received,
+				Detail: jsonb(map[string]any{"paid_tier": tierKey, "expected_tier": tr.Tier.Key, "received_diamonds": received,
 					"amount": r.Amount, "expected_amount": tierAmount(tr.Tier, r.Role)})})
 		case tierAmount(tr.Tier, r.Role) != r.Amount || tr.Tier.Asset != r.Asset:
 			s.finding(ctx, store.RewardFinding{Kind: FindAmountMismatch, Severity: 4, UserID: userID, CampaignID: r.CampaignID,

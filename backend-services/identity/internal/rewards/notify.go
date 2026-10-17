@@ -116,8 +116,8 @@ func Render(cal livetime.Calendar, l store.RewardLedgerRow, campaignName string)
 	fmt.Fprintf(&sb, "Campaign: %s\n", campaignName)
 	if tier != "" {
 		fmt.Fprintf(&sb, "Level: %s · %s per hour", tier, fmtAmount(l.Asset, evidenceInt(l.Evidence, "rate")))
-		if rc := evidenceInt(l.Evidence, "received_coins"); rc > 0 {
-			fmt.Fprintf(&sb, " · %d coins received this period", rc)
+		if rc := evidenceInt(l.Evidence, "received_diamonds"); rc > 0 {
+			fmt.Fprintf(&sb, " · %d diamonds received this period", rc)
 		}
 		sb.WriteString("\n")
 	}

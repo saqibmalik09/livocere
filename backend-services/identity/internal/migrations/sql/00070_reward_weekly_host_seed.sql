@@ -5,8 +5,11 @@
 -- can be reviewed and edited in the existing editor.
 --
 --   60 min of host live time (video + audio) = 1 paid hour, coins, direct.
---   Cycle restarts every Monday (business calendar).
---   Level 1  ≥ 0         coins received → 1,000 / h, max 2 h / day
+--   Cycle: seeded as every Monday; migration 00071 flips the still-draft
+--   version to each host's own week (cycle_per_host).
+--   Thresholds are DIAMONDS received in the period — what the host was
+--   credited (the sender pays coins; the receiver sees diamonds).
+--   Level 1  ≥ 0         diamonds received → 1,000 / h, max 2 h / day
 --   Level 2  ≥ 150,000                  → 3,000 / h, max 2 h / day
 --   Level 3  ≥ 300,000                  → 5,000 / h, max 2 h / day
 --   Level 4  ≥ 900,000                  → 12,000 / h, max 2 h / day

@@ -721,10 +721,17 @@ type versionInput struct {
 	CycleDaysOfMonth []int16 `json:"cycle_days_of_month"`
 	CycleEveryDays   int     `json:"cycle_every_days"`
 	CycleAnchor      string  `json:"cycle_anchor"`
-	ResetToLevelNo   int     `json:"reset_to_level_no"`
+	// CyclePerHost: the cycle is each host's own week, anchored at their
+	// signup day plus the ladder's new-host days.
+	CyclePerHost   bool `json:"cycle_per_host"`
+	ResetToLevelNo int  `json:"reset_to_level_no"`
 	// RateTiers: optional gift-level ladder for repeating rewards (see
 	// rewards.RateTier). Absent / null = plain repeating reward.
 	RateTiers json.RawMessage `json:"rate_tiers"`
+	// Ladder group switches. Pointers so a client that does not send them
+	// keeps the default ON — absent must never silently switch a group off.
+	TiersWeeklyOn  *bool `json:"tiers_weekly_on"`
+	TiersNewHostOn *bool `json:"tiers_new_host_on"`
 	Levels    []struct {
 		ThresholdMs  int64  `json:"threshold_ms"`
 		Asset        string `json:"asset"`
@@ -778,7 +785,8 @@ func (in versionInput) toStore(campaignID int64) store.RewardVersion {
 		NotifyPush: in.NotifyPush, NotifyNotice: in.NotifyNotice, NotifyLiveToast: in.NotifyLiveToast, NotifyTitle: in.NotifyTitle,
 		NotifyBody: in.NotifyBody, Conditions: in.Conditions, EditorSnapshot: in.EditorSnapshot, Note: in.Note,
 		CycleWeekdays: in.CycleWeekdays, CycleDaysOfMonth: in.CycleDaysOfMonth, CycleEveryDays: in.CycleEveryDays,
-		CycleAnchor: dayLabel(in.CycleAnchor), ResetToLevelNo: in.ResetToLevelNo, RateTiers: in.RateTiers,
+		CycleAnchor: dayLabel(in.CycleAnchor), CyclePerHost: in.CyclePerHost, ResetToLevelNo: in.ResetToLevelNo, RateTiers: in.RateTiers,
+		TiersWeeklyOn: in.TiersWeeklyOn == nil || *in.TiersWeeklyOn, TiersNewHostOn: in.TiersNewHostOn == nil || *in.TiersNewHostOn,
 	}
 	for _, l := range in.Levels {
 		v.Levels = append(v.Levels, store.RewardLevel{ThresholdMs: l.ThresholdMs, Asset: l.Asset, Amount: l.Amount, AmountCohost: l.AmountCohost, Label: l.Label,
@@ -832,7 +840,8 @@ func versionJSON(v store.RewardVersion) map[string]any {
 		"notify_body": v.NotifyBody, "conditions": rawOrEmpty(v.Conditions), "condition_types": v.ConditionTypes,
 		"editor_snapshot": rawOrEmpty(v.EditorSnapshot), "note": v.Note, "created_at": v.CreatedAt, "levels": levels,
 		"cycle_weekdays": cw, "cycle_days_of_month": cdm, "cycle_every_days": v.CycleEveryDays, "cycle_anchor": dayLabelJSON(v.CycleAnchor),
-		"reset_to_level_no": resetTo, "rate_tiers": rawArrayOrEmpty(v.RateTiers),
+		"cycle_per_host": v.CyclePerHost, "reset_to_level_no": resetTo, "rate_tiers": rawArrayOrEmpty(v.RateTiers),
+		"tiers_weekly_on": v.TiersWeeklyOn, "tiers_new_host_on": v.TiersNewHostOn,
 	}
 }
 
@@ -946,6 +955,35 @@ func (h *handlers) adminRewardVersionDelete(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, "Draft deleted.", map[string]any{"id": strconv.FormatInt(id, 10)})
+}
+
+// adminRewardLadderToggles: POST /v1/admin/rewards/versions/{id}/ladder-toggles
+// {weekly_on?, new_host_on?} — flip the ladder's group switches, allowed on
+// the ACTIVE version (the one runtime switch versions have). Absent field =
+// keep as is. Audited; takes effect immediately.
+func (h *handlers) adminRewardLadderToggles(w http.ResponseWriter, r *http.Request, p principal) {
+	if !h.rewardsOn(w) {
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var in struct {
+		WeeklyOn  *bool `json:"weekly_on"`
+		NewHostOn *bool `json:"new_host_on"`
+	}
+	if err := httpx.ReadJSON(w, r, &in, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	v, err := h.rewards.SetLadderToggles(r.Context(), p.UserID, id, in.WeeklyOn, in.NewHostOn)
+	if err != nil {
+		rewardErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Switches saved.", versionJSON(v))
 }
 
 // adminRewardVersionActivate: POST /v1/admin/rewards/versions/{id}/activate {effective_from?, change_behavior, reset_progress}

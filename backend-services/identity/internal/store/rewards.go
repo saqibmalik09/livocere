@@ -105,7 +105,17 @@ type RewardVersion struct {
 	// RateTiers: gift-level ladder for repeating rewards (migration 00069).
 	// JSON array; "[]" = plain repeating reward.
 	RateTiers json.RawMessage
-	Levels    []RewardLevel
+	// CyclePerHost (migration 00071): the cycle is each host's own week —
+	// every CycleEveryDays (default 7) anchored at the host's signup day
+	// plus the ladder's new-host days, instead of a global restart weekday.
+	CyclePerHost bool
+	// Ladder group switches (migration 00072): flippable at any time, even
+	// on the active version (SetRewardLadderToggles). Weekly off blocks
+	// hours outside the new-signup window (LADDER_OFF); new-host off sends
+	// young hosts to the weekly ladder from day one.
+	TiersWeeklyOn  bool
+	TiersNewHostOn bool
+	Levels         []RewardLevel
 }
 
 const rewardVersionCols = `id, campaign_id, version_no, status, effective_from, effective_to, activated_by, activated_at,
@@ -115,7 +125,8 @@ const rewardVersionCols = `id, campaign_id, version_no, status, effective_from, 
 	delivery, claim_rule, claim_after_ms, claim_expires_ms, claim_days_of_month, claim_from, claim_until,
 	claim_min, claim_max_per_request, claim_max_per_day, notify_push, notify_notice, notify_live_toast, notify_title, notify_body,
 	conditions, condition_types, editor_snapshot, created_by, note,
-	cycle_weekdays, cycle_days_of_month, cycle_every_days, cycle_anchor, reset_to_level_no, rate_tiers, created_at`
+	cycle_weekdays, cycle_days_of_month, cycle_every_days, cycle_anchor, reset_to_level_no, rate_tiers, cycle_per_host,
+	tiers_weekly_on, tiers_new_host_on, created_at`
 
 func scanRewardVersion(row rowScanner) (RewardVersion, error) {
 	var v RewardVersion
@@ -126,7 +137,8 @@ func scanRewardVersion(row rowScanner) (RewardVersion, error) {
 		&v.Delivery, &v.ClaimRule, &v.ClaimAfterMs, &v.ClaimExpiresMs, &v.ClaimDaysOfMonth, &v.ClaimFrom, &v.ClaimUntil,
 		&v.ClaimMin, &v.ClaimMaxPerRequest, &v.ClaimMaxPerDay, &v.NotifyPush, &v.NotifyNotice, &v.NotifyLiveToast, &v.NotifyTitle, &v.NotifyBody,
 		&v.Conditions, &v.ConditionTypes, &v.EditorSnapshot, &v.CreatedBy, &v.Note,
-		&v.CycleWeekdays, &v.CycleDaysOfMonth, &v.CycleEveryDays, &v.CycleAnchor, &v.ResetToLevelNo, &v.RateTiers, &v.CreatedAt)
+		&v.CycleWeekdays, &v.CycleDaysOfMonth, &v.CycleEveryDays, &v.CycleAnchor, &v.ResetToLevelNo, &v.RateTiers, &v.CyclePerHost,
+		&v.TiersWeeklyOn, &v.TiersNewHostOn, &v.CreatedAt)
 	if noRows(err) {
 		return RewardVersion{}, ErrNotFound
 	}
@@ -214,7 +226,7 @@ func (s *Store) InsertRewardVersion(ctx context.Context, db DB, v RewardVersion)
 		`INSERT INTO reward_policy_versions (`+rewardVersionCols+`)
 		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,
 		         $29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,
-		         $49,$50,$51,$52,$53,$54,now())`,
+		         $49,$50,$51,$52,$53,$54,$55,$56,$57,now())`,
 		v.ID, v.CampaignID, v.VersionNo, v.Status, v.EffectiveFrom, v.EffectiveTo, v.ActivatedBy, v.ActivatedAt,
 		v.ChangeBehavior, v.ResetProgress, v.EligibleRoles, v.ModeRule, v.TimeRequirement, v.MinSessionMs, v.PeriodKind, v.RollingDays,
 		v.IncludeHistorical, v.RewardMode, v.RepeatIntervalMs, v.RepeatAsset, v.RepeatAmount, v.RepeatAmountCohost,
@@ -222,7 +234,8 @@ func (s *Store) InsertRewardVersion(ctx context.Context, db DB, v RewardVersion)
 		v.Delivery, v.ClaimRule, v.ClaimAfterMs, v.ClaimExpiresMs, v.ClaimDaysOfMonth, v.ClaimFrom, v.ClaimUntil,
 		jsonOrEmpty(v.ClaimMin), jsonOrEmpty(v.ClaimMaxPerRequest), v.ClaimMaxPerDay, v.NotifyPush, v.NotifyNotice, v.NotifyLiveToast, v.NotifyTitle, v.NotifyBody,
 		jsonOrEmpty(v.Conditions), v.ConditionTypes, jsonOrEmpty(v.EditorSnapshot), v.CreatedBy, v.Note,
-		v.CycleWeekdays, v.CycleDaysOfMonth, v.CycleEveryDays, v.CycleAnchor, v.ResetToLevelNo, jsonArrayOrEmpty(v.RateTiers))
+		v.CycleWeekdays, v.CycleDaysOfMonth, v.CycleEveryDays, v.CycleAnchor, v.ResetToLevelNo, jsonArrayOrEmpty(v.RateTiers), v.CyclePerHost,
+		v.TiersWeeklyOn, v.TiersNewHostOn)
 	if err != nil {
 		return err
 	}
@@ -263,7 +276,7 @@ func (s *Store) UpdateRewardDraftVersion(ctx context.Context, db DB, v RewardVer
 		   notify_push = $32, notify_notice = $33, notify_live_toast = $34, notify_title = $35, notify_body = $36,
 		   conditions = $37, condition_types = $38, editor_snapshot = $39, note = $40,
 		   cycle_weekdays = $41, cycle_days_of_month = $42, cycle_every_days = $43, cycle_anchor = $44,
-		   reset_to_level_no = $45, rate_tiers = $46
+		   reset_to_level_no = $45, rate_tiers = $46, cycle_per_host = $47, tiers_weekly_on = $48, tiers_new_host_on = $49
 		 WHERE id = $1 AND status IN ('draft','validated')`,
 		v.ID, v.Status, v.ChangeBehavior, v.EligibleRoles, v.ModeRule, v.TimeRequirement, v.MinSessionMs,
 		v.PeriodKind, v.RollingDays, v.IncludeHistorical, v.RewardMode, v.RepeatIntervalMs,
@@ -274,7 +287,7 @@ func (s *Store) UpdateRewardDraftVersion(ctx context.Context, db DB, v RewardVer
 		v.NotifyPush, v.NotifyNotice, v.NotifyLiveToast, v.NotifyTitle, v.NotifyBody,
 		jsonOrEmpty(v.Conditions), v.ConditionTypes, jsonOrEmpty(v.EditorSnapshot), v.Note,
 		v.CycleWeekdays, v.CycleDaysOfMonth, v.CycleEveryDays, v.CycleAnchor,
-		v.ResetToLevelNo, jsonArrayOrEmpty(v.RateTiers))
+		v.ResetToLevelNo, jsonArrayOrEmpty(v.RateTiers), v.CyclePerHost, v.TiersWeeklyOn, v.TiersNewHostOn)
 	if err != nil {
 		return err
 	}
@@ -285,6 +298,24 @@ func (s *Store) UpdateRewardDraftVersion(ctx context.Context, db DB, v RewardVer
 		return err
 	}
 	return s.insertRewardLevels(ctx, db, v)
+}
+
+// SetRewardLadderToggles flips the two ladder group switches. This is the
+// one narrow write allowed on an ACTIVE version — only these two booleans,
+// nothing else of the rule — so an operator can pause the weekly levels or
+// the new-signup rate at any time without a new version. Archived versions
+// are read-only.
+func (s *Store) SetRewardLadderToggles(ctx context.Context, db DB, id int64, weeklyOn, newHostOn bool) error {
+	tag, err := db.Exec(ctx,
+		`UPDATE reward_policy_versions SET tiers_weekly_on = $2, tiers_new_host_on = $3
+		 WHERE id = $1 AND status IN ('draft','validated','active')`, id, weeklyOn, newHostOn)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) insertRewardLevels(ctx context.Context, db DB, v RewardVersion) error {
@@ -1396,11 +1427,14 @@ func (s *Store) RebuildRewardProjections(ctx context.Context) error {
 
 // BumpRewardGiftMetrics runs inside the gift transaction: three short
 // statements, no evaluation, no wallet. day is the business-calendar label.
-func BumpRewardGiftMetrics(ctx context.Context, db DB, senderID, receiverID, coins int64, day time.Time) error {
+// diamonds is what the receiver was credited (their share of the gift):
+// the gift-level ladder measures it, because it is the number the host sees.
+func BumpRewardGiftMetrics(ctx context.Context, db DB, senderID, receiverID, coins, diamonds int64, day time.Time) error {
 	if _, err := db.Exec(ctx,
-		`INSERT INTO reward_user_metrics (user_id, day, received_coins, received_count) VALUES ($1, $2, $3, 1)
+		`INSERT INTO reward_user_metrics (user_id, day, received_coins, received_diamonds, received_count) VALUES ($1, $2, $3, $4, 1)
 		 ON CONFLICT (user_id, day) DO UPDATE SET received_coins = reward_user_metrics.received_coins + EXCLUDED.received_coins,
-		   received_count = reward_user_metrics.received_count + 1, updated_at = now()`, receiverID, day, coins); err != nil {
+		   received_diamonds = reward_user_metrics.received_diamonds + EXCLUDED.received_diamonds,
+		   received_count = reward_user_metrics.received_count + 1, updated_at = now()`, receiverID, day, coins, diamonds); err != nil {
 		return err
 	}
 	if _, err := db.Exec(ctx,
@@ -1499,14 +1533,14 @@ func (s *Store) RewardDirtyBacklog(ctx context.Context) (int, error) {
 
 type RewardMetricsRow struct {
 	Day                                                   time.Time
-	ReceivedCoins, SentCoins                              int64
+	ReceivedCoins, ReceivedDiamonds, SentCoins            int64
 	ReceivedCount, SentCount, UniqueGifters, UniqueRecips int
 }
 
 // RewardMetricsBetween reads the daily cache plus distinct-peer counts per day.
 func (s *Store) RewardMetricsBetween(ctx context.Context, userID int64, from, to time.Time) ([]RewardMetricsRow, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT m.day, m.received_coins, m.received_count, m.sent_coins, m.sent_count,
+		`SELECT m.day, m.received_coins, m.received_diamonds, m.received_count, m.sent_coins, m.sent_count,
 		        (SELECT count(*) FROM reward_gifter_days g WHERE g.user_id = m.user_id AND g.day = m.day),
 		        (SELECT count(*) FROM reward_recipient_days r WHERE r.user_id = m.user_id AND r.day = m.day)
 		 FROM reward_user_metrics m WHERE m.user_id = $1 AND m.day >= $2 AND m.day <= $3 ORDER BY m.day`, userID, from, to)
@@ -1517,10 +1551,46 @@ func (s *Store) RewardMetricsBetween(ctx context.Context, userID int64, from, to
 	var out []RewardMetricsRow
 	for rows.Next() {
 		var r RewardMetricsRow
-		if err := rows.Scan(&r.Day, &r.ReceivedCoins, &r.ReceivedCount, &r.SentCoins, &r.SentCount, &r.UniqueGifters, &r.UniqueRecips); err != nil {
+		if err := rows.Scan(&r.Day, &r.ReceivedCoins, &r.ReceivedDiamonds, &r.ReceivedCount, &r.SentCoins, &r.SentCount, &r.UniqueGifters, &r.UniqueRecips); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// RewardDiamondsRolling sums the diamonds credited to one receiver over an
+// arbitrary window, straight from the gift ledger (indexed on receiver_id +
+// created_at). Exact per-gift rounding — used for windows the daily cache
+// cannot answer (non-aligned bounds, or days before received_diamonds
+// existed, see reward.ladder_diamonds_since).
+func (s *Store) RewardDiamondsRolling(ctx context.Context, userID int64, since, until time.Time) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx,
+		`SELECT coalesce(sum(receiver_diamonds), 0) FROM live_gifts
+		 WHERE receiver_id = $1 AND created_at >= $2::timestamptz AND created_at < $3::timestamptz`, userID, since, until).Scan(&n)
+	return n, err
+}
+
+// UsersCreatedAt reads signup instants for a page of people in one batch —
+// the per-host cycle anchor. Missing ids are simply absent.
+func (s *Store) UsersCreatedAt(ctx context.Context, ids []int64) (map[int64]time.Time, error) {
+	out := make(map[int64]time.Time, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id, created_at FROM users WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var t time.Time
+		if err := rows.Scan(&id, &t); err != nil {
+			return nil, err
+		}
+		out[id] = t
 	}
 	return out, rows.Err()
 }

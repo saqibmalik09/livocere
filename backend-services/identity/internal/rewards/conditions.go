@@ -242,13 +242,17 @@ type ConditionSnapshot struct {
 	userID  int64
 	asOf    time.Time
 	windows map[string]giftWindow
-	// coins caches the ladder's received-coins read per window: it needs
-	// only the coin sum, never the distinct-peer counts a full window costs.
-	coins   map[string]int64
-	roles   []string
-	rolesOK bool
-	created time.Time
-	hasUser bool
+	// diamonds caches the ladder's received-diamonds read per window: it
+	// needs only that sum, never the distinct-peer counts a full window costs.
+	diamonds map[string]int64
+	// diamondsSince: when the daily cache started carrying diamonds
+	// (reward.ladder_diamonds_since). Windows starting earlier read the
+	// gift ledger instead — exact, and moot after one full cycle.
+	diamondsSince time.Time
+	roles         []string
+	rolesOK       bool
+	created       time.Time
+	hasUser       bool
 }
 
 type giftWindow struct {
@@ -256,8 +260,8 @@ type giftWindow struct {
 	uniqueGifters, uniqueRecips               int64
 }
 
-func newConditionSnapshot(st *store.Store, cal livetime.Calendar, userID int64, asOf time.Time) *ConditionSnapshot {
-	return &ConditionSnapshot{st: st, cal: cal, userID: userID, asOf: asOf, windows: map[string]giftWindow{}}
+func newConditionSnapshot(st *store.Store, cal livetime.Calendar, userID int64, asOf, diamondsSince time.Time) *ConditionSnapshot {
+	return &ConditionSnapshot{st: st, cal: cal, userID: userID, asOf: asOf, diamondsSince: diamondsSince, windows: map[string]giftWindow{}}
 }
 
 // window resolves a leaf's window into [from, to) bounded by as_of so a
@@ -359,11 +363,12 @@ func (c *ConditionSnapshot) userRoles(ctx context.Context) ([]string, error) {
 var periodLeaf = &condNode{Window: WinPeriod}
 
 // ladderInputs are the two numbers the gift-level ladder needs for one
-// hour: coins received in the period (as of this snapshot, from the same
-// cached daily aggregate every gift condition reads) and the account age at
-// `at`. One cached window read + one cached user read per evaluation.
+// hour: diamonds received in the period (what the host was credited — the
+// sender pays coins, the receiver sees diamonds, and the level thresholds
+// are in the number the host sees) and the account age at `at`. One cached
+// aggregate read + one cached user read per evaluation.
 func (c *ConditionSnapshot) ladderInputs(ctx context.Context, per Period, at time.Time) (received int64, age time.Duration, err error) {
-	received, err = c.receivedCoins(ctx, per)
+	received, err = c.receivedDiamonds(ctx, per)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -378,25 +383,24 @@ func (c *ConditionSnapshot) ladderInputs(ctx context.Context, per Period, at tim
 	return received, age, nil
 }
 
-// receivedCoins is the coin sum of the period window: the full window when
-// a gift condition already loaded it, else one aggregate read (daily rows
-// for day-aligned bounds, the gift ledger otherwise), cached per window.
-func (c *ConditionSnapshot) receivedCoins(ctx context.Context, per Period) (int64, error) {
+// receivedDiamonds is the diamond sum of the period window: the daily cache
+// when the bounds are day-aligned and the whole window postdates the cache
+// carrying diamonds, else one indexed aggregate over the gift ledger
+// (exact per-gift rounding). Cached per window.
+func (c *ConditionSnapshot) receivedDiamonds(ctx context.Context, per Period) (int64, error) {
 	from, to, rolling := c.window(periodLeaf, per)
 	key := from.Format(time.RFC3339Nano) + "|" + to.Format(time.RFC3339Nano)
-	if w, ok := c.windows[key]; ok {
-		return w.recvCoins, nil
-	}
-	if n, ok := c.coins[key]; ok {
+	if n, ok := c.diamonds[key]; ok {
 		return n, nil
 	}
+	preCache := !c.diamondsSince.IsZero() && from.Before(c.diamondsSince)
 	var n int64
-	if rolling || !c.alignedToDays(from, to) {
-		r, err := c.st.RewardGiftsRolling(ctx, c.userID, from, to, true)
+	if rolling || preCache || !c.alignedToDays(from, to) {
+		d, err := c.st.RewardDiamondsRolling(ctx, c.userID, from, to)
 		if err != nil {
 			return 0, err
 		}
-		n = r.Coins
+		n = d
 	} else {
 		fromD, toD := c.cal.DayOf(from), c.cal.DayOf(to.Add(-time.Millisecond))
 		rows, err := c.st.RewardMetricsBetween(ctx, c.userID, fromD.Date(), toD.Date())
@@ -404,13 +408,13 @@ func (c *ConditionSnapshot) receivedCoins(ctx context.Context, per Period) (int6
 			return 0, err
 		}
 		for _, r := range rows {
-			n += r.ReceivedCoins
+			n += r.ReceivedDiamonds
 		}
 	}
-	if c.coins == nil {
-		c.coins = map[string]int64{}
+	if c.diamonds == nil {
+		c.diamonds = map[string]int64{}
 	}
-	c.coins[key] = n
+	c.diamonds[key] = n
 	return n, nil
 }
 

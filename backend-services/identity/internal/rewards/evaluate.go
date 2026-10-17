@@ -110,6 +110,20 @@ func (s *Service) evaluateUser(ctx context.Context, userID int64, source string,
 		}
 	}
 	active := s.set.ActiveCampaigns(at)
+	// Per-host cycles anchor at the user's signup day: one primary-key read,
+	// and only when such a campaign is active. Accuracy over convenience —
+	// a failed read must not write a wrong period key.
+	var created time.Time
+	for _, cid := range active {
+		if cur := s.set.Current(cid, at); cur != nil && cur.CyclePerHost {
+			c, err := s.st.UserCreatedAt(ctx, userID)
+			if err != nil {
+				return nil, err
+			}
+			created = c
+			break
+		}
+	}
 	needSessions := false
 	for _, cid := range active {
 		cur := s.set.Current(cid, at)
@@ -124,7 +138,7 @@ func (s *Service) evaluateUser(ctx context.Context, userID int64, source string,
 			}
 			continue
 		}
-		addTarget(cid, periodForPolicy(cal, cur, at))
+		addTarget(cid, periodForPolicy(cal, cur, at, created))
 	}
 	for _, row := range pending {
 		per, err := ParsePeriodKey(cal, row.PeriodKey)
@@ -171,7 +185,7 @@ func (s *Service) evaluateUser(ctx context.Context, userID int64, source string,
 		}
 	}
 	res.Live, res.Counting = snap.Open != nil, snap.Counting
-	cs := newConditionSnapshot(s.st, cal, userID, at)
+	cs := newConditionSnapshot(s.st, cal, userID, at, s.diamondsSince())
 
 	var liveKey string
 	var liveStart time.Time
@@ -316,7 +330,7 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 			// Final judgement "as of the deadline": conditions may not use
 			// anything newer than the deadline.
 			asOf = *row.QualificationDeadline
-			condCS = newConditionSnapshot(s.st, cal, userID, asOf)
+			condCS = newConditionSnapshot(s.st, cal, userID, asOf, s.diamondsSince())
 		}
 		pass, trail, reason, err := pv.evaluateFor(evalInput{ctx: ctx, snap: snap, cs: condCS, pol: pv, per: t.per, ver: ver, role: reach.Role, mode: reach.Mode}, row.ThresholdMs)
 		if err != nil {
@@ -419,8 +433,8 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 
 // applyLadder resolves the gift-level tier for the next hour and folds it
 // into the view: amount of the next hour, the reason it would not pay, and
-// the inputs the HUD shows (received coins, hours today / cap). Inputs are
-// the cached snapshot reads; nothing is queried again.
+// the inputs the HUD shows (diamonds received, hours today / cap). Inputs
+// are the cached snapshot reads; nothing is queried again.
 func (s *Service) applyLadder(ctx context.Context, cs *ConditionSnapshot, v *Policy, per Period, role int16, at time.Time, view *CampaignView) {
 	if v == nil || !v.HasLadder() {
 		return
@@ -434,6 +448,9 @@ func (s *Service) applyLadder(ctx context.Context, cs *ConditionSnapshot, v *Pol
 	if !tr.OK {
 		if view.Eligible {
 			view.Eligible, view.Reason = false, ReasonRateNotUnlocked
+			if tr.Off {
+				view.Reason = ReasonLadderOff
+			}
 		}
 		view.NextAmount, view.NextAsset = 0, ""
 		return
@@ -706,10 +723,16 @@ func (s *Service) issue(ctx context.Context, tx store.DB, prog *store.RewardProg
 		}
 		tr := v.resolveRateTier(received, age)
 		if !tr.OK {
-			// Nothing unlocked yet: judged again on the next pass (next
-			// hour, sweeper or hint); the deadline expires it otherwise.
-			s.metrics.tierBlocked.WithLabelValues(ReasonRateNotUnlocked).Inc()
-			return block(ReasonRateNotUnlocked, time.Time{})
+			// Nothing unlocked yet — or the group that would pay is switched
+			// off: judged again on the next pass (next hour, sweeper or
+			// hint), so a switch turned back on resumes the blocked hours;
+			// the deadline expires them otherwise.
+			reason := ReasonRateNotUnlocked
+			if tr.Off {
+				reason = ReasonLadderOff
+			}
+			s.metrics.tierBlocked.WithLabelValues(reason).Inc()
+			return block(reason, time.Time{})
 		}
 		if tr.Tier.MaxHoursPerDay > 0 && prog.DayCount >= tr.Tier.MaxHoursPerDay {
 			s.metrics.tierBlocked.WithLabelValues(ReasonTierMaxHours).Inc()
@@ -717,8 +740,16 @@ func (s *Service) issue(ctx context.Context, tx store.DB, prog *store.RewardProg
 		}
 		asset, amount = tr.Tier.Asset, tierAmount(tr.Tier, reach.Role)
 		ev["tier_key"], ev["tier_name"], ev["tier_kind"] = tr.Tier.Key, tr.Tier.Name, tr.Tier.Kind
-		ev["rate"], ev["received_coins"], ev["max_hours_per_day"] = amount, received, tr.Tier.MaxHoursPerDay
+		ev["rate"], ev["received_diamonds"], ev["max_hours_per_day"] = amount, received, tr.Tier.MaxHoursPerDay
 		ev["hour_no_today"] = prog.DayCount + 1
+		// Switch state at pay time, recorded only when off, so the auditor
+		// replays the decision that was actually in force.
+		if !v.TiersWeeklyOn {
+			ev["weekly_off"] = true
+		}
+		if !v.TiersNewHostOn {
+			ev["new_host_off"] = true
+		}
 		if age >= 0 {
 			ev["account_age_days"] = int64(age.Hours() / 24)
 		}

@@ -603,10 +603,10 @@ func TestCyclePeriods(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if periodForPolicy(cal, cp, at(cal, 2026, time.October, 10, 12, 0)).Key != "c:2026-10-08:2026-10-12" {
+	if periodForPolicy(cal, cp, at(cal, 2026, time.October, 10, 12, 0), time.Time{}).Key != "c:2026-10-08:2026-10-12" {
 		t.Fatal("periodForPolicy cycle")
 	}
-	if periodForPolicy(cal, fixedPolicy(t, 10*minute), at(cal, 2026, time.October, 10, 12, 0)).Key != "d:2026-10-10" {
+	if periodForPolicy(cal, fixedPolicy(t, 10*minute), at(cal, 2026, time.October, 10, 12, 0), time.Time{}).Key != "d:2026-10-10" {
 		t.Fatal("periodForPolicy day")
 	}
 }
@@ -625,7 +625,7 @@ func TestLevelConditionsScopedToLevel(t *testing.T) {
 	if p.dirtyMask()&DirtyTime == 0 {
 		t.Fatal("dirty mask must include level trees")
 	}
-	cs := newConditionSnapshot(nil, cal, 1, at(cal, 2026, time.March, 5, 10, 0))
+	cs := newConditionSnapshot(nil, cal, 1, at(cal, 2026, time.March, 5, 10, 0), time.Time{})
 	in := evalInput{snap: &TimeSnapshot{}, cs: cs, pol: p, per: dayPeriod(cal, livetime.Day{Y: 2026, M: 3, D: 5}), role: RoleHost, mode: ModeAudio}
 	// Audio host: level 1 and 3 pass (no rule), level 2 fails with its leaf tagged.
 	for _, th := range []int64{10 * minute, 30 * minute} {

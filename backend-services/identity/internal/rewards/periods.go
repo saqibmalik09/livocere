@@ -193,7 +193,14 @@ func periodFor(cal livetime.Calendar, kind string, rollingDays int, at time.Time
 }
 
 // periodForPolicy is periodFor with the version's own restart schedule.
-func periodForPolicy(cal livetime.Calendar, p *Policy, at time.Time) Period {
+// created is the user's signup instant, consulted only for per-host cycles
+// (each host's own week, anchored at signup + new-host days); zero degrades
+// to a Monday-anchored week. Period keys stay self-describing
+// (c:<start>:<next>), so stored keys rebuild without the version or user.
+func periodForPolicy(cal livetime.Calendar, p *Policy, at time.Time, created time.Time) Period {
+	if p.PeriodKind == PeriodCycle && p.CyclePerHost {
+		return cyclePeriod(cal, cal.DayOf(at), cycleRule{EveryDays: p.perHostEvery(), Anchor: p.hostAnchor(cal, created)})
+	}
 	if p.PeriodKind == PeriodCycle && !p.cycle.empty() {
 		return cyclePeriod(cal, cal.DayOf(at), p.cycle)
 	}

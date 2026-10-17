@@ -59,14 +59,21 @@ func (s *Service) Validate(v *store.RewardVersion) error {
 			return verr("rolling_days", "rolling window must be 2..%d days", maxDays)
 		}
 	case PeriodCycle:
-		if err := validateCycle(v); err != nil {
+		if v.CyclePerHost {
+			// Each host's own cycle, anchored at their signup day (+ the
+			// ladder's new-host days): no global restart schedule to keep.
+			v.CycleWeekdays, v.CycleDaysOfMonth, v.CycleAnchor = []int16{}, []int16{}, nil
+			if v.CycleEveryDays != 0 && (v.CycleEveryDays < 2 || v.CycleEveryDays > 366) {
+				return verr("cycle_every_days", "a per-host cycle repeats every 2..366 days (blank = every 7, the host's own week)")
+			}
+		} else if err := validateCycle(v); err != nil {
 			return err
 		}
 	default:
 		return verr("period_kind", "unknown period %q", v.PeriodKind)
 	}
 	if v.PeriodKind != PeriodCycle {
-		v.CycleWeekdays, v.CycleDaysOfMonth, v.CycleEveryDays, v.CycleAnchor = []int16{}, []int16{}, 0, nil
+		v.CycleWeekdays, v.CycleDaysOfMonth, v.CycleEveryDays, v.CycleAnchor, v.CyclePerHost = []int16{}, []int16{}, 0, nil, false
 	}
 	if v.ResetToLevelNo < 1 {
 		v.ResetToLevelNo = 1
@@ -124,6 +131,7 @@ func (s *Service) Validate(v *store.RewardVersion) error {
 		}
 		v.RepeatIntervalMs, v.RepeatAmount, v.RepeatAsset, v.RepeatAmountCohost = 0, 0, "", nil
 		v.RateTiers = json.RawMessage(`[]`)
+		v.TiersWeeklyOn, v.TiersNewHostOn = true, true
 	case RewardRepeating:
 		if v.RepeatIntervalMs < 60_000 {
 			return verr("repeat_interval_ms", "interval must be at least 1 minute")
@@ -154,6 +162,7 @@ func (s *Service) Validate(v *store.RewardVersion) error {
 				return verr("rate_tiers", "gift levels need a day, week, month, rolling or cycle period")
 			}
 		} else {
+			v.TiersWeeklyOn, v.TiersNewHostOn = true, true // switches only mean something with a ladder
 			if !validAsset(v.RepeatAsset) {
 				return verr("repeat_asset", "unknown asset %q", v.RepeatAsset)
 			}
@@ -590,6 +599,60 @@ func (s *Service) UpdateDraft(ctx context.Context, actor, id int64, in store.Rew
 	return v, nil
 }
 
+// SetLadderToggles flips the ladder's group switches — weekly levels and
+// the new-signup rate — independently, at any time, INCLUDING on the active
+// version (the one narrow exception to version immutability: two booleans,
+// nothing else of the rule). Weekly off blocks hours outside the new-signup
+// window with LADDER_OFF — they are re-judged on the next pass, so turning
+// the switch back on resumes them within the period's deadline. New-signup
+// off sends young hosts to the weekly ladder from day one. Every flip is
+// audited with the before/after state.
+func (s *Service) SetLadderToggles(ctx context.Context, actor, id int64, weekly, newHost *bool) (store.RewardVersion, error) {
+	v, err := s.st.GetRewardVersion(ctx, id)
+	if err != nil {
+		return store.RewardVersion{}, err
+	}
+	if len(v.RateTiers) <= 2 { // "[]"
+		return store.RewardVersion{}, verr("rate_tiers", "this version has no gift levels to switch")
+	}
+	weeklyOn, newHostOn := v.TiersWeeklyOn, v.TiersNewHostOn // absent = keep
+	if weekly != nil {
+		weeklyOn = *weekly
+	}
+	if newHost != nil {
+		newHostOn = *newHost
+	}
+	if v.TiersWeeklyOn == weeklyOn && v.TiersNewHostOn == newHostOn {
+		return v, nil
+	}
+	tx, err := s.st.Begin(ctx)
+	if err != nil {
+		return store.RewardVersion{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := s.st.SetRewardLadderToggles(ctx, tx, id, weeklyOn, newHostOn); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return store.RewardVersion{}, verr("status", "retired versions are read-only")
+		}
+		return store.RewardVersion{}, err
+	}
+	if err := s.st.InsertRewardAudit(ctx, tx, s.ids(), actor, v.CampaignID, id, "version.ladder_toggles",
+		map[string]bool{"weekly_on": v.TiersWeeklyOn, "new_host_on": v.TiersNewHostOn},
+		map[string]bool{"weekly_on": weeklyOn, "new_host_on": newHostOn}); err != nil {
+		return store.RewardVersion{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return store.RewardVersion{}, err
+	}
+	v.TiersWeeklyOn, v.TiersNewHostOn = weeklyOn, newHostOn
+	// The in-memory policy set prices every hour: reload so the flip takes
+	// effect now, not at the next periodic reload.
+	if err := s.Reload(ctx); err != nil {
+		return store.RewardVersion{}, err
+	}
+	return v, nil
+}
+
 // DeleteDraft removes a never-activated version.
 func (s *Service) DeleteDraft(ctx context.Context, actor, id int64) error {
 	v, err := s.st.GetRewardVersion(ctx, id)
@@ -685,18 +748,44 @@ type SimInput struct {
 	VideoMs     int64 `json:"video_ms"`
 	SessionMs   int64 `json:"session_ms"`
 	AlreadyPaid int64 `json:"already_paid_ms"` // consumed max
+	// Gift-level ladder inputs (ignored when the version has no ladder):
+	// diamonds the host received this period, the account's age in days
+	// (nil = long-established), and hours already paid today (the day cap).
+	ReceivedDiamonds int64 `json:"received_diamonds"`
+	AccountAgeDays   *int  `json:"account_age_days"`
+	HoursPaidToday   int   `json:"hours_paid_today"`
+}
+
+type SimAmount struct {
+	ThresholdMs int64  `json:"threshold_ms"`
+	Asset       string `json:"asset"`
+	Amount      int64  `json:"amount"`
+	Blocked     string `json:"blocked,omitempty"` // TIER_MAX_HOURS: reached but past the day cap
+}
+
+// SimLadder is what the ladder decided for the simulated hours.
+type SimLadder struct {
+	TierKey           string `json:"tier_key,omitempty"`
+	TierName          string `json:"tier_name,omitempty"`
+	NewHost           bool   `json:"new_host,omitempty"`
+	Rate              int64  `json:"rate"`
+	Asset             string `json:"asset,omitempty"`
+	NextTierName      string `json:"next_tier_name,omitempty"`
+	NextTierMin       int64  `json:"next_tier_min,omitempty"`
+	NextTierRate      int64  `json:"next_tier_rate,omitempty"`
+	RemainingDiamonds int64  `json:"remaining_diamonds,omitempty"`
+	CapHoursToday     int    `json:"cap_hours_today,omitempty"`
+	CappedHours       int    `json:"capped_hours,omitempty"` // simulated hours blocked by the day cap
+	Reason            string `json:"reason,omitempty"`       // RATE_NOT_UNLOCKED (no level reached) or LADDER_OFF (group switched off)
 }
 
 type SimOutput struct {
-	Verified   int64   `json:"verified_ms"`
-	Thresholds []int64 `json:"thresholds_reached"`
-	Amounts    []struct {
-		ThresholdMs int64  `json:"threshold_ms"`
-		Asset       string `json:"asset"`
-		Amount      int64  `json:"amount"`
-	} `json:"amounts"`
-	NextMs int64  `json:"next_threshold_ms"`
-	Reason string `json:"reason,omitempty"`
+	Verified   int64       `json:"verified_ms"`
+	Thresholds []int64     `json:"thresholds_reached"`
+	Amounts    []SimAmount `json:"amounts"`
+	NextMs     int64       `json:"next_threshold_ms"`
+	Reason     string      `json:"reason,omitempty"`
+	Ladder     *SimLadder  `json:"ladder,omitempty"`
 }
 
 func Simulate(v store.RewardVersion, in SimInput) (SimOutput, error) {
@@ -716,13 +805,49 @@ func Simulate(v store.RewardVersion, in SimInput) (SimOutput, error) {
 	}
 	out.Verified = ver.Ms
 	out.Thresholds = p.ReachedThresholds(in.AlreadyPaid, ver.Ms)
+
+	// Ladder: resolve the level exactly as the issue path would — from
+	// diamonds received this period and the account age — then price each
+	// reached hour and apply the level's day cap on top of hours already
+	// paid today.
+	var tr TierResolution
+	paidToday := in.HoursPaidToday
+	if p.HasLadder() {
+		age := 3650 * 24 * time.Hour // omitted = long-established account
+		if in.AccountAgeDays != nil && *in.AccountAgeDays >= 0 {
+			age = time.Duration(*in.AccountAgeDays) * 24 * time.Hour
+		}
+		tr = p.resolveRateTier(in.ReceivedDiamonds, age)
+		lad := &SimLadder{CapHoursToday: tr.Tier.MaxHoursPerDay}
+		if tr.Next != nil {
+			lad.NextTierName, lad.NextTierMin, lad.NextTierRate, lad.RemainingDiamonds = tr.Next.Name, tr.Next.MinReceived, tr.Next.Amount, tr.Remaining
+		}
+		if tr.OK {
+			lad.TierKey, lad.TierName, lad.NewHost, lad.Asset = tr.Tier.Key, tr.Tier.Name, tr.NewHost, tr.Tier.Asset
+			lad.Rate = tierAmount(tr.Tier, in.Role)
+		} else if tr.Off {
+			lad.Reason = ReasonLadderOff
+		} else {
+			lad.Reason = ReasonRateNotUnlocked
+		}
+		out.Ladder = lad
+	}
 	for _, th := range out.Thresholds {
 		asset, amt, _ := p.Amount(th, in.Role)
-		out.Amounts = append(out.Amounts, struct {
-			ThresholdMs int64  `json:"threshold_ms"`
-			Asset       string `json:"asset"`
-			Amount      int64  `json:"amount"`
-		}{th, asset, amt})
+		a := SimAmount{ThresholdMs: th, Asset: asset, Amount: amt}
+		if p.HasLadder() {
+			switch {
+			case !tr.OK:
+				a.Asset, a.Amount, a.Blocked = "", 0, out.Ladder.Reason
+			case tr.Tier.MaxHoursPerDay > 0 && paidToday >= tr.Tier.MaxHoursPerDay:
+				a.Asset, a.Amount, a.Blocked = tr.Tier.Asset, 0, ReasonTierMaxHours
+				out.Ladder.CappedHours++
+			default:
+				a.Asset, a.Amount = tr.Tier.Asset, tierAmount(tr.Tier, in.Role)
+				paidToday++
+			}
+		}
+		out.Amounts = append(out.Amounts, a)
 	}
 	above := ver.Ms
 	if in.AlreadyPaid > above {
@@ -731,6 +856,9 @@ func Simulate(v store.RewardVersion, in SimInput) (SimOutput, error) {
 	out.NextMs = p.NextThreshold(above)
 	if len(out.Thresholds) == 0 && out.NextMs > 0 {
 		out.Reason = ReasonTimeNotReached
+	}
+	if out.Reason == "" && p.HasLadder() && !tr.OK && len(out.Thresholds) > 0 {
+		out.Reason = out.Ladder.Reason
 	}
 	return out, nil
 }

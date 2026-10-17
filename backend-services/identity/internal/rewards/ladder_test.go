@@ -25,7 +25,7 @@ func ladderPolicy(t *testing.T, tiers string) *Policy {
 		EligibleRoles: []int16{RoleHost, RoleCohost}, ModeRule: ModeRuleCombined, TimeRequirement: TimeAccumulated,
 		PeriodKind: PeriodCycle, CycleWeekdays: []int16{1}, RewardMode: RewardRepeating, RepeatIntervalMs: 60 * minute,
 		RepeatAsset: AssetCoins, RepeatAmount: 1000, Delivery: DeliveryDirect, ChangeBehavior: BehaviorNewPeriods,
-		RateTiers: json.RawMessage(tiers),
+		RateTiers: json.RawMessage(tiers), TiersWeeklyOn: true, TiersNewHostOn: true,
 	}
 	p, err := newPolicy(v, store.RewardCampaign{ID: 3, Name: "Weekly host reward", Status: "active"})
 	if err != nil {
@@ -54,14 +54,17 @@ func TestResolveRateTierPrecedence(t *testing.T) {
 		newHost  bool
 	}{
 		{"old host, no gifts → level 1", 0, 400 * day, "l1", true, "l2", 150000, false},
-		{"new host, no gifts → new signup", 0, 2 * day, "new_host", true, "l2", 150000, true},
-		{"new host exactly 6 days → still new", 0, 6 * day, "new_host", true, "l2", 150000, true},
-		{"new host 6 days + 1s → level 1", 0, 6*day + time.Second, "l1", true, "l2", 150000, false},
-		{"new host just under level 2 → new signup", 149999, 1 * day, "new_host", true, "l2", 1, true},
-		{"new host reaches level 2 → weekly wins", 150000, 1 * day, "l2", true, "l3", 150000, false},
+		// Inside the window the new-signup rate is the ONLY rate: weekly
+		// levels never apply, whatever was received, and the weekly "next"
+		// is not in play (nil) until the window ends.
+		{"new host, no gifts → new signup only", 0, 2 * day, "new_host", true, "", 0, true},
+		{"new host exactly 6 days → still new", 0, 6 * day, "new_host", true, "", 0, true},
+		{"new host 6 days + 1s → weekly from here", 0, 6*day + time.Second, "l1", true, "l2", 150000, false},
+		{"new host just under level 2 → new signup", 149999, 1 * day, "new_host", true, "", 0, true},
+		{"new host over level 2 → still new signup (exclusive)", 150000, 1 * day, "new_host", true, "", 0, true},
 		{"boundary exactly level 3", 300000, 400 * day, "l3", true, "l4", 600000, false},
 		{"between 4 and 5", 1000000, 400 * day, "l4", true, "l5", 200000, false},
-		{"top level", 5000000, 1 * day, "l5", true, "", 0, false},
+		{"top level", 5000000, 400 * day, "l5", true, "", 0, false},
 		{"unknown account age → never new host", 0, -1, "l1", true, "l2", 150000, false},
 	}
 	for _, c := range cases {
@@ -95,8 +98,47 @@ func TestResolveRateTierWithoutZeroLevel(t *testing.T) {
 	if r = p.resolveRateTier(0, 1*day); !r.OK || !r.NewHost || r.Tier.Amount != 200 {
 		t.Fatalf("new host: %+v", r)
 	}
-	if r = p.resolveRateTier(1000, 1*day); !r.OK || r.NewHost || r.Tier.Amount != 500 {
-		t.Fatalf("weekly beats new host: %+v", r)
+	// Exclusive window: even with the weekly threshold reached, a host
+	// inside the window is paid the new-signup rate only.
+	if r = p.resolveRateTier(1000, 1*day); !r.OK || !r.NewHost || r.Tier.Amount != 200 {
+		t.Fatalf("new signup is exclusive inside the window: %+v", r)
+	}
+}
+
+// ─── group switches: weekly / new signup on-off, flippable while active ──────
+
+func TestLadderToggles(t *testing.T) {
+	p := ladderPolicy(t, seedLadder)
+
+	// New-signup off: a young host goes by the weekly ladder from day one.
+	p.TiersNewHostOn = false
+	if r := p.resolveRateTier(150000, 1*day); !r.OK || r.NewHost || r.Tier.Key != "l2" {
+		t.Fatalf("new-signup off → weekly from day one: %+v", r)
+	}
+	if r := p.resolveRateTier(0, 1*day); !r.OK || r.Tier.Key != "l1" {
+		t.Fatalf("new-signup off, no gifts → level 1: %+v", r)
+	}
+
+	// Weekly off: hours outside the window are blocked with LADDER_OFF
+	// (Off=true distinguishes it from RATE_NOT_UNLOCKED); the new-signup
+	// rate still pays inside the window when its own switch is on.
+	p.TiersNewHostOn, p.TiersWeeklyOn = true, false
+	if r := p.resolveRateTier(500000, 400*day); r.OK || !r.Off {
+		t.Fatalf("weekly off → blocked: %+v", r)
+	}
+	if r := p.resolveRateTier(0, 2*day); !r.OK || !r.NewHost {
+		t.Fatalf("weekly off, inside window → new signup still pays: %+v", r)
+	}
+
+	// Both off: nothing pays anywhere; the hour waits for a switch.
+	p.TiersNewHostOn = false
+	if r := p.resolveRateTier(500000, 2*day); r.OK || !r.Off {
+		t.Fatalf("both off → blocked: %+v", r)
+	}
+
+	// The auditor replays with the switches recorded at pay time.
+	if r := p.resolveRateTierState(150000, 400*day, true, true); !r.OK || r.Tier.Key != "l2" {
+		t.Fatalf("replay with recorded state: %+v", r)
 	}
 }
 
@@ -218,23 +260,85 @@ func TestDirtyBitsMatchStore(t *testing.T) {
 	}
 }
 
+// ─── per-host cycle: each host's own week ────────────────────────────────────
+
+func TestPerHostCycle(t *testing.T) {
+	cal := karachi(t)
+	p := ladderPolicy(t, seedLadder)
+	p.CyclePerHost = true
+	at20 := at(cal, 2026, time.October, 20, 12, 0) // Tuesday 20 Oct 2026
+
+	// Signed up Wednesday 30 Sep 2026; the 6-day new-signup window ends so
+	// the weekly count anchors Tuesday 6 Oct: weeks restart every Tuesday.
+	created := at(cal, 2026, time.September, 30, 12, 0)
+	if k := periodForPolicy(cal, p, at20, created).Key; k != "c:2026-10-20:2026-10-27" {
+		t.Fatalf("tuesday host week: %s", k)
+	}
+	// A host signed up on a Sunday (minus the 6-day offset: anchor Saturday
+	// 10 Oct) runs Saturday→Saturday — each host has their own week.
+	created2 := at(cal, 2026, time.October, 4, 12, 0) // Sunday → anchor Sat 10 Oct
+	if k := periodForPolicy(cal, p, at20, created2).Key; k != "c:2026-10-17:2026-10-24" {
+		t.Fatalf("saturday host week: %s", k)
+	}
+	// Unknown signup degrades to the Monday epoch (2024-01-01 is a Monday).
+	if k := periodForPolicy(cal, p, at20, time.Time{}).Key; k != "c:2026-10-19:2026-10-26" {
+		t.Fatalf("epoch fallback: %s", k)
+	}
+	// Without a new-host tier the anchor is the signup day itself.
+	noNH := ladderPolicy(t, `[{"kind":"weekly","key":"l1","name":"L1","min_received":0,"amount":1000,"asset":"coins","max_hours_per_day":0}]`)
+	noNH.CyclePerHost = true
+	if k := periodForPolicy(cal, noNH, at20, created).Key; k != "c:2026-10-14:2026-10-21" {
+		t.Fatalf("anchor without new-host tier: %s", k)
+	}
+	// The stored key rebuilds its bounds with no version and no user.
+	per, err := ParsePeriodKey(cal, "c:2026-10-20:2026-10-27")
+	if err != nil || per.Start != cal.Start(per.Day) {
+		t.Fatalf("key rebuild: %v %+v", err, per)
+	}
+}
+
+func TestPerHostCycleValidate(t *testing.T) {
+	s := &Service{settings: fakeSettings{}}
+	v := store.RewardVersion{
+		EligibleRoles: []int16{RoleHost}, ModeRule: ModeRuleCombined, TimeRequirement: TimeAccumulated,
+		PeriodKind: PeriodCycle, CyclePerHost: true, CycleWeekdays: []int16{1}, RewardMode: RewardRepeating,
+		RepeatIntervalMs: 60 * minute, RepeatAsset: AssetCoins, RepeatAmount: 1000, Delivery: DeliveryDirect,
+		RateTiers: json.RawMessage(seedLadder),
+	}
+	if err := s.Validate(&v); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.CycleWeekdays) != 0 || v.CycleAnchor != nil {
+		t.Fatalf("per-host cycle must clear the global schedule: %+v", v.CycleWeekdays)
+	}
+	v.CycleEveryDays = 1
+	if err := s.Validate(&v); err == nil {
+		t.Fatal("every-1-day per-host cycle must be refused")
+	}
+	v.CycleEveryDays = 0
+	v.PeriodKind = PeriodDay
+	if err := s.Validate(&v); err != nil || v.CyclePerHost {
+		t.Fatalf("non-cycle period must drop cycle_per_host: %v", err)
+	}
+}
+
 // ─── snapshot / push dedupe / history bound ──────────────────────────────────
 
 func TestProgressHashIgnoresClock(t *testing.T) {
 	a := CampaignStatus{CampaignID: 1, Eligible: true, NextMs: 60 * minute, NextAmount: 1000, ComputedAt: time.Unix(1, 0), Revision: 1,
-		Ladder: &LadderStatus{TierKey: "l1", Rate: 1000, ReceivedCoins: 10, HoursPaidToday: 1}}
+		Ladder: &LadderStatus{TierKey: "l1", Rate: 1000, ReceivedDiamonds: 10, HoursPaidToday: 1}}
 	b := a
 	b.ComputedAt, b.Revision, b.RemainingMs, b.VerifiedMs = time.Unix(999, 0), 2, 123, 456
 	if progressHash(a) != progressHash(b) {
 		t.Fatal("time passing alone must not push")
 	}
 	c := a
-	c.Ladder = &LadderStatus{TierKey: "l2", Rate: 3000, ReceivedCoins: 150000, HoursPaidToday: 1}
+	c.Ladder = &LadderStatus{TierKey: "l2", Rate: 3000, ReceivedDiamonds: 150000, HoursPaidToday: 1}
 	if progressHash(a) == progressHash(c) {
 		t.Fatal("a level change must push")
 	}
 	d := a
-	d.Ladder = &LadderStatus{TierKey: "l1", Rate: 1000, ReceivedCoins: 10, HoursPaidToday: 2}
+	d.Ladder = &LadderStatus{TierKey: "l1", Rate: 1000, ReceivedDiamonds: 10, HoursPaidToday: 2}
 	if progressHash(a) == progressHash(d) {
 		t.Fatal("a paid hour must push")
 	}
@@ -246,7 +350,7 @@ func TestLadderStatusShape(t *testing.T) {
 	view := CampaignView{Campaign: store.RewardCampaign{ID: 3, Name: "W"}, Version: p, Ladder: &tr, Received: 200000,
 		AccountAge: 400 * day, DayCount: 1, DayAmount: 3000, NextAmount: 3000, NextAsset: AssetCoins}
 	ls := ladderStatus(view)
-	if ls.TierKey != "l2" || ls.Rate != 3000 || ls.NextTierName != "Level 3" || ls.RemainingCoins != 100000 {
+	if ls.TierKey != "l2" || ls.Rate != 3000 || ls.NextTierName != "Level 3" || ls.RemainingDiamonds != 100000 {
 		t.Fatalf("%+v", ls)
 	}
 	if ls.HoursPaidToday != 1 || ls.CapHoursToday != 2 || ls.TodayTotal != 3000 || !ls.Unlocked || ls.NewHost {
@@ -282,7 +386,7 @@ func TestRangeForClampsToHistoryLimit(t *testing.T) {
 // ─── evidence helpers used by notifications and the ledger audit ─────────────
 
 func TestEvidenceHelpers(t *testing.T) {
-	ev := []byte(`{"tier_name":"Level 2","rate":3000,"received_coins":160000,"hour_no_today":2,"account_age_days":0}`)
+	ev := []byte(`{"tier_name":"Level 2","rate":3000,"received_diamonds":160000,"hour_no_today":2,"account_age_days":0}`)
 	if evidenceString(ev, "tier_name") != "Level 2" || evidenceInt(ev, "rate") != 3000 || evidenceInt(ev, "missing") != 0 {
 		t.Fatal("evidence reads")
 	}

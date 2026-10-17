@@ -321,7 +321,7 @@ func RewardsHook(rw Rewards) gstore.TxHook {
 		if day.IsZero() {
 			return nil
 		}
-		if err := store.BumpRewardGiftMetrics(ctx, tx, f.SenderID, f.ReceiverID, f.TotalCoins, day); err != nil {
+		if err := store.BumpRewardGiftMetrics(ctx, tx, f.SenderID, f.ReceiverID, f.TotalCoins, f.ReceiverDiamonds, day); err != nil {
 			return err
 		}
 		if mask == 0 {

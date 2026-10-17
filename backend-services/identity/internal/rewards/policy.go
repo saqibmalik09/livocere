@@ -30,9 +30,12 @@ type Policy struct {
 // reward_policy_versions.rate_tiers. The ladder decides the amount and the
 // daily hour cap of each paid hour of a repeating reward:
 //
-//	weekly    unlocked when coins received in the period >= MinReceived
-//	new_host  applies during the first NewHostDays after signup, until a
-//	          weekly tier above zero is unlocked
+//	weekly    unlocked when diamonds received in the period >= MinReceived
+//	          (what the host was credited: the sender pays coins, the
+//	          receiver sees diamonds — thresholds are in the host's number)
+//	new_host  the ONLY rate during the first NewHostDays after signup
+//	          (weekly levels never apply inside the window); the host moves
+//	          to the weekly ladder the day the window ends
 //
 // Resolution is deterministic and in memory (see resolveRateTier); no row
 // per tier or per user exists anywhere.
@@ -223,6 +226,33 @@ func (p *Policy) Amount(thresholdMs int64, role int16) (asset string, amount int
 // HasLadder reports whether paid hours take their amount from rate_tiers.
 func (p *Policy) HasLadder() bool { return len(p.weeklyTiers) > 0 || p.newHost != nil }
 
+// perHostEvery is the length of a per-host cycle in days (default a week).
+func (p *Policy) perHostEvery() int {
+	if p.CycleEveryDays >= 2 {
+		return p.CycleEveryDays
+	}
+	return 7
+}
+
+// perHostEpoch anchors hosts whose signup instant is unknown (it is a
+// Monday, so the degraded case equals the old global Monday week).
+var perHostEpoch = livetime.Day{Y: 2024, M: 1, D: 1}
+
+// hostAnchor is the first day of a host's own cycle: the signup day plus
+// the ladder's new-host days, so the weekly count starts the day the
+// new-signup rate ends. A host whose new-signup window ends on a Tuesday
+// restarts Tuesday→Tuesday; another host runs Sunday→Sunday.
+func (p *Policy) hostAnchor(cal livetime.Calendar, created time.Time) livetime.Day {
+	if created.IsZero() {
+		return perHostEpoch
+	}
+	d := cal.DayOf(created)
+	if p.newHost != nil && p.newHost.NewHostDays > 0 {
+		d = d.AddDays(p.newHost.NewHostDays)
+	}
+	return d
+}
+
 // RateTiers lists the ladder for display: weekly ascending, new host last.
 func (p *Policy) RateTiers() []RateTier {
 	out := make([]RateTier, 0, len(p.weeklyTiers)+1)
@@ -237,25 +267,55 @@ func (p *Policy) RateTiers() []RateTier {
 // admin preview, reconciler replay) gets for "which tier pays this hour".
 type TierResolution struct {
 	Tier      RateTier
-	OK        bool      // false = no tier unlocked (RATE_NOT_UNLOCKED)
+	OK        bool      // false = no tier unlocked (RATE_NOT_UNLOCKED / LADDER_OFF)
 	Next      *RateTier // next weekly tier above the received total (nil = top)
 	Remaining int64     // coins still needed for Next
 	NewHost   bool      // the new-host tier applied
+	// Off: nothing paid because the group that would have paid this hour is
+	// switched off (LADDER_OFF). The hour stays blocked and pays again when
+	// the switch is turned back on, within the period's deadline.
+	Off bool
 }
 
 // resolveRateTier is the one deterministic ladder rule:
 //
-//  1. the highest weekly tier with MinReceived > 0 and MinReceived <= received;
-//  2. else the new-host tier while accountAge <= NewHostDays;
-//  3. else the weekly tier with MinReceived == 0;
-//  4. else nothing (the hour stays blocked until gifts unlock a tier).
+//  1. inside the new-signup window (accountAge <= NewHostDays) the host is
+//     paid the new-signup rate ONLY — never a weekly level, whatever was
+//     received — and moves to the weekly ladder automatically the day the
+//     window ends;
+//  2. after the window, the highest weekly tier with MinReceived <= received;
+//  3. else nothing (the hour stays blocked until gifts unlock a tier).
 //
-// Received coins in a period only grow (gifts are never reversed), so the
-// weekly tier never lowers inside a period. Account age is judged at the
-// instant the hour was reached, so a host crossing NewHostDays mid-period
-// keeps the new-host rate for hours reached before the cut and not after.
+// Each group has its own switch (tiers_new_host_on / tiers_weekly_on),
+// flippable on the ACTIVE version: new-signup off = young hosts go by the
+// weekly ladder from day one; weekly off = hours outside the window are
+// blocked with LADDER_OFF until it is turned back on.
+//
+// Received diamonds in a period only grow (gifts are never reversed), so
+// the weekly tier never lowers inside a period. Account age is judged at
+// the instant the hour was reached, so a host crossing NewHostDays
+// mid-period keeps the new-host rate for hours reached before the cut and
+// not after.
 func (p *Policy) resolveRateTier(received int64, accountAge time.Duration) TierResolution {
+	return p.resolveRateTierState(received, accountAge, p.TiersWeeklyOn, p.TiersNewHostOn)
+}
+
+// resolveRateTierState is the rule under an explicit switch state: the
+// auditor replays history with the switches recorded at pay time, every
+// live path uses the version's current ones (resolveRateTier).
+func (p *Policy) resolveRateTierState(received int64, accountAge time.Duration, weeklyOn, newHostOn bool) TierResolution {
 	var res TierResolution
+	inWindow := p.newHost != nil && p.newHost.NewHostDays > 0 && accountAge >= 0 && accountAge <= time.Duration(p.newHost.NewHostDays)*24*time.Hour
+	if inWindow && newHostOn {
+		// Exclusive: the new-signup rate and nothing else. Next stays nil —
+		// the weekly ladder is not in play until the window ends.
+		res.Tier, res.OK, res.NewHost = *p.newHost, true, true
+		return res
+	}
+	if !weeklyOn {
+		res.Off = true // would have resolved on the weekly ladder, which is off
+		return res
+	}
 	n := len(p.weeklyTiers)
 	// First weekly tier strictly above received (binary search on the sorted ladder).
 	i := sort.Search(n, func(i int) bool { return p.weeklyTiers[i].MinReceived > received })
@@ -263,15 +323,7 @@ func (p *Policy) resolveRateTier(received int64, accountAge time.Duration) TierR
 		nx := p.weeklyTiers[i]
 		res.Next, res.Remaining = &nx, nx.MinReceived-received
 	}
-	if i > 0 && p.weeklyTiers[i-1].MinReceived > 0 {
-		res.Tier, res.OK = p.weeklyTiers[i-1], true
-		return res
-	}
-	if p.newHost != nil && p.newHost.NewHostDays > 0 && accountAge >= 0 && accountAge <= time.Duration(p.newHost.NewHostDays)*24*time.Hour {
-		res.Tier, res.OK, res.NewHost = *p.newHost, true, true
-		return res
-	}
-	if i > 0 { // the zero-threshold tier
+	if i > 0 {
 		res.Tier, res.OK = p.weeklyTiers[i-1], true
 	}
 	return res

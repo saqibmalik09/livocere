@@ -290,7 +290,7 @@ func progressHash(st CampaignStatus) uint64 {
 		w(p.ThresholdMs, p.Status, p.Reason)
 	}
 	if l := st.Ladder; l != nil {
-		w(l.TierKey, l.Rate, l.ReceivedCoins, l.RemainingCoins, l.HoursPaidToday, l.TodayTotal, l.Unlocked, l.NewHost)
+		w(l.TierKey, l.Rate, l.ReceivedDiamonds, l.RemainingDiamonds, l.HoursPaidToday, l.TodayTotal, l.Unlocked, l.NewHost)
 	}
 	return h.Sum64()
 }
@@ -396,4 +396,20 @@ func (s *Service) dur(key string, defSec int) time.Duration {
 		v = defSec
 	}
 	return time.Duration(v) * time.Second
+}
+
+// diamondsSince is when the daily gift cache started carrying the
+// receiver's diamonds (reward.ladder_diamonds_since, written by migration
+// 00071). Ladder windows starting earlier read the gift ledger instead.
+// Zero (missing or unparsable) = trust the cache.
+func (s *Service) diamondsSince() time.Time {
+	v := s.settings.String(KeyLadderDiamondsSince, "")
+	if v == "" {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
 }

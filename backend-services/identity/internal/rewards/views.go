@@ -406,20 +406,26 @@ type LadderStatus struct {
 	TierKey       string `json:"tier_key,omitempty"`
 	TierName      string `json:"tier_name,omitempty"`
 	TierKind      string `json:"tier_kind,omitempty"`
-	Rate          int64  `json:"rate"`          // per paid hour, for the current role
+	Rate          int64  `json:"rate"` // per paid hour, for the current role
 	Asset         string `json:"asset,omitempty"`
-	ReceivedCoins int64  `json:"received_coins"` // in this period, as of computed_at
-	NextTierName  string `json:"next_tier_name,omitempty"`
-	NextTierMin   int64  `json:"next_tier_min,omitempty"`
-	NextTierRate  int64  `json:"next_tier_rate,omitempty"`
-	RemainingCoins int64 `json:"remaining_coins"` // to the next level (0 = top)
+	// ReceivedDiamonds: what the host was credited this period, as of
+	// computed_at — the thresholds' unit (the sender pays coins, the host
+	// sees diamonds).
+	ReceivedDiamonds  int64  `json:"received_diamonds"`
+	NextTierName      string `json:"next_tier_name,omitempty"`
+	NextTierMin       int64  `json:"next_tier_min,omitempty"`
+	NextTierRate      int64  `json:"next_tier_rate,omitempty"`
+	RemainingDiamonds int64  `json:"remaining_diamonds"` // to the next level (0 = top)
 	HoursPaidToday int   `json:"hours_paid_today"`
 	CapHoursToday  int   `json:"cap_hours_today"` // 0 = no cap
 	TodayTotal     int64 `json:"today_total"`      // exact amount paid today in this campaign (progress counter)
 	NewHost        bool  `json:"new_host"`
 	NewHostDaysLeft int  `json:"new_host_days_left,omitempty"`
-	Unlocked       bool  `json:"unlocked"` // false = no level reached yet (RATE_NOT_UNLOCKED)
-	Tiers          []TierView `json:"tiers"`
+	Unlocked       bool  `json:"unlocked"` // false = no level reached yet (RATE_NOT_UNLOCKED / LADDER_OFF)
+	// Group switches (migration 00072), flippable on the active version.
+	WeeklyOn  bool       `json:"weekly_on"`
+	NewHostOn bool       `json:"new_host_on"`
+	Tiers     []TierView `json:"tiers"`
 }
 
 // TierView is one ladder step as the HUD and the admin page list them.
@@ -514,7 +520,21 @@ func (s *Service) UserProgress(ctx context.Context, userID int64, now time.Time,
 		keys []string
 		ws   []want
 	)
-	for _, cid := range s.set.ActiveCampaigns(now) {
+	actives := s.set.ActiveCampaigns(now)
+	// Per-host cycles key the snapshot row by the host's own week: one
+	// primary-key read for the signup day, only when such a campaign exists.
+	var created time.Time
+	for _, cid := range actives {
+		if p := s.set.Current(cid, now); p != nil && p.CyclePerHost {
+			c, err := s.st.UserCreatedAt(ctx, userID)
+			if err != nil {
+				return Eligibility{}, err
+			}
+			created = c
+			break
+		}
+	}
+	for _, cid := range actives {
 		p := s.set.Current(cid, now)
 		if p == nil || !p.campaignLive() {
 			continue
@@ -524,7 +544,7 @@ func (s *Service) UserProgress(ctx context.Context, userID int64, now time.Time,
 			s.m.ProgressSnapshotMiss.Add(1)
 			return s.UserEligibilityAs(ctx, userID, now, assumeRole, assumeMode)
 		}
-		per := periodForPolicy(cal, p, now)
+		per := periodForPolicy(cal, p, now, created)
 		ids, keys, ws = append(ids, cid), append(keys, per.Key), append(ws, want{p, per})
 	}
 	views, err := s.st.RewardProgressViews(ctx, userID, ids, keys)
@@ -592,9 +612,10 @@ type LevelBrief struct {
 }
 
 // LevelBriefs reads the current-period snapshot of every active campaign
-// for a list of users: one primary-key batch per campaign, so a roster of
-// 2 000 hosts costs as many queries as there are campaigns. Users with no
-// snapshot yet are simply absent.
+// for a list of users: one primary-key batch per campaign — or, for a
+// per-host cycle, one batch per distinct cycle-start label among the page's
+// users (at most 7 for a weekly cycle), after a single batched signup-day
+// read. Users with no snapshot yet are simply absent.
 func (s *Service) LevelBriefs(ctx context.Context, userIDs []int64, now time.Time) (map[int64][]LevelBrief, error) {
 	out := make(map[int64][]LevelBrief, len(userIDs))
 	if len(userIDs) == 0 {
@@ -602,32 +623,55 @@ func (s *Service) LevelBriefs(ctx context.Context, userIDs []int64, now time.Tim
 	}
 	cal := s.Calendar()
 	stale := time.Duration(s.settings.Int(KeyProgressStaleSec, 900)) * time.Second
+	var createdAts map[int64]time.Time // lazy: only per-host cycles need it
 	for _, cid := range s.set.ActiveCampaigns(now) {
 		p := s.set.Current(cid, now)
 		if p == nil || !p.campaignLive() || p.PeriodKind == PeriodSession {
 			continue
 		}
-		per := periodForPolicy(cal, p, now)
-		views, err := s.st.RewardProgressViewsForUsers(ctx, cid, per.Key, userIDs)
-		if err != nil {
-			return nil, err
+		// Group the page by period key: one group for a shared period,
+		// one group per distinct host-week start for per-host cycles.
+		groups := map[string][]int64{}
+		perByKey := map[string]Period{}
+		if p.CyclePerHost {
+			if createdAts == nil {
+				var err error
+				if createdAts, err = s.st.UsersCreatedAt(ctx, userIDs); err != nil {
+					return nil, err
+				}
+			}
+			for _, uid := range userIDs {
+				per := periodForPolicy(cal, p, now, createdAts[uid])
+				groups[per.Key] = append(groups[per.Key], uid)
+				perByKey[per.Key] = per
+			}
+		} else {
+			per := periodForPolicy(cal, p, now, time.Time{})
+			groups[per.Key] = userIDs
+			perByKey[per.Key] = per
 		}
 		camp, _ := s.campaign(cid)
-		for uid, v := range views {
-			if len(v.View) <= 2 {
-				continue
+		for key, group := range groups {
+			views, err := s.st.RewardProgressViewsForUsers(ctx, cid, key, group)
+			if err != nil {
+				return nil, err
 			}
-			var cs CampaignStatus
-			if json.Unmarshal(v.View, &cs) != nil {
-				continue
+			for uid, v := range views {
+				if len(v.View) <= 2 {
+					continue
+				}
+				var cs CampaignStatus
+				if json.Unmarshal(v.View, &cs) != nil {
+					continue
+				}
+				b := LevelBrief{CampaignID: cid, Campaign: camp.Name, PeriodKey: key, Eligible: cs.Eligible, Reason: cs.Reason,
+					NextAmount: cs.NextAmount, NextAsset: cs.NextAsset, RemainingMs: cs.RemainingMs, Count: cs.Count, Ladder: cs.Ladder,
+					ComputedAt: cs.ComputedAt, Revision: v.Revision}
+				if v.LastEvaluatedAt != nil && now.Sub(*v.LastEvaluatedAt) > stale {
+					b.Stale = true
+				}
+				out[uid] = append(out[uid], b)
 			}
-			b := LevelBrief{CampaignID: cid, Campaign: camp.Name, PeriodKey: per.Key, Eligible: cs.Eligible, Reason: cs.Reason,
-				NextAmount: cs.NextAmount, NextAsset: cs.NextAsset, RemainingMs: cs.RemainingMs, Count: cs.Count, Ladder: cs.Ladder,
-				ComputedAt: cs.ComputedAt, Revision: v.Revision}
-			if v.LastEvaluatedAt != nil && now.Sub(*v.LastEvaluatedAt) > stale {
-				b.Stale = true
-			}
-			out[uid] = append(out[uid], b)
 		}
 	}
 	return out, nil
@@ -691,7 +735,8 @@ func (s *Service) campaignStatus(c CampaignView, at time.Time) CampaignStatus {
 // ladderStatus folds the resolved tier into the display shape.
 func ladderStatus(c CampaignView) *LadderStatus {
 	tr := c.Ladder
-	ls := &LadderStatus{ReceivedCoins: c.Received, HoursPaidToday: c.DayCount, TodayTotal: c.DayAmount, Unlocked: tr.OK, Tiers: []TierView{}}
+	ls := &LadderStatus{ReceivedDiamonds: c.Received, HoursPaidToday: c.DayCount, TodayTotal: c.DayAmount, Unlocked: tr.OK,
+		WeeklyOn: c.Version.TiersWeeklyOn, NewHostOn: c.Version.TiersNewHostOn, Tiers: []TierView{}}
 	if tr.OK {
 		ls.TierKey, ls.TierName, ls.TierKind, ls.Asset = tr.Tier.Key, tr.Tier.Name, tr.Tier.Kind, tr.Tier.Asset
 		ls.Rate = c.NextAmount
@@ -706,7 +751,7 @@ func ladderStatus(c CampaignView) *LadderStatus {
 		}
 	}
 	if tr.Next != nil {
-		ls.NextTierName, ls.NextTierMin, ls.NextTierRate, ls.RemainingCoins = tr.Next.Name, tr.Next.MinReceived, tr.Next.Amount, tr.Remaining
+		ls.NextTierName, ls.NextTierMin, ls.NextTierRate, ls.RemainingDiamonds = tr.Next.Name, tr.Next.MinReceived, tr.Next.Amount, tr.Remaining
 	}
 	for _, t := range c.Version.RateTiers() {
 		ls.Tiers = append(ls.Tiers, TierView{Key: t.Key, Name: t.Name, Kind: t.Kind, MinReceived: t.MinReceived, NewHostDays: t.NewHostDays,

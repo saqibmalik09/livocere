@@ -105,9 +105,19 @@ type Version = {
   cycle_days_of_month: number[]
   cycle_every_days: number
   cycle_anchor?: string | null
+  // Each host's own week: cycles of cycle_every_days (blank = 7) anchored
+  // at the host's signup day plus the ladder's new-signup days — not a
+  // global restart weekday.
+  cycle_per_host: boolean
   reset_to_level_no: number
+  // Ladder group switches — flippable at ANY time, even on the active
+  // version. Weekly off: hours outside the new-signup window wait, unpaid
+  // (LADDER_OFF), until switched back on. New-signup off: young hosts go by
+  // the weekly levels from day one.
+  tiers_weekly_on: boolean
+  tiers_new_host_on: boolean
   // Optional gift-level ladder for a repeating reward: the level reached by
-  // coins received in the period prices each paid hour. [] = plain repeating.
+  // diamonds received in the period prices each paid hour. [] = plain repeating.
   rate_tiers: RateTier[]
 }
 
@@ -189,7 +199,10 @@ const blank = (): Version => ({
   cycle_days_of_month: [],
   cycle_every_days: 0,
   cycle_anchor: null,
+  cycle_per_host: false,
   reset_to_level_no: 1,
+  tiers_weekly_on: true,
+  tiers_new_host_on: true,
   rate_tiers: [],
 })
 
@@ -243,6 +256,8 @@ const parseDayList = (s: string, lo: number, hi: number) =>
 
 /** The restart schedule in words: "every Monday and Thursday". */
 function cycleWords(v: Version): string {
+  if (v.cycle_per_host)
+    return `every ${v.cycle_every_days > 0 ? `${v.cycle_every_days} days` : '7 days'} per host, counted from each host's own signup day${hasLadder(v) && newHostTier(v) ? ' plus the new-signup days (one host restarts Tuesday→Tuesday, another Sunday→Sunday)' : ''}`
   if (v.cycle_weekdays?.length) return `every ${list(weekdayNames(v.cycle_weekdays, true))}`
   if (v.cycle_days_of_month?.length) return `on day${v.cycle_days_of_month.length === 1 ? '' : 's'} ${list(v.cycle_days_of_month.map(String))} of each month`
   if (v.cycle_every_days > 0) return `every ${v.cycle_every_days} days${v.cycle_anchor ? ` counted from ${v.cycle_anchor}` : ''}`
@@ -407,9 +422,17 @@ function describePolicy(v: Version, vocab: Vocab | null, userRoles: UserRole[]):
     const w = weeklyTiers(v)
     const nh = newHostTier(v)
     const step = (t: RateTier) => `${amt(t.amount, t.asset)}${cohostNote(t.amount, t.amount_cohost)} per ${v.repeat_interval_ms ? mins(v.repeat_interval_ms) : '{minutes}'}${t.max_hours_per_day ? ` (max ${t.max_hours_per_day} a day)` : ''}`
-    const lines = w.map((t) => `${t.name || 'level'} from ${t.min_received.toLocaleString()} coins received this period: ${step(t)}`)
-    if (nh) lines.push(`${nh.name || 'new host'} (account up to ${nh.new_host_days} days old, while no level above the first is reached): ${step(nh)}`)
-    return `the rate of the level reached by coins received in the period — ${list(lines, 'and')}`
+    const lines = w.map((t) => `${t.name || 'level'} from ${t.min_received.toLocaleString()} diamonds received this period: ${step(t)}`)
+    if (nh) lines.push(`${nh.name || 'new host'} (the ONLY rate during the first ${nh.new_host_days} days after signup — weekly levels start automatically the day the window ends): ${step(nh)}`)
+    const off =
+      v.tiers_weekly_on === false && v.tiers_new_host_on === false
+        ? ' (BOTH GROUPS SWITCHED OFF right now: nothing is paid until a switch is turned back on)'
+        : v.tiers_weekly_on === false
+          ? ' (WEEKLY LEVELS SWITCHED OFF right now: only the new-signup rate pays; other hours wait until weekly is back on)'
+          : v.tiers_new_host_on === false
+            ? ' (NEW-SIGNUP RATE SWITCHED OFF right now: young hosts go by the weekly levels from day one)'
+            : ''
+    return `the rate of the level reached by diamonds received in the period — ${list(lines, 'and')}${off}`
   }
   const reward =
     v.reward_mode === 'repeating'
@@ -513,19 +536,48 @@ function PolicyText({ v, vocab, userRoles, compact }: { v: Version; vocab: Vocab
   )
 }
 
-type SimOut = { verified_ms: number; thresholds_reached: number[] | null; amounts: { threshold_ms: number; asset: string; amount: number }[] | null; next_threshold_ms: number; reason?: string }
+type SimAmount = { threshold_ms: number; asset: string; amount: number; blocked?: string }
+type SimLadderOut = {
+  tier_key?: string
+  tier_name?: string
+  new_host?: boolean
+  rate: number
+  asset?: string
+  next_tier_name?: string
+  next_tier_min?: number
+  next_tier_rate?: number
+  remaining_diamonds?: number
+  cap_hours_today?: number
+  capped_hours?: number
+  reason?: string
+}
+type SimOut = { verified_ms: number; thresholds_reached: number[] | null; amounts: SimAmount[] | null; next_threshold_ms: number; reason?: string; ladder?: SimLadderOut | null }
+
+type SimIn = { role: number; audio_ms: number; video_ms: number; session_ms: number; already_paid_ms: number; received_diamonds: number; account_age_days: number; hours_paid_today: number }
 
 /** What the simulation means, under the raw JSON. */
-function simWords(v: Version, sim: { role: number; audio_ms: number; video_ms: number; session_ms: number; already_paid_ms: number }, out: SimOut): string {
+function simWords(v: Version, sim: SimIn, out: SimOut): string {
   const role = sim.role === 2 ? 'co-host' : 'host'
   const input = v.time_requirement === 'single_session' ? `one session of ${mins(sim.session_ms)}` : `${mins(sim.audio_ms)} audio + ${mins(sim.video_ms)} video`
   if (out.reason === 'ROLE_NOT_ALLOWED') return `A ${role} is not eligible under this rule: nothing is paid.`
-  if (out.reason) return `Not paid: ${out.reason}.`
-  const paid = (out.amounts || []).map((a) => `${a.amount} ${a.asset} at ${mins(a.threshold_ms)}`)
+  const lad = out.ladder
+  if (out.reason && out.reason !== 'RATE_NOT_UNLOCKED' && out.reason !== 'LADDER_OFF') return `Not paid: ${out.reason}.`
+  const paid = (out.amounts || []).filter((a) => !a.blocked).map((a) => `${a.amount} ${a.asset} at ${mins(a.threshold_ms)}`)
   const already = sim.already_paid_ms ? ` (levels up to ${mins(sim.already_paid_ms)} already paid earlier in the period)` : ''
   const next = out.next_threshold_ms > 0 ? ` Next reward at ${mins(out.next_threshold_ms)} — ${mins(Math.max(0, out.next_threshold_ms - out.verified_ms))} more live time.` : ' No further level in this period.'
-  if (paid.length === 0) return `A ${role} with ${input} counts as ${mins(out.verified_ms)} verified${already}: no new level reached.${next}`
-  return `A ${role} with ${input} counts as ${mins(out.verified_ms)} verified${already} and receives ${list(paid)}.${next}`
+  let ladWords = ''
+  if (lad) {
+    if (lad.reason === 'LADDER_OFF') {
+      ladWords = ` The level group that would pay these hours is switched OFF — they wait, unpaid, and resume when the switch is turned back on.`
+    } else if (lad.reason === 'RATE_NOT_UNLOCKED') {
+      ladWords = ` With ${sim.received_diamonds.toLocaleString()} diamonds received and a ${sim.account_age_days}-day-old account, no gift level is unlocked — reached hours wait, unpaid, until the first level's diamonds arrive.`
+    } else {
+      ladWords = ` With ${sim.received_diamonds.toLocaleString()} diamonds received${lad.new_host ? ` and a ${sim.account_age_days}-day-old account, the new-signup rate applies:` : ','} each paid hour is at ${lad.tier_name} (${lad.rate.toLocaleString()} ${lad.asset || ''}/h)${lad.next_tier_name ? `; ${(lad.remaining_diamonds || 0).toLocaleString()} more diamonds → ${lad.next_tier_name} (${(lad.next_tier_rate || 0).toLocaleString()}/h)` : ''}.`
+    }
+    if (lad.capped_hours) ladWords += ` ${lad.capped_hours} hour${lad.capped_hours === 1 ? '' : 's'} blocked by the day cap (${sim.hours_paid_today} already paid today, max ${lad.cap_hours_today}) — they pay again tomorrow.`
+  }
+  if (paid.length === 0) return `A ${role} with ${input} counts as ${mins(out.verified_ms)} verified${already}: nothing is paid.${ladWords}${next}`
+  return `A ${role} with ${input} counts as ${mins(out.verified_ms)} verified${already} and receives ${list(paid)}.${ladWords}${next}`
 }
 
 // ─── set up by live type ─────────────────────────────────────────────────────
@@ -932,6 +984,15 @@ function CampaignDetail() {
     setMsg(r.message)
     void load()
   }
+  // The one runtime switch a version has: weekly levels and the new-signup
+  // rate on/off, flippable while ACTIVE (audited, takes effect immediately).
+  const flipLadder = async (v: Version, key: 'weekly_on' | 'new_host_on', on: boolean) => {
+    const what = key === 'weekly_on' ? 'the weekly levels' : 'the new-signup rate'
+    if (!on && !window.confirm(`Switch ${what} OFF now? ${key === 'weekly_on' ? 'Hours outside the new-signup window stop paying until it is switched back on.' : 'Young hosts go by the weekly levels from day one.'}`)) return
+    const r = await post(`/v1/admin/rewards/versions/${v.id}/ladder-toggles`, { [key]: on })
+    setMsg(r.message)
+    void load()
+  }
 
   if (error) return <div className="form-error">{error}</div>
   if (!c) return <PageLoader />
@@ -975,6 +1036,36 @@ function CampaignDetail() {
         return active ? (
           <Card title={`Policy now in force (v${active.version_no})`}>
             <PolicyText v={active} vocab={vocab} userRoles={userRoles} />
+            {hasLadder(active) ? (
+              <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--line)', display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: 13 }}>Level switches</strong>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    checked={active.tiers_weekly_on !== false}
+                    disabled={c.status === 'archived'}
+                    onChange={(e) => void flipLadder(active, 'weekly_on', e.target.checked)}
+                  />
+                  Weekly levels
+                  {active.tiers_weekly_on === false ? <span className="status-pill" style={{ fontSize: 10, background: '#fee2e2', color: '#991b1b' }}>off</span> : null}
+                </label>
+                {newHostTier(active) ? (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+                    <input
+                      type="checkbox"
+                      checked={active.tiers_new_host_on !== false}
+                      disabled={c.status === 'archived'}
+                      onChange={(e) => void flipLadder(active, 'new_host_on', e.target.checked)}
+                    />
+                    New-signup rate
+                    {active.tiers_new_host_on === false ? <span className="status-pill" style={{ fontSize: 10, background: '#fee2e2', color: '#991b1b' }}>off</span> : null}
+                  </label>
+                ) : null}
+                <span className="muted" style={{ fontSize: 11 }}>
+                  Flippable anytime, even while active — no new version. Weekly off: hours outside the new-signup window wait, unpaid, and resume when switched back on. New-signup off: young hosts go by the weekly levels from day one. Every flip is audited.
+                </span>
+              </div>
+            ) : null}
           </Card>
         ) : null
       })()}
@@ -1070,12 +1161,16 @@ function isGroup(n: CondNode): n is CondGroup {
 
 /**
  * Levels by gifts received (optional). Each paid interval is priced by the
- * highest level whose coins-received threshold the host has reached in the
- * current period; a new-host level applies while the account is young and
- * no level above the first is reached. Stored as `rate_tiers` on the
+ * highest level whose diamonds-received threshold the host has reached in
+ * the current period (diamonds = what the host is credited; the sender pays
+ * coins). The new-signup rate is EXCLUSIVE: during the first new_host_days
+ * after signup it is the only rate — weekly levels never apply inside the
+ * window — and the host moves to the weekly ladder automatically the day
+ * the window ends. Each group has its own on/off switch, flippable even on
+ * the active version (the campaign page). Stored as `rate_tiers` on the
  * version — no extra rows, the server resolves the level in memory.
  */
-function LadderEditor({ v, assets, onChange }: { v: Version; assets: string[]; onChange: (tiers: RateTier[]) => void }) {
+function LadderEditor({ v, assets, onChange, set }: { v: Version; assets: string[]; onChange: (tiers: RateTier[]) => void; set: <K extends keyof Version>(k: K, val: Version[K]) => void }) {
   const tiers = v.rate_tiers || []
   const weekly = weeklyTiers(v)
   const nh = newHostTier(v)
@@ -1098,9 +1193,27 @@ function LadderEditor({ v, assets, onChange }: { v: Version; assets: string[]; o
         <div>
           <strong>Levels by gifts received</strong> <span className="muted">(optional)</span>
           <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-            Each paid {v.repeat_interval_ms ? fmtMs(v.repeat_interval_ms, { seconds: false }) : 'interval'} pays the rate of the highest level whose coins-received threshold the host has reached this {periodWord}.
-            Coins received reset with the {periodWord}; the level is worked out in memory from the gift totals the engine already keeps, so adding levels adds no load.
+            Each paid {v.repeat_interval_ms ? fmtMs(v.repeat_interval_ms, { seconds: false }) : 'interval'} pays the rate of the highest level whose diamonds-received threshold the host has reached this {periodWord}
+            (diamonds = what the host is credited for gifts; the sender pays coins). Diamonds received reset with the {periodWord}; the level is worked out in memory from the gift totals the engine already keeps, so adding levels adds no load.
+            {nh ? ` During the first ${nh.new_host_days} days after signup the new-signup rate is the only rate — the weekly levels start automatically the day the window ends.` : ''}
           </div>
+          {tiers.length ? (
+            <div style={{ display: 'flex', gap: 16, marginTop: 6, fontSize: 13 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <input type="checkbox" checked={v.tiers_weekly_on !== false} onChange={(e) => set('tiers_weekly_on', e.target.checked)} />
+                Weekly levels on
+              </label>
+              {nh ? (
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <input type="checkbox" checked={v.tiers_new_host_on !== false} onChange={(e) => set('tiers_new_host_on', e.target.checked)} />
+                  New-signup rate on
+                </label>
+              ) : null}
+              <span className="muted" style={{ fontSize: 11, alignSelf: 'center' }}>
+                These two switches can also be flipped later on the campaign page while the version is active — no new version needed.
+              </span>
+            </div>
+          ) : null}
         </div>
         <div style={{ display: 'flex', gap: 6 }}>
           {tiers.length === 0 ? (
@@ -1119,12 +1232,15 @@ function LadderEditor({ v, assets, onChange }: { v: Version; assets: string[]; o
         </div>
       </div>
       {tiers.length ? (
-        <table className="table" style={{ marginTop: 8 }}>
+        // minWidth + scroll: eight columns of inputs must never squash into
+        // unusable slivers on a narrow window — the table scrolls sideways.
+        <div style={{ overflowX: 'auto', marginTop: 8 }}>
+        <table className="table" style={{ minWidth: 760 }}>
           <thead>
             <tr>
               <th>Level</th>
               <th>Name</th>
-              <th>From coins received</th>
+              <th>From diamonds received</th>
               <th>Pays / interval (host)</th>
               <th>Co-host (blank = same)</th>
               <th>Asset</th>
@@ -1201,12 +1317,13 @@ function LadderEditor({ v, assets, onChange }: { v: Version; assets: string[]; o
             ) : null}
           </tbody>
         </table>
+        </div>
       ) : null}
       {tiers.length ? (
         <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
           Reads as: a host at {weekly[0]?.name || 'the first level'} earns {weekly[0]?.amount ?? 0} {weekly[0]?.asset || v.repeat_asset} per paid {v.repeat_interval_ms ? fmtMs(v.repeat_interval_ms, { seconds: false }) : 'interval'}
-          {weekly[1] ? `; once ${weekly[1].min_received.toLocaleString()} coins are received this ${periodWord}, the next paid hour is at ${weekly[1].name} (${weekly[1].amount})` : ''}
-          {nh ? `. A host whose account is at most ${nh.new_host_days} days old earns ${nh.amount} instead until a level above ${weekly[0]?.name || 'the first'} is reached` : ''}.
+          {weekly[1] ? `; once ${weekly[1].min_received.toLocaleString()} diamonds are received this ${periodWord}, the next paid hour is at ${weekly[1].name} (${weekly[1].amount})` : ''}
+          {nh ? `. A host in the first ${nh.new_host_days} days after signup earns ${nh.amount} and nothing else — the weekly levels take over automatically the day the window ends` : ''}.
           {weekly.some((t) => t.max_hours_per_day) ? ' Hours past a level’s daily cap are shown as waiting for the next day and are not paid.' : ''}
           {(v.period_kind === 'session' || v.period_kind === 'lifetime') ? ' Levels need a day, week, month, rolling or cycle period.' : ''}
         </div>
@@ -1227,7 +1344,9 @@ function VersionEditor() {
   // Edit mode: the draft is rewritten in place under the same version number.
   // Loading is tracked so the form never shows a blank rule for a split second.
   const [loading, setLoading] = useState(Boolean(fromVersion || editVersion))
-  const [sim, setSim] = useState({ role: 1, audio_ms: 0, video_ms: 45 * MIN, session_ms: 45 * MIN, already_paid_ms: 0 })
+  // account_age_days defaults to 400 so the simulation shows the regular
+  // (non-new-signup) answer unless the operator asks about a young account.
+  const [sim, setSim] = useState<SimIn>({ role: 1, audio_ms: 0, video_ms: 45 * MIN, session_ms: 45 * MIN, already_paid_ms: 0, received_diamonds: 0, account_age_days: 400, hours_paid_today: 0 })
   const [simOut, setSimOut] = useState<SimOut | null>(null)
   const [simFor, setSimFor] = useState<Version | null>(null)
 
@@ -1428,7 +1547,7 @@ function VersionEditor() {
                 onChange={(e) => set('repeat_amount_cohost', e.target.value === '' ? null : Number(e.target.value))}
               />
             </div>
-            <LadderEditor v={v} assets={vocab.assets} onChange={(tiers) => set('rate_tiers', tiers)} />
+            <LadderEditor v={v} assets={vocab.assets} onChange={(tiers) => set('rate_tiers', tiers)} set={set} />
           </>
         ) : (
           <table className="table">
@@ -1566,7 +1685,19 @@ function VersionEditor() {
           <Field label="Video minutes" type="number" value={minutes(sim.video_ms)} onChange={(e) => setSim({ ...sim, video_ms: fromMinutes(e.target.value) })} />
           <Field label="Best session minutes" type="number" value={minutes(sim.session_ms)} onChange={(e) => setSim({ ...sim, session_ms: fromMinutes(e.target.value) })} />
           <Field label="Already paid up to (minutes)" type="number" value={minutes(sim.already_paid_ms)} onChange={(e) => setSim({ ...sim, already_paid_ms: fromMinutes(e.target.value) })} />
+          {hasLadder(v) ? (
+            <>
+              <Field label="Diamonds received this period" type="number" value={sim.received_diamonds} onChange={(e) => setSim({ ...sim, received_diamonds: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
+              <Field label="Account age (days since signup)" type="number" value={sim.account_age_days} onChange={(e) => setSim({ ...sim, account_age_days: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
+              <Field label="Hours already paid today" type="number" value={sim.hours_paid_today} onChange={(e) => setSim({ ...sim, hours_paid_today: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
+            </>
+          ) : null}
         </div>
+        {hasLadder(v) ? (
+          <p className="muted" style={{ fontSize: 12, margin: '8px 0 0' }}>
+            Diamonds are what the host is credited for gifts (the sender pays coins). Account age decides the new-signup rate; hours already paid today count against each level's daily cap.
+          </p>
+        ) : null}
         {simOut ? (
           <>
             <pre style={{ fontSize: 12, marginTop: 10 }}>{JSON.stringify(simOut, null, 2)}</pre>
@@ -1663,11 +1794,12 @@ function DaysOfMonthField({ label, value, onChange, hint }: { label: string; val
   )
 }
 
-/** The cycle restart schedule: exactly one of weekdays / days of month / every N days. */
+/** The cycle restart schedule: each host's own week, or one of weekdays / days of month / every N days. */
 function CycleEditor({ v, set }: { v: Version; set: <K extends keyof Version>(k: K, val: Version[K]) => void }) {
-  const kind: 'weekdays' | 'month_days' | 'every' = v.cycle_every_days > 0 ? 'every' : v.cycle_days_of_month.length > 0 ? 'month_days' : 'weekdays'
+  const kind: 'per_host' | 'weekdays' | 'month_days' | 'every' = v.cycle_per_host ? 'per_host' : v.cycle_every_days > 0 ? 'every' : v.cycle_days_of_month.length > 0 ? 'month_days' : 'weekdays'
   const pick = (k: typeof kind) => {
     if (k === kind) return
+    set('cycle_per_host', k === 'per_host')
     set('cycle_weekdays', [])
     set('cycle_days_of_month', [])
     set('cycle_every_days', k === 'every' ? 7 : 0)
@@ -1681,6 +1813,7 @@ function CycleEditor({ v, set }: { v: Version; set: <K extends keyof Version>(k:
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         {(
           [
+            ['per_host', "Each host's own week"],
             ['weekdays', 'Weekdays'],
             ['month_days', 'Days of the month'],
             ['every', 'Every N days'],
@@ -1691,6 +1824,23 @@ function CycleEditor({ v, set }: { v: Version; set: <K extends keyof Version>(k:
           </Button>
         ))}
       </div>
+      {kind === 'per_host' ? (
+        <div className="muted" style={{ fontSize: 12 }}>
+          Every host gets their own week: it starts the day their account was created
+          {hasLadder(v) && newHostTier(v) ? ` plus the ${newHostTier(v)?.new_host_days ?? 6} new-signup days (the week count begins the day the new-signup rate ends)` : ''}, and restarts every{' '}
+          <input
+            className="admin-context-select"
+            type="number"
+            min={2}
+            max={366}
+            placeholder="7"
+            style={{ width: 64 }}
+            value={v.cycle_every_days || ''}
+            onChange={(e) => set('cycle_every_days', Math.max(0, Math.round(Number(e.target.value) || 0)))}
+          />{' '}
+          days (blank = 7). A host whose new-signup window ends on a Tuesday restarts Tuesday→Tuesday; another host runs Sunday→Sunday.
+        </div>
+      ) : null}
       {kind === 'weekdays' ? <DayPick value={v.cycle_weekdays} onChange={(x) => set('cycle_weekdays', x)} /> : null}
       {kind === 'month_days' ? (
         <DaysOfMonthField label="Restart on days" value={v.cycle_days_of_month} onChange={(x) => set('cycle_days_of_month', x)} hint="A day past the month's end (e.g. 31) means the month's last day." />

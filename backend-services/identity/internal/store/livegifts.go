@@ -209,7 +209,7 @@ func (s *Store) SendGift(ctx context.Context, in SendGiftInput) (SendGiftResult,
 	// paid, or paid without the reward engine hearing about it. RewardDay is
 	// the business-calendar day supplied by the caller; zero = not enabled.
 	if !in.RewardDay.IsZero() && total > 0 {
-		if err := BumpRewardGiftMetrics(ctx, tx, in.SenderID, in.ReceiverID, total, in.RewardDay); err != nil {
+		if err := BumpRewardGiftMetrics(ctx, tx, in.SenderID, in.ReceiverID, total, toReceiver, in.RewardDay); err != nil {
 			return SendGiftResult{}, err
 		}
 		if in.RewardDirtyMask != 0 {
