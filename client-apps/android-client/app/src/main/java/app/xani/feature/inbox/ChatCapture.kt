@@ -483,6 +483,14 @@ fun CameraPreview(
     holder: TextureHolder? = null,
     /** Xani Lens effects for this viewfinder; null previews the sensor directly. */
     lens: LensController? = null,
+    /**
+     * Selfie-mirror the front camera. On for chat, live and calls, where people
+     * expect to see themselves as in a mirror. Off for document-like captures
+     * (face verification), where the shot must read the way a camera saw it —
+     * [TextureHolder.snapshot] grabs the transformed view, so this also decides
+     * whether the saved bitmap is flipped.
+     */
+    mirrorFront: Boolean = true,
 ) {
     val context = LocalContext.current
     val session = remember { Camera2Session() }
@@ -521,11 +529,11 @@ fun CameraPreview(
                     holder?.camera = session
                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                         override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                            session.open(context, this@apply, front, lens)
-                            if (w < 32 || h < 32) post { session.open(context, this@apply, front, lens) }
+                            session.open(context, this@apply, front, lens, mirrorFront)
+                            if (w < 32 || h < 32) post { session.open(context, this@apply, front, lens, mirrorFront) }
                         }
                         override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                            session.open(context, this@apply, front, lens)
+                            session.open(context, this@apply, front, lens, mirrorFront)
                         }
                         override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
                             session.close()
@@ -538,7 +546,7 @@ fun CameraPreview(
             update = { view ->
                 holder?.view = view
                 holder?.camera = session
-                if (enabled && view.isAvailable) session.open(context, view, front, lens)
+                if (enabled && view.isAvailable) session.open(context, view, front, lens, mirrorFront)
             },
         )
     }
@@ -553,6 +561,7 @@ private class Camera2Session : VideoRecorder {
     private var previewW = 1
     private var previewH = 1
     private var facingFront = false
+    private var mirrorFront = true
     private var displayRot = Surface.ROTATION_0
 
     // Recording state. The preview surface is kept because a clip is a second
@@ -594,7 +603,7 @@ private class Camera2Session : VideoRecorder {
     @Volatile
     private var framed = false
 
-    fun open(context: Context, view: TextureView, front: Boolean, lens: LensController? = null) {
+    fun open(context: Context, view: TextureView, front: Boolean, lens: LensController? = null, mirror: Boolean = true) {
         val mgr = context.getSystemService(CameraManager::class.java) ?: return
         val id = pick(mgr, front) ?: return
         val vw = view.width.coerceAtLeast(1)
@@ -605,7 +614,7 @@ private class Camera2Session : VideoRecorder {
         }
         val size = chooseSize(mgr, id, vw, vh)
         val rot = view.display?.rotation ?: Surface.ROTATION_0
-        val key = "$id-${size.width}x${size.height}-$front-$rot-${if (lens != null) "L" else "R"}"
+        val key = "$id-${size.width}x${size.height}-$front-$mirror-$rot-${if (lens != null) "L" else "R"}"
         if (openedKey == key && device != null) {
             relayout(view)
             return
@@ -622,6 +631,7 @@ private class Camera2Session : VideoRecorder {
         previewW = size.width
         previewH = size.height
         facingFront = front
+        mirrorFront = mirror
         displayRot = rot
         appContext = context.applicationContext
         sensorOrientation = runFeature(90) {
@@ -728,7 +738,7 @@ private class Camera2Session : VideoRecorder {
         }
         texture.setDefaultBufferSize(size.width, size.height)
         view.setTransform(
-            previewTransform(vw, vh, size.width, size.height, rot, sensorOrientation, facingFront),
+            previewTransform(vw, vh, size.width, size.height, rot, sensorOrientation, facingFront && mirrorFront),
         )
         return Surface(texture)
     }
@@ -959,7 +969,7 @@ private class Camera2Session : VideoRecorder {
             return
         }
         view.setTransform(
-            previewTransform(vw, vh, previewW, previewH, rot, sensorOrientation, facingFront),
+            previewTransform(vw, vh, previewW, previewH, rot, sensorOrientation, facingFront && mirrorFront),
         )
     }
 
@@ -1109,7 +1119,8 @@ private fun previewTransform(
     bufH: Int,
     displayRotation: Int,
     sensorOrientation: Int,
-    front: Boolean,
+    /** Horizontal flip (selfie mirror); callers pass front && mirrorFront. */
+    mirror: Boolean,
 ): Matrix {
     val matrix = Matrix()
     if (viewW <= 0 || viewH <= 0 || bufW <= 0 || bufH <= 0) return matrix
@@ -1145,7 +1156,7 @@ private fun previewTransform(
             if (displayRotation == Surface.ROTATION_180) matrix.postRotate(180f, cx, cy)
         }
     }
-    if (front) matrix.postScale(-1f, 1f, cx, cy)
+    if (mirror) matrix.postScale(-1f, 1f, cx, cy)
     return matrix
 }
 

@@ -1012,6 +1012,11 @@ class Copy(private val lang: String) {
         const val FaceRequiredMsg = "face.required_msg"
         const val FaceRetry = "face.retry"
         const val FaceClose = "face.close"
+        const val FaceVerifyCta = "face.verify_cta"
+        const val FaceGateHint = "face.gate_hint"
+        const val FacePermMsg = "face.perm_msg"
+        const val FacePermGrant = "face.perm_grant"
+        const val FacePermSettings = "face.perm_settings"
         const val RolesApproveNow = "roles.approve_now"
         const val RolesApproveNowHint = "roles.approve_now_hint"
         const val RolesSendForApproval = "roles.send_for_approval"
@@ -2291,6 +2296,11 @@ private val En = mapOf(
     Copy.FaceRequiredMsg to "This role requires face verification.",
     Copy.FaceRetry to "Try again",
     Copy.FaceClose to "Close",
+    Copy.FaceVerifyCta to "Verify face",
+    Copy.FaceGateHint to "This role requires a quick face check before you apply.",
+    Copy.FacePermMsg to "Camera access is needed to verify your face. Nothing is recorded — one photo is checked and that's it.",
+    Copy.FacePermGrant to "Allow camera",
+    Copy.FacePermSettings to "Open settings",
     Copy.RolesApproveNow to "Approve now",
     Copy.RolesApproveNowHint to "Activate immediately instead of sending for approval.",
     Copy.RolesSendForApproval to "Send for approval",
@@ -2828,6 +2838,11 @@ private val Ar = mapOf(
     Copy.FaceRequiredMsg to "يتطلب هذا الدور التحقق من الوجه.",
     Copy.FaceRetry to "إعادة المحاولة",
     Copy.FaceClose to "إغلاق",
+    Copy.FaceVerifyCta to "التحقق من الوجه",
+    Copy.FaceGateHint to "يتطلب هذا الدور فحصًا سريعًا للوجه قبل التقديم.",
+    Copy.FacePermMsg to "يلزم الوصول إلى الكاميرا للتحقق من وجهك. لا يتم تسجيل أي شيء — تُفحص صورة واحدة فقط.",
+    Copy.FacePermGrant to "السماح بالكاميرا",
+    Copy.FacePermSettings to "فتح الإعدادات",
     Copy.RolesCopyCode to "نسخ الرمز",
     Copy.RolesShareLink to "مشاركة الرابط",
     Copy.RolesLinkCopied to "تم نسخ الرابط",
@@ -3148,6 +3163,11 @@ private val Bn = mapOf(
     Copy.FaceRequiredMsg to "এই ভূমিকার জন্য মুখ যাচাই প্রয়োজন।",
     Copy.FaceRetry to "আবার চেষ্টা করুন",
     Copy.FaceClose to "বন্ধ করুন",
+    Copy.FaceVerifyCta to "মুখ যাচাই করুন",
+    Copy.FaceGateHint to "আবেদনের আগে এই ভূমিকার জন্য একটি দ্রুত মুখ যাচাই প্রয়োজন।",
+    Copy.FacePermMsg to "মুখ যাচাইয়ের জন্য ক্যামেরার অনুমতি প্রয়োজন। কিছুই রেকর্ড হয় না — শুধু একটি ছবি যাচাই করা হয়।",
+    Copy.FacePermGrant to "ক্যামেরার অনুমতি দিন",
+    Copy.FacePermSettings to "সেটিংস খুলুন",
     Copy.RolesMyCodes to "আমার রেফারেল কোড",
     Copy.RolesCopied to "কোড কপি হয়েছে",
     Copy.RolesCopyCode to "কোড কপি",
@@ -3521,6 +3541,11 @@ private val Fil = mapOf(
     Copy.FaceRequiredMsg to "Kailangan ng face verification para sa role na ito.",
     Copy.FaceRetry to "Subukan ulit",
     Copy.FaceClose to "Isara",
+    Copy.FaceVerifyCta to "I-verify ang mukha",
+    Copy.FaceGateHint to "Kailangan ng mabilis na face check bago mag-apply sa role na ito.",
+    Copy.FacePermMsg to "Kailangan ng access sa camera para i-verify ang mukha mo. Walang nire-record — isang litrato lang ang sinusuri.",
+    Copy.FacePermGrant to "Payagan ang camera",
+    Copy.FacePermSettings to "Buksan ang settings",
     Copy.RolesMyCodes to "Aking mga referral code",
     Copy.RolesCopied to "Nakopya ang code",
     Copy.RolesCopyCode to "Kopyahin ang code",

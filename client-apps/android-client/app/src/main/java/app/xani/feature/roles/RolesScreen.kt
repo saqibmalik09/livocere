@@ -510,20 +510,23 @@ private fun JoinWithCode(copy: Copy, prefill: String, prefillRole: String, onDon
                 imeAction = ImeAction.Done,
                 maxChars = 300,
             )
+            // The face check is its own step with its own button — opening the
+            // camera off the Apply tap read as "Apply failed". Apply stays
+            // disabled until the check passes.
+            if (faceRequired) {
+                Spacer(Modifier.height(rdp(12)))
+                FaceGateCard(copy, faceVerified) { showFaceVerify = true }
+            }
             Spacer(Modifier.height(rdp(12)))
             PrimaryCta(
                 text = copy.t(Copy.RolesApply),
-                enabled = !busy && roleSlug.isNotEmpty() && fields != null,
+                enabled = !busy && roleSlug.isNotEmpty() && fields != null && (!faceRequired || faceVerified),
                 loading = busy,
                 onClick = {
                     val local = validateAnswers(copy, fields.orEmpty(), answers)
                     if (local.isNotEmpty()) {
                         fieldErrors = local
                         error = copy.t(Copy.RolesFormFix)
-                        return@PrimaryCta
-                    }
-                    if (faceRequired && !faceVerified) {
-                        showFaceVerify = true
                         return@PrimaryCta
                     }
                     busy = true
@@ -536,10 +539,11 @@ private fun JoinWithCode(copy: Copy, prefill: String, prefillRole: String, onDon
                         if (r == null || !r.ok) {
                             // The server is the authority: an un-verified face
                             // bounces here even if the form said otherwise.
+                            // Surface the step instead of springing the camera.
                             if (r?.code == "face_required") {
                                 faceRequired = true
                                 faceVerified = false
-                                showFaceVerify = true
+                                error = r.message
                                 return@launch
                             }
                             error = r?.message ?: copy.t(Copy.RolesLoadFailed)
@@ -557,7 +561,7 @@ private fun JoinWithCode(copy: Copy, prefill: String, prefillRole: String, onDon
     }
     if (showFaceVerify) {
         // Full-screen capture flow on top of the join form; verifying flips
-        // the local flag so the next Apply tap goes straight through.
+        // the local flag so Apply unlocks.
         Dialog(
             onDismissRequest = { showFaceVerify = false },
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -565,6 +569,51 @@ private fun JoinWithCode(copy: Copy, prefill: String, prefillRole: String, onDon
             FaceVerifyScreen(copy) { verified ->
                 showFaceVerify = false
                 if (verified) faceVerified = true
+            }
+        }
+    }
+}
+
+/**
+ * The face-check step of a gated application, drawn above the Apply button:
+ * a titled card with its own Verify button, flipping to a green verified
+ * state once the check passes.
+ */
+@Composable
+private fun FaceGateCard(copy: Copy, verified: Boolean, onVerify: () -> Unit) {
+    val shape = RoundedCornerShape(rdp(12))
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(ProfileTokens.Bg2)
+            .border(rdp(1), if (verified) ProfileTokens.Ok else ProfileTokens.Hairline, shape)
+            .padding(horizontal = rdp(14), vertical = rdp(12)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(rdp(6))) {
+                XaniText(copy.t(Copy.FaceTitle), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 13f)
+                if (verified) ProfileIco.Verified(rdp(15))
+            }
+            XaniText(
+                if (verified) copy.t(Copy.FaceOkVerified) else copy.t(Copy.FaceGateHint),
+                Type.Caption,
+                color = if (verified) ProfileTokens.Ok else ProfileTokens.Sub,
+                fontSizeOverride = 12f,
+                modifier = Modifier.padding(top = rdp(2)),
+            )
+        }
+        if (!verified) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(rdp(17)))
+                    .background(ProfileTokens.Accent)
+                    .pressable(onClick = onVerify)
+                    .padding(horizontal = rdp(14), vertical = rdp(9)),
+            ) {
+                XaniText(copy.t(Copy.FaceVerifyCta), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
             }
         }
     }

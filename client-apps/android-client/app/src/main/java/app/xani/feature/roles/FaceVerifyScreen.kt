@@ -111,9 +111,15 @@ fun FaceVerifyScreen(copy: Copy, onClose: (verified: Boolean) -> Unit) {
     var challenge by remember { mutableStateOf<FaceChallengeData?>(null) }
     val idem = remember { UUID.randomUUID().toString() }
 
+    // Denied once (or "don't ask again"): stay on the permission screen and
+    // explain, instead of vanishing. The settings path covers permanent denial.
+    var permDenied by remember { mutableStateOf(false) }
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasCamera = granted
-        if (granted) phase = FacePhase.Capture else onClose(false)
+        if (granted) phase = FacePhase.Capture else permDenied = true
+    }
+    val cameraGranted = {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     }
     LaunchedEffect(Unit) { if (!hasCamera) perm.launch(Manifest.permission.CAMERA) }
 
@@ -227,7 +233,10 @@ fun FaceVerifyScreen(copy: Copy, onClose: (verified: Boolean) -> Unit) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (hasCamera && phase != FacePhase.Done) {
-            CameraPreview(Modifier.fillMaxSize(), front = true, holder = holder)
+            // No selfie mirror here: the reviewer and the matcher must see the
+            // face the way the camera did, and the snapshot is a grab of this
+            // view, so a mirrored preview would also upload mirrored.
+            CameraPreview(Modifier.fillMaxSize(), front = true, holder = holder, mirrorFront = false)
         }
         // Scrim with an oval window; the stroke turns green when every gate holds.
         if (phase == FacePhase.Capture || phase == FacePhase.Challenge) {
@@ -240,7 +249,13 @@ fun FaceVerifyScreen(copy: Copy, onClose: (verified: Boolean) -> Unit) {
             XaniText(copy.t(Copy.FaceTitle), Type.LabelBold, color = Color.White, fontSizeOverride = 17f)
             Spacer(Modifier.height(rdp(6)))
             when (phase) {
-                FacePhase.Permission -> XaniText(copy.t(Copy.FaceIntro), Type.Caption, color = Color(0xFFD5D5D5), fontSizeOverride = 13f, align = TextAlign.Center)
+                FacePhase.Permission -> XaniText(
+                    copy.t(if (permDenied) Copy.FacePermMsg else Copy.FaceIntro),
+                    Type.Caption,
+                    color = Color(0xFFD5D5D5),
+                    fontSizeOverride = 13f,
+                    align = TextAlign.Center,
+                )
                 FacePhase.Capture -> XaniText(hint.ifEmpty { copy.t(Copy.FaceIntro) }, Type.Caption, color = if (framePass) Color(0xFF34D399) else Color(0xFFD5D5D5), fontSizeOverride = 13f, align = TextAlign.Center)
                 FacePhase.Challenge -> XaniText(challengeHint(copy, challenge), Type.Caption, color = Color(0xFF93C5FD), fontSizeOverride = 14f, align = TextAlign.Center)
                 FacePhase.Submitting -> XaniText(copy.t(Copy.FaceChecking), Type.Caption, color = Color(0xFFD5D5D5), fontSizeOverride = 13f, align = TextAlign.Center)
@@ -248,6 +263,37 @@ fun FaceVerifyScreen(copy: Copy, onClose: (verified: Boolean) -> Unit) {
             }
             Spacer(Modifier.weight(1f))
             when (phase) {
+                FacePhase.Permission -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    PrimaryCta(
+                        text = copy.t(Copy.FacePermGrant),
+                        enabled = true,
+                        onClick = {
+                            // Re-check first: granted in app settings means no
+                            // system dialog will appear — just continue.
+                            if (cameraGranted()) {
+                                hasCamera = true
+                                phase = FacePhase.Capture
+                            } else {
+                                perm.launch(Manifest.permission.CAMERA)
+                            }
+                        },
+                    )
+                    if (permDenied) {
+                        Spacer(Modifier.height(rdp(10)))
+                        PrimaryCta(text = copy.t(Copy.FacePermSettings), enabled = true, onClick = {
+                            runFeature(Unit) {
+                                context.startActivity(
+                                    android.content.Intent(
+                                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        android.net.Uri.fromParts("package", context.packageName, null),
+                                    ),
+                                )
+                            }
+                        })
+                        Spacer(Modifier.height(rdp(10)))
+                        PrimaryCta(text = copy.t(Copy.FaceClose), enabled = true, onClick = { onClose(false) })
+                    }
+                }
                 FacePhase.Capture -> PrimaryCta(
                     text = copy.t(Copy.FaceCapture),
                     enabled = faceSeen,
