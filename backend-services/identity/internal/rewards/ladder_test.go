@@ -366,6 +366,56 @@ func TestLadderStatusShape(t *testing.T) {
 	}
 }
 
+// The chip's step preview never promises more rewards than the limits still
+// allow: "max 2 a day" previews two steps (2m → x  4m → x), one already paid
+// previews one, a used-up day previews none. The cycle cap and the tier's
+// own daily hour cap bind the same way; without caps the preview stays 3.
+func TestPreviewStepsRespectLimits(t *testing.T) {
+	svc := &Service{}
+	at := time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
+
+	p := ladderPolicy(t, seedLadder) // every tier: max_hours_per_day 2
+	p.MaxPerDay = 2
+	tr := p.resolveRateTier(0, 400*day)
+	view := CampaignView{Campaign: store.RewardCampaign{ID: 3, Name: "W"}, Version: p, Ladder: &tr}
+	for _, c := range []struct {
+		name      string
+		paidToday int
+		want      int
+	}{{"fresh day", 0, 2}, {"one paid", 1, 1}, {"day used up", 2, 0}} {
+		view.DayCount = c.paidToday
+		if got := len(svc.campaignStatus(view, at).Levels); got != c.want {
+			t.Fatalf("%s: previewed %d steps, want %d", c.name, got, c.want)
+		}
+	}
+	// Every previewed step is priced at the resolved tier's rate.
+	view.DayCount = 0
+	for _, l := range svc.campaignStatus(view, at).Levels {
+		if l.Amount != tr.Tier.Amount || l.Asset != tr.Tier.Asset {
+			t.Fatalf("step priced %d %s, want tier rate", l.Amount, l.Asset)
+		}
+	}
+	// "At most 2 per cycle" with one already paid in the period → 1 step.
+	view.MaxTotal, view.Count = 2, 1
+	if got := len(svc.campaignStatus(view, at).Levels); got != 1 {
+		t.Fatalf("cycle cap: previewed %d steps, want 1", got)
+	}
+	view.MaxTotal, view.Count = 0, 0
+	// No version day cap: the tier's own max 2 hours a day still binds.
+	p.MaxPerDay = 0
+	view.DayCount = 1
+	if got := len(svc.campaignStatus(view, at).Levels); got != 1 {
+		t.Fatalf("tier cap: previewed %d steps, want 1", got)
+	}
+	// No caps anywhere → the usual 3-step preview.
+	free := ladderPolicy(t, `[{"kind":"weekly","key":"l1","name":"L1","min_received":0,"amount":1000,"asset":"coins","max_hours_per_day":0}]`)
+	ftr := free.resolveRateTier(0, 400*day)
+	fview := CampaignView{Campaign: store.RewardCampaign{ID: 3}, Version: free, Ladder: &ftr, DayCount: 1}
+	if got := len(svc.campaignStatus(fview, at).Levels); got != 3 {
+		t.Fatalf("no caps: previewed %d steps, want 3", got)
+	}
+}
+
 func TestRangeForClampsToHistoryLimit(t *testing.T) {
 	cal := karachi(t)
 	now := at(cal, 2026, 3, 20, 12, 0)

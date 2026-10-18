@@ -1020,6 +1020,17 @@ class Copy(private val lang: String) {
         const val FacePermMsg = "face.perm_msg"
         const val FacePermGrant = "face.perm_grant"
         const val FacePermSettings = "face.perm_settings"
+        // Account-level face verification (hamburger menu), independent of roles.
+        const val FaceStatusNone = "face.status_none"
+        const val FaceStatusPending = "face.status_pending"
+        const val FaceStatusReview = "face.status_review"
+        const val FaceStatusDuplicate = "face.status_duplicate"
+        const val FaceStatusRejected = "face.status_rejected"
+        const val FaceStatusOff = "face.status_off"
+        const val FaceStandaloneIntro = "face.standalone_intro"
+        const val FaceVerifiedHint = "face.verified_hint"
+        const val FaceRejectedHint = "face.rejected_hint"
+        const val FaceOffHint = "face.off_hint"
         const val RolesApproveNow = "roles.approve_now"
         const val RolesApproveNowHint = "roles.approve_now_hint"
         const val RolesSendForApproval = "roles.send_for_approval"
@@ -2304,6 +2315,16 @@ private val En = mapOf(
     Copy.FaceClose to "Close",
     Copy.FaceVerifyCta to "Verify face",
     Copy.FaceGateHint to "This role requires a quick face check before you apply.",
+    Copy.FaceStatusNone to "Not verified",
+    Copy.FaceStatusPending to "Pending confirmation",
+    Copy.FaceStatusReview to "Under review",
+    Copy.FaceStatusDuplicate to "Linked to another account",
+    Copy.FaceStatusRejected to "Not approved",
+    Copy.FaceStatusOff to "Not available right now",
+    Copy.FaceStandaloneIntro to "Verify your face once to get the verified badge on your profile. The same check covers any role or reward that needs a verified face.",
+    Copy.FaceVerifiedHint to "Your face is verified. The badge shows on your profile and every role or reward that needs it is covered.",
+    Copy.FaceRejectedHint to "Your last check wasn't approved. You can try again in good light with your face centred.",
+    Copy.FaceOffHint to "Face verification is switched off at the moment. Please check back later.",
     Copy.FacePermMsg to "Camera access is needed to verify your face. Nothing is recorded — one photo is checked and that's it.",
     Copy.FacePermGrant to "Allow camera",
     Copy.FacePermSettings to "Open settings",
@@ -2849,6 +2870,16 @@ private val Ar = mapOf(
     Copy.FaceClose to "إغلاق",
     Copy.FaceVerifyCta to "التحقق من الوجه",
     Copy.FaceGateHint to "يتطلب هذا الدور فحصًا سريعًا للوجه قبل التقديم.",
+    Copy.FaceStatusNone to "غير موثّق",
+    Copy.FaceStatusPending to "بانتظار التأكيد",
+    Copy.FaceStatusReview to "قيد المراجعة",
+    Copy.FaceStatusDuplicate to "مرتبط بحساب آخر",
+    Copy.FaceStatusRejected to "لم تتم الموافقة",
+    Copy.FaceStatusOff to "غير متاح حاليًا",
+    Copy.FaceStandaloneIntro to "وثّق وجهك مرة واحدة لتحصل على شارة التوثيق في ملفك. الفحص نفسه يغطي أي دور أو مكافأة تتطلب وجهًا موثّقًا.",
+    Copy.FaceVerifiedHint to "تم توثيق وجهك. تظهر الشارة في ملفك وكل دور أو مكافأة تتطلبها مشمولة.",
+    Copy.FaceRejectedHint to "لم تتم الموافقة على آخر فحص. يمكنك المحاولة مجددًا في إضاءة جيدة مع توسيط وجهك.",
+    Copy.FaceOffHint to "التحقق من الوجه متوقف حاليًا. يرجى المحاولة لاحقًا.",
     Copy.FacePermMsg to "يلزم الوصول إلى الكاميرا للتحقق من وجهك. لا يتم تسجيل أي شيء — تُفحص صورة واحدة فقط.",
     Copy.FacePermGrant to "السماح بالكاميرا",
     Copy.FacePermSettings to "فتح الإعدادات",
@@ -3177,6 +3208,16 @@ private val Bn = mapOf(
     Copy.FaceClose to "বন্ধ করুন",
     Copy.FaceVerifyCta to "মুখ যাচাই করুন",
     Copy.FaceGateHint to "আবেদনের আগে এই ভূমিকার জন্য একটি দ্রুত মুখ যাচাই প্রয়োজন।",
+    Copy.FaceStatusNone to "যাচাই হয়নি",
+    Copy.FaceStatusPending to "নিশ্চিতকরণ বাকি",
+    Copy.FaceStatusReview to "পর্যালোচনাধীন",
+    Copy.FaceStatusDuplicate to "অন্য অ্যাকাউন্টের সাথে যুক্ত",
+    Copy.FaceStatusRejected to "অনুমোদিত হয়নি",
+    Copy.FaceStatusOff to "এখন উপলব্ধ নয়",
+    Copy.FaceStandaloneIntro to "প্রোফাইলে যাচাইকৃত ব্যাজ পেতে একবার মুখ যাচাই করুন। একই যাচাই যেকোনো ভূমিকা বা পুরস্কারের জন্য প্রযোজ্য যেখানে যাচাইকৃত মুখ প্রয়োজন।",
+    Copy.FaceVerifiedHint to "আপনার মুখ যাচাই হয়েছে। ব্যাজটি প্রোফাইলে দেখা যাচ্ছে এবং প্রয়োজনীয় সব ভূমিকা বা পুরস্কার এর আওতায় আছে।",
+    Copy.FaceRejectedHint to "আপনার শেষ যাচাই অনুমোদিত হয়নি। ভালো আলোয় মুখ মাঝখানে রেখে আবার চেষ্টা করুন।",
+    Copy.FaceOffHint to "মুখ যাচাই এই মুহূর্তে বন্ধ আছে। পরে আবার দেখুন।",
     Copy.FacePermMsg to "মুখ যাচাইয়ের জন্য ক্যামেরার অনুমতি প্রয়োজন। কিছুই রেকর্ড হয় না — শুধু একটি ছবি যাচাই করা হয়।",
     Copy.FacePermGrant to "ক্যামেরার অনুমতি দিন",
     Copy.FacePermSettings to "সেটিংস খুলুন",
@@ -3558,6 +3599,16 @@ private val Fil = mapOf(
     Copy.FaceClose to "Isara",
     Copy.FaceVerifyCta to "I-verify ang mukha",
     Copy.FaceGateHint to "Kailangan ng mabilis na face check bago mag-apply sa role na ito.",
+    Copy.FaceStatusNone to "Hindi pa na-verify",
+    Copy.FaceStatusPending to "Naghihintay ng kumpirmasyon",
+    Copy.FaceStatusReview to "Sinusuri",
+    Copy.FaceStatusDuplicate to "Naka-link sa ibang account",
+    Copy.FaceStatusRejected to "Hindi inaprubahan",
+    Copy.FaceStatusOff to "Hindi available ngayon",
+    Copy.FaceStandaloneIntro to "I-verify ang iyong mukha nang isang beses para makuha ang verified badge sa iyong profile. Sakop din nito ang anumang role o reward na nangangailangan ng verified na mukha.",
+    Copy.FaceVerifiedHint to "Na-verify na ang iyong mukha. Makikita ang badge sa iyong profile at sakop na ang bawat role o reward na nangangailangan nito.",
+    Copy.FaceRejectedHint to "Hindi inaprubahan ang huling check. Subukan ulit sa maliwanag na lugar at nakasentro ang mukha.",
+    Copy.FaceOffHint to "Naka-off ang face verification sa ngayon. Bumalik na lang mamaya.",
     Copy.FacePermMsg to "Kailangan ng access sa camera para i-verify ang mukha mo. Walang nire-record — isang litrato lang ang sinusuri.",
     Copy.FacePermGrant to "Payagan ang camera",
     Copy.FacePermSettings to "Buksan ang settings",

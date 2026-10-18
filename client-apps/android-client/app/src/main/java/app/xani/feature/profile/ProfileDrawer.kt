@@ -200,6 +200,30 @@ internal fun ProfileDrawer(
                 DrawerRow(copy.t(Copy.ProfileTxnHistory), onClick = { onAction("txn") }) {
                     ProfileIco.Receipt(Color(0xFF555555), rdp(18))
                 }
+                // Face verification for the account itself (not tied to any
+                // role): one cheap status read labels the row. Shown while the
+                // engine is on, or whenever the account already has a record,
+                // so a verified host still sees their badge status if the
+                // feature is later paused.
+                var face by remember { androidx.compose.runtime.mutableStateOf<app.xani.core.net.FaceStatusData?>(null) }
+                LaunchedEffect(Unit) { face = Xani.face.status().value }
+                face?.let { f ->
+                    if (f.enabled || f.status != "none") {
+                        val (label, tint) = faceStatusLabel(copy, f)
+                        val ok = f.faceVerified || f.status == "verified"
+                        DrawerRow(
+                            copy.t(Copy.FaceTitle),
+                            label,
+                            iconTint = if (ok) ProfileTokens.Ok else Color(0xFF555555),
+                            iconBg = if (ok) ProfileTokens.Ok.copy(alpha = 0.12f) else Color(0xFFF5F5F5),
+                            subTint = tint,
+                            onClick = { onAction("face") },
+                        ) {
+                            if (ok) ProfileIco.Verified(rdp(20))
+                            else ProfileIco.Face(Color(0xFF555555))
+                        }
+                    }
+                }
                 // Wallet / Coins, Gifting record, My roles, My Live and My Rewards
                 // sit on the profile itself now (the shortcut boxes under the
                 // store row), so they are not repeated here.
@@ -208,7 +232,7 @@ internal fun ProfileDrawer(
                 if (Xani.session.can("mod.app_users") || Xani.session.can("screen.capture.manage")) {
                     DrawerRow(copy.t(Copy.ModTitle), onClick = { onAction("moderation") }) {
                         // Shield with a check: moderation.
-                        ProfileIco.Path("M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z", Color(0xFF555555))
+                        ProfileIco.Shield(Color(0xFF555555))
                     }
                 }
 
@@ -224,7 +248,7 @@ internal fun ProfileDrawer(
                 Box(Modifier.fillMaxWidth().padding(top = rdp(4)).height(rdp(1)).background(ProfileTokens.RowLine))
                 SectionLabel(copy.t(Copy.ProfileDrawerSupport))
                 DrawerRow(copy.t(Copy.ProfileHelpCentre), onClick = { onAction("help") }) {
-                    ProfileIco.Path("M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z", Color(0xFF555555))
+                    ProfileIco.Help(Color(0xFF555555))
                 }
                 DrawerRow(copy.t(Copy.ProfileReportProblem), onClick = { onAction("report") }) {
                     ProfileIco.Path("M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z", Color(0xFF555555))
@@ -284,6 +308,7 @@ private fun DrawerRow(
     sub: String? = null,
     iconTint: Color = Color(0xFF555555),
     iconBg: Color = Color(0xFFF5F5F5),
+    subTint: Color = ProfileTokens.Sub,
     onClick: () -> Unit,
     icon: @Composable () -> Unit,
 ) {
@@ -305,7 +330,7 @@ private fun DrawerRow(
         Column(Modifier.weight(1f)) {
             XaniText(label, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f)
             if (!sub.isNullOrBlank()) {
-                XaniText(sub, Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f)
+                XaniText(sub, Type.Caption, color = subTint, fontSizeOverride = 12f)
             }
         }
         ProfileIco.Chevron(Color(0xFFCCCCCC), rdp(15))

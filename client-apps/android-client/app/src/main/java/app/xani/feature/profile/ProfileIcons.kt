@@ -237,6 +237,44 @@ internal object ProfileIco {
         modifier = Modifier.size(size),
     )
 
+    /**
+     * Help centre: a question mark in a ring. Drawn from primitives — the old
+     * SVG path used arc commands with coalesced flags, which this renderer
+     * mangles (same reason Store and Coin avoid arcs).
+     */
+    @Composable
+    fun Help(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Circle(12f, 12f, 9f, stroke(tint, 1.6f)),
+            VShape.D("M9.5 9.6C9.7 8.2 10.8 7.2 12.2 7.2C13.8 7.2 15 8.3 15 9.7C15 11.5 12.3 11.8 12.3 13.7", stroke(tint, 1.6f)),
+            VShape.Circle(12.3f, 16.7f, 1f, fill(tint)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    /** Moderation: a shield with a check — straight edges, no arcs. */
+    @Composable
+    fun Shield(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        shapes = listOf(
+            VShape.D("M12 3L19 5.6V10.6C19 15.1 16.2 18.9 12 20.6C7.8 18.9 5 15.1 5 10.6V5.6L12 3z", stroke(tint, 1.6f)),
+            VShape.D("M8.8 11.6L11 13.8L15.2 9.4", stroke(tint, 1.6f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
+    /** Face verification: head and shoulders — circle plus a cubic curve, no arcs. */
+    @Composable
+    fun Face(tint: Color, size: Dp = rdp(18)) = VectorCanvas(
+        shapes = listOf(
+            VShape.Circle(12f, 8.2f, 3.6f, stroke(tint, 1.6f)),
+            VShape.D("M4.8 20C5.6 16.7 8.5 14.7 12 14.7C15.5 14.7 18.4 16.7 19.2 20", stroke(tint, 1.6f)),
+        ),
+        viewport = 24f,
+        modifier = Modifier.size(size),
+    )
+
     /** History: a clock face wound back by an arrow — "what happened before". */
     @Composable
     fun History(tint: Color, size: Dp = rdp(18)) = VectorCanvas(

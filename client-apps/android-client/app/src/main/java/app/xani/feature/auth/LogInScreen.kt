@@ -51,6 +51,10 @@ fun LogInScreen(
     onRecover: () -> Unit,
     onProvider: (String) -> Unit,
     onSubmit: (identifier: String, password: String) -> Unit,
+    // Which social provider owns the busy state ("" = the password form).
+    // The spinner goes on the control that was tapped: the Log in button
+    // for a password attempt, the provider tile for a social one.
+    busyProvider: String = "",
 ) {
     SystemBarIcons()
 
@@ -59,6 +63,7 @@ fun LogInScreen(
     var revealed by remember { mutableStateOf(false) }
 
     val valid = identifier.trim().length > 2 && password.isNotEmpty()
+    val formBusy = busy && busyProvider.isEmpty()
 
     AuthScaffold(background = Colors.Background) {
         Row(
@@ -152,8 +157,8 @@ fun LogInScreen(
 
                 PrimaryCta(
                     text = "Log in",
-                    enabled = valid,
-                    loading = busy,
+                    enabled = valid && !busy,
+                    loading = formBusy,
                     onClick = { onSubmit(identifier, password) },
                 )
 
@@ -184,14 +189,20 @@ fun LogInScreen(
                     ProviderTile(
                         onClick = { onProvider("google") },
                         modifier = Modifier.weight(1f),
+                        loading = busyProvider == "google",
+                        enabled = !busy,
                     ) { GoogleIcon(size = rdp(20)) }
                     ProviderTile(
                         onClick = { onProvider("apple") },
                         modifier = Modifier.weight(1f),
+                        loading = busyProvider == "apple",
+                        enabled = !busy,
                     ) { AppleIcon(size = rdp(20)) }
                     ProviderTile(
                         onClick = { onProvider("facebook") },
                         modifier = Modifier.weight(1f),
+                        loading = busyProvider == "facebook",
+                        enabled = !busy,
                     ) { FacebookIcon(size = rdp(20)) }
                 }
             }

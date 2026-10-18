@@ -50,6 +50,10 @@ fun AuthChoiceScreen(
     onProvider: (String) -> Unit,
     onLogIn: () -> Unit,
     onHelp: () -> Unit,
+    // Which social provider owns the busy state ("" = none / email). The
+    // spinner sits on the button that was tapped, never on the email CTA
+    // while Google is signing in.
+    busyProvider: String = "",
 ) {
     SystemBarIcons()
     val context = LocalContext.current
@@ -139,20 +143,35 @@ fun AuthChoiceScreen(
                 PrimaryCta(
                     text = "Continue with Email",
                     enabled = !busy,
-                    loading = busy,
+                    loading = busy && busyProvider.isEmpty(),
                     onClick = onEmail,
                     leading = { MailIcon(size = rdp(20)) },
                 )
 
-                ProviderButton(label = "Continue with Google", onClick = { onProvider("google") }) {
+                // While Google sign-in is in flight the button says so in
+                // words, not just a spinner: the system sheet can take a few
+                // seconds to appear and a silent button reads as a dead tap.
+                ProviderButton(
+                    label = if (busyProvider == "google") "Connecting to Google…" else "Continue with Google",
+                    onClick = { onProvider("google") },
+                    loading = busyProvider == "google",
+                    enabled = !busy,
+                ) {
                     GoogleIcon(size = rdp(20))
                 }
-                ProviderButton(label = "Continue with Apple", onClick = { onProvider("apple") }) {
+                ProviderButton(
+                    label = "Continue with Apple",
+                    onClick = { onProvider("apple") },
+                    loading = busyProvider == "apple",
+                    enabled = !busy,
+                ) {
                     AppleIcon(size = rdp(20))
                 }
                 ProviderButton(
                     label = "Continue with Facebook",
                     onClick = { onProvider("facebook") },
+                    loading = busyProvider == "facebook",
+                    enabled = !busy,
                 ) {
                     FacebookIcon(size = rdp(20))
                 }

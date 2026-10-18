@@ -39,6 +39,15 @@ class AuthController(private val scope: CoroutineScope) {
     var busy by mutableStateOf(false)
         private set
 
+    /**
+     * Which social provider the current busy action belongs to ("google"),
+     * or "" when it is a form action (log in, sign up, …). Lets a screen put
+     * the spinner on the button that was actually tapped instead of on the
+     * email CTA, and lock the provider tiles while the system sheet is up.
+     */
+    var busyProvider by mutableStateOf("")
+        private set
+
     /** Human-readable failure for the current form. Cleared on the next attempt. */
     var error by mutableStateOf("")
         private set
@@ -109,7 +118,7 @@ class AuthController(private val scope: CoroutineScope) {
     }
 
     fun signInWithGoogle(context: Context, onDone: (created: Boolean) -> Unit) {
-        run {
+        run(provider = "google") {
             when (val got = Xani.google.idToken(context)) {
                 is GoogleTokenResult.Cancelled -> return@run
                 is GoogleTokenResult.Failed -> {
@@ -238,9 +247,10 @@ class AuthController(private val scope: CoroutineScope) {
         }
     }
 
-    private fun run(block: suspend () -> Unit) {
+    private fun run(provider: String = "", block: suspend () -> Unit) {
         if (busy) return
         busy = true
+        busyProvider = provider
         clearMessages()
         scope.launch {
             try {
@@ -252,6 +262,7 @@ class AuthController(private val scope: CoroutineScope) {
                 error = "Something went wrong. Please try again."
             } finally {
                 busy = false
+                busyProvider = ""
             }
         }
     }

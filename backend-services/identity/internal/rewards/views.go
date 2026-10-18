@@ -707,13 +707,32 @@ func (s *Service) campaignStatus(c CampaignView, at time.Time) CampaignStatus {
 				HasRules: c.Version.LevelCond(l.ThresholdMs) != nil || levelHasSchedule(l) || levelHasCaps(l) || l.RequiresPrevious})
 		}
 	} else {
-		// Show the next three repeating steps, priced at the current rate.
+		// Show the next repeating steps, priced at the current rate — but
+		// never more than the limits still allow (max per day, max per
+		// cycle, the tier's own daily hour cap). A policy paying at most 2
+		// a day must preview 2, not promise a third that will be blocked.
 		asset, amount, cohost := c.Version.RepeatAsset, c.Version.RepeatAmount, c.Version.RepeatAmountCohost
+		steps := 3
+		allow := func(allowed, used int) {
+			if allowed <= 0 { // 0 = no cap
+				return
+			}
+			left := allowed - used
+			if left < 0 {
+				left = 0
+			}
+			if left < steps {
+				steps = left
+			}
+		}
+		allow(c.Version.MaxPerDay, c.DayCount)
+		allow(c.MaxTotal, c.Count)
 		if c.Ladder != nil && c.Ladder.OK {
 			asset, amount, cohost = c.Ladder.Tier.Asset, c.Ladder.Tier.Amount, c.Ladder.Tier.AmountCohost
+			allow(c.Ladder.Tier.MaxHoursPerDay, c.DayCount)
 		}
 		start := consumed
-		for i := 0; i < 3; i++ {
+		for i := 0; i < steps; i++ {
 			th := c.Version.NextThreshold(start)
 			if th == 0 {
 				break

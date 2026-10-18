@@ -101,6 +101,7 @@ enum class ProfileRoute {
     FindFriends,
     MyLive,
     MyRewards,
+    Face,
 }
 
 /** One grid cell. [views] doubles as the searchable label; [likes] is the count shown. */
@@ -560,7 +561,10 @@ object ProfileStore {
                 bio = if (keepTyped) current.bio else data.bio,
                 status = if (keepTyped) current.status else data.status,
                 gender = if (keepTyped) current.gender else data.gender.toGender(current.gender),
-                verified = data.emailVerified || data.faceVerified,
+                // The check badge is the ID badge: it means the account passed
+                // face verification, nothing less. Email verification is a
+                // login concern and must never put the badge on a profile.
+                verified = data.faceVerified,
                 // The picture is never locally authored beyond the upload's own
                 // preview, so the server's key always wins here.
                 avatarUrl = data.avatarUrl,

@@ -159,10 +159,16 @@ fun ProviderButton(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    // loading: this provider's sign-in is in flight — the glyph becomes a
+    // spinner. enabled=false: another action owns the screen; taps are
+    // ignored and the button dims, so a waiting user cannot stack requests.
+    loading: Boolean = false,
+    enabled: Boolean = true,
     icon: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val scale = rememberPressScale(interaction, true)
+    val active = enabled && !loading
+    val scale = rememberPressScale(interaction, active)
     val shape = RoundedCornerShape(rdp(6))
 
     Box(
@@ -172,6 +178,7 @@ fun ProviderButton(
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
+                alpha = if (enabled || loading) 1f else 0.5f
             }
             .clip(shape)
             .background(Colors.Background)
@@ -179,13 +186,14 @@ fun ProviderButton(
             .clickable(
                 interactionSource = interaction,
                 indication = null,
+                enabled = active,
                 role = Role.Button,
                 onClick = onClick,
             )
             .padding(horizontal = rdp(16)),
         contentAlignment = Alignment.CenterStart,
     ) {
-        icon()
+        if (loading) Spinner(size = rdp(20)) else icon()
         XaniText(
             text = label,
             style = Type.Label.copy(fontWeight = Type.LabelStrong.fontWeight),
@@ -201,10 +209,15 @@ fun ProviderButton(
 fun ProviderTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    // Same contract as ProviderButton: loading swaps the glyph for a spinner,
+    // enabled=false dims the tile and drops taps while another action runs.
+    loading: Boolean = false,
+    enabled: Boolean = true,
     icon: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val scale = rememberPressScale(interaction, true)
+    val active = enabled && !loading
+    val scale = rememberPressScale(interaction, active)
     val shape = RoundedCornerShape(rdp(6))
 
     Box(
@@ -213,6 +226,7 @@ fun ProviderTile(
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
+                alpha = if (enabled || loading) 1f else 0.5f
             }
             .clip(shape)
             .background(Colors.Background)
@@ -220,12 +234,13 @@ fun ProviderTile(
             .clickable(
                 interactionSource = interaction,
                 indication = null,
+                enabled = active,
                 role = Role.Button,
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,
     ) {
-        icon()
+        if (loading) Spinner(size = rdp(20)) else icon()
     }
 }
 
