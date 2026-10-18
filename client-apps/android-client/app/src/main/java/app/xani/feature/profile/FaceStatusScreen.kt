@@ -128,7 +128,10 @@ private fun FaceStatusBody(copy: Copy, s: FaceStatusData, onVerify: () -> Unit) 
         !s.enabled -> copy.t(Copy.FaceOffHint)
         s.status == "pending" -> copy.t(Copy.FacePendingMsg)
         s.status == "review" -> copy.t(Copy.FaceReviewMsg)
-        s.status == "duplicate" -> copy.t(Copy.FaceDuplicateMsg)
+        // Duplicate gets the limit explanation, not the blunt "registered to
+        // another account": the state is retryable here (the admin may have
+        // raised the per-face account limit) and the wording must say so.
+        s.status == "duplicate" -> copy.t(Copy.FaceDuplicateRetryHint)
         s.status == "rejected" -> copy.t(Copy.FaceRejectedHint)
         else -> copy.t(Copy.FaceStandaloneIntro)
     }
@@ -184,7 +187,13 @@ private fun FaceStatusBody(copy: Copy, s: FaceStatusData, onVerify: () -> Unit) 
             if (canVerify) {
                 Spacer(Modifier.height(rdp(18)))
                 PrimaryCta(
-                    text = copy.t(if (s.status == "rejected" || s.status == "duplicate") Copy.FaceRetry else Copy.FaceVerifyCta),
+                    text = copy.t(
+                        when (s.status) {
+                            "duplicate" -> Copy.FaceRecheckCta // "Verify again" — re-checks the limit
+                            "rejected" -> Copy.FaceRetry
+                            else -> Copy.FaceVerifyCta
+                        },
+                    ),
                     enabled = true,
                     onClick = onVerify,
                 )

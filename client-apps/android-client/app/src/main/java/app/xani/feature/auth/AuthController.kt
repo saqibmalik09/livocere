@@ -122,7 +122,11 @@ class AuthController(private val scope: CoroutineScope) {
             when (val got = Xani.google.idToken(context)) {
                 is GoogleTokenResult.Cancelled -> return@run
                 is GoogleTokenResult.Failed -> {
-                    error = got.message
+                    // Always end with a way forward: a bare provider error
+                    // reads as a dead end, and a retry genuinely fixes most
+                    // transient Google sign-in failures (Play services hiccup,
+                    // flaky network, stale account picker).
+                    error = retryHint(got.message)
                     return@run
                 }
                 is GoogleTokenResult.Ok -> {
@@ -245,6 +249,16 @@ class AuthController(private val scope: CoroutineScope) {
                 }
             }
         }
+    }
+
+    /**
+     * Appends recovery guidance to a provider failure. The message a user acts
+     * on is "what do I do now", not the cause — and for Google sign-in the
+     * answer is almost always "try again, or restart the app".
+     */
+    private fun retryHint(message: String): String {
+        val base = message.trim().removeSuffix(".").ifBlank { "Google sign-in failed" }
+        return "$base. Please try again — if it keeps failing, close the app and try again."
     }
 
     private fun run(provider: String = "", block: suspend () -> Unit) {

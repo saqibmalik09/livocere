@@ -75,27 +75,6 @@ if (!Regex("""\d{1,4}\.\d{1,3}\.\d{1,3}""").matches(appVersion)) {
     )
 }
 
-/**
- * Play upload keystore from `android-client/keystore.properties` (gitignored):
- * storeFile / storePassword / keyAlias / keyPassword. When the file exists,
- * release builds are signed for store upload; a clean checkout without it
- * still builds, falling back to debug signing for sideload. Read through
- * `providers.fileContents` for the same configuration-cache reason as
- * `syncedBrand` above.
- */
-val keystoreProps: Map<String, String> = run {
-    val text = providers
-        .fileContents(rootProject.layout.projectDirectory.file("keystore.properties"))
-        .asText.orNull.orEmpty()
-    text.lineSequence()
-        .map { it.trim() }
-        .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains('=') }
-        .associate { line ->
-            val i = line.indexOf('=')
-            line.substring(0, i).trim() to line.substring(i + 1).trim()
-        }
-}
-
 val rtcEnabled = brand("XANI_RTC", "0") == "1"
 val googleWebClientIdDebug = brand("GOOGLE_WEB_CLIENT_ID", "")
 val googleWebClientIdRelease = brand("GOOGLE_WEB_CLIENT_ID_RELEASE", googleWebClientIdDebug)
@@ -142,17 +121,6 @@ android {
     // shipped one without a duplicate-resource clash; absent = shipped icon.
     listOf("debug", "release", "benchmark").forEach { sourceSets.maybeCreate(it).res.srcDir("brand/res") }
 
-    signingConfigs {
-        if (keystoreProps.isNotEmpty()) {
-            create("release") {
-                storeFile = rootProject.file(keystoreProps.getValue("storeFile"))
-                storePassword = keystoreProps.getValue("storePassword")
-                keyAlias = keystoreProps.getValue("keyAlias")
-                keyPassword = keystoreProps.getValue("keyPassword")
-            }
-        }
-    }
-
     buildTypes {
         debug {
             // Lets a debug build sit alongside a store build on the same device, which
@@ -170,11 +138,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // Signed with the Play upload keystore when keystore.properties
-            // exists (store submission); falls back to debug signing on a
-            // clean checkout so sideload/share builds still work.
-            signingConfig = signingConfigs.findByName("release")
-                ?: signingConfigs.getByName("debug")
+            // Installable release APK for sideload/share. Swap to a Play upload
+            // keystore before store submission (keystore.properties + signingConfigs.release).
+            signingConfig = signingConfigs.getByName("debug")
             buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientIdRelease\"")
         }
 

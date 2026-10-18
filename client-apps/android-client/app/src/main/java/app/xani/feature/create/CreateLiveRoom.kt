@@ -51,10 +51,7 @@ import app.xani.feature.inbox.ChatIco
 import app.xani.feature.call.LiveChatLine
 import app.xani.feature.call.LiveChatReactOverlay
 import app.xani.feature.call.LiveHeartsLayer
-import app.xani.feature.call.LiveMentions
 import app.xani.feature.call.LiveModeratorsSheet
-import app.xani.feature.call.MentionStrip
-import app.xani.feature.call.rememberMentionPeople
 import app.xani.feature.call.LivePhase
 import app.xani.feature.call.LiveSession
 import app.xani.feature.call.LiveUi
@@ -236,18 +233,6 @@ internal fun CreateLiveRoom(
     val gamesState = rememberLiveGamesState()
     val giftOverlay = rememberGiftOverlayState(live?.roomId ?: 0L)
     val chat = live?.chat ?: emptyList()
-    // `@` in the draft: who in the room can be named. No network until the
-    // first `@`; the strip itself sits just above the composer row.
-    val mentionQuery = LiveMentions.query(draft)
-    val mentionPeople = rememberMentionPeople(live?.roomId ?: 0L, chat, live?.stage, wanted = mentionQuery != null)
-    fun sendDraft() {
-        val t = draft.trim()
-        if (t.isNotEmpty()) {
-            LiveSession.sendChat(t, LiveMentions.firstMentioned(t, mentionPeople))
-            draft = ""
-        }
-        composing = false
-    }
 
     // The clock is the ledger's: verified seconds from the last server ack,
     // advanced on the monotonic clock while the server is counting and frozen
@@ -631,7 +616,6 @@ internal fun CreateLiveRoom(
                         enterLabel = copy.t(Copy.LiveEnteredRoom),
                         leaveLabel = copy.t(Copy.LiveLeftRoom),
                         giftLabel = { gift, to -> copy.t(Copy.LiveGiftSentLine, "gift" to gift, "to" to to) },
-                        stickerLabel = { to -> copy.t(Copy.LiveStickerSentLine, "to" to to) },
                     )
                 }
             }
@@ -647,6 +631,7 @@ internal fun CreateLiveRoom(
                     copy = copy,
                     compact = true,
                     initial = LensCatalog.Category.Beauty,
+                    beautyOnly = true,
                     modifier = Modifier
                         .padding(horizontal = rdp(8))
                         .padding(bottom = rdp(4))
@@ -656,14 +641,6 @@ internal fun CreateLiveRoom(
                 )
             }
 
-            if ((composing || draft.isNotBlank()) && mentionQuery != null) {
-                MentionStrip(
-                    people = mentionPeople,
-                    query = mentionQuery,
-                    modifier = Modifier.padding(bottom = rdp(4)),
-                    onPick = { draft = LiveMentions.apply(draft, it).take(200) },
-                )
-            }
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -687,7 +664,14 @@ internal fun CreateLiveRoom(
                             cursorBrush = SolidColor(Color.White),
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { sendDraft() }),
+                            keyboardActions = KeyboardActions(onSend = {
+                                val t = draft.trim()
+                                if (t.isNotEmpty()) {
+                                    LiveSession.sendChat(t)
+                                    draft = ""
+                                }
+                                composing = false
+                            }),
                             modifier = Modifier.fillMaxWidth().focusRequester(chatFocus),
                             decorationBox = { inner ->
                                 Box {
@@ -707,7 +691,11 @@ internal fun CreateLiveRoom(
                     LiveTool(active = true, onClick = { if ((live?.roomId ?: 0L) != 0L) { keyboard?.hide(); stickerSheet = true } }) {
                         StickerMark(size = rdp(20), tint = Color.White)
                     }
-                    LiveTool(active = true, onClick = { sendDraft() }) {
+                    LiveTool(active = true, onClick = {
+                        val t = draft.trim()
+                        if (t.isNotEmpty()) { LiveSession.sendChat(t); draft = "" }
+                        composing = false
+                    }) {
                         ChatIco.Send(Color.White, rdp(17))
                     }
                 } else {

@@ -287,10 +287,11 @@ private struct LiveCardView: View {
                     .clipShape(Capsule())
                     .padding(8 * scale)
                 }
-                // Square: the tall portrait frame pushed the listing to barely
-                // two cards a screen. Covers are still uploaded at 3:4 and are
-                // centre-cropped into this one.
-                .aspectRatio(1, contentMode: .fit)
+                // Slightly wider than square: the bottom slice of the cover is
+                // given to the footer instead, so the title pill fits in full
+                // without the card growing. Covers are still uploaded at 3:4
+                // and are centre-cropped into this frame.
+                .aspectRatio(1.15, contentMode: .fit)
 
                 // Fixed footer height so every card in a row is equally tall.
                 // The diamonds sit beside the host's name — centred in that
@@ -322,7 +323,7 @@ private struct LiveCardView: View {
                         .background(Color.white.opacity(0.07))
                         .clipShape(RoundedRectangle(cornerRadius: 6 * scale, style: .continuous))
                 }
-                .frame(height: 54 * scale, alignment: .center)
+                .frame(height: 66 * scale, alignment: .center)
                 .padding(.horizontal, 9 * scale)
             }
             .background(Color(rgb: 0x110C22))

@@ -597,13 +597,14 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
         // Fixed footer height so every card in a row is equally tall. The
         // diamonds sit beside the host's name — centred in that row, so a
         // long count can never drift on the Y axis or crowd the title — and
-        // the broadcast title has the whole second line to itself. The
-        // profile row is kept compact (20dp avatar, tighter type) so both
-        // rows fit the height in full with nothing clipped at the bottom.
+        // the broadcast title has the whole second line to itself. The room
+        // for the taller footer comes out of the cover (aspect 1.15 above),
+        // not out of the card, so the card is no taller than before and the
+        // title pill can never be cut at the bottom again.
         Column(
             Modifier
                 .fillMaxWidth()
-                .height(rdp(54))
+                .height(rdp(66))
                 .padding(horizontal = rdp(9)),
             verticalArrangement = Arrangement.Center,
         ) {
