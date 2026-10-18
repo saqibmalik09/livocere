@@ -1458,6 +1458,9 @@ func BumpRewardGiftMetrics(ctx context.Context, db DB, senderID, receiverID, coi
 const (
 	RewardDirtyGiftsReceived = 1 << 0
 	RewardDirtyGiftsSent     = 1 << 1
+	// RewardDirtyFace mirrors rewards.DirtyFace: raised when a face identity
+	// is approved so a FACE_VERIFIED rule is re-judged promptly.
+	RewardDirtyFace = 1 << 5
 )
 
 // RewardDirtyParties splits a gift's dirty mask between its two parties:

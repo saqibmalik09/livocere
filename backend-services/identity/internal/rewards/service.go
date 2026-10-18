@@ -215,6 +215,32 @@ func (s *Service) Hint(userID int64) {
 	}
 }
 
+// FaceVerified wakes one user's evaluation after their face identity is
+// approved (auto-approve or an operator's decision): a reached hour that a
+// FACE_VERIFIED rule left blocked is re-judged within the dirty debounce
+// instead of waiting for the next sweep. Writes nothing when no active
+// campaign carries the rule. Never fails the caller.
+func (s *Service) FaceVerified(ctx context.Context, userID int64) {
+	if s == nil || userID == 0 || !s.Enabled() {
+		return
+	}
+	now := time.Now()
+	need := false
+	for _, cid := range s.set.ActiveCampaigns(now) {
+		if p := s.set.Current(cid, now); p != nil && p.dirtyMask()&DirtyFace != 0 {
+			need = true
+			break
+		}
+	}
+	if !need {
+		return
+	}
+	deb := time.Duration(s.settings.Int(KeyDirtyDebounceMs, 2000)) * time.Millisecond
+	if err := store.MarkRewardDirty(ctx, s.st.Pool(), userID, DirtyFace, deb); err != nil {
+		slog.Warn("rewards: face dirty mark", "user", userID, "err", err)
+	}
+}
+
 // GiftTx gives the gift transaction its reward inputs: the business day
 // the gift belongs to and the dirty mask / debounce. A zero day means the
 // engine is off or no active campaign has gift conditions, so the gift

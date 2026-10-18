@@ -107,7 +107,7 @@ internal fun RewardEligibilityChip(copy: Copy, el: RewardEligibility?) {
 internal fun rewardHudText(copy: Copy, el: RewardEligibility?, verifiedMs: Long): String? {
     el ?: return null
     if (!el.enabled) return null
-    val next = el.next ?: return null
+    val next = el.next ?: return faceBlockedHudText(copy, el, verifiedMs)
     val amt = "${next.nextAmount} ${next.nextAsset}"
     // Progress is measured on the server's period total, not this session:
     // remaining = next threshold − verified so far in the period, advanced
@@ -116,6 +116,27 @@ internal fun rewardHudText(copy: Copy, el: RewardEligibility?, verifiedMs: Long)
     val remaining = (next.remainingMs - gained).coerceAtLeast(0L)
     return if (remaining == 0L) copy.t(Copy.RewardsHudEarned, "amt" to amt)
     else copy.t(Copy.RewardsHudNext, "amt" to amt, "t" to fmtCountdown(remaining))
+}
+
+/** The campaign is held back only by the FACE_VERIFIED rule (server reason or the failed leaf). */
+private fun RewardCampaignStatus.blockedByFace(): Boolean =
+    !eligible && (reason == "FACE_NOT_VERIFIED" || conditions.any { !it.pass && it.type == "FACE_VERIFIED" })
+
+/**
+ * HUD line when nothing is eligible because the face is not verified:
+ * before the level is reached, a warning that rewards will not be added;
+ * once the time is complete (or the server already blocked the reached
+ * hour), "Face not verified · {amt} not added". Null when face is not the
+ * reason, so every other case keeps its current (empty) HUD.
+ */
+private fun faceBlockedHudText(copy: Copy, el: RewardEligibility, verifiedMs: Long): String? {
+    val c = el.campaigns.filter { it.blockedByFace() }.minByOrNull { it.remainingMs } ?: return null
+    val amt = "${c.nextAmount} ${c.nextAsset}"
+    val gained = (verifiedMs - c.verifiedMs).coerceAtLeast(0L)
+    val reached = c.pending.any { it.reason == "FACE_NOT_VERIFIED" } ||
+        (c.nextThresholdMs > 0L && c.remainingMs - gained <= 0L)
+    return if (reached && c.nextAmount > 0L) copy.t(Copy.RewardsHudFaceNotAdded, "amt" to amt)
+    else copy.t(Copy.RewardsHudFaceNeeded)
 }
 
 /**
@@ -181,10 +202,12 @@ private fun notEligibleWhy(copy: Copy, c: RewardCampaignStatus?): String {
     c ?: return copy.t(Copy.RewardsNotEligibleNone)
     val failed = c.conditions.firstOrNull { !it.pass }
     if (failed != null) {
+        if (failed.type == "FACE_VERIFIED") return copy.t(Copy.RewardsNotEligibleFace)
         return copy.t(Copy.RewardsNotEligibleNeed, "which" to failedConditionWhich(failed))
     }
     return when (c.reason) {
         "ROLE_NOT_ALLOWED", "MODE_NOT_ALLOWED" -> copy.t(Copy.RewardsNotEligibleRole)
+        "FACE_NOT_VERIFIED" -> copy.t(Copy.RewardsNotEligibleFace)
         "USER_ROLE" -> copy.t(Copy.RewardsNotEligibleNeed, "which" to "platform role")
         "TIME_NOT_REACHED" -> copy.t(Copy.RewardsNotEligibleTime, "t" to fmtShort(c.remainingMs.coerceAtLeast(0L)))
         "MAX_TOTAL", "MAX_PER_DAY", "MAX_PER_WEEK", "MAX_PER_MONTH", "MIN_INTERVAL" -> copy.t(Copy.RewardsNotEligibleLimit)
@@ -203,6 +226,7 @@ private fun failedConditionWhich(c: RewardCondition): String {
         "LIVE_MODE" -> "live type"
         "SESSION_TIME" -> "session live time"
         "ACCOUNT_AGE" -> "account age (days)"
+        "FACE_VERIFIED" -> "face verification"
         "RECEIVED_GIFT_VALUE" -> "gift value received"
         "RECEIVED_GIFT_COUNT" -> "gifts received"
         "UNIQUE_GIFTERS" -> "different gifters"

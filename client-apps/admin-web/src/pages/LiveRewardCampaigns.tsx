@@ -25,7 +25,7 @@ type Vocab = {
   deliveries: string[]
   claim_rules: string[]
   change_behaviors: string[]
-  conditions: { type: string; ops: string[]; windows: string[]; numeric: boolean }[]
+  conditions: { type: string; ops: string[]; windows: string[]; numeric: boolean; boolean?: boolean }[]
   condition_limits: { depth: number; groups: number; leaves: number }
   weekdays?: { id: number; name: string }[]
 }
@@ -360,6 +360,7 @@ const COND_WORDS: Record<string, { what: string; unit?: (n: number) => string }>
   LIVE_MODE: { what: 'live mode' },
   USER_ROLE: { what: 'platform role' },
   ACCOUNT_AGE: { what: 'account age', unit: (n) => `${n} days` },
+  FACE_VERIFIED: { what: 'face verification' },
   RECEIVED_GIFT_VALUE: { what: 'gift coins received', unit: (n) => `${n} coins` },
   RECEIVED_GIFT_COUNT: { what: 'gifts received', unit: (n) => `${n} gifts` },
   UNIQUE_GIFTERS: { what: 'different gifters', unit: (n) => `${n} people` },
@@ -393,6 +394,7 @@ function condWords(node: CondNode, userRoles: UserRole[], depth = 0): string {
   if (leaf.type === 'LIVE_ROLE') return `the user is live as ${list(setVals().map((x) => (x === 'cohost' ? 'co-host' : x)), 'or')}`
   if (leaf.type === 'LIVE_MODE') return `the live is ${list(setVals(), 'or')}`
   if (leaf.type === 'USER_ROLE') return `the user holds the platform role ${list(setVals().map((s) => userRoles.find((r) => r.slug === s)?.title || s), 'or')}`
+  if (leaf.type === 'FACE_VERIFIED') return 'the account’s face verification is approved (a reached reward is not added until it is)'
   const hasNum = leaf.value != null && leaf.value !== '' && !Number.isNaN(Number(leaf.value))
   const n = hasNum ? Number(leaf.value) : 0
   const num = (f?: (n: number) => string) => (hasNum ? (f ? f(n) : String(n)) : '{value}')
@@ -2014,6 +2016,7 @@ const COND_LABEL: Record<string, string> = {
   LIVE_MODE: 'Live mode (audio / video)',
   USER_ROLE: 'User role (platform role)',
   ACCOUNT_AGE: 'Account age (days)',
+  FACE_VERIFIED: 'Face verified (approved face identity)',
   RECEIVED_GIFT_VALUE: 'Gift coins received',
   RECEIVED_GIFT_COUNT: 'Gifts received',
   UNIQUE_GIFTERS: 'Different gifters',
@@ -2022,6 +2025,9 @@ const COND_LABEL: Record<string, string> = {
   UNIQUE_RECIPIENTS: 'Different people gifted',
   QUALIFIED_DAYS: 'Days that reached the target',
 }
+
+/** The value a freshly picked condition starts with: true for yes/no rules, 1 for numbers, nothing for sets. */
+const condDefaultValue = (s: { numeric: boolean; boolean?: boolean }): CondLeaf['value'] => (s.boolean ? true : s.numeric ? 1 : [])
 
 /** Values a set-valued condition can take: the real roles/modes, never free text. */
 function suggestionsFor(type: string, vocab: Vocab, userRoles: UserRole[]): { value: string; label: string }[] | null {
@@ -2142,7 +2148,7 @@ function NodeEditor({ vocab, userRoles, node, onChange, depth, onRemove }: { voc
             <option value="any">ANY of</option>
           </select>
           <span style={{ flex: 1 }} />
-          <Button size="sm" variant="ghost" onClick={() => setChildren([...children, { type: vocab.conditions[0].type, op: vocab.conditions[0].ops[0], window: 'period', value: 1 }])}>
+          <Button size="sm" variant="ghost" onClick={() => setChildren([...children, { type: vocab.conditions[0].type, op: vocab.conditions[0].ops[0], window: 'period', value: condDefaultValue(vocab.conditions[0]) }])}>
             + condition
           </Button>
           {depth < vocab.condition_limits.depth ? (
@@ -2171,7 +2177,7 @@ function NodeEditor({ vocab, userRoles, node, onChange, depth, onRemove }: { voc
         value={leaf.type}
         onChange={(e) => {
           const s = vocab.conditions.find((c) => c.type === e.target.value)!
-          onChange({ type: s.type, op: s.ops[0], window: s.windows[0], value: s.numeric ? 1 : [] })
+          onChange({ type: s.type, op: s.ops[0], window: s.windows[0], value: condDefaultValue(s) })
         }}
       >
         {vocab.conditions.map((c) => (
@@ -2180,14 +2186,21 @@ function NodeEditor({ vocab, userRoles, node, onChange, depth, onRemove }: { voc
           </option>
         ))}
       </select>
-      <select className="admin-context-select" value={leaf.op} onChange={(e) => onChange({ ...leaf, op: e.target.value, value: e.target.value === 'eq' && Array.isArray(leaf.value) ? (leaf.value as string[]).slice(0, 1) : leaf.value })}>
-        {spec.ops.map((o) => (
-          <option key={o} value={o}>
-            {OP_WORDS[o] || o}
-          </option>
-        ))}
-      </select>
-      {spec.numeric ? (
+      {spec.boolean ? (
+        // Yes/no rule: nothing to pick. The value is always true ("must be verified").
+        <span className="muted" style={{ fontSize: 12 }}>
+          must be approved — a reached reward stays blocked (not added) until the account’s face is verified
+        </span>
+      ) : (
+        <select className="admin-context-select" value={leaf.op} onChange={(e) => onChange({ ...leaf, op: e.target.value, value: e.target.value === 'eq' && Array.isArray(leaf.value) ? (leaf.value as string[]).slice(0, 1) : leaf.value })}>
+          {spec.ops.map((o) => (
+            <option key={o} value={o}>
+              {OP_WORDS[o] || o}
+            </option>
+          ))}
+        </select>
+      )}
+      {spec.boolean ? null : spec.numeric ? (
         <input className="admin-context-select" type="number" value={Number(leaf.value) || 0} onChange={(e) => onChange({ ...leaf, value: Number(e.target.value) || 0 })} />
       ) : suggestions ? (
         <MultiPick

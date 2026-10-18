@@ -467,6 +467,9 @@ class Copy(private val lang: String) {
         const val RewardsNotEligibleLimit = "rewards.not_eligible_limit"
         const val RewardsNotEligibleNone = "rewards.not_eligible_none"
         const val RewardsNotEligibleTime = "rewards.not_eligible_time"
+        const val RewardsNotEligibleFace = "rewards.not_eligible_face"
+        const val RewardsHudFaceNeeded = "rewards.hud_face_needed"
+        const val RewardsHudFaceNotAdded = "rewards.hud_face_not_added"
         const val RewardsHudNext = "rewards.hud_next"
         const val RewardsHudEarned = "rewards.hud_earned"
         const val RewardsToastAdded = "rewards.toast_added"
@@ -1752,6 +1755,9 @@ private val En = mapOf(
     Copy.RewardsNotEligibleLimit to "Reward limit reached for this period",
     Copy.RewardsNotEligibleNone to "No reward campaign is running",
     Copy.RewardsNotEligibleTime to "{t} more live time",
+    Copy.RewardsNotEligibleFace to "Face not verified — verify your face to receive rewards",
+    Copy.RewardsHudFaceNeeded to "Face not verified · rewards won't be added",
+    Copy.RewardsHudFaceNotAdded to "Face not verified · {amt} not added",
     Copy.RewardsHudNext to "{amt} in {t}",
     Copy.RewardsHudEarned to "{amt} earned",
     Copy.RewardsToastAdded to "+{amt} added · {b} → {a}",
@@ -2827,6 +2833,9 @@ private val Ar = mapOf(
     Copy.FaceCapture to "التقاط",
     Copy.FaceChecking to "جارٍ التحقق…",
     Copy.FaceOkVerified to "تم التحقق من الوجه",
+    Copy.RewardsNotEligibleFace to "الوجه غير موثّق — وثّق وجهك لتحصل على المكافآت",
+    Copy.RewardsHudFaceNeeded to "الوجه غير موثّق · لن تُضاف المكافآت",
+    Copy.RewardsHudFaceNotAdded to "الوجه غير موثّق · لم تُضف {amt}",
     Copy.FacePendingMsg to "تم الإرسال. سنؤكد قريبًا.",
     Copy.FaceReviewMsg to "طلب التحقق قيد المراجعة.",
     Copy.FaceDuplicateMsg to "هذا الوجه مسجل بالفعل في حساب آخر.",
@@ -3152,6 +3161,9 @@ private val Bn = mapOf(
     Copy.FaceCapture to "ছবি তুলুন",
     Copy.FaceChecking to "যাচাই হচ্ছে…",
     Copy.FaceOkVerified to "মুখ যাচাই সম্পন্ন",
+    Copy.RewardsNotEligibleFace to "মুখ যাচাই হয়নি — পুরস্কার পেতে মুখ যাচাই করুন",
+    Copy.RewardsHudFaceNeeded to "মুখ যাচাই হয়নি · পুরস্কার যোগ হবে না",
+    Copy.RewardsHudFaceNotAdded to "মুখ যাচাই হয়নি · {amt} যোগ হয়নি",
     Copy.FacePendingMsg to "জমা হয়েছে। শিগগিরই নিশ্চিত করা হবে।",
     Copy.FaceReviewMsg to "আপনার যাচাই পর্যালোচনাধীন।",
     Copy.FaceDuplicateMsg to "এই মুখ ইতিমধ্যে অন্য অ্যাকাউন্টে নিবন্ধিত।",
@@ -3530,6 +3542,9 @@ private val Fil = mapOf(
     Copy.FaceCapture to "Kunan",
     Copy.FaceChecking to "Bine-verify…",
     Copy.FaceOkVerified to "Na-verify ang mukha",
+    Copy.RewardsNotEligibleFace to "Hindi pa na-verify ang mukha — i-verify ang iyong mukha para makatanggap ng rewards",
+    Copy.RewardsHudFaceNeeded to "Hindi pa na-verify ang mukha · hindi maidadagdag ang rewards",
+    Copy.RewardsHudFaceNotAdded to "Hindi pa na-verify ang mukha · hindi naidagdag ang {amt}",
     Copy.FacePendingMsg to "Naipasa na. Kukumpirmahin namin kaagad.",
     Copy.FaceReviewMsg to "Sinusuri pa ang iyong verification.",
     Copy.FaceDuplicateMsg to "Nakarehistro na ang mukhang ito sa ibang account.",

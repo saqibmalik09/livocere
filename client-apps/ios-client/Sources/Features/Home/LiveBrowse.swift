@@ -287,29 +287,44 @@ private struct LiveCardView: View {
                     .clipShape(Capsule())
                     .padding(8 * scale)
                 }
-                .aspectRatio(3 / 4, contentMode: .fit)
+                // Square: the tall portrait frame pushed the listing to barely
+                // two cards a screen. Covers are still uploaded at 3:4 and are
+                // centre-cropped into this one.
+                .aspectRatio(1, contentMode: .fit)
 
-                VStack(alignment: .leading, spacing: 6 * scale) {
+                // Fixed footer height: a long handle or broadcast title used to
+                // wrap onto a second line and make one card taller than the one
+                // beside it, so a grid row looked ragged. Every card is now
+                // exactly as tall as every other.
+                VStack(alignment: .leading, spacing: 5 * scale) {
                     HStack(spacing: 6 * scale) {
-                        Circle().fill(color).frame(width: 26 * scale, height: 26 * scale)
+                        Circle().fill(color).frame(width: 24 * scale, height: 24 * scale)
                             .overlay(AppText(tile.initials, style: Type.labelBold, color: .white, sizeOverride: 10))
                         VStack(alignment: .leading, spacing: 0) {
                             AppText(tile.name, style: Type.labelBold, color: .white, sizeOverride: 12, lineLimit: 1)
-                            AppText(tile.host, style: Type.caption, color: Color.white.opacity(0.4), sizeOverride: 10)
+                            AppText(tile.host, style: Type.caption, color: Color.white.opacity(0.4), sizeOverride: 10, lineLimit: 1)
                         }
                     }
-                    HStack {
-                        AppText(tile.category, style: Type.caption, color: Color.white.opacity(0.5), sizeOverride: 10)
+                    HStack(spacing: 4 * scale) {
+                        // The title is whatever the host typed, so it truncates
+                        // in the free space: it can never grow past the card and
+                        // push the diamonds count out of sight.
+                        AppText(tile.category, style: Type.caption, color: Color.white.opacity(0.5), sizeOverride: 10, lineLimit: 1)
                             .padding(.horizontal, 7 * scale)
                             .padding(.vertical, 2 * scale)
                             .background(Color.white.opacity(0.07))
                             .clipShape(RoundedRectangle(cornerRadius: 6 * scale, style: .continuous))
-                        Spacer()
-                        AppText("💎", style: Type.caption, sizeOverride: 11)
-                        AppText(tile.diamonds, style: Type.labelBold, color: Color(rgb: 0xC4B5FD), sizeOverride: 10)
+                        Spacer(minLength: 0)
+                        HStack(spacing: 3 * scale) {
+                            AppText("💎", style: Type.caption, sizeOverride: 11)
+                            AppText(tile.diamonds, style: Type.labelBold, color: Color(rgb: 0xC4B5FD), sizeOverride: 10, lineLimit: 1)
+                        }
+                        .fixedSize()
+                        .layoutPriority(1)
                     }
                 }
-                .padding(10 * scale)
+                .frame(height: 54 * scale, alignment: .center)
+                .padding(.horizontal, 9 * scale)
             }
             .background(Color(rgb: 0x110C22))
             .overlay(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous).stroke(Color.white.opacity(0.06), lineWidth: 1))

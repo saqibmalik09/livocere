@@ -395,6 +395,7 @@ func serve() error {
 		Store: st, Blob: objects, Settings: cache, IDs: ids.Next,
 		SidecarURL: os.Getenv("FACE_SVC_URL"),
 		Workers:    envInt("FACE_WORKERS", 3),
+		OnVerified: rewardSvc.FaceVerified,
 	})
 	faceSvc.Run(workersCtx)
 

@@ -121,12 +121,33 @@ struct RewardEligibilityChip: View {
 /// The HUD line under the clock: "100 coins in 12:30" counting on the verified
 /// clock, or "100 coins earned" once the level is crossed and the ack is pending.
 func rewardHudText(_ el: RewardEligibility?, verifiedMs: Int64) -> String? {
-    guard let el, el.enabled, let n = el.next else { return nil }
+    guard let el, el.enabled else { return nil }
+    guard let n = el.next else { return faceBlockedHudText(el, verifiedMs: verifiedMs) }
     let amt = RewardFormat.amount(n.nextAsset, n.nextAmount)
     // Server remaining, advanced by what the room clock verified since that read.
     let remaining = n.remainingMs - max(0, verifiedMs - n.verifiedMs)
     if remaining <= 0 { return Copy.t(.rewardsHudEarned, ["amt": amt]) }
     return Copy.t(.rewardsHudNext, ["amt": amt, "t": RewardFormat.countdown(remaining)])
+}
+
+private extension RewardCampaignStatus {
+    /// Held back only by the FACE_VERIFIED rule (server reason or the failed leaf).
+    var blockedByFace: Bool {
+        !eligible && (reason == "FACE_NOT_VERIFIED" || conditions.contains { !$0.pass && $0.type == "FACE_VERIFIED" })
+    }
+}
+
+/// HUD line when nothing is eligible because the face is not verified: a
+/// warning before the level is reached, and "Face not verified · {amt} not
+/// added" once the time is complete (or the server already blocked the hour).
+/// Nil when face is not the reason, so every other case keeps its empty HUD.
+private func faceBlockedHudText(_ el: RewardEligibility, verifiedMs: Int64) -> String? {
+    guard let c = el.campaigns.filter({ $0.blockedByFace }).min(by: { $0.remainingMs < $1.remainingMs }) else { return nil }
+    let amt = RewardFormat.amount(c.nextAsset, c.nextAmount)
+    let gained = max(0, verifiedMs - c.verifiedMs)
+    let reached = c.pending.contains { $0.reason == "FACE_NOT_VERIFIED" } || (c.nextThresholdMs > 0 && c.remainingMs - gained <= 0)
+    if reached && c.nextAmount > 0 { return Copy.t(.rewardsHudFaceNotAdded, ["amt": amt]) }
+    return Copy.t(.rewardsHudFaceNeeded)
 }
 
 /// One reward landing, over the host's picture: amount, status, and the balance move.
@@ -168,10 +189,12 @@ struct RewardToastView: View {
 func notEligibleWhy(_ c: RewardCampaignStatus?) -> String {
     guard let c else { return Copy.t(.rewardsNotEligibleNone) }
     if let failed = c.conditions.first(where: { !$0.pass }) {
+        if failed.type == "FACE_VERIFIED" { return Copy.t(.rewardsNotEligibleFace) }
         return Copy.t(.rewardsNotEligibleNeed, ["which": failedConditionWhich(failed)])
     }
     switch c.reason {
     case "ROLE_NOT_ALLOWED", "MODE_NOT_ALLOWED": return Copy.t(.rewardsNotEligibleRole)
+    case "FACE_NOT_VERIFIED": return Copy.t(.rewardsNotEligibleFace)
     case "USER_ROLE": return Copy.t(.rewardsNotEligibleNeed, ["which": "platform role"])
     case "TIME_NOT_REACHED": return Copy.t(.rewardsNotEligibleTime, ["t": RewardFormat.short(max(0, c.remainingMs))])
     case "MAX_TOTAL", "MAX_PER_DAY", "MAX_PER_WEEK", "MAX_PER_MONTH", "MIN_INTERVAL": return Copy.t(.rewardsNotEligibleLimit)
@@ -190,6 +213,7 @@ func failedConditionWhich(_ c: RewardCondition) -> String {
         case "LIVE_MODE": return "live type"
         case "SESSION_TIME": return "session live time"
         case "ACCOUNT_AGE": return "account age (days)"
+        case "FACE_VERIFIED": return "face verification"
         case "RECEIVED_GIFT_VALUE": return "gift value received"
         case "RECEIVED_GIFT_COUNT": return "gifts received"
         case "UNIQUE_GIFTERS": return "different gifters"

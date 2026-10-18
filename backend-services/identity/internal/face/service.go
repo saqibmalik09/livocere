@@ -54,17 +54,22 @@ type Deps struct {
 	// SidecarURL is the local xani-face base URL (FACE_SVC_URL).
 	SidecarURL string
 	Workers    int
+	// OnVerified runs after an identity becomes verified (engine or
+	// operator). Optional; the live-rewards engine uses it to re-judge a
+	// FACE_VERIFIED rule without waiting for its sweep.
+	OnVerified func(ctx context.Context, userID int64)
 }
 
 // Service is the face-verification engine.
 type Service struct {
-	st       *store.Store
-	blob     blob.Store
-	settings *settings.Cache
-	ids      func() int64
-	sidecar  *sidecarClient
-	queue    chan job
-	workers  int
+	st         *store.Store
+	blob       blob.Store
+	settings   *settings.Cache
+	ids        func() int64
+	sidecar    *sidecarClient
+	queue      chan job
+	workers    int
+	onVerified func(ctx context.Context, userID int64)
 
 	mu      sync.Mutex
 	waiters map[int64]chan store.FaceAttempt // attempt id → verdict
@@ -95,6 +100,14 @@ func New(d Deps) *Service {
 		queue:   make(chan job, queueSize),
 		workers: workers,
 		waiters: make(map[int64]chan store.FaceAttempt),
+		onVerified: d.OnVerified,
+	}
+}
+
+// verified fans the "now verified" fact out to the optional listener.
+func (s *Service) verified(ctx context.Context, userID int64) {
+	if s.onVerified != nil {
+		s.onVerified(ctx, userID)
 	}
 }
 
@@ -447,6 +460,8 @@ func (s *Service) work(j job) {
 	if err := s.st.SetFaceStatus(ctx, j.userID, status, 0, a.Matches); err != nil {
 		slog.Error("face: status set failed", "err", err)
 		a.Outcome, a.Reason = "error", "status write failed"
+	} else if status == store.FaceVerifiedS {
+		s.verified(ctx, j.userID)
 	}
 	finish()
 }
@@ -494,6 +509,7 @@ func (s *Service) Approve(ctx context.Context, adminID, userID int64, force bool
 	if err := s.st.SetFaceStatus(ctx, userID, store.FaceVerifiedS, adminID, matches); err != nil {
 		return store.FaceIdentity{}, err
 	}
+	s.verified(ctx, userID)
 	return s.st.GetFaceIdentity(ctx, userID)
 }
 

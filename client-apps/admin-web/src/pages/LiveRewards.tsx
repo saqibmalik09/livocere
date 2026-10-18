@@ -236,6 +236,7 @@ const REASON_TEXT: Record<string, string> = {
   QUALIFIED_DAYS_NOT_MET: 'Not enough qualifying days yet',
   ACCOUNT_AGE: 'Account is too new',
   USER_ROLE: 'User does not hold a required platform role',
+  FACE_NOT_VERIFIED: 'Face not verified — the reward is not added until the account’s face verification is approved',
   CONDITION_FAILED: 'A condition is not met',
   MAX_TOTAL: 'Reached the maximum rewards for this period',
   MAX_PER_DAY: 'Reached the daily maximum',
@@ -282,6 +283,7 @@ const COND_NAME: Record<string, string> = {
   LIVE_MODE: 'Live type',
   USER_ROLE: 'Platform role',
   ACCOUNT_AGE: 'Account age (days)',
+  FACE_VERIFIED: 'Face verification',
   RECEIVED_GIFT_VALUE: 'Gift value received',
   RECEIVED_GIFT_COUNT: 'Gifts received',
   UNIQUE_GIFTERS: 'Different gifters',
@@ -295,6 +297,7 @@ const condValue = (type: string, v: unknown): string => {
   if (Array.isArray(v)) return v.map((x) => condValue(type, x)).join(', ')
   if (v === null || v === undefined || v === '') return '—'
   if (type === 'SESSION_TIME' && typeof v === 'number') return fmtMs(v, { seconds: false })
+  if (type === 'FACE_VERIFIED') return v === true || v === 'true' ? 'verified' : 'not verified'
   return String(v)
 }
 

@@ -109,6 +109,7 @@ enum CopyKey: String {
     case rewardsCompletedAt, rewardsAddedAt, rewardsBalance, rewardsRequired, rewardsVerified, rewardsDay, rewardsRole, rewardsTimeline, rewardsDetail
     case rewardsNoRewardsDay, rewardsDayNote, rewardsOff, rewardsEligible, rewardsEligibleNext, rewardsEligibleDone, rewardsNotEligible
     case rewardsNotEligibleRole, rewardsNotEligibleCondition, rewardsNotEligibleNeed, rewardsNotEligibleLimit, rewardsNotEligibleNone, rewardsNotEligibleTime, rewardsHudNext, rewardsHudEarned
+    case rewardsNotEligibleFace, rewardsHudFaceNeeded, rewardsHudFaceNotAdded
     case rewardsToastAdded, rewardsToastClaimable, rewardsToastPending, rewardsCohost, rewardsHost, rewardsRetry
     case rolesTitle, rolesTabMine, rolesTabRequests, rolesTabApprovals, rolesMineEmpty
     case rolesJoinTitle, rolesJoinHint, rolesCodePlaceholder, rolesCodeOwner, rolesPickRole, rolesNotePlaceholder
@@ -400,6 +401,8 @@ private let En: [CopyKey: String] = [
     .rewardsNotEligibleRole: "Your role isn't included in this campaign", .rewardsNotEligibleCondition: "A campaign condition isn't met yet",
     .rewardsNotEligibleNeed: "Need {which}", .rewardsNotEligibleTime: "{t} more live time",
     .rewardsNotEligibleLimit: "Reward limit reached for this period", .rewardsNotEligibleNone: "No reward campaign is running",
+    .rewardsNotEligibleFace: "Face not verified — verify your face to receive rewards",
+    .rewardsHudFaceNeeded: "Face not verified · rewards won't be added", .rewardsHudFaceNotAdded: "Face not verified · {amt} not added",
     .rewardsHudNext: "{amt} in {t}", .rewardsHudEarned: "{amt} earned", .rewardsToastAdded: "+{amt} added · {b} → {a}",
     .rewardsToastClaimable: "+{amt} ready to claim", .rewardsToastPending: "{amt} reached · checking", .rewardsCohost: "Co-host", .rewardsHost: "Host",
     .rewardsRetry: "Retry",
@@ -441,6 +444,8 @@ private let Zh: [CopyKey: String] = [
     .profileStatus: "活在当下", .profileBio: "创作者 · 舞者 · 追梦人",
     .profileSave: "保存", .featureUnavailable: "该功能暂时不可用。",
     .youHandle: "@you_{wordmark}",
+    .rewardsNotEligibleFace: "人脸未认证 — 完成人脸认证后才能获得奖励",
+    .rewardsHudFaceNeeded: "人脸未认证 · 奖励不会发放", .rewardsHudFaceNotAdded: "人脸未认证 · {amt} 未发放",
 ]
 
 private let Ar: [CopyKey: String] = [
@@ -457,6 +462,8 @@ private let Ar: [CopyKey: String] = [
     .profileStatus: "أعيش اللحظة", .profileBio: "صانع محتوى · راقص · حالم",
     .profileSave: "حفظ", .featureUnavailable: "هذا القسم غير متاح مؤقتًا.",
     .youHandle: "@you_{wordmark}",
+    .rewardsNotEligibleFace: "الوجه غير موثّق — وثّق وجهك لتحصل على المكافآت",
+    .rewardsHudFaceNeeded: "الوجه غير موثّق · لن تُضاف المكافآت", .rewardsHudFaceNotAdded: "الوجه غير موثّق · لم تُضف {amt}",
 ]
 
 private let Ru: [CopyKey: String] = [
@@ -473,6 +480,8 @@ private let Ru: [CopyKey: String] = [
     .profileStatus: "Живу моментом", .profileBio: "Автор · Танцор · Мечтатель",
     .profileSave: "Сохранить", .featureUnavailable: "Раздел временно недоступен.",
     .youHandle: "@you_{wordmark}",
+    .rewardsNotEligibleFace: "Лицо не подтверждено — пройдите проверку лица, чтобы получать награды",
+    .rewardsHudFaceNeeded: "Лицо не подтверждено · награды не будут начислены", .rewardsHudFaceNotAdded: "Лицо не подтверждено · {amt} не начислено",
 ]
 
 private let Ur: [CopyKey: String] = [
@@ -489,6 +498,8 @@ private let Ur: [CopyKey: String] = [
     .profileStatus: "لمحے میں جی رہا ہوں", .profileBio: "کریٹر · ڈانسر · خواب دیکھنے والا",
     .profileSave: "محفوظ", .featureUnavailable: "یہ حصہ عارضی طور پر دستیاب نہیں۔",
     .youHandle: "@you_{wordmark}",
+    .rewardsNotEligibleFace: "چہرے کی تصدیق نہیں ہوئی — انعامات کے لیے اپنے چہرے کی تصدیق کریں",
+    .rewardsHudFaceNeeded: "چہرے کی تصدیق نہیں ہوئی · انعامات شامل نہیں ہوں گے", .rewardsHudFaceNotAdded: "چہرے کی تصدیق نہیں ہوئی · {amt} شامل نہیں ہوا",
 ]
 
 private let Hi: [CopyKey: String] = [
@@ -505,6 +516,8 @@ private let Hi: [CopyKey: String] = [
     .profileStatus: "पल में जी रहा हूँ", .profileBio: "क्रिएटर · डांसर · सपने देखने वाला",
     .profileSave: "सेव", .featureUnavailable: "यह भाग अभी उपलब्ध नहीं है।",
     .youHandle: "@you_{wordmark}",
+    .rewardsNotEligibleFace: "चेहरा सत्यापित नहीं — इनाम पाने के लिए अपना चेहरा सत्यापित करें",
+    .rewardsHudFaceNeeded: "चेहरा सत्यापित नहीं · इनाम नहीं जोड़े जाएँगे", .rewardsHudFaceNotAdded: "चेहरा सत्यापित नहीं · {amt} नहीं जोड़ा गया",
 ]
 
 private let Fr: [CopyKey: String] = [
@@ -523,6 +536,8 @@ private let Fr: [CopyKey: String] = [
     .profileStatus: "Je vis l’instant", .profileBio: "Créateur · Danseur · Rêveur",
     .profileSave: "Enregistrer", .featureUnavailable: "Cette section est temporairement indisponible.",
     .youHandle: "@you_{wordmark}",
+    .rewardsNotEligibleFace: "Visage non vérifié — vérifiez votre visage pour recevoir des récompenses",
+    .rewardsHudFaceNeeded: "Visage non vérifié · les récompenses ne seront pas ajoutées", .rewardsHudFaceNotAdded: "Visage non vérifié · {amt} non ajouté",
 ]
 
 private let Nl: [CopyKey: String] = [
@@ -539,4 +554,6 @@ private let Nl: [CopyKey: String] = [
     .profileStatus: "Leef het moment", .profileBio: "Maker · Danser · Dromer",
     .profileSave: "Bewaar", .featureUnavailable: "Dit onderdeel is tijdelijk niet beschikbaar.",
     .youHandle: "@you_{wordmark}",
+    .rewardsNotEligibleFace: "Gezicht niet geverifieerd — verifieer je gezicht om beloningen te ontvangen",
+    .rewardsHudFaceNeeded: "Gezicht niet geverifieerd · beloningen worden niet toegevoegd", .rewardsHudFaceNotAdded: "Gezicht niet geverifieerd · {amt} niet toegevoegd",
 ]

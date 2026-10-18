@@ -1,6 +1,7 @@
 package rewards
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -440,6 +441,68 @@ func TestConditionTreeValidation(t *testing.T) {
 	}
 	if n, err := parseConditions(json.RawMessage(`{}`)); err != nil || n != nil {
 		t.Fatal("empty object = no conditions")
+	}
+}
+
+// FACE_VERIFIED is a yes/no rule: value true (JSON or string) parses, it
+// wakes on the face dirty bit only, and anything but true is rejected.
+func TestFaceVerifiedCondition(t *testing.T) {
+	for _, raw := range []string{
+		`{"type":"FACE_VERIFIED","op":"eq","value":true}`,
+		`{"type":"FACE_VERIFIED","op":"eq","value":"true"}`,
+	} {
+		n, err := parseConditions(json.RawMessage(raw))
+		if err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+		if n.Type != CondFaceVerified || len(n.Values) != 1 || n.Values[0] != "true" {
+			t.Fatalf("%s parsed as %+v", raw, n)
+		}
+		if n.dirtyMask() != DirtyFace {
+			t.Fatalf("dirty mask %b, want face only", n.dirtyMask())
+		}
+	}
+	for _, raw := range []string{
+		`{"type":"FACE_VERIFIED","op":"eq","value":false}`,
+		`{"type":"FACE_VERIFIED","op":"eq","value":"no"}`,
+		`{"type":"FACE_VERIFIED","op":"gte","value":true}`,
+		`{"type":"FACE_VERIFIED","op":"eq","window":"current_day","value":true}`,
+	} {
+		if _, err := parseConditions(json.RawMessage(raw)); err == nil {
+			t.Errorf("must reject %s", raw)
+		}
+	}
+	// Leaf judgement reads the cached snapshot status: verified passes,
+	// every other status (and no record) blocks with FACE_NOT_VERIFIED.
+	n, _ := parseConditions(json.RawMessage(`{"type":"FACE_VERIFIED","op":"eq","value":true}`))
+	for _, c := range []struct {
+		status int16
+		pass   bool
+	}{{store.FaceVerifiedS, true}, {store.FacePending, false}, {store.FaceReview, false}, {store.FaceRejected, false}, {0, false}} {
+		cs := &ConditionSnapshot{face: c.status, faceOK: true}
+		ok, trail, reason, err := n.evaluate(evalInput{ctx: context.Background(), cs: cs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok != c.pass {
+			t.Fatalf("status %d: pass=%v", c.status, ok)
+		}
+		if !c.pass && (reason != ReasonFaceNotVerified || trail[0].Reason != ReasonFaceNotVerified) {
+			t.Fatalf("status %d: reason %q", c.status, reason)
+		}
+		if trail[0].Actual != c.pass || trail[0].Required != true {
+			t.Fatalf("status %d: trail %+v", c.status, trail[0])
+		}
+	}
+	// The dashboard vocabulary advertises it as a boolean rule.
+	found := false
+	for _, ct := range ConditionTypes() {
+		if ct["type"] == CondFaceVerified {
+			found = ct["boolean"] == true && !ct["numeric"].(bool)
+		}
+	}
+	if !found {
+		t.Fatal("FACE_VERIFIED missing from ConditionTypes or not flagged boolean")
 	}
 }
 

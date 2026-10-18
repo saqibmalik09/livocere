@@ -100,6 +100,24 @@ func parseCondNode(raw json.RawMessage, depth int, groups, leaves *int) (*condNo
 		return nil, fmt.Errorf("%s needs window_n for a rolling window", j.Type)
 	}
 	n := &condNode{Type: j.Type, Op: j.Op, Window: win, WindowN: j.WindowN}
+	if spec.flag {
+		// A yes/no rule: the only meaningful value is true ("must have it").
+		// Accepted as JSON true or the string "true" so a hand-written policy
+		// and the editor's output both parse.
+		var b bool
+		var s string
+		if err := json.Unmarshal(j.Value, &b); err != nil {
+			if err := json.Unmarshal(j.Value, &s); err != nil || s != "true" {
+				return nil, fmt.Errorf("%s needs the value true", j.Type)
+			}
+			b = true
+		}
+		if !b {
+			return nil, fmt.Errorf("%s needs the value true", j.Type)
+		}
+		n.Values = []string{"true"}
+		return n, nil
+	}
 	if spec.numeric {
 		var f float64
 		if err := json.Unmarshal(j.Value, &f); err != nil || f < 0 {
@@ -253,6 +271,10 @@ type ConditionSnapshot struct {
 	rolesOK       bool
 	created       time.Time
 	hasUser       bool
+	// face: the account's face-identity status (store.FaceVerifiedS = approved),
+	// read once per evaluation and only when a FACE_VERIFIED rule asks.
+	face   int16
+	faceOK bool
 }
 
 type giftWindow struct {
@@ -418,6 +440,22 @@ func (c *ConditionSnapshot) receivedDiamonds(ctx context.Context, per Period) (i
 	return n, nil
 }
 
+// faceVerified reports whether the account's face identity is approved —
+// the same account-level status the face dashboard and the client's
+// "face_verified" flag read (face_identities.status). One primary-key read,
+// cached for the evaluation. Pending, in-review, duplicate, rejected and
+// never-submitted all count as not verified.
+func (c *ConditionSnapshot) faceVerified(ctx context.Context) (bool, error) {
+	if !c.faceOK {
+		st, err := c.st.FaceStatus(ctx, c.userID)
+		if err != nil {
+			return false, err
+		}
+		c.face, c.faceOK = st, true
+	}
+	return c.face == store.FaceVerifiedS, nil
+}
+
 func (c *ConditionSnapshot) accountCreated(ctx context.Context) (time.Time, error) {
 	if c.hasUser {
 		return c.created, nil
@@ -535,6 +573,12 @@ func evalLeaf(in evalInput, n *condNode) (LeafState, error) {
 		}
 		days := in.cs.asOf.Sub(created).Hours() / 24
 		num(float64(int64(days)))
+	case CondFaceVerified:
+		ok, err := in.cs.faceVerified(in.ctx)
+		if err != nil {
+			return st, err
+		}
+		st.Required, st.Actual, st.Pass = true, ok, ok
 	case CondQualifiedDays:
 		per := in.per
 		switch n.Window {

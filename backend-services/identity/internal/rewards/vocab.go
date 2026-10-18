@@ -164,6 +164,7 @@ const (
 	ReasonQualifiedDaysNotMet = "QUALIFIED_DAYS_NOT_MET"
 	ReasonAccountAge          = "ACCOUNT_AGE"
 	ReasonUserRole            = "USER_ROLE"
+	ReasonFaceNotVerified     = "FACE_NOT_VERIFIED" // the rule needs an approved face identity and the account has none
 	ReasonConditionFailed     = "CONDITION_FAILED"
 	ReasonMaxTotal            = "MAX_TOTAL"
 	ReasonMaxPerDay           = "MAX_PER_DAY"
@@ -200,6 +201,7 @@ const (
 	CondLiveMode         = "LIVE_MODE"
 	CondUserRole         = "USER_ROLE"
 	CondAccountAge       = "ACCOUNT_AGE"
+	CondFaceVerified     = "FACE_VERIFIED" // the account's face identity is approved (face_identities.status = verified)
 	CondReceivedValue    = "RECEIVED_GIFT_VALUE"
 	CondReceivedCount    = "RECEIVED_GIFT_COUNT"
 	CondUniqueGifters    = "UNIQUE_GIFTERS"
@@ -235,7 +237,8 @@ const (
 	DirtyRole          = 1 << 2
 	DirtyPolicy        = 1 << 3
 	DirtyTime          = 1 << 4
-	DirtyAll           = DirtyGiftsReceived | DirtyGiftsSent | DirtyRole | DirtyPolicy | DirtyTime
+	DirtyFace          = 1 << 5 // face identity approved (mirrored by store.RewardDirtyFace; raised by Service.FaceVerified)
+	DirtyAll           = DirtyGiftsReceived | DirtyGiftsSent | DirtyRole | DirtyPolicy | DirtyTime | DirtyFace
 )
 
 // condSpec is the registry row for one condition type.
@@ -244,6 +247,7 @@ type condSpec struct {
 	windows    []string
 	dirty      int
 	numeric    bool // value is a number
+	flag       bool // value is the boolean true: "the account must have this"
 	reason     string
 	needsGifts bool
 }
@@ -254,6 +258,7 @@ var condRegistry = map[string]condSpec{
 	CondLiveMode:         {ops: []string{OpIn, OpEq}, windows: []string{WinPeriod}, dirty: DirtyTime, reason: ReasonModeNotAllowed},
 	CondUserRole:         {ops: []string{OpIn, OpEq}, windows: []string{WinPeriod}, dirty: DirtyRole, reason: ReasonUserRole},
 	CondAccountAge:       {ops: []string{OpGte, OpLte}, windows: []string{WinPeriod}, dirty: DirtyTime, numeric: true, reason: ReasonAccountAge},
+	CondFaceVerified:     {ops: []string{OpEq}, windows: []string{WinPeriod}, dirty: DirtyFace, flag: true, reason: ReasonFaceNotVerified},
 	CondReceivedValue:    {ops: []string{OpGte, OpLte}, windows: allGiftWindows, dirty: DirtyGiftsReceived, numeric: true, reason: ReasonGiftValueNotMet, needsGifts: true},
 	CondReceivedCount:    {ops: []string{OpGte, OpLte}, windows: allGiftWindows, dirty: DirtyGiftsReceived, numeric: true, reason: ReasonGiftCountNotMet, needsGifts: true},
 	CondUniqueGifters:    {ops: []string{OpGte}, windows: allGiftWindows, dirty: DirtyGiftsReceived, numeric: true, reason: ReasonUniqueGiftersNotMet, needsGifts: true},
@@ -268,9 +273,9 @@ var allGiftWindows = []string{WinPeriod, WinCurrentDay, WinCalendarWeek, WinCale
 // ConditionTypes lists the registry for the dashboard editor.
 func ConditionTypes() []map[string]any {
 	out := make([]map[string]any, 0, len(condRegistry))
-	for _, t := range []string{CondSessionTime, CondLiveRole, CondLiveMode, CondUserRole, CondAccountAge, CondReceivedValue, CondReceivedCount, CondUniqueGifters, CondSentValue, CondSentCount, CondUniqueRecipients, CondQualifiedDays} {
+	for _, t := range []string{CondSessionTime, CondLiveRole, CondLiveMode, CondUserRole, CondAccountAge, CondFaceVerified, CondReceivedValue, CondReceivedCount, CondUniqueGifters, CondSentValue, CondSentCount, CondUniqueRecipients, CondQualifiedDays} {
 		sp := condRegistry[t]
-		out = append(out, map[string]any{"type": t, "ops": sp.ops, "windows": sp.windows, "numeric": sp.numeric})
+		out = append(out, map[string]any{"type": t, "ops": sp.ops, "windows": sp.windows, "numeric": sp.numeric, "boolean": sp.flag})
 	}
 	return out
 }

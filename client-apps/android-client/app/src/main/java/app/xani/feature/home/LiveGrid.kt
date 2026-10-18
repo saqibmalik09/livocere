@@ -487,10 +487,10 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
         Box(
             Modifier
                 .fillMaxWidth()
-                // 15:16 is the 3:4 frame 20% shorter, so more of the listing
-                // fits on screen. Covers are still uploaded at 3:4 and are
+                // Square: the tall portrait frame pushed the listing to barely
+                // two cards a screen. Covers are still uploaded at 3:4 and are
                 // centre-cropped into this one by ContentScale.Crop.
-                .aspectRatio(15f / 16f)
+                .aspectRatio(1f)
                 .drawWithCache {
                     val brush = Brush.linearGradient(
                         colors = listOf(color, Color(0xFF0A0514)),
@@ -594,17 +594,27 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                 }
             }
         }
-        Column(Modifier.padding(rdp(10))) {
+        // Fixed footer height: a long handle or broadcast title used to wrap
+        // onto a second line and make one card taller than the one beside it,
+        // so a grid row looked ragged. Every card is now exactly as tall as
+        // every other, whatever the host's name, handle or title.
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .height(rdp(54))
+                .padding(horizontal = rdp(9)),
+            verticalArrangement = Arrangement.Center,
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(rdp(6)),
             ) {
                 if (tile.avatarUrl.isNotEmpty()) {
-                    PersonAvatar(tile.hostId, tile.name, tile.avatarUrl, rdp(26))
+                    PersonAvatar(tile.hostId, tile.name, tile.avatarUrl, rdp(24))
                 } else {
                     Box(
                         Modifier
-                            .size(rdp(26))
+                            .size(rdp(24))
                             .clip(CircleShape)
                             .background(color),
                         contentAlignment = Alignment.Center,
@@ -612,7 +622,7 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                         XaniText(tile.initials, Type.LabelBold, color = Color.White, fontSizeOverride = 10f)
                     }
                 }
-                Column {
+                Column(Modifier.weight(1f)) {
                     XaniText(
                         tile.name,
                         Type.LabelBold,
@@ -621,27 +631,46 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
-                    XaniText(tile.host, Type.Caption, color = Color.White.copy(alpha = 0.4f), fontSizeOverride = 10f)
+                    XaniText(
+                        tile.host,
+                        Type.Caption,
+                        color = Color.White.copy(alpha = 0.4f),
+                        fontSizeOverride = 10f,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
                 }
             }
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(top = rdp(6)),
+                    .padding(top = rdp(5)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(rdp(6)))
-                        .background(Color.White.copy(alpha = 0.07f))
-                        .padding(horizontal = rdp(7), vertical = rdp(2)),
-                ) {
-                    XaniText(tile.category, Type.Caption, color = Color.White.copy(alpha = 0.5f), fontSizeOverride = 10f)
+                // The title is whatever the host typed, so it takes the free
+                // space and truncates there: it can never grow past the card
+                // and push the diamonds count out of sight.
+                Box(Modifier.weight(1f)) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(rdp(6)))
+                            .background(Color.White.copy(alpha = 0.07f))
+                            .padding(horizontal = rdp(7), vertical = rdp(2)),
+                    ) {
+                        XaniText(
+                            tile.category,
+                            Type.Caption,
+                            color = Color.White.copy(alpha = 0.5f),
+                            fontSizeOverride = 10f,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(rdp(4)))
                 XaniText("💎", Type.Caption, fontSizeOverride = 11f)
                 Spacer(Modifier.width(rdp(3)))
-                XaniText(tile.diamonds, Type.LabelBold, color = Color(0xFFC4B5FD), fontSizeOverride = 10f)
+                XaniText(tile.diamonds, Type.LabelBold, color = Color(0xFFC4B5FD), fontSizeOverride = 10f, maxLines = 1)
             }
         }
     }
