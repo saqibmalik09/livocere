@@ -1007,6 +1007,15 @@ class Copy(private val lang: String) {
         const val FacePendingMsg = "face.pending_msg"
         const val FaceReviewMsg = "face.review_msg"
         const val FaceDuplicateMsg = "face.duplicate_msg"
+        // Status screen's friendlier wording for the duplicate state: explains
+        // the per-face account limit and that re-verifying re-checks it.
+        const val FaceDuplicateRetryHint = "face.duplicate_retry_hint"
+        const val FaceRecheckCta = "face.recheck_cta"
+        // Dynamic duplicate wording when the server sent the live numbers:
+        // {limit} allowed per face, {used} taken, {remaining} free.
+        const val FaceDuplicateLimitHint = "face.duplicate_limit_hint"
+        const val FaceDuplicateFullHint = "face.duplicate_full_hint"
+        const val FaceStatusCanRetry = "face.status_can_retry"
         const val FaceMismatchMsg = "face.mismatch_msg"
         const val FaceSpoofMsg = "face.spoof_msg"
         const val FaceQualityMsg = "face.quality_msg"
@@ -2307,6 +2316,8 @@ private val En = mapOf(
     Copy.FaceDuplicateMsg to "This face is already registered to another account.",
     Copy.FaceDuplicateRetryHint to "A face can verify a limited number of accounts, and that limit was reached when you last tried. If the limit now allows your account, verify again and it will be re-checked.",
     Copy.FaceRecheckCta to "Verify again",
+    Copy.FaceDuplicateLimitHint to "Accounts allowed per face: {limit}. This face is already used by {used} account(s), so {remaining} more can be verified. You can verify this account now.",
+    Copy.FaceDuplicateFullHint to "Accounts allowed per face: {limit}, and this face already verifies {used} account(s). No more accounts can be verified with this face.",
     Copy.FaceMismatchMsg to "This doesn't match the face verified on this account.",
     Copy.FaceSpoofMsg to "Liveness check failed. Use your real face in good light.",
     Copy.FaceQualityMsg to "Image quality too low. Try again with better light.",
@@ -2320,6 +2331,9 @@ private val En = mapOf(
     Copy.FaceStatusNone to "Not verified",
     Copy.FaceStatusPending to "Pending confirmation",
     Copy.FaceStatusReview to "Under review",
+    Copy.FaceStatusDuplicate to "Account limit reached",
+    Copy.FaceStatusRejected to "Not approved",
+    Copy.FaceStatusCanRetry to "Verification available",
     Copy.FaceStatusOff to "Not available right now",
     Copy.FaceStandaloneIntro to "Verify your face once to get the verified badge on your profile. The same check covers any role or reward that needs a verified face.",
     Copy.FaceVerifiedHint to "Your face is verified. The badge shows on your profile and every role or reward that needs it is covered.",
@@ -2860,6 +2874,10 @@ private val Ar = mapOf(
     Copy.FacePendingMsg to "تم الإرسال. سنؤكد قريبًا.",
     Copy.FaceReviewMsg to "طلب التحقق قيد المراجعة.",
     Copy.FaceDuplicateMsg to "هذا الوجه مسجل بالفعل في حساب آخر.",
+    Copy.FaceDuplicateRetryHint to "يمكن للوجه الواحد توثيق عدد محدود من الحسابات، وقد اكتمل هذا الحد عند آخر محاولة. إذا أصبح الحد يسمح بحسابك الآن، فوثّق مرة أخرى وسيُعاد الفحص.",
+    Copy.FaceRecheckCta to "التحقق مرة أخرى",
+    Copy.FaceDuplicateLimitHint to "عدد الحسابات المسموح به لكل وجه: {limit}. هذا الوجه مستخدم بالفعل في {used} حساب، ويتبقى {remaining}. يمكنك توثيق هذا الحساب الآن.",
+    Copy.FaceDuplicateFullHint to "عدد الحسابات المسموح به لكل وجه: {limit}، وهذا الوجه موثّق بالفعل في {used} حساب. لا يمكن توثيق حسابات أخرى بهذا الوجه.",
     Copy.FaceMismatchMsg to "هذا لا يطابق الوجه الموثق في هذا الحساب.",
     Copy.FaceSpoofMsg to "فشل فحص الحيوية. استخدم وجهك الحقيقي في إضاءة جيدة.",
     Copy.FaceQualityMsg to "جودة الصورة منخفضة جدًا. حاول مجددًا بإضاءة أفضل.",
@@ -2873,7 +2891,8 @@ private val Ar = mapOf(
     Copy.FaceStatusNone to "غير موثّق",
     Copy.FaceStatusPending to "بانتظار التأكيد",
     Copy.FaceStatusReview to "قيد المراجعة",
-    Copy.FaceStatusDuplicate to "مرتبط بحساب آخر",
+    Copy.FaceStatusDuplicate to "تم بلوغ حد الحسابات",
+    Copy.FaceStatusCanRetry to "التوثيق متاح",
     Copy.FaceStatusRejected to "لم تتم الموافقة",
     Copy.FaceStatusOff to "غير متاح حاليًا",
     Copy.FaceStandaloneIntro to "وثّق وجهك مرة واحدة لتحصل على شارة التوثيق في ملفك. الفحص نفسه يغطي أي دور أو مكافأة تتطلب وجهًا موثّقًا.",
@@ -3198,6 +3217,10 @@ private val Bn = mapOf(
     Copy.FacePendingMsg to "জমা হয়েছে। শিগগিরই নিশ্চিত করা হবে।",
     Copy.FaceReviewMsg to "আপনার যাচাই পর্যালোচনাধীন।",
     Copy.FaceDuplicateMsg to "এই মুখ ইতিমধ্যে অন্য অ্যাকাউন্টে নিবন্ধিত।",
+    Copy.FaceDuplicateRetryHint to "একটি মুখ দিয়ে সীমিত সংখ্যক অ্যাকাউন্ট যাচাই করা যায়, এবং শেষ চেষ্টায় সেই সীমা পূর্ণ ছিল। সীমা এখন আপনার অ্যাকাউন্টের অনুমতি দিলে আবার যাচাই করুন — পুনরায় পরীক্ষা করা হবে।",
+    Copy.FaceRecheckCta to "আবার যাচাই করুন",
+    Copy.FaceDuplicateLimitHint to "প্রতি মুখে অনুমোদিত অ্যাকাউন্ট: {limit}টি। এই মুখ ইতিমধ্যে {used}টি অ্যাকাউন্টে ব্যবহৃত, আরও {remaining}টি যাচাই করা যাবে। আপনি এখন এই অ্যাকাউন্ট যাচাই করতে পারেন।",
+    Copy.FaceDuplicateFullHint to "প্রতি মুখে অনুমোদিত অ্যাকাউন্ট: {limit}টি, এবং এই মুখ ইতিমধ্যে {used}টি অ্যাকাউন্ট যাচাই করেছে। এই মুখ দিয়ে আর কোনো অ্যাকাউন্ট যাচাই করা যাবে না।",
     Copy.FaceMismatchMsg to "এটি এই অ্যাকাউন্টের যাচাইকৃত মুখের সাথে মেলে না।",
     Copy.FaceSpoofMsg to "লাইভনেস পরীক্ষা ব্যর্থ। ভালো আলোতে আসল মুখ ব্যবহার করুন।",
     Copy.FaceQualityMsg to "ছবির মান খুব কম। ভালো আলোতে আবার চেষ্টা করুন।",
@@ -3211,7 +3234,8 @@ private val Bn = mapOf(
     Copy.FaceStatusNone to "যাচাই হয়নি",
     Copy.FaceStatusPending to "নিশ্চিতকরণ বাকি",
     Copy.FaceStatusReview to "পর্যালোচনাধীন",
-    Copy.FaceStatusDuplicate to "অন্য অ্যাকাউন্টের সাথে যুক্ত",
+    Copy.FaceStatusDuplicate to "অ্যাকাউন্ট সীমা পূর্ণ",
+    Copy.FaceStatusCanRetry to "যাচাই করা সম্ভব",
     Copy.FaceStatusRejected to "অনুমোদিত হয়নি",
     Copy.FaceStatusOff to "এখন উপলব্ধ নয়",
     Copy.FaceStandaloneIntro to "প্রোফাইলে যাচাইকৃত ব্যাজ পেতে একবার মুখ যাচাই করুন। একই যাচাই যেকোনো ভূমিকা বা পুরস্কারের জন্য প্রযোজ্য যেখানে যাচাইকৃত মুখ প্রয়োজন।",
@@ -3589,6 +3613,10 @@ private val Fil = mapOf(
     Copy.FacePendingMsg to "Naipasa na. Kukumpirmahin namin kaagad.",
     Copy.FaceReviewMsg to "Sinusuri pa ang iyong verification.",
     Copy.FaceDuplicateMsg to "Nakarehistro na ang mukhang ito sa ibang account.",
+    Copy.FaceDuplicateRetryHint to "Limitado ang bilang ng account na puwedeng i-verify ng isang mukha, at naabot ang limit noong huli kang sumubok. Kung papayagan na ng limit ang account mo, mag-verify ulit at ire-recheck ito.",
+    Copy.FaceRecheckCta to "I-verify ulit",
+    Copy.FaceDuplicateLimitHint to "Accounts na pinapayagan bawat mukha: {limit}. Ginagamit na ng {used} account ang mukhang ito, kaya {remaining} pa ang puwedeng i-verify. Puwede mo nang i-verify ang account na ito.",
+    Copy.FaceDuplicateFullHint to "Accounts na pinapayagan bawat mukha: {limit}, at na-verify na ng mukhang ito ang {used} account. Wala nang ibang account na puwedeng i-verify gamit ang mukhang ito.",
     Copy.FaceMismatchMsg to "Hindi ito tugma sa na-verify na mukha ng account na ito.",
     Copy.FaceSpoofMsg to "Nabigo ang liveness check. Gamitin ang totoong mukha sa maliwanag na lugar.",
     Copy.FaceQualityMsg to "Masyadong mababa ang kalidad ng larawan. Subukan ulit sa mas maliwanag.",
@@ -3602,9 +3630,8 @@ private val Fil = mapOf(
     Copy.FaceStatusNone to "Hindi pa na-verify",
     Copy.FaceStatusPending to "Naghihintay ng kumpirmasyon",
     Copy.FaceStatusReview to "Sinusuri",
-    Copy.FaceStatusDuplicate to "Naka-link sa ibang account",
-    Copy.FaceStatusRejected to "Hindi inaprubahan",
-    Copy.FaceStatusOff to "Hindi available ngayon",
+    Copy.FaceStatusDuplicate to "Naabot na ang limit ng account",
+    Copy.FaceStatusCanRetry to "Puwede nang mag-verify",
     Copy.FaceStatusRejected to "Hindi inaprubahan",
     Copy.FaceStatusOff to "Hindi available ngayon",
     Copy.FaceStandaloneIntro to "I-verify ang iyong mukha nang isang beses para makuha ang verified badge sa iyong profile. Sakop din nito ang anumang role o reward na nangangailangan ng verified na mukha.",

@@ -123,25 +123,33 @@ internal fun FaceStatusScreen(copy: Copy, onBack: () -> Unit) {
 private fun FaceStatusBody(copy: Copy, s: FaceStatusData, onVerify: () -> Unit) {
     val verified = s.faceVerified || s.status == "verified"
     val (label, tint) = faceStatusLabel(copy, s)
+    // Duplicate verdicts come with the live numbers (limit/used/remaining,
+    // limit > 0 marks them present). A retry is offered only when a slot is
+    // actually free — the verdict is a snapshot of the cap at submission
+    // time, so after an admin raises the cap the re-check can succeed; at a
+    // full cap the button would only reproduce the same verdict and confuse.
+    val dupNumbers = s.status == "duplicate" && s.accountsLimit > 0
+    val dupRetry = s.status == "duplicate" && (!dupNumbers || s.accountsRemaining > 0)
     val hint = when {
         verified -> copy.t(Copy.FaceVerifiedHint)
         !s.enabled -> copy.t(Copy.FaceOffHint)
         s.status == "pending" -> copy.t(Copy.FacePendingMsg)
         s.status == "review" -> copy.t(Copy.FaceReviewMsg)
-        // Duplicate gets the limit explanation, not the blunt "registered to
-        // another account": the state is retryable here (the admin may have
-        // raised the per-face account limit) and the wording must say so.
+        dupNumbers -> copy.t(
+            if (s.accountsRemaining > 0) Copy.FaceDuplicateLimitHint else Copy.FaceDuplicateFullHint,
+            "limit" to "${s.accountsLimit}",
+            "used" to "${s.accountsUsed}",
+            "remaining" to "${s.accountsRemaining}",
+        )
+        // Older server without the numbers: the generic limit explanation.
         s.status == "duplicate" -> copy.t(Copy.FaceDuplicateRetryHint)
         s.status == "rejected" -> copy.t(Copy.FaceRejectedHint)
         else -> copy.t(Copy.FaceStandaloneIntro)
     }
     // A capture can be (re)submitted whenever the engine is on, the account
-    // is not verified and no decision is mid-flight. "duplicate" stays
-    // retryable on purpose: the verdict is a snapshot of the accounts-per-face
-    // cap at submission time, so when an admin raises the cap the user retries
-    // and the engine re-counts — nothing re-judges stored statuses by itself.
+    // is not verified and no decision is mid-flight.
     val canVerify = s.enabled && !verified &&
-        (s.status == "none" || s.status == "rejected" || s.status == "duplicate" || s.status.isEmpty())
+        (s.status == "none" || s.status == "rejected" || dupRetry || s.status.isEmpty())
     val shape = RoundedCornerShape(rdp(14))
     Column(
         Modifier
@@ -207,6 +215,10 @@ internal fun faceStatusLabel(copy: Copy, s: FaceStatusData): Pair<String, Color>
     s.faceVerified || s.status == "verified" -> copy.t(Copy.FaceOkVerified) to ProfileTokens.Ok
     s.status == "pending" -> copy.t(Copy.FaceStatusPending) to ProfileTokens.Accent
     s.status == "review" -> copy.t(Copy.FaceStatusReview) to ProfileTokens.Accent
+    // A duplicate verdict with a free slot (the cap was raised since) must
+    // not shout "limit reached" — it invites the user to verify instead.
+    s.status == "duplicate" && s.accountsLimit > 0 && s.accountsRemaining > 0 ->
+        copy.t(Copy.FaceStatusCanRetry) to ProfileTokens.Accent
     s.status == "duplicate" -> copy.t(Copy.FaceStatusDuplicate) to ProfileTokens.Danger
     s.status == "rejected" -> copy.t(Copy.FaceStatusRejected) to ProfileTokens.Danger
     !s.enabled -> copy.t(Copy.FaceStatusOff) to ProfileTokens.Sub

@@ -284,6 +284,14 @@ type StatusView struct {
 	Enabled      bool   `json:"enabled"`
 	Status       string `json:"status"` // none|pending|verified|review|duplicate|rejected
 	FaceVerified bool   `json:"face_verified"`
+	// The numbers behind a "duplicate" verdict, filled only in that state
+	// (AccountsLimit > 0 marks them present): the per-face account cap, how
+	// many accounts already use this face, and how many slots remain. The
+	// client renders "limit X, used Y, remaining Z" and offers a re-check
+	// only when a slot is actually free — e.g. after an admin raised the cap.
+	AccountsLimit     int `json:"accounts_limit,omitempty"`
+	AccountsUsed      int `json:"accounts_used,omitempty"`
+	AccountsRemaining int `json:"accounts_remaining,omitempty"`
 }
 
 // Status answers the client's "where do I stand" read.
@@ -295,6 +303,25 @@ func (s *Service) Status(ctx context.Context, userID int64) (StatusView, error) 
 	}
 	v.Status = statusLabel(st)
 	v.FaceVerified = st == store.FaceVerifiedS
+	if st == store.FaceDuplicate {
+		// One extra pgvector search, only for accounts stuck on duplicate —
+		// the verdict is a snapshot of the cap at submission time, so the
+		// live count is what tells the user whether retrying can work.
+		limit := s.maxAccountsPerFace()
+		if neighbors, err := s.st.SearchFaceNeighborsOf(ctx, userID, topK); err == nil {
+			used := 0
+			for _, m := range neighbors {
+				if m.Score >= s.matchThreshold() {
+					used++
+				}
+			}
+			remaining := limit - used
+			if remaining < 0 {
+				remaining = 0
+			}
+			v.AccountsLimit, v.AccountsUsed, v.AccountsRemaining = limit, used, remaining
+		}
+	}
 	return v, nil
 }
 

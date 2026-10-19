@@ -111,12 +111,26 @@ data class FaceVerifyData(
 }
 
 @Immutable
-data class FaceStatusData(val enabled: Boolean, val status: String, val faceVerified: Boolean) {
+data class FaceStatusData(
+    val enabled: Boolean,
+    val status: String,
+    val faceVerified: Boolean,
+    // Filled only when status == "duplicate" (accountsLimit > 0 marks them
+    // present): the per-face account cap, how many accounts already use this
+    // face, and how many slots remain. Remaining > 0 means a re-check can
+    // succeed (e.g. an admin raised the cap since the verdict).
+    val accountsLimit: Int = 0,
+    val accountsUsed: Int = 0,
+    val accountsRemaining: Int = 0,
+) {
     companion object {
         fun from(json: JSONObject) = FaceStatusData(
             enabled = json.bool("enabled"),
             status = json.str("status"),
             faceVerified = json.bool("face_verified"),
+            accountsLimit = json.int("accounts_limit"),
+            accountsUsed = json.int("accounts_used"),
+            accountsRemaining = json.int("accounts_remaining"),
         )
     }
 }
