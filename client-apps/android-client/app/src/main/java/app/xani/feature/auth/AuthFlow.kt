@@ -156,9 +156,8 @@ fun AuthFlow(
             onBack = { route = AuthRoute.Choice },
             onHelp = { help = HelpRoute.Faq.name },
             onSubmit = { form ->
-                controller.signUp(context, form) { email ->
-                    otpDestination = maskDestination(email)
-                    route = AuthRoute.VerifyOtp
+                controller.signUp(context, form) {
+                    enterApp()
                 }
             },
         )

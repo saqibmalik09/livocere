@@ -88,7 +88,7 @@ class AuthController(private val scope: CoroutineScope) {
      * account is the single easiest place to lose them, and the value is correctable
      * later from the profile.
      */
-    fun signUp(context: Context, form: SignUpForm, onDone: (createdEmail: String) -> Unit) {
+    fun signUp(context: Context, form: SignUpForm, onDone: () -> Unit) {
         run {
             val country = DialCountries.deviceIso(context)
             val response = Xani.auth.signUpWithEmail(
@@ -102,7 +102,7 @@ class AuthController(private val scope: CoroutineScope) {
                 Xani.session.adopt(session)
                 codeDestination = maskDestination(form.email)
                 resendSeconds = 60
-                onDone(form.email.trim())
+                onDone()
             }
         }
     }

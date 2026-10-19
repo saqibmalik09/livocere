@@ -55,7 +55,7 @@ export function SettingsSellersPage() {
     setError('')
     setControls(r.data.controls || [])
     setValues(r.data.values || {})
-    if (rr.ok) setRoles((rr.data.items || []).filter((x) => x.status === 2 && x.id !== 1))
+    if (rr.ok) setRoles((rr.data.items || []).filter((x) => x.status === 2))
   }, [])
 
   useEffect(() => {

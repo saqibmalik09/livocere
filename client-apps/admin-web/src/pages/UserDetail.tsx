@@ -187,6 +187,20 @@ export function UserDetailPage() {
               <span className="status-pill off">Not set</span>
             )}
           </dd>
+          <dt className="muted">Current roles</dt>
+          <dd style={{ margin: 0 }}>
+            {(data.roles || []).length ? (
+              <div className="chip-row" style={{ margin: 0 }}>
+                {data.roles.map((r) => (
+                  <span key={`${r.role_slug}-${r.scope_type}`} className="chip">
+                    {r.role_name || r.role_slug}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              '—'
+            )}
+          </dd>
           <dt className="muted">Referred by</dt>
           <dd style={{ margin: 0 }}>
             {data.referred_by ? (
