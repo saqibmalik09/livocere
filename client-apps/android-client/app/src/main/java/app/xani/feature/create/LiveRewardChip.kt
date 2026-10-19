@@ -107,7 +107,13 @@ internal fun RewardEligibilityChip(copy: Copy, el: RewardEligibility?) {
 internal fun rewardHudText(copy: Copy, el: RewardEligibility?, verifiedMs: Long): String? {
     el ?: return null
     if (!el.enabled) return null
-    val next = el.next ?: return faceBlockedHudText(copy, el, verifiedMs)
+    val next = el.next ?: run {
+        faceBlockedHudText(copy, el, verifiedMs)?.let { return it }
+        // Nothing to earn right now: say why (cap reached, level not unlocked,
+        // group off, …) instead of going silent — the host asked the screen.
+        val bad = el.campaigns.firstOrNull { !it.eligible } ?: return null
+        return copy.t(Copy.RewardsNotEligible) + " · " + notEligibleWhy(copy, bad)
+    }
     val amt = "${next.nextAmount} ${next.nextAsset}"
     // Progress is measured on the server's period total, not this session:
     // remaining = next threshold − verified so far in the period, advanced
@@ -210,9 +216,24 @@ private fun notEligibleWhy(copy: Copy, c: RewardCampaignStatus?): String {
         "FACE_NOT_VERIFIED" -> copy.t(Copy.RewardsNotEligibleFace)
         "USER_ROLE" -> copy.t(Copy.RewardsNotEligibleNeed, "which" to "platform role")
         "TIME_NOT_REACHED" -> copy.t(Copy.RewardsNotEligibleTime, "t" to fmtShort(c.remainingMs.coerceAtLeast(0L)))
-        "MAX_TOTAL", "MAX_PER_DAY", "MAX_PER_WEEK", "MAX_PER_MONTH", "MIN_INTERVAL" -> copy.t(Copy.RewardsNotEligibleLimit)
+        "MAX_TOTAL", "MAX_PER_DAY", "MAX_PER_WEEK", "MAX_PER_MONTH", "MIN_INTERVAL",
+        "TIER_MAX_HOURS", "LEVEL_MAX_TOTAL", "LEVEL_MAX_PER_DAY", "LEVEL_MAX_PER_WEEK", "LEVEL_MAX_PER_MONTH",
+        -> copy.t(Copy.RewardsNotEligibleLimit)
+        // Gift-level ladder: no tier reached yet / the paying group is off.
+        "RATE_NOT_UNLOCKED" -> copy.t(Copy.RewardsNotEligibleUnlock)
+        "LADDER_OFF" -> copy.t(Copy.RewardsNotEligibleOff)
+        "MIN_SESSION_NOT_MET" -> copy.t(Copy.RewardsNotEligibleNeed, "which" to "a longer single live session")
+        "ACCOUNT_AGE" -> copy.t(Copy.RewardsNotEligibleNeed, "which" to "account age")
+        "GIFT_VALUE_NOT_MET" -> copy.t(Copy.RewardsNotEligibleNeed, "which" to "more gift value received")
+        "GIFT_COUNT_NOT_MET" -> copy.t(Copy.RewardsNotEligibleNeed, "which" to "more gifts received")
+        "UNIQUE_GIFTERS_NOT_MET" -> copy.t(Copy.RewardsNotEligibleNeed, "which" to "more different gifters")
+        "SENT_NOT_MET" -> copy.t(Copy.RewardsNotEligibleNeed, "which" to "more gifts sent")
+        "QUALIFIED_DAYS_NOT_MET" -> copy.t(Copy.RewardsNotEligibleNeed, "which" to "more qualifying days")
+        "LEVEL_SCHEDULE" -> copy.t(Copy.RewardsNotEligibleNeed, "which" to "a scheduled day for this level")
+        "LEVEL_PREVIOUS_UNPAID" -> copy.t(Copy.RewardsNotEligibleNeed, "which" to "the previous level first")
         "POLICY_DISABLED", "" -> copy.t(Copy.RewardsNotEligibleNone)
-        else -> copy.t(Copy.RewardsNotEligibleCondition)
+        // Never a mystery: an unmapped code still names itself.
+        else -> copy.t(Copy.RewardsNotEligibleNeed, "which" to c.reason.lowercase().replace('_', ' '))
     }
 }
 

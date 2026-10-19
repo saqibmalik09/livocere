@@ -183,6 +183,12 @@ data class ProfileSnapshot(
      * number always changes when the balance does.
      */
     val coinsValue: Long,
+    /**
+     * Exact diamonds for screens that show the owner's total live (the host's
+     * own broadcast counter): moves with every wallet event, including live-time
+     * rewards, where the compact string may not.
+     */
+    val diamondsValue: Long = 0L,
     val usernameCooldownDays: Int,
     /** Gifting rungs the owner has reached; null = none yet (nothing drawn). */
     val senderLevel: LevelData? = null,
@@ -573,6 +579,7 @@ object ProfileStore {
                 beans = compact(data.balance.beans),
                 balanceCoins = compact(data.balance.coins),
                 coinsValue = data.balance.coins,
+                diamondsValue = data.balance.diamonds,
                 usernameCooldownDays = data.usernameCooldownDays,
                 followers = compact(data.followers.toLong()),
                 following = compact(data.following.toLong()),
@@ -639,6 +646,7 @@ object ProfileStore {
                 beans = compact(balance.beans),
                 balanceCoins = compact(balance.coins),
                 coinsValue = balance.coins,
+                diamondsValue = balance.diamonds,
             )
         }
     }

@@ -468,6 +468,8 @@ class Copy(private val lang: String) {
         const val RewardsNotEligibleNone = "rewards.not_eligible_none"
         const val RewardsNotEligibleTime = "rewards.not_eligible_time"
         const val RewardsNotEligibleFace = "rewards.not_eligible_face"
+        const val RewardsNotEligibleUnlock = "rewards.not_eligible_unlock"
+        const val RewardsNotEligibleOff = "rewards.not_eligible_off"
         const val RewardsHudFaceNeeded = "rewards.hud_face_needed"
         const val RewardsHudFaceNotAdded = "rewards.hud_face_not_added"
         const val RewardsHudNext = "rewards.hud_next"
@@ -1776,6 +1778,8 @@ private val En = mapOf(
     Copy.RewardsNotEligibleNone to "No reward campaign is running",
     Copy.RewardsNotEligibleTime to "{t} more live time",
     Copy.RewardsNotEligibleFace to "Face not verified — verify your face to receive rewards",
+    Copy.RewardsNotEligibleUnlock to "No level unlocked yet — receive more diamonds in gifts to unlock an hourly rate",
+    Copy.RewardsNotEligibleOff to "This reward is switched off right now",
     Copy.RewardsHudFaceNeeded to "Face not verified · rewards won't be added",
     Copy.RewardsHudFaceNotAdded to "Face not verified · {amt} not added",
     Copy.RewardsHudNext to "{amt} in {t}",

@@ -81,6 +81,9 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    // The day-list request failed on the last load: the groups on screen are
+    // stale (or empty), so never dress the gap up as "no rewards".
+    var histFailed by remember { mutableStateOf(false) }
     var key by remember { mutableIntStateOf(0) }
     var detailId by remember { mutableStateOf(0L) }
     var toast by remember { mutableStateOf("") }
@@ -88,7 +91,12 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
     // One coroutine per (range, filter, refresh): header and first page together.
     LaunchedEffect(range, filter, key) {
         loading = true
-        val home = Xani.rewards.me(range)
+        var home = Xani.rewards.me(range)
+        if (home.value == null) {
+            // One quick retry: a phone changing networks drops single requests.
+            delay(1_200)
+            home = Xani.rewards.me(range)
+        }
         val h = home.value
         if (h == null) {
             error = home.message
@@ -102,17 +110,21 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
         error = ""
         // "All" is keyset-paged with no date bound; the others are bounded by the range.
         val bounded = range != "all"
-        val hist = Xani.rewards.history(
-            from = if (bounded) h.summary.from else "",
-            to = if (bounded) h.summary.to else "",
-            status = filter,
-        )
+        val histFrom = if (bounded) h.summary.from else ""
+        val histTo = if (bounded) h.summary.to else ""
+        var hist = Xani.rewards.history(from = histFrom, to = histTo, status = filter)
+        if (hist.value == null) {
+            delay(1_200)
+            hist = Xani.rewards.history(from = histFrom, to = histTo, status = filter)
+        }
         val g = hist.value
         if (g != null) {
             groups = g.days
             cursor = g.cursor
+            histFailed = false
         } else {
             error = hist.message
+            histFailed = true
         }
         loading = false
     }
@@ -177,10 +189,13 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
     // Days = every day with a reward row ∪ every day with live time but no
     // reward (so a host sees "you were live 20m, no level reached" rather than
     // a hole). Newest first; the filter hides live-only days.
-    val days = remember(groups, summary, filter) {
+    val days = remember(groups, summary, filter, histFailed) {
         val byDay = LinkedHashMap<String, DayCard>()
         for (g in groups) byDay[g.day] = DayCard(g.day, g.label, g.liveMs, g.totals, g.rewards)
-        if (filter.isEmpty()) {
+        // When the day list failed to load, don't build day cards from the
+        // header alone: they would show a "+total" with "no reward reached"
+        // under it. The error row + retry says what actually happened.
+        if (filter.isEmpty() && !histFailed) {
             for (d in summary.days) {
                 val cur = byDay[d.day]
                 if (cur == null) byDay[d.day] = DayCard(d.day, d.label, d.liveMs, d.added, emptyList())
@@ -289,7 +304,7 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
                     }
                     Spacer(Modifier.height(rdp(8)))
                 }
-                if (!loading && days.isEmpty()) {
+                if (!loading && days.isEmpty() && error.isEmpty()) {
                     item(key = "empty") {
                         XaniText(
                             copy.t(if (range == "all" && filter.isEmpty()) Copy.RewardsEmpty else Copy.RewardsEmptyRange),

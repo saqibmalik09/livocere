@@ -109,6 +109,7 @@ import app.xani.feature.gift.rememberGiftOverlayState
 import app.xani.feature.home.LiveShare
 import app.xani.feature.inbox.CameraPreview
 import app.xani.feature.main.GamesMark
+import app.xani.feature.profile.ProfileStore
 import app.xani.feature.social.NameBadge
 import app.xani.i18n.Copy
 import app.xani.ui.brand.LocalBrand
@@ -258,6 +259,10 @@ internal fun CreateLiveRoom(
     // reward lands and every minute), the countdown beside the clock derived
     // from the same verified figure the clock shows, and the landing toast.
     val onAir = !over && (live?.roomId ?: 0L) > 0L
+    // The host's total diamonds (wallet): every gift split and live-time reward
+    // moves it through the wallet event, so the broadcast counter and the
+    // profile always say the same number.
+    val me by ProfileStore.state.collectAsState()
     val rewardEl = rememberRewardEligibility(isVideo = config.isVideo, live = onAir)
     val rewardLine = if (onAir) rewardHudText(copy, rewardEl, elapsed * 1000L) else null
     val rewardToast = rememberRewardToasts(live = onAir)
@@ -442,8 +447,10 @@ internal fun CreateLiveRoom(
                 Modifier.fillMaxWidth().padding(horizontal = rdp(14)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Diamonds credited to the host after the gift split — never the
-                // senders' coin total. Tapping opens the live's gift record.
+                // The host's total diamonds — the profile wallet's number, moved
+                // live by every gift split and live-time reward (never below the
+                // room's own gift counter, so it can't read 0 mid-gift before
+                // the wallet frame lands). Tapping opens the live's gift record.
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(rdp(14)))
@@ -455,7 +462,10 @@ internal fun CreateLiveRoom(
                 ) {
                     XaniText("💎", Type.Label, fontSizeOverride = 11f)
                     Spacer(Modifier.width(rdp(5)))
-                    XaniText(formatCoins(live?.roomDiamonds ?: 0L), Type.LabelBold, color = Color(0xFF7C3AED), fontSizeOverride = 11f)
+                    XaniText(
+                        formatCoins(maxOf(me.diamondsValue, live?.roomDiamonds ?: 0L)),
+                        Type.LabelBold, color = Color(0xFF7C3AED), fontSizeOverride = 11f,
+                    )
                 }
                 // Hearts the room has tapped so far.
                 val likes = live?.likes ?: 0L
