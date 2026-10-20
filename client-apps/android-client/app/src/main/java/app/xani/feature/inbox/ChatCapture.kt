@@ -93,7 +93,6 @@ import app.xani.core.lens.LensCaps
 import app.xani.core.lens.LensController
 import app.xani.core.lens.LensEngine
 import app.xani.core.media.ImageLoader
-import app.xani.core.net.ContactSync
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -1637,10 +1636,9 @@ fun ContactPickSheet(
     val contactPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         allowed = ok
         if (ok) {
-            // The contacts permission is the real consent gate: once it is
-            // granted here, the full address book syncs to the server in the
-            // background for friend matching, whether or not Find friends is on.
-            ContactSync.syncNow()
+            // Chat contact-share only needs to read contacts locally so the user
+            // can pick one to attach to a message. No server upload here — that
+            // is handled by the Find friends flow, which has its own consent.
             scope.launch { people = withContext(Dispatchers.IO) { loadDeviceContacts(context) } }
         }
     }

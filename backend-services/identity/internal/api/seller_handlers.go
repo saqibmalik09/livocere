@@ -71,7 +71,7 @@ var sellerControls = []sellerControl{
 	{Key: "sellers.bonus_bps", Name: "bonus_bps", Kind: "int", Def: 0, Min: 0, Max: 5000,
 		Label: "Upline bonus (bps)", Help: "Bonus minted to the seller's upline on each send (100 = 1%). 0 = no bonus."},
 	{Key: "sellers.request_mode", Name: "request_mode", Kind: "enum", Def: "screenshot",
-		Enum: []string{"screenshot", "optional", "contact", "list"},
+		Enum:  []string{"screenshot", "optional", "contact", "list"},
 		Label: "Request mode", Help: "screenshot = in-app requests with required proof · optional = proof optional · contact = show contact details only · list = just list seller names."},
 	{Key: "sellers.list_show_whatsapp", Name: "list_show_whatsapp", Kind: "bool", Def: true,
 		Label: "List shows WhatsApp", Help: "Show each seller's WhatsApp number in the in-app list."},
@@ -451,7 +451,7 @@ func (h *handlers) performSellerSend(ctx context.Context, cfg sellerCfg, prof st
 		}
 		if !allowed {
 			return store.SellerTransfer{}, store.Balance{}, false,
-				httpx.E(http.StatusForbidden, "receiver_not_allowed", "You cannot send to that account.")
+				httpx.E(http.StatusForbidden, "receiver_not_allowed", "This account cannot receive seller top-ups because its current role is not allowed. Ask an admin to add this user's role in Seller settings → Allowed receiver roles, or leave that setting empty to allow everyone.")
 		}
 	}
 
@@ -578,8 +578,8 @@ func (h *handlers) sellerMe(w http.ResponseWriter, r *http.Request, p principal)
 		"is_seller":       true,
 		"sellers_enabled": enabled,
 		"active":          prof.Active,
-		"can_send":  prof.Active && p.Grants.CanSlug(permSellersSend, store.ScopeGlobal, 0),
-		"whatsapp":  prof.Whatsapp, "account_no": prof.AccountNo,
+		"can_send":        prof.Active && p.Grants.CanSlug(permSellersSend, store.ScopeGlobal, 0),
+		"whatsapp":        prof.Whatsapp, "account_no": prof.AccountNo,
 		"min_send": minSend, "max_send": maxSend, "max_per_user_day": cfg.MaxPerUserDay,
 		"fee_bps": cfg.FeeBps, "bonus_bps": cfg.BonusBps,
 		"debit_currency": cfg.DebitCurrency, "credit_currency": cfg.CreditCurrency,
