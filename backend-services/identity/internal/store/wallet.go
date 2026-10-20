@@ -41,6 +41,10 @@ const (
 	// WalletSellerBonus the optional upline bonus a send mints.
 	WalletSellerFee   int16 = 15
 	WalletSellerBonus int16 = 16
+	// WalletCommission is a role-commission payout (platform-funded extra on
+	// a downline's gift earnings; refs "comm:{period_id}" for direct credit
+	// and auto-claim, "commclaim:{claim_id}" for user claims).
+	WalletCommission int16 = 17
 )
 
 // Balance is the wallet row clients render.

@@ -26,6 +26,7 @@ import (
 	"xani.dev/identity/internal/broadcast"
 	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/chat"
+	"xani.dev/identity/internal/commission"
 	"xani.dev/identity/internal/config"
 	"xani.dev/identity/internal/contacts"
 	"xani.dev/identity/internal/face"
@@ -40,10 +41,10 @@ import (
 	"xani.dev/identity/internal/migrations"
 	"xani.dev/identity/internal/notify"
 	"xani.dev/identity/internal/profile"
-	"xani.dev/identity/internal/rewards"
-	"xani.dev/identity/internal/roles"
 	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/refdata"
+	"xani.dev/identity/internal/rewards"
+	"xani.dev/identity/internal/roles"
 	"xani.dev/identity/internal/settings"
 	"xani.dev/identity/internal/store"
 	"xani.dev/identity/internal/stories"
@@ -417,6 +418,15 @@ func serve() error {
 		MediaBase: cfg.Media.PublicBase,
 	}
 
+	// Role commission: platform-funded tiered share of downline gift
+	// diamonds for admin-selected roles. Periods settle when they close;
+	// every write is idempotent, so the workers re-run safely.
+	commissionSvc := commission.New(commission.Deps{
+		Store: st, IDs: ids.Next, Time: timeSvc, Wallets: profiles,
+		Notifier: &rewards.HubNotifier{Store: st, Hub: hub, FCM: pushes, IDs: ids.Next},
+	})
+	go commissionSvc.Run(workersCtx)
+
 	// Find friends: privacy-preserving contact matching (hashes only). The
 	// one-time backfill of existing accounts' own-number hashes runs in the
 	// background so phones registered before this deploy become discoverable
@@ -434,6 +444,7 @@ func serve() error {
 			Faces:          faceSvc,
 			Rewards:        rewardSvc,
 			Gifting:        giftSvc,
+			Commission:     commissionSvc,
 			Contacts:       contactsSvc,
 			Legacy:         legacySvc,
 			ReconnectGrace: time.Duration(rtc.ReconnectGraceSec) * time.Second,

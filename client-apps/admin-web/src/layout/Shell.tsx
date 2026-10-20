@@ -111,6 +111,7 @@ const NAV: NavEntry[] = [
       { to: '/withdrawals', label: 'Withdrawals', perm: 'finance.manage_withdrawals' },
       { to: '/payment-methods', label: 'Payment methods', perm: 'finance.manage_withdrawals' },
       { to: '/dollar-rates', label: 'Dollar rates', perm: 'finance.manage_coin_rates' },
+      { to: '/settings/commission', label: 'Role commissions', perm: 'commission.manage' },
     ],
   },
   {

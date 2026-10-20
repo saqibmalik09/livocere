@@ -1,0 +1,182 @@
+// Package commission pays users holding admin-selected roles a tiered
+// percentage of the gift diamonds their downline hosts receive each period.
+// The money is platform-funded extra: the host's own earnings are never
+// touched. Amounts are decided once, when a period closes, against the
+// program's tiers as they stand at that moment; the finalized snapshot is
+// immutable, so later policy edits never rewrite history.
+package commission
+
+import (
+	"context"
+	"log/slog"
+	"strconv"
+	"sync"
+	"time"
+
+	"xani.dev/identity/internal/livetime"
+	"xani.dev/identity/internal/store"
+)
+
+// Wallets receives balance changes after commit so open surfaces update.
+type Wallets interface {
+	BalanceMoved(userID int64, b store.Balance)
+}
+
+// Notifier tells a user their commission is ready (best effort, post-commit).
+type Notifier interface {
+	Push(ctx context.Context, userID int64, title, body string, params map[string]string, tag string) error
+	Notice(ctx context.Context, userID int64, id int64, title, body string, refID int64) error
+}
+
+// Deps wires the service.
+type Deps struct {
+	Store    *store.Store
+	IDs      func() int64
+	Time     *livetime.Service
+	Wallets  Wallets
+	Notifier Notifier
+}
+
+// Service is the commission engine.
+type Service struct {
+	st       *store.Store
+	ids      func() int64
+	time     *livetime.Service
+	wallets  Wallets
+	notifier Notifier
+}
+
+// New builds the service.
+func New(d Deps) *Service {
+	return &Service{st: d.Store, ids: d.IDs, time: d.Time, wallets: d.Wallets, notifier: d.Notifier}
+}
+
+// Calendar is the Live Time business calendar; commission periods follow the
+// same day labels gifting facts are written on.
+func (s *Service) Calendar() livetime.Calendar { return s.time.Calendar() }
+
+// Run starts the workers and blocks until ctx is done. The finalizer is
+// idempotent (snapshots insert ON CONFLICT DO NOTHING, the program-period
+// marker is written last), so a crash anywhere re-runs safely.
+func (s *Service) Run(ctx context.Context) {
+	var wg sync.WaitGroup
+	run := func(name string, every time.Duration, fn func(context.Context)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			t := time.NewTicker(every)
+			defer t.Stop()
+			fn(ctx) // once at boot: catch up anything missed while down
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					fn(ctx)
+				}
+			}
+		}()
+		_ = name
+	}
+	run("finalize", 15*time.Minute, s.finalizeTick)
+	run("autoclaim", time.Hour, s.autoClaimTick)
+	run("expire", 10*time.Minute, s.expireTick)
+	wg.Wait()
+}
+
+// period is one commission window in business-day labels (inclusive bounds).
+type period struct {
+	Key      string
+	From, To livetime.Day
+}
+
+func monthKey(d livetime.Day) string {
+	m := livetime.MonthOf(d)
+	return "m:" + strconv.Itoa(m.Y) + "-" + pad2(m.M)
+}
+
+func pad2(n int) string {
+	if n < 10 {
+		return "0" + strconv.Itoa(n)
+	}
+	return strconv.Itoa(n)
+}
+
+// currentPeriod is the window containing `day`, clipped at `day` on the
+// right so live estimates sum only what already happened.
+func (s *Service) currentPeriod(kind string, day livetime.Day) period {
+	cal := s.Calendar()
+	switch kind {
+	case "day":
+		return period{Key: "d:" + day.String(), From: day, To: day}
+	case "week":
+		w := cal.WeekOf(day)
+		return period{Key: "w:" + w.String(), From: w, To: day}
+	default: // month
+		return period{Key: monthKey(day), From: livetime.MonthOf(day), To: day}
+	}
+}
+
+// currentPeriodEnd is the last label of the window containing `day`.
+func (s *Service) currentPeriodEnd(kind string, day livetime.Day) livetime.Day {
+	cal := s.Calendar()
+	switch kind {
+	case "day":
+		return day
+	case "week":
+		return cal.WeekOf(day).AddDays(6)
+	default:
+		return livetime.NextMonth(livetime.MonthOf(day)).Prev()
+	}
+}
+
+// prevPeriod is the most recently closed window before the one containing
+// `day` — the one the finalizer settles.
+func (s *Service) prevPeriod(kind string, day livetime.Day) period {
+	cal := s.Calendar()
+	switch kind {
+	case "day":
+		d := day.Prev()
+		return period{Key: "d:" + d.String(), From: d, To: d}
+	case "week":
+		w := cal.WeekOf(day).AddDays(-7)
+		return period{Key: "w:" + w.String(), From: w, To: w.AddDays(6)}
+	default:
+		prev := livetime.MonthOf(day).Prev() // last day of previous month
+		return period{Key: monthKey(prev), From: livetime.MonthOf(prev), To: prev}
+	}
+}
+
+// rateFor picks the tier a host's period diamonds fall in. Bounds are
+// inclusive; MaxDiamonds 0 is open-ended; below every tier pays nothing.
+func rateFor(tiers []store.CommissionTier, diamonds int64) int {
+	for _, t := range tiers {
+		if diamonds >= t.MinDiamonds && (t.MaxDiamonds == 0 || diamonds <= t.MaxDiamonds) {
+			return t.RateBps
+		}
+	}
+	return 0
+}
+
+// nextTierMin is the smallest tier floor above `diamonds` (0 = already at
+// the top, or no tiers) — the target the app's progress bar climbs to.
+func nextTierMin(tiers []store.CommissionTier, diamonds int64) int64 {
+	for _, t := range tiers {
+		if t.MinDiamonds > diamonds {
+			return t.MinDiamonds
+		}
+	}
+	return 0
+}
+
+func commissionOf(diamonds int64, bps int) int64 {
+	return diamonds * int64(bps) / 10_000
+}
+
+func fmtID(id int64) string { return strconv.FormatInt(id, 10) }
+
+func logErr(what string, err error) {
+	if err != nil {
+		slog.Error("commission: "+what, "err", err)
+	}
+}

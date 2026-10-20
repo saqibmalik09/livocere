@@ -16,16 +16,17 @@ import (
 	"xani.dev/identity/internal/broadcast"
 	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/chat"
+	"xani.dev/identity/internal/commission"
 	"xani.dev/identity/internal/contacts"
 	"xani.dev/identity/internal/legacyroles"
 	"xani.dev/identity/internal/face"
 	"xani.dev/identity/internal/games"
+	"xani.dev/identity/internal/gifting"
+	gstore "xani.dev/identity/internal/gifting/store"
 	"xani.dev/identity/internal/levels"
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/profile"
-	"xani.dev/identity/internal/gifting"
-	gstore "xani.dev/identity/internal/gifting/store"
 	"xani.dev/identity/internal/rewards"
 	"xani.dev/identity/internal/roles"
 	"xani.dev/identity/internal/settings"
@@ -53,6 +54,7 @@ type handlers struct {
 	faces    *face.Service
 	rewards  *rewards.Service // nil: reward routes answer 503
 	gifting  *gifting.Service // nil: gifting routes answer 503
+	comm     *commission.Service // nil: commission routes answer 503
 	gstore   *gstore.Store
 	store    *store.Store
 	hub      *live.Hub
@@ -90,6 +92,7 @@ type Deps struct {
 	Faces          *face.Service
 	Rewards        *rewards.Service
 	Gifting        *gifting.Service
+	Commission     *commission.Service
 	Store          *store.Store
 	Hub            *live.Hub
 	Contacts       *contacts.Service
@@ -109,7 +112,7 @@ func New(d Deps) http.Handler {
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
 		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, stories: d.Stories, covers: d.LiveCovers,
 		gifts: d.GiftAssets, levels: d.Levels, roles: d.Roles, faces: d.Faces, rewards: d.Rewards, store: d.Store, hub: d.Hub,
-		contacts: d.Contacts, legacy: d.Legacy, ids: d.IDs, gifting: d.Gifting,
+		contacts: d.Contacts, legacy: d.Legacy, ids: d.IDs, gifting: d.Gifting, comm: d.Commission,
 		mediaBase: d.MediaBase, webBase: strings.TrimRight(d.WebBase, "/"),
 		reconnectGrace: d.ReconnectGrace, metricsToken: strings.TrimSpace(d.MetricsToken),
 	}
@@ -798,6 +801,19 @@ func New(d Deps) http.Handler {
 	put("/v1/admin/withdrawals/settings", loginLimit, h.authed(h.requirePerm(permWithdrawals, h.adminWithdrawSettingsPut)))
 	get("/v1/admin/withdrawals/countries", readLimit, h.authed(h.requirePerm(permWithdrawals, h.adminWithdrawCountries)))
 	get("/v1/admin/withdrawals", readLimit, h.authed(h.requirePerm(permWithdrawals, h.adminWithdraws)))
+
+	// ─── role commission (platform-funded upline share of downline gifts) ──
+	get("/v1/me/commission", readLimit, h.authed(h.myCommission))
+	get("/v1/me/commission/hosts", readLimit, h.authed(h.myCommissionHosts))
+	get("/v1/me/commission/history", readLimit, h.authed(h.myCommissionHistory))
+	get("/v1/me/commission/series", readLimit, h.authed(h.myCommissionSeries))
+	post("/v1/me/commission/claim", loginLimit, h.authed(h.myCommissionClaim))
+	get("/v1/admin/commission/programs", readLimit, h.authed(h.requirePerm(permCommission, h.adminCommissionPrograms)))
+	post("/v1/admin/commission/programs", loginLimit, h.authed(h.requirePerm(permCommission, h.adminCommissionProgramCreate)))
+	put("/v1/admin/commission/programs/{id}", loginLimit, h.authed(h.requirePerm(permCommission, h.adminCommissionProgramUpdate)))
+	del("/v1/admin/commission/programs/{id}", loginLimit, h.authed(h.requirePerm(permCommission, h.adminCommissionProgramDelete)))
+	get("/v1/admin/commission/periods", readLimit, h.authed(h.requirePerm(permCommission, h.adminCommissionPeriods)))
+	get("/v1/admin/commission/periods/{id}/hosts", readLimit, h.authed(h.requirePerm(permCommission, h.adminCommissionPeriodHosts)))
 	post("/v1/admin/withdrawals/{id}/approve", loginLimit, h.authed(h.requirePerm(permWithdrawals, h.adminWithdrawDecide(true))))
 	post("/v1/admin/withdrawals/{id}/reject", loginLimit, h.authed(h.requirePerm(permWithdrawals, h.adminWithdrawDecide(false))))
 

@@ -98,6 +98,9 @@ const SellerDisputesPage = lazy(() =>
 const SettingsSellersPage = lazy(() =>
   import('./pages/SettingsSellers').then((m) => ({ default: m.SettingsSellersPage })),
 )
+const SettingsCommissionPage = lazy(() =>
+  import('./pages/SettingsCommission').then((m) => ({ default: m.SettingsCommissionPage })),
+)
 const UserLedgerPage = lazy(() => import('./pages/UserLedger').then((m) => ({ default: m.UserLedgerPage })))
 const UserPermissionsPage = lazy(() =>
   import('./pages/UserPermissions').then((m) => ({ default: m.UserPermissionsPage })),
@@ -396,6 +399,14 @@ function AppRoutes() {
             element={
               <RequirePerm anyOf={['sellers.manage', 'admin.manage_settings']}>
                 <SettingsSellersPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="settings/commission"
+            element={
+              <RequirePerm anyOf={['commission.manage']}>
+                <SettingsCommissionPage />
               </RequirePerm>
             }
           />
