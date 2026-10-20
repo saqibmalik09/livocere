@@ -87,10 +87,17 @@ data class RoomJoinData(val url: String, val token: String, val room: String) {
 }
 
 @Immutable
-data class CallStartData(val call: CallData, val ice: IceConfigData, val calleeOnline: Boolean, val room: RoomJoinData?)
+data class CallStartData(
+    val call: CallData,
+    val ice: IceConfigData,
+    val calleeOnline: Boolean,
+    val room: RoomJoinData?,
+    /** What this call costs its payer; null when it is free. */
+    val bill: CallBillData? = null,
+)
 
 @Immutable
-data class CallAcceptData(val call: CallData, val ice: IceConfigData, val room: RoomJoinData?)
+data class CallAcceptData(val call: CallData, val ice: IceConfigData, val room: RoomJoinData?, val bill: CallBillData? = null)
 
 @Immutable
 data class LiveHostData(
@@ -742,6 +749,7 @@ class CallApi internal constructor(private val api: ApiClient) {
                 ice = IceConfigData.from(d.obj("ice") ?: JSONObject()),
                 calleeOnline = d.bool("callee_online"),
                 room = d.obj("room")?.let(RoomJoinData::from),
+                bill = CallBillData.from(d.obj("bill")),
             )
         }
 
@@ -761,6 +769,7 @@ class CallApi internal constructor(private val api: ApiClient) {
                 call = CallData.from(d.obj("call") ?: JSONObject()),
                 ice = IceConfigData.from(d.obj("ice") ?: JSONObject()),
                 room = d.obj("room")?.let(RoomJoinData::from),
+                bill = CallBillData.from(d.obj("bill")),
             )
         }
 

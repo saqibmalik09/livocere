@@ -141,6 +141,9 @@ object Xani {
     /** Typed coin-seller endpoints: the seller hub and the user-side list. */
     val sellers: SellerApi get() = SellerApi(api)
 
+    /** Paid chat & calls: my policy card, own rates, earnings record and claims. */
+    val paid: PaidContactApi get() = PaidContactApi(api)
+
     /** In-app moderation: capture grants, mic, warnings, block/unblock. */
     val mod: ModApi get() = ModApi(api)
 

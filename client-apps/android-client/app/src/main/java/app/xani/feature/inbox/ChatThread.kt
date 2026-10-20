@@ -88,6 +88,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.xani.core.device.DeviceClass
+import app.xani.core.net.PaidQuote
+import app.xani.core.net.PaidSide
 import app.xani.feature.call.CallController
 import app.xani.feature.call.CallPeer
 import app.xani.feature.call.rememberCallPermissions
@@ -428,6 +430,14 @@ fun ChatThread(
             }
         }
         Box(Modifier.height(1.dp).fillMaxWidth().background(headerBorder))
+
+        // Paid chat & calls: what this thread costs me / earns me, straight
+        // from the server's card. Nothing is drawn while the feature is off.
+        if (!chat.group) {
+            val paidConv = inbox.conversationOf(chat.id)
+            LaunchedEffect(paidConv) { if (paidConv != null) inbox.refreshPaidQuote(chat.id) }
+            inbox.paidQuotes[chat.id]?.let { q -> PaidRateBanner(q, copy, vanishOn) }
+        }
 
         val pinId = pins.getOrNull(pinShow.coerceIn(0, (pins.size - 1).coerceAtLeast(0)))
         val pinMsg = pinId?.let { id -> msgs.firstOrNull { it.id == id } }
@@ -1586,6 +1596,72 @@ private fun ForwardMediaBtn(onClick: () -> Unit) {
             .pressable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { ChatIco.ForwardFill(Color.White, rdp(17)) }
+}
+
+/**
+ * One quiet strip under the header: "You pay 💬 5 coins/message · 📞 3/min",
+ * "You earn …", "Free for you" or the promo count left. Reads only the card
+ * the server sent; prices are never computed on the phone.
+ */
+@Composable
+private fun PaidRateBanner(q: PaidQuote, copy: Copy, dark: Boolean) {
+    val lines = ArrayList<Pair<String, Color>>(3)
+    val payTint = if (dark) Color(0xFFFCD34D) else Color(0xFFB45309)
+    val earnTint = if (dark) Color(0xFF6EE7B7) else Color(0xFF047857)
+    val pay = q.pay
+    when {
+        q.freeReason == "free_role" -> lines += copy.t(Copy.PaidFreeForYou) to earnTint
+        pay != null -> {
+            val parts = paidSideParts(pay, copy)
+            if (parts.isNotEmpty()) lines += copy.t(Copy.PaidYouPay, "rates" to parts) to payTint
+            if (pay.unlocked) lines += copy.t(Copy.PaidChatUnlocked) to earnTint
+        }
+    }
+    q.promo?.let { p ->
+        if (pay != null && (p.messagesLeft > 0 || p.minutesLeft > 0)) {
+            val period = copy.t(
+                when (p.period) {
+                    "week" -> Copy.PaidPromoWeek
+                    "month" -> Copy.PaidPromoMonth
+                    else -> Copy.PaidPromoDay
+                },
+            )
+            lines += copy.t(Copy.PaidPromoLeft, "m" to p.messagesLeft.toString(), "n" to p.minutesLeft.toString(), "period" to period) to earnTint
+        }
+    }
+    q.earn?.let { e ->
+        val parts = paidSideParts(e, copy)
+        if (parts.isNotEmpty()) lines += copy.t(Copy.PaidYouEarn, "rates" to parts) to earnTint
+    }
+    if (lines.isEmpty()) return
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(if (dark) Color.White.copy(alpha = 0.06f) else Color(0xFFFFFBEB))
+            .padding(horizontal = rdp(14), vertical = rdp(6)),
+        verticalArrangement = Arrangement.spacedBy(rdp(2)),
+    ) {
+        lines.forEach { (text, tint) ->
+            XaniText(text, Type.Micro, color = tint, fontSizeOverride = 11f, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** "💬 5 coins/message · 📞 3 coins/min · 📹 6 coins/min" — only the channels with a price. */
+private fun paidSideParts(side: PaidSide, copy: Copy): String {
+    val out = ArrayList<String>(3)
+    fun unit(u: String) = copy.t(
+        when (u) {
+            "conversation" -> Copy.PaidUnitConversation
+            "call" -> Copy.PaidUnitCall
+            "minute" -> Copy.PaidUnitMinute
+            else -> Copy.PaidUnitMessage
+        },
+    )
+    if (!side.message.free) out += "💬 ${side.message.amount} ${side.currency}/${unit(side.message.unit)}"
+    if (!side.audio.free) out += "📞 ${side.audio.amount} ${side.currency}/${unit(side.audio.unit)}"
+    if (!side.video.free) out += "📹 ${side.video.amount} ${side.currency}/${unit(side.video.unit)}"
+    return out.joinToString(" · ")
 }
 
 @Composable

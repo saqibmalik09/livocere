@@ -16,10 +16,13 @@ import app.xani.core.net.ConversationData
 import app.xani.core.net.LiveFeed
 import app.xani.core.net.MediaConfig
 import app.xani.core.net.NoticeData
+import app.xani.core.net.PaidChargeEvent
+import app.xani.core.net.PaidQuote
 import app.xani.core.net.Perm
 import app.xani.core.net.PersonData
 import app.xani.core.net.Xani
 import app.xani.core.result.Envelope
+import app.xani.feature.paid.PaidContactGate
 import app.xani.feature.profile.ProfileStore
 import app.xani.i18n.Copy
 import kotlinx.coroutines.CoroutineScope
@@ -141,6 +144,13 @@ class InboxController private constructor(seed: InboxSnapshot) {
     /** Non-empty after a send or an action the server refused; the UI shows it once. */
     val notice = mutableStateOf("")
 
+    /**
+     * Paid chat & calls card per local chat id, from the server's open / get
+     * answers and patched live from `paid_charge` frames (unlock, promo left).
+     * Absent = nothing to show for that thread.
+     */
+    val paidQuotes = mutableStateMapOf<Int, PaidQuote>()
+
     private var opened: Int? = null
     private var live: Job? = null
     private var searchJob: Job? = null
@@ -171,6 +181,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
                 // every "is this mine?" test answering no.
                 launch { LiveFeed.profile.collect { adoptAccount() } }
                 launch { LiveFeed.notices.collect { prependNotice(it) } }
+                launch { LiveFeed.paid.collect { onPaidCharge(it) } }
                 launch { expiryLoop() }
             }
         }
@@ -657,6 +668,41 @@ class InboxController private constructor(seed: InboxSnapshot) {
         return chat
     }
 
+    // ─── paid chat & calls ───────────────────────────────────────────────────
+
+    /**
+     * Pulls the thread's price card when it is missing. One GET per thread
+     * open, and only while the console has the feature on (a row opened from
+     * the inbox list never went through `open`, so it has no card yet).
+     */
+    fun refreshPaidQuote(chatId: Int) {
+        if (chatId in paidQuotes) return
+        val conv = convOf[chatId] ?: return
+        scope.launch {
+            if (PaidContactGate.enabled() != true) return@launch
+            Xani.chat.get(conv).value?.let { absorb(it, bump = false) }
+        }
+    }
+
+    /**
+     * A charge landed on one of my chats. Patch the card the thread shows
+     * instead of re-reading: a per-conversation unlock flips once; a promo
+     * message decrements the free count. Minute charges touch nothing here.
+     */
+    private fun onPaidCharge(ev: PaidChargeEvent) {
+        if (!ev.paid) return
+        val id = localOf[ev.conversationId] ?: return
+        val q = paidQuotes[id] ?: return
+        var next = q
+        if (ev.unit == "conversation" && q.pay != null && !q.pay.unlocked) {
+            next = next.copy(pay = q.pay.copy(unlocked = true))
+        }
+        if (ev.promo && ev.channel == "message" && q.promo != null && q.promo.messagesLeft > 0) {
+            next = next.copy(promo = q.promo.copy(messagesLeft = q.promo.messagesLeft - 1))
+        }
+        if (next != q) paidQuotes[id] = next
+    }
+
     /** Resolves a local row to its server conversation, then flushes anything queued. */
     private fun bind(chatId: Int, peerId: Long) {
         scope.launch {
@@ -1109,6 +1155,9 @@ class InboxController private constructor(seed: InboxSnapshot) {
             convOf[it] = c.id
         }
         convs[id] = c
+        // Only open / get answers carry the card; a list row or a stream frame
+        // without one must not erase what the thread already shows.
+        c.paid?.let { paidQuotes[id] = it }
         val i = chats.indexOfFirst { it.id == id }
         val prev = if (i >= 0) chats[i] else null
         val row = InboxChat(

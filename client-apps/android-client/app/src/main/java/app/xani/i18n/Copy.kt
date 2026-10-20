@@ -1319,6 +1319,90 @@ class Copy(private val lang: String) {
         const val InboxAllowContacts = "inbox.allow_contacts"
         const val InboxDocs = "inbox.docs"
         const val InboxLinks = "inbox.links"
+
+        // Paid chat & calls
+        const val PaidTitle = "paid.title"
+        const val PaidLoadFailed = "paid.load_failed"
+        const val PaidTabOverview = "paid.tab.overview"
+        const val PaidTabMyRates = "paid.tab.my_rates"
+        const val PaidTabHistory = "paid.tab.history"
+        const val PaidRangeToday = "paid.range.today"
+        const val PaidRangeWeek = "paid.range.week"
+        const val PaidRangeMonth = "paid.range.month"
+        const val PaidRangeAll = "paid.range.all"
+        const val PaidOff = "paid.off"
+        const val PaidFreeRole = "paid.free_role"
+        const val PaidFreeForYou = "paid.free_for_you"
+        const val PaidYouPay = "paid.you_pay"
+        const val PaidYouEarn = "paid.you_earn"
+        const val PaidChatUnlocked = "paid.chat_unlocked"
+        const val PaidPromoLeft = "paid.promo_left"
+        const val PaidPromoDay = "paid.promo.day"
+        const val PaidPromoWeek = "paid.promo.week"
+        const val PaidPromoMonth = "paid.promo.month"
+        const val PaidPromoTag = "paid.promo_tag"
+        const val PaidPromoUsed = "paid.promo_used"
+        const val PaidUnitMessage = "paid.unit.message"
+        const val PaidUnitConversation = "paid.unit.conversation"
+        const val PaidUnitCall = "paid.unit.call"
+        const val PaidUnitMinute = "paid.unit.minute"
+        const val PaidClaimable = "paid.claimable"
+        const val PaidClaimableCount = "paid.claimable_count"
+        const val PaidClaimableShort = "paid.claimable_short"
+        const val PaidClaimExpiry = "paid.claim_expiry"
+        const val PaidClaimBtn = "paid.claim_btn"
+        const val PaidClaimed = "paid.claimed"
+        const val PaidEarned = "paid.earned"
+        const val PaidClaimedTotal = "paid.claimed_total"
+        const val PaidDirectTotal = "paid.direct_total"
+        const val PaidExpiredTotal = "paid.expired_total"
+        const val PaidSpentToday = "paid.spent_today"
+        const val PaidSpentAll = "paid.spent_all"
+        const val PaidPolicy = "paid.policy"
+        const val PaidOwnRatesLine = "paid.own_rates_line"
+        const val PaidNoRules = "paid.no_rules"
+        const val PaidFeeLine = "paid.fee_line"
+        const val PaidPayoutClaim = "paid.payout_claim"
+        const val PaidPayoutDirect = "paid.payout_direct"
+        const val PaidRulePay = "paid.rule_pay"
+        const val PaidRuleEarn = "paid.rule_earn"
+        const val PaidRuleBoth = "paid.rule_both"
+        const val PaidAnyone = "paid.anyone"
+        const val PaidReceivedFrom = "paid.received_from"
+        const val PaidFromOn = "paid.from_on"
+        const val PaidUnits = "paid.units"
+        const val PaidEmpty = "paid.empty"
+        const val PaidLoadMore = "paid.load_more"
+        const val PaidChargeMessage = "paid.charge.message"
+        const val PaidChargeUnlock = "paid.charge.unlock"
+        const val PaidChargeAudio = "paid.charge.audio"
+        const val PaidChargeAudioMin = "paid.charge.audio_min"
+        const val PaidChargeVideo = "paid.charge.video"
+        const val PaidChargeVideoMin = "paid.charge.video_min"
+        const val PaidStatusPaid = "paid.status.paid"
+        const val PaidStatusClaimable = "paid.status.claimable"
+        const val PaidStatusClaimed = "paid.status.claimed"
+        const val PaidStatusExpired = "paid.status.expired"
+        const val PaidBeforeAfter = "paid.before_after"
+        const val PaidFree = "paid.free"
+        const val PaidSideEarned = "paid.side.earned"
+        const val PaidSidePaid = "paid.side.paid"
+        const val PaidMyRatesHint = "paid.my_rates_hint"
+        const val PaidRateMax = "paid.rate_max"
+        const val PaidChannelMessage = "paid.channel.message"
+        const val PaidChannelAudio = "paid.channel.audio"
+        const val PaidChannelVideo = "paid.channel.video"
+        const val PaidRatesSave = "paid.rates_save"
+        const val PaidRatesClear = "paid.rates_clear"
+        const val PaidRatesSaved = "paid.rates_saved"
+        const val PaidRatesCleared = "paid.rates_cleared"
+        const val CallNoFundsMine = "call.no_funds_mine"
+        const val CallNoFundsTheirs = "call.no_funds_theirs"
+        const val CallPaidSoFar = "call.paid_so_far"
+        const val CallPromoFree = "call.promo_free"
+        const val CallEarnedSoFar = "call.earned_so_far"
+        const val TxnCatPaidContactPaid = "txn.cat.paid_contact_paid"
+        const val TxnCatPaidContactEarned = "txn.cat.paid_contact_earned"
     }
 }
 
@@ -2637,6 +2721,90 @@ private val En = mapOf(
     Copy.UploadErrUnsupported to "This format isn't supported.",
     Copy.UploadErrUnreadable to "This file couldn't be read.",
     Copy.UploadErrAspect to "This aspect ratio isn't supported.",
+
+    // Paid chat & calls
+    Copy.PaidTitle to "Paid chat & calls",
+    Copy.PaidLoadFailed to "Couldn't load paid chat & calls. Pull to try again.",
+    Copy.PaidTabOverview to "Overview",
+    Copy.PaidTabMyRates to "My rates",
+    Copy.PaidTabHistory to "History",
+    Copy.PaidRangeToday to "Today",
+    Copy.PaidRangeWeek to "This week",
+    Copy.PaidRangeMonth to "This month",
+    Copy.PaidRangeAll to "All time",
+    Copy.PaidOff to "Paid chat & calls is off right now. Messages and calls are free.",
+    Copy.PaidFreeRole to "Your role is free of charges — messaging and calling anyone costs you nothing.",
+    Copy.PaidFreeForYou to "Free for you",
+    Copy.PaidYouPay to "You pay {rates}",
+    Copy.PaidYouEarn to "You earn {rates}",
+    Copy.PaidChatUnlocked to "Chat unlocked — messages here are free now",
+    Copy.PaidPromoLeft to "{m} free messages and {n} free call minutes left {period}",
+    Copy.PaidPromoDay to "today",
+    Copy.PaidPromoWeek to "this week",
+    Copy.PaidPromoMonth to "this month",
+    Copy.PaidPromoTag to "free (promo)",
+    Copy.PaidPromoUsed to "Promo units used",
+    Copy.PaidUnitMessage to "message",
+    Copy.PaidUnitConversation to "chat",
+    Copy.PaidUnitCall to "call",
+    Copy.PaidUnitMinute to "min",
+    Copy.PaidClaimable to "Ready to claim",
+    Copy.PaidClaimableCount to "{n} earnings waiting",
+    Copy.PaidClaimableShort to "{n} to claim",
+    Copy.PaidClaimExpiry to "Unclaimed earnings expire after {n} days.",
+    Copy.PaidClaimBtn to "Claim to wallet",
+    Copy.PaidClaimed to "Claimed {n}. Wallet {before} → {after}.",
+    Copy.PaidEarned to "Earned",
+    Copy.PaidClaimedTotal to "Claimed so far",
+    Copy.PaidDirectTotal to "Credited directly",
+    Copy.PaidExpiredTotal to "Expired unclaimed",
+    Copy.PaidSpentToday to "Spent today",
+    Copy.PaidSpentAll to "Spent all time",
+    Copy.PaidPolicy to "How it works for you",
+    Copy.PaidOwnRatesLine to "Your rates: {rates}",
+    Copy.PaidNoRules to "No price applies to you right now.",
+    Copy.PaidFeeLine to "Platform fee: {fee} (taken from the receiver's side).",
+    Copy.PaidPayoutClaim to "Earnings wait here as {cur} until you claim them.",
+    Copy.PaidPayoutDirect to "Earnings land in your wallet as {cur} immediately.",
+    Copy.PaidRulePay to "you pay when contacting {to}",
+    Copy.PaidRuleEarn to "you earn when {from} contact you",
+    Copy.PaidRuleBoth to "applies both ways",
+    Copy.PaidAnyone to "anyone",
+    Copy.PaidReceivedFrom to "Received, by chat and day",
+    Copy.PaidFromOn to "From {name} on {date}",
+    Copy.PaidUnits to "{n} charges",
+    Copy.PaidEmpty to "Nothing here yet.",
+    Copy.PaidLoadMore to "Load more",
+    Copy.PaidChargeMessage to "Message",
+    Copy.PaidChargeUnlock to "Chat unlock",
+    Copy.PaidChargeAudio to "Audio call",
+    Copy.PaidChargeAudioMin to "Audio call · minute {n}",
+    Copy.PaidChargeVideo to "Video call",
+    Copy.PaidChargeVideoMin to "Video call · minute {n}",
+    Copy.PaidStatusPaid to "Credited",
+    Copy.PaidStatusClaimable to "To claim",
+    Copy.PaidStatusClaimed to "Claimed",
+    Copy.PaidStatusExpired to "Expired",
+    Copy.PaidBeforeAfter to "Wallet {before} → {after}",
+    Copy.PaidFree to "Free",
+    Copy.PaidSideEarned to "Earned",
+    Copy.PaidSidePaid to "Paid",
+    Copy.PaidMyRatesHint to "Set what people pay (in {cur}) to message or call you. Leave a field empty for free.",
+    Copy.PaidRateMax to "Highest price allowed: {n}.",
+    Copy.PaidChannelMessage to "Messages",
+    Copy.PaidChannelAudio to "Audio calls",
+    Copy.PaidChannelVideo to "Video calls",
+    Copy.PaidRatesSave to "Save my rates",
+    Copy.PaidRatesClear to "Remove my rates",
+    Copy.PaidRatesSaved to "Your rates are saved.",
+    Copy.PaidRatesCleared to "Your rates were removed.",
+    Copy.CallNoFundsMine to "Call ended — not enough balance to continue",
+    Copy.CallNoFundsTheirs to "Call ended — the caller's balance ran out",
+    Copy.CallPaidSoFar to "{rate} · {n} so far",
+    Copy.CallPromoFree to "{rate} · free minutes (promo)",
+    Copy.CallEarnedSoFar to "You've earned {n} on this call",
+    Copy.TxnCatPaidContactPaid to "Paid chat & calls",
+    Copy.TxnCatPaidContactEarned to "Chat & call earnings",
 )
 
 private val Zh = mapOf(
@@ -3084,6 +3252,90 @@ private val Ar = mapOf(
     Copy.CreateLiveAudioTitle to "ابدأ غرفة صوت",
     Copy.CreateGoLiveBtn to "ابدأ البث",
     Copy.CreateStartAudioRoom to "ابدأ غرفة الصوت",
+
+    // Paid chat & calls
+    Copy.PaidTitle to "الدردشة والمكالمات المدفوعة",
+    Copy.PaidLoadFailed to "تعذّر تحميل الدردشة والمكالمات المدفوعة. حاول مجددًا.",
+    Copy.PaidTabOverview to "نظرة عامة",
+    Copy.PaidTabMyRates to "أسعاري",
+    Copy.PaidTabHistory to "السجل",
+    Copy.PaidRangeToday to "اليوم",
+    Copy.PaidRangeWeek to "هذا الأسبوع",
+    Copy.PaidRangeMonth to "هذا الشهر",
+    Copy.PaidRangeAll to "كل الوقت",
+    Copy.PaidOff to "الدردشة والمكالمات المدفوعة متوقفة حاليًا. الرسائل والمكالمات مجانية.",
+    Copy.PaidFreeRole to "دورك معفى من الرسوم — مراسلة أي شخص والاتصال به لا يكلفك شيئًا.",
+    Copy.PaidFreeForYou to "مجاني لك",
+    Copy.PaidYouPay to "تدفع {rates}",
+    Copy.PaidYouEarn to "تكسب {rates}",
+    Copy.PaidChatUnlocked to "تم فتح الدردشة — الرسائل هنا مجانية الآن",
+    Copy.PaidPromoLeft to "تبقّى لك {m} رسائل مجانية و{n} دقائق مكالمات مجانية {period}",
+    Copy.PaidPromoDay to "اليوم",
+    Copy.PaidPromoWeek to "هذا الأسبوع",
+    Copy.PaidPromoMonth to "هذا الشهر",
+    Copy.PaidPromoTag to "مجاني (عرض)",
+    Copy.PaidPromoUsed to "وحدات العرض المستخدمة",
+    Copy.PaidUnitMessage to "رسالة",
+    Copy.PaidUnitConversation to "محادثة",
+    Copy.PaidUnitCall to "مكالمة",
+    Copy.PaidUnitMinute to "دقيقة",
+    Copy.PaidClaimable to "جاهز للمطالبة",
+    Copy.PaidClaimableCount to "{n} أرباح بانتظارك",
+    Copy.PaidClaimableShort to "{n} للمطالبة",
+    Copy.PaidClaimExpiry to "تنتهي صلاحية الأرباح غير المُطالَب بها بعد {n} أيام.",
+    Copy.PaidClaimBtn to "أضف إلى المحفظة",
+    Copy.PaidClaimed to "تمت المطالبة بـ {n}. المحفظة {before} ← {after}.",
+    Copy.PaidEarned to "المكتسب",
+    Copy.PaidClaimedTotal to "تمت المطالبة به",
+    Copy.PaidDirectTotal to "أُضيف مباشرة",
+    Copy.PaidExpiredTotal to "انتهت صلاحيته دون مطالبة",
+    Copy.PaidSpentToday to "أُنفق اليوم",
+    Copy.PaidSpentAll to "أُنفق إجمالًا",
+    Copy.PaidPolicy to "كيف يعمل معك",
+    Copy.PaidOwnRatesLine to "أسعارك: {rates}",
+    Copy.PaidNoRules to "لا ينطبق عليك أي سعر حاليًا.",
+    Copy.PaidFeeLine to "رسوم المنصة: {fee} (تُخصم من جهة المستلم).",
+    Copy.PaidPayoutClaim to "تبقى الأرباح هنا بعملة {cur} حتى تطالب بها.",
+    Copy.PaidPayoutDirect to "تصل الأرباح إلى محفظتك بعملة {cur} فورًا.",
+    Copy.PaidRulePay to "تدفع عند التواصل مع {to}",
+    Copy.PaidRuleEarn to "تكسب عندما يتواصل معك {from}",
+    Copy.PaidRuleBoth to "ينطبق في الاتجاهين",
+    Copy.PaidAnyone to "أي شخص",
+    Copy.PaidReceivedFrom to "المستلم، حسب المحادثة واليوم",
+    Copy.PaidFromOn to "من {name} في {date}",
+    Copy.PaidUnits to "{n} عمليات",
+    Copy.PaidEmpty to "لا شيء هنا بعد.",
+    Copy.PaidLoadMore to "تحميل المزيد",
+    Copy.PaidChargeMessage to "رسالة",
+    Copy.PaidChargeUnlock to "فتح الدردشة",
+    Copy.PaidChargeAudio to "مكالمة صوتية",
+    Copy.PaidChargeAudioMin to "مكالمة صوتية · الدقيقة {n}",
+    Copy.PaidChargeVideo to "مكالمة فيديو",
+    Copy.PaidChargeVideoMin to "مكالمة فيديو · الدقيقة {n}",
+    Copy.PaidStatusPaid to "أُضيف",
+    Copy.PaidStatusClaimable to "للمطالبة",
+    Copy.PaidStatusClaimed to "تمت المطالبة",
+    Copy.PaidStatusExpired to "منتهي",
+    Copy.PaidBeforeAfter to "المحفظة {before} ← {after}",
+    Copy.PaidFree to "مجاني",
+    Copy.PaidSideEarned to "المكتسب",
+    Copy.PaidSidePaid to "المدفوع",
+    Copy.PaidMyRatesHint to "حدّد ما يدفعه الآخرون (بـ {cur}) لمراسلتك أو الاتصال بك. اترك الحقل فارغًا للمجاني.",
+    Copy.PaidRateMax to "أعلى سعر مسموح: {n}.",
+    Copy.PaidChannelMessage to "الرسائل",
+    Copy.PaidChannelAudio to "المكالمات الصوتية",
+    Copy.PaidChannelVideo to "مكالمات الفيديو",
+    Copy.PaidRatesSave to "حفظ أسعاري",
+    Copy.PaidRatesClear to "إزالة أسعاري",
+    Copy.PaidRatesSaved to "تم حفظ أسعارك.",
+    Copy.PaidRatesCleared to "تمت إزالة أسعارك.",
+    Copy.CallNoFundsMine to "انتهت المكالمة — الرصيد غير كافٍ للمتابعة",
+    Copy.CallNoFundsTheirs to "انتهت المكالمة — نفد رصيد المتصل",
+    Copy.CallPaidSoFar to "{rate} · {n} حتى الآن",
+    Copy.CallPromoFree to "{rate} · دقائق مجانية (عرض)",
+    Copy.CallEarnedSoFar to "كسبت {n} في هذه المكالمة",
+    Copy.TxnCatPaidContactPaid to "الدردشة والمكالمات المدفوعة",
+    Copy.TxnCatPaidContactEarned to "أرباح الدردشة والمكالمات",
 )
 
 private val Bn = mapOf(
@@ -3492,6 +3744,90 @@ private val Bn = mapOf(
     Copy.CreateLiveAudioTitle to "অডিও রুম শুরু",
     Copy.CreateGoLiveBtn to "লাইভ শুরু",
     Copy.CreateStartAudioRoom to "অডিও রুম শুরু",
+
+    // Paid chat & calls
+    Copy.PaidTitle to "পেইড চ্যাট ও কল",
+    Copy.PaidLoadFailed to "পেইড চ্যাট ও কল লোড করা যায়নি। আবার চেষ্টা করুন।",
+    Copy.PaidTabOverview to "সারসংক্ষেপ",
+    Copy.PaidTabMyRates to "আমার রেট",
+    Copy.PaidTabHistory to "ইতিহাস",
+    Copy.PaidRangeToday to "আজ",
+    Copy.PaidRangeWeek to "এই সপ্তাহ",
+    Copy.PaidRangeMonth to "এই মাস",
+    Copy.PaidRangeAll to "সব সময়",
+    Copy.PaidOff to "পেইড চ্যাট ও কল এখন বন্ধ। মেসেজ ও কল ফ্রি।",
+    Copy.PaidFreeRole to "আপনার রোল চার্জমুক্ত — যে কাউকে মেসেজ বা কল করতে আপনার কিছু খরচ হয় না।",
+    Copy.PaidFreeForYou to "আপনার জন্য ফ্রি",
+    Copy.PaidYouPay to "আপনি দেন {rates}",
+    Copy.PaidYouEarn to "আপনি পান {rates}",
+    Copy.PaidChatUnlocked to "চ্যাট আনলক — এখানে মেসেজ এখন ফ্রি",
+    Copy.PaidPromoLeft to "{period} আরও {m}টি ফ্রি মেসেজ ও {n} মিনিট ফ্রি কল বাকি",
+    Copy.PaidPromoDay to "আজ",
+    Copy.PaidPromoWeek to "এই সপ্তাহে",
+    Copy.PaidPromoMonth to "এই মাসে",
+    Copy.PaidPromoTag to "ফ্রি (প্রোমো)",
+    Copy.PaidPromoUsed to "ব্যবহৃত প্রোমো ইউনিট",
+    Copy.PaidUnitMessage to "মেসেজ",
+    Copy.PaidUnitConversation to "চ্যাট",
+    Copy.PaidUnitCall to "কল",
+    Copy.PaidUnitMinute to "মিনিট",
+    Copy.PaidClaimable to "ক্লেইমের জন্য প্রস্তুত",
+    Copy.PaidClaimableCount to "{n}টি আয় অপেক্ষায়",
+    Copy.PaidClaimableShort to "{n} ক্লেইম করুন",
+    Copy.PaidClaimExpiry to "ক্লেইম না করা আয় {n} দিন পর মেয়াদোত্তীর্ণ হবে।",
+    Copy.PaidClaimBtn to "ওয়ালেটে ক্লেইম করুন",
+    Copy.PaidClaimed to "{n} ক্লেইম হয়েছে। ওয়ালেট {before} → {after}।",
+    Copy.PaidEarned to "আয়",
+    Copy.PaidClaimedTotal to "এ পর্যন্ত ক্লেইম",
+    Copy.PaidDirectTotal to "সরাসরি যোগ হয়েছে",
+    Copy.PaidExpiredTotal to "ক্লেইম না করায় মেয়াদোত্তীর্ণ",
+    Copy.PaidSpentToday to "আজ খরচ",
+    Copy.PaidSpentAll to "মোট খরচ",
+    Copy.PaidPolicy to "আপনার জন্য কীভাবে কাজ করে",
+    Copy.PaidOwnRatesLine to "আপনার রেট: {rates}",
+    Copy.PaidNoRules to "এখন আপনার জন্য কোনো মূল্য প্রযোজ্য নয়।",
+    Copy.PaidFeeLine to "প্ল্যাটফর্ম ফি: {fee} (প্রাপকের দিক থেকে কাটা হয়)।",
+    Copy.PaidPayoutClaim to "আয় {cur} হিসেবে এখানে থাকে যতক্ষণ না আপনি ক্লেইম করেন।",
+    Copy.PaidPayoutDirect to "আয় সঙ্গে সঙ্গে {cur} হিসেবে আপনার ওয়ালেটে যায়।",
+    Copy.PaidRulePay to "{to}-কে যোগাযোগ করলে আপনি দেন",
+    Copy.PaidRuleEarn to "{from} আপনাকে যোগাযোগ করলে আপনি পান",
+    Copy.PaidRuleBoth to "দুই দিকেই প্রযোজ্য",
+    Copy.PaidAnyone to "যে কেউ",
+    Copy.PaidReceivedFrom to "প্রাপ্তি, চ্যাট ও দিন অনুযায়ী",
+    Copy.PaidFromOn to "{name} থেকে {date}",
+    Copy.PaidUnits to "{n}টি চার্জ",
+    Copy.PaidEmpty to "এখনও কিছু নেই।",
+    Copy.PaidLoadMore to "আরও দেখুন",
+    Copy.PaidChargeMessage to "মেসেজ",
+    Copy.PaidChargeUnlock to "চ্যাট আনলক",
+    Copy.PaidChargeAudio to "অডিও কল",
+    Copy.PaidChargeAudioMin to "অডিও কল · মিনিট {n}",
+    Copy.PaidChargeVideo to "ভিডিও কল",
+    Copy.PaidChargeVideoMin to "ভিডিও কল · মিনিট {n}",
+    Copy.PaidStatusPaid to "যোগ হয়েছে",
+    Copy.PaidStatusClaimable to "ক্লেইম করুন",
+    Copy.PaidStatusClaimed to "ক্লেইম হয়েছে",
+    Copy.PaidStatusExpired to "মেয়াদোত্তীর্ণ",
+    Copy.PaidBeforeAfter to "ওয়ালেট {before} → {after}",
+    Copy.PaidFree to "ফ্রি",
+    Copy.PaidSideEarned to "আয়",
+    Copy.PaidSidePaid to "খরচ",
+    Copy.PaidMyRatesHint to "আপনাকে মেসেজ বা কল করতে অন্যরা কত দেবে ({cur}) তা ঠিক করুন। ফ্রি রাখতে খালি রাখুন।",
+    Copy.PaidRateMax to "সর্বোচ্চ অনুমোদিত মূল্য: {n}।",
+    Copy.PaidChannelMessage to "মেসেজ",
+    Copy.PaidChannelAudio to "অডিও কল",
+    Copy.PaidChannelVideo to "ভিডিও কল",
+    Copy.PaidRatesSave to "আমার রেট সেভ করুন",
+    Copy.PaidRatesClear to "আমার রেট মুছুন",
+    Copy.PaidRatesSaved to "আপনার রেট সেভ হয়েছে।",
+    Copy.PaidRatesCleared to "আপনার রেট মুছে ফেলা হয়েছে।",
+    Copy.CallNoFundsMine to "কল শেষ — চালিয়ে যাওয়ার মতো ব্যালেন্স নেই",
+    Copy.CallNoFundsTheirs to "কল শেষ — কলারের ব্যালেন্স শেষ",
+    Copy.CallPaidSoFar to "{rate} · এ পর্যন্ত {n}",
+    Copy.CallPromoFree to "{rate} · ফ্রি মিনিট (প্রোমো)",
+    Copy.CallEarnedSoFar to "এই কলে আপনি {n} আয় করেছেন",
+    Copy.TxnCatPaidContactPaid to "পেইড চ্যাট ও কল",
+    Copy.TxnCatPaidContactEarned to "চ্যাট ও কল আয়",
 )
 
 private val Fil = mapOf(
@@ -3901,6 +4237,90 @@ private val Fil = mapOf(
     Copy.CreateLiveAudioTitle to "Magsimula ng audio room",
     Copy.CreateGoLiveBtn to "Mag-live",
     Copy.CreateStartAudioRoom to "Simulan ang audio room",
+
+    // Paid chat & calls
+    Copy.PaidTitle to "Bayad na chat at tawag",
+    Copy.PaidLoadFailed to "Hindi ma-load ang bayad na chat at tawag. Subukan muli.",
+    Copy.PaidTabOverview to "Buod",
+    Copy.PaidTabMyRates to "Aking presyo",
+    Copy.PaidTabHistory to "Kasaysayan",
+    Copy.PaidRangeToday to "Ngayon",
+    Copy.PaidRangeWeek to "Linggong ito",
+    Copy.PaidRangeMonth to "Buwang ito",
+    Copy.PaidRangeAll to "Lahat",
+    Copy.PaidOff to "Naka-off ang bayad na chat at tawag ngayon. Libre ang mga mensahe at tawag.",
+    Copy.PaidFreeRole to "Libre sa singil ang iyong role — walang bayad ang pag-mensahe o pagtawag kahit kanino.",
+    Copy.PaidFreeForYou to "Libre para sa iyo",
+    Copy.PaidYouPay to "Magbabayad ka ng {rates}",
+    Copy.PaidYouEarn to "Kikita ka ng {rates}",
+    Copy.PaidChatUnlocked to "Bukas na ang chat — libre na ang mga mensahe rito",
+    Copy.PaidPromoLeft to "May natitirang {m} libreng mensahe at {n} libreng minuto ng tawag {period}",
+    Copy.PaidPromoDay to "ngayong araw",
+    Copy.PaidPromoWeek to "ngayong linggo",
+    Copy.PaidPromoMonth to "ngayong buwan",
+    Copy.PaidPromoTag to "libre (promo)",
+    Copy.PaidPromoUsed to "Nagamit na promo",
+    Copy.PaidUnitMessage to "mensahe",
+    Copy.PaidUnitConversation to "chat",
+    Copy.PaidUnitCall to "tawag",
+    Copy.PaidUnitMinute to "min",
+    Copy.PaidClaimable to "Handang i-claim",
+    Copy.PaidClaimableCount to "{n} kita ang naghihintay",
+    Copy.PaidClaimableShort to "{n} i-claim",
+    Copy.PaidClaimExpiry to "Mag-e-expire ang hindi na-claim na kita pagkalipas ng {n} araw.",
+    Copy.PaidClaimBtn to "I-claim sa wallet",
+    Copy.PaidClaimed to "Na-claim ang {n}. Wallet {before} → {after}.",
+    Copy.PaidEarned to "Kinita",
+    Copy.PaidClaimedTotal to "Na-claim na",
+    Copy.PaidDirectTotal to "Direktang naidagdag",
+    Copy.PaidExpiredTotal to "Nag-expire nang hindi na-claim",
+    Copy.PaidSpentToday to "Nagastos ngayon",
+    Copy.PaidSpentAll to "Kabuuang nagastos",
+    Copy.PaidPolicy to "Paano ito gumagana para sa iyo",
+    Copy.PaidOwnRatesLine to "Iyong presyo: {rates}",
+    Copy.PaidNoRules to "Walang presyong nalalapat sa iyo ngayon.",
+    Copy.PaidFeeLine to "Bayad sa platform: {fee} (kinukuha sa panig ng tatanggap).",
+    Copy.PaidPayoutClaim to "Nananatili rito ang kita bilang {cur} hanggang i-claim mo.",
+    Copy.PaidPayoutDirect to "Agad na papasok sa wallet mo ang kita bilang {cur}.",
+    Copy.PaidRulePay to "magbabayad ka kapag kinontak mo ang {to}",
+    Copy.PaidRuleEarn to "kikita ka kapag kinontak ka ng {from}",
+    Copy.PaidRuleBoth to "nalalapat sa magkabilang panig",
+    Copy.PaidAnyone to "kahit sino",
+    Copy.PaidReceivedFrom to "Natanggap, ayon sa chat at araw",
+    Copy.PaidFromOn to "Mula kay {name} noong {date}",
+    Copy.PaidUnits to "{n} singil",
+    Copy.PaidEmpty to "Wala pang laman.",
+    Copy.PaidLoadMore to "Magpakita pa",
+    Copy.PaidChargeMessage to "Mensahe",
+    Copy.PaidChargeUnlock to "Pagbukas ng chat",
+    Copy.PaidChargeAudio to "Audio call",
+    Copy.PaidChargeAudioMin to "Audio call · minuto {n}",
+    Copy.PaidChargeVideo to "Video call",
+    Copy.PaidChargeVideoMin to "Video call · minuto {n}",
+    Copy.PaidStatusPaid to "Naidagdag",
+    Copy.PaidStatusClaimable to "I-claim",
+    Copy.PaidStatusClaimed to "Na-claim",
+    Copy.PaidStatusExpired to "Nag-expire",
+    Copy.PaidBeforeAfter to "Wallet {before} → {after}",
+    Copy.PaidFree to "Libre",
+    Copy.PaidSideEarned to "Kinita",
+    Copy.PaidSidePaid to "Binayaran",
+    Copy.PaidMyRatesHint to "Itakda kung magkano ang babayaran (sa {cur}) para ma-mensahe o matawagan ka. Iwanang blangko para libre.",
+    Copy.PaidRateMax to "Pinakamataas na pinapayagang presyo: {n}.",
+    Copy.PaidChannelMessage to "Mga mensahe",
+    Copy.PaidChannelAudio to "Audio call",
+    Copy.PaidChannelVideo to "Video call",
+    Copy.PaidRatesSave to "I-save ang presyo ko",
+    Copy.PaidRatesClear to "Alisin ang presyo ko",
+    Copy.PaidRatesSaved to "Na-save ang iyong presyo.",
+    Copy.PaidRatesCleared to "Inalis ang iyong presyo.",
+    Copy.CallNoFundsMine to "Natapos ang tawag — kulang ang balanse para magpatuloy",
+    Copy.CallNoFundsTheirs to "Natapos ang tawag — naubos ang balanse ng tumawag",
+    Copy.CallPaidSoFar to "{rate} · {n} sa ngayon",
+    Copy.CallPromoFree to "{rate} · libreng minuto (promo)",
+    Copy.CallEarnedSoFar to "Kumita ka ng {n} sa tawag na ito",
+    Copy.TxnCatPaidContactPaid to "Bayad na chat at tawag",
+    Copy.TxnCatPaidContactEarned to "Kita sa chat at tawag",
 )
 
 private val Ru = mapOf(

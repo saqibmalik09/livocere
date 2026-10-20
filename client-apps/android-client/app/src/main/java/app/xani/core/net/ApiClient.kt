@@ -67,6 +67,14 @@ class ApiClient internal constructor(
         map: (JSONObject) -> T,
     ): ApiResponse<T> = send("POST", path, emptyMap(), body, authenticated, retries = 0, map = map)
 
+    /** A JSON PUT: a full replace, idempotent, so a transport failure replays once. */
+    suspend fun <T> put(
+        path: String,
+        body: JSONObject,
+        authenticated: Boolean = false,
+        map: (JSONObject) -> T,
+    ): ApiResponse<T> = send("PUT", path, emptyMap(), body, authenticated, retries = 1, map = map)
+
     /**
      * Idempotent by definition, so a transport failure is safe to replay once.
      *

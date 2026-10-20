@@ -224,6 +224,16 @@ internal fun ProfileDrawer(
                         }
                     }
                 }
+                // Paid chat & calls: one cached read; the row exists only while
+                // the console has the feature on.
+                var paidOn by remember { androidx.compose.runtime.mutableStateOf(app.xani.feature.paid.PaidContactGate.overview.value?.enabled == true) }
+                LaunchedEffect(Unit) { paidOn = app.xani.feature.paid.PaidContactGate.enabled() == true }
+                if (paidOn) {
+                    DrawerRow(copy.t(Copy.PaidTitle), onClick = { onAction("paid_contact") }) {
+                        // Speech bubble with a coin.
+                        ProfileIco.Path("M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 4v-4z", Color(0xFF555555))
+                    }
+                }
                 // Wallet / Coins, Gifting record, My roles, My Live and My Rewards
                 // sit on the profile itself now (the shortcut boxes under the
                 // store row), so they are not repeated here.

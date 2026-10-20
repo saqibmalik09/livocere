@@ -287,6 +287,7 @@ fun ProfileScreen(
             "recharge" -> route = ProfileRoute.Recharge
             "seller_hub" -> route = ProfileRoute.SellerHub
             "coin_sellers" -> route = ProfileRoute.CoinSellers
+            "paid_contact" -> route = ProfileRoute.PaidContact
             "diamonds" -> route = ProfileRoute.Withdraw
             "help" -> {
                 helpTicketId = 0L
@@ -553,6 +554,10 @@ fun ProfileScreen(
                 onBack = { route = ProfileRoute.Balance },
             )
             ProfileRoute.SellerHub -> SellerHubScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
+            )
+            ProfileRoute.PaidContact -> app.xani.feature.paid.PaidContactScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
             )
