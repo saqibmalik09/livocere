@@ -203,6 +203,7 @@ func New(d Deps) http.Handler {
 	post("/v1/auth/password/activate", loginLimit, h.authed(h.activatePassword))
 	post("/v1/auth/password/change", loginLimit, h.authed(h.changePassword))
 	post("/v1/auth/profile/complete", loginLimit, h.authed(h.completeSocialProfile))
+	post("/v1/auth/account/deletion", loginLimit, h.authed(h.requestAccountDeletion))
 	post("/v1/auth/email/verify", codeLimit, h.authed(h.verifyEmail))
 	post("/v1/auth/email/resend", codeLimit, h.authed(h.resendEmailCode))
 

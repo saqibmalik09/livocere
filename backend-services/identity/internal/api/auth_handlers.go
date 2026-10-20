@@ -277,6 +277,18 @@ func (h *handlers) changePassword(w http.ResponseWriter, r *http.Request, p prin
 		map[string]bool{"password_updated": true})
 }
 
+// requestAccountDeletion starts the soft delete. The account stays recoverable
+// for the grace window; every session is revoked so the app signs out.
+func (h *handlers) requestAccountDeletion(w http.ResponseWriter, r *http.Request, p principal) {
+	view, err := h.svc.RequestAccountDeletion(r.Context(), p.UserID, httpx.ClientIP(r))
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK,
+		"Your account will be deleted in 24 hours. Sign in again before then to keep it.", view)
+}
+
 func (h *handlers) completeSocialProfile(w http.ResponseWriter, r *http.Request, p principal) {
 	var req struct {
 		FullName        string `json:"full_name"`

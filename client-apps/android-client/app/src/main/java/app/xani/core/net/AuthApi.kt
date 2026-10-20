@@ -183,4 +183,16 @@ class AuthApi internal constructor(private val api: ApiClient) {
         api.post("/v1/auth/email/resend", JSONObject(), authenticated = true) {
             CodeIssued.from(it)
         }
+
+    // ─── account deletion ────────────────────────────────────────────────────
+
+    /**
+     * Starts the soft delete. The server revokes every session, so the caller
+     * must sign out afterwards. Signing in again before [AccountDeletion.purgeAt]
+     * cancels the deletion and keeps the account.
+     */
+    suspend fun requestAccountDeletion(): ApiResponse<AccountDeletion> =
+        api.post("/v1/auth/account/deletion", JSONObject(), authenticated = true) {
+            AccountDeletion.from(it)
+        }
 }

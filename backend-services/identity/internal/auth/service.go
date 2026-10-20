@@ -944,6 +944,12 @@ func (s *Service) enforceDeviceLimit(ctx context.Context, deviceID, userID int64
 }
 
 func (s *Service) issueSession(ctx context.Context, userID int64, deviceID int64, created bool) (Session, error) {
+	// Signing in is how a pending account deletion is called off. Skipped for a
+	// fresh signup, which cannot have one, so login is the only path that pays
+	// for the check.
+	if !created {
+		s.cancelDeletionOnSignIn(ctx, userID)
+	}
 	raw, hash, err := newRefreshSecret()
 	if err != nil {
 		return Session{}, err

@@ -365,6 +365,26 @@ data class AccountHint(
     }
 }
 
+/**
+ * A pending account deletion. [pending] false means the account is not parked
+ * for deletion; [purgeAt] is epoch millis for when it closes, and signing in
+ * before then cancels it.
+ */
+@Immutable
+data class AccountDeletion(
+    val pending: Boolean,
+    val purgeAt: Long,
+    val graceHours: Int,
+) {
+    companion object {
+        fun from(json: JSONObject) = AccountDeletion(
+            pending = json.bool("pending"),
+            purgeAt = json.epoch("purge_at"),
+            graceHours = json.int("grace_hours", 24),
+        )
+    }
+}
+
 /** Result of asking for a verification or reset code. */
 @Immutable
 data class CodeIssued(

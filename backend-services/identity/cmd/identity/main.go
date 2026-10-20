@@ -388,6 +388,11 @@ func serve() error {
 	})
 	go rolesSvc.Run(ctx)
 
+	// Self-service account deletion: closes accounts whose 24-hour grace window
+	// has passed. Soft only — state goes to deleted and sessions are revoked;
+	// signing in before the window ends cancels the request.
+	go svc.RunDeletionPurge(workersCtx)
+
 	// Face verification: bounded queue in front of the local xani-face sidecar
 	// (detect + embed + anti-spoof), pgvector duplicate search, fail-closed.
 	// Off until face.enabled is flipped in the dashboard.

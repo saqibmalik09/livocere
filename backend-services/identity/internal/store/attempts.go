@@ -18,6 +18,7 @@ const (
 	KindEmailVerify      int16 = 8
 	KindRoleChange       int16 = 9
 	KindPasswordChange   int16 = 10
+	KindAccountDelete    int16 = 11
 )
 
 // Attempt outcomes.

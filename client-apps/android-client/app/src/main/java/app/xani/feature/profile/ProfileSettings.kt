@@ -121,6 +121,11 @@ internal fun ProfileSettingsScreen(
                 ),
                 onAction = onAction,
             )
+            SettingsGroup(
+                title = copy.t(Copy.DeleteAccountTitle),
+                items = listOf(copy.t(Copy.DeleteAccountTitle) to "delete_account"),
+                onAction = onAction,
+            )
 
             // Log out — Figma drawer also exposes this; settings is the other entry.
             Box(

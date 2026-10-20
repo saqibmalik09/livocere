@@ -462,6 +462,7 @@ fun ProfileScreen(
                             Xani.session.signOut()
                         }
                         "password" -> route = ProfileRoute.Password
+                        "delete_account" -> route = ProfileRoute.DeleteAccount
                         "txn" -> route = ProfileRoute.Transactions
                         "withdraw" -> route = ProfileRoute.Withdraw
                         "notifications" -> route = ProfileRoute.Notifications
@@ -495,6 +496,14 @@ fun ProfileScreen(
             ProfileRoute.Password -> ProfilePasswordScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Settings },
+            )
+            ProfileRoute.DeleteAccount -> DeleteAccountScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Settings },
+                onDeleted = { message ->
+                    toast = message
+                    route = ProfileRoute.Home
+                },
             )
             ProfileRoute.Stats -> ProfileStatsScreen(
                 copy = copy,

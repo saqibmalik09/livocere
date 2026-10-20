@@ -99,6 +99,7 @@ enum class ProfileRoute {
     Roles,
     Moderation,
     FindFriends,
+    DeleteAccount,
     MyLive,
     MyRewards,
     Face,
