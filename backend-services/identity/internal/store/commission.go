@@ -33,19 +33,29 @@ type CommissionProgram struct {
 	ClaimRequired   bool             `json:"claim_required"`
 	AutoClaimDay    int16            `json:"auto_claim_day"`
 	ClaimExpiryDays int              `json:"claim_expiry_days"`
-	ArchivedAt      *time.Time       `json:"archived_at,omitempty"`
-	CreatedAt       time.Time        `json:"created_at"`
-	UpdatedAt       time.Time        `json:"updated_at"`
-	Tiers           []CommissionTier `json:"tiers"`
+	// Source is what the downline's base is counted from: gifts (received
+	// gift diamonds), paid_contact (paid chat & call earnings) or both.
+	Source     string           `json:"source"`
+	ArchivedAt *time.Time       `json:"archived_at,omitempty"`
+	CreatedAt  time.Time        `json:"created_at"`
+	UpdatedAt  time.Time        `json:"updated_at"`
+	Tiers      []CommissionTier `json:"tiers"`
 }
 
+// Commission base sources.
+const (
+	CommissionSourceGifts       = "gifts"
+	CommissionSourcePaidContact = "paid_contact"
+	CommissionSourceBoth        = "both"
+)
+
 const commissionProgramCols = `id, label, enabled, role_ids, counted_role_ids, max_depth, period_kind,
-	claim_required, auto_claim_day, claim_expiry_days, archived_at, created_at, updated_at`
+	claim_required, auto_claim_day, claim_expiry_days, source, archived_at, created_at, updated_at`
 
 func scanCommissionProgram(row pgx.Row) (CommissionProgram, error) {
 	var p CommissionProgram
 	err := row.Scan(&p.ID, &p.Label, &p.Enabled, &p.RoleIDs, &p.CountedRoleIDs, &p.MaxDepth, &p.PeriodKind,
-		&p.ClaimRequired, &p.AutoClaimDay, &p.ClaimExpiryDays, &p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt)
+		&p.ClaimRequired, &p.AutoClaimDay, &p.ClaimExpiryDays, &p.Source, &p.ArchivedAt, &p.CreatedAt, &p.UpdatedAt)
 	if noRows(err) {
 		return CommissionProgram{}, ErrNotFound
 	}
@@ -123,10 +133,10 @@ func (s *Store) CreateCommissionProgram(ctx context.Context, p CommissionProgram
 	defer tx.Rollback(ctx) //nolint:errcheck
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO commission_programs (id, label, enabled, role_ids, counted_role_ids, max_depth,
-		   period_kind, claim_required, auto_claim_day, claim_expiry_days)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		   period_kind, claim_required, auto_claim_day, claim_expiry_days, source)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
 		p.ID, p.Label, p.Enabled, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth,
-		p.PeriodKind, p.ClaimRequired, p.AutoClaimDay, p.ClaimExpiryDays,
+		p.PeriodKind, p.ClaimRequired, p.AutoClaimDay, p.ClaimExpiryDays, commissionSource(p.Source),
 	); err != nil {
 		return err
 	}
@@ -147,10 +157,10 @@ func (s *Store) UpdateCommissionProgram(ctx context.Context, p CommissionProgram
 	tag, err := tx.Exec(ctx,
 		`UPDATE commission_programs SET label = $2, enabled = $3, role_ids = $4, counted_role_ids = $5,
 		   max_depth = $6, period_kind = $7, claim_required = $8, auto_claim_day = $9,
-		   claim_expiry_days = $10, updated_at = now()
+		   claim_expiry_days = $10, source = $11, updated_at = now()
 		 WHERE id = $1 AND archived_at IS NULL`,
 		p.ID, p.Label, p.Enabled, p.RoleIDs, p.CountedRoleIDs,
-		p.MaxDepth, p.PeriodKind, p.ClaimRequired, p.AutoClaimDay, p.ClaimExpiryDays,
+		p.MaxDepth, p.PeriodKind, p.ClaimRequired, p.AutoClaimDay, p.ClaimExpiryDays, commissionSource(p.Source),
 	)
 	if err != nil {
 		return err
@@ -255,20 +265,20 @@ type CommissionHostTotal struct {
 // labels, inclusive). countedRoleIDs empty = every downline role counts.
 // Hosts with zero diamonds in the window are included (diamonds = 0) so the
 // app can show the full roster; callers that only want earners filter.
-func (s *Store) CommissionHostTotals(ctx context.Context, userID int64, roleIDs, countedRoleIDs []int16, maxDepth int16, fromDay, toDay string) ([]CommissionHostTotal, error) {
+func (s *Store) CommissionHostTotals(ctx context.Context, userID int64, roleIDs, countedRoleIDs []int16, maxDepth int16, fromDay, toDay, source string) ([]CommissionHostTotal, error) {
 	if maxDepth <= 0 {
 		maxDepth = 1
 	}
 	args := []any{userID, roleIDs, maxDepth, fromDay, toDay}
+	// The base is a scalar per downline member so adding a second source
+	// never multiplies rows.
 	sql := `SELECT m.user_id, u.username, COALESCE(p.full_name, ''), COALESCE(p.avatar_url, ''),
-	           COALESCE(sum(ud.diamonds), 0) AS d
+	           (` + commissionBaseExpr(source) + `) AS d
 	        FROM memberships am
 	        JOIN membership_paths tp ON tp.ancestor_id = am.id AND tp.depth BETWEEN 1 AND $3
 	        JOIN memberships m ON m.id = tp.descendant_id AND m.status IN (2, 3)
 	        JOIN users u ON u.id = m.user_id
 	        LEFT JOIN profiles p ON p.user_id = m.user_id
-	        LEFT JOIN gifting.user_daily ud ON ud.user_id = m.user_id AND ud.direction = 1
-	             AND ud.day >= $4::date AND ud.day <= $5::date
 	        WHERE am.user_id = $1 AND am.status IN (2, 3) AND am.role_id = ANY($2)`
 	if len(countedRoleIDs) > 0 {
 		args = append(args, countedRoleIDs)
@@ -292,6 +302,33 @@ func (s *Store) CommissionHostTotals(ctx context.Context, userID int64, roleIDs,
 	return out, rows.Err()
 }
 
+// commissionSource normalises a program source (empty = gifts, the
+// pre-paid-contact behaviour).
+func commissionSource(s string) string {
+	switch s {
+	case CommissionSourcePaidContact, CommissionSourceBoth:
+		return s
+	}
+	return CommissionSourceGifts
+}
+
+// commissionBaseExpr is the per-member base for one source, as a scalar over
+// the surrounding query's `m` (memberships) row and $4/$5 day bounds.
+func commissionBaseExpr(source string) string {
+	gifts := `COALESCE((SELECT sum(ud.diamonds) FROM gifting.user_daily ud
+	            WHERE ud.user_id = m.user_id AND ud.direction = 1 AND ud.day >= $4::date AND ud.day <= $5::date), 0)`
+	paid := `COALESCE((SELECT sum(pd.amount) FROM paid_contact_daily pd
+	            WHERE pd.user_id = m.user_id AND pd.day >= $4::date AND pd.day <= $5::date), 0)`
+	switch commissionSource(source) {
+	case CommissionSourcePaidContact:
+		return paid
+	case CommissionSourceBoth:
+		return gifts + ` + ` + paid
+	default:
+		return gifts
+	}
+}
+
 // CommissionDailyBase sums the beneficiary's downline received diamonds per
 // business day over [fromDay, toDay] — the series behind daily/weekly/monthly
 // history charts.
@@ -300,23 +337,35 @@ type CommissionDayTotal struct {
 	Diamonds int64  `json:"diamonds"`
 }
 
-func (s *Store) CommissionDailyBase(ctx context.Context, userID int64, roleIDs, countedRoleIDs []int16, maxDepth int16, fromDay, toDay string) ([]CommissionDayTotal, error) {
+func (s *Store) CommissionDailyBase(ctx context.Context, userID int64, roleIDs, countedRoleIDs []int16, maxDepth int16, fromDay, toDay, source string) ([]CommissionDayTotal, error) {
 	if maxDepth <= 0 {
 		maxDepth = 1
 	}
 	args := []any{userID, roleIDs, maxDepth, fromDay, toDay}
-	sql := `SELECT to_char(ud.day, 'YYYY-MM-DD'), COALESCE(sum(ud.diamonds), 0)
-	        FROM memberships am
+	downline := `SELECT m.user_id FROM memberships am
 	        JOIN membership_paths tp ON tp.ancestor_id = am.id AND tp.depth BETWEEN 1 AND $3
 	        JOIN memberships m ON m.id = tp.descendant_id AND m.status IN (2, 3)
-	        JOIN gifting.user_daily ud ON ud.user_id = m.user_id AND ud.direction = 1
-	             AND ud.day >= $4::date AND ud.day <= $5::date
 	        WHERE am.user_id = $1 AND am.status IN (2, 3) AND am.role_id = ANY($2)`
 	if len(countedRoleIDs) > 0 {
 		args = append(args, countedRoleIDs)
-		sql += ` AND m.role_id = ANY($6)`
+		downline += ` AND m.role_id = ANY($6)`
 	}
-	sql += ` GROUP BY ud.day ORDER BY ud.day`
+	gifts := `SELECT ud.day AS day, ud.diamonds AS v FROM gifting.user_daily ud
+	          WHERE ud.user_id IN (SELECT user_id FROM dl) AND ud.direction = 1 AND ud.day >= $4::date AND ud.day <= $5::date`
+	paid := `SELECT pd.day AS day, pd.amount AS v FROM paid_contact_daily pd
+	         WHERE pd.user_id IN (SELECT user_id FROM dl) AND pd.day >= $4::date AND pd.day <= $5::date`
+	var union string
+	switch commissionSource(source) {
+	case CommissionSourcePaidContact:
+		union = paid
+	case CommissionSourceBoth:
+		union = gifts + ` UNION ALL ` + paid
+	default:
+		union = gifts
+	}
+	sql := `WITH dl AS (` + downline + `)
+	        SELECT to_char(t.day, 'YYYY-MM-DD'), COALESCE(sum(t.v), 0)
+	        FROM (` + union + `) t GROUP BY t.day ORDER BY t.day`
 	rows, err := s.pool.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err

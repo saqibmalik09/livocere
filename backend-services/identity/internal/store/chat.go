@@ -105,6 +105,12 @@ type NewMessage struct {
 	MediaMs    int32
 	ReplyTo    int64
 	ClientID   string
+	// BeforeInsert, when set, runs inside the send transaction after the
+	// conversation row is locked and before the message row is written. A
+	// returned error aborts the send (nothing is stored or published). Paid
+	// messaging charges the sender here so the money and the message commit
+	// together. peerID is the other member of a direct chat (0 in groups).
+	BeforeInsert func(ctx context.Context, db DB, peerID int64) error
 }
 
 const messageCols = `id, conversation_id, seq, sender_id, kind, body, media_key, media_mime, media_bytes,
@@ -472,6 +478,13 @@ func (s *Store) SendMessage(ctx context.Context, convID int64, in NewMessage) (M
 		`UPDATE conversations SET last_seq = last_seq + 1, updated_at = now()
 		 WHERE id = $1 RETURNING last_seq, vanish_seconds`, convID).Scan(&seq, &vanish); err != nil {
 		return Message{}, Conversation{}, false, err
+	}
+	// Under the conversation lock, so a per-conversation charge is decided
+	// once even when two first messages race.
+	if in.BeforeInsert != nil {
+		if err := in.BeforeInsert(ctx, tx, peerID); err != nil {
+			return Message{}, Conversation{}, false, err
+		}
 	}
 
 	var expires *time.Time

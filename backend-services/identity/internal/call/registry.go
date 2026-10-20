@@ -51,6 +51,9 @@ const (
 	EndFailed    = "failed"     // media never connected
 	EndMaxLength = "max_length" // server duration guard
 	EndShutdown  = "shutdown"
+	// EndNoFunds: a paid call stopped because the caller's balance could not
+	// cover the next unit.
+	EndNoFunds = "no_funds"
 )
 
 // Participant is one account in a call.
@@ -89,6 +92,9 @@ type Call struct {
 
 	ring *time.Timer
 	seq  atomic.Int64
+
+	// bill is the paid-contact price for a direct call (nil = free).
+	bill *callBill
 }
 
 // nextSeq is the Rev on every event about this call: clients drop anything

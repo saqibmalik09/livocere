@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"xani.dev/identity/internal/live"
+	"xani.dev/identity/internal/paidcontact"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
 )
@@ -85,6 +86,8 @@ type Deps struct {
 	Push     Pusher  // optional
 	Chat     ChatLog // optional: call history bubbles in the chat
 	Config   Config
+	// Paid, when set, prices direct calls (paid chat & calls). nil = free.
+	Paid *paidcontact.Service
 }
 
 // Service is the call use-case layer.
@@ -95,6 +98,7 @@ type Service struct {
 	presence Presence
 	push     Pusher
 	chat     ChatLog
+	paid     *paidcontact.Service
 	reg      *registry
 	rooms    RoomTokens // nil when no SFU is configured
 
@@ -131,7 +135,7 @@ func New(d Deps) *Service {
 		c.TurnTTL = 6 * time.Hour
 	}
 	s := &Service{
-		st: d.Store, hub: d.Hub, ids: d.IDs, presence: d.Presence, push: d.Push, chat: d.Chat,
+		st: d.Store, hub: d.Hub, ids: d.IDs, presence: d.Presence, push: d.Push, chat: d.Chat, paid: d.Paid,
 		reg:  newRegistry(),
 		stun: c.StunURLs,
 		turn: turnConfig{Host: c.TurnHost, Secret: c.TurnSecret, TTL: c.TurnTTL, TLSPort: c.TurnTLSPort},
@@ -207,6 +211,8 @@ type StartResult struct {
 	CalleeOnline bool `json:"callee_online"`
 	// Room is set for group calls: join it right away, others arrive as they accept.
 	Room *RoomJoin `json:"room,omitempty"`
+	// Bill is the paid-contact price of this call, when it has one.
+	Bill *BillView `json:"bill,omitempty"`
 }
 
 // RoomJoin is an SFU token for one person in one call.
@@ -221,6 +227,7 @@ type AcceptResult struct {
 	Call CallView  `json:"call"`
 	Ice  IceConfig `json:"ice"`
 	Room *RoomJoin `json:"room,omitempty"`
+	Bill *BillView `json:"bill,omitempty"`
 }
 
 // SignalInput is one relayed message. Payload is opaque here and is never
@@ -323,6 +330,20 @@ func (s *Service) Start(ctx context.Context, caller, device, convID int64, kind 
 		}
 		mode = ModeSFU
 	}
+	// Paid direct calls: price it and make sure the caller can pay the first
+	// unit before anyone's phone rings. Group calls are never charged.
+	var bill *callBill
+	if mode == ModeP2P {
+		bill, err = s.priceCall(ctx, caller, callees[0], kind)
+		if err != nil {
+			return StartResult{}, err
+		}
+		if bill != nil {
+			if err := s.precheck(ctx, bill); err != nil {
+				return StartResult{}, err
+			}
+		}
+	}
 
 	brief, err := s.brief(ctx, caller)
 	if err != nil {
@@ -334,6 +355,7 @@ func (s *Service) Start(ctx context.Context, caller, device, convID int64, kind 
 		ID: s.ids(), ConvID: convID, Kind: kind, Mode: mode, State: StateRinging,
 		CallerID: caller, CallerDevice: device, CreatedAt: now,
 		Parts: make(map[int64]*Participant, len(callees)+1),
+		bill:  bill,
 	}
 	if mode == ModeSFU {
 		c.Room = "call-" + strconv.FormatInt(c.ID, 10)
@@ -378,7 +400,7 @@ func (s *Service) Start(ctx context.Context, caller, device, convID int64, kind 
 	c.ring = time.AfterFunc(s.ringTimeout, func() { s.ringTimedOut(c.ID) })
 	c.mu.Unlock()
 
-	res := StartResult{Call: view, Ice: s.iceFor(caller, relayOnly), CalleeOnline: s.anyOnline(c, caller)}
+	res := StartResult{Call: view, Ice: s.iceFor(caller, relayOnly), CalleeOnline: s.anyOnline(c, caller), Bill: s.billView(c)}
 	if mode == ModeSFU {
 		join, err := s.roomJoin(c, caller, brief.FullName)
 		if err != nil {
@@ -451,6 +473,13 @@ func (s *Service) Accept(ctx context.Context, user, device, callID int64, relayO
 	joined := s.joinedIDsLocked(c)
 	c.mu.Unlock()
 
+	// Paid call: the first unit is charged now, before anyone connects. A
+	// wallet that cannot cover it ends the call for both with no_funds.
+	if !s.billOnAccept(ctx, c) {
+		s.end(c, EndNoFunds, 0)
+		return AcceptResult{}, httpx.E(http.StatusConflict, "no_funds", "This call ended because the caller's balance could not cover it.")
+	}
+
 	seq := c.nextSeq()
 	accept := map[string]string{
 		"call_id": id64(callID), "user_id": id64(user), "device_id": id64(device), "seq": id64(seq),
@@ -464,7 +493,7 @@ func (s *Service) Accept(ctx context.Context, user, device, callID int64, relayO
 	// own device id and ignores the frame.
 	s.publish(user, KindTaken, accept)
 
-	res := AcceptResult{Call: s.view(c), Ice: s.iceFor(user, relayOnly)}
+	res := AcceptResult{Call: s.view(c), Ice: s.iceFor(user, relayOnly), Bill: s.billView(c)}
 	if mode == ModeSFU {
 		brief, _ := s.brief(ctx, user)
 		join, err := s.roomJoin(c, user, brief.FullName)
@@ -815,6 +844,7 @@ func (s *Service) end(c *Call, reason string, by int64) {
 	}
 	s.recordHistory(c)
 	s.postCallChat(c, callChatStatus(reason, answered), dur)
+	s.billEnded(c)
 }
 
 func (s *Service) postCallChat(c *Call, status string, durationSec int32) {
@@ -893,10 +923,26 @@ func (s *Service) sweep(ctx context.Context) {
 				s.end(c, EndMaxLength, 0)
 			case silent:
 				s.end(c, EndLost, 0)
+			default:
+				if s.paid != nil {
+					// Per-minute billing rides the same tick: bounded
+					// concurrency so one slow transaction never delays the
+					// sweep of every other call.
+					billSem <- struct{}{}
+					go func(c *Call) {
+						defer func() { <-billSem }()
+						bctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+						defer cancel()
+						s.billTick(bctx, c, now)
+					}(c)
+				}
 			}
 		})
 	}
 }
+
+// billSem caps concurrent per-minute charges from the sweeper.
+var billSem = make(chan struct{}, 32)
 
 func (s *Service) publish(user int64, kind string, data any) {
 	s.hub.Publish(user, live.Event{Kind: kind, Rev: time.Now().UnixMilli(), Data: data})

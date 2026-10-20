@@ -159,6 +159,7 @@ type commissionProgramReq struct {
 	ClaimRequired   bool    `json:"claim_required"`
 	AutoClaimDay    int16   `json:"auto_claim_day"`
 	ClaimExpiryDays int     `json:"claim_expiry_days"`
+	Source          string  `json:"source"` // gifts | paid_contact | both (empty = gifts)
 	Tiers           []struct {
 		MinDiamonds int64 `json:"min_diamonds"`
 		MaxDiamonds int64 `json:"max_diamonds"`
@@ -174,7 +175,10 @@ func (h *handlers) parseCommissionProgram(req commissionProgramReq) (store.Commi
 		RoleIDs: req.RoleIDs, CountedRoleIDs: req.CountedRoleIDs,
 		MaxDepth: req.MaxDepth, PeriodKind: strings.TrimSpace(req.PeriodKind),
 		ClaimRequired: req.ClaimRequired, AutoClaimDay: req.AutoClaimDay,
-		ClaimExpiryDays: req.ClaimExpiryDays,
+		ClaimExpiryDays: req.ClaimExpiryDays, Source: strings.TrimSpace(req.Source),
+	}
+	if p.Source == "" {
+		p.Source = store.CommissionSourceGifts
 	}
 	if p.RoleIDs == nil {
 		p.RoleIDs = []int16{}
@@ -195,6 +199,8 @@ func (h *handlers) parseCommissionProgram(req commissionProgramReq) (store.Commi
 		return p, httpx.E(http.StatusBadRequest, "invalid_roles", "Pick at least one role that earns this commission.")
 	case p.PeriodKind != "day" && p.PeriodKind != "week" && p.PeriodKind != "month":
 		return p, httpx.E(http.StatusBadRequest, "invalid_period", "period_kind must be day, week or month.")
+	case p.Source != store.CommissionSourceGifts && p.Source != store.CommissionSourcePaidContact && p.Source != store.CommissionSourceBoth:
+		return p, httpx.E(http.StatusBadRequest, "invalid_source", "source must be gifts, paid_contact or both.")
 	case p.MaxDepth < 1 || p.MaxDepth > 10:
 		return p, httpx.E(http.StatusBadRequest, "invalid_depth", "max_depth must be between 1 and 10.")
 	case p.AutoClaimDay < 0 || p.AutoClaimDay > 31:

@@ -101,6 +101,9 @@ const SettingsSellersPage = lazy(() =>
 const SettingsCommissionPage = lazy(() =>
   import('./pages/SettingsCommission').then((m) => ({ default: m.SettingsCommissionPage })),
 )
+const SettingsPaidContactPage = lazy(() =>
+  import('./pages/SettingsPaidContact').then((m) => ({ default: m.SettingsPaidContactPage })),
+)
 const UserLedgerPage = lazy(() => import('./pages/UserLedger').then((m) => ({ default: m.UserLedgerPage })))
 const UserPermissionsPage = lazy(() =>
   import('./pages/UserPermissions').then((m) => ({ default: m.UserPermissionsPage })),
@@ -407,6 +410,14 @@ function AppRoutes() {
             element={
               <RequirePerm anyOf={['commission.manage']}>
                 <SettingsCommissionPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="settings/paid-contact"
+            element={
+              <RequirePerm anyOf={['paid_contact.manage', 'finance.manage_withdrawals', 'admin.manage_settings']}>
+                <SettingsPaidContactPage />
               </RequirePerm>
             }
           />

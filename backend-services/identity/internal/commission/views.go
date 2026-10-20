@@ -127,7 +127,7 @@ func (s *Service) programView(ctx context.Context, p store.CommissionProgram, us
 		PeriodEndsAt:  s.Calendar().End(s.currentPeriodEnd(p.PeriodKind, today)),
 		ClaimRequired: p.ClaimRequired, AutoClaimDay: p.AutoClaimDay, Tiers: p.Tiers,
 	}
-	totals, err := s.st.CommissionHostTotals(ctx, userID, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth, cur.From.String(), cur.To.String())
+	totals, err := s.st.CommissionHostTotals(ctx, userID, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth, cur.From.String(), cur.To.String(), p.Source)
 	if err != nil {
 		return ProgramView{}, err
 	}
@@ -190,7 +190,7 @@ func (s *Service) Hosts(ctx context.Context, userID, programID, periodID int64) 
 		return nil, err
 	}
 	cur := s.currentPeriod(p.PeriodKind, s.Calendar().DayOf(now))
-	totals, err := s.st.CommissionHostTotals(ctx, userID, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth, cur.From.String(), cur.To.String())
+	totals, err := s.st.CommissionHostTotals(ctx, userID, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth, cur.From.String(), cur.To.String(), p.Source)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +256,7 @@ func (s *Service) Series(ctx context.Context, userID, programID int64, bucket st
 	cal := s.Calendar()
 	today := cal.DayOf(now)
 	from := today.AddDays(-(days - 1))
-	rows, err := s.st.CommissionDailyBase(ctx, userID, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth, from.String(), today.String())
+	rows, err := s.st.CommissionDailyBase(ctx, userID, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth, from.String(), today.String(), p.Source)
 	if err != nil {
 		return nil, err
 	}

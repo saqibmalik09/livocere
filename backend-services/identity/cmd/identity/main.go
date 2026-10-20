@@ -27,6 +27,7 @@ import (
 	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/chat"
 	"xani.dev/identity/internal/commission"
+	"xani.dev/identity/internal/paidcontact"
 	"xani.dev/identity/internal/config"
 	"xani.dev/identity/internal/contacts"
 	"xani.dev/identity/internal/face"
@@ -265,11 +266,27 @@ func serve() error {
 		giftAssets = nil
 	}
 
+	// Verified live time boots below; its calendar is shared by every
+	// business-day window (paid contact, rewards, commission).
+	timeSvc := livetime.New(livetime.Deps{
+		Store: st, IDs: ids.Next, Settings: cache,
+		Config: livetime.Config{HostBeat: 15 * time.Second, CohostBeat: 20 * time.Second, MaxLength: 12 * time.Hour},
+	})
+
+	// Paid chat & calls: senders pay receivers per message / call / minute
+	// under console rules. Priced inside the chat send and call accept paths;
+	// off by default (paid_contact.enabled) and then costs nothing per send.
+	paidSvc := paidcontact.New(paidcontact.Deps{
+		Store: st, IDs: ids.Next, Settings: cache, Time: timeSvc, Hub: hub, Wallets: profiles,
+		Notifier: &rewards.HubNotifier{Store: st, Hub: hub, FCM: pushes, IDs: ids.Next},
+	})
+
 	// Chat: messages fan out on the same hub as everything else (one stream per
 	// device); attachments land under their own prefix in the object store; the
 	// disappearing-message sweeper runs here until a scheduler owns it.
 	chatSvc := chat.New(chat.Deps{
 		Store: st, Blob: objects, Hub: hub, IDs: ids.Next, Tools: tools, Work: cfg.Media.WorkDir, Push: pushes,
+		Paid: paidSvc,
 	})
 	chatSvc.Start(ctx)
 
@@ -279,7 +296,7 @@ func serve() error {
 	callPush := &push.Bridge{Store: st, Sender: fcmSender}
 	go push.RunCampaigns(ctx, st, fcmSender)
 	callSvc := call.New(call.Deps{
-		Store: st, Hub: hub, IDs: ids.Next, Presence: chatSvc, Push: callPush, Chat: chatSvc,
+		Store: st, Hub: hub, IDs: ids.Next, Presence: chatSvc, Push: callPush, Chat: chatSvc, Paid: paidSvc,
 		Config: call.Config{
 			StunURLs: rtc.StunURLs, TurnHost: rtc.TurnHost, TurnSecret: rtc.TurnSecret,
 			TurnTLSPort: rtc.TurnTLSPort, TurnTTL: time.Duration(rtc.TurnTTLMin) * time.Minute,
@@ -295,10 +312,6 @@ func serve() error {
 	// transaction with. Boots first (adopts open segments from before this
 	// process), then the room layer rebuilds its stage from it; stops last,
 	// after the room layer, with a final checkpoint of every open proof.
-	timeSvc := livetime.New(livetime.Deps{
-		Store: st, IDs: ids.Next, Settings: cache,
-		Config: livetime.Config{HostBeat: 15 * time.Second, CohostBeat: 20 * time.Second, MaxLength: 12 * time.Hour},
-	})
 	timeSvc.Boot(ctx, time.Now())
 	if _, err := timeSvc.Reload(ctx, time.Now()); err != nil {
 		return fmt.Errorf("live time reload: %w", err)
@@ -426,6 +439,8 @@ func serve() error {
 		Notifier: &rewards.HubNotifier{Store: st, Hub: hub, FCM: pushes, IDs: ids.Next},
 	})
 	go commissionSvc.Run(workersCtx)
+	// Paid contact claim-expiry sweeper (idempotent; safe to re-run).
+	go paidSvc.Run(workersCtx)
 
 	// Find friends: privacy-preserving contact matching (hashes only). The
 	// one-time backfill of existing accounts' own-number hashes runs in the
@@ -445,6 +460,7 @@ func serve() error {
 			Rewards:        rewardSvc,
 			Gifting:        giftSvc,
 			Commission:     commissionSvc,
+			PaidContact:    paidSvc,
 			Contacts:       contactsSvc,
 			Legacy:         legacySvc,
 			ReconnectGrace: time.Duration(rtc.ReconnectGraceSec) * time.Second,

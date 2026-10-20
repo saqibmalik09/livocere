@@ -27,6 +27,7 @@ import (
 	"xani.dev/identity/internal/blob"
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/media"
+	"xani.dev/identity/internal/paidcontact"
 	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
@@ -75,6 +76,9 @@ type Deps struct {
 	Work   string
 	Limits Limits
 	Push   *push.Dispatcher // optional
+	// Paid, when set, prices and charges messages between two people inside
+	// the send transaction (paid chat & calls). nil = every message is free.
+	Paid *paidcontact.Service
 }
 
 // Service is the chat use-case layer.
@@ -87,6 +91,7 @@ type Service struct {
 	media    *attachments
 	presence *presence
 	push     *push.Dispatcher
+	paid     *paidcontact.Service
 }
 
 // New builds the service.
@@ -94,7 +99,7 @@ func New(d Deps) *Service {
 	if d.Limits.MaxBody == 0 {
 		d.Limits = DefaultLimits
 	}
-	s := &Service{st: d.Store, blob: d.Blob, hub: d.Hub, ids: d.IDs, limits: d.Limits, push: d.Push}
+	s := &Service{st: d.Store, blob: d.Blob, hub: d.Hub, ids: d.IDs, limits: d.Limits, push: d.Push, paid: d.Paid}
 	s.media = newAttachments(d.Blob, d.Tools, d.Work, d.Limits)
 	s.presence = newPresence(s)
 	return s
@@ -150,6 +155,9 @@ type ConversationView struct {
 	VanishSeconds int32        `json:"vanish_seconds"`
 	Last          *MessageView `json:"last,omitempty"`
 	SortAt        string       `json:"sort_at"`
+	// Paid is the price card for this chat (what the caller pays the peer /
+	// earns from them), present only on open/get when paid contact applies.
+	Paid *paidcontact.Quote `json:"paid,omitempty"`
 }
 
 // ReactionView is one person's reaction.
@@ -282,6 +290,7 @@ func (s *Service) Open(ctx context.Context, userID, other int64) (ConversationVi
 	if err != nil {
 		return ConversationView{}, err
 	}
+	s.attachQuote(ctx, userID, conv, &views[0])
 	return views[0], nil
 }
 
@@ -295,7 +304,22 @@ func (s *Service) Get(ctx context.Context, userID, convID int64) (ConversationVi
 	if err != nil {
 		return ConversationView{}, err
 	}
+	s.attachQuote(ctx, userID, conv, &views[0])
 	return views[0], nil
+}
+
+// attachQuote adds the paid-contact price card to a thread view. Best
+// effort: a pricing hiccup never hides the chat itself.
+func (s *Service) attachQuote(ctx context.Context, userID int64, conv store.Conversation, v *ConversationView) {
+	if s.paid == nil || conv.PeerID == 0 || !s.paid.Enabled() {
+		return
+	}
+	q, err := s.paid.QuoteFor(ctx, userID, conv.PeerID, conv.ID)
+	if err != nil {
+		slog.Warn("chat: paid quote", "err", err)
+		return
+	}
+	v.Paid = q
 }
 
 // Inbox pages the caller's chats, most recent activity first. The cursor is
@@ -497,6 +521,48 @@ type SendInput struct {
 type SendResult struct {
 	Message      MessageView      `json:"message"`
 	Conversation ConversationView `json:"conversation"`
+	// Paid is what this send cost the sender (paid chat), when anything did.
+	Paid *paidcontact.ChargeEvent `json:"paid,omitempty"`
+}
+
+// chargeHook prices the message for the sender inside the send transaction.
+// Free (no rule, free role, group chat) costs no query beyond the cached
+// role lookups; a priced message writes its charge with the message row.
+func (s *Service) chargeHook(userID, convID, msgID int64, clientID string, out *paidcontact.ChargeResult) func(context.Context, store.DB, int64) error {
+	if s.paid == nil || !s.paid.Enabled() {
+		return nil
+	}
+	return func(ctx context.Context, db store.DB, peerID int64) error {
+		if peerID == 0 {
+			return nil
+		}
+		price, err := s.paid.Resolve(ctx, userID, peerID, paidcontact.ChannelMessage)
+		if err != nil {
+			return err
+		}
+		if price.Free() {
+			return nil
+		}
+		if price.Unit == "conversation" {
+			unlocked, err := s.st.PaidConversationUnlocked(ctx, db, convID, userID)
+			if err != nil {
+				return err
+			}
+			if unlocked {
+				return nil
+			}
+		}
+		res, err := s.paid.ChargeTx(ctx, db, paidcontact.ChargeInput{
+			Channel: paidcontact.ChannelMessage, ConversationID: convID, MessageID: msgID,
+			PayerID: userID, EarnerID: peerID, Price: price,
+			IdemKey: "msg:" + id64(convID) + ":" + id64(userID) + ":" + clientID,
+		})
+		if err != nil {
+			return err
+		}
+		*out = res
+		return nil
+	}
 }
 
 // Send appends a message and publishes it to every member.
@@ -520,10 +586,13 @@ func (s *Service) Send(ctx context.Context, userID, convID int64, in SendInput) 
 	if body == "" && in.MediaKey == "" {
 		return SendResult{}, httpx.E(http.StatusUnprocessableEntity, "empty_message", "There is nothing to send.")
 	}
+	msgID := s.ids()
+	var charge paidcontact.ChargeResult
 	m, conv, dup, err := s.st.SendMessage(ctx, convID, store.NewMessage{
-		ID: s.ids(), SenderID: userID, Kind: kind, Body: body,
+		ID: msgID, SenderID: userID, Kind: kind, Body: body,
 		MediaKey: in.MediaKey, MediaMime: in.MediaMime, MediaBytes: in.MediaBytes, MediaName: in.MediaName, MediaMs: in.MediaMs,
 		ReplyTo: in.ReplyTo, ClientID: in.ClientID,
+		BeforeInsert: s.chargeHook(userID, convID, msgID, in.ClientID, &charge),
 	})
 	if err != nil {
 		return SendResult{}, mapErr(err)
@@ -533,11 +602,17 @@ func (s *Service) Send(ctx context.Context, userID, convID int64, in SendInput) 
 	if err != nil {
 		return SendResult{}, err
 	}
+	out := SendResult{Message: mv, Conversation: views[0]}
 	if !dup {
 		s.fanout(ctx, convID, live.Event{Kind: KindMessage, Rev: m.Seq, Data: mv})
 		go s.pushMessage(m)
+		if charge.Applied {
+			s.paid.Publish(ctx, charge)
+			ev := paidcontact.ChargeEventFor(charge.Charge, "paid")
+			out.Paid = &ev
+		}
 	}
-	return SendResult{Message: mv, Conversation: views[0]}, nil
+	return out, nil
 }
 
 // pushMessage wakes the other members' devices. Off the request path; the

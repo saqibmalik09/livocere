@@ -84,7 +84,7 @@ func (s *Service) finalizeProgramPeriod(ctx context.Context, p store.CommissionP
 }
 
 func (s *Service) finalizeUser(ctx context.Context, p store.CommissionProgram, pd period, userID int64, now time.Time) error {
-	totals, err := s.st.CommissionHostTotals(ctx, userID, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth, pd.From.String(), pd.To.String())
+	totals, err := s.st.CommissionHostTotals(ctx, userID, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth, pd.From.String(), pd.To.String(), p.Source)
 	if err != nil {
 		return err
 	}

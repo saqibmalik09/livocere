@@ -31,8 +31,16 @@ type Program = {
   claim_required: boolean
   auto_claim_day: number
   claim_expiry_days: number
+  /** What the downline base counts: gift diamonds, paid chat & call earnings, or both. */
+  source?: 'gifts' | 'paid_contact' | 'both'
   archived_at?: string
   tiers: Tier[]
+}
+
+const SOURCE_LABEL: Record<string, string> = {
+  gifts: 'Gift diamonds',
+  paid_contact: 'Paid chat & calls',
+  both: 'Gifts + paid chat & calls',
 }
 
 type Period = {
@@ -71,6 +79,7 @@ const emptyDraft = (): Draft => ({
   claim_required: true,
   auto_claim_day: 0,
   claim_expiry_days: 0,
+  source: 'gifts',
   tiers: [{ min_diamonds: 0, max_diamonds: 0, rate_bps: 1000 }],
 })
 
@@ -186,7 +195,12 @@ export function SettingsCommissionPage() {
                 <tr key={p.id}>
                   <td style={{ fontWeight: 600 }}>{p.label}</td>
                   <td>{p.role_ids.map((id) => roles.find((r) => r.id === id)?.title || `#${id}`).join(', ')}</td>
-                  <td>{p.period_kind}</td>
+                  <td>
+                    {p.period_kind}
+                    <div className="muted" style={{ fontSize: 11 }}>
+                      {SOURCE_LABEL[p.source || 'gifts']}
+                    </div>
+                  </td>
                   <td>
                     {p.tiers.map((t) => (
                       <div key={`${t.min_diamonds}-${t.max_diamonds}`} style={{ whiteSpace: 'nowrap', fontSize: 12 }}>
@@ -262,6 +276,7 @@ function ProgramEditor({
       claim_required: d.claim_required,
       auto_claim_day: d.claim_required ? d.auto_claim_day : 0,
       claim_expiry_days: d.claim_required ? d.claim_expiry_days : 0,
+      source: d.source || 'gifts',
       tiers: d.tiers.map((t) => ({
         min_diamonds: Math.max(0, Math.floor(t.min_diamonds)),
         max_diamonds: Math.max(0, Math.floor(t.max_diamonds)),
@@ -326,6 +341,22 @@ function ProgramEditor({
           </select>
           <span className="muted" style={{ fontSize: 12 }}>
             Commission is calculated and locked when each period ends.
+          </span>
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Counts earnings from</span>
+          <select
+            style={selectStyle}
+            value={d.source || 'gifts'}
+            onChange={(e) => set('source', e.target.value as Draft['source'])}
+          >
+            <option value="gifts">{SOURCE_LABEL.gifts}</option>
+            <option value="paid_contact">{SOURCE_LABEL.paid_contact}</option>
+            <option value="both">{SOURCE_LABEL.both}</option>
+          </select>
+          <span className="muted" style={{ fontSize: 12 }}>
+            The downline base the tiers are applied to: gift diamonds received, paid chat &amp; call earnings, or
+            the two added together.
           </span>
         </label>
         <Field

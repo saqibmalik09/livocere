@@ -45,6 +45,14 @@ const (
 	// a downline's gift earnings; refs "comm:{period_id}" for direct credit
 	// and auto-claim, "commclaim:{claim_id}" for user claims).
 	WalletCommission int16 = 17
+	// Paid chat & calls. WalletPaidContactPay is the sender's debit for a
+	// message / conversation / call / minute (ref "pcpay:{charge_id}");
+	// WalletPaidContactEarn the receiver's credit ("pcearn:{charge_id}" when
+	// credited at once, "pcclaim:{user}:{idem}" when claimed); and
+	// WalletPaidContactFee the platform's cut of each charge ("pcfee:{charge_id}").
+	WalletPaidContactPay  int16 = 18
+	WalletPaidContactEarn int16 = 19
+	WalletPaidContactFee  int16 = 20
 )
 
 // Balance is the wallet row clients render.

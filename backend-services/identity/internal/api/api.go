@@ -17,6 +17,7 @@ import (
 	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/chat"
 	"xani.dev/identity/internal/commission"
+	"xani.dev/identity/internal/paidcontact"
 	"xani.dev/identity/internal/contacts"
 	"xani.dev/identity/internal/legacyroles"
 	"xani.dev/identity/internal/face"
@@ -55,6 +56,7 @@ type handlers struct {
 	rewards  *rewards.Service // nil: reward routes answer 503
 	gifting  *gifting.Service // nil: gifting routes answer 503
 	comm     *commission.Service // nil: commission routes answer 503
+	paid     *paidcontact.Service // nil: paid chat & calls routes answer 503
 	gstore   *gstore.Store
 	store    *store.Store
 	hub      *live.Hub
@@ -93,6 +95,7 @@ type Deps struct {
 	Rewards        *rewards.Service
 	Gifting        *gifting.Service
 	Commission     *commission.Service
+	PaidContact    *paidcontact.Service
 	Store          *store.Store
 	Hub            *live.Hub
 	Contacts       *contacts.Service
@@ -112,7 +115,7 @@ func New(d Deps) http.Handler {
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
 		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, stories: d.Stories, covers: d.LiveCovers,
 		gifts: d.GiftAssets, levels: d.Levels, roles: d.Roles, faces: d.Faces, rewards: d.Rewards, store: d.Store, hub: d.Hub,
-		contacts: d.Contacts, legacy: d.Legacy, ids: d.IDs, gifting: d.Gifting, comm: d.Commission,
+		contacts: d.Contacts, legacy: d.Legacy, ids: d.IDs, gifting: d.Gifting, comm: d.Commission, paid: d.PaidContact,
 		mediaBase: d.MediaBase, webBase: strings.TrimRight(d.WebBase, "/"),
 		reconnectGrace: d.ReconnectGrace, metricsToken: strings.TrimSpace(d.MetricsToken),
 	}
@@ -808,12 +811,32 @@ func New(d Deps) http.Handler {
 	get("/v1/me/commission/history", readLimit, h.authed(h.myCommissionHistory))
 	get("/v1/me/commission/series", readLimit, h.authed(h.myCommissionSeries))
 	post("/v1/me/commission/claim", loginLimit, h.authed(h.myCommissionClaim))
-	get("/v1/admin/commission/programs", readLimit, h.authed(h.requirePerm(permCommission, h.adminCommissionPrograms)))
-	post("/v1/admin/commission/programs", loginLimit, h.authed(h.requirePerm(permCommission, h.adminCommissionProgramCreate)))
-	put("/v1/admin/commission/programs/{id}", loginLimit, h.authed(h.requirePerm(permCommission, h.adminCommissionProgramUpdate)))
-	del("/v1/admin/commission/programs/{id}", loginLimit, h.authed(h.requirePerm(permCommission, h.adminCommissionProgramDelete)))
-	get("/v1/admin/commission/periods", readLimit, h.authed(h.requirePerm(permCommission, h.adminCommissionPeriods)))
-	get("/v1/admin/commission/periods/{id}/hosts", readLimit, h.authed(h.requirePerm(permCommission, h.adminCommissionPeriodHosts)))
+	// commission.manage is the dedicated grant; withdraw/settings admins can
+	// reach the same console so Money operators see it without a re-grant.
+	commissionAdmin := []string{permCommission, permWithdrawals, "admin.manage_settings"}
+	get("/v1/admin/commission/programs", readLimit, h.authed(h.requireAnyPerm(commissionAdmin, h.adminCommissionPrograms)))
+	post("/v1/admin/commission/programs", loginLimit, h.authed(h.requireAnyPerm(commissionAdmin, h.adminCommissionProgramCreate)))
+	put("/v1/admin/commission/programs/{id}", loginLimit, h.authed(h.requireAnyPerm(commissionAdmin, h.adminCommissionProgramUpdate)))
+	del("/v1/admin/commission/programs/{id}", loginLimit, h.authed(h.requireAnyPerm(commissionAdmin, h.adminCommissionProgramDelete)))
+	get("/v1/admin/commission/periods", readLimit, h.authed(h.requireAnyPerm(commissionAdmin, h.adminCommissionPeriods)))
+	get("/v1/admin/commission/periods/{id}/hosts", readLimit, h.authed(h.requireAnyPerm(commissionAdmin, h.adminCommissionPeriodHosts)))
+
+	// ─── paid chat & calls (sender pays receiver per message / call / minute) ──
+	get("/v1/me/paid-contact", readLimit, h.authed(h.myPaidContact))
+	put("/v1/me/paid-contact/rates", loginLimit, h.authed(h.myPaidContactRates))
+	del("/v1/me/paid-contact/rates", loginLimit, h.authed(h.myPaidContactRatesClear))
+	get("/v1/me/paid-contact/history", readLimit, h.authed(h.myPaidContactHistory))
+	get("/v1/me/paid-contact/by-peer", readLimit, h.authed(h.myPaidContactByPeer))
+	post("/v1/me/paid-contact/claim", loginLimit, h.authed(h.myPaidContactClaim))
+	paidAdmin := []string{permPaidContact, permWithdrawals, "admin.manage_settings"}
+	get("/v1/admin/settings/paid-contact", readLimit, h.authed(h.requireAnyPerm(paidAdmin, h.adminPaidSettingsGet)))
+	put("/v1/admin/settings/paid-contact", loginLimit, h.authed(h.requireAnyPerm(paidAdmin, h.adminPaidSettingsPut)))
+	get("/v1/admin/paid-contact/rates", readLimit, h.authed(h.requireAnyPerm(paidAdmin, h.adminPaidRates)))
+	post("/v1/admin/paid-contact/rates", loginLimit, h.authed(h.requireAnyPerm(paidAdmin, h.adminPaidRateCreate)))
+	put("/v1/admin/paid-contact/rates/{id}", loginLimit, h.authed(h.requireAnyPerm(paidAdmin, h.adminPaidRateUpdate)))
+	del("/v1/admin/paid-contact/rates/{id}", loginLimit, h.authed(h.requireAnyPerm(paidAdmin, h.adminPaidRateDelete)))
+	get("/v1/admin/paid-contact/charges", readLimit, h.authed(h.requireAnyPerm(paidAdmin, h.adminPaidCharges)))
+	get("/v1/admin/paid-contact/user-rates", readLimit, h.authed(h.requireAnyPerm(paidAdmin, h.adminPaidUserRates)))
 	post("/v1/admin/withdrawals/{id}/approve", loginLimit, h.authed(h.requirePerm(permWithdrawals, h.adminWithdrawDecide(true))))
 	post("/v1/admin/withdrawals/{id}/reject", loginLimit, h.authed(h.requirePerm(permWithdrawals, h.adminWithdrawDecide(false))))
 

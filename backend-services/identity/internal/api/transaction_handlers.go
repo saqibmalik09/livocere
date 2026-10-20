@@ -93,6 +93,12 @@ func txnCategoryOf(kind int16) string {
 		return "adjustments"
 	case store.WalletPlatformCut:
 		return "platform"
+	case store.WalletPaidContactPay:
+		return "paid_contact_paid"
+	case store.WalletPaidContactEarn:
+		return "paid_contact_earned"
+	case store.WalletPaidContactFee:
+		return "paid_contact_fee"
 	default:
 		return ""
 	}
@@ -121,6 +127,14 @@ func txnKindsOf(category string) []int16 {
 		return []int16{store.WalletPlatformCut}
 	case "games":
 		return []int16{store.WalletGameBet, store.WalletGameWin}
+	case "paid_contact_paid":
+		return []int16{store.WalletPaidContactPay}
+	case "paid_contact_earned":
+		return []int16{store.WalletPaidContactEarn}
+	case "paid_contact_fee":
+		return []int16{store.WalletPaidContactFee}
+	case "paid_contact":
+		return []int16{store.WalletPaidContactPay, store.WalletPaidContactEarn}
 	default:
 		return nil
 	}

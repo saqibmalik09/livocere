@@ -111,7 +111,18 @@ const NAV: NavEntry[] = [
       { to: '/withdrawals', label: 'Withdrawals', perm: 'finance.manage_withdrawals' },
       { to: '/payment-methods', label: 'Payment methods', perm: 'finance.manage_withdrawals' },
       { to: '/dollar-rates', label: 'Dollar rates', perm: 'finance.manage_coin_rates' },
-      { to: '/settings/commission', label: 'Role commissions', perm: 'commission.manage' },
+      {
+        to: '/settings/commission',
+        label: 'Role commissions',
+        // Same reach as other Money tools + settings admins: dedicated perm
+        // after migrate, or the finance/settings grants already on every console.
+        anyOf: ['commission.manage', 'finance.manage_withdrawals', 'admin.manage_settings'],
+      },
+      {
+        to: '/settings/paid-contact',
+        label: 'Paid chat & calls',
+        anyOf: ['paid_contact.manage', 'finance.manage_withdrawals', 'admin.manage_settings'],
+      },
     ],
   },
   {

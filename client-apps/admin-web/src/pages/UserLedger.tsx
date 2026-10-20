@@ -54,6 +54,9 @@ const CATEGORIES: { key: string; label: string; dir: 'in' | 'out' | 'both'; hint
   { key: 'game_bets', label: 'Game bets', dir: 'out', hint: 'Coins staked in games.' },
   { key: 'withdrawals', label: 'Withdrawals', dir: 'out', hint: 'Diamonds held for payout (refunds come back as adjustments).' },
   { key: 'platform', label: 'Platform cut', dir: 'both', hint: 'The house share on gifts and store sales (platform account only).' },
+  { key: 'paid_contact_earned', label: 'Paid chat & calls earned', dir: 'in', hint: 'Earnings from people who paid to message or call this user.' },
+  { key: 'paid_contact_paid', label: 'Paid chat & calls spent', dir: 'out', hint: 'Spent on messaging or calling people with a price.' },
+  { key: 'paid_contact_fee', label: 'Paid contact fee', dir: 'in', hint: 'The platform fee on paid messages and calls (fee account only).' },
 ]
 
 type Range = 'all' | '7' | '30' | '90'
