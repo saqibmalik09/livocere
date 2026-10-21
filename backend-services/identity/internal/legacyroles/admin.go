@@ -13,26 +13,28 @@ import (
 	"xani.dev/pkg/httpx"
 )
 
-// Summary is the dashboard header: totals by state and per old role.
+// Summary is the dashboard header: counts by state and by old role, the
+// current mapping, the live roles to map onto, and the balances picture.
 type Summary struct {
-	Enabled bool             `json:"enabled"`
-	Total   int              `json:"total"`
-	Matched int              `json:"matched"`
-	ByState map[string]int   `json:"by_state"`
-	ByRole  []RoleSummary    `json:"by_role"`
-	Map     []MapRow         `json:"map"`
-	Roles   []RoleOption     `json:"roles"`
-	States  []map[string]any `json:"states"`
+	Enabled  bool             `json:"enabled"`
+	Total    int              `json:"total"`
+	Matched  int              `json:"matched"`
+	ByState  map[string]int   `json:"by_state"`
+	ByRole   []RoleSummary    `json:"by_role"`
+	Map      []MapRow         `json:"map"`
+	Roles    []RoleOption     `json:"roles"`
+	States   []map[string]any `json:"states"`
+	Balances BalanceSummary   `json:"balances"`
 }
 
-// RoleSummary is one old role's progress.
+// RoleSummary is the per-old-role breakdown.
 type RoleSummary struct {
 	LegacyRole string         `json:"legacy_role"`
 	Total      int            `json:"total"`
 	ByState    map[string]int `json:"by_state"`
 }
 
-// RoleOption is a live role an old role can be mapped to.
+// RoleOption is a live role an old role can be mapped onto.
 type RoleOption struct {
 	ID    int16  `json:"id"`
 	Slug  string `json:"slug"`
@@ -43,7 +45,7 @@ type RoleOption struct {
 // of a few thousand rows — a dashboard page load, never a hot path.
 func (s *Service) Summary(ctx context.Context) (Summary, error) {
 	out := Summary{Enabled: s.Enabled(), ByState: map[string]int{}}
-	for st := StateWaitingUser; st <= StateSkipped; st++ {
+	for st := StateWaitingUser; st <= StateReverted; st++ {
 		out.ByState[StateSlug(st)] = 0
 		out.States = append(out.States, map[string]any{"id": st, "slug": StateSlug(st)})
 	}
@@ -112,12 +114,19 @@ func (s *Service) Summary(ctx context.Context) (Summary, error) {
 	if out.Roles == nil {
 		out.Roles = []RoleOption{}
 	}
+	bs, err := s.balanceSummary(ctx)
+	if err != nil {
+		return out, err
+	}
+	out.Balances = bs
 	return out, nil
 }
 
-// SetMap points an old role at a live role and switches it on or off.
-// roleID 0 clears the mapping (and disables it).
-func (s *Service) SetMap(ctx context.Context, legacyRole string, roleID int16, enabled bool) error {
+// SetMap points an old role at a live role, switches placing on or off and
+// picks the mode. roleID 0 clears the mapping (and disables it). actorID is
+// remembered when "approve now" is chosen: they become the approver of
+// record on every membership placed that way.
+func (s *Service) SetMap(ctx context.Context, legacyRole string, roleID int16, enabled, autoApprove bool, actorID int64) error {
 	legacyRole = strings.TrimSpace(legacyRole)
 	if legacyRole == "" {
 		return httpx.E(http.StatusBadRequest, "legacy_role_required", "Which old role?")
@@ -134,10 +143,17 @@ func (s *Service) SetMap(ctx context.Context, legacyRole string, roleID int16, e
 	if roleID != 0 {
 		rid = &roleID
 	}
+	var by *int64
+	if autoApprove {
+		by = &actorID
+	}
 	_, err := s.st.Pool().Exec(ctx, `
-		INSERT INTO legacy_role_map (legacy_role, role_id, enabled, updated_at) VALUES ($1, $2, $3, now())
-		ON CONFLICT (legacy_role) DO UPDATE SET role_id = EXCLUDED.role_id, enabled = EXCLUDED.enabled, updated_at = now()`,
-		legacyRole, rid, enabled)
+		INSERT INTO legacy_role_map (legacy_role, role_id, enabled, auto_approve, auto_approve_by, updated_at)
+		VALUES ($1, $2, $3, $4, $5, now())
+		ON CONFLICT (legacy_role) DO UPDATE
+		   SET role_id = EXCLUDED.role_id, enabled = EXCLUDED.enabled,
+		       auto_approve = EXCLUDED.auto_approve, auto_approve_by = EXCLUDED.auto_approve_by, updated_at = now()`,
+		legacyRole, rid, enabled, autoApprove, by)
 	if err != nil {
 		return fmt.Errorf("set map: %w", err)
 	}
@@ -148,48 +164,71 @@ func (s *Service) SetMap(ctx context.Context, legacyRole string, roleID int16, e
 	return nil
 }
 
-// SetEnabled flips the master switch (persisted + cache).
+// SetEnabled flips the roles master switch (persisted + cache).
 func (s *Service) SetEnabled(ctx context.Context, on bool) error {
+	return s.putBool(ctx, KeyEnabled, on)
+}
+
+func (s *Service) putBool(ctx context.Context, key string, on bool) error {
 	b, _ := json.Marshal(on)
-	if err := s.st.UpsertSetting(ctx, KeyEnabled, b); err != nil {
+	if err := s.st.UpsertSetting(ctx, key, b); err != nil {
 		return fmt.Errorf("setting: %w", err)
 	}
-	s.settings.Put(KeyEnabled, b)
+	s.settings.Put(key, b)
 	return nil
 }
 
-// ClaimView is one row on the claims table.
+// ClaimView is one row on the claims table: the old side (who they were,
+// who they reported to, how many reported to them, what they had in the
+// wallet) and the new side (which account matched, where they would be or
+// were placed, and why not yet).
 type ClaimView struct {
-	ID                 int64     `json:"id,string"`
-	LegacyUserID       int64     `json:"legacy_user_id"`
-	LegacyRole         string    `json:"legacy_role"`
-	LegacyStatus       string    `json:"legacy_status"`
-	Email              string    `json:"email"`
-	FullName           string    `json:"full_name"`
-	AgencyName         string    `json:"agency_name,omitempty"`
-	LegacyParentUserID int64     `json:"legacy_parent_user_id,omitempty"`
-	ParentEmail        string    `json:"parent_email,omitempty"`
-	UserID             int64     `json:"user_id,string,omitempty"`
-	Username           string    `json:"username,omitempty"`
-	RequestID          int64     `json:"request_id,string,omitempty"`
-	MembershipID       int64     `json:"membership_id,string,omitempty"`
-	State              int16     `json:"state"`
-	StateSlug          string    `json:"state_slug"`
-	Note               string    `json:"note"`
-	Attempts           int       `json:"attempts"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	ID                 int64  `json:"id,string"`
+	LegacyUserID       int64  `json:"legacy_user_id"`
+	LegacyRole         string `json:"legacy_role"`
+	LegacyStatus       string `json:"legacy_status"`
+	Email              string `json:"email"`
+	FullName           string `json:"full_name"`
+	AgencyName         string `json:"agency_name,omitempty"`
+	LegacyParentUserID int64  `json:"legacy_parent_user_id,omitempty"`
+	ParentEmail        string `json:"parent_email,omitempty"`
+	ParentName         string `json:"parent_name,omitempty"`
+	ParentRole         string `json:"parent_role,omitempty"`
+	ParentUserID       int64  `json:"parent_user_id,string,omitempty"` // the old upline's account here, if registered
+	LegacyDownline     int    `json:"legacy_downline"`                 // old direct downline count (role holders)
+	LegacyCoins        int64  `json:"legacy_coins"`
+	LegacyBeans        int64  `json:"legacy_beans"`
+	BalanceState       string `json:"balance_state,omitempty"`
+
+	UserID             int64        `json:"user_id,string,omitempty"`
+	Username           string       `json:"username,omitempty"`
+	UserEmail          string       `json:"user_email,omitempty"`
+	RequestID          int64        `json:"request_id,string,omitempty"`
+	MembershipID       int64        `json:"membership_id,string,omitempty"`
+	ParentMembershipID int64        `json:"parent_membership_id,string,omitempty"`
+	PlacedUnder        *UplineBrief `json:"placed_under,omitempty"` // actual upline once requested/active
+	Plan               *Plan        `json:"plan,omitempty"`         // what the next run would do
+	State              int16        `json:"state"`
+	StateSlug          string       `json:"state_slug"`
+	Excluded           bool         `json:"excluded"`
+	Note               string       `json:"note"`
+	Attempts           int          `json:"attempts"`
+	UpdatedAt          time.Time    `json:"updated_at"`
 }
 
 // ListFilter narrows the claims table.
 type ListFilter struct {
 	State      int16
 	LegacyRole string
-	Query      string // email prefix or exact legacy user id
+	Query      string // email / name / agency prefix, or exact legacy user id
 	Before     int64  // keyset: ids below this
 	Limit      int
+	Plan       bool // compute the dry-run plan for matched rows
 }
 
-// List pages claims newest-id first.
+// List pages claims newest-id first. With Plan, each matched row carries
+// what the next pass would do with it (a few indexed reads per row; the
+// page is 50 rows, so this is a dashboard load, not a hot path).
 func (s *Service) List(ctx context.Context, f ListFilter) ([]ClaimView, string, error) {
 	if f.Limit <= 0 || f.Limit > 200 {
 		f.Limit = 50
@@ -198,14 +237,22 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]ClaimView, string, 
 	rows, err := s.st.Pool().Query(ctx, `
 		SELECT c.id, c.legacy_user_id, c.legacy_role, c.legacy_status, c.email, c.full_name, c.agency_name,
 		       COALESCE(c.legacy_parent_user_id, 0),
-		       COALESCE((SELECT p.email FROM legacy_role_claims p WHERE p.legacy_user_id = c.legacy_parent_user_id LIMIT 1), ''),
-		       COALESCE(c.user_id, 0), COALESCE(u.username, ''), COALESCE(c.request_id, 0), COALESCE(c.membership_id, 0),
-		       c.state, c.note, c.attempts, c.updated_at
+		       COALESCE(p.email, ''), COALESCE(p.full_name, ''), COALESCE(p.legacy_role, ''), COALESCE(p.user_id, 0),
+		       (SELECT count(*) FROM legacy_role_claims d WHERE d.legacy_parent_user_id = c.legacy_user_id),
+		       COALESCE(b.coins, 0), COALESCE(b.beans, 0), COALESCE(b.state, 0),
+		       COALESCE(c.user_id, 0), COALESCE(u.username, ''), COALESCE(u.email::text, ''),
+		       COALESCE(c.request_id, 0), COALESCE(c.membership_id, 0), COALESCE(c.parent_membership_id, 0),
+		       c.state, c.excluded, c.note, c.attempts, c.updated_at
 		  FROM legacy_role_claims c
 		  LEFT JOIN users u ON u.id = c.user_id
+		  LEFT JOIN LATERAL (SELECT p.email, p.full_name, p.legacy_role, p.user_id
+		                       FROM legacy_role_claims p WHERE p.legacy_user_id = c.legacy_parent_user_id
+		                      ORDER BY (p.user_id IS NOT NULL) DESC, p.id LIMIT 1) p ON true
+		  LEFT JOIN legacy_balances b ON b.legacy_user_id = c.legacy_user_id
 		 WHERE ($1 = 0 OR c.state = $1)
 		   AND ($2 = '' OR c.legacy_role = $2)
-		   AND ($3 = '' OR lower(c.email) LIKE $3 || '%' OR c.legacy_user_id::text = $3)
+		   AND ($3 = '' OR lower(c.email) LIKE $3 || '%' OR lower(c.full_name) LIKE $3 || '%'
+		        OR lower(c.agency_name) LIKE $3 || '%' OR c.legacy_user_id::text = $3)
 		   AND ($4 = 0 OR c.id < $4)
 		 ORDER BY c.id DESC
 		 LIMIT $5`, f.State, strings.TrimSpace(f.LegacyRole), q, f.Before, f.Limit+1)
@@ -214,10 +261,16 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]ClaimView, string, 
 	}
 	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ClaimView, error) {
 		var v ClaimView
+		var bstate int16
 		err := r.Scan(&v.ID, &v.LegacyUserID, &v.LegacyRole, &v.LegacyStatus, &v.Email, &v.FullName, &v.AgencyName,
-			&v.LegacyParentUserID, &v.ParentEmail, &v.UserID, &v.Username, &v.RequestID, &v.MembershipID,
-			&v.State, &v.Note, &v.Attempts, &v.UpdatedAt)
+			&v.LegacyParentUserID, &v.ParentEmail, &v.ParentName, &v.ParentRole, &v.ParentUserID,
+			&v.LegacyDownline, &v.LegacyCoins, &v.LegacyBeans, &bstate,
+			&v.UserID, &v.Username, &v.UserEmail, &v.RequestID, &v.MembershipID, &v.ParentMembershipID,
+			&v.State, &v.Excluded, &v.Note, &v.Attempts, &v.UpdatedAt)
 		v.StateSlug = StateSlug(v.State)
+		if bstate != 0 {
+			v.BalanceState = BalanceStateSlug(bstate)
+		}
 		return v, err
 	})
 	if err != nil {
@@ -231,21 +284,86 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]ClaimView, string, 
 	if items == nil {
 		items = []ClaimView{}
 	}
+	if f.Plan {
+		mapping, err := s.loadMap(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+		for i := range items {
+			s.decorate(ctx, &items[i], mapping)
+		}
+	}
 	return items, next, nil
 }
 
-// Retry puts a skipped (or stuck) claim back in the queue for the next pass.
+// decorate adds the live picture to one row: the actual upline for placed
+// claims, and the dry-run plan for everything still to do.
+func (s *Service) decorate(ctx context.Context, v *ClaimView, mapping map[string]MapRow) {
+	if v.ParentMembershipID != 0 {
+		v.PlacedUnder = s.uplineBrief(ctx, v.ParentMembershipID)
+	} else if v.MembershipID != 0 {
+		if m, err := s.st.GetMembership(ctx, v.MembershipID); err == nil && m.ParentID != 0 {
+			v.PlacedUnder = s.uplineBrief(ctx, m.ParentID)
+		}
+	}
+	if v.UserID == 0 || v.State == StateActive || v.State == StateRequested {
+		return
+	}
+	c := claim{
+		ID: v.ID, LegacyUserID: v.LegacyUserID, LegacyRole: v.LegacyRole, Email: v.Email, FullName: v.FullName,
+		LegacyParentUserID: v.LegacyParentUserID, UserID: v.UserID, AgencyName: v.AgencyName, Excluded: v.Excluded,
+	}
+	p, err := s.plan(ctx, c, mapping)
+	if err != nil {
+		p = Plan{Action: "wait", Reason: "Could not evaluate: " + err.Error()}
+	}
+	v.Plan = &p
+}
+
+func (s *Service) uplineBrief(ctx context.Context, membershipID int64) *UplineBrief {
+	var b UplineBrief
+	var roleID int16
+	err := s.st.Pool().QueryRow(ctx, `
+		SELECT m.id, m.user_id, COALESCE(u.username, ''), COALESCE(u.email::text, ''), m.role_id
+		  FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.id = $1`, membershipID).
+		Scan(&b.MembershipID, &b.UserID, &b.Username, &b.Email, &roleID)
+	if err != nil {
+		return nil
+	}
+	b.RoleTitle = s.roleTitle(roleID)
+	return &b
+}
+
+// Retry puts a skipped, waiting or reverted claim back in the queue for the
+// next pass and clears an operator skip.
 func (s *Service) Retry(ctx context.Context, id int64) error {
 	tag, err := s.st.Pool().Exec(ctx, `
 		UPDATE legacy_role_claims
-		   SET state = CASE WHEN user_id IS NULL THEN $2 ELSE $3 END,
-		       note = '', attempts = 0, request_id = NULL, updated_at = now() - interval '1 hour'
-		 WHERE id = $1 AND state <> $4`, id, StateWaitingUser, StateWaitingMap, StateActive)
+		   SET state = CASE WHEN user_id IS NULL THEN $2 ELSE $3 END, excluded = FALSE,
+		       note = '', attempts = 0, request_id = NULL, membership_id = NULL, parent_membership_id = NULL,
+		       updated_at = now() - interval '1 hour'
+		 WHERE id = $1 AND state NOT IN ($4, $5)`, id, StateWaitingUser, StateWaitingMap, StateActive, StateRequested)
 	if err != nil {
 		return fmt.Errorf("retry: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return httpx.E(http.StatusNotFound, "claim_not_found", "No such claim, or it is already active.")
+		return httpx.E(http.StatusConflict, "claim_not_retryable", "No such claim, or it is placed already — revert it first.")
+	}
+	return nil
+}
+
+// Skip excludes a claim from every run until Retry. Placed claims cannot be
+// skipped; they are reverted.
+func (s *Service) Skip(ctx context.Context, id int64) error {
+	tag, err := s.st.Pool().Exec(ctx, `
+		UPDATE legacy_role_claims
+		   SET state = $2, excluded = TRUE, note = 'Skipped by an operator.', updated_at = now()
+		 WHERE id = $1 AND state NOT IN ($3, $4)`, id, StateSkipped, StateActive, StateRequested)
+	if err != nil {
+		return fmt.Errorf("skip: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return httpx.E(http.StatusConflict, "claim_not_skippable", "No such claim, or it is placed already — revert it instead.")
 	}
 	return nil
 }

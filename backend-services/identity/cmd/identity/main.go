@@ -392,7 +392,7 @@ func serve() error {
 	// Legacy role import: previous app's role holders matched by email,
 	// placed through ordinary pending requests. Idle until
 	// legacy_roles.enabled is switched on in the dashboard; removable later.
-	legacySvc := legacyroles.New(legacyroles.Deps{Store: st, Ref: ref, Roles: rolesSvc, Settings: cache})
+	legacySvc := legacyroles.New(legacyroles.Deps{Store: st, Ref: ref, Roles: rolesSvc, Profile: profiles, Settings: cache})
 	go legacySvc.Run(workersCtx)
 
 	// Self-service account deletion: closes accounts whose 24-hour grace window

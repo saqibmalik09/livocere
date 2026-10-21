@@ -2,13 +2,18 @@
 // MySQL) into this one. The old dump is loaded into legacy_role_claims by
 // tools/legacy_roles/load_dump.py; this service matches each claim to an
 // account here by email — whether the person had already registered or
-// signs up later — and opens an ordinary pending role request under the
-// same upline, so the upline approves it in the normal Approvals flow.
+// signs up later — and places them under the same upline (also found by
+// email) through the role engine: a pending request the upline approves, or
+// an immediate placement when the operator chose "approve now" for that role.
 //
-// Self-contained on purpose: it owns two tables and reads the role engine
-// through two exported calls. It never writes memberships, permissions or
-// users, and the whole thing is behind the legacy_roles.enabled switch
-// (default off) so it can be stopped once the backup is consumed and
+// Every claim can be previewed before anything is written (Plan), runs can
+// be scoped to one old role or a handful of claims, a claim can be skipped,
+// and what the import did can be reverted. Old wallets travel separately
+// (balances.go).
+//
+// Self-contained on purpose: it owns three tables and reaches the role
+// engine and the ledger through a few exported calls. It is behind switches
+// that default off, so it can be stopped once the backup is consumed and
 // removed later without touching anything else.
 package legacyroles
 
@@ -22,6 +27,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"xani.dev/identity/internal/profile"
 	"xani.dev/identity/internal/refdata"
 	"xani.dev/identity/internal/roles"
 	"xani.dev/identity/internal/settings"
@@ -29,22 +35,23 @@ import (
 	"xani.dev/pkg/httpx"
 )
 
-// KeyEnabled is the master switch. Off: no matching, no new requests.
+// KeyEnabled is the roles master switch. Off: no matching, no placements.
 const KeyEnabled = "legacy_roles.enabled"
 
 // Claim states.
 const (
 	StateWaitingUser   int16 = 1 // email not registered here yet
-	StateWaitingMap    int16 = 2 // old role not mapped / not enabled
-	StateWaitingUpline int16 = 3 // no ancestor holds an allowed upline role yet
+	StateWaitingMap    int16 = 2 // old role not mapped / placing off
+	StateWaitingUpline int16 = 3 // the old upline cannot be the upline here yet
 	StateRequested     int16 = 4 // pending role request opened
 	StateActive        int16 = 5 // membership live
 	StateSkipped       int16 = 6 // closed without a membership; Retry re-evaluates
+	StateReverted      int16 = 7 // placement undone by an operator
 )
 
 var stateSlugs = map[int16]string{
 	StateWaitingUser: "waiting_user", StateWaitingMap: "waiting_map", StateWaitingUpline: "waiting_upline",
-	StateRequested: "requested", StateActive: "active", StateSkipped: "skipped",
+	StateRequested: "requested", StateActive: "active", StateSkipped: "skipped", StateReverted: "reverted",
 }
 
 // StateSlug names a state for the API.
@@ -55,6 +62,7 @@ type Deps struct {
 	Store    *store.Store
 	Ref      *refdata.Cache
 	Roles    *roles.Service
+	Profile  *profile.Service
 	Settings *settings.Cache
 }
 
@@ -63,19 +71,22 @@ type Service struct {
 	st       *store.Store
 	ref      *refdata.Cache
 	roles    *roles.Service
+	profile  *profile.Service
 	settings *settings.Cache
-	mu       sync.Mutex // one sweep at a time (ticker vs "Run now")
+	mu       sync.Mutex // one roles pass at a time (ticker vs "Run now")
+	bmu      sync.Mutex // one balances pass at a time
 }
 
 // New builds the service.
 func New(d Deps) *Service {
-	return &Service{st: d.Store, ref: d.Ref, roles: d.Roles, settings: d.Settings}
+	return &Service{st: d.Store, ref: d.Ref, roles: d.Roles, profile: d.Profile, settings: d.Settings}
 }
 
-// Enabled reports the master switch.
+// Enabled reports the roles master switch.
 func (s *Service) Enabled() bool { return s.settings.Bool(KeyEnabled, false) }
 
-// Run sweeps every 30 seconds while the switch is on.
+// Run sweeps every 30 seconds while a switch is on, so people who register
+// after the dump was loaded are picked up without anyone pressing a button.
 func (s *Service) Run(ctx context.Context) {
 	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
@@ -84,16 +95,28 @@ func (s *Service) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if !s.Enabled() {
-				continue
-			}
 			cctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-			if _, err := s.Sweep(cctx, false); err != nil {
-				slog.Warn("legacyroles: sweep", "err", err)
+			if s.Enabled() {
+				if _, err := s.Sweep(cctx, RunOptions{}); err != nil {
+					slog.Warn("legacyroles: sweep", "err", err)
+				}
+			}
+			if s.BalancesEnabled() {
+				if _, err := s.SweepBalances(cctx, RunOptions{}, 0); err != nil {
+					slog.Warn("legacyroles: balances sweep", "err", err)
+				}
 			}
 			cancel()
 		}
 	}
+}
+
+// RunOptions scopes a pass. Empty = everything due. Force re-evaluates
+// claims regardless of how recently they were looked at.
+type RunOptions struct {
+	Force      bool
+	LegacyRole string
+	IDs        []int64
 }
 
 // SweepResult is what one pass did.
@@ -107,9 +130,9 @@ type SweepResult struct {
 }
 
 // Sweep runs one bounded pass: match accounts by email, reconcile open
-// requests, then evaluate waiting claims. force re-evaluates every waiting
-// claim; the ticker only revisits those not touched in the last minute.
-func (s *Service) Sweep(ctx context.Context, force bool) (SweepResult, error) {
+// requests, then evaluate waiting claims. The ticker only revisits claims
+// not touched in the last minute; a scoped run looks at all of them.
+func (s *Service) Sweep(ctx context.Context, opt RunOptions) (SweepResult, error) {
 	var res SweepResult
 	if !s.mu.TryLock() {
 		return res, httpx.E(409, "sweep_running", "A pass is already running; try again in a moment.")
@@ -140,31 +163,29 @@ func (s *Service) Sweep(ctx context.Context, force bool) (SweepResult, error) {
 	}
 
 	// 3. Evaluate waiting claims, oldest first, bounded per pass.
-	freshness := "AND c.updated_at < now() - interval '45 seconds'"
-	if force {
-		freshness = ""
+	where := []string{"c.state IN ($1, $2)", "c.user_id IS NOT NULL", "NOT c.excluded"}
+	args := []any{StateWaitingMap, StateWaitingUpline}
+	if !opt.Force && len(opt.IDs) == 0 && opt.LegacyRole == "" {
+		where = append(where, "c.updated_at < now() - interval '45 seconds'")
+	}
+	if opt.LegacyRole != "" {
+		args = append(args, opt.LegacyRole)
+		where = append(where, fmt.Sprintf("c.legacy_role = $%d", len(args)))
+	}
+	if len(opt.IDs) > 0 {
+		args = append(args, opt.IDs)
+		where = append(where, fmt.Sprintf("c.id = ANY($%d)", len(args)))
 	}
 	rows, err := pool.Query(ctx, `
-		SELECT c.id, c.legacy_user_id, c.legacy_role, c.email, c.full_name, c.legacy_parent_user_id, c.user_id, c.agency_name
+		SELECT `+claimCols+`
 		  FROM legacy_role_claims c
-		 WHERE c.state IN ($1, $2) AND c.user_id IS NOT NULL `+freshness+`
+		 WHERE `+strings.Join(where, " AND ")+`
 		 ORDER BY c.updated_at ASC, c.id ASC
-		 LIMIT 500`, StateWaitingMap, StateWaitingUpline)
+		 LIMIT 500`, args...)
 	if err != nil {
 		return res, fmt.Errorf("select: %w", err)
 	}
-	claims, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (claim, error) {
-		var c claim
-		var parent, user *int64
-		err := r.Scan(&c.ID, &c.LegacyUserID, &c.LegacyRole, &c.Email, &c.FullName, &parent, &user, &c.AgencyName)
-		if parent != nil {
-			c.LegacyParentUserID = *parent
-		}
-		if user != nil {
-			c.UserID = *user
-		}
-		return c, err
-	})
+	claims, err := pgx.CollectRows(rows, scanClaim)
 	if err != nil {
 		return res, fmt.Errorf("collect: %w", err)
 	}
@@ -176,10 +197,18 @@ func (s *Service) Sweep(ctx context.Context, force bool) (SweepResult, error) {
 		if ctx.Err() != nil {
 			return res, ctx.Err()
 		}
-		s.evaluate(ctx, c, mapping, &res)
+		p, err := s.plan(ctx, c, mapping)
+		if err != nil {
+			s.fail(ctx, c.ID, err.Error(), &res)
+			continue
+		}
+		s.apply(ctx, c, p, &res)
 	}
 	return res, nil
 }
+
+const claimCols = `c.id, c.legacy_user_id, c.legacy_role, c.email, COALESCE(c.full_name, ''),
+	COALESCE(c.legacy_parent_user_id, 0), COALESCE(c.user_id, 0), COALESCE(c.agency_name, ''), c.excluded, c.generation`
 
 type claim struct {
 	ID                 int64
@@ -187,22 +216,46 @@ type claim struct {
 	LegacyRole         string
 	Email              string
 	FullName           string
-	AgencyName         string
 	LegacyParentUserID int64
 	UserID             int64
+	AgencyName         string
+	Excluded           bool
+	Generation         int
 }
 
-// MapRow is one dashboard mapping: old role name -> live role.
+func scanClaim(r pgx.CollectableRow) (claim, error) {
+	var c claim
+	err := r.Scan(&c.ID, &c.LegacyUserID, &c.LegacyRole, &c.Email, &c.FullName,
+		&c.LegacyParentUserID, &c.UserID, &c.AgencyName, &c.Excluded, &c.Generation)
+	return c, err
+}
+
+// idem is the request idempotency key for a claim. The first run uses the
+// bare claim id (matching requests already opened); every revert bumps the
+// generation so the next run opens a new request instead of replaying the
+// cancelled one.
+func (c claim) idem() string {
+	if c.Generation == 0 {
+		return fmt.Sprintf("%s%d", roles.LegacyIdemPrefix, c.ID)
+	}
+	return fmt.Sprintf("%s%d:%d", roles.LegacyIdemPrefix, c.ID, c.Generation)
+}
+
+// MapRow is one dashboard mapping: old role name -> live role, and how to
+// place: a pending request for the upline (default) or approved on the spot.
 type MapRow struct {
-	LegacyRole string `json:"legacy_role"`
-	RoleID     int16  `json:"role_id,omitempty"`
-	Enabled    bool   `json:"enabled"`
-	RoleTitle  string `json:"role_title,omitempty"`
-	Claims     int    `json:"claims"`
+	LegacyRole    string `json:"legacy_role"`
+	RoleID        int16  `json:"role_id,omitempty"`
+	Enabled       bool   `json:"enabled"`
+	AutoApprove   bool   `json:"auto_approve"`
+	AutoApproveBy int64  `json:"-"`
+	RoleTitle     string `json:"role_title,omitempty"`
+	Claims        int    `json:"claims"`
 }
 
 func (s *Service) loadMap(ctx context.Context) (map[string]MapRow, error) {
-	rows, err := s.st.Pool().Query(ctx, `SELECT legacy_role, COALESCE(role_id, 0), enabled FROM legacy_role_map`)
+	rows, err := s.st.Pool().Query(ctx,
+		`SELECT legacy_role, COALESCE(role_id, 0), enabled, auto_approve, COALESCE(auto_approve_by, 0) FROM legacy_role_map`)
 	if err != nil {
 		return nil, fmt.Errorf("map: %w", err)
 	}
@@ -210,7 +263,7 @@ func (s *Service) loadMap(ctx context.Context) (map[string]MapRow, error) {
 	out := map[string]MapRow{}
 	for rows.Next() {
 		var m MapRow
-		if err := rows.Scan(&m.LegacyRole, &m.RoleID, &m.Enabled); err != nil {
+		if err := rows.Scan(&m.LegacyRole, &m.RoleID, &m.Enabled, &m.AutoApprove, &m.AutoApproveBy); err != nil {
 			return nil, err
 		}
 		out[m.LegacyRole] = m
@@ -218,66 +271,227 @@ func (s *Service) loadMap(ctx context.Context) (map[string]MapRow, error) {
 	return out, rows.Err()
 }
 
-// evaluate moves one matched claim forward as far as the world allows.
-func (s *Service) evaluate(ctx context.Context, c claim, mapping map[string]MapRow, res *SweepResult) {
+// ─── planning (read-only) ─────────────────────────────────────────────────────
+
+// Plan is what a pass would do with one matched claim, computed without
+// writing anything, so the dashboard can show "X will go under Y" first.
+type Plan struct {
+	// Action: place (approve now) · request (pending for the upline) ·
+	// active (already holds the role) · wait · skip.
+	Action     string       `json:"action"`
+	Reason     string       `json:"reason,omitempty"`
+	ApproveNow bool         `json:"approve_now"`
+	RoleID     int16        `json:"role_id,omitempty"`
+	RoleTitle  string       `json:"role_title,omitempty"`
+	Upline     *UplineBrief `json:"upline,omitempty"` // where it would be placed (nil = top)
+	Top        bool         `json:"top,omitempty"`    // placed at the top of the tree
+
+	waitState    int16
+	requestID    int64
+	membershipID int64
+	role         store.Role
+	parentID     int64
+	mapRow       MapRow
+}
+
+// UplineBrief is the live membership a claim would be placed under.
+type UplineBrief struct {
+	MembershipID int64  `json:"membership_id,string"`
+	UserID       int64  `json:"user_id,string"`
+	Username     string `json:"username,omitempty"`
+	Email        string `json:"email,omitempty"`
+	RoleTitle    string `json:"role_title"`
+}
+
+func wait(state int16, reason string) Plan {
+	return Plan{Action: "wait", Reason: reason, waitState: state}
+}
+
+func (s *Service) plan(ctx context.Context, c claim, mapping map[string]MapRow) (Plan, error) {
+	if c.Excluded {
+		return Plan{Action: "skip", Reason: "Skipped by an operator."}, nil
+	}
 	m, ok := mapping[c.LegacyRole]
-	if !ok || !m.Enabled || m.RoleID == 0 {
-		s.set(ctx, c.ID, StateWaitingMap, "Old role “"+c.LegacyRole+"” is not mapped to a live role yet.", nil)
-		res.Waiting++
-		return
+	if !ok || m.RoleID == 0 {
+		return wait(StateWaitingMap, "Old role “"+c.LegacyRole+"” is not mapped to a live role yet."), nil
 	}
 	role, ok := s.ref.RoleByID(m.RoleID)
 	if !ok || role.Status != store.RoleActive {
-		s.set(ctx, c.ID, StateWaitingMap, "The mapped role is not active.", nil)
-		res.Waiting++
-		return
+		return wait(StateWaitingMap, "The mapped role is not active."), nil
 	}
+	base := Plan{RoleID: role.ID, RoleTitle: role.Title, ApproveNow: m.AutoApprove, role: role, mapRow: m}
 
 	// Already placed here? Same role: done. A different active role: the old
 	// app was single-role, so this is a decision for a person, not the sweeper.
 	held, err := s.st.ListUserMemberships(ctx, c.UserID, true)
 	if err != nil {
-		s.fail(ctx, c.ID, "membership lookup: "+err.Error(), res)
-		return
+		return Plan{}, fmt.Errorf("membership lookup: %w", err)
 	}
 	for _, h := range held {
 		if h.Status != store.MembershipActive {
 			continue
 		}
 		if h.RoleID == role.ID {
-			s.set(ctx, c.ID, StateActive, "", map[string]any{"membership_id": h.ID})
-			res.Activated++
-			return
+			p := base
+			p.Action, p.membershipID = "active", h.ID
+			return p, nil
 		}
-		other := s.roleTitle(h.RoleID)
-		s.set(ctx, c.ID, StateSkipped, fmt.Sprintf("Already holds %s here; old role was %s. Retry to open a %s request anyway.", other, c.LegacyRole, role.Title), nil)
-		res.Skipped++
-		return
+		p := base
+		p.Action = "skip"
+		p.Reason = fmt.Sprintf("Already holds %s here; old role was %s. Retry to open a %s request anyway.", s.roleTitle(h.RoleID), c.LegacyRole, role.Title)
+		return p, nil
 	}
 
 	// A request already open for this person + role (ours or a manual one)?
 	if id, err := s.openRequestID(ctx, c.UserID, role.ID); err == nil && id != 0 {
-		s.set(ctx, c.ID, StateRequested, "", map[string]any{"request_id": id})
-		res.Requested++
-		return
+		p := base
+		p.Action, p.requestID = "request", id
+		p.Reason = "A request is already pending."
+		return p, nil
 	}
 
-	parentID, waitNote, err := s.resolveUpline(ctx, c, role)
+	up, reason, err := s.resolveUpline(ctx, c, role)
 	if err != nil {
-		s.fail(ctx, c.ID, "upline: "+err.Error(), res)
-		return
+		return Plan{}, err
 	}
-	if waitNote != "" {
-		s.set(ctx, c.ID, StateWaitingUpline, waitNote, nil)
+	if reason != "" {
+		p := base
+		p.Action, p.Reason, p.waitState = "wait", reason, StateWaitingUpline
+		return p, nil
+	}
+	p := base
+	p.Upline = up
+	p.Top = up == nil
+	if up != nil {
+		p.parentID = up.MembershipID
+	}
+	if !m.Enabled {
+		p.Action, p.Reason, p.waitState = "wait", "Placing is off for “"+c.LegacyRole+"”; turn it on to run.", StateWaitingMap
+		return p, nil
+	}
+	if m.AutoApprove {
+		p.Action = "place"
+	} else {
+		p.Action = "request"
+	}
+	return p, nil
+}
+
+// resolveUpline finds the live membership this claim goes under: the old
+// direct upline, matched by email, holding a role here that this role may
+// report to. No climbing to grandparents — if the direct upline cannot be
+// the upline here yet, the claim waits and the reason says exactly why, so
+// nobody ends up under someone they never reported to.
+func (s *Service) resolveUpline(ctx context.Context, c claim, role store.Role) (*UplineBrief, string, error) {
+	topOK := s.roles.PlacementAllowed(role, nil) == nil
+	if c.LegacyParentUserID == 0 {
+		if topOK {
+			return nil, "", nil
+		}
+		return nil, fmt.Sprintf("A %s needs an upline and the old app recorded none.", role.Title), nil
+	}
+	var (
+		pName, pEmail, pRole string
+		pUserID              int64
+	)
+	err := s.st.Pool().QueryRow(ctx, `
+		SELECT COALESCE(full_name, ''), email, legacy_role, COALESCE(user_id, 0)
+		  FROM legacy_role_claims WHERE legacy_user_id = $1
+		 ORDER BY (user_id IS NOT NULL) DESC, id ASC LIMIT 1`, c.LegacyParentUserID).
+		Scan(&pName, &pEmail, &pRole, &pUserID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Sprintf("Old upline #%d was not a role holder in the backup, so there is nobody to place under.", c.LegacyParentUserID), nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	who := strings.TrimSpace(pName)
+	if who == "" {
+		who = pEmail
+	}
+	if pUserID == 0 {
+		// The upline's own claim may not have been matched yet this pass.
+		err := s.st.Pool().QueryRow(ctx, `SELECT id FROM users WHERE email = $1 AND state = $2 ORDER BY id LIMIT 1`, pEmail, store.UserActive).Scan(&pUserID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, "", err
+		}
+	}
+	if pUserID == 0 {
+		return nil, fmt.Sprintf("Upline %s (%s, old role %s) has not registered here yet.", who, pEmail, pRole), nil
+	}
+	held, err := s.st.ListUserMemberships(ctx, pUserID, true)
+	if err != nil {
+		return nil, "", err
+	}
+	var holds []string
+	for _, h := range held {
+		if h.Status != store.MembershipActive {
+			continue
+		}
+		pr, ok := s.ref.RoleByID(h.RoleID)
+		if !ok {
+			continue
+		}
+		if s.roles.PlacementAllowed(role, &pr) == nil {
+			return &UplineBrief{MembershipID: h.ID, UserID: pUserID, Username: h.Username, Email: pEmail, RoleTitle: pr.Title}, "", nil
+		}
+		holds = append(holds, pr.Title)
+	}
+	if len(holds) == 0 {
+		return nil, fmt.Sprintf("Upline %s (%s) has no role here yet (old role %s).", who, pEmail, pRole), nil
+	}
+	return nil, fmt.Sprintf("Upline %s (%s) is %s here; a %s cannot report to that role. Change the role's rules or place manually.",
+		who, pEmail, strings.Join(holds, " / "), role.Title), nil
+}
+
+func (s *Service) openRequestID(ctx context.Context, userID int64, roleID int16) (int64, error) {
+	var id int64
+	err := s.st.Pool().QueryRow(ctx, `
+		SELECT id FROM role_requests
+		 WHERE subject_user_id = $1 AND role_id = $2 AND status = $3 AND kind IN ($4, $5)
+		 ORDER BY id DESC LIMIT 1`,
+		userID, roleID, store.RequestPending, store.RequestAssign, store.RequestApply).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
+}
+
+// ─── applying ─────────────────────────────────────────────────────────────────
+
+// apply carries a plan out. Only "place" and "request" (new) touch the
+// engine; everything else records state on the claim.
+func (s *Service) apply(ctx context.Context, c claim, p Plan, res *SweepResult) {
+	switch p.Action {
+	case "active":
+		s.set(ctx, c.ID, StateActive, "", map[string]any{"membership_id": p.membershipID})
+		res.Activated++
+		return
+	case "skip":
+		s.set(ctx, c.ID, StateSkipped, p.Reason, nil)
+		res.Skipped++
+		return
+	case "wait":
+		s.set(ctx, c.ID, p.waitState, p.Reason, nil)
 		res.Waiting++
 		return
+	case "request":
+		if p.requestID != 0 {
+			s.set(ctx, c.ID, StateRequested, "", map[string]any{"request_id": p.requestID})
+			res.Requested++
+			return
+		}
 	}
 
 	note := "Imported from the previous app (" + c.LegacyRole + ")."
 	if c.AgencyName != "" {
 		note += " Agency: " + c.AgencyName + "."
 	}
-	view, err := s.roles.OpenLegacyPlacement(ctx, c.UserID, role.ID, parentID, fmt.Sprintf("%s%d", roles.LegacyIdemPrefix, c.ID), note)
+	view, err := s.roles.OpenLegacyPlacement(ctx, roles.LegacyPlacement{
+		SubjectID: c.UserID, RoleID: p.role.ID, ParentID: p.parentID,
+		Idem: c.idem(), Note: note,
+		ApproveNow: p.mapRow.AutoApprove, ApprovedBy: p.mapRow.AutoApproveBy,
+	})
 	if err != nil {
 		var he *httpx.Error
 		if errors.As(err, &he) {
@@ -286,7 +500,7 @@ func (s *Service) evaluate(ctx context.Context, c claim, mapping map[string]MapR
 				s.set(ctx, c.ID, StateActive, "", nil)
 				res.Activated++
 			case "request_open":
-				if id, err := s.openRequestID(ctx, c.UserID, role.ID); err == nil && id != 0 {
+				if id, err := s.openRequestID(ctx, c.UserID, p.role.ID); err == nil && id != 0 {
 					s.set(ctx, c.ID, StateRequested, "", map[string]any{"request_id": id})
 				} else {
 					s.set(ctx, c.ID, StateRequested, he.Message, nil)
@@ -304,87 +518,17 @@ func (s *Service) evaluate(ctx context.Context, c claim, mapping map[string]MapR
 		s.fail(ctx, c.ID, err.Error(), res)
 		return
 	}
-	s.set(ctx, c.ID, StateRequested, "", map[string]any{"request_id": view.ID, "parent_membership_id": parentID})
+	extra := map[string]any{"request_id": view.ID, "parent_membership_id": p.parentID}
+	if view.Status == store.RequestApproved {
+		if m, err := s.st.LiveMembership(ctx, c.UserID, p.role.ID, store.ScopeGlobal, 0); err == nil {
+			extra["membership_id"] = m.ID
+		}
+		s.set(ctx, c.ID, StateActive, "", extra)
+		res.Activated++
+		return
+	}
+	s.set(ctx, c.ID, StateRequested, "", extra)
 	res.Requested++
-}
-
-// resolveUpline walks the old parent chain (up to 12 hops) and returns the
-// first ancestor's live membership this role may sit under. An empty chain
-// places top-level roles at the top; otherwise the wait note names who is
-// missing so an operator can see what the claim is waiting for.
-func (s *Service) resolveUpline(ctx context.Context, c claim, role store.Role) (int64, string, error) {
-	pool := s.st.Pool()
-	legacyID := c.LegacyParentUserID
-	seen := map[int64]bool{c.LegacyUserID: true}
-	var firstMissing string
-	for hop := 0; hop < 12 && legacyID != 0 && !seen[legacyID]; hop++ {
-		seen[legacyID] = true
-		var (
-			name, email, legacyRole string
-			userID, nextParent      *int64
-		)
-		err := pool.QueryRow(ctx, `
-			SELECT COALESCE(full_name, ''), email, legacy_role, user_id, legacy_parent_user_id
-			  FROM legacy_role_claims WHERE legacy_user_id = $1
-			 ORDER BY (user_id IS NOT NULL) DESC, state DESC, id ASC LIMIT 1`, legacyID).
-			Scan(&name, &email, &legacyRole, &userID, &nextParent)
-		if errors.Is(err, pgx.ErrNoRows) {
-			break // ancestor was not in the dump (not a role holder); chain ends
-		}
-		if err != nil {
-			return 0, "", err
-		}
-		if userID != nil {
-			held, err := s.st.ListUserMemberships(ctx, *userID, true)
-			if err != nil {
-				return 0, "", err
-			}
-			for _, h := range held {
-				if h.Status != store.MembershipActive {
-					continue
-				}
-				parentRole, ok := s.ref.RoleByID(h.RoleID)
-				if ok && s.roles.PlacementAllowed(role, &parentRole) == nil {
-					return h.ID, "", nil
-				}
-			}
-		}
-		if firstMissing == "" {
-			who := strings.TrimSpace(name)
-			if who == "" {
-				who = email
-			}
-			if userID == nil {
-				firstMissing = fmt.Sprintf("Upline %s (%s, old role %s) has not registered here yet.", who, email, legacyRole)
-			} else {
-				firstMissing = fmt.Sprintf("Upline %s (%s) does not hold a role a %s can report to yet.", who, email, role.Title)
-			}
-		}
-		if nextParent == nil {
-			break
-		}
-		legacyID = *nextParent
-	}
-	if s.roles.PlacementAllowed(role, nil) == nil {
-		return 0, "", nil // top-level role: place at the top of the tree
-	}
-	if firstMissing == "" {
-		firstMissing = fmt.Sprintf("A %s needs an upline and none was recorded in the old app.", role.Title)
-	}
-	return 0, firstMissing, nil
-}
-
-func (s *Service) openRequestID(ctx context.Context, userID int64, roleID int16) (int64, error) {
-	var id int64
-	err := s.st.Pool().QueryRow(ctx, `
-		SELECT id FROM role_requests
-		 WHERE subject_user_id = $1 AND role_id = $2 AND status = $3 AND kind IN ($4, $5)
-		 ORDER BY id DESC LIMIT 1`,
-		userID, roleID, store.RequestPending, store.RequestAssign, store.RequestApply).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, nil
-	}
-	return id, err
 }
 
 // reconcile closes the loop on requested claims using the engine's own
@@ -419,6 +563,93 @@ func (s *Service) reconcile(ctx context.Context, res *SweepResult) error {
 	res.Skipped += int(tag.RowsAffected())
 	return nil
 }
+
+// ─── revert ───────────────────────────────────────────────────────────────────
+
+// RevertResult is what a revert pass undid.
+type RevertResult struct {
+	Cancelled int `json:"cancelled"`
+	Revoked   int `json:"revoked"`
+	Left      int `json:"left"` // claims whose membership the import did not create
+	Errors    int `json:"errors"`
+}
+
+// Revert undoes placements the import made, scoped like a run: pending
+// requests are cancelled, imported memberships revoked (their children move
+// up to the upline). Memberships that existed before the import are left
+// alone and said so.
+func (s *Service) Revert(ctx context.Context, opt RunOptions, actorID int64) (RevertResult, error) {
+	var res RevertResult
+	if !s.mu.TryLock() {
+		return res, httpx.E(409, "sweep_running", "A pass is already running; try again in a moment.")
+	}
+	defer s.mu.Unlock()
+
+	where := []string{"c.state IN ($1, $2)"}
+	args := []any{StateRequested, StateActive}
+	if opt.LegacyRole != "" {
+		args = append(args, opt.LegacyRole)
+		where = append(where, fmt.Sprintf("c.legacy_role = $%d", len(args)))
+	}
+	if len(opt.IDs) > 0 {
+		args = append(args, opt.IDs)
+		where = append(where, fmt.Sprintf("c.id = ANY($%d)", len(args)))
+	}
+	rows, err := s.st.Pool().Query(ctx, `
+		SELECT c.id, COALESCE(c.request_id, 0), c.state FROM legacy_role_claims c
+		 WHERE `+strings.Join(where, " AND ")+` ORDER BY c.id DESC LIMIT 2000`, args...)
+	if err != nil {
+		return res, fmt.Errorf("select: %w", err)
+	}
+	type row struct {
+		id, reqID int64
+		state     int16
+	}
+	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
+		var x row
+		err := r.Scan(&x.id, &x.reqID, &x.state)
+		return x, err
+	})
+	if err != nil {
+		return res, fmt.Errorf("collect: %w", err)
+	}
+	for _, it := range items {
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
+		if it.reqID == 0 {
+			// Detected as already holding the role; nothing of ours to undo.
+			s.set(ctx, it.id, StateSkipped, "Held this role before the import; left as is.", nil)
+			res.Left++
+			continue
+		}
+		err := s.roles.RevertLegacyPlacement(ctx, it.reqID, actorID)
+		var he *httpx.Error
+		if errors.As(err, &he) && (he.Code == "not_imported" || he.Code == "not_legacy") {
+			s.set(ctx, it.id, StateSkipped, he.Message+" Left as is.", nil)
+			res.Left++
+			continue
+		}
+		if err != nil {
+			res.Errors++
+			_, _ = s.st.Pool().Exec(ctx, `UPDATE legacy_role_claims SET note = $2, updated_at = now() WHERE id = $1`, it.id, clip("revert: "+err.Error(), 300))
+			continue
+		}
+		_, _ = s.st.Pool().Exec(ctx, `
+			UPDATE legacy_role_claims
+			   SET state = $2, note = $3, reverted_at = now(), generation = generation + 1, updated_at = now()
+			 WHERE id = $1`,
+			it.id, StateReverted, "Reverted by an operator. Retry to place again.")
+		if it.state == StateActive {
+			res.Revoked++
+		} else {
+			res.Cancelled++
+		}
+	}
+	return res, nil
+}
+
+// ─── small writes ─────────────────────────────────────────────────────────────
 
 func (s *Service) set(ctx context.Context, id int64, state int16, note string, extra map[string]any) {
 	var reqID, memID, parentID *int64

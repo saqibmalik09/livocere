@@ -8,8 +8,18 @@ import { PageLoader } from '../ui/Loader'
 import { Select } from '../ui/Org'
 
 type RoleOption = { id: number; slug: string; title: string }
-type MapRow = { legacy_role: string; role_id?: number; enabled: boolean; role_title?: string; claims: number }
+type MapRow = { legacy_role: string; role_id?: number; enabled: boolean; auto_approve: boolean; role_title?: string; claims: number }
 type RoleSummary = { legacy_role: string; total: number; by_state: Record<string, number> }
+type BalanceSummary = {
+  enabled: boolean
+  total: number
+  by_state: Record<string, number>
+  coins: number
+  beans: number
+  credited_coins: number
+  credited_beans: number
+  states: { id: number; slug: string }[]
+}
 type Summary = {
   enabled: boolean
   total: number
@@ -19,6 +29,16 @@ type Summary = {
   map: MapRow[]
   roles: RoleOption[]
   states: { id: number; slug: string }[]
+  balances: BalanceSummary
+}
+type Upline = { membership_id: string; user_id: string; username?: string; email?: string; role_title: string }
+type Plan = {
+  action: 'place' | 'request' | 'active' | 'wait' | 'skip'
+  reason?: string
+  approve_now: boolean
+  role_title?: string
+  upline?: Upline
+  top?: boolean
 }
 type Claim = {
   id: string
@@ -30,27 +50,75 @@ type Claim = {
   agency_name?: string
   legacy_parent_user_id?: number
   parent_email?: string
+  parent_name?: string
+  parent_role?: string
+  parent_user_id?: string
+  legacy_downline: number
+  legacy_coins: number
+  legacy_beans: number
+  balance_state?: string
   user_id?: string
   username?: string
+  user_email?: string
   request_id?: string
   membership_id?: string
+  placed_under?: Upline
+  plan?: Plan
   state: number
   state_slug: string
+  excluded: boolean
   note: string
   attempts: number
   updated_at: string
 }
+type Balance = {
+  legacy_user_id: number
+  email: string
+  full_name: string
+  legacy_role?: string
+  coins: number
+  beans: number
+  user_id?: string
+  username?: string
+  user_email?: string
+  now_coins: number
+  now_diamonds: number
+  state: number
+  state_slug: string
+  excluded: boolean
+  note: string
+  credited_at?: string
+  updated_at: string
+}
 type SweepResult = { matched: number; requested: number; activated: number; skipped: number; waiting: number; errors: number }
+type RevertResult = { cancelled: number; revoked: number; left: number; errors: number }
+type BalanceResult = { matched: number; credited: number; reverted: number; skipped: number; errors: number }
 
 const STATE_LABEL: Record<string, string> = {
   waiting_user: 'Not registered yet',
-  waiting_map: 'Role not mapped',
+  waiting_map: 'Role not mapped / off',
   waiting_upline: 'Waiting for upline',
   requested: 'Request pending',
   active: 'Role active',
   skipped: 'Skipped',
+  reverted: 'Reverted',
 }
-const STATE_ORDER = ['requested', 'active', 'waiting_upline', 'waiting_user', 'waiting_map', 'skipped']
+const STATE_ORDER = ['requested', 'active', 'waiting_upline', 'waiting_user', 'waiting_map', 'skipped', 'reverted']
+const BAL_LABEL: Record<string, string> = {
+  waiting_user: 'Not registered yet',
+  ready: 'Ready to credit',
+  credited: 'Credited',
+  reverted: 'Reverted',
+  skipped: 'Skipped',
+}
+const BAL_ORDER = ['ready', 'credited', 'waiting_user', 'skipped', 'reverted']
+const ACTION_LABEL: Record<Plan['action'], string> = {
+  place: 'Will be placed (approve now)',
+  request: 'Will send request to upline',
+  active: 'Already holds the role',
+  wait: 'Will wait',
+  skip: 'Will skip',
+}
 
 const selectStyle: CSSProperties = {
   height: 32,
@@ -59,22 +127,29 @@ const selectStyle: CSSProperties = {
   padding: '0 8px',
   background: 'var(--surface)',
   fontSize: 13,
-  minWidth: 160,
+  minWidth: 150,
+}
+const small: CSSProperties = { fontSize: 12 }
+
+function fmt(n: number) {
+  return (n || 0).toLocaleString()
 }
 
 /**
- * Legacy role import console (temporary). Role holders of the previous app
- * were loaded as "claims" keyed by email; once the switch is on, the server
- * matches them to accounts and opens ordinary pending role requests to the
- * same upline, without face verification. Which old role becomes which live
- * role is set here, so nothing about the catalogue is hardcoded.
+ * Legacy import console (temporary). Role holders and wallets of the
+ * previous app were loaded as rows keyed by email. Nothing is written until
+ * an operator maps an old role to a live role, chooses how to place it (ask
+ * the old upline, or approve now) and runs it; every row shows beforehand
+ * where it would go and why, can be skipped, and a run can be reverted.
  */
 export function LegacyRolesPage() {
   const [summary, setSummary] = useState<Summary | null>(null)
+  const [tab, setTab] = useState<'roles' | 'balances'>('roles')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [ok, setOk] = useState('')
+  const [refresh, setRefresh] = useState(0)
 
   const load = useCallback(async () => {
     const r = await get<Summary>('/v1/admin/legacy-roles')
@@ -91,39 +166,75 @@ export function LegacyRolesPage() {
     void load()
   }, [load])
 
-  const apply = async (label: string, run: () => Promise<{ ok: boolean; message?: string; data?: Summary | SweepResult }>) => {
+  const run = async <T,>(label: string, call: () => Promise<{ ok: boolean; message?: string; data?: T }>, done: (d: T) => void) => {
     setBusy(label)
     setError('')
     setOk('')
-    const r = await run()
+    const r = await call()
     setBusy('')
-    if (!r.ok) {
+    if (!r.ok || r.data === undefined) {
       setError(r.message || 'Something went wrong.')
-      return false
+      return
     }
-    return r
+    done(r.data)
+    setRefresh((n) => n + 1)
   }
 
-  const toggleEnabled = async (on: boolean) => {
-    const r = await apply('enabled', () => put<Summary>('/v1/admin/legacy-roles/enabled', { enabled: on }))
-    if (r && r.data) {
-      setSummary(r.data as Summary)
-      setOk(on ? 'Import is on. Matching accounts get a pending role request on the next pass.' : 'Import is off. Nothing more will be placed.')
-    }
+  const setEnabled = (on: boolean) =>
+    run('enabled', () => put<Summary>('/v1/admin/legacy-roles/enabled', { enabled: on }), (d) => {
+      setSummary(d)
+      setOk(on ? 'Roles import is on. Rows with placing on are placed on the next pass.' : 'Roles import is off. Nothing more will be placed.')
+    })
+
+  const setMap = (m: MapRow, patch: Partial<MapRow>) => {
+    const next = { ...m, ...patch }
+    return run(
+      `map:${m.legacy_role}`,
+      () =>
+        put<Summary>('/v1/admin/legacy-roles/map', {
+          legacy_role: m.legacy_role,
+          role_id: next.role_id || 0,
+          enabled: Boolean(next.role_id) && next.enabled,
+          auto_approve: next.auto_approve,
+        }),
+      setSummary,
+    )
   }
 
-  const setMap = async (legacyRole: string, roleId: number, enabled: boolean) => {
-    const r = await apply(`map:${legacyRole}`, () => put<Summary>('/v1/admin/legacy-roles/map', { legacy_role: legacyRole, role_id: roleId, enabled }))
-    if (r && r.data) setSummary(r.data as Summary)
-  }
-
-  const runNow = async () => {
-    const r = await apply('run', () => post<SweepResult>('/v1/admin/legacy-roles/run'))
-    if (r && r.data) {
-      const s = r.data as SweepResult
-      setOk(`Pass done: ${s.matched} matched, ${s.requested} requests opened, ${s.activated} already active, ${s.waiting} waiting, ${s.skipped} skipped${s.errors ? `, ${s.errors} errors` : ''}.`)
+  const runRoles = (legacyRole?: string) =>
+    run('run' + (legacyRole || ''), () => post<SweepResult>('/v1/admin/legacy-roles/run', legacyRole ? { legacy_role: legacyRole } : {}), (s) => {
+      setOk(
+        `Pass done${legacyRole ? ` for ${legacyRole}` : ''}: ${s.matched} newly matched, ${s.requested} requests sent, ${s.activated} placed/active, ${s.waiting} waiting, ${s.skipped} skipped${s.errors ? `, ${s.errors} errors` : ''}.`,
+      )
       void load()
-    }
+    })
+
+  const revertRoles = (legacyRole?: string) => {
+    if (!window.confirm(`Revert ${legacyRole ? `every "${legacyRole}" placement` : 'every placement'} made by the import? Pending requests are cancelled and imported memberships removed.`)) return
+    return run('revert' + (legacyRole || ''), () => post<RevertResult>('/v1/admin/legacy-roles/revert', legacyRole ? { legacy_role: legacyRole } : {}), (s) => {
+      setOk(`Reverted: ${s.cancelled} requests cancelled, ${s.revoked} memberships removed, ${s.left} left (not created by the import)${s.errors ? `, ${s.errors} errors` : ''}.`)
+      void load()
+    })
+  }
+
+  const setBalancesEnabled = (on: boolean) =>
+    run('bal-enabled', () => put<Summary>('/v1/admin/legacy-roles/balances/enabled', { enabled: on }), (d) => {
+      setSummary(d)
+      setOk(on ? 'Balances import is on. Ready rows are credited on the next pass.' : 'Balances import is off.')
+    })
+
+  const runBalances = () =>
+    run('bal-run', () => post<BalanceResult>('/v1/admin/legacy-roles/balances/run', {}), (s) => {
+      setOk(`Balances pass: ${s.matched} newly matched, ${s.credited} credited, ${s.skipped} skipped${s.errors ? `, ${s.errors} errors` : ''}.`)
+      void load()
+    })
+
+  const revertBalances = () => {
+    if (!window.confirm('Take back every balance the import credited? People who already spent part of it keep what they have.')) return
+    return run('bal-revert', () => post<BalanceResult>('/v1/admin/legacy-roles/balances/revert', {}), (s) => {
+      setOk(`Balances reverted: ${s.reverted}${s.errors ? `, ${s.errors} could not be (already spent or error)` : ''}.`)
+      void load()
+    })
   }
 
   if (loading || !summary) {
@@ -135,139 +246,248 @@ export function LegacyRolesPage() {
   }
 
   const byState = summary.by_state || {}
+  const bal = summary.balances
 
   return (
     <div className="withdraw-page">
       <div className="page-head">
         <div>
-          <h1>Legacy roles</h1>
+          <h1>Legacy import</h1>
           <p>
-            Role holders from the previous app, matched by email. Each one becomes an ordinary pending request to the same upline,
-            approved in Approvals as usual. No face verification on this path. Turn it off once the backup is consumed.
+            People from the previous app, matched by email only. Check each row's “Will go under” before you run; skip what should not
+            move; revert what did. Hosts and agencies sit under the same upline they had, when that upline is here and holds a role
+            they may report to — never under anyone else.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <Button variant="secondary" loading={busy === 'run'} disabled={!summary.enabled} onClick={() => void runNow()}>
-            Run now
-          </Button>
-          <Button loading={busy === 'enabled'} onClick={() => void toggleEnabled(!summary.enabled)}>
-            {summary.enabled ? 'Turn off' : 'Turn on'}
-          </Button>
-        </div>
+      </div>
+
+      <div className="org-toolbar" style={{ gap: 8 }}>
+        <Button variant={tab === 'roles' ? 'primary' : 'secondary'} onClick={() => setTab('roles')}>
+          Roles · {fmt(summary.total)}
+        </Button>
+        <Button variant={tab === 'balances' ? 'primary' : 'secondary'} onClick={() => setTab('balances')}>
+          Balances · {fmt(bal.total)}
+        </Button>
       </div>
 
       {error ? <div className="err-banner">{error}</div> : null}
       {ok ? <div className="ok-banner">{ok}</div> : null}
 
-      <div className="stats-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
-        <Stat label="Imported" value={summary.total} />
-        <Stat label="Registered here" value={summary.matched} />
-        {STATE_ORDER.map((s) => (
-          <Stat key={s} label={STATE_LABEL[s] || s} value={byState[s] || 0} />
-        ))}
-      </div>
+      {tab === 'roles' ? (
+        <>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Button loading={busy === 'enabled'} onClick={() => void setEnabled(!summary.enabled)}>
+              {summary.enabled ? 'Turn roles import off' : 'Turn roles import on'}
+            </Button>
+            <Button variant="secondary" loading={busy === 'run'} disabled={!summary.enabled} onClick={() => void runRoles()}>
+              Run all enabled roles
+            </Button>
+            <Button variant="secondary" loading={busy === 'revert'} onClick={() => void revertRoles()}>
+              Revert all
+            </Button>
+            <span className="muted" style={small}>
+              While on, newly registered people are picked up automatically every 30 s for roles with placing on.
+            </span>
+          </div>
 
-      <Card>
-        <h2 style={{ marginTop: 0 }}>Old role → live role</h2>
-        <p className="muted" style={{ marginTop: -6 }}>
-          Pick the live role each old role becomes and switch it on. Rows left off are held as “Role not mapped” until you are ready
-          (agencies first, hosts later).
-        </p>
-        <div className="table-wrap">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Old role</th>
-                <th>Claims</th>
-                <th>Live role</th>
-                <th>Placing</th>
-                <th>Progress</th>
-              </tr>
-            </thead>
-            <tbody>
-              {summary.map.map((m) => {
-                const rs = summary.by_role.find((r) => r.legacy_role === m.legacy_role)
-                return (
-                  <tr key={m.legacy_role}>
-                    <td>
-                      <code>{m.legacy_role}</code>
-                    </td>
-                    <td>{m.claims.toLocaleString()}</td>
-                    <td>
-                      <select
-                        style={selectStyle}
-                        value={m.role_id || 0}
-                        disabled={busy === `map:${m.legacy_role}`}
-                        onChange={(e) => void setMap(m.legacy_role, Number(e.target.value), m.enabled && Number(e.target.value) > 0)}
-                      >
-                        <option value={0}>— not mapped —</option>
-                        {summary.roles.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {r.title} ({r.slug})
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: m.role_id ? 'pointer' : 'not-allowed' }}>
-                        <input
-                          type="checkbox"
-                          checked={m.enabled}
-                          disabled={!m.role_id || busy === `map:${m.legacy_role}`}
-                          onChange={(e) => void setMap(m.legacy_role, m.role_id || 0, e.target.checked)}
-                        />
-                        {m.enabled ? 'On' : 'Off'}
-                      </label>
-                    </td>
-                    <td className="muted" style={{ fontSize: 12 }}>
-                      {rs ? progressLine(rs.by_state) : '—'}
-                    </td>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12 }}>
+            <Stat label="Imported" value={summary.total} />
+            <Stat label="Registered here" value={summary.matched} />
+            {STATE_ORDER.map((s) => (
+              <Stat key={s} label={STATE_LABEL[s] || s} value={byState[s] || 0} />
+            ))}
+          </div>
+
+          <Card>
+            <h2 style={{ marginTop: 0 }}>Old role → live role</h2>
+            <p className="muted" style={{ marginTop: -6 }}>
+              Map each old role, choose how to place it, then run that role on its own. “Send for approval” opens a pending request the old
+              upline approves in Approvals. “Approve now” places the member immediately with you as approver. Rows with placing off are
+              only previewed.
+            </p>
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Old role</th>
+                    <th>Users</th>
+                    <th>Live role</th>
+                    <th>Mode</th>
+                    <th>Placing</th>
+                    <th>Progress</th>
+                    <th />
                   </tr>
-                )
-              })}
-              {summary.map.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="muted">
-                    No claims loaded yet. Run <code>tools/legacy_roles/load_dump.py</code> and apply its SQL on the server.
-                  </td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
-        </div>
-      </Card>
+                </thead>
+                <tbody>
+                  {summary.map.map((m) => {
+                    const rs = summary.by_role.find((r) => r.legacy_role === m.legacy_role)
+                    const b = busy === `map:${m.legacy_role}`
+                    return (
+                      <tr key={m.legacy_role}>
+                        <td>
+                          <code>{m.legacy_role}</code>
+                        </td>
+                        <td>{fmt(m.claims)}</td>
+                        <td>
+                          <select style={selectStyle} value={m.role_id || 0} disabled={b} onChange={(e) => void setMap(m, { role_id: Number(e.target.value) })}>
+                            <option value={0}>— not mapped —</option>
+                            {summary.roles.map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {r.title} ({r.slug})
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>
+                          <select
+                            style={selectStyle}
+                            value={m.auto_approve ? 'now' : 'approval'}
+                            disabled={b || !m.role_id}
+                            onChange={(e) => void setMap(m, { auto_approve: e.target.value === 'now' })}
+                          >
+                            <option value="approval">Send for approval</option>
+                            <option value="now">Approve now</option>
+                          </select>
+                        </td>
+                        <td>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: m.role_id ? 'pointer' : 'not-allowed' }}>
+                            <input type="checkbox" checked={m.enabled} disabled={!m.role_id || b} onChange={(e) => void setMap(m, { enabled: e.target.checked })} />
+                            {m.enabled ? 'On' : 'Off'}
+                          </label>
+                        </td>
+                        <td className="muted" style={small}>
+                          {rs ? progressLine(rs.by_state, STATE_LABEL, STATE_ORDER) : '—'}
+                        </td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          <Button
+                            variant="secondary"
+                            loading={busy === `run${m.legacy_role}`}
+                            disabled={!summary.enabled || !m.enabled}
+                            onClick={() => void runRoles(m.legacy_role)}
+                          >
+                            Run
+                          </Button>{' '}
+                          <Button
+                            variant="secondary"
+                            loading={busy === `revert${m.legacy_role}`}
+                            disabled={!rs || !((rs.by_state.requested || 0) + (rs.by_state.active || 0))}
+                            onClick={() => void revertRoles(m.legacy_role)}
+                          >
+                            Revert
+                          </Button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                  {summary.map.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="muted">
+                        No claims loaded yet. Run <code>tools/legacy_roles/load_dump.py</code> and apply its SQL on the server.
+                      </td>
+                    </tr>
+                  ) : null}
+                </tbody>
+              </table>
+            </div>
+          </Card>
 
-      <ClaimsTable summary={summary} />
+          <ClaimsTable summary={summary} refresh={refresh} onChanged={() => void load()} />
+        </>
+      ) : (
+        <>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Button loading={busy === 'bal-enabled'} onClick={() => void setBalancesEnabled(!bal.enabled)}>
+              {bal.enabled ? 'Turn balances import off' : 'Turn balances import on'}
+            </Button>
+            <Button variant="secondary" loading={busy === 'bal-run'} disabled={!bal.enabled} onClick={() => void runBalances()}>
+              Credit all ready
+            </Button>
+            <Button variant="secondary" loading={busy === 'bal-revert'} disabled={!(bal.by_state.credited || 0)} onClick={() => void revertBalances()}>
+              Revert all credited
+            </Button>
+            <span className="muted" style={small}>
+              Old coins → coins, old beans → diamonds. One ledger entry per person, never twice. Skip anyone before turning on.
+            </span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+            <Stat label="Old wallets" value={bal.total} />
+            {BAL_ORDER.map((s) => (
+              <Stat key={s} label={BAL_LABEL[s] || s} value={bal.by_state[s] || 0} />
+            ))}
+            <Stat label="Coins to credit" value={bal.coins} />
+            <Stat label="Diamonds to credit" value={bal.beans} />
+            <Stat label="Coins credited" value={bal.credited_coins} />
+            <Stat label="Diamonds credited" value={bal.credited_beans} />
+          </div>
+          <BalancesTable summary={summary} refresh={refresh} onChanged={() => void load()} />
+        </>
+      )}
     </div>
   )
 }
 
-function progressLine(by: Record<string, number>) {
-  return STATE_ORDER.filter((s) => by[s])
-    .map((s) => `${STATE_LABEL[s] || s}: ${by[s]}`)
+function progressLine(by: Record<string, number>, labels: Record<string, string>, order: string[]) {
+  return order
+    .filter((s) => by[s])
+    .map((s) => `${labels[s] || s}: ${by[s]}`)
     .join(' · ')
 }
 
 function Stat({ label, value }: { label: string; value: number }) {
   return (
     <Card>
-      <div className="muted" style={{ fontSize: 12 }}>
+      <div className="muted" style={small}>
         {label}
       </div>
-      <div style={{ fontSize: 22, fontWeight: 700 }}>{value.toLocaleString()}</div>
+      <div style={{ fontSize: 22, fontWeight: 700 }}>{fmt(value)}</div>
     </Card>
   )
 }
 
-function ClaimsTable({ summary }: { summary: Summary }) {
+function Person({ name, email, sub }: { name?: string; email?: string; sub?: string }) {
+  return (
+    <>
+      <div>{name || <span className="muted">—</span>}</div>
+      {email ? (
+        <div className="muted" style={small}>
+          {email}
+        </div>
+      ) : null}
+      {sub ? (
+        <div className="muted" style={small}>
+          {sub}
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+function UplineCell({ u, top }: { u?: Upline; top?: boolean }) {
+  if (top) return <span>Top of tree</span>
+  if (!u) return <span className="muted">—</span>
+  return (
+    <>
+      <div>
+        <Link to={`/members/${u.membership_id}`}>{u.username ? `@${u.username}` : u.email || u.membership_id}</Link>
+      </div>
+      <div className="muted" style={small}>
+        {u.role_title}
+        {u.email && u.username ? ` · ${u.email}` : ''}
+      </div>
+    </>
+  )
+}
+
+function ClaimsTable({ summary, refresh, onChanged }: { summary: Summary; refresh: number; onChanged: () => void }) {
   const [state, setState] = useState(0)
   const [role, setRole] = useState('')
+  const [action, setAction] = useState('')
   const [q, setQ] = useState('')
   const [items, setItems] = useState<Claim[]>([])
   const [next, setNext] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [retrying, setRetrying] = useState('')
+  const [acting, setActing] = useState('')
 
   const load = useCallback(
     async (cursor: string, append: boolean) => {
@@ -294,22 +514,30 @@ function ClaimsTable({ summary }: { summary: Summary }) {
   useEffect(() => {
     const t = setTimeout(() => void load('', false), 250)
     return () => clearTimeout(t)
-  }, [load])
+  }, [load, refresh])
 
-  const retry = async (id: string) => {
-    setRetrying(id)
-    const r = await post<{ retried: boolean }>(`/v1/admin/legacy-roles/claims/${id}/retry`)
-    setRetrying('')
+  const act = async (id: string, what: 'retry' | 'skip' | 'run' | 'revert') => {
+    setActing(`${what}:${id}`)
+    const r =
+      what === 'run'
+        ? await post<SweepResult>('/v1/admin/legacy-roles/run', { ids: [id] })
+        : what === 'revert'
+          ? await post<RevertResult>('/v1/admin/legacy-roles/revert', { ids: [id] })
+          : await post<{ ok: boolean }>(`/v1/admin/legacy-roles/claims/${id}/${what}`)
+    setActing('')
     if (!r.ok) {
       setError(r.message)
       return
     }
     void load('', false)
+    onChanged()
   }
+
+  const visible = action ? items.filter((c) => (c.plan?.action || (c.state_slug === 'requested' || c.state_slug === 'active' ? c.state_slug : '')) === action) : items
 
   return (
     <Card>
-      <h2 style={{ marginTop: 0 }}>Claims</h2>
+      <h2 style={{ marginTop: 0 }}>People</h2>
       <div className="org-toolbar">
         <Select label="State" value={state} onChange={(e) => setState(Number(e.target.value))}>
           <option value={0}>Any</option>
@@ -327,11 +555,245 @@ function ClaimsTable({ summary }: { summary: Summary }) {
             </option>
           ))}
         </Select>
-        <Field label="Search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Email, name or agency" />
+        <Select label="Next run would" value={action} onChange={(e) => setAction(e.target.value)}>
+          <option value="">Anything</option>
+          <option value="place">Place (approve now)</option>
+          <option value="request">Send request</option>
+          <option value="wait">Wait</option>
+          <option value="skip">Skip</option>
+          <option value="active">Already active</option>
+        </Select>
+        <Field label="Search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Email, name, agency or old id" />
       </div>
       {error ? <div className="err-banner">{error}</div> : null}
       {loading && items.length === 0 ? (
-        <PageLoader label="Loading claims…" />
+        <PageLoader label="Loading people…" />
+      ) : visible.length === 0 ? (
+        <p className="muted" style={{ marginTop: 16 }}>
+          Nothing matches those filters.
+        </p>
+      ) : (
+        <div className="table-wrap" style={{ marginTop: 16 }}>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Previous app</th>
+                <th>Old upline</th>
+                <th>Old wallet</th>
+                <th>Account here</th>
+                <th>Will go under / placed under</th>
+                <th>Next run</th>
+                <th>State</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((c) => {
+                const placed = c.state_slug === 'requested' || c.state_slug === 'active'
+                return (
+                  <tr key={c.id}>
+                    <td>
+                      <Person name={c.full_name} email={c.email} sub={`${c.legacy_role} · ${c.legacy_status}${c.agency_name ? ` · ${c.agency_name}` : ''}${c.legacy_downline ? ` · ${c.legacy_downline} downline` : ''}`} />
+                    </td>
+                    <td>
+                      {c.legacy_parent_user_id ? (
+                        <Person name={c.parent_name} email={c.parent_email || `#${c.legacy_parent_user_id}`} sub={`${c.parent_role || 'unknown role'}${c.parent_user_id ? ' · registered' : ' · not registered'}`} />
+                      ) : (
+                        <span className="muted">none (top)</span>
+                      )}
+                    </td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      {c.legacy_coins || c.legacy_beans ? (
+                        <>
+                          <div>{fmt(c.legacy_coins)} coins</div>
+                          <div>{fmt(c.legacy_beans)} beans → diamonds</div>
+                          {c.balance_state ? (
+                            <div className="muted" style={small}>
+                              {BAL_LABEL[c.balance_state] || c.balance_state}
+                            </div>
+                          ) : null}
+                        </>
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
+                    </td>
+                    <td>
+                      {c.user_id ? (
+                        <>
+                          <div>
+                            <Link to={`/users/${c.user_id}`}>{c.username ? `@${c.username}` : c.user_id}</Link>
+                          </div>
+                          {c.user_email && c.user_email.toLowerCase() !== c.email.toLowerCase() ? (
+                            <div className="muted" style={small}>
+                              {c.user_email}
+                            </div>
+                          ) : null}
+                          {c.request_id ? (
+                            <div style={small}>
+                              <Link to={`/approvals/${c.request_id}`}>Request {c.request_id}</Link>
+                            </div>
+                          ) : null}
+                          {c.membership_id ? (
+                            <div style={small}>
+                              <Link to={`/members/${c.membership_id}`}>Membership {c.membership_id}</Link>
+                            </div>
+                          ) : null}
+                        </>
+                      ) : (
+                        <span className="muted">not registered</span>
+                      )}
+                    </td>
+                    <td>
+                      {placed ? (
+                        <UplineCell u={c.placed_under} top={!c.placed_under && Boolean(c.membership_id || c.request_id)} />
+                      ) : c.plan ? (
+                        <UplineCell u={c.plan.upline} top={c.plan.top} />
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
+                    </td>
+                    <td style={{ maxWidth: 300 }}>
+                      {placed ? (
+                        <span className="muted" style={small}>
+                          {c.state_slug === 'requested' ? 'Waiting for the upline to approve.' : 'Done.'}
+                        </span>
+                      ) : c.plan ? (
+                        <>
+                          <div>{ACTION_LABEL[c.plan.action]}</div>
+                          {c.plan.reason ? (
+                            <div className="muted" style={small}>
+                              {c.plan.reason}
+                            </div>
+                          ) : null}
+                        </>
+                      ) : (
+                        <span className="muted" style={small}>
+                          {c.note || '—'}
+                        </span>
+                      )}
+                    </td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <div>{STATE_LABEL[c.state_slug] || c.state_slug}</div>
+                      <div className="muted" style={small}>
+                        {when(c.updated_at)}
+                      </div>
+                      {c.note && c.plan && c.note !== c.plan.reason ? (
+                        <div className="muted" style={{ ...small, maxWidth: 220 }}>
+                          {c.note}
+                        </div>
+                      ) : null}
+                    </td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      {placed ? (
+                        <Button variant="secondary" loading={acting === `revert:${c.id}`} onClick={() => void act(c.id, 'revert')}>
+                          Revert
+                        </Button>
+                      ) : (
+                        <>
+                          {c.plan && (c.plan.action === 'place' || c.plan.action === 'request') && summary.enabled ? (
+                            <Button variant="secondary" loading={acting === `run:${c.id}`} onClick={() => void act(c.id, 'run')}>
+                              Run this one
+                            </Button>
+                          ) : null}{' '}
+                          {c.excluded || c.state_slug === 'skipped' || c.state_slug === 'reverted' ? (
+                            <Button variant="secondary" loading={acting === `retry:${c.id}`} onClick={() => void act(c.id, 'retry')}>
+                              Retry
+                            </Button>
+                          ) : (
+                            <Button variant="secondary" loading={acting === `skip:${c.id}`} onClick={() => void act(c.id, 'skip')}>
+                              Skip
+                            </Button>
+                          )}
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {next ? (
+        <div className="form-actions" style={{ marginTop: 12 }}>
+          <Button variant="secondary" loading={loading} onClick={() => void load(next, true)}>
+            Load more
+          </Button>
+        </div>
+      ) : null}
+    </Card>
+  )
+}
+
+function BalancesTable({ summary, refresh, onChanged }: { summary: Summary; refresh: number; onChanged: () => void }) {
+  const [state, setState] = useState(0)
+  const [q, setQ] = useState('')
+  const [items, setItems] = useState<Balance[]>([])
+  const [next, setNext] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [acting, setActing] = useState('')
+
+  const load = useCallback(
+    async (cursor: string, append: boolean) => {
+      setLoading(true)
+      const p = new URLSearchParams()
+      if (state) p.set('state', String(state))
+      if (q.trim()) p.set('q', q.trim())
+      if (cursor) p.set('before', cursor)
+      p.set('limit', '50')
+      const r = await get<Page<Balance>>(`/v1/admin/legacy-roles/balances?${p.toString()}`)
+      setLoading(false)
+      if (!r.ok) {
+        setError(r.message)
+        return
+      }
+      setError('')
+      setItems((prev) => (append ? [...prev, ...(r.data.items || [])] : r.data.items || []))
+      setNext(r.data.next_cursor || '')
+    },
+    [state, q],
+  )
+
+  useEffect(() => {
+    const t = setTimeout(() => void load('', false), 250)
+    return () => clearTimeout(t)
+  }, [load, refresh])
+
+  const act = async (id: number, what: 'retry' | 'skip' | 'credit' | 'revert') => {
+    setActing(`${what}:${id}`)
+    const r =
+      what === 'credit'
+        ? await post<BalanceResult>('/v1/admin/legacy-roles/balances/run', { ids: [String(id)] })
+        : what === 'revert'
+          ? await post<BalanceResult>('/v1/admin/legacy-roles/balances/revert', { ids: [String(id)] })
+          : await post<{ ok: boolean }>(`/v1/admin/legacy-roles/balances/${id}/${what}`)
+    setActing('')
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    void load('', false)
+    onChanged()
+  }
+
+  return (
+    <Card>
+      <h2 style={{ marginTop: 0 }}>Old wallets</h2>
+      <div className="org-toolbar">
+        <Select label="State" value={state} onChange={(e) => setState(Number(e.target.value))}>
+          <option value={0}>Any</option>
+          {summary.balances.states.map((s) => (
+            <option key={s.id} value={s.id}>
+              {BAL_LABEL[s.slug] || s.slug}
+            </option>
+          ))}
+        </Select>
+        <Field label="Search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Email, name or old id" />
+      </div>
+      {error ? <div className="err-banner">{error}</div> : null}
+      {loading && items.length === 0 ? (
+        <PageLoader label="Loading wallets…" />
       ) : items.length === 0 ? (
         <p className="muted" style={{ marginTop: 16 }}>
           Nothing matches those filters.
@@ -341,67 +803,83 @@ function ClaimsTable({ summary }: { summary: Summary }) {
           <table className="table">
             <thead>
               <tr>
-                <th>Person</th>
-                <th>Old role</th>
-                <th>Old upline</th>
+                <th>Previous app</th>
+                <th>Old coins → coins</th>
+                <th>Old beans → diamonds</th>
                 <th>Account here</th>
+                <th>Balance here now</th>
                 <th>State</th>
-                <th>Note</th>
-                <th>Updated</th>
                 <th />
               </tr>
             </thead>
             <tbody>
-              {items.map((c) => (
-                <tr key={c.id}>
+              {items.map((b) => (
+                <tr key={b.legacy_user_id}>
                   <td>
-                    <div>{c.full_name || <span className="muted">—</span>}</div>
-                    <div className="muted" style={{ fontSize: 12 }}>
-                      {c.email}
-                    </div>
-                    {c.agency_name ? (
-                      <div className="muted" style={{ fontSize: 12 }}>
-                        {c.agency_name}
-                      </div>
-                    ) : null}
+                    <Person name={b.full_name} email={b.email} sub={b.legacy_role || undefined} />
                   </td>
+                  <td>{fmt(b.coins)}</td>
+                  <td>{fmt(b.beans)}</td>
                   <td>
-                    <code>{c.legacy_role}</code>
-                    <div className="muted" style={{ fontSize: 12 }}>
-                      {c.legacy_status}
-                    </div>
+                    {b.user_id ? (
+                      <>
+                        <div>
+                          <Link to={`/users/${b.user_id}`}>{b.username ? `@${b.username}` : b.user_id}</Link>
+                        </div>
+                        {b.user_email && b.user_email.toLowerCase() !== b.email.toLowerCase() ? (
+                          <div className="muted" style={small}>
+                            {b.user_email}
+                          </div>
+                        ) : null}
+                      </>
+                    ) : (
+                      <span className="muted">not registered</span>
+                    )}
                   </td>
-                  <td className="muted" style={{ fontSize: 12 }}>
-                    {c.parent_email || (c.legacy_parent_user_id ? `#${c.legacy_parent_user_id}` : 'top')}
-                  </td>
-                  <td>
-                    {c.user_id ? (
-                      <Link to={`/users/${c.user_id}`}>{c.username ? `@${c.username}` : c.user_id}</Link>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    {b.user_id ? (
+                      <>
+                        <div>{fmt(b.now_coins)} coins</div>
+                        <div>{fmt(b.now_diamonds)} diamonds</div>
+                      </>
                     ) : (
                       <span className="muted">—</span>
                     )}
-                    {c.request_id ? (
-                      <div style={{ fontSize: 12 }}>
-                        <Link to={`/approvals/${c.request_id}`}>Request {c.request_id}</Link>
-                      </div>
-                    ) : null}
-                    {c.membership_id ? (
-                      <div style={{ fontSize: 12 }}>
-                        <Link to={`/members/${c.membership_id}`}>Membership {c.membership_id}</Link>
+                  </td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <div>{BAL_LABEL[b.state_slug] || b.state_slug}</div>
+                    <div className="muted" style={small}>
+                      {when(b.credited_at || b.updated_at)}
+                    </div>
+                    {b.note ? (
+                      <div className="muted" style={{ ...small, maxWidth: 220 }}>
+                        {b.note}
                       </div>
                     ) : null}
                   </td>
-                  <td style={{ whiteSpace: 'nowrap' }}>{STATE_LABEL[c.state_slug] || c.state_slug}</td>
-                  <td className="muted" style={{ fontSize: 12, maxWidth: 320 }}>
-                    {c.note || '—'}
-                  </td>
-                  <td style={{ whiteSpace: 'nowrap' }}>{when(c.updated_at)}</td>
-                  <td>
-                    {c.state_slug !== 'active' && c.state_slug !== 'requested' ? (
-                      <Button variant="secondary" loading={retrying === c.id} onClick={() => void retry(c.id)}>
-                        Retry
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    {b.state_slug === 'credited' ? (
+                      <Button variant="secondary" loading={acting === `revert:${b.legacy_user_id}`} onClick={() => void act(b.legacy_user_id, 'revert')}>
+                        Revert
                       </Button>
-                    ) : null}
+                    ) : b.state_slug === 'reverted' ? null : (
+                      <>
+                        {b.state_slug === 'ready' && summary.balances.enabled ? (
+                          <Button variant="secondary" loading={acting === `credit:${b.legacy_user_id}`} onClick={() => void act(b.legacy_user_id, 'credit')}>
+                            Credit
+                          </Button>
+                        ) : null}{' '}
+                        {b.excluded || b.state_slug === 'skipped' ? (
+                          <Button variant="secondary" loading={acting === `retry:${b.legacy_user_id}`} onClick={() => void act(b.legacy_user_id, 'retry')}>
+                            Retry
+                          </Button>
+                        ) : (
+                          <Button variant="secondary" loading={acting === `skip:${b.legacy_user_id}`} onClick={() => void act(b.legacy_user_id, 'skip')}>
+                            Skip
+                          </Button>
+                        )}
+                      </>
+                    )}
                   </td>
                 </tr>
               ))}

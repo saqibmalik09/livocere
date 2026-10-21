@@ -840,8 +840,19 @@ func New(d Deps) http.Handler {
 	put("/v1/admin/legacy-roles/enabled", loginLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRolesEnabled)))
 	put("/v1/admin/legacy-roles/map", loginLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRolesMap)))
 	post("/v1/admin/legacy-roles/run", loginLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRolesRun)))
+	post("/v1/admin/legacy-roles/revert", loginLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRolesRevert)))
 	get("/v1/admin/legacy-roles/claims", readLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRolesClaims)))
 	post("/v1/admin/legacy-roles/claims/{id}/retry", loginLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRolesRetry)))
+	post("/v1/admin/legacy-roles/claims/{id}/skip", loginLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRolesSkip)))
+	// Old wallets (coins -> coins, beans -> diamonds): same console, own
+	// switch, and the ledger permission on top since it moves balances.
+	legacyBalancePerms := []string{"finance.adjust_wallet", "admin.manage_settings"}
+	put("/v1/admin/legacy-roles/balances/enabled", loginLimit, h.authed(h.requireAnyPerm(legacyBalancePerms, h.adminLegacyBalancesEnabled)))
+	get("/v1/admin/legacy-roles/balances", readLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyBalances)))
+	post("/v1/admin/legacy-roles/balances/run", loginLimit, h.authed(h.requireAnyPerm(legacyBalancePerms, h.adminLegacyBalancesRun)))
+	post("/v1/admin/legacy-roles/balances/revert", loginLimit, h.authed(h.requireAnyPerm(legacyBalancePerms, h.adminLegacyBalancesRevert)))
+	post("/v1/admin/legacy-roles/balances/{id}/skip", loginLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyBalanceSkip)))
+	post("/v1/admin/legacy-roles/balances/{id}/retry", loginLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyBalanceRetry)))
 
 	// Admin: any account's statement — the same shape the owner sees, so an
 	// auditor can answer "where did these coins come from / go" per entry.
