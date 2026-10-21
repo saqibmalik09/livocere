@@ -71,6 +71,12 @@ type RolePolicy struct {
 		// platform-reach approvers).
 		Mode     string `json:"mode"`
 		TTLHours int    `json:"ttl_hours"`
+		// AutoApprove: an eligible approver may use "approve now" when
+		// assigning this role, activating the member in one step. Off (the
+		// default, like every policy switch) means every placement opens a
+		// pending request — whoever an upline picks as downline, someone
+		// still has to approve it.
+		AutoApprove bool `json:"auto_approve"`
 	} `json:"approval"`
 	Recruitment struct {
 		SelfApply     bool `json:"self_apply"`

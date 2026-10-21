@@ -577,6 +577,8 @@ function AssignDrawer({ roles, onClose, onDone }: { roles: RoleView[]; onClose: 
   const [result, setResult] = useState<RequestView | null>(null)
 
   const role = useMemo(() => roles.find((r) => r.slug === roleSlug) || null, [roles, roleSlug])
+  /** The role's policy must allow "approve now"; otherwise the server opens a pending request regardless. */
+  const allowApproveNow = Boolean(role?.policy?.approval?.auto_approve)
   const parentRole = useMemo(() => (role?.parent_role_id ? roles.find((r) => r.id === role.parent_role_id) || null : null), [roles, role])
   /** Roles whose members may be the upline: every "Reports to" role, anyone recruiting this role, and itself when same-role chains are allowed. */
   const uplineRoles = useMemo(() => {
@@ -670,7 +672,7 @@ function AssignDrawer({ roles, onClose, onDone }: { roles: RoleView[]; onClose: 
       role: role.slug,
       parent_id: mode === 'member' ? parent?.id : undefined,
       referral_code: mode === 'code' && code ? code.code : undefined,
-      approve_now: approveNow,
+      approve_now: approveNow && allowApproveNow,
       note: note.trim(),
       form: Object.keys(filled).length > 0 ? filled : undefined,
     })
@@ -783,17 +785,19 @@ function AssignDrawer({ roles, onClose, onDone }: { roles: RoleView[]; onClose: 
           ) : null}
           <TextArea label="Note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Why this person, for the approver and the audit trail." />
           <label className="perm-check">
-            <input type="checkbox" checked={approveNow} onChange={(e) => setApproveNow(e.target.checked)} />
+            <input type="checkbox" checked={approveNow && allowApproveNow} disabled={!allowApproveNow} onChange={(e) => setApproveNow(e.target.checked)} />
             <span>
               <strong>Approve now</strong>
               <div className="muted">
-                Activate the membership immediately instead of sending it to the upline for approval. Only works if you are allowed to approve this placement yourself.
+                {allowApproveNow
+                  ? 'Activate the membership immediately instead of sending it to the upline for approval. Only works if you are allowed to approve this placement yourself.'
+                  : 'Off for this role: its policy requires every placement to go through approval. Turn on “Allow approve now” in Roles to change that.'}
               </div>
             </span>
           </label>
           <div className="form-actions">
             <Button type="submit" loading={busy} disabled={!user || !role || codeState === 'checking'}>
-              {approveNow ? 'Assign now' : 'Send for approval'}
+              {approveNow && allowApproveNow ? 'Assign now' : 'Send for approval'}
             </Button>
             <Button variant="ghost" type="button" onClick={onClose}>
               Close

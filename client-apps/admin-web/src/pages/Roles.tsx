@@ -49,7 +49,7 @@ export type Catalog = { roles: Role[]; permissions: Perm[]; referral?: { code_le
 type Tab = 'details' | 'permissions' | 'hierarchy' | 'form' | 'members' | 'history'
 
 const defaultPolicy = (): Policy => ({
-  approval: { mode: 'parent', ttl_hours: 336 },
+  approval: { mode: 'parent', ttl_hours: 336, auto_approve: false },
   recruitment: { self_apply: false, referral_apply: true },
   membership: { leave_upline: false, remove_downline: false, shift_upline: false },
   face: { required: false },
@@ -1334,6 +1334,21 @@ function PolicyEditor({ value, onChange, disabled }: { value: Policy; onChange: 
           value={value.approval.ttl_hours}
           onChange={(e) => onChange({ ...value, approval: { ...value.approval, ttl_hours: Math.max(1, Number(e.target.value) || 1) } })}
         />
+        <label className="perm-check">
+          <input
+            type="checkbox"
+            disabled={disabled}
+            checked={value.approval.auto_approve ?? false}
+            onChange={(e) => onChange({ ...value, approval: { ...value.approval, auto_approve: e.target.checked } })}
+          />
+          <span>
+            <strong>Allow “approve now”</strong>
+            <div className="muted">
+              An eligible approver may activate a member in one step when assigning this role. Off (default): every
+              placement — whoever an upline picks — opens a pending request that must be approved separately.
+            </div>
+          </span>
+        </label>
         <label className="perm-check">
           <input
             type="checkbox"

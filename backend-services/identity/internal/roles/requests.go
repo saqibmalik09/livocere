@@ -230,9 +230,13 @@ func (s *Service) Assign(ctx context.Context, a Actor, in AssignInput) (RequestV
 			return RequestView{}, err
 		}
 	}
+	// "Approve now" only counts when the role's policy allows it; otherwise
+	// the request opens pending no matter who asks, and an approver decides
+	// it as a separate, audited step.
 	return s.openPlacement(ctx, a, placement{
 		kind: store.RequestAssign, subjectID: in.SubjectUserID, role: role, parentID: parentID, codeID: codeID,
-		note: in.Note, form: formData, idem: in.IdempotencyKey, tryInline: in.ApproveNow,
+		note: in.Note, form: formData, idem: in.IdempotencyKey,
+		tryInline: in.ApproveNow && role.Policy.Approval.AutoApprove,
 	})
 }
 

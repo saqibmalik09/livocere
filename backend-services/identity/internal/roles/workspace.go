@@ -165,12 +165,14 @@ func (s *Service) recruitOptions(a Actor, m store.Membership, actions WorkspaceA
 		if !actions.Assign && !viaCode {
 			return
 		}
-		// Inline approval must match canDecide: a role approved "by the
-		// platform" cannot be approved on the spot by an upline, so never
-		// offer a checkbox the server would silently ignore.
-		approveNow := actions.Assign && actions.Approve
+		// Inline approval must match the server: the role's policy must allow
+		// "approve now", and the caller must be an eligible approver (for
+		// "platform" mode only platform-reach approvers count). Never offer a
+		// checkbox the server would silently ignore.
+		approveNow := r.Policy.Approval.AutoApprove && actions.Assign && actions.Approve
 		if r.Policy.Approval.Mode == "platform" {
-			approveNow = actions.Assign && a.Grants != nil && a.Grants.Platform("requests.approve")
+			approveNow = r.Policy.Approval.AutoApprove && actions.Assign &&
+				a.Grants != nil && a.Grants.Platform("requests.approve")
 		}
 		out = append(out, RecruitOption{
 			Role: s.roleBrief(r.ID), FormFields: len(r.Form),
