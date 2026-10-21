@@ -1030,6 +1030,14 @@ function BalancesTable({
                         <div>{fmt(b.now_coins + b.coins)} coins</div>
                         <div>{fmt(b.now_diamonds + b.beans)} diamonds</div>
                       </>
+                    ) : b.state_slug === 'credited' ? (
+                      <>
+                        <div>Added +{fmt(b.coins)} coins</div>
+                        <div>Added +{fmt(b.beans)} diamonds</div>
+                        <div className="muted" style={small}>
+                          once · {when(b.credited_at || b.updated_at)}
+                        </div>
+                      </>
                     ) : (
                       <span className="muted">—</span>
                     )}
