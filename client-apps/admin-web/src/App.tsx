@@ -102,6 +102,10 @@ const UserLedgerPage = lazy(() => import('./pages/UserLedger').then((m) => ({ de
 const UserPermissionsPage = lazy(() =>
   import('./pages/UserPermissions').then((m) => ({ default: m.UserPermissionsPage })),
 )
+const LegacyRolesPage = lazy(() => import('./pages/LegacyRoles').then((m) => ({ default: m.LegacyRolesPage })))
+
+/** Who may run the (temporary) legacy role import. Mirrors the server route. */
+const LEGACY_ROLES_PERMS = ['admin.assign_roles', 'memberships.create', 'admin.manage_settings']
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { ready, session, can } = useAuth()
@@ -457,6 +461,14 @@ function AppRoutes() {
             element={
               <RequirePerm perm="faces.review">
                 <FacesPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="legacy-roles"
+            element={
+              <RequirePerm anyOf={LEGACY_ROLES_PERMS}>
+                <LegacyRolesPage />
               </RequirePerm>
             }
           />

@@ -17,6 +17,7 @@ import (
 	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/chat"
 	"xani.dev/identity/internal/contacts"
+	"xani.dev/identity/internal/legacyroles"
 	"xani.dev/identity/internal/face"
 	"xani.dev/identity/internal/games"
 	"xani.dev/identity/internal/levels"
@@ -56,6 +57,7 @@ type handlers struct {
 	store    *store.Store
 	hub      *live.Hub
 	contacts *contacts.Service // nil: find-friends routes answer 503
+	legacy   *legacyroles.Service // nil: legacy import routes answer 503
 	ids      func() int64
 	// mediaBase is the public prefix clients put in front of relative media
 	// keys; reported in /v1/config, never stored in a row.
@@ -91,6 +93,7 @@ type Deps struct {
 	Store          *store.Store
 	Hub            *live.Hub
 	Contacts       *contacts.Service
+	Legacy         *legacyroles.Service
 	IDs            func() int64
 	MediaBase      string
 	WebBase        string
@@ -106,7 +109,7 @@ func New(d Deps) http.Handler {
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
 		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, stories: d.Stories, covers: d.LiveCovers,
 		gifts: d.GiftAssets, levels: d.Levels, roles: d.Roles, faces: d.Faces, rewards: d.Rewards, store: d.Store, hub: d.Hub,
-		contacts: d.Contacts, ids: d.IDs, gifting: d.Gifting,
+		contacts: d.Contacts, legacy: d.Legacy, ids: d.IDs, gifting: d.Gifting,
 		mediaBase: d.MediaBase, webBase: strings.TrimRight(d.WebBase, "/"),
 		reconnectGrace: d.ReconnectGrace, metricsToken: strings.TrimSpace(d.MetricsToken),
 	}
@@ -830,6 +833,15 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/sellers/{id}/team", readLimit, h.authed(h.requireAnyPerm(sellersRead, h.adminSellerTeam)))
 	get("/v1/admin/settings/sellers", readLimit, h.authed(h.requireAnyPerm([]string{permSellersManage, "admin.manage_settings"}, h.adminSellerSettingsGet)))
 	put("/v1/admin/settings/sellers", loginLimit, h.authed(h.requireAnyPerm([]string{permSellersManage, "admin.manage_settings"}, h.adminSellerSettingsPut)))
+
+	// Admin: legacy role import (previous app's role holders, matched by
+	// email). Temporary console; same reach as assigning roles platform-wide.
+	get("/v1/admin/legacy-roles", readLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRoles)))
+	put("/v1/admin/legacy-roles/enabled", loginLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRolesEnabled)))
+	put("/v1/admin/legacy-roles/map", loginLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRolesMap)))
+	post("/v1/admin/legacy-roles/run", loginLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRolesRun)))
+	get("/v1/admin/legacy-roles/claims", readLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRolesClaims)))
+	post("/v1/admin/legacy-roles/claims/{id}/retry", loginLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRolesRetry)))
 
 	// Admin: any account's statement — the same shape the owner sees, so an
 	// auditor can answer "where did these coins come from / go" per entry.

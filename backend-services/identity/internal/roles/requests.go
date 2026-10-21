@@ -805,7 +805,7 @@ func (s *Service) executeApproval(ctx context.Context, tx pgx.Tx, a Actor, req s
 
 	switch req.Kind {
 	case store.RequestAssign, store.RequestApply:
-		if req.Kind == store.RequestApply {
+		if req.Kind == store.RequestApply && !isLegacyRequest(req) {
 			if err := s.requireFaceVerified(ctx, role, req.SubjectUserID); err != nil {
 				return store.RoleRequest{}, err
 			}

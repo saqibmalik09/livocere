@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { get } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
 import { rolesApi, visibleRolesForContext, type RoleView } from '../lib/roles'
 
@@ -12,8 +13,8 @@ type NavLeaf = {
   anyOf?: string[]
   /** Visible to anyone holding at least one role membership. */
   membersOnly?: boolean
-  /** Show the pending-approvals badge. */
-  badge?: 'approvals'
+  /** Show the pending-approvals badge, or the legacy-import pending count. */
+  badge?: 'approvals' | 'legacy'
 }
 
 type NavGroup = {
@@ -23,6 +24,9 @@ type NavGroup = {
 }
 
 type NavEntry = ({ kind: 'link' } & NavLeaf) | ({ kind: 'group' } & NavGroup)
+
+/** Temporary legacy role import; same reach as the server route. */
+const LEGACY_ROLES_PERMS = ['admin.assign_roles', 'memberships.create', 'admin.manage_settings']
 
 /** Manager-oriented groups: related tools under one open/close parent. */
 const NAV: NavEntry[] = [
@@ -126,6 +130,7 @@ const NAV: NavEntry[] = [
     children: [
       { to: '/approvals', label: 'Approvals', anyOf: ['requests.approve', 'requests.view'], badge: 'approvals' },
       { to: '/faces', label: 'Face verification', perm: 'faces.review' },
+      { to: '/legacy-roles', label: 'Legacy roles', anyOf: LEGACY_ROLES_PERMS, badge: 'legacy' },
       { to: '/members', label: 'Members', perm: 'memberships.view' },
       { to: '/roles', label: 'Roles', perm: 'roles.view' },
       { to: '/permissions', label: 'Permissions', perm: 'admin.manage_permissions' },
@@ -177,6 +182,7 @@ export function Shell() {
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(loadOpenGroups)
   const [accountOpen, setAccountOpen] = useState(false)
   const [pending, setPending] = useState(0)
+  const [legacyPending, setLegacyPending] = useState(0)
   const [roles, setRoles] = useState<RoleView[]>([])
   const accountRef = useRef<HTMLDivElement>(null)
   const user = session?.user
@@ -204,6 +210,29 @@ export function Shell() {
       window.clearInterval(id)
     }
   }, [canApprove, active?.membership_id, location.pathname])
+
+  // Legacy-import badge: requests still pending with their upline. One light
+  // summary read on entry and every two minutes, only while the import is on,
+  // and only for people who can open the page. Goes away with the import.
+  const canLegacy = LEGACY_ROLES_PERMS.some(can)
+  useEffect(() => {
+    if (!canLegacy) {
+      setLegacyPending(0)
+      return
+    }
+    let cancelled = false
+    const tick = async () => {
+      const r = await get<{ enabled: boolean; by_state?: Record<string, number> }>('/v1/admin/legacy-roles')
+      if (cancelled) return
+      setLegacyPending(r.ok && r.data.enabled ? r.data.by_state?.requested || 0 : 0)
+    }
+    void tick()
+    const id = window.setInterval(() => void tick(), 120_000)
+    return () => {
+      cancelled = true
+      window.clearInterval(id)
+    }
+  }, [canLegacy, location.pathname])
 
   // Dynamic "Roles" nav: one entry per role in the current context, refreshed
   // when the acting membership changes. Only loaded for people who can browse
@@ -297,6 +326,11 @@ export function Shell() {
       {leaf.badge === 'approvals' && pending > 0 ? (
         <span className="admin-nav-badge" aria-label={`${pending} pending`}>
           {pending > 99 ? '99+' : pending}
+        </span>
+      ) : null}
+      {leaf.badge === 'legacy' && legacyPending > 0 ? (
+        <span className="admin-nav-badge" aria-label={`${legacyPending} pending`}>
+          {legacyPending > 99 ? '99+' : legacyPending}
         </span>
       ) : null}
     </span>

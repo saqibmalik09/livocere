@@ -32,6 +32,7 @@ import (
 	"xani.dev/identity/internal/games"
 	"xani.dev/identity/internal/gifting"
 	gstore "xani.dev/identity/internal/gifting/store"
+	"xani.dev/identity/internal/legacyroles"
 	"xani.dev/identity/internal/levels"
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/livetime"
@@ -388,6 +389,12 @@ func serve() error {
 	})
 	go rolesSvc.Run(ctx)
 
+	// Legacy role import: previous app's role holders matched by email,
+	// placed through ordinary pending requests. Idle until
+	// legacy_roles.enabled is switched on in the dashboard; removable later.
+	legacySvc := legacyroles.New(legacyroles.Deps{Store: st, Ref: ref, Roles: rolesSvc, Settings: cache})
+	go legacySvc.Run(workersCtx)
+
 	// Self-service account deletion: closes accounts whose 24-hour grace window
 	// has passed. Soft only — state goes to deleted and sessions are revoked;
 	// signing in before the window ends cancels the request.
@@ -428,6 +435,7 @@ func serve() error {
 			Rewards:        rewardSvc,
 			Gifting:        giftSvc,
 			Contacts:       contactsSvc,
+			Legacy:         legacySvc,
 			ReconnectGrace: time.Duration(rtc.ReconnectGraceSec) * time.Second,
 			MetricsToken:   os.Getenv("METRICS_TOKEN"),
 		}),
