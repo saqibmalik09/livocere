@@ -10,6 +10,7 @@ import { Select } from '../ui/Org'
 type RoleOption = { id: number; slug: string; title: string }
 type MapRow = { legacy_role: string; role_id?: number; enabled: boolean; auto_approve: boolean; role_title?: string; claims: number }
 type RoleSummary = { legacy_role: string; total: number; by_state: Record<string, number> }
+type BalanceRoleTotal = { legacy_role: string; total: number; ready: number; credited: number; coins: number; beans: number }
 type BalanceSummary = {
   enabled: boolean
   total: number
@@ -18,6 +19,7 @@ type BalanceSummary = {
   beans: number
   credited_coins: number
   credited_beans: number
+  by_role: BalanceRoleTotal[]
   states: { id: number; slug: string }[]
 }
 type Summary = {
@@ -183,7 +185,7 @@ export function LegacyRolesPage() {
   const setEnabled = (on: boolean) =>
     run('enabled', () => put<Summary>('/v1/admin/legacy-roles/enabled', { enabled: on }), (d) => {
       setSummary(d)
-      setOk(on ? 'Roles import is on. Rows with placing on are placed on the next pass.' : 'Roles import is off. Nothing more will be placed.')
+      setOk(on ? 'Roles import is on. Nothing moves until you press Run for a role.' : 'Roles import is off. Run is disabled.')
     })
 
   const setMap = (m: MapRow, patch: Partial<MapRow>) => {
@@ -209,13 +211,11 @@ export function LegacyRolesPage() {
       void load()
     })
 
-  const revertRoles = (legacyRole?: string) => {
-    if (!window.confirm(`Revert ${legacyRole ? `every "${legacyRole}" placement` : 'every placement'} made by the import? Pending requests are cancelled and imported memberships removed.`)) return
-    return run('revert' + (legacyRole || ''), () => post<RevertResult>('/v1/admin/legacy-roles/revert', legacyRole ? { legacy_role: legacyRole } : {}), (s) => {
-      setOk(`Reverted: ${s.cancelled} requests cancelled, ${s.revoked} memberships removed, ${s.left} left (not created by the import)${s.errors ? `, ${s.errors} errors` : ''}.`)
+  const revertRoles = (legacyRole: string) =>
+    run('revert' + legacyRole, () => post<RevertResult>('/v1/admin/legacy-roles/revert', legacyRole ? { legacy_role: legacyRole } : {}), (s) => {
+      setOk(`Reverted: ${s.cancelled} pending requests cancelled, ${s.revoked} memberships removed, ${s.left} left (not created by the import)${s.errors ? `, ${s.errors} errors` : ''}.`)
       void load()
     })
-  }
 
   const setBalancesEnabled = (on: boolean) =>
     run('bal-enabled', () => put<Summary>('/v1/admin/legacy-roles/balances/enabled', { enabled: on }), (d) => {
@@ -223,15 +223,15 @@ export function LegacyRolesPage() {
       setOk(on ? 'Balances import is on. Ready rows are credited on the next pass.' : 'Balances import is off.')
     })
 
-  const runBalances = () =>
-    run('bal-run', () => post<BalanceResult>('/v1/admin/legacy-roles/balances/run', {}), (s) => {
+  const runBalances = (legacyRole: string) =>
+    run('bal-run', () => post<BalanceResult>('/v1/admin/legacy-roles/balances/run', legacyRole && legacyRole !== '-' ? { legacy_role: legacyRole } : {}), (s) => {
       setOk(`Balances pass: ${s.matched} newly matched, ${s.credited} credited, ${s.skipped} skipped${s.errors ? `, ${s.errors} errors` : ''}.`)
       void load()
     })
 
-  const revertBalances = () => {
-    if (!window.confirm('Take back every balance the import credited? People who already spent part of it keep what they have.')) return
-    return run('bal-revert', () => post<BalanceResult>('/v1/admin/legacy-roles/balances/revert', {}), (s) => {
+  const revertBalances = (legacyRole: string) => {
+    if (!window.confirm(`Take back every balance the import credited${legacyRole && legacyRole !== '-' ? ` for "${legacyRole}"` : ''}? People who already spent part of it keep what they have.`)) return
+    return run('bal-revert', () => post<BalanceResult>('/v1/admin/legacy-roles/balances/revert', legacyRole && legacyRole !== '-' ? { legacy_role: legacyRole } : {}), (s) => {
       setOk(`Balances reverted: ${s.reverted}${s.errors ? `, ${s.errors} could not be (already spent or error)` : ''}.`)
       void load()
     })
@@ -282,11 +282,8 @@ export function LegacyRolesPage() {
             <Button variant="secondary" loading={busy === 'run'} disabled={!summary.enabled} onClick={() => void runRoles()}>
               Run all enabled roles
             </Button>
-            <Button variant="secondary" loading={busy === 'revert'} onClick={() => void revertRoles()}>
-              Revert all
-            </Button>
             <span className="muted" style={small}>
-              While on, newly registered people are picked up automatically every 30 s for roles with placing on.
+              Nothing is placed on its own. The background only matches emails of people who register; roles move only when you press Run.
             </span>
           </div>
 
@@ -366,14 +363,6 @@ export function LegacyRolesPage() {
                             onClick={() => void runRoles(m.legacy_role)}
                           >
                             Run
-                          </Button>{' '}
-                          <Button
-                            variant="secondary"
-                            loading={busy === `revert${m.legacy_role}`}
-                            disabled={!rs || !((rs.by_state.requested || 0) + (rs.by_state.active || 0))}
-                            onClick={() => void revertRoles(m.legacy_role)}
-                          >
-                            Revert
                           </Button>
                         </td>
                       </tr>
@@ -391,6 +380,8 @@ export function LegacyRolesPage() {
             </div>
           </Card>
 
+          <RevertCard summary={summary} busy={busy} refresh={refresh} onConfirm={(r) => void revertRoles(r)} />
+
           <ClaimsTable summary={summary} refresh={refresh} onChanged={() => void load()} />
         </>
       ) : (
@@ -399,14 +390,9 @@ export function LegacyRolesPage() {
             <Button loading={busy === 'bal-enabled'} onClick={() => void setBalancesEnabled(!bal.enabled)}>
               {bal.enabled ? 'Turn balances import off' : 'Turn balances import on'}
             </Button>
-            <Button variant="secondary" loading={busy === 'bal-run'} disabled={!bal.enabled} onClick={() => void runBalances()}>
-              Credit all ready
-            </Button>
-            <Button variant="secondary" loading={busy === 'bal-revert'} disabled={!(bal.by_state.credited || 0)} onClick={() => void revertBalances()}>
-              Revert all credited
-            </Button>
             <span className="muted" style={small}>
-              Old coins → coins, old beans → diamonds. One ledger entry per person, never twice. Skip anyone before turning on.
+              Old coins → coins, old beans → diamonds. Pick an old role below, check “Old balance” against “Balance now”, skip anyone who should
+              not get it, then credit that role. One ledger entry per person, never twice.
             </span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
@@ -419,7 +405,14 @@ export function LegacyRolesPage() {
             <Stat label="Coins credited" value={bal.credited_coins} />
             <Stat label="Diamonds credited" value={bal.credited_beans} />
           </div>
-          <BalancesTable summary={summary} refresh={refresh} onChanged={() => void load()} />
+          <BalancesTable
+            summary={summary}
+            refresh={refresh}
+            busy={busy}
+            onChanged={() => void load()}
+            onCredit={(r) => void runBalances(r)}
+            onRevert={(r) => void revertBalances(r)}
+          />
         </>
       )}
     </div>
@@ -475,6 +468,146 @@ function UplineCell({ u, top }: { u?: Upline; top?: boolean }) {
         {u.email && u.username ? ` · ${u.email}` : ''}
       </div>
     </>
+  )
+}
+
+/**
+ * Revert what the import did, one old role at a time: pick the role, preview
+ * every request/membership the import created for it, then confirm. Pending
+ * requests are cancelled; approved memberships are removed and their
+ * downline moves up to the upline they were placed under. People who held the
+ * role before the import are never touched.
+ */
+function RevertCard({ summary, busy, refresh, onConfirm }: { summary: Summary; busy: string; refresh: number; onConfirm: (legacyRole: string) => void }) {
+  const [role, setRole] = useState('')
+  const [loaded, setLoaded] = useState<{ key: string; items: Claim[] } | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [confirmedKey, setConfirmedKey] = useState('')
+
+  // A preview belongs to one role and one point in time; any run or revert
+  // (refresh) or a role change makes it stale, so it disappears until re-previewed.
+  const key = `${role}|${refresh}`
+  const items = loaded && loaded.key === key ? loaded.items : null
+  const confirmed = confirmedKey === key
+  const setConfirmed = (on: boolean) => setConfirmedKey(on ? key : '')
+
+  const preview = async () => {
+    setLoading(true)
+    setError('')
+    setConfirmedKey('')
+    const r = await get<Page<Claim>>(`/v1/admin/legacy-roles/revert?legacy_role=${encodeURIComponent(role)}`)
+    setLoading(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setLoaded({ key, items: r.data.items || [] })
+  }
+
+  const pending = items?.filter((c) => c.state_slug === 'requested').length || 0
+  const active = items?.filter((c) => c.state_slug === 'active').length || 0
+  const reverting = busy === 'revert' + role
+
+  return (
+    <Card>
+      <h2 style={{ marginTop: 0 }}>Revert an import</h2>
+      <p className="muted" style={{ marginTop: -6 }}>
+        Choose an old role and preview everything the import did for it. Confirm to cancel its pending requests and remove the memberships it
+        created (their downline moves up to the upline they were placed under). Roles people held before the import stay.
+      </p>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <select style={selectStyle} value={role} onChange={(e) => setRole(e.target.value)}>
+          <option value="">All old roles</option>
+          {summary.map.map((m) => (
+            <option key={m.legacy_role} value={m.legacy_role}>
+              {m.legacy_role}
+            </option>
+          ))}
+        </select>
+        <Button variant="secondary" loading={loading} onClick={() => void preview()}>
+          Preview revert
+        </Button>
+        {items ? (
+          <>
+            <span style={small}>
+              <b>{fmt(items.length)}</b> to revert · {fmt(pending)} pending requests · {fmt(active)} active memberships
+            </span>
+            {items.length > 0 ? (
+              confirmed ? (
+                <Button variant="danger" loading={reverting} onClick={() => onConfirm(role)}>
+                  Yes, revert {fmt(items.length)} now
+                </Button>
+              ) : (
+                <Button variant="danger" onClick={() => setConfirmed(true)}>
+                  Revert {fmt(items.length)}…
+                </Button>
+              )
+            ) : null}
+            {confirmed && !reverting ? (
+              <Button variant="ghost" onClick={() => setConfirmed(false)}>
+                Cancel
+              </Button>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+      {error ? <div className="err-banner">{error}</div> : null}
+      {items && items.length > 0 ? (
+        <div className="table-wrap" style={{ marginTop: 12, maxHeight: 420, overflow: 'auto' }}>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Previous app</th>
+                <th>Old role</th>
+                <th>Account here</th>
+                <th>Placed under</th>
+                <th>What the import did</th>
+                <th>Will become</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((c) => (
+                <tr key={c.id}>
+                  <td>
+                    <Person name={c.full_name} email={c.email} />
+                  </td>
+                  <td>
+                    <code>{c.legacy_role}</code>
+                  </td>
+                  <td>
+                    {c.user_id ? (
+                      <Link to={`/users/${c.user_id}`}>{c.username ? `@${c.username}` : c.user_email || c.user_id}</Link>
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
+                  </td>
+                  <td>
+                    <UplineCell u={c.placed_under} top={!c.placed_under && c.state_slug === 'active'} />
+                  </td>
+                  <td style={small}>
+                    {c.state_slug === 'active' ? (
+                      <>
+                        Placed · {c.membership_id ? <Link to={`/members/${c.membership_id}`}>membership</Link> : null}
+                      </>
+                    ) : (
+                      <>
+                        Request sent · {c.request_id ? <Link to={`/approvals/${c.request_id}`}>request</Link> : null}
+                      </>
+                    )}
+                  </td>
+                  <td style={small}>{c.state_slug === 'active' ? 'Role removed; downline moves up' : 'Request cancelled'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : items ? (
+        <p className="muted" style={{ marginBottom: 0 }}>
+          Nothing to revert for this selection.
+        </p>
+      ) : null}
+    </Card>
   )
 }
 
@@ -725,8 +858,23 @@ function ClaimsTable({ summary, refresh, onChanged }: { summary: Summary; refres
   )
 }
 
-function BalancesTable({ summary, refresh, onChanged }: { summary: Summary; refresh: number; onChanged: () => void }) {
+function BalancesTable({
+  summary,
+  refresh,
+  busy,
+  onChanged,
+  onCredit,
+  onRevert,
+}: {
+  summary: Summary
+  refresh: number
+  busy: string
+  onChanged: () => void
+  onCredit: (legacyRole: string) => void
+  onRevert: (legacyRole: string) => void
+}) {
   const [state, setState] = useState(0)
+  const [role, setRole] = useState('')
   const [q, setQ] = useState('')
   const [items, setItems] = useState<Balance[]>([])
   const [next, setNext] = useState('')
@@ -739,6 +887,7 @@ function BalancesTable({ summary, refresh, onChanged }: { summary: Summary; refr
       setLoading(true)
       const p = new URLSearchParams()
       if (state) p.set('state', String(state))
+      if (role) p.set('legacy_role', role)
       if (q.trim()) p.set('q', q.trim())
       if (cursor) p.set('before', cursor)
       p.set('limit', '50')
@@ -752,13 +901,19 @@ function BalancesTable({ summary, refresh, onChanged }: { summary: Summary; refr
       setItems((prev) => (append ? [...prev, ...(r.data.items || [])] : r.data.items || []))
       setNext(r.data.next_cursor || '')
     },
-    [state, q],
+    [state, role, q],
   )
 
   useEffect(() => {
     const t = setTimeout(() => void load('', false), 250)
     return () => clearTimeout(t)
   }, [load, refresh])
+
+  const roleTotals = summary.balances.by_role || []
+  const scope = role ? roleTotals.find((r) => (r.legacy_role || '-') === role) : undefined
+  const ready = scope ? scope.ready : summary.balances.by_state.ready || 0
+  const credited = scope ? scope.credited : summary.balances.by_state.credited || 0
+  const scopeLabel = role ? (role === '-' ? 'people without a role' : `"${role}"`) : 'every role'
 
   const act = async (id: number, what: 'retry' | 'skip' | 'credit' | 'revert') => {
     setActing(`${what}:${id}`)
@@ -781,6 +936,14 @@ function BalancesTable({ summary, refresh, onChanged }: { summary: Summary; refr
     <Card>
       <h2 style={{ marginTop: 0 }}>Old wallets</h2>
       <div className="org-toolbar">
+        <Select label="Old role" value={role} onChange={(e) => setRole(e.target.value)}>
+          <option value="">Any</option>
+          {roleTotals.map((r) => (
+            <option key={r.legacy_role || '-'} value={r.legacy_role || '-'}>
+              {r.legacy_role || 'No role'} · {fmt(r.total)} · {fmt(r.coins)} coins · {fmt(r.beans)} beans
+            </option>
+          ))}
+        </Select>
         <Select label="State" value={state} onChange={(e) => setState(Number(e.target.value))}>
           <option value={0}>Any</option>
           {summary.balances.states.map((s) => (
@@ -790,6 +953,19 @@ function BalancesTable({ summary, refresh, onChanged }: { summary: Summary; refr
           ))}
         </Select>
         <Field label="Search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Email, name or old id" />
+      </div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
+        <Button variant="secondary" loading={busy === 'bal-run'} disabled={!summary.balances.enabled || !ready} onClick={() => onCredit(role)}>
+          Credit {fmt(ready)} ready for {scopeLabel}
+        </Button>
+        <Button variant="secondary" loading={busy === 'bal-revert'} disabled={!credited} onClick={() => onRevert(role)}>
+          Revert {fmt(credited)} credited for {scopeLabel}
+        </Button>
+        {!summary.balances.enabled ? (
+          <span className="muted" style={small}>
+            Turn balances import on to credit.
+          </span>
+        ) : null}
       </div>
       {error ? <div className="err-banner">{error}</div> : null}
       {loading && items.length === 0 ? (
@@ -804,10 +980,10 @@ function BalancesTable({ summary, refresh, onChanged }: { summary: Summary; refr
             <thead>
               <tr>
                 <th>Previous app</th>
-                <th>Old coins → coins</th>
-                <th>Old beans → diamonds</th>
+                <th>Old balance (coins / beans)</th>
                 <th>Account here</th>
-                <th>Balance here now</th>
+                <th>Balance now (coins / diamonds)</th>
+                <th>After credit</th>
                 <th>State</th>
                 <th />
               </tr>
@@ -818,8 +994,10 @@ function BalancesTable({ summary, refresh, onChanged }: { summary: Summary; refr
                   <td>
                     <Person name={b.full_name} email={b.email} sub={b.legacy_role || undefined} />
                   </td>
-                  <td>{fmt(b.coins)}</td>
-                  <td>{fmt(b.beans)}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <div>{fmt(b.coins)} coins</div>
+                    <div>{fmt(b.beans)} beans</div>
+                  </td>
                   <td>
                     {b.user_id ? (
                       <>
@@ -841,6 +1019,16 @@ function BalancesTable({ summary, refresh, onChanged }: { summary: Summary; refr
                       <>
                         <div>{fmt(b.now_coins)} coins</div>
                         <div>{fmt(b.now_diamonds)} diamonds</div>
+                      </>
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
+                  </td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    {b.user_id && b.state_slug === 'ready' ? (
+                      <>
+                        <div>{fmt(b.now_coins + b.coins)} coins</div>
+                        <div>{fmt(b.now_diamonds + b.beans)} diamonds</div>
                       </>
                     ) : (
                       <span className="muted">—</span>

@@ -36,7 +36,7 @@ func legacyScope(w http.ResponseWriter, r *http.Request) (legacyroles.RunOptions
 			return legacyroles.RunOptions{}, false
 		}
 	}
-	opt := legacyroles.RunOptions{Force: true, LegacyRole: strings.TrimSpace(in.LegacyRole)}
+	opt := legacyroles.RunOptions{LegacyRole: strings.TrimSpace(in.LegacyRole)}
 	for _, raw := range in.IDs {
 		if id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && id > 0 {
 			opt.IDs = append(opt.IDs, id)
@@ -122,6 +122,21 @@ func (h *handlers) adminLegacyRolesRun(w http.ResponseWriter, r *http.Request, _
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", res)
+}
+
+// adminLegacyRolesRevertPreview: GET /v1/admin/legacy-roles/revert?legacy_role=
+// → every request and membership the import created in that scope, i.e.
+// exactly what POST with the same scope would undo.
+func (h *handlers) adminLegacyRolesRevertPreview(w http.ResponseWriter, r *http.Request, _ principal) {
+	if !h.legacyReady(w) {
+		return
+	}
+	items, err := h.legacy.RevertPreview(r.Context(), legacyroles.RunOptions{LegacyRole: strings.TrimSpace(r.URL.Query().Get("legacy_role"))})
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	writePage(w, items, "")
 }
 
 // adminLegacyRolesRevert: POST /v1/admin/legacy-roles/revert {legacy_role?, ids?}
@@ -214,10 +229,11 @@ func (h *handlers) adminLegacyBalances(w http.ResponseWriter, r *http.Request, _
 		return
 	}
 	items, next, err := h.legacy.ListBalances(r.Context(), legacyroles.BalanceFilter{
-		State:  queryInt16(r, "state"),
-		Query:  r.URL.Query().Get("q"),
-		Before: queryID(r, "before"),
-		Limit:  queryInt(r, "limit"),
+		State:      queryInt16(r, "state"),
+		LegacyRole: r.URL.Query().Get("legacy_role"),
+		Query:      r.URL.Query().Get("q"),
+		Before:     queryID(r, "before"),
+		Limit:      queryInt(r, "limit"),
 	})
 	if err != nil {
 		httpx.WriteError(w, err)

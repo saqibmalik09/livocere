@@ -840,6 +840,7 @@ func New(d Deps) http.Handler {
 	put("/v1/admin/legacy-roles/enabled", loginLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRolesEnabled)))
 	put("/v1/admin/legacy-roles/map", loginLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRolesMap)))
 	post("/v1/admin/legacy-roles/run", loginLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRolesRun)))
+	get("/v1/admin/legacy-roles/revert", readLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRolesRevertPreview)))
 	post("/v1/admin/legacy-roles/revert", loginLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRolesRevert)))
 	get("/v1/admin/legacy-roles/claims", readLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRolesClaims)))
 	post("/v1/admin/legacy-roles/claims/{id}/retry", loginLimit, h.authed(h.requireAnyPerm(legacyRolesPerms, h.adminLegacyRolesRetry)))

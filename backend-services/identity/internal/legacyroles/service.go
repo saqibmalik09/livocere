@@ -85,36 +85,65 @@ func New(d Deps) *Service {
 // Enabled reports the roles master switch.
 func (s *Service) Enabled() bool { return s.settings.Bool(KeyEnabled, false) }
 
-// Run sweeps every 30 seconds while a switch is on, so people who register
-// after the dump was loaded are picked up without anyone pressing a button.
+// Run keeps the preview current: every minute it matches newly registered
+// accounts to their old rows by email and reads back decisions the uplines
+// made in Approvals. It never places anyone and never credits anything —
+// that happens only when an operator presses Run on the dashboard.
 func (s *Service) Run(ctx context.Context) {
-	t := time.NewTicker(30 * time.Second)
+	t := time.NewTicker(60 * time.Second)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			cctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-			if s.Enabled() {
-				if _, err := s.Sweep(cctx, RunOptions{}); err != nil {
-					slog.Warn("legacyroles: sweep", "err", err)
-				}
-			}
-			if s.BalancesEnabled() {
-				if _, err := s.SweepBalances(cctx, RunOptions{}, 0); err != nil {
-					slog.Warn("legacyroles: balances sweep", "err", err)
-				}
+			cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			if err := s.Refresh(cctx); err != nil {
+				slog.Warn("legacyroles: refresh", "err", err)
 			}
 			cancel()
 		}
 	}
 }
 
-// RunOptions scopes a pass. Empty = everything due. Force re-evaluates
-// claims regardless of how recently they were looked at.
+// Refresh matches accounts by email (roles and wallets) and reconciles open
+// requests. Read-mostly: it only fills in user_id and mirrors request
+// outcomes; nothing is placed or credited.
+func (s *Service) Refresh(ctx context.Context) error {
+	if !s.mu.TryLock() {
+		return nil
+	}
+	defer s.mu.Unlock()
+	var res SweepResult
+	if err := s.matchClaims(ctx, &res); err != nil {
+		return err
+	}
+	if err := s.reconcile(ctx, &res); err != nil {
+		return err
+	}
+	return s.matchBalances(ctx)
+}
+
+func (s *Service) matchClaims(ctx context.Context, res *SweepResult) error {
+	// users.email is CITEXT, so the comparison is case-insensitive;
+	// deleted / banned accounts are not matched.
+	tag, err := s.st.Pool().Exec(ctx, `
+		UPDATE legacy_role_claims c
+		   SET user_id = u.id, state = $1, note = '', updated_at = now()
+		  FROM users u
+		 WHERE c.state = $2 AND c.user_id IS NULL
+		   AND u.email = c.email AND u.state = $3`,
+		StateWaitingMap, StateWaitingUser, store.UserActive)
+	if err != nil {
+		return fmt.Errorf("match: %w", err)
+	}
+	res.Matched = int(tag.RowsAffected())
+	return nil
+}
+
+// RunOptions scopes a pass: one old role, a handful of rows, or (both
+// empty) everything with placing on.
 type RunOptions struct {
-	Force      bool
 	LegacyRole string
 	IDs        []int64
 }
@@ -129,9 +158,9 @@ type SweepResult struct {
 	Errors    int `json:"errors"`
 }
 
-// Sweep runs one bounded pass: match accounts by email, reconcile open
-// requests, then evaluate waiting claims. The ticker only revisits claims
-// not touched in the last minute; a scoped run looks at all of them.
+// Sweep is one operator-triggered pass: match accounts by email, reconcile
+// open requests, then place the waiting claims in scope. Only ever called
+// from the dashboard's Run buttons.
 func (s *Service) Sweep(ctx context.Context, opt RunOptions) (SweepResult, error) {
 	var res SweepResult
 	if !s.mu.TryLock() {
@@ -143,31 +172,15 @@ func (s *Service) Sweep(ctx context.Context, opt RunOptions) (SweepResult, error
 	}
 	pool := s.st.Pool()
 
-	// 1. Email match. users.email is CITEXT, so the comparison is
-	// case-insensitive; deleted / banned accounts are not matched.
-	tag, err := pool.Exec(ctx, `
-		UPDATE legacy_role_claims c
-		   SET user_id = u.id, state = $1, note = '', updated_at = now()
-		  FROM users u
-		 WHERE c.state = $2 AND c.user_id IS NULL
-		   AND u.email = c.email AND u.state = $3`,
-		StateWaitingMap, StateWaitingUser, store.UserActive)
-	if err != nil {
-		return res, fmt.Errorf("match: %w", err)
+	if err := s.matchClaims(ctx, &res); err != nil {
+		return res, err
 	}
-	res.Matched = int(tag.RowsAffected())
-
-	// 2. Reconcile opened requests against the engine's decision.
 	if err := s.reconcile(ctx, &res); err != nil {
 		return res, err
 	}
 
-	// 3. Evaluate waiting claims, oldest first, bounded per pass.
 	where := []string{"c.state IN ($1, $2)", "c.user_id IS NOT NULL", "NOT c.excluded"}
 	args := []any{StateWaitingMap, StateWaitingUpline}
-	if !opt.Force && len(opt.IDs) == 0 && opt.LegacyRole == "" {
-		where = append(where, "c.updated_at < now() - interval '45 seconds'")
-	}
 	if opt.LegacyRole != "" {
 		args = append(args, opt.LegacyRole)
 		where = append(where, fmt.Sprintf("c.legacy_role = $%d", len(args)))
@@ -572,6 +585,37 @@ type RevertResult struct {
 	Revoked   int `json:"revoked"`
 	Left      int `json:"left"` // claims whose membership the import did not create
 	Errors    int `json:"errors"`
+}
+
+// RevertPreview lists everything the import did for one old role (or all):
+// requests still pending and memberships it created — exactly the rows a
+// Revert with the same scope would undo. Bounded like Revert itself.
+func (s *Service) RevertPreview(ctx context.Context, opt RunOptions) ([]ClaimView, error) {
+	where := []string{"c.state IN ($1, $2)", "c.request_id IS NOT NULL"}
+	args := []any{StateRequested, StateActive}
+	if opt.LegacyRole != "" {
+		args = append(args, opt.LegacyRole)
+		where = append(where, fmt.Sprintf("c.legacy_role = $%d", len(args)))
+	}
+	if len(opt.IDs) > 0 {
+		args = append(args, opt.IDs)
+		where = append(where, fmt.Sprintf("c.id = ANY($%d)", len(args)))
+	}
+	items, err := s.listClaims(ctx, strings.Join(where, " AND "), args, 2000)
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		v := &items[i]
+		if v.ParentMembershipID != 0 {
+			v.PlacedUnder = s.uplineBrief(ctx, v.ParentMembershipID)
+		} else if v.MembershipID != 0 {
+			if m, err := s.st.GetMembership(ctx, v.MembershipID); err == nil && m.ParentID != 0 {
+				v.PlacedUnder = s.uplineBrief(ctx, m.ParentID)
+			}
+		}
+	}
+	return items, nil
 }
 
 // Revert undoes placements the import made, scoped like a run: pending

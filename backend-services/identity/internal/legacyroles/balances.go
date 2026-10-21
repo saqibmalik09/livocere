@@ -49,44 +49,73 @@ func (s *Service) SetBalancesEnabled(ctx context.Context, on bool) error {
 
 // BalanceSummary is the header of the balances tab.
 type BalanceSummary struct {
-	Enabled       bool             `json:"enabled"`
-	Total         int              `json:"total"`
-	ByState       map[string]int   `json:"by_state"`
-	Coins         int64            `json:"coins"`          // old coins still to credit (ready)
-	Beans         int64            `json:"beans"`          // old beans (-> diamonds) still to credit
-	CreditedCoins int64            `json:"credited_coins"` // already credited
-	CreditedBeans int64            `json:"credited_beans"`
-	States        []map[string]any `json:"states"`
+	Enabled       bool               `json:"enabled"`
+	Total         int                `json:"total"`
+	ByState       map[string]int     `json:"by_state"`
+	Coins         int64              `json:"coins"`          // old coins still to credit (ready)
+	Beans         int64              `json:"beans"`          // old beans (-> diamonds) still to credit
+	CreditedCoins int64              `json:"credited_coins"` // already credited
+	CreditedBeans int64              `json:"credited_beans"`
+	ByRole        []BalanceRoleTotal `json:"by_role"`
+	States        []map[string]any   `json:"states"`
+}
+
+// BalanceRoleTotal is one old role's wallets ("" = people without a role).
+type BalanceRoleTotal struct {
+	LegacyRole string `json:"legacy_role"`
+	Total      int    `json:"total"`
+	Ready      int    `json:"ready"`
+	Credited   int    `json:"credited"`
+	Coins      int64  `json:"coins"`
+	Beans      int64  `json:"beans"`
 }
 
 func (s *Service) balanceSummary(ctx context.Context) (BalanceSummary, error) {
-	out := BalanceSummary{Enabled: s.BalancesEnabled(), ByState: map[string]int{}}
+	out := BalanceSummary{Enabled: s.BalancesEnabled(), ByState: map[string]int{}, ByRole: []BalanceRoleTotal{}}
 	for st := BalWaitingUser; st <= BalSkipped; st++ {
 		out.ByState[BalanceStateSlug(st)] = 0
 		out.States = append(out.States, map[string]any{"id": st, "slug": BalanceStateSlug(st)})
 	}
-	rows, err := s.st.Pool().Query(ctx, `SELECT state, count(*), COALESCE(sum(coins), 0), COALESCE(sum(beans), 0) FROM legacy_balances GROUP BY 1`)
+	rows, err := s.st.Pool().Query(ctx,
+		`SELECT legacy_role, state, count(*), COALESCE(sum(coins), 0), COALESCE(sum(beans), 0) FROM legacy_balances GROUP BY 1, 2 ORDER BY 1`)
 	if err != nil {
 		return out, fmt.Errorf("balances summary: %w", err)
 	}
 	defer rows.Close()
+	perRole := map[string]*BalanceRoleTotal{}
+	order := []string{}
 	for rows.Next() {
+		var role string
 		var state int16
 		var n int
 		var coins, beans int64
-		if err := rows.Scan(&state, &n, &coins, &beans); err != nil {
+		if err := rows.Scan(&role, &state, &n, &coins, &beans); err != nil {
 			return out, err
 		}
 		out.Total += n
 		out.ByState[BalanceStateSlug(state)] += n
+		r := perRole[role]
+		if r == nil {
+			r = &BalanceRoleTotal{LegacyRole: role}
+			perRole[role] = r
+			order = append(order, role)
+		}
+		r.Total += n
+		r.Coins += coins
+		r.Beans += beans
 		switch state {
 		case BalReady:
 			out.Coins += coins
 			out.Beans += beans
+			r.Ready += n
 		case BalCredited:
 			out.CreditedCoins += coins
 			out.CreditedBeans += beans
+			r.Credited += n
 		}
+	}
+	for _, role := range order {
+		out.ByRole = append(out.ByRole, *perRole[role])
 	}
 	return out, rows.Err()
 }
@@ -100,10 +129,23 @@ type BalanceResult struct {
 	Errors   int `json:"errors"`
 }
 
-// SweepBalances matches old wallets to accounts by email and, while the
-// switch is on, credits every ready row (or only the given ids). actorID is
-// the operator pressing the button (0 from the ticker) and lands on the
-// ledger entry as who caused it.
+// matchBalances fills in user_id for old wallets whose email registered.
+func (s *Service) matchBalances(ctx context.Context) error {
+	_, err := s.st.Pool().Exec(ctx, `
+		UPDATE legacy_balances b
+		   SET user_id = u.id, state = $1, note = '', updated_at = now()
+		  FROM users u
+		 WHERE b.state = $2 AND b.user_id IS NULL AND u.email = b.email AND u.state = $3`,
+		BalReady, BalWaitingUser, store.UserActive)
+	if err != nil {
+		return fmt.Errorf("balances match: %w", err)
+	}
+	return nil
+}
+
+// SweepBalances credits the ready rows in scope (one old role, given ids,
+// or everything) — only when an operator presses the button. actorID lands
+// on the ledger entry as who caused it.
 func (s *Service) SweepBalances(ctx context.Context, opt RunOptions, actorID int64) (BalanceResult, error) {
 	var res BalanceResult
 	if !s.bmu.TryLock() {
@@ -112,22 +154,19 @@ func (s *Service) SweepBalances(ctx context.Context, opt RunOptions, actorID int
 	defer s.bmu.Unlock()
 	pool := s.st.Pool()
 
-	tag, err := pool.Exec(ctx, `
-		UPDATE legacy_balances b
-		   SET user_id = u.id, state = $1, note = '', updated_at = now()
-		  FROM users u
-		 WHERE b.state = $2 AND b.user_id IS NULL AND u.email = b.email AND u.state = $3`,
-		BalReady, BalWaitingUser, store.UserActive)
-	if err != nil {
-		return res, fmt.Errorf("balances match: %w", err)
+	if err := s.matchBalances(ctx); err != nil {
+		return res, err
 	}
-	res.Matched = int(tag.RowsAffected())
 	if !s.BalancesEnabled() {
 		return res, nil
 	}
 
 	where := []string{"b.state = $1", "b.user_id IS NOT NULL", "NOT b.excluded"}
 	args := []any{BalReady}
+	if opt.LegacyRole != "" {
+		args = append(args, opt.LegacyRole)
+		where = append(where, fmt.Sprintf("b.legacy_role = $%d", len(args)))
+	}
 	if len(opt.IDs) > 0 {
 		args = append(args, opt.IDs)
 		where = append(where, fmt.Sprintf("b.legacy_user_id = ANY($%d)", len(args)))
@@ -187,6 +226,10 @@ func (s *Service) RevertBalances(ctx context.Context, opt RunOptions, actorID in
 
 	where := []string{"b.state = $1", "b.user_id IS NOT NULL"}
 	args := []any{BalCredited}
+	if opt.LegacyRole != "" {
+		args = append(args, opt.LegacyRole)
+		where = append(where, fmt.Sprintf("b.legacy_role = $%d", len(args)))
+	}
 	if len(opt.IDs) > 0 {
 		args = append(args, opt.IDs)
 		where = append(where, fmt.Sprintf("b.legacy_user_id = ANY($%d)", len(args)))
@@ -267,10 +310,11 @@ type BalanceView struct {
 
 // BalanceFilter narrows the balances table.
 type BalanceFilter struct {
-	State  int16
-	Query  string
-	Before int64 // keyset on legacy_user_id, descending
-	Limit  int
+	State      int16
+	LegacyRole string // old role_type; "-" = people who held no role
+	Query      string
+	Before     int64 // keyset on legacy_user_id, descending
+	Limit      int
 }
 
 // ListBalances pages old wallets newest-old-id first, with the matched
@@ -280,6 +324,10 @@ func (s *Service) ListBalances(ctx context.Context, f BalanceFilter) ([]BalanceV
 		f.Limit = 50
 	}
 	q := strings.ToLower(strings.TrimSpace(f.Query))
+	role := strings.TrimSpace(f.LegacyRole)
+	if role == "-" {
+		role = "" // sentinel handled by $5 below
+	}
 	rows, err := s.st.Pool().Query(ctx, `
 		SELECT b.legacy_user_id, b.email, b.full_name, b.legacy_role, b.coins, b.beans,
 		       COALESCE(b.user_id, 0), COALESCE(u.username, ''), COALESCE(u.email::text, ''),
@@ -291,8 +339,10 @@ func (s *Service) ListBalances(ctx context.Context, f BalanceFilter) ([]BalanceV
 		 WHERE ($1 = 0 OR b.state = $1)
 		   AND ($2 = '' OR lower(b.email) LIKE $2 || '%' OR lower(b.full_name) LIKE $2 || '%' OR b.legacy_user_id::text = $2)
 		   AND ($3 = 0 OR b.legacy_user_id < $3)
+		   AND ($5 = '' OR b.legacy_role = $5)
+		   AND (NOT $6 OR b.legacy_role = '')
 		 ORDER BY b.legacy_user_id DESC
-		 LIMIT $4`, f.State, q, f.Before, f.Limit+1)
+		 LIMIT $4`, f.State, q, f.Before, f.Limit+1, role, strings.TrimSpace(f.LegacyRole) == "-")
 	if err != nil {
 		return nil, "", fmt.Errorf("balances list: %w", err)
 	}

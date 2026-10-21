@@ -234,45 +234,12 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]ClaimView, string, 
 		f.Limit = 50
 	}
 	q := strings.ToLower(strings.TrimSpace(f.Query))
-	rows, err := s.st.Pool().Query(ctx, `
-		SELECT c.id, c.legacy_user_id, c.legacy_role, c.legacy_status, c.email, c.full_name, c.agency_name,
-		       COALESCE(c.legacy_parent_user_id, 0),
-		       COALESCE(p.email, ''), COALESCE(p.full_name, ''), COALESCE(p.legacy_role, ''), COALESCE(p.user_id, 0),
-		       (SELECT count(*) FROM legacy_role_claims d WHERE d.legacy_parent_user_id = c.legacy_user_id),
-		       COALESCE(b.coins, 0), COALESCE(b.beans, 0), COALESCE(b.state, 0),
-		       COALESCE(c.user_id, 0), COALESCE(u.username, ''), COALESCE(u.email::text, ''),
-		       COALESCE(c.request_id, 0), COALESCE(c.membership_id, 0), COALESCE(c.parent_membership_id, 0),
-		       c.state, c.excluded, c.note, c.attempts, c.updated_at
-		  FROM legacy_role_claims c
-		  LEFT JOIN users u ON u.id = c.user_id
-		  LEFT JOIN LATERAL (SELECT p.email, p.full_name, p.legacy_role, p.user_id
-		                       FROM legacy_role_claims p WHERE p.legacy_user_id = c.legacy_parent_user_id
-		                      ORDER BY (p.user_id IS NOT NULL) DESC, p.id LIMIT 1) p ON true
-		  LEFT JOIN legacy_balances b ON b.legacy_user_id = c.legacy_user_id
-		 WHERE ($1 = 0 OR c.state = $1)
+	items, err := s.listClaims(ctx, `($1 = 0 OR c.state = $1)
 		   AND ($2 = '' OR c.legacy_role = $2)
 		   AND ($3 = '' OR lower(c.email) LIKE $3 || '%' OR lower(c.full_name) LIKE $3 || '%'
 		        OR lower(c.agency_name) LIKE $3 || '%' OR c.legacy_user_id::text = $3)
-		   AND ($4 = 0 OR c.id < $4)
-		 ORDER BY c.id DESC
-		 LIMIT $5`, f.State, strings.TrimSpace(f.LegacyRole), q, f.Before, f.Limit+1)
-	if err != nil {
-		return nil, "", fmt.Errorf("list: %w", err)
-	}
-	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ClaimView, error) {
-		var v ClaimView
-		var bstate int16
-		err := r.Scan(&v.ID, &v.LegacyUserID, &v.LegacyRole, &v.LegacyStatus, &v.Email, &v.FullName, &v.AgencyName,
-			&v.LegacyParentUserID, &v.ParentEmail, &v.ParentName, &v.ParentRole, &v.ParentUserID,
-			&v.LegacyDownline, &v.LegacyCoins, &v.LegacyBeans, &bstate,
-			&v.UserID, &v.Username, &v.UserEmail, &v.RequestID, &v.MembershipID, &v.ParentMembershipID,
-			&v.State, &v.Excluded, &v.Note, &v.Attempts, &v.UpdatedAt)
-		v.StateSlug = StateSlug(v.State)
-		if bstate != 0 {
-			v.BalanceState = BalanceStateSlug(bstate)
-		}
-		return v, err
-	})
+		   AND ($4 = 0 OR c.id < $4)`,
+		[]any{f.State, strings.TrimSpace(f.LegacyRole), q, f.Before}, f.Limit+1)
 	if err != nil {
 		return nil, "", err
 	}
@@ -294,6 +261,54 @@ func (s *Service) List(ctx context.Context, f ListFilter) ([]ClaimView, string, 
 		}
 	}
 	return items, next, nil
+}
+
+// listClaims is the one SELECT behind every claims table: old side, matched
+// account, placement ids and the old wallet, newest id first.
+func (s *Service) listClaims(ctx context.Context, where string, args []any, limit int) ([]ClaimView, error) {
+	args = append(args, limit)
+	rows, err := s.st.Pool().Query(ctx, `
+		SELECT c.id, c.legacy_user_id, c.legacy_role, c.legacy_status, c.email, c.full_name, c.agency_name,
+		       COALESCE(c.legacy_parent_user_id, 0),
+		       COALESCE(p.email, ''), COALESCE(p.full_name, ''), COALESCE(p.legacy_role, ''), COALESCE(p.user_id, 0),
+		       (SELECT count(*) FROM legacy_role_claims d WHERE d.legacy_parent_user_id = c.legacy_user_id),
+		       COALESCE(b.coins, 0), COALESCE(b.beans, 0), COALESCE(b.state, 0),
+		       COALESCE(c.user_id, 0), COALESCE(u.username, ''), COALESCE(u.email::text, ''),
+		       COALESCE(c.request_id, 0), COALESCE(c.membership_id, 0), COALESCE(c.parent_membership_id, 0),
+		       c.state, c.excluded, c.note, c.attempts, c.updated_at
+		  FROM legacy_role_claims c
+		  LEFT JOIN users u ON u.id = c.user_id
+		  LEFT JOIN LATERAL (SELECT p.email, p.full_name, p.legacy_role, p.user_id
+		                       FROM legacy_role_claims p WHERE p.legacy_user_id = c.legacy_parent_user_id
+		                      ORDER BY (p.user_id IS NOT NULL) DESC, p.id LIMIT 1) p ON true
+		  LEFT JOIN legacy_balances b ON b.legacy_user_id = c.legacy_user_id
+		 WHERE `+where+`
+		 ORDER BY c.id DESC
+		 LIMIT $`+fmt.Sprint(len(args)), args...)
+	if err != nil {
+		return nil, fmt.Errorf("list: %w", err)
+	}
+	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ClaimView, error) {
+		var v ClaimView
+		var bstate int16
+		err := r.Scan(&v.ID, &v.LegacyUserID, &v.LegacyRole, &v.LegacyStatus, &v.Email, &v.FullName, &v.AgencyName,
+			&v.LegacyParentUserID, &v.ParentEmail, &v.ParentName, &v.ParentRole, &v.ParentUserID,
+			&v.LegacyDownline, &v.LegacyCoins, &v.LegacyBeans, &bstate,
+			&v.UserID, &v.Username, &v.UserEmail, &v.RequestID, &v.MembershipID, &v.ParentMembershipID,
+			&v.State, &v.Excluded, &v.Note, &v.Attempts, &v.UpdatedAt)
+		v.StateSlug = StateSlug(v.State)
+		if bstate != 0 {
+			v.BalanceState = BalanceStateSlug(bstate)
+		}
+		return v, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		items = []ClaimView{}
+	}
+	return items, nil
 }
 
 // decorate adds the live picture to one row: the actual upline for placed
