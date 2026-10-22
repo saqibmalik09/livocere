@@ -350,14 +350,17 @@ internal class LensPipeline(
         // the shaders lift the toe gently (no face warp, no clipping) while
         // the noise-amplifying channels (sharpen, whiten) are throttled and
         // the bilateral denoises harder.
-        // Heavily damped (max 0.02/frame): the camera's auto-exposure HUNTS in
-        // dim rooms, wobbling raw luma at ~1 Hz. An undamped factor rode that
-        // wobble and pumped the toe lift + brightener throttles with it — the
-        // "brightness goes up, comes back, goes up" report, in every mode,
-        // beauty on or off. At 0.02/frame a real room change settles in ~2 s
-        // and the AE wobble averages out to nothing.
-        val lowTarget = ((0.26f - sceneLuma) / 0.16f).coerceIn(0f, 1f)
-        lowLightShown += (lowTarget - lowLightShown).coerceIn(-0.02f, 0.02f)
+        // The assist must always LOSE the race against the camera's own
+        // auto-exposure: both react to the same darkness, and when ours
+        // engaged while the AE was still settling the two compensations
+        // stacked — a chalk-white bump for the 2–4 s it took the slower side
+        // to back off. So: engage only below the luma AE usually recovers to
+        // (0.22), rise much slower than any AE settle (~0.012/frame ≈ 4 s),
+        // and fall fast (0.06/frame) the moment the AE has brightened the
+        // scene. Steady state it only lifts rooms the AE genuinely cannot
+        // fix; transient dips never engage it at all.
+        val lowTarget = ((0.22f - sceneLuma) / 0.14f).coerceIn(0f, 1f)
+        lowLightShown += (lowTarget - lowLightShown).coerceIn(-0.06f, 0.012f)
         val lowLight = lowLightShown
         val (w, h) = workSize(aspect)
         ensureTargets(w, h)
@@ -556,8 +559,12 @@ internal class LensPipeline(
         p.set("uBodyFade", if (needBeauty) bodyFade else 0f)
         // Eye-area evenness follows the whitening sliders; both at 0 is off.
         val whitening = beauty.lightening > 0f || beauty.brightness > 0f
+        // Higher base (0.45) since the conservative Auto retune: evenness is
+        // the channel that conceals dark circles / under-brow shadow toward
+        // the local tone, and it must not weaken just because the whitening
+        // sliders came down — it targets gaps, not absolute brightness.
         val even = if (evenOn && whitening) {
-            (0.35f + 0.55f * beauty.lightening + 0.25f * beauty.brightness).coerceAtMost(0.85f)
+            (0.45f + 0.55f * beauty.lightening + 0.25f * beauty.brightness).coerceAtMost(0.85f)
         } else {
             0f
         }
