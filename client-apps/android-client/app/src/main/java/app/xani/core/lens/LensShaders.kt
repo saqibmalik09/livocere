@@ -267,8 +267,8 @@ void main() {
         // enough below even the relaxed floor that they stay excluded — this
         // only widens who counts as "skin enough", it never disables the guard.
         float eyeArea = glamEyeArea();
-        float loEdge = mix(0.44, 0.22, eyeArea);
-        float hiEdge = mix(0.66, 0.42, eyeArea);
+        float loEdge = mix(0.44, 0.18, eyeArea);
+        float hiEdge = mix(0.66, 0.38, eyeArea);
         guard = uHasTone > 0.5
             ? (tone.r > 0.05
                 ? smoothstep(loEdge, hiEdge, yIn / max(tone.g / tone.r, 1e-3))
@@ -676,16 +676,34 @@ void main() {
         // smoothly across the face: no per-pixel on/off edges to posterize.
         float skin = texture(uSkinMask, uv).r * clamp(uBodyFade, 0.0, 1.0);
         vec4 tone = texture(uTone, uv);
+        // Soft under/above-eye zone from the eye landmarks (same loose-ellipse
+        // pattern as the mouth area for lips). Computed before the guard: the
+        // guard itself must relax here. Taller than wide (0.80 vertical) so
+        // the upper lid and crease are inside. Zero with no face tracked.
+        float eyeArea = 0.0;
+        for (int i = 0; i < 3; i++) {
+            if (i >= uFaceCount) break;
+            float ie = distance(uEyeL[i] * asp(), uEyeR[i] * asp());
+            vec2 er2 = max(vec2(ie * 0.70, ie * 0.80), vec2(1e-4));
+            vec2 dl = (uv - uEyeL[i]) * asp() / er2;
+            vec2 dr = (uv - uEyeR[i]) * asp() / er2;
+            eyeArea = max(eyeArea, 1.0 - smoothstep(0.55, 1.15, min(length(dl), length(dr))));
+        }
         // Hair guard for the brightening terms: beard, moustache, brows and
         // hairline are far darker than the blurred skin tone around them
         // (rel below ~0.4), while shadowed under/over-eye skin sits higher
         // and keeps its lift. The chroma skin mask alone lets brown facial
         // hair through, which whitened beards grey. 1 until the tone map is
         // ready so the first frames match the old behaviour.
+        // Inside the eye zone the band drops hard: the socket reads ~0.3–0.5
+        // of cheek tone, which the plain band cut from EVERY brightener —
+        // cheeks got the full lift while the sockets got none, so dark
+        // circles read darker the stronger the beauty ("raccoon" contrast).
+        // Lashes/liner stay: they sit below even the relaxed floor.
         float liftGuard = 1.0;
         if (tone.r > 0.04) {
             float relG = dot(sm, LUMA) / max(tone.g / tone.r, 1e-3);
-            liftGuard = smoothstep(0.34, 0.58, relG);
+            liftGuard = smoothstep(mix(0.34, 0.14, eyeArea), mix(0.58, 0.36, eyeArea), relG);
         }
         // Real hair label, when the semantic model is present: tightens the
         // same boundary the tone-relative test above only approximates by
@@ -711,34 +729,18 @@ void main() {
         // Clarity: restores fine texture on skin only, so walls and clothes
         // never get sharpened.
         col += hp * (uSharpen * 0.60 * skin);
-        // Soft under/above-eye zone from the eye landmarks (same loose-ellipse
-        // pattern as the mouth area for lips). Used twice below: it keeps the
-        // blemish pass off the lashes, and lets evenness dig deeper so dark
-        // circles and shadowed lids meet the cheeks instead of reading black
-        // next to whitened skin. Zero with no face tracked.
-        float eyeArea = 0.0;
-        for (int i = 0; i < 3; i++) {
-            if (i >= uFaceCount) break;
-            float ie = distance(uEyeL[i] * asp(), uEyeR[i] * asp());
-            // Taller than wide on purpose (0.80 vertical): the upper lid and its
-        // crease sit ~0.3–0.5 inter-eye above the eye centre, which the old
-        // 0.55 radius barely grazed — the crease kept the strict darkness
-        // band and read black next to whitened cheeks.
-        vec2 er2 = max(vec2(ie * 0.70, ie * 0.80), vec2(1e-4));
-            vec2 dl = (uv - uEyeL[i]) * asp() / er2;
-            vec2 dr = (uv - uEyeR[i]) * asp() / er2;
-            eyeArea = max(eyeArea, 1.0 - smoothstep(0.55, 1.15, min(length(dl), length(dr))));
-        }
         // Marks: a distinct dark spot the edge-preserving bilateral kept
         // (mole, acne, scar) reads clearly darker than the smoothed layer
         // while the smoothed layer itself still reads as skin, so pulling it
         // to the smoothed colour conceals it. Large dark features (beard,
         // brows, nostrils) have a dark smoothed layer too and fall out via
         // liftGuard; the eye zone is excluded so lashes and eyeliner stay.
-        float spotW = smoothstep(0.035, 0.11, dot(sm, LUMA) - dot(src, LUMA))
+        // Band starts at 0.022 (was 0.035): faint spots and pigmentation sat
+        // under the old floor and never concealed — the "marks stay" report.
+        float spotW = smoothstep(0.022, 0.09, dot(sm, LUMA) - dot(src, LUMA))
                     * skin * liftGuard * min(1.0, uSmoothAmt * 1.4)
                     * (1.0 - 0.75 * eyeArea);
-        col = mix(col, sm, spotW * 0.85);
+        col = mix(col, sm, spotW * 0.92);
         // Brightness: luminous midtone lift. Skin only, never facial hair.
         float yB = dot(col, LUMA);
         float brightLift = uBrightness * 0.26 * smoothstep(0.10, 0.50, yB) * (1.0 - smoothstep(0.70, 0.96, yB));
@@ -766,14 +768,23 @@ void main() {
             float rel = ys / max(localY, 1e-3);
             // Wide, smooth gate: pupils, lashes, brows, beard (rel below ~0.3)
             // untouched; lid / under-brow / under-eye full. Inside the eye
-            // zone the gate reaches deeper so true dark circles count too.
+            // zone the gate reaches much deeper (0.08 floor): true dark
+            // circles sit at 0.15–0.3 of cheek tone and the old 0.18 floor
+            // left the worst of them outside the lift entirely.
             float gate = max(smoothstep(0.30, 0.66, rel),
-                             eyeArea * smoothstep(0.18, 0.42, rel));
+                             eyeArea * smoothstep(0.08, 0.35, rel));
             // Lids and under-brow skin is often weak in the per-pixel mask
             // (shadow shifts its colour); the blurred map says it sits inside
             // skin, so it counts here too.
             float area = max(skin, smoothstep(0.30, 0.65, tone.r) * clamp(uBodyFade, 0.0, 1.0));
-            float dy = clamp(localY - ys, 0.0, 0.50) * uEven * area * gate * (1.0 + 0.85 * eyeArea);
+            // Patch-scale marks (pigmentation, scars bigger than the bilateral
+            // kernel): clearly darker than local tone (rel 0.55–0.90) but far
+            // above feature darkness. Boost the pull toward local tone there —
+            // this is what actually conceals a mark instead of dimming it a
+            // little. Bounded: the lift still cannot exceed the gap to tone.
+            float markW = smoothstep(0.55, 0.72, rel) * (1.0 - smoothstep(0.90, 0.97, rel));
+            float dy = clamp(localY - ys, 0.0, 0.50) * uEven * area * gate
+                     * (1.0 + 0.85 * eyeArea) * (1.0 + 0.8 * markW);
             col = liftLuma(col, dy);
             // Chroma pull toward local skin removes the brown/purple cast of
             // circles; allowed a little further inside the eye zone.

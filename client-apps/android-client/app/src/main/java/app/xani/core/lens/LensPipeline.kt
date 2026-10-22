@@ -430,9 +430,18 @@ internal class LensPipeline(
             val sinceMeasure = (now - lastTargetNs) / 1e9f
             val freshCut = 1f - ((sinceMeasure - 0.35f) / 0.35f).coerceIn(0f, 1f)
             val sinceShown = (now - semShownCaptureNs) / 1e9f
-            val ageCut = 1f - ((sinceShown - 0.70f) / 0.50f).coerceIn(0f, 1f)
-            val pixelCut = 1f - ((frameMotion - 0.03f) / 0.05f).coerceIn(0f, 1f)
-            minOf(anchor, speedCut, holdCut, freshCut, ageCut, pixelCut)
+            // Generous floors on the two still-face cuts (age 0.9 s, pixels
+            // 0.045): at rest in low light the analyzer cadence hiccups and
+            // sensor noise flutters the frame diff. Each flutter flipped the
+            // shaders between the semantic and fallback gates, whose coverage
+            // differs — the face visibly pumped brighter/dimmer in Auto.
+            val ageCut = 1f - ((sinceShown - 0.90f) / 0.50f).coerceIn(0f, 1f)
+            val pixelCut = 1f - ((frameMotion - 0.045f) / 0.05f).coerceIn(0f, 1f)
+            val target = minOf(anchor, speedCut, holdCut, freshCut, ageCut, pixelCut)
+            // Fall instantly (ghost safety) but RISE slowly: a recovery after
+            // a flutter fades the semantic gates back in over ~0.5 s instead
+            // of snapping — the remaining dips are too gradual to see.
+            if (target < semTrust) target else min(target, semTrust + 0.06f)
         }
 
         // 3. Same-frame full-body skin mask (quarter res) — before bilateral so
