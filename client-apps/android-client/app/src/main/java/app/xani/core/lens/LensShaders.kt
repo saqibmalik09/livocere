@@ -178,7 +178,10 @@ float glamEyeArea() {
         vec2 er2 = max(vec2(ie * 0.70, ie * 1.00), vec2(1e-4));
         vec2 dl = (vTex - uEyeL[i]) * glamAsp() / er2;
         vec2 dr = (vTex - uEyeR[i]) * glamAsp() / er2;
-        area = max(area, 1.0 - smoothstep(0.55, 1.15, min(length(dl), length(dr))));
+        // Falloff spans most of the ellipse (0.30–1.30): the old tighter ramp
+        // was visible as a contour around the sockets at high whitening — a
+        // "cut-out" ring where full grade met the relaxed zone.
+        area = max(area, 1.0 - smoothstep(0.30, 1.30, min(length(dl), length(dr))));
     }
     return area;
 }
@@ -691,7 +694,8 @@ void main() {
             vec2 er2 = max(vec2(ie * 0.70, ie * 1.00), vec2(1e-4));
             vec2 dl = (uv - uEyeL[i]) * asp() / er2;
             vec2 dr = (uv - uEyeR[i]) * asp() / er2;
-            eyeArea = max(eyeArea, 1.0 - smoothstep(0.55, 1.15, min(length(dl), length(dr))));
+            // Wide falloff matching glamEyeArea — see the contour note there.
+            eyeArea = max(eyeArea, 1.0 - smoothstep(0.30, 1.30, min(length(dl), length(dr))));
         }
         // Hair guard for the brightening terms: beard, moustache, brows and
         // hairline are far darker than the blurred skin tone around them

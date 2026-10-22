@@ -96,21 +96,21 @@ data class Beauty(
     companion object {
         val Off = Beauty()
         /**
-         * Live default: the Glam stage carries the strong fair/white look
-         * hosts expect; the in-house channels layer evenness, lips and glow
-         * on top. Clarity/pink/contrast stay moderate so it never reads as
-         * a mask.
+         * Live default, deliberately conservative (~35% package): at the old
+         * 0.55 glam / 0.32 brightness / 0.30 lightening the face went chalk
+         * white in dim rooms, and any region the guards correctly exclude
+         * (eye sockets, beard) read as a dark hole against it. Skin should
+         * look like lit skin at default; anyone wanting the hard-white look
+         * can push the sliders themselves.
          */
         val Auto = Beauty(
-            glam = 0.55f,
-            smooth = 0.65f,
-            whiten = 0.08f,
+            glam = 0.35f,
+            smooth = 0.55f,
+            whiten = 0.05f,
             sharpen = 0.12f,
-            glow = 0.08f,
-            // Slightly below the old 0.42 / 0.40: hosts reported the default
-            // whitening read as too strong (washed, aged) on the viewer side.
-            brightness = 0.32f,
-            lightening = 0.30f,
+            glow = 0.06f,
+            brightness = 0.18f,
+            lightening = 0.16f,
             redness = 0.18f,
             pinkness = 0.15f,
             contrast = 0f,
