@@ -64,6 +64,7 @@ const NAV: NavEntry[] = [
     children: [
       { to: '/live-rewards', label: 'Health', perm: 'reward.view', end: true },
       { to: '/live-rewards/payouts', label: 'Payouts', perm: 'reward.view' },
+      { to: '/live-rewards/time', label: 'Time & payouts', perm: 'reward.view' },
       { to: '/live-rewards/stats', label: 'Daily · Weekly · Monthly', perm: 'reward.view' },
       { to: '/live-rewards/campaigns', label: 'Campaigns', perm: 'reward.view' },
       { to: '/live-rewards/findings', label: 'Findings', perm: 'reward.view' },

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { del, get, post, put } from '../lib/api'
 import { Button } from '../ui/Button'
@@ -475,6 +475,7 @@ export function LiveRewardsPage() {
       <Route index element={<RewardsHome />} />
       <Route path="payouts" element={<RewardsPayouts />} />
       <Route path="payouts/:id" element={<RewardDetailPage />} />
+      <Route path="time" element={<TimeAndPayouts />} />
       <Route path="stats" element={<RewardsStats />} />
       <Route path="users/:id" element={<RewardsUser />} />
       <Route path="findings" element={<RewardsFindings />} />
@@ -488,6 +489,7 @@ function SectionNav() {
   const items = [
     ['/live-rewards', 'Health'],
     ['/live-rewards/payouts', 'Payouts'],
+    ['/live-rewards/time', 'Time & payouts'],
     ['/live-rewards/stats', 'Daily · Weekly · Monthly'],
     ['/live-rewards/campaigns', 'Campaigns'],
     ['/live-rewards/findings', 'Findings'],
@@ -676,7 +678,7 @@ type RosterEntry = {
   role?: string
   mode?: string
   room_id: string
-  rewards: { asset: string; amount: number; count: number }[]
+  rewards: { asset: string; amount: number; count: number; versions?: string[] }[]
   reward_last_at?: string
   gift_coins: number
   gift_count: number
@@ -689,10 +691,17 @@ type RosterResp = { day: string; calendar: CalendarInfo; entries: RosterEntry[];
  * with their verified time, what they were paid and when, and gifts received.
  * Reads the source tables directly, so it is populated even when the daily
  * projection is behind.
+ *
+ * With `detail` (the Time & payouts page) a row click opens the host's day
+ * inline — every session and every payment with its policy version — instead
+ * of leaving the page. `day`/`onDayChange` make the picker URL-driven there.
  */
-function OnlineRoster() {
+function OnlineRoster({ day: dayProp, onDayChange, detail }: { day?: string; onDayChange?: (d: string) => void; detail?: boolean } = {}) {
   const navigate = useNavigate()
-  const [day, setDay] = useState('')
+  const [dayState, setDayState] = useState('')
+  const day = onDayChange ? dayProp || '' : dayState
+  const setDay = onDayChange || setDayState
+  const [open, setOpen] = useState('')
   const [resp, setResp] = useState<RosterResp | null>(null)
   const [error, setError] = useState('')
   const load = useCallback(async () => {
@@ -715,7 +724,7 @@ function OnlineRoster() {
   const isToday = !day || day === today
   return (
     <Card
-      title="Online today"
+      title={isToday ? 'Online today' : `Hosts on ${day}`}
       actions={
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <input type="date" value={day || today || ''} max={today} onChange={(e) => setDay(e.target.value)} />
@@ -764,7 +773,12 @@ function OnlineRoster() {
               </thead>
               <tbody>
                 {resp.entries.map((e) => (
-                  <tr key={e.user_id} className="row-link" style={{ cursor: 'pointer' }} onClick={() => navigate(`/live-rewards/users/${e.user_id}`)}>
+                  <Fragment key={e.user_id}>
+                  <tr
+                    className="row-link"
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => (detail ? setOpen(open === e.user_id ? '' : e.user_id) : navigate(`/live-rewards/users/${e.user_id}`))}
+                  >
                     <td>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                         <Avatar url={e.user?.avatar_url} name={e.user ? displayName(e.user) : e.user_id} />
@@ -796,7 +810,11 @@ function OnlineRoster() {
                         e.rewards.map((r) => (
                           <div key={r.asset}>
                             <strong>{r.amount.toLocaleString()}</strong> {r.asset}
-                            {r.count > 1 ? <span className="muted"> · {r.count}×</span> : null}
+                            <span className="muted">
+                              {' '}
+                              · {r.count} reward{r.count > 1 ? 's' : ''}
+                              {r.versions?.length ? ` · ${r.versions.join(' ')}` : ''}
+                            </span>
                           </div>
                         ))
                       )}
@@ -815,6 +833,14 @@ function OnlineRoster() {
                       )}
                     </td>
                   </tr>
+                  {detail && open === e.user_id && resp ? (
+                    <tr>
+                      <td colSpan={7} style={{ background: 'var(--surface-2, rgba(0,0,0,0.02))' }}>
+                        <RosterDayDetail uid={e.user_id} day={resp.day} />
+                      </td>
+                    </tr>
+                  ) : null}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -822,6 +848,177 @@ function OnlineRoster() {
         </>
       )}
     </Card>
+  )
+}
+
+// ─── Day detail: one host's sessions + payments for a business day ───────────
+
+type DaySession = {
+  room_id: string
+  user_id: string
+  role: string
+  kind?: string
+  started_at?: string
+  ended_at?: string
+  verified_ms: number
+  paused_ms: number
+  segments: number
+  end_reason: string
+  live: boolean
+  counting?: boolean
+}
+
+/**
+ * The proof behind one roster row: every session the host ran that day
+ * (start → end, verified time) and every reward added (exact time, amount,
+ * the live time it required, and the policy version that paid it).
+ */
+function RosterDayDetail({ uid, day }: { uid: string; day: string }) {
+  const [sessions, setSessions] = useState<DaySession[] | null>(null)
+  const [sessErr, setSessErr] = useState('')
+  const [payouts, setPayouts] = useState<LedgerView[] | null>(null)
+  const [payErr, setPayErr] = useState('')
+
+  useEffect(() => {
+    let on = true
+    void (async () => {
+      const [s, p] = await Promise.all([
+        get<{ sessions: DaySession[] }>(`/v1/admin/live-time/users/${uid}/sessions?from=${day}&to=${day}`),
+        get<PayoutsResp>(`/v1/admin/rewards/payouts?user_id=${uid}&from=${day}&to=${day}&limit=50`),
+      ])
+      if (!on) return
+      if (s.ok) setSessions(s.data.sessions || [])
+      else setSessErr(s.message)
+      if (p.ok) setPayouts(p.data.items || [])
+      else setPayErr(p.message)
+    })()
+    return () => {
+      on = false
+    }
+  }, [uid, day])
+
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16, padding: '8px 4px' }}>
+      <div>
+        <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Sessions · {day}</div>
+        {sessErr ? (
+          <p className="muted" style={{ fontSize: 12 }}>
+            {sessErr}
+          </p>
+        ) : !sessions ? (
+          <PageLoader />
+        ) : sessions.length === 0 ? (
+          <p className="muted" style={{ fontSize: 12 }}>
+            No closed sessions recorded for this day.
+          </p>
+        ) : (
+          <table className="table" style={{ fontSize: 12 }}>
+            <thead>
+              <tr>
+                <th>Started</th>
+                <th>Ended</th>
+                <th>Role</th>
+                <th>Verified</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sessions.map((s) => (
+                <tr key={`${s.room_id}:${s.started_at || ''}`}>
+                  <td style={{ whiteSpace: 'nowrap' }}>{fmtClock(s.started_at)}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>{s.live ? <StatusPill status="added" label="live now" /> : fmtClock(s.ended_at)}</td>
+                  <td>
+                    {s.role}
+                    {s.kind ? <span className="muted"> · {s.kind}</span> : null}
+                  </td>
+                  <td style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 700 }}>{fmtMs(s.verified_ms)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      <div>
+        <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Rewards · {day}</div>
+        {payErr ? (
+          <p className="muted" style={{ fontSize: 12 }}>
+            {payErr}
+          </p>
+        ) : !payouts ? (
+          <PageLoader />
+        ) : payouts.length === 0 ? (
+          <p className="muted" style={{ fontSize: 12 }}>
+            Nothing paid this day.
+          </p>
+        ) : (
+          <table className="table" style={{ fontSize: 12 }}>
+            <thead>
+              <tr>
+                <th>Added at</th>
+                <th>Reward</th>
+                <th>For time</th>
+                <th>Version</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {payouts.map((r) => (
+                <tr key={r.id}>
+                  <td style={{ whiteSpace: 'nowrap' }}>{fmtClock(r.issued_at || r.earned_at)}</td>
+                  <td style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
+                    {r.kind === 'reversal' ? '' : '+'}
+                    {r.amount.toLocaleString()} {r.asset}
+                  </td>
+                  <td style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtMs(r.required_ms)}</td>
+                  <td>
+                    <Link to={`/live-rewards/payouts/${r.id}`}>v{r.version_no}</Link>
+                  </td>
+                  <td className="muted">{r.status_label}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <div style={{ marginTop: 6, display: 'flex', gap: 12, fontSize: 12 }}>
+          <Link to={`/live-rewards/users/${uid}`}>Full reward profile →</Link>
+          <Link to={`/live-time/users/${uid}`}>Live time profile →</Link>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ─── Time & payouts page ─────────────────────────────────────────────────────
+
+/**
+ * Every host of a business day in one place — live now on top, then the most
+ * recent — paid or not, with time, rewards (count + policy version), gifts,
+ * and a click-open of each host's sessions and payments. The Daily stats
+ * rows link here, so a day's total can always be broken down to people.
+ */
+function TimeAndPayouts() {
+  const [params, setParams] = useSearchParams()
+  const day = params.get('day') || ''
+  return (
+    <div>
+      <div className="page-head">
+        <h1>Time &amp; payouts</h1>
+        <p>
+          Who was live on a day — still live or ended, paid or not — with their verified time, every reward (and the policy version that
+          paid it), and gifts received. Click a host to see their sessions and each payment.
+        </p>
+      </div>
+      <SectionNav />
+      <OnlineRoster
+        day={day}
+        onDayChange={(d) => {
+          const next = new URLSearchParams(params)
+          if (d) next.set('day', d)
+          else next.delete('day')
+          setParams(next)
+        }}
+        detail
+      />
+    </div>
   )
 }
 
@@ -1079,6 +1276,7 @@ function RewardsPayouts() {
 // ─── Daily / Weekly / Monthly ────────────────────────────────────────────────
 
 function RewardsStats() {
+  const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const bucket = params.get('bucket') || 'day'
   const from = params.get('from') || ''
@@ -1154,7 +1352,13 @@ function RewardsStats() {
                 </tr>
               ) : (
                 resp.buckets.map((b) => (
-                  <tr key={b.key}>
+                  <tr
+                    key={b.key}
+                    className={bucket === 'day' ? 'row-link' : undefined}
+                    style={bucket === 'day' ? { cursor: 'pointer' } : undefined}
+                    title={bucket === 'day' ? 'See every host of this day: time, rewards, gifts' : undefined}
+                    onClick={bucket === 'day' ? () => navigate(`/live-rewards/time?day=${b.key}`) : undefined}
+                  >
                     <td>
                       <div style={{ fontWeight: 600 }}>{b.label}</div>
                       <div className="muted" style={{ fontSize: 11 }}>

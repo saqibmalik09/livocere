@@ -414,7 +414,7 @@ func (h *handlers) adminRewardRoster(w http.ResponseWriter, r *http.Request, _ p
 func rosterEntryJSON(e rewards.RosterEntry) map[string]any {
 	rw := make([]map[string]any, 0, len(e.Rewards))
 	for _, a := range e.Rewards {
-		rw = append(rw, map[string]any{"asset": a.Asset, "amount": a.Amount, "count": a.Count})
+		rw = append(rw, map[string]any{"asset": a.Asset, "amount": a.Amount, "count": a.Count, "versions": a.Versions})
 	}
 	return map[string]any{
 		"user_id": strconv.FormatInt(e.UserID, 10),

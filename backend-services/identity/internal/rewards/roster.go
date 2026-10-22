@@ -3,6 +3,7 @@ package rewards
 import (
 	"context"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +15,9 @@ type RosterAsset struct {
 	Asset  string `json:"asset"`
 	Amount int64  `json:"amount"`
 	Count  int    `json:"count"`
+	// Versions that paid, e.g. ["v4", "v6"] — so a mid-day policy change is
+	// visible right on the roster.
+	Versions []string `json:"versions,omitempty"`
 }
 
 // RosterEntry is one host on the roster: time, rewards and gifts for the day.
@@ -119,7 +123,7 @@ func (s *Service) OnlineRoster(ctx context.Context, day string) (RosterResult, e
 	for _, r := range rewards {
 		e := get(r.UserID)
 		if r.Amount != 0 {
-			e.Rewards = append(e.Rewards, RosterAsset{Asset: r.Asset, Amount: r.Amount, Count: r.Count})
+			e.Rewards = append(e.Rewards, RosterAsset{Asset: r.Asset, Amount: r.Amount, Count: r.Count, Versions: s.versionLabels(r.VersionIDs)})
 		}
 		if r.LastAt != nil && (e.RewardLast == nil || r.LastAt.After(*e.RewardLast)) {
 			e.RewardLast = r.LastAt
@@ -145,11 +149,53 @@ func (s *Service) OnlineRoster(ctx context.Context, day string) (RosterResult, e
 		}
 	}
 	res.Hosts = len(res.Entries)
+	// Live hosts first (longest session on top), then everyone else with the
+	// most recent activity on top, so a host who just ended is never buried.
 	sort.Slice(res.Entries, func(i, j int) bool {
-		if res.Entries[i].Live != res.Entries[j].Live {
-			return res.Entries[i].Live
+		a, b := res.Entries[i], res.Entries[j]
+		if a.Live != b.Live {
+			return a.Live
 		}
-		return res.Entries[i].LiveMs > res.Entries[j].LiveMs
+		if a.Live {
+			return a.LiveMs > b.LiveMs
+		}
+		at, bt := rosterLastSeen(a), rosterLastSeen(b)
+		if !at.Equal(bt) {
+			return at.After(bt)
+		}
+		return a.LiveMs > b.LiveMs
 	})
 	return res, nil
+}
+
+// rosterLastSeen is the entry's most recent activity: session end or last
+// reward, whichever is later.
+func rosterLastSeen(e RosterEntry) time.Time {
+	var t time.Time
+	if e.End != nil {
+		t = *e.End
+	}
+	if e.RewardLast != nil && e.RewardLast.After(t) {
+		t = *e.RewardLast
+	}
+	return t
+}
+
+// versionLabels maps ledger version ids to their display numbers ("v4").
+func (s *Service) versionLabels(ids []int64) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	nos := make([]int, 0, len(ids))
+	for _, id := range ids {
+		if v := s.set.Version(id); v != nil {
+			nos = append(nos, v.VersionNo)
+		}
+	}
+	sort.Ints(nos)
+	out := make([]string, 0, len(nos))
+	for _, n := range nos {
+		out = append(out, "v"+strconv.Itoa(n))
+	}
+	return out
 }

@@ -2286,18 +2286,21 @@ func (s *Store) RosterOpenNow(ctx context.Context) ([]RosterOpenRow, error) {
 }
 
 type RosterRewardRow struct {
-	UserID int64
-	Asset  string
-	Amount int64
-	Count  int
-	LastAt *time.Time
+	UserID     int64
+	Asset      string
+	Amount     int64
+	Count      int
+	LastAt     *time.Time
+	VersionIDs []int64
 }
 
 // RosterRewardsForDay totals what each host was paid (net of reversals) on a
-// business day, per asset, with the most recent add time.
+// business day, per asset, with the most recent add time and the policy
+// versions that paid.
 func (s *Store) RosterRewardsForDay(ctx context.Context, day time.Time) ([]RosterRewardRow, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT user_id, asset, coalesce(sum(amount),0), count(*), max(coalesce(issued_at, earned_at))
+		`SELECT user_id, asset, coalesce(sum(amount),0), count(*), max(coalesce(issued_at, earned_at)),
+		        array_agg(DISTINCT version_id)
 		 FROM reward_ledger
 		 WHERE reward_day = $1 AND status IN ('issued','claimable','claimed','earned')
 		 GROUP BY user_id, asset`, day)
@@ -2308,7 +2311,7 @@ func (s *Store) RosterRewardsForDay(ctx context.Context, day time.Time) ([]Roste
 	out := []RosterRewardRow{}
 	for rows.Next() {
 		var r RosterRewardRow
-		if err := rows.Scan(&r.UserID, &r.Asset, &r.Amount, &r.Count, &r.LastAt); err != nil {
+		if err := rows.Scan(&r.UserID, &r.Asset, &r.Amount, &r.Count, &r.LastAt, &r.VersionIDs); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
