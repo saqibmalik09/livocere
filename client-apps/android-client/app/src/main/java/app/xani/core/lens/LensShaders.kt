@@ -272,8 +272,8 @@ void main() {
         // enough below even the relaxed floor that they stay excluded — this
         // only widens who counts as "skin enough", it never disables the guard.
         float eyeArea = glamEyeArea();
-        float loEdge = mix(0.44, 0.18, eyeArea);
-        float hiEdge = mix(0.66, 0.38, eyeArea);
+        float loEdge = mix(0.44, 0.14, eyeArea);
+        float hiEdge = mix(0.66, 0.34, eyeArea);
         guard = uHasTone > 0.5
             ? (tone.r > 0.05
                 ? smoothstep(loEdge, hiEdge, yIn / max(tone.g / tone.r, 1e-3))
@@ -298,30 +298,23 @@ void main() {
             conf = smoothstep(0.35, 0.80, maskRaw);
             bodyW = uGlamBody;
         } else {
-            // No mask this frame (glam-only sliders): GPUPixel's own cheap
-            // red-channel skin estimate plus a darkness floor — background
-            // greens/blues fail the estimate and keep their colour.
-            conf = clamp((min(iColor.r, meanColor.r - 0.1) - 0.2) * 4.0, 0.0, 1.0);
-            bodyW = 1.0;
+            // No tone/mask yet (the 2–4 s until the face tracker lands, or
+            // glam-only with no face). GPUPixel's red-channel estimate used
+            // to grade the WHOLE face here, which is the held-still chalk
+            // flash that then "ends" the moment the real gates arrive.
+            // Smoothing above still runs; the LUT does not.
+            conf = 0.0;
+            bodyW = 0.0;
         }
         if (uHasSem > 0.5) {
-            // Real labels: r = skin (face-skin + body-skin), g = hair —
-            // what colour heuristics cannot derive (a wisp over a bright
-            // wall). Weighted by uSemTrust: full strength on a still face,
-            // gone mid-movement so the stale mask never paints a print.
+            // Hair is a CUT only. Never replace same-frame skin confidence
+            // with the async semantic skin label: that swap is what made
+            // coverage jump (chalk on, then off) when the first round landed.
             vec2 sem = texture(uSemMask, vTex).rg;
-            // Eroded skin label: the 256-res mask is bilinear-upscaled, so
-            // the beard line / hairline is a mixed band (~0.3–0.6) several
-            // full-res pixels wide. Requiring near-full confidence pulls the
-            // whitening a couple of pixels INSIDE true skin instead of
-            // bleaching the boundary hairs white.
-            float semSkin = smoothstep(0.45, 0.85, sem.r);
-            conf = mix(conf, semSkin, uSemTrust);
-            bodyW = mix(bodyW, uGlamBody, uSemTrust);
-            // Dilated hair label: even partial hair confidence (a wisp, the
-            // moustache line, the beard edge) fully protects the pixel —
-            // whitening has nothing to gain on a hair anyway.
-            hairW = smoothstep(0.06, 0.40, sem.g) * uSemTrust;
+            // Dilated hair, but NOT inside the eye ellipse: the 256-res hair
+            // class bleeds from brow/lash across the whole socket and was
+            // zeroing whitening on lids, under-brow and dark circles.
+            hairW = smoothstep(0.06, 0.40, sem.g) * uSemTrust * (1.0 - eyeArea);
         }
         // Fine-strand protect, every path: an individual hair (brow strand,
         // moustache line, stubble, lash) is high-variance against the box
@@ -711,7 +704,7 @@ void main() {
         float liftGuard = 1.0;
         if (tone.r > 0.04) {
             float relG = dot(sm, LUMA) / max(tone.g / tone.r, 1e-3);
-            liftGuard = smoothstep(mix(0.34, 0.14, eyeArea), mix(0.58, 0.36, eyeArea), relG);
+            liftGuard = smoothstep(mix(0.34, 0.10, eyeArea), mix(0.58, 0.30, eyeArea), relG);
         }
         // Real hair label, when the semantic model is present: tightens the
         // same boundary the tone-relative test above only approximates by
@@ -724,7 +717,9 @@ void main() {
         // confidence must count as hair — otherwise the transition pixels
         // get half the lift and read as a bright fringe along the boundary.
         if (uHasSem > 0.5) {
-            float hairW = smoothstep(0.06, 0.40, texture(uSemMask, uv).g);
+            // Same dilated hair cut as glam, and the same eye-ellipse hole:
+            // brow/lash labels must not veto lids, under-brow or dark circles.
+            float hairW = smoothstep(0.06, 0.40, texture(uSemMask, uv).g) * (1.0 - eyeArea);
             liftGuard *= 1.0 - hairW * uSemTrust;
         }
         vec3 hp = src - sm;
@@ -773,8 +768,17 @@ void main() {
             // but ys below is read from the post-glam frame, so the raw
             // comparison drifts low the moment glam is on (see uGlamGain
             // above). Chroma pull keeps the true hue target, unscaled.
-            float localY = (tone.g / tone.r) * uGlamGain;
-            vec2 localC = tone.ba / tone.r;
+            // Eye-zone tone is sampled toward the face centre (cheeks): the
+            // local map is a wide blur, so at the socket it has averaged in
+            // the dark circle itself and evenness had nothing to lift toward.
+            vec2 cheekUv = uv;
+            if (uFaceCount > 0) {
+                cheekUv = mix(uv, uFace[0].xy, 0.40 * eyeArea);
+            }
+            vec4 cheekTone = texture(uTone, cheekUv);
+            float cheekY = cheekTone.g / max(cheekTone.r, 1e-3);
+            float localY = mix(tone.g / max(tone.r, 1e-3), cheekY, eyeArea) * uGlamGain;
+            vec2 localC = mix(tone.ba / max(tone.r, 1e-3), cheekTone.ba / max(cheekTone.r, 1e-3), eyeArea);
             // Raw (pre-lift) smoothed luma vs raw local skin luma.
             float ys = dot(sm, LUMA);
             float rel = ys / max(localY, 1e-3);
@@ -784,7 +788,7 @@ void main() {
             // circles sit at 0.15–0.3 of cheek tone and the old 0.18 floor
             // left the worst of them outside the lift entirely.
             float gate = max(smoothstep(0.30, 0.66, rel),
-                             eyeArea * smoothstep(0.08, 0.35, rel));
+                             eyeArea * smoothstep(0.04, 0.30, rel));
             // Lids and under-brow skin is often weak in the per-pixel mask
             // (shadow shifts its colour); the blurred map says it sits inside
             // skin, so it counts here too.
@@ -795,12 +799,18 @@ void main() {
             // this is what actually conceals a mark instead of dimming it a
             // little. Bounded: the lift still cannot exceed the gap to tone.
             float markW = smoothstep(0.55, 0.72, rel) * (1.0 - smoothstep(0.90, 0.97, rel));
+            // Eye-zone boost raised again (1.3): dark circles and the
+            // under-brow/lid shadow need a real concealer-grade pull toward
+            // the local tone — the guard relaxes alone only let other
+            // channels in partially and the sockets still read ignored.
             float dy = clamp(localY - ys, 0.0, 0.50) * uEven * area * gate
-                     * (1.0 + 0.85 * eyeArea) * (1.0 + 0.8 * markW);
+                     * (1.0 + 1.3 * eyeArea) * (1.0 + 0.8 * markW);
             col = liftLuma(col, dy);
             // Chroma pull toward local skin removes the brown/purple cast of
             // circles; allowed a little further inside the eye zone.
-            float k = clamp(dy * 4.0, 0.0, 0.6 + 0.15 * eyeArea);
+            // Deeper chroma pull in the eye zone: the brown/purple cast is
+            // what reads as "dark circle" even after the luma lift.
+            float k = clamp(dy * 4.0, 0.0, 0.6 + 0.30 * eyeArea);
             col = mix(col, ycbcrToRgb(dot(col, LUMA), localC), k);
         }
         // Legacy whiten (Create presets) — milder than lightening.
@@ -890,10 +900,13 @@ void main() {
     // warp, no per-face term) so the face cannot distort. A touch of
     // saturation rides along — lifted shadows read grey without it.
     if (uLowLift > 0.0) {
+        // Halved from the first cut (0.14): the camera AE handles most of a
+        // dim room itself — this only tops up what it can't reach, and a
+        // bigger lift stacked white on top of the AE's own brightening.
         float yl = dot(col, LUMA);
-        float lift = uLowLift * 0.14 * smoothstep(0.02, 0.30, yl) * (1.0 - smoothstep(0.45, 0.75, yl));
+        float lift = uLowLift * 0.07 * smoothstep(0.02, 0.30, yl) * (1.0 - smoothstep(0.45, 0.75, yl));
         col = liftLuma(col, lift);
-        col = mix(vec3(dot(col, LUMA)), col, 1.0 + uLowLift * 0.08);
+        col = mix(vec3(dot(col, LUMA)), col, 1.0 + uLowLift * 0.05);
     }
 
     // ── grade ───────────────────────────────────────────────────────────────
