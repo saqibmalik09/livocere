@@ -160,6 +160,8 @@ internal class LensPipeline(
      * before the first real measurement.
      */
     private var sceneLuma = 0.5f
+    /** Rendered low-light factor, eased per frame — see the render() note on AE hunting. */
+    private var lowLightShown = 0f
     /**
      * Tracker-INDEPENDENT motion: mean |Δluma| of the same readback samples
      * against the previous round. The face tracker goes blind exactly when
@@ -173,6 +175,14 @@ internal class LensPipeline(
      * can't restore trust early.
      */
     private var frameMotion = 0f
+    /**
+     * Slow baseline of [frameMotion] — the sensor-noise floor of the frame
+     * diff, which in a dark room (high ISO) sits well above any fixed
+     * threshold. Trust cuts fire on motion ABOVE this baseline, so noise
+     * alone can never flutter the semantic gates while the face is still.
+     * Rises slowly (so real motion barely inflates it), falls quickly.
+     */
+    private var motionBase = 0f
     private var lumaPrev: FloatArray? = null
     private var lumaPrevValid = false
     /** captureNs of the semantic round on screen — stale rounds lose trust by age too. */
@@ -340,7 +350,15 @@ internal class LensPipeline(
         // the shaders lift the toe gently (no face warp, no clipping) while
         // the noise-amplifying channels (sharpen, whiten) are throttled and
         // the bilateral denoises harder.
-        val lowLight = ((0.26f - sceneLuma) / 0.16f).coerceIn(0f, 1f)
+        // Heavily damped (max 0.02/frame): the camera's auto-exposure HUNTS in
+        // dim rooms, wobbling raw luma at ~1 Hz. An undamped factor rode that
+        // wobble and pumped the toe lift + brightener throttles with it — the
+        // "brightness goes up, comes back, goes up" report, in every mode,
+        // beauty on or off. At 0.02/frame a real room change settles in ~2 s
+        // and the AE wobble averages out to nothing.
+        val lowTarget = ((0.26f - sceneLuma) / 0.16f).coerceIn(0f, 1f)
+        lowLightShown += (lowTarget - lowLightShown).coerceIn(-0.02f, 0.02f)
+        val lowLight = lowLightShown
         val (w, h) = workSize(aspect)
         ensureTargets(w, h)
         frame++
@@ -430,13 +448,17 @@ internal class LensPipeline(
             val sinceMeasure = (now - lastTargetNs) / 1e9f
             val freshCut = 1f - ((sinceMeasure - 0.35f) / 0.35f).coerceIn(0f, 1f)
             val sinceShown = (now - semShownCaptureNs) / 1e9f
-            // Generous floors on the two still-face cuts (age 0.9 s, pixels
-            // 0.045): at rest in low light the analyzer cadence hiccups and
-            // sensor noise flutters the frame diff. Each flutter flipped the
-            // shaders between the semantic and fallback gates, whose coverage
-            // differs — the face visibly pumped brighter/dimmer in Auto.
-            val ageCut = 1f - ((sinceShown - 0.90f) / 0.50f).coerceIn(0f, 1f)
-            val pixelCut = 1f - ((frameMotion - 0.045f) / 0.05f).coerceIn(0f, 1f)
+            // The two still-face cuts must NEVER flutter at rest — each
+            // flutter flips the shaders between the semantic and fallback
+            // gates, whose coverage differs, and the face visibly pumps.
+            // Age: generous 1.2 s floor (dark-room analyzer cadence hiccups
+            // past shorter caps while the face hasn't moved at all).
+            // Pixels: floor rides the measured noise baseline instead of a
+            // constant — a dark room's sensor noise sits wherever it sits,
+            // and only motion clearly above it counts.
+            val ageCut = 1f - ((sinceShown - 1.20f) / 0.60f).coerceIn(0f, 1f)
+            val pixelFloor = 0.03f + motionBase * 1.6f
+            val pixelCut = 1f - ((frameMotion - pixelFloor) / 0.05f).coerceIn(0f, 1f)
             val target = minOf(anchor, speedCut, holdCut, freshCut, ageCut, pixelCut)
             // Fall instantly (ghost safety) but RISE slowly: a recovery after
             // a flutter fades the semantic gates back in over ~0.5 s instead
@@ -614,6 +636,7 @@ internal class LensPipeline(
         semTrust = 0f
         semShownCaptureNs = 0L
         frameMotion = 0f
+        motionBase = 0f
         lumaPrevValid = false
         // Ring holds the old camera's last frames — don't show them after a flip.
         ringFrame.fill(-1L)
@@ -861,6 +884,7 @@ internal class LensPipeline(
         semTrust = 0f
         semShownCaptureNs = 0L
         frameMotion = 0f
+        motionBase = 0f
         // Sample positions depend on the analysis target size — invalid now.
         lumaPrev = null
         lumaPrevValid = false
@@ -1064,8 +1088,13 @@ internal class LensPipeline(
                     // never flickers the lift on a single dark/bright frame.
                     sceneLuma += (lum / n - sceneLuma) * 0.2f
                     // Motion rises instantly, decays 0.75×/round (~4 rounds
-                    // to clear) — see [frameMotion].
-                    if (lumaPrevValid) frameMotion = max(diff / n, frameMotion * 0.75f)
+                    // to clear) — see [frameMotion]. The baseline trails it
+                    // slowly upward / quickly downward — see [motionBase].
+                    if (lumaPrevValid) {
+                        val d = diff / n
+                        frameMotion = max(d, frameMotion * 0.75f)
+                        motionBase += (d - motionBase) * (if (d < motionBase) 0.25f else 0.02f)
+                    }
                     lumaPrevValid = true
                 }
                 // A buffer is off-limits while a tracker is mid-flight on it,

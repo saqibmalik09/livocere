@@ -169,11 +169,13 @@ float glamEyeArea() {
     for (int i = 0; i < 3; i++) {
         if (i >= uFaceCount) break;
         float ie = distance(uEyeL[i] * glamAsp(), uEyeR[i] * glamAsp());
-        // Taller than wide on purpose (0.80 vertical): the upper lid and its
-        // crease sit ~0.3–0.5 inter-eye above the eye centre, which the old
-        // 0.55 radius barely grazed — the crease kept the strict darkness
-        // band and read black next to whitened cheeks.
-        vec2 er2 = max(vec2(ie * 0.70, ie * 0.80), vec2(1e-4));
+        // Much taller than wide (1.0 vertical): the under-brow shadow and lid
+        // crease sit 0.4–0.7 inter-eye above the eye centre — at the old 0.80
+        // they fell on the falloff and kept most of the strict darkness band,
+        // reading as a black stripe between whitened forehead and cheek.
+        // Extending down the cheek is harmless: the relax only affects pixels
+        // DARKER than local tone, and normal cheek skin isn't.
+        vec2 er2 = max(vec2(ie * 0.70, ie * 1.00), vec2(1e-4));
         vec2 dl = (vTex - uEyeL[i]) * glamAsp() / er2;
         vec2 dr = (vTex - uEyeR[i]) * glamAsp() / er2;
         area = max(area, 1.0 - smoothstep(0.55, 1.15, min(length(dl), length(dr))));
@@ -684,7 +686,9 @@ void main() {
         for (int i = 0; i < 3; i++) {
             if (i >= uFaceCount) break;
             float ie = distance(uEyeL[i] * asp(), uEyeR[i] * asp());
-            vec2 er2 = max(vec2(ie * 0.70, ie * 0.80), vec2(1e-4));
+            // 1.0 vertical, matching glamEyeArea: the under-brow shadow and
+            // lid crease are inside, not on the falloff (see shader-eye note).
+            vec2 er2 = max(vec2(ie * 0.70, ie * 1.00), vec2(1e-4));
             vec2 dl = (uv - uEyeL[i]) * asp() / er2;
             vec2 dr = (uv - uEyeR[i]) * asp() / er2;
             eyeArea = max(eyeArea, 1.0 - smoothstep(0.55, 1.15, min(length(dl), length(dr))));
@@ -742,15 +746,19 @@ void main() {
                     * (1.0 - 0.75 * eyeArea);
         col = mix(col, sm, spotW * 0.92);
         // Brightness: luminous midtone lift. Skin only, never facial hair.
+        // Both brighteners back off as the low-light toe lift ramps in: the
+        // lift already raises the whole frame, and stacking full-strength
+        // brighteners on top is what blew dark-room faces out to white.
+        float liftScale = 1.0 - 0.30 * uLowLift;
         float yB = dot(col, LUMA);
         float brightLift = uBrightness * 0.26 * smoothstep(0.10, 0.50, yB) * (1.0 - smoothstep(0.70, 0.96, yB));
-        col = liftLuma(col, brightLift * skin * liftGuard);
+        col = liftLuma(col, brightLift * liftScale * skin * liftGuard);
         // Lightening: fairer, even complexion. Peaks in the lower midtones so
         // shadowed skin (under/over eye) is lifted more than cheeks, but it
         // tapers to zero in deep shadow so eyes, brows and beard keep depth.
         float yL = dot(col, LUMA);
         float lightLift = uLightening * 0.28 * smoothstep(0.12, 0.38, yL) * (1.0 - smoothstep(0.60, 0.92, yL));
-        col = liftLuma(col, lightLift * skin * liftGuard);
+        col = liftLuma(col, lightLift * liftScale * skin * liftGuard);
         // Evenness: skin darker than the skin around it (under-eye circles,
         // upper lid, under-brow shadow) is lifted toward that local tone and
         // its brown/purple cast pulled toward local skin colour. Same-frame,
