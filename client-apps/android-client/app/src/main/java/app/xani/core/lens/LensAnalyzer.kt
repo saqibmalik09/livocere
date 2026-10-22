@@ -7,6 +7,7 @@ import android.util.Log
 import app.xani.core.isolate.runFeature
 import com.google.mediapipe.framework.image.BitmapExtractor
 import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.framework.image.ByteBufferExtractor
 import com.google.mediapipe.framework.image.MPImage
 import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
 import com.google.mediapipe.tasks.core.BaseOptions
@@ -14,6 +15,8 @@ import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarkerResult
+import com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenter
+import com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenterResult
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceContour
@@ -112,6 +115,22 @@ internal class SegResult(
 )
 
 /**
+ * Result of one semantic (multiclass) segmentation round for the glam gates:
+ * `cls` is a row-major class-index byte per pixel, row 0 at the TOP — raw
+ * `selfie_multiclass_256x256` output (0 background, 1 hair, 2 body-skin,
+ * 3 face-skin, 4 clothes, 5 accessories), left unmapped here so the GL
+ * thread does the (skin, hair) byte packing once per round, not per pixel
+ * of the publishing thread's own work.
+ */
+internal class SemResult(
+    val cls: ByteArray,
+    val semW: Int,
+    val semH: Int,
+    val serial: Long,
+    val captureNs: Long,
+)
+
+/**
  * Face tracking (MediaPipe Face Landmarker by default, ML Kit as the
  * automatic fallback) + ML Kit selfie segmentation on a small RGBA readback
  * of the frame. Face and segmentation are independent in-flight rounds —
@@ -141,20 +160,29 @@ internal class LensAnalyzer(context: Context) {
     @Volatile var latestSeg: SegResult? = null
         private set
 
+    @Volatile var latestSem: SemResult? = null
+        private set
+
     private val busyFace = AtomicBoolean(false)
     private val busySeg = AtomicBoolean(false)
+    private val busySem = AtomicBoolean(false)
     private val faceSerial = AtomicInteger(0)
     private val acceptedFaceSerial = AtomicLong(0)
     private val segSerial = AtomicInteger(0)
     private val acceptedSegSerial = AtomicLong(0)
+    private val semSerial = AtomicInteger(0)
+    private val acceptedSemSerial = AtomicLong(0)
     private val staleFace = AtomicInteger(0)
     private val staleSeg = AtomicInteger(0)
+    private val staleSem = AtomicInteger(0)
     private val executor: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "lens-ml").apply { isDaemon = true } }
     private var faceFast: FaceDetector? = null
     private var faceFull: FaceDetector? = null
     private var segmenter: Segmenter? = null
     private var faceLandmarker: FaceLandmarker? = null
+    private var imageSegmenter: ImageSegmenter? = null
     @Volatile private var mpUnavailable = false
+    @Volatile private var semUnavailable = false
     @Volatile private var released = false
 
     // Only one MediaPipe (or ML Kit face) call is ever in flight — guarded by
@@ -166,6 +194,13 @@ internal class LensAnalyzer(context: Context) {
     private var lastMpTsMs = 0L
     private var busyFaceSinceNs = 0L
 
+    // Same cross-thread contract as the face fields above: one call ever in
+    // flight (guarded by busySem), so these are safe without a map.
+    @Volatile private var pendingSemSerial = 0L
+    @Volatile private var pendingSemCaptureNs = 0L
+    private var lastSemTsMs = 0L
+    private var busySemSinceNs = 0L
+
     /** Nearest-centroid id assignment: MediaPipe has no built-in tracking id. */
     private val mpTracks = HashMap<Int, PointF>()
     private var nextMpId = 0
@@ -175,9 +210,10 @@ internal class LensAnalyzer(context: Context) {
     private var holdSkinCr = Float.NaN
     val isFaceBusy: Boolean get() = busyFace.get()
     val isSegBusy: Boolean get() = busySeg.get()
-    val isBusy: Boolean get() = isFaceBusy || isSegBusy
+    val isSemBusy: Boolean get() = busySem.get()
+    val isBusy: Boolean get() = isFaceBusy || isSegBusy || isSemBusy
     /** Completions skipped because a newer serial was already published. */
-    val staleDrops: Int get() = staleFace.get() + staleSeg.get()
+    val staleDrops: Int get() = staleFace.get() + staleSeg.get() + staleSem.get()
 
     /**
      * Load the model and build the GPU delegate ahead of the first frame
@@ -190,10 +226,21 @@ internal class LensAnalyzer(context: Context) {
         if (LensTracking.engine == LensTracking.Engine.MediaPipe) ensureFaceLandmarker()
     }
 
+    /**
+     * Same reasoning as [prewarmFace], for the semantic (hair/skin) model:
+     * pays the model-load + GPU-delegate-build cost behind camera-open. Only
+     * called by the pipeline when device caps allow the semantic pass, so
+     * Low-tier devices never build it at all.
+     */
+    fun prewarmSem() {
+        ensureImageSegmenter()
+    }
+
     /** Forget the last result — camera flipped or the host tore the session down. */
     fun dropLatest() {
         latestFaces = null
         latestSeg = null
+        latestSem = null
         holdSkinCb = Float.NaN
         holdSkinCr = Float.NaN
         mpTracks.clear()
@@ -249,12 +296,51 @@ internal class LensAnalyzer(context: Context) {
         return true
     }
 
+    /**
+     * Analyse [bitmap] for the semantic (hair / body-skin / face-skin) mask
+     * that drives the glam whitening gates. Independent busy flag — never
+     * gates face or the binary background segmenter. False (never submitted)
+     * once the model has failed to load on both delegates this session, so
+     * the caller's fallback (Part 1 shader gates) stays in effect forever,
+     * never a crash from a missing/corrupt bundled asset.
+     */
+    fun submitSem(bitmap: Bitmap, captureNs: Long): Boolean {
+        if (released || semUnavailable) return false
+        // Named distinctly from the [segmenter] field (the ML Kit binary
+        // person segmenter) — different model, different type, same class.
+        val imgSeg = ensureImageSegmenter() ?: return false
+        if (busySem.get() && System.nanoTime() - busySemSinceNs > FaceStallNs) {
+            // Same dropped-live-stream-frame recovery as submitFace: never a
+            // permanent stall just because one round's callback never fired.
+            busySem.set(false)
+        }
+        if (!busySem.compareAndSet(false, true)) return false
+        busySemSinceNs = System.nanoTime()
+        var tsMs = captureNs / 1_000_000L
+        if (tsMs <= lastSemTsMs) tsMs = lastSemTsMs + 1
+        lastSemTsMs = tsMs
+        pendingSemSerial = semSerial.incrementAndGet().toLong()
+        pendingSemCaptureNs = captureNs
+        val image = runFeature(null) { BitmapImageBuilder(bitmap).build() }
+        if (image == null) {
+            busySem.set(false)
+            return false
+        }
+        val ok = runFeature(false) {
+            imgSeg.segmentAsync(image, tsMs)
+            true
+        }
+        if (!ok) busySem.set(false)
+        return ok
+    }
+
     fun release() {
         released = true
         runFeature(Unit) { faceFast?.close() }
         runFeature(Unit) { faceFull?.close() }
         runFeature(Unit) { segmenter?.close() }
         releaseFaceLandmarker()
+        releaseImageSegmenter()
         faceFast = null
         faceFull = null
         segmenter = null
@@ -366,6 +452,84 @@ internal class LensAnalyzer(context: Context) {
         mpUnavailable = true
         LensTracking.demoteToMlKit("inference error: ${error.message}")
         busyFace.set(false)
+    }
+
+    // ─── semantic multiclass segmentation (hair / skin for glam) ────────────
+
+    /**
+     * Lazily built on first use, on whichever thread first needs it (the GL
+     * thread). GPU delegate first, CPU retry once, then permanently
+     * unavailable for the session — same shape as [ensureFaceLandmarker], but
+     * with no ML Kit fallback: there is no equivalent model there, so a
+     * failure here just means the glam shader keeps using its Part 1
+     * colour-heuristic gates, never a crash.
+     */
+    private fun ensureImageSegmenter(): ImageSegmenter? {
+        imageSegmenter?.let { return it }
+        if (semUnavailable) return null
+        val gpu = runFeature(null) { buildImageSegmenter(Delegate.GPU) }
+        if (gpu != null) {
+            imageSegmenter = gpu
+            return gpu
+        }
+        val cpu = runFeature(null) { buildImageSegmenter(Delegate.CPU) }
+        if (cpu != null) {
+            imageSegmenter = cpu
+            return cpu
+        }
+        semUnavailable = true
+        Log.w("XaniLens", "Semantic segmenter unavailable (GPU and CPU delegate); glam keeps its colour-heuristic gates")
+        return null
+    }
+
+    private fun buildImageSegmenter(delegate: Delegate): ImageSegmenter {
+        val base = BaseOptions.builder()
+            .setModelAssetPath(MpSemAsset)
+            .setDelegate(delegate)
+            .build()
+        val options = ImageSegmenter.ImageSegmenterOptions.builder()
+            .setBaseOptions(base)
+            .setRunningMode(RunningMode.LIVE_STREAM)
+            .setOutputCategoryMask(true)
+            .setOutputConfidenceMasks(false)
+            .setResultListener(::onSemResult)
+            .setErrorListener(::onSemError)
+            .build()
+        return ImageSegmenter.createFromOptions(context, options)
+    }
+
+    private fun releaseImageSegmenter() {
+        val seg = imageSegmenter
+        imageSegmenter = null
+        if (seg != null) runFeature(Unit) { seg.close() }
+    }
+
+    private fun onSemResult(result: ImageSegmenterResult, input: MPImage) {
+        val serial = pendingSemSerial
+        val captureNs = pendingSemCaptureNs
+        runFeature(Unit) {
+            val mask = result.categoryMask().orElse(null)
+            if (mask != null) {
+                val buf = ByteBufferExtractor.extract(mask)
+                buf.rewind()
+                val n = mask.width * mask.height
+                if (buf.remaining() >= n) {
+                    val cls = ByteArray(n)
+                    buf.get(cls, 0, n)
+                    publishSem(cls, mask.width, mask.height, serial, captureNs)
+                }
+            }
+        }
+        busySem.set(false)
+    }
+
+    private fun onSemError(error: RuntimeException) {
+        // Same thread caveat as onMpError: demote permanently rather than
+        // retry a detector that just threw, and never touch faceLandmarker's
+        // own unavailable flag — the two models fail independently.
+        Log.w("XaniLens", "Semantic segmenter error: ${error.message}")
+        semUnavailable = true
+        busySem.set(false)
     }
 
     private fun faceCenterMp(lm: List<NormalizedLandmark>): PointF {
@@ -625,6 +789,18 @@ internal class LensAnalyzer(context: Context) {
         latestSeg = SegResult(seg, w, h, serial, captureNs)
     }
 
+    private fun publishSem(cls: ByteArray, w: Int, h: Int, serial: Long, captureNs: Long) {
+        var prev: Long
+        do {
+            prev = acceptedSemSerial.get()
+            if (serial <= prev) {
+                staleSem.incrementAndGet()
+                return
+            }
+        } while (!acceptedSemSerial.compareAndSet(prev, serial))
+        latestSem = SemResult(cls, w, h, serial, captureNs)
+    }
+
     private fun buildSegmenter(): Segmenter = Segmentation.getClient(
         SelfieSegmenterOptions.Builder()
             .setDetectorMode(SelfieSegmenterOptions.STREAM_MODE)
@@ -692,6 +868,13 @@ internal class LensAnalyzer(context: Context) {
 
     private companion object {
         const val MpModelAsset = "face_landmarker.task"
+
+        /**
+         * Google's free multi-class selfie segmenter (Apache-2.0):
+         * 0 background, 1 hair, 2 body-skin, 3 face-skin, 4 clothes,
+         * 5 accessories/others. Bundled sibling of [MpModelAsset].
+         */
+        const val MpSemAsset = "selfie_multiclass_256x256.tflite"
 
         /** Treat a dropped live-stream frame as a miss, not a permanent stall. */
         const val FaceStallNs = 1_500_000_000L

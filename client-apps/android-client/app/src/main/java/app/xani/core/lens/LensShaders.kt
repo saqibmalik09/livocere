@@ -86,6 +86,273 @@ void main() {
 """
 
     /**
+     * 9-tap box mean along one axis (`uDir` = texel × axis × spacing), run
+     * twice for a separable wide box. Feeds the glam pass: GPUPixel's beauty
+     * uses a box mean (radius 4, spacing 4) rather than a gaussian, and the
+     * variance gate below is tuned to that exact footprint.
+     */
+    const val FRAG_BOXMEAN = """#version 300 es
+precision mediump float;
+uniform sampler2D uTex;
+uniform vec2 uDir;
+in vec2 vTex;
+out vec4 o;
+void main() {
+    vec3 sum = vec3(0.0);
+    for (int i = -4; i <= 4; i++) {
+        sum += texture(uTex, vTex + uDir * float(i)).rgb;
+    }
+    o = vec4(sum / 9.0, 1.0);
+}
+"""
+
+    /**
+     * "Glam" stage — a faithful port of GPUPixel's BeautyFaceUnitFilter
+     * (github.com/pixpark/gpupixel, Apache-2.0): variance-guided skin
+     * smoothing plus the multi-LUT whitening grade (gray tone curve → origin
+     * LUT → skin LUT → whitening LUT). This is the strong fair-skin look of
+     * the big live apps; colour-driven, no landmarks, so it can never trail a
+     * moving face. Runs on the source frame before our own composite — at
+     * uWhiten = uBlurAlpha = 0 the pass is skipped entirely upstream.
+     * GPUPixel feeds variance in as a texture; here it is the same
+     * per-pixel `((src − mean) × 7.07)²` computed inline, one pass saved.
+     */
+    const val FRAG_GLAM = """#version 300 es
+precision highp float;
+uniform sampler2D uSrc;
+uniform sampler2D uMean;
+uniform sampler2D uLutGray;
+uniform sampler2D uLutOrigin;
+uniform sampler2D uLutSkin;
+uniform sampler2D uLutCustom;
+uniform sampler2D uTone;
+uniform sampler2D uSkinMask;
+// Semantic (hair, body/face-skin) confidence from Google's free multiclass
+// selfie segmenter — r = skin, g = hair, both 0..1. Only trusted while
+// uHasSem > 0.5 (model present, loaded, and this device's tier runs it);
+// otherwise the gates below fall back to the colour-only heuristics.
+uniform sampler2D uSemMask;
+uniform float uHasSem;
+// How much the semantic mask can be trusted on THIS frame, 0..1. The mask is
+// async ML and lands a few rounds behind the frame on screen — stale labels
+// on a moving face whiten the background where the face was and cut
+// brightness where it is now (a ghost "print", worst in low light where the
+// analyzer cadence drops). The pipeline fades this to 0 with face motion
+// since the shown round, so the same-frame fallback gates take over mid-move
+// and the full semantic gates return the moment the mask catches up.
+uniform float uSemTrust;
+uniform vec2 uTexel;
+uniform vec2 uSize;
+uniform float uSharpen;
+uniform float uBlurAlpha;
+uniform float uWhiten;
+uniform float uHasTone;
+uniform float uGlamBody;
+uniform int uFaceCount;
+uniform vec2 uEyeL[3];
+uniform vec2 uEyeR[3];
+in vec2 vTex;
+out vec4 o;
+const float levelRangeInv = 1.02657;
+const float levelBlack = 0.0258820;
+const float alpha = 0.7;
+const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+
+vec2 glamAsp() { return vec2(uSize.x / uSize.y, 1.0); }
+
+// Loose under/above-eye ellipse (same footprint as the composite's eyeArea):
+// used only to relax the darkness guard below, never to touch warp/position.
+// Landmarks are in this same un-warped frame space (glam runs pre-warp), so
+// vTex compares directly against uEyeL/uEyeR with no offset.
+float glamEyeArea() {
+    float area = 0.0;
+    for (int i = 0; i < 3; i++) {
+        if (i >= uFaceCount) break;
+        float ie = distance(uEyeL[i] * glamAsp(), uEyeR[i] * glamAsp());
+        // Taller than wide on purpose (0.80 vertical): the upper lid and its
+        // crease sit ~0.3–0.5 inter-eye above the eye centre, which the old
+        // 0.55 radius barely grazed — the crease kept the strict darkness
+        // band and read black next to whitened cheeks.
+        vec2 er2 = max(vec2(ie * 0.70, ie * 0.80), vec2(1e-4));
+        vec2 dl = (vTex - uEyeL[i]) * glamAsp() / er2;
+        vec2 dr = (vTex - uEyeR[i]) * glamAsp() / er2;
+        area = max(area, 1.0 - smoothstep(0.55, 1.15, min(length(dl), length(dr))));
+    }
+    return area;
+}
+
+vec3 lut4(sampler2D lut, vec3 texel) {
+    float blueColor = texel.b * 15.0;
+    vec2 quad1;
+    quad1.y = floor(floor(blueColor) * 0.25);
+    quad1.x = floor(blueColor) - (quad1.y * 4.0);
+    vec2 quad2;
+    quad2.y = floor(ceil(blueColor) * 0.25);
+    quad2.x = ceil(blueColor) - (quad2.y * 4.0);
+    vec2 texPos2 = texel.rg * 0.234375 + 0.0078125;
+    vec2 texPos1 = quad1 * 0.25 + texPos2;
+    texPos2 = quad2 * 0.25 + texPos2;
+    return mix(texture(lut, texPos1).rgb, texture(lut, texPos2).rgb, fract(blueColor));
+}
+
+vec3 lut8(sampler2D lut, vec3 c) {
+    float blueColor = c.b * 63.0;
+    vec2 quad1;
+    quad1.y = floor(floor(blueColor) / 8.0);
+    quad1.x = floor(blueColor) - (quad1.y * 8.0);
+    vec2 quad2;
+    quad2.y = floor(ceil(blueColor) / 8.0);
+    quad2.x = ceil(blueColor) - (quad2.y * 8.0);
+    vec2 texPos1 = quad1 / 8.0 + 0.5 / 512.0 + ((1.0 / 8.0 - 1.0 / 512.0) * c.rg);
+    vec2 texPos2 = quad2 / 8.0 + 0.5 / 512.0 + ((1.0 / 8.0 - 1.0 / 512.0) * c.rg);
+    return mix(texture(lut, texPos1).rgb, texture(lut, texPos2).rgb, fract(blueColor));
+}
+
+void main() {
+    vec4 iColor = texture(uSrc, vTex);
+    vec3 meanColor = texture(uMean, vTex).rgb;
+    vec3 diffC = (iColor.rgb - meanColor) * 7.07;
+    vec3 varColor = min(diffC * diffC, vec3(1.0));
+    vec3 color = iColor.rgb;
+
+    if (uBlurAlpha > 0.0) {
+        float theta = 0.1;
+        float p = clamp((min(iColor.r, meanColor.r - 0.1) - 0.2) * 4.0, 0.0, 1.0);
+        float meanVar = (varColor.r + varColor.g + varColor.b) / 3.0;
+        float kMin = (1.0 - meanVar / (meanVar + theta)) * p * uBlurAlpha;
+        kMin = clamp(kMin, 0.0, 1.0);
+        vec3 resultColor = mix(iColor.rgb, meanColor, kMin);
+
+        vec3 sum = 0.25 * iColor.rgb;
+        sum += 0.125 * texture(uSrc, vTex + vec2(-uTexel.x, 0.0)).rgb;
+        sum += 0.125 * texture(uSrc, vTex + vec2(uTexel.x, 0.0)).rgb;
+        sum += 0.125 * texture(uSrc, vTex + vec2(0.0, -uTexel.y)).rgb;
+        sum += 0.125 * texture(uSrc, vTex + vec2(0.0, uTexel.y)).rgb;
+        sum += 0.0625 * texture(uSrc, vTex + uTexel).rgb;
+        sum += 0.0625 * texture(uSrc, vTex - uTexel).rgb;
+        sum += 0.0625 * texture(uSrc, vTex + vec2(-uTexel.x, uTexel.y)).rgb;
+        sum += 0.0625 * texture(uSrc, vTex + vec2(uTexel.x, -uTexel.y)).rgb;
+
+        vec3 hPass = iColor.rgb - sum;
+        color = resultColor + uSharpen * hPass * 2.0;
+    }
+
+    if (uWhiten > 0.0) {
+        // Whitening is skin-only. GPUPixel grades the whole frame, which
+        // washed walls and trees toward white and fringed the beard line.
+        // Two gates multiply: the per-pixel skin mask (personal chroma,
+        // blurred) keeps the grade off the background and hair entirely,
+        // and the tone-relative guard cuts it on anything clearly darker
+        // than the skin around it — brows, beard, hairline — so the line
+        // where the face ends is the real luma boundary, with soft falloff.
+        float yIn = dot(color, LUMA);
+        float guard;
+        float skinW;
+        // Hair confidence from the semantic model, 0 (none) without it —
+        // multiplied into the final weight below, on top of whichever gate
+        // sets guard/skinW. Real per-pixel hair labels are what plain colour
+        // heuristics cannot derive: a thin wisp against a bright wall is
+        // indistinguishable from skin by colour alone.
+        float hairW = 0.0;
+        vec4 tone = texture(uTone, vTex);
+        // Darkness guard relative to the local (blurred) skin tone, shared by
+        // every branch below — independent of where skinW/hairW come from.
+        // uHasTone (not a bare tone.r check) gates the tone-relative formula:
+        // when the tone map isn't built this frame, uTone is bound to a 1×1
+        // white dummy, whose tone.r/.g would otherwise look "confident" and
+        // silently swap in the wrong band. Inside the loose under/above-eye
+        // ellipse the band drops: lids and under-eye are skin but read
+        // darker than the cheeks the tone map averages over, so the plain
+        // band blacked them out next to whitened cheeks. Brows sit far
+        // enough below even the relaxed floor that they stay excluded — this
+        // only widens who counts as "skin enough", it never disables the guard.
+        float eyeArea = glamEyeArea();
+        float loEdge = mix(0.44, 0.22, eyeArea);
+        float hiEdge = mix(0.66, 0.42, eyeArea);
+        guard = uHasTone > 0.5
+            ? (tone.r > 0.05
+                ? smoothstep(loEdge, hiEdge, yIn / max(tone.g / tone.r, 1e-3))
+                : smoothstep(0.22, 0.42, yIn))
+            : smoothstep(0.22, 0.42, yIn);
+        // Same-frame fallback confidence first, always — it is computed from
+        // the frame being drawn, so it can never trail a moving face. The
+        // semantic labels below blend OVER it by uSemTrust, never replace it
+        // outright: an async mask used as an absolute positional gate is
+        // exactly what printed a whitened ghost behind the head in motion.
+        // conf = skin confidence 0..1, bodyW = body-fade factor; kept apart
+        // so the no-mask path (glam-only sliders, no face yet) is not killed
+        // by a zero body fade.
+        float conf;
+        float bodyW;
+        if (uHasTone > 0.5) {
+            // Steeper curve than a plain ×1.25 scale: a confident mask value
+            // (lit cheek) still reaches full weight, but a weak/ambiguous one
+            // (thin hair wisp blended with a bright wall) is pushed toward 0
+            // instead of scaled up into "whiten it a bit" territory.
+            float maskRaw = texture(uSkinMask, vTex).r;
+            conf = smoothstep(0.35, 0.80, maskRaw);
+            bodyW = uGlamBody;
+        } else {
+            // No mask this frame (glam-only sliders): GPUPixel's own cheap
+            // red-channel skin estimate plus a darkness floor — background
+            // greens/blues fail the estimate and keep their colour.
+            conf = clamp((min(iColor.r, meanColor.r - 0.1) - 0.2) * 4.0, 0.0, 1.0);
+            bodyW = 1.0;
+        }
+        if (uHasSem > 0.5) {
+            // Real labels: r = skin (face-skin + body-skin), g = hair —
+            // what colour heuristics cannot derive (a wisp over a bright
+            // wall). Weighted by uSemTrust: full strength on a still face,
+            // gone mid-movement so the stale mask never paints a print.
+            vec2 sem = texture(uSemMask, vTex).rg;
+            // Eroded skin label: the 256-res mask is bilinear-upscaled, so
+            // the beard line / hairline is a mixed band (~0.3–0.6) several
+            // full-res pixels wide. Requiring near-full confidence pulls the
+            // whitening a couple of pixels INSIDE true skin instead of
+            // bleaching the boundary hairs white.
+            float semSkin = smoothstep(0.45, 0.85, sem.r);
+            conf = mix(conf, semSkin, uSemTrust);
+            bodyW = mix(bodyW, uGlamBody, uSemTrust);
+            // Dilated hair label: even partial hair confidence (a wisp, the
+            // moustache line, the beard edge) fully protects the pixel —
+            // whitening has nothing to gain on a hair anyway.
+            hairW = smoothstep(0.06, 0.40, sem.g) * uSemTrust;
+        }
+        // Fine-strand protect, every path: an individual hair (brow strand,
+        // moustache line, stubble, lash) is high-variance against the box
+        // mean, while real lit skin at that variance always carries near-full
+        // confidence. The semantic model is too coarse (256px) to resolve
+        // single strands, so without this cut they inherit the surrounding
+        // "skin" label and bleach white.
+        float meanVarW = (varColor.r + varColor.g + varColor.b) / 3.0;
+        conf *= 1.0 - smoothstep(0.09, 0.30, meanVarW) * (1.0 - smoothstep(0.60, 0.88, conf));
+        skinW = conf * bodyW;
+        vec3 preWhiten = color;
+        vec3 colorEPM = color;
+        color = clamp((colorEPM - vec3(levelBlack)) * levelRangeInv, 0.0, 1.0);
+        vec3 texel = vec3(texture(uLutGray, vec2(color.r, 0.5)).r,
+                          texture(uLutGray, vec2(color.g, 0.5)).g,
+                          texture(uLutGray, vec2(color.b, 0.5)).b);
+        texel = mix(color, texel, 0.5);
+        texel = mix(colorEPM, texel, alpha);
+
+        texel = clamp(texel, 0.0, 1.0);
+        vec3 colorOrigin = lut4(uLutOrigin, texel);
+        texel = mix(colorOrigin, color, alpha);
+
+        texel = clamp(texel, 0.0, 1.0);
+        color = clamp(lut4(uLutSkin, texel), 0.0, 1.0);
+
+        vec3 colorCustom = lut8(uLutCustom, color);
+        color = mix(color, colorCustom, uWhiten);
+        color = mix(preWhiten, color, guard * skinW * (1.0 - hairW));
+    }
+
+    o = vec4(clamp(color, 0.0, 1.0), iColor.a);
+}
+"""
+
+    /**
      * Prepares the frame for the portrait blur: person knocked out, colour
      * premultiplied by the background weight (weight kept in alpha). Blurring
      * this instead of the raw frame is what removes the colour halo the
@@ -113,11 +380,31 @@ uniform float uMix;
 uniform int uFlipNext;
 in vec2 vTex;
 out vec4 o;
+    void main() {
+        vec2 n = uFlipNext == 1 ? vec2(vTex.x, 1.0 - vTex.y) : vTex;
+        float a = texture(uPrev, vTex).r;
+        float b = texture(uNext, n).r;
+        o = vec4(vec3(mix(a, b, uMix)), 1.0);
+    }
+    """
+
+    /**
+     * Two-channel version of [FRAG_MIX] for the semantic (skin, hair) mask:
+     * same temporal blend, one RG8 target instead of two R8 passes.
+     */
+    const val FRAG_MIX2 = """#version 300 es
+precision mediump float;
+uniform sampler2D uPrev;
+uniform sampler2D uNext;
+uniform float uMix;
+uniform int uFlipNext;
+in vec2 vTex;
+out vec4 o;
 void main() {
     vec2 n = uFlipNext == 1 ? vec2(vTex.x, 1.0 - vTex.y) : vTex;
-    float a = texture(uPrev, vTex).r;
-    float b = texture(uNext, n).r;
-    o = vec4(vec3(mix(a, b, uMix)), 1.0);
+    vec2 a = texture(uPrev, vTex).rg;
+    vec2 b = texture(uNext, n).rg;
+    o = vec4(mix(a, b, uMix), 0.0, 1.0);
 }
 """
 
@@ -204,6 +491,14 @@ uniform sampler2D uSeg;
 uniform sampler2D uBg;
 uniform sampler2D uSkinMask;
 uniform sampler2D uTone;
+// Same semantic (skin, hair) confidence as the glam pass — see FRAG_GLAM.
+// Only the hair channel is used here, to keep the in-house brighteners off
+// real hair the same way glam's own gate does. uSemTrust fades it with face
+// motion since the shown round: a stale hair label over skin that has moved
+// into its place read as a dark shadow trailing the head.
+uniform sampler2D uSemMask;
+uniform float uHasSem;
+uniform float uSemTrust;
 uniform vec2 uSize;
 
 uniform float uSmoothAmt;
@@ -220,6 +515,18 @@ uniform float uFaceContrast;
 uniform float uBodyFade;
 uniform float uEven;
 uniform float uLips;
+// Glam (GPUPixel stage, run before this pass) already brightened cheeks more
+// than the shadowed under-eye it correctly excludes — see shader-eye — so by
+// the time this pass runs, uSrc's cheeks sit above the pre-glam tone map this
+// evenness fix was keyed to. 1 + 0.30 × glam approximates how much the local
+// reference should rise to track that, so the gap it measures (and lifts)
+// stays correct instead of under-firing post-glam. 1 (no-op) when glam is off.
+uniform float uGlamGain;
+// Scene-adaptive low-light assist, 0..1 (eased on the CPU from the mean luma
+// of the analysis readback). Applied to the whole frame, not just skin: the
+// ask is "see the person in a dim room", not "glow the face against a black
+// background". Kept gentle and luma-shaped so it never clips or flattens.
+uniform float uLowLift;
 
 uniform int uFaceCount;
 uniform vec4 uFace[3];
@@ -368,53 +675,115 @@ void main() {
         // The mask is low-res and blurred, so every adjustment below varies
         // smoothly across the face: no per-pixel on/off edges to posterize.
         float skin = texture(uSkinMask, uv).r * clamp(uBodyFade, 0.0, 1.0);
+        vec4 tone = texture(uTone, uv);
+        // Hair guard for the brightening terms: beard, moustache, brows and
+        // hairline are far darker than the blurred skin tone around them
+        // (rel below ~0.4), while shadowed under/over-eye skin sits higher
+        // and keeps its lift. The chroma skin mask alone lets brown facial
+        // hair through, which whitened beards grey. 1 until the tone map is
+        // ready so the first frames match the old behaviour.
+        float liftGuard = 1.0;
+        if (tone.r > 0.04) {
+            float relG = dot(sm, LUMA) / max(tone.g / tone.r, 1e-3);
+            liftGuard = smoothstep(0.34, 0.58, relG);
+        }
+        // Real hair label, when the semantic model is present: tightens the
+        // same boundary the tone-relative test above only approximates by
+        // colour, so brighteners stay off hair at the actual edge instead of
+        // wherever the luma heuristic happened to read "dark enough".
+        // Faded by uSemTrust — a stale label must never darken skin that
+        // moved into the old hair position (the trailing-shadow report).
+        // Dilated curve (not the raw label): the 256-res mask upscales to a
+        // mixed band at the beard line / hairline, so even partial hair
+        // confidence must count as hair — otherwise the transition pixels
+        // get half the lift and read as a bright fringe along the boundary.
+        if (uHasSem > 0.5) {
+            float hairW = smoothstep(0.06, 0.40, texture(uSemMask, uv).g);
+            liftGuard *= 1.0 - hairW * uSemTrust;
+        }
         vec3 hp = src - sm;
-        // Stronger smooth curve (up to ~1.55 mix) while restoring fine high-pass
-        // so 100% Face Smooth is clear, not wax.
-        float smAmt = min(1.0, uSmoothAmt * 1.55);
+        // Smooth curve capped lower (~1.3 mix) with more fine high-pass
+        // restored: 100% Face Smooth stays skin, not wax, and the face keeps
+        // its structure instead of reading flattened/distorted.
+        float smAmt = min(1.0, uSmoothAmt * 1.30);
         col = mix(src, sm, smAmt * skin);
-        col += hp * ((0.30 - 0.14 * uSmoothAmt) * skin);
+        col += hp * ((0.34 - 0.14 * uSmoothAmt) * skin);
         // Clarity: restores fine texture on skin only, so walls and clothes
         // never get sharpened.
         col += hp * (uSharpen * 0.60 * skin);
-        // Brightness: luminous midtone lift.
+        // Soft under/above-eye zone from the eye landmarks (same loose-ellipse
+        // pattern as the mouth area for lips). Used twice below: it keeps the
+        // blemish pass off the lashes, and lets evenness dig deeper so dark
+        // circles and shadowed lids meet the cheeks instead of reading black
+        // next to whitened skin. Zero with no face tracked.
+        float eyeArea = 0.0;
+        for (int i = 0; i < 3; i++) {
+            if (i >= uFaceCount) break;
+            float ie = distance(uEyeL[i] * asp(), uEyeR[i] * asp());
+            // Taller than wide on purpose (0.80 vertical): the upper lid and its
+        // crease sit ~0.3–0.5 inter-eye above the eye centre, which the old
+        // 0.55 radius barely grazed — the crease kept the strict darkness
+        // band and read black next to whitened cheeks.
+        vec2 er2 = max(vec2(ie * 0.70, ie * 0.80), vec2(1e-4));
+            vec2 dl = (uv - uEyeL[i]) * asp() / er2;
+            vec2 dr = (uv - uEyeR[i]) * asp() / er2;
+            eyeArea = max(eyeArea, 1.0 - smoothstep(0.55, 1.15, min(length(dl), length(dr))));
+        }
+        // Marks: a distinct dark spot the edge-preserving bilateral kept
+        // (mole, acne, scar) reads clearly darker than the smoothed layer
+        // while the smoothed layer itself still reads as skin, so pulling it
+        // to the smoothed colour conceals it. Large dark features (beard,
+        // brows, nostrils) have a dark smoothed layer too and fall out via
+        // liftGuard; the eye zone is excluded so lashes and eyeliner stay.
+        float spotW = smoothstep(0.035, 0.11, dot(sm, LUMA) - dot(src, LUMA))
+                    * skin * liftGuard * min(1.0, uSmoothAmt * 1.4)
+                    * (1.0 - 0.75 * eyeArea);
+        col = mix(col, sm, spotW * 0.85);
+        // Brightness: luminous midtone lift. Skin only, never facial hair.
         float yB = dot(col, LUMA);
         float brightLift = uBrightness * 0.26 * smoothstep(0.10, 0.50, yB) * (1.0 - smoothstep(0.70, 0.96, yB));
-        col = liftLuma(col, brightLift * skin);
+        col = liftLuma(col, brightLift * skin * liftGuard);
         // Lightening: fairer, even complexion. Peaks in the lower midtones so
         // shadowed skin (under/over eye) is lifted more than cheeks, but it
         // tapers to zero in deep shadow so eyes, brows and beard keep depth.
         float yL = dot(col, LUMA);
         float lightLift = uLightening * 0.28 * smoothstep(0.12, 0.38, yL) * (1.0 - smoothstep(0.60, 0.92, yL));
-        col = liftLuma(col, lightLift * skin);
+        col = liftLuma(col, lightLift * skin * liftGuard);
         // Evenness: skin darker than the skin around it (under-eye circles,
         // upper lid, under-brow shadow) is lifted toward that local tone and
         // its brown/purple cast pulled toward local skin colour. Same-frame,
         // no landmarks, so it cannot trail motion. Local shading that matches
         // its neighbours (jaw, nose, neck) is left alone.
-        vec4 tone = texture(uTone, uv);
         if (uEven > 0.0 && tone.r > 0.04) {
-            float localY = tone.g / tone.r;
+            // Glam-adjusted local reference: the tone map was built pre-glam,
+            // but ys below is read from the post-glam frame, so the raw
+            // comparison drifts low the moment glam is on (see uGlamGain
+            // above). Chroma pull keeps the true hue target, unscaled.
+            float localY = (tone.g / tone.r) * uGlamGain;
             vec2 localC = tone.ba / tone.r;
             // Raw (pre-lift) smoothed luma vs raw local skin luma.
             float ys = dot(sm, LUMA);
             float rel = ys / max(localY, 1e-3);
-            // Wide, smooth gate: pupils, lashes, brows, beard (rel below ~0.4)
-            // untouched; lid / under-brow / under-eye (rel 0.55..0.95) full.
-            float gate = smoothstep(0.38, 0.72, rel);
+            // Wide, smooth gate: pupils, lashes, brows, beard (rel below ~0.3)
+            // untouched; lid / under-brow / under-eye full. Inside the eye
+            // zone the gate reaches deeper so true dark circles count too.
+            float gate = max(smoothstep(0.30, 0.66, rel),
+                             eyeArea * smoothstep(0.18, 0.42, rel));
             // Lids and under-brow skin is often weak in the per-pixel mask
             // (shadow shifts its colour); the blurred map says it sits inside
             // skin, so it counts here too.
             float area = max(skin, smoothstep(0.30, 0.65, tone.r) * clamp(uBodyFade, 0.0, 1.0));
-            float dy = clamp(localY - ys, 0.0, 0.50) * uEven * area * gate;
+            float dy = clamp(localY - ys, 0.0, 0.50) * uEven * area * gate * (1.0 + 0.85 * eyeArea);
             col = liftLuma(col, dy);
-            float k = clamp(dy * 4.0, 0.0, 0.6);
+            // Chroma pull toward local skin removes the brown/purple cast of
+            // circles; allowed a little further inside the eye zone.
+            float k = clamp(dy * 4.0, 0.0, 0.6 + 0.15 * eyeArea);
             col = mix(col, ycbcrToRgb(dot(col, LUMA), localC), k);
         }
         // Legacy whiten (Create presets) — milder than lightening.
         float y0 = dot(col, LUMA);
         float lift = uWhiten * 0.18 * smoothstep(0.12, 0.48, y0) * (1.0 - smoothstep(0.70, 0.96, y0));
-        col = liftLuma(col, lift * skin);
+        col = liftLuma(col, lift * skin * liftGuard);
         // Redness: pull Cr toward neutral on skin (not green push / full desat).
         float yR = dot(col, LUMA);
         float cr = 0.713 * (col.r - yR) + 0.5;
@@ -427,7 +796,7 @@ void main() {
                     * (1.0 - smoothstep(0.78, 0.98, yP)) * (1.0 - smoothstep(0.62, 0.72, crP));
         col += vec3(0.045, 0.018, 0.022) * pinkW;
         float lum = dot(col, LUMA);
-        col += skin * uGlow * 0.14 * smoothstep(0.45, 0.88, lum) * (1.0 - smoothstep(0.88, 1.0, lum))
+        col += skin * liftGuard * uGlow * 0.14 * smoothstep(0.45, 0.88, lum) * (1.0 - smoothstep(0.88, 1.0, lum))
              * vec3(1.0, 0.94, 0.88);
         // Skin contrast: gentle S-curve, capped so 100% never crushes shadows.
         if (uFaceContrast > 0.0) {
@@ -451,9 +820,12 @@ void main() {
             float crS = 0.713 * (src.r - yS) + 0.5;
             float localCr = tone.a / tone.r;
             float localY = tone.g / tone.r;
-            // Redder than skin; not the dark mouth interior / beard; not teeth.
+            // Redder than skin; not the dark mouth interior / beard; not teeth
+            // (teeth fail the redness test). The luma floor sits low enough
+            // that the naturally darker upper lip qualifies — the old 0.35
+            // floor tinted only the bright lower lip.
             float lipColor = smoothstep(0.010, 0.040, crS - localCr)
-                           * smoothstep(0.35, 0.60, yS / max(localY, 1e-3));
+                           * smoothstep(0.16, 0.42, yS / max(localY, 1e-3));
             float lipW = lipColor * mouthArea * uLips;
             if (lipW > 0.0) {
                 float yL = dot(col, LUMA);
@@ -487,6 +859,18 @@ void main() {
             bg *= 1.0 - 0.22 * sh;
         }
         col = mix(bg, col, a);
+    }
+
+    // ── low light ───────────────────────────────────────────────────────────
+    // Gentle toe/midtone lift when the scene itself is dark. Shaped to fade
+    // out by ~0.7 luma so highlights never clip, and purely luma-based (no
+    // warp, no per-face term) so the face cannot distort. A touch of
+    // saturation rides along — lifted shadows read grey without it.
+    if (uLowLift > 0.0) {
+        float yl = dot(col, LUMA);
+        float lift = uLowLift * 0.14 * smoothstep(0.02, 0.30, yl) * (1.0 - smoothstep(0.45, 0.75, yl));
+        col = liftLuma(col, lift);
+        col = mix(vec3(dot(col, LUMA)), col, 1.0 + uLowLift * 0.08);
     }
 
     // ── grade ───────────────────────────────────────────────────────────────

@@ -70,10 +70,6 @@ fun LensTray(
     modifier: Modifier = Modifier,
     compact: Boolean = false,
     initial: LensCatalog.Category = LensCatalog.Category.Looks,
-    // The live room shows beauty controls only: mid-broadcast look/background/
-    // mask swaps are jarring for viewers, so the other category chips are
-    // hidden and the tray stays pinned to Beauty.
-    beautyOnly: Boolean = false,
 ) {
     val state by controller.state.collectAsState()
     var cat by remember { mutableStateOf(initial) }
@@ -92,16 +88,14 @@ fun LensTray(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CatChip(copy.t(Copy.CreateBeauty), cat == LensCatalog.Category.Beauty) { cat = LensCatalog.Category.Beauty }
-            if (!beautyOnly) {
-                CatChip(copy.t(Copy.CreateLooks), cat == LensCatalog.Category.Looks) { cat = LensCatalog.Category.Looks }
-                if (controller.caps.background) {
-                    CatChip(copy.t(Copy.CreateBackground), cat == LensCatalog.Category.Background) {
-                        cat = LensCatalog.Category.Background
-                    }
+            CatChip(copy.t(Copy.CreateLooks), cat == LensCatalog.Category.Looks) { cat = LensCatalog.Category.Looks }
+            if (controller.caps.background) {
+                CatChip(copy.t(Copy.CreateBackground), cat == LensCatalog.Category.Background) {
+                    cat = LensCatalog.Category.Background
                 }
-                if (controller.caps.masks) {
-                    CatChip(copy.t(Copy.CreateMasks), cat == LensCatalog.Category.Masks) { cat = LensCatalog.Category.Masks }
-                }
+            }
+            if (controller.caps.masks) {
+                CatChip(copy.t(Copy.CreateMasks), cat == LensCatalog.Category.Masks) { cat = LensCatalog.Category.Masks }
             }
         }
         Spacer(Modifier.height(rdp(8)))
@@ -275,6 +269,7 @@ private fun pctAtX(x: Float, widthPx: Int, rtl: Boolean): Int {
 }
 
 private fun beautyChannelLabel(ch: BeautyChannel, copy: Copy): String = when (ch) {
+    BeautyChannel.Glam -> copy.t(Copy.CreateBeautyGlam)
     BeautyChannel.Brightness -> copy.t(Copy.CreateBeautyBrightness)
     BeautyChannel.Lightening -> copy.t(Copy.CreateBeautyLightening)
     BeautyChannel.FaceSmooth -> copy.t(Copy.CreateBeautyFaceSmooth)

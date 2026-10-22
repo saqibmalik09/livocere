@@ -671,6 +671,7 @@ class Copy(private val lang: String) {
         const val CreateBackground = "create.background"
         const val CreateMasks = "create.masks"
         const val CreateBeautyAuto = "create.beauty_auto"
+        const val CreateBeautyGlam = "create.beauty_glam"
         const val CreateBeautyBrightness = "create.beauty_brightness"
         const val CreateBeautyLightening = "create.beauty_lightening"
         const val CreateBeautyFaceSmooth = "create.beauty_face_smooth"
@@ -1989,6 +1990,7 @@ private val En = mapOf(
     Copy.CreateBackground to "Background",
     Copy.CreateMasks to "Masks",
     Copy.CreateBeautyAuto to "Auto",
+    Copy.CreateBeautyGlam to "Glam",
     Copy.CreateBeautyBrightness to "Brightness",
     Copy.CreateBeautyLightening to "Lightening",
     Copy.CreateBeautyFaceSmooth to "Face Smooth",

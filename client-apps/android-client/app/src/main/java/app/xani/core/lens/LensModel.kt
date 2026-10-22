@@ -21,6 +21,13 @@ import kotlinx.coroutines.flow.StateFlow
  * GPU mask; face ML only anchors eyes/warp and the skin-tone reference.
  */
 data class Beauty(
+    /**
+     * Glam engine strength, 0..1: the GPUPixel-ported stage (variance-guided
+     * smoothing + LUT whitening) that runs on the frame before every other
+     * channel. One slider drives its smoothing and whitening together — the
+     * strong fair "live app" look. 0 skips the stage entirely.
+     */
+    val glam: Float = 0f,
     /** Edge-preserving skin smoothing, 0..1 (Face Smooth). */
     val smooth: Float = 0f,
     /** Legacy midtone lift kept for Create presets; live uses [lightening]. */
@@ -47,15 +54,20 @@ data class Beauty(
     val lips: Float = 0f,
 ) {
     val active: Boolean
-        get() = smooth > 0f || whiten > 0f || sharpen > 0f || eyes > 0f || slim > 0f || glow > 0f ||
+        get() = glam > 0f || smooth > 0f || whiten > 0f || sharpen > 0f || eyes > 0f || slim > 0f || glow > 0f ||
             brightness > 0f || lightening > 0f || redness > 0f || pinkness > 0f || contrast > 0f || lips > 0f
 
-    /** Face ML still runs for tone: it seeds the skin-tone reference and the mouth area for lips. */
+    /**
+     * Face ML still runs for tone: it seeds the skin-tone reference and the
+     * mouth area for lips. Glam alone deliberately does not need it — its
+     * smoothing/whitening is colour-driven, landmark-free.
+     */
     val needsFace: Boolean
         get() = eyes > 0f || slim > 0f || smooth > 0f || whiten > 0f || glow > 0f ||
             brightness > 0f || lightening > 0f || redness > 0f || pinkness > 0f || contrast > 0f || lips > 0f
 
     fun channel(ch: BeautyChannel): Float = when (ch) {
+        BeautyChannel.Glam -> glam
         BeautyChannel.Brightness -> brightness
         BeautyChannel.Lightening -> lightening
         BeautyChannel.FaceSmooth -> smooth
@@ -69,6 +81,7 @@ data class Beauty(
     fun withChannel(ch: BeautyChannel, value: Float): Beauty {
         val v = value.coerceIn(0f, 1f)
         return when (ch) {
+            BeautyChannel.Glam -> copy(glam = v)
             BeautyChannel.Brightness -> copy(brightness = v)
             BeautyChannel.Lightening -> copy(lightening = v)
             BeautyChannel.FaceSmooth -> copy(smooth = v)
@@ -83,16 +96,21 @@ data class Beauty(
     companion object {
         val Off = Beauty()
         /**
-         * Live default: even, fairer whole-body skin with a natural glow.
-         * Clarity/pink/contrast stay moderate so it never reads as a mask.
+         * Live default: the Glam stage carries the strong fair/white look
+         * hosts expect; the in-house channels layer evenness, lips and glow
+         * on top. Clarity/pink/contrast stay moderate so it never reads as
+         * a mask.
          */
         val Auto = Beauty(
+            glam = 0.55f,
             smooth = 0.65f,
             whiten = 0.08f,
             sharpen = 0.12f,
             glow = 0.08f,
-            brightness = 0.42f,
-            lightening = 0.40f,
+            // Slightly below the old 0.42 / 0.40: hosts reported the default
+            // whitening read as too strong (washed, aged) on the viewer side.
+            brightness = 0.32f,
+            lightening = 0.30f,
             redness = 0.18f,
             pinkness = 0.15f,
             contrast = 0f,
@@ -103,6 +121,7 @@ data class Beauty(
 
 /** Live beauty tray channels — UI 0..100 maps to [Beauty] 0..1. */
 enum class BeautyChannel {
+    Glam,
     Brightness,
     Lightening,
     FaceSmooth,
@@ -219,6 +238,13 @@ data class LensCaps(
     val workLongEdge: Int,
     /** Run the ML analysis every Nth frame. */
     val analyzeEvery: Int,
+    /**
+     * Run the semantic (hair/skin) segmenter that gates glam whitening.
+     * Independent, one-round-in-flight, so it never blocks a frame — this
+     * flag exists purely to keep a third ML model off Low-tier chips, which
+     * keep today's colour-heuristic-only glam gates unchanged.
+     */
+    val semantic: Boolean = false,
 ) {
     companion object {
         // analyzeEvery leans on the analyzer's one-round-in-flight guard: a
@@ -228,9 +254,9 @@ data class LensCaps(
         fun forDevice(tier: DeviceClass): LensCaps = when (tier) {
             // Beauty-only no longer pays for contours; every-frame analysis is
             // cheaper than every-2nd-frame with CONTOUR_MODE_ALL.
-            DeviceClass.Low -> LensCaps(background = false, masks = true, workLongEdge = 640, analyzeEvery = 1)
-            DeviceClass.Mid -> LensCaps(background = true, masks = true, workLongEdge = 960, analyzeEvery = 1)
-            DeviceClass.High -> LensCaps(background = true, masks = true, workLongEdge = 1280, analyzeEvery = 1)
+            DeviceClass.Low -> LensCaps(background = false, masks = true, workLongEdge = 640, analyzeEvery = 1, semantic = false)
+            DeviceClass.Mid -> LensCaps(background = true, masks = true, workLongEdge = 960, analyzeEvery = 1, semantic = true)
+            DeviceClass.High -> LensCaps(background = true, masks = true, workLongEdge = 1280, analyzeEvery = 1, semantic = true)
         }
     }
 }

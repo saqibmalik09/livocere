@@ -5,6 +5,7 @@ import android.graphics.Matrix
 import android.opengl.GLES30
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import app.xani.core.debug.AgentDebugLog
 import app.xani.core.device.DeviceClass
 import app.xani.core.isolate.runFeature
@@ -84,6 +85,10 @@ internal class LensRtcProcessor(
     private val dbgPoolDry = AtomicInteger(0)
     private var dbgLastPath = ""
     // #endregion
+    // Capture geometry last logged (w shl 32 | h shl 9 | rot); one line per
+    // change, so a stretched-face report can be matched to the sensor mode
+    // Camera2 actually handed us without any per-frame cost.
+    private var loggedGeometry = -1L
 
     init {
         controller.caps = caps
@@ -223,6 +228,11 @@ internal class LensRtcProcessor(
         // geometry is not something a filter gets to break.
         val work = if (state.identity) 0 else runFeature(0) { pipe.render(src, Portrait) }
         val (w, h) = pipe.workSize(Portrait)
+        val geometry = (tb.width.toLong() shl 32) or (tb.height.toLong() shl 9) or rot.toLong()
+        if (geometry != loggedGeometry) {
+            loggedGeometry = geometry
+            Log.i(TAG, "capture ${tb.width}x${tb.height} rot=$rot front=$front -> ${w}x$h")
+        }
         val slot = nextSlot(w, h)
         if (slot == null) {
             // #region agent log
@@ -280,6 +290,7 @@ internal class LensRtcProcessor(
          * portrait video is what a full-screen live is watched in.
          */
         const val Portrait = 9f / 16f
+        const val TAG = "XaniLens"
     }
 
     fun release() {
