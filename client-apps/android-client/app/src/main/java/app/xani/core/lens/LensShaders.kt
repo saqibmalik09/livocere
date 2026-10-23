@@ -611,6 +611,19 @@ vec3 liftLuma(vec3 c, float dy) {
     return c + dy * (0.45 + 0.55 * c / max(y, 0.20));
 }
 
+// Concealer lift: 85% along the pixel's own colour direction, 15% flat.
+// liftLuma's 45% flat-grey share is invisible on the small global lifts it
+// serves, but the evenness channel applies the LARGEST lift on the face to
+// the most saturated region (brown/purple sockets) — there the flat term
+// desaturated exactly proportionally to the concealing, which is the
+// chalk-white eye patch every report circled. Mostly-multiplicative keeps
+// lifted brown skin reading as brighter skin; the floored denominator still
+// prevents the deep-shadow blow-up the liftLuma comment warns about.
+vec3 liftSkin(vec3 c, float dy) {
+    float y = dot(c, LUMA);
+    return c + dy * (0.15 + 0.85 * c / max(y, 0.15));
+}
+
 vec3 ycbcrToRgb(float y, vec2 cbcr) {
     float cb = cbcr.x - 0.5;
     float cr = cbcr.y - 0.5;
@@ -799,18 +812,29 @@ void main() {
             // this is what actually conceals a mark instead of dimming it a
             // little. Bounded: the lift still cannot exceed the gap to tone.
             float markW = smoothstep(0.55, 0.72, rel) * (1.0 - smoothstep(0.90, 0.97, rel));
-            // Eye-zone boost raised again (1.3): dark circles and the
-            // under-brow/lid shadow need a real concealer-grade pull toward
-            // the local tone — the guard relaxes alone only let other
-            // channels in partially and the sockets still read ignored.
-            float dy = clamp(localY - ys, 0.0, 0.50) * uEven * area * gate
-                     * (1.0 + 1.3 * eyeArea) * (1.0 + 0.8 * markW);
-            col = liftLuma(col, dy);
-            // Chroma pull toward local skin removes the brown/purple cast of
-            // circles; allowed a little further inside the eye zone.
-            // Deeper chroma pull in the eye zone: the brown/purple cast is
-            // what reads as "dark circle" even after the luma lift.
-            float k = clamp(dy * 4.0, 0.0, 0.6 + 0.30 * eyeArea);
+            // Concealer-grade magnitude: close a FRACTION of the measured gap,
+            // never all of it. The old form multiplied the gap by stacked
+            // boosts (eye 2.3x, marks 1.8x — up to ~4x combined), so sockets
+            // could be lifted PAST cheek luma: the brighter-than-skin white
+            // patches around the eyes in the reports. The gap itself is also
+            // capped at a realistic dark-circle depth (0.18) so a mis-read —
+            // beard edge, deep shadow against a bright cheek sample — cannot
+            // request a huge lift. A concealed socket always lands slightly
+            // deeper than cheek, which is what real skin looks like.
+            float gap = clamp(localY - ys, 0.0, 0.18);
+            float closure = min(uEven * (0.55 + 0.75 * eyeArea + 0.45 * markW),
+                                0.60 + 0.15 * eyeArea);
+            float dy = gap * closure * area * gate;
+            // Hue-preserving lift: lifted brown skin reads as brighter skin,
+            // not grey (see liftSkin vs liftLuma).
+            col = liftSkin(col, dy);
+            // Cast correction, not colour replacement: the old weight reached
+            // 0.9, repainting the socket with the blurred tone-map colour —
+            // which near the eyes is contaminated by sclera/background at the
+            // map's low resolution. That repaint was the pale wash. Bounded
+            // low it still neutralises the brown/purple circle cast, because
+            // the cast is a small chroma offset, not a different colour.
+            float k = min(dy * 2.0, 0.30 + 0.10 * eyeArea);
             col = mix(col, ycbcrToRgb(dot(col, LUMA), localC), k);
         }
         // Legacy whiten (Create presets) — milder than lightening.
