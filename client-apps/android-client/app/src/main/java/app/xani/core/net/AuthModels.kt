@@ -380,7 +380,7 @@ data class AccountDeletion(
         fun from(json: JSONObject) = AccountDeletion(
             pending = json.bool("pending"),
             purgeAt = json.epoch("purge_at"),
-            graceHours = json.int("grace_hours", 24),
+            graceHours = json.int("grace_hours", 48),
         )
     }
 }

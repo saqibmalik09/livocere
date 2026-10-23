@@ -2214,13 +2214,13 @@ private val En = mapOf(
         "Your profile, posts, followers, messages and balance will be closed and will " +
         "no longer be visible to anyone.",
     Copy.DeleteAccountRecoverNote to
-        "Your account will be deleted after 24 hours. You will be signed out now. If you " +
-        "change your mind, just log back in within 24 hours and your account will be kept.",
+        "Your account will be deleted after 48 hours. You will be signed out now. If you " +
+        "change your mind, just log back in within 48 hours and your account will be kept.",
     Copy.DeleteAccountConfirmLabel to "I understand my account will be deleted",
     Copy.DeleteAccountCta to "Delete my account",
     Copy.DeleteAccountCancel to "Keep my account",
     Copy.DeleteAccountDone to
-        "Your account will be deleted after 24 hours. Log back in within 24 hours to keep it.",
+        "Your account will be deleted after 48 hours. Log back in within 48 hours to keep it.",
     Copy.ProfileTopSenders to "Top Senders",
     Copy.ProfileTopRecipients to "Top Recipients",
     Copy.ProfileGifts to "Gifts",
@@ -2913,13 +2913,13 @@ private val Ar = mapOf(
     Copy.DeleteAccountBody to
         "سيتم إغلاق ملفك الشخصي ومنشوراتك ومتابعيك ورسائلك ورصيدك ولن يعود أحد قادراً على رؤيتها.",
     Copy.DeleteAccountRecoverNote to
-        "سيتم حذف حسابك بعد ٢٤ ساعة. سيتم تسجيل خروجك الآن. إذا غيرت رأيك، سجّل الدخول مرة " +
-        "أخرى خلال ٢٤ ساعة وسيتم الاحتفاظ بحسابك.",
+        "سيتم حذف حسابك بعد ٤٨ ساعة. سيتم تسجيل خروجك الآن. إذا غيرت رأيك، سجّل الدخول مرة " +
+        "أخرى خلال ٤٨ ساعة وسيتم الاحتفاظ بحسابك.",
     Copy.DeleteAccountConfirmLabel to "أفهم أن حسابي سيتم حذفه",
     Copy.DeleteAccountCta to "حذف حسابي",
     Copy.DeleteAccountCancel to "الاحتفاظ بحسابي",
     Copy.DeleteAccountDone to
-        "سيتم حذف حسابك بعد ٢٤ ساعة. سجّل الدخول خلال ٢٤ ساعة للاحتفاظ به.",
+        "سيتم حذف حسابك بعد ٤٨ ساعة. سجّل الدخول خلال ٤٨ ساعة للاحتفاظ به.",
     Copy.ProfileEditTitle to "تعديل الملف",
     Copy.ProfileChangePhoto to "تغيير الصورة",
     Copy.ProfileNameLabel to "الاسم",
@@ -3405,13 +3405,13 @@ private val Bn = mapOf(
     Copy.DeleteAccountBody to
         "আপনার প্রোফাইল, পোস্ট, ফলোয়ার, মেসেজ ও ব্যালেন্স বন্ধ হয়ে যাবে এবং কেউ আর দেখতে পাবে না।",
     Copy.DeleteAccountRecoverNote to
-        "২৪ ঘণ্টা পর আপনার অ্যাকাউন্ট ডিলিট হবে। এখনই আপনাকে লগ আউট করা হবে। মত পরিবর্তন হলে " +
-        "২৪ ঘণ্টার মধ্যে আবার লগ ইন করুন, অ্যাকাউন্ট থেকে যাবে।",
+        "৪৮ ঘণ্টা পর আপনার অ্যাকাউন্ট ডিলিট হবে। এখনই আপনাকে লগ আউট করা হবে। মত পরিবর্তন হলে " +
+        "৪৮ ঘণ্টার মধ্যে আবার লগ ইন করুন, অ্যাকাউন্ট থেকে যাবে।",
     Copy.DeleteAccountConfirmLabel to "আমি বুঝেছি আমার অ্যাকাউন্ট ডিলিট হবে",
     Copy.DeleteAccountCta to "আমার অ্যাকাউন্ট ডিলিট করুন",
     Copy.DeleteAccountCancel to "অ্যাকাউন্ট রেখে দিন",
     Copy.DeleteAccountDone to
-        "২৪ ঘণ্টা পর আপনার অ্যাকাউন্ট ডিলিট হবে। রাখতে চাইলে ২৪ ঘণ্টার মধ্যে আবার লগ ইন করুন।",
+        "৪৮ ঘণ্টা পর আপনার অ্যাকাউন্ট ডিলিট হবে। রাখতে চাইলে ৪৮ ঘণ্টার মধ্যে আবার লগ ইন করুন।",
     Copy.ProfileEditTitle to "প্রোফাইল এডিট",
     Copy.ProfileChangePhoto to "ছবি বদলান",
     Copy.ProfileNameLabel to "নাম",
@@ -3898,13 +3898,13 @@ private val Fil = mapOf(
         "Isasara ang profile, posts, followers, mensahe at balanse mo at hindi na " +
         "makikita ninuman.",
     Copy.DeleteAccountRecoverNote to
-        "Ide-delete ang account mo pagkatapos ng 24 oras. Mala-log out ka ngayon. Kung " +
-        "magbago ang isip mo, mag-log in lang muli sa loob ng 24 oras at mananatili ang account mo.",
+        "Ide-delete ang account mo pagkatapos ng 48 oras. Mala-log out ka ngayon. Kung " +
+        "magbago ang isip mo, mag-log in lang muli sa loob ng 48 oras at mananatili ang account mo.",
     Copy.DeleteAccountConfirmLabel to "Naiintindihan ko na ide-delete ang account ko",
     Copy.DeleteAccountCta to "I-delete ang account ko",
     Copy.DeleteAccountCancel to "Itago ang account ko",
     Copy.DeleteAccountDone to
-        "Ide-delete ang account mo pagkatapos ng 24 oras. Mag-log in sa loob ng 24 oras para itago ito.",
+        "Ide-delete ang account mo pagkatapos ng 48 oras. Mag-log in sa loob ng 48 oras para itago ito.",
     Copy.ProfileEditTitle to "I-edit ang profile",
     Copy.ProfileChangePhoto to "Palitan ang larawan",
     Copy.ProfileNameLabel to "Pangalan",
