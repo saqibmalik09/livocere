@@ -615,6 +615,10 @@ private class Camera2Session : VideoRecorder {
     private var reopens = 0
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    // Engine delivered no frames on this device: later opens in this session
+    // preview raw (camera straight to the TextureView, beauty/looks off).
+    private var engineBroken = false
+
     fun open(context: Context, view: TextureView, front: Boolean, lens: LensController? = null, mirror: Boolean = true) {
         val mgr = context.getSystemService(CameraManager::class.java) ?: return
         val id = pick(mgr, front) ?: return
@@ -718,19 +722,25 @@ private class Camera2Session : VideoRecorder {
                 }
             }, h)
         }
-        // Snap fallback watchdog. The tuned-request watchdog in startPreview
-        // only proves the HAL is capturing — with Camera Kit in the path the
-        // camera can fill Camera Kit's surface forever while nothing comes out
-        // the other side (GPU too slow, graphics failure), and the viewfinder
-        // stays black. If the engine saw no frame in time, mark Camera Kit
-        // broken and reopen this exact camera on the in-house pipeline.
-        if (snapPipe != null) {
+        // Engine watchdog. The tuned-request watchdog in startPreview only
+        // proves the HAL is capturing — with the engine (or Camera Kit) in the
+        // path the camera can fill an intermediate surface forever while
+        // nothing reaches the screen, and the viewfinder stays black. If the
+        // engine saw no frame in time: Camera Kit active → retry on the
+        // in-house pipeline; already in-house → retry with the raw preview
+        // (beauty off, but a picture). The camera is never left black.
+        if (lensEngine != null) {
             h.postDelayed({
                 if (gen != generation) return@postDelayed
                 val engine = lensEngine
-                if (engine == null || engine.framed || snapPipe == null) return@postDelayed
-                android.util.Log.w("XaniCam", "camera kit delivered no frames in ${SnapFrameWaitMs}ms, in-house fallback")
-                SnapBeauty.broken = true
+                if (engine == null || engine.framed) return@postDelayed
+                if (snapPipe != null) {
+                    android.util.Log.w("XaniCam", "camera kit delivered no frames in ${SnapFrameWaitMs}ms, in-house fallback")
+                    SnapBeauty.broken = true
+                } else {
+                    android.util.Log.w("XaniCam", "lens engine received no frames in ${SnapFrameWaitMs}ms, raw fallback")
+                    engineBroken = true
+                }
                 scheduleReopen(gen)
             }, SnapFrameWaitMs)
         }
@@ -774,7 +784,7 @@ private class Camera2Session : VideoRecorder {
         rot: Int,
         lens: LensController?,
     ): Surface? {
-        if (lens != null) {
+        if (lens != null && !engineBroken) {
             val caps = LensCaps.forDevice(DeviceClass.read(context.applicationContext))
             lens.caps = caps
             // Snap Camera Kit sits between the camera and the engine when the

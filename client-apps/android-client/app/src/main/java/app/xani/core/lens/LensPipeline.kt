@@ -308,28 +308,46 @@ internal class LensPipeline(
      * where nobody is watching frames yet.
      */
     fun prewarm(aspect: Float) {
-        runFeature(Unit) { oes() }
-        runFeature(Unit) { twoD() }
-        runFeature(Unit) { beautyProg() }
-        runFeature(Unit) { bilateral() }
-        runFeature(Unit) { blur() }
-        runFeature(Unit) { mix() }
-        runFeature(Unit) { skinProg() }
-        runFeature(Unit) { sticker() }
-        runFeature(Unit) { bgPrep() }
-        runFeature(Unit) { boxMean() }
-        runFeature(Unit) { glamProg() }
-        runFeature(Unit) { mix2() }
+        for (step in prewarmSteps(aspect)) runFeature(Unit) { step() }
+    }
+
+    /**
+     * The same prewarm as individually runnable pieces, cheapest first and the
+     * multi-second ones (MediaPipe model load + GPU delegate build) last.
+     *
+     * Running the whole prewarm as one block on the frame thread holds every
+     * camera frame behind it: on a budget chip (slow shader compiler, memory
+     * pressure) that is a viewfinder that stays black for tens of seconds —
+     * seen live on a Snapdragon 662. Hosts run these one message / one frame
+     * at a time instead, so the passthrough blit (which only needs [oes]) is
+     * on screen within the first frames while the rest compiles in the gaps.
+     * Each getter stays lazy, so a filter tapped mid-warm still works.
+     */
+    fun prewarmSteps(aspect: Float): List<() -> Unit> = buildList {
+        add { oes() }
+        add { twoD() }
+        add { beautyProg() }
+        add { bilateral() }
+        add { blur() }
+        add { mix() }
+        add { skinProg() }
+        add { sticker() }
+        add { bgPrep() }
+        add { boxMean() }
+        add { glamProg() }
+        add { mix2() }
         // LUT PNG decode + upload (~0.5 MB once) behind camera-open, not on
         // the first glam frame mid-broadcast.
-        runFeature(Unit) { ensureLuts() }
-        val (w, h) = workSize(aspect)
-        runFeature(Unit) { ensureTargets(w, h) }
+        add { ensureLuts() }
+        add {
+            val (w, h) = workSize(aspect)
+            ensureTargets(w, h)
+        }
         // Same reasoning as the shaders above: MediaPipe's model load + GPU
         // delegate build is a few hundred ms on a mid chip, paid here behind
         // camera-open instead of on the first frame a face is tracked.
-        runFeature(Unit) { analyzer.prewarmFace() }
-        if (caps.semantic) runFeature(Unit) { analyzer.prewarmSem() }
+        add { analyzer.prewarmFace() }
+        if (caps.semantic) add { analyzer.prewarmSem() }
     }
 
     /**

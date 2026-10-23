@@ -77,6 +77,9 @@ internal class LensRtcProcessor(
     private var yuv: YuvConverter? = null
     private var toI420: Handler? = null
 
+    /** Remaining prewarm pieces, consumed one per captured frame; null = done. */
+    private var warmSteps: ArrayDeque<() -> Unit>? = null
+
     // Output textures, reused frame to frame. A slot stays busy until the
     // encoder releases the wrapped buffer — recycling earlier hands the
     // encoder a texture we are already overwriting.
@@ -212,13 +215,19 @@ internal class LensRtcProcessor(
         if (toI420 == null) toI420 = Handler(looper)
         val pipe = pipeline ?: LensPipeline(app, controller, caps).also {
             pipeline = it
-            // Compile every shader and allocate the render targets now, on the
-            // very first captured frame — the broadcast is still in its connect
-            // phase, so the one-time cost is invisible. Without this the first
-            // filter tap mid-broadcast pays the compiles on this same capture
-            // thread, stalling both the encoder and the host's self-view: the
-            // "phone hangs when I change filters" report.
-            runFeature(Unit) { it.prewarm(Portrait) }
+            // Compile every shader and allocate the render targets during the
+            // broadcast's connect phase — without this the first filter tap
+            // mid-broadcast pays the compiles on this same capture thread,
+            // stalling both the encoder and the host's self-view: the "phone
+            // hangs when I change filters" report. One step per captured frame
+            // (below), never one block: a monolithic prewarm holds every frame
+            // behind it, which on a slow chip is a self-view that stays black
+            // for tens of seconds.
+            warmSteps = ArrayDeque(it.prewarmSteps(Portrait))
+        }
+        warmSteps?.let { steps ->
+            val step = steps.removeFirstOrNull()
+            if (step == null) warmSteps = null else runFeature(Unit) { step() }
         }
         val converter = yuv ?: YuvConverter().also { yuv = it }
         val handler = toI420 ?: Handler(looper).also { toI420 = it }

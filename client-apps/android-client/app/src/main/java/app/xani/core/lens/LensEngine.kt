@@ -146,16 +146,32 @@ internal class LensEngine(
      * targets costs a few hundred ms on a mid chip, and the GL thread is the
      * one that paints: paying it on the user's first filter tap freezes the
      * picture at exactly the moment they are looking for a change.
+     *
+     * One handler message per step, never one block: the GL thread is also the
+     * one that draws camera frames, and a single monolithic prewarm holds the
+     * first frame behind every compile — on a slow chip under memory pressure
+     * that is a black viewfinder for tens of seconds (and the stuck session
+     * gets recycled by the system before it ever shows a frame). Posting each
+     * step separately lets [onFrame] interleave, so the passthrough picture is
+     * up within milliseconds while the pipeline warms in the gaps.
      */
     private fun warm(aspect: Float) {
         handler.post {
             if (released || eglContext == EGL14.EGL_NO_CONTEXT) return@post
-            val anchor = preview?.egl ?: pbuffer
-            if (!EGL14.eglMakeCurrent(display, anchor, anchor, eglContext)) return@post
-            runFeature(Unit) {
-                val pipe = pipeline ?: LensPipeline(app, controller, caps).also { pipeline = it }
-                pipe.prewarm(aspect)
+            val pipe = pipeline ?: LensPipeline(app, controller, caps).also { pipeline = it }
+            val steps = pipe.prewarmSteps(aspect)
+            var next = 0
+            lateinit var step: Runnable
+            step = Runnable {
+                if (released || eglContext == EGL14.EGL_NO_CONTEXT || next >= steps.size) return@Runnable
+                val anchor = preview?.egl ?: record?.egl ?: pbuffer
+                if (!EGL14.eglMakeCurrent(display, anchor, anchor, eglContext)) return@Runnable
+                runFeature(Unit) { steps[next]() }
+                next++
+                if (next < steps.size) handler.post(step)
+                else Log.i(TAG, "prewarm complete (${steps.size} steps)")
             }
+            handler.post(step)
         }
     }
 
