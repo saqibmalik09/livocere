@@ -709,6 +709,26 @@ private class Camera2Session : VideoRecorder {
                 }
             }, h)
         }
+        // Snap fallback watchdog. The tuned-request watchdog in startPreview
+        // only proves the HAL is capturing — with Camera Kit in the path the
+        // camera can fill Camera Kit's surface forever while nothing comes out
+        // the other side (bad token, graphics failure), and the viewfinder
+        // stays black. If the engine saw no frame in time, mark Camera Kit
+        // broken and reopen this exact camera on the in-house pipeline.
+        if (snapPipe != null) {
+            h.postDelayed({
+                if (gen != generation) return@postDelayed
+                val engine = lensEngine
+                if (engine == null || engine.framed || snapPipe == null) return@postDelayed
+                android.util.Log.w("XaniCam", "camera kit delivered no frames in ${SnapFrameWaitMs}ms, in-house fallback")
+                SnapBeauty.broken = true
+                Handler(Looper.getMainLooper()).post {
+                    if (gen != generation) return@post
+                    close()
+                    open(context, view, front, lens)
+                }
+            }, SnapFrameWaitMs)
+        }
     }
 
     /**
@@ -1132,6 +1152,13 @@ private class Camera2Session : VideoRecorder {
     private companion object {
         /** Long enough for a cold HAL to deliver its first frame, short enough to not read as a hang. */
         const val FrameWaitMs = 1500L
+
+        /**
+         * How long Camera Kit gets to deliver its first processed frame before
+         * the camera is reopened on the in-house pipeline. Longer than
+         * [FrameWaitMs]: a fresh session also loads Camera Kit's native engine.
+         */
+        const val SnapFrameWaitMs = 4000L
     }
 }
 

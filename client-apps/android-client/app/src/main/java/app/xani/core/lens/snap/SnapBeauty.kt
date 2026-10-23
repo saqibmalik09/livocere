@@ -9,10 +9,10 @@ import app.xani.core.isolate.runFeature
 import com.snap.camerakit.ImageProcessor
 import com.snap.camerakit.Session
 import com.snap.camerakit.inputFrom
-import com.snap.camerakit.invoke
 import com.snap.camerakit.lenses.LensesComponent
-import com.snap.camerakit.lenses.whenHasFirst
+import com.snap.camerakit.newBuilder
 import com.snap.camerakit.outputFrom
+import com.snap.camerakit.supported
 import java.io.Closeable
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -105,6 +105,7 @@ internal class SnapBeautyPipe private constructor(
 ) : Closeable {
     private var outputConnection: Closeable? = null
     private var lensSubscription: Closeable? = null
+    private var eventSubscription: Closeable? = null
 
     @Volatile private var lens: LensesComponent.Lens? = null
     @Volatile private var wantLens = SnapBeauty.enabled
@@ -123,11 +124,25 @@ internal class SnapBeautyPipe private constructor(
             } else {
                 LensesComponent.Repository.QueryCriteria.Available(setOf(SnapBeauty.groupId))
             }
+            // 1.50 has no whenHasFirst helper — read Result.Some directly.
             session.lenses.repository.observe(criteria) { result ->
-                result.whenHasFirst { found ->
-                    lens = found
-                    if (wantLens) applyNow()
+                val found = (result as? LensesComponent.Repository.Result.Some)
+                    ?.lenses
+                    ?.firstOrNull()
+                if (found == null) {
+                    Log.w(TAG, "lens group has no lenses (group=${SnapBeauty.groupId})")
+                    return@observe
                 }
+                Log.i(TAG, "lens available: ${found.id}")
+                lens = found
+                if (wantLens) applyNow()
+            }
+        }
+        // Applied / Idle / FirstFrameProcessed — the proof that frames are
+        // actually moving through Camera Kit, visible in logcat as XaniSnap.
+        eventSubscription = runFeature(null) {
+            session.lenses.processor.observe { event ->
+                Log.i(TAG, "processor event: $event")
             }
         }
     }
@@ -165,7 +180,11 @@ internal class SnapBeautyPipe private constructor(
         val l = lens ?: return
         if (applied) return
         applied = true
-        runFeature(Unit) { session.lenses.processor.apply(l) { } }
+        runFeature(Unit) {
+            session.lenses.processor.apply(l) { ok ->
+                Log.i(TAG, "lens apply ${l.id} ok=$ok")
+            }
+        }
     }
 
     private fun clearNow() {
@@ -178,6 +197,7 @@ internal class SnapBeautyPipe private constructor(
         if (closed) return
         closed = true
         SnapBeauty.unregister(this)
+        runFeature(Unit) { eventSubscription?.close() }
         runFeature(Unit) { lensSubscription?.close() }
         runFeature(Unit) { outputConnection?.close() }
         runFeature(Unit) { inputConnection.close() }
@@ -204,8 +224,26 @@ internal class SnapBeautyPipe private constructor(
         ): SnapBeautyPipe? {
             if (!SnapBeauty.shouldUse) return null
             val app = context.applicationContext
+            // Session is an interface. The Kotlin `Session(ctx) { }` invoke DSL
+            // is not on our classpath; camerakit 1.50 exposes top-level
+            // newBuilder / supported (JVM facade Sessions) for headless use.
+            if (!supported(app)) {
+                SnapBeauty.broken = true
+                Log.w(TAG, "Camera Kit unsupported on this device, in-house beauty path")
+                return null
+            }
             val session = runFeature(null) {
-                Session(app) { apiToken(SnapBeauty.apiToken) }
+                newBuilder(app)
+                    .apiToken(SnapBeauty.apiToken)
+                    // Without a handler Camera Kit swallows session errors
+                    // (bad token, graphics failure) and simply renders nothing
+                    // — the black-viewfinder report. Surface the reason and
+                    // flip to the in-house path on the next camera open.
+                    .handleErrorsWith { e ->
+                        Log.w(TAG, "camera kit session error", e)
+                        SnapBeauty.broken = true
+                    }
+                    .build()
             }
             if (session == null) {
                 // One strike: a failed init would fail identically on every

@@ -78,6 +78,10 @@ internal class LensEngine(
      */
     @Volatile var externalBeauty = false
 
+    /** True once any frame arrived on the input; the snap fallback watchdog reads it. */
+    @Volatile var framed = false
+        private set
+
     /**
      * Bring the context up (first call) and point the input at this camera
      * geometry. Returns the Surface the camera must render into, or null when
@@ -247,6 +251,10 @@ internal class LensEngine(
             tex.updateTexImage()
             tex.getTransformMatrix(st)
         }
+        // A frame reached the engine. With Snap Camera Kit upstream this is
+        // the signal the fallback watchdog waits on: the camera can be
+        // producing happily into Camera Kit while nothing ever comes out.
+        framed = true
         val ts = tex.timestamp
         val pipe = pipeline ?: LensPipeline(app, controller, caps).also { pipeline = it }
         val swap = sensorOrientation % 180 != 0

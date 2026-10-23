@@ -13,6 +13,7 @@ import android.util.Log
 import android.util.Range
 import android.view.Surface
 import app.xani.core.isolate.runFeature
+import app.xani.core.lens.snap.SnapBeauty
 import app.xani.core.lens.snap.SnapBeautyPipe
 import livekit.org.webrtc.CapturerObserver
 import livekit.org.webrtc.SurfaceTextureHelper
@@ -59,6 +60,9 @@ internal class SnapCameraCapturer(
     // device instead of racing the new owner (same pattern as ChatCapture).
     @Volatile private var generation = 0
 
+    /** True once Camera Kit delivered a processed frame; the watchdog reads it. */
+    @Volatile private var framed = false
+
     override fun initialize(helper: SurfaceTextureHelper, context: Context, observer: CapturerObserver) {
         this.helper = helper
         this.observer = observer
@@ -87,9 +91,22 @@ internal class SnapCameraCapturer(
         val out = Surface(h.surfaceTexture)
         outputSurface = out
         p.connectOutput(out)
-        h.startListening { frame -> observer?.onFrameCaptured(frame) }
+        h.startListening { frame ->
+            framed = true
+            observer?.onFrameCaptured(frame)
+        }
         obs.onCapturerStarted(true)
         openCamera(mgr, id)
+        // Camera capturing into Camera Kit proves nothing about frames coming
+        // out the other side. If none arrive, flag Camera Kit broken so every
+        // later camera open (and publish retry) takes the in-house pipeline.
+        val gen = generation
+        handler?.postDelayed({
+            if (gen == generation && !framed) {
+                Log.w(TAG, "camera kit delivered no frames, marking broken")
+                SnapBeauty.broken = true
+            }
+        }, FrameWaitMs)
     }
 
     /** LiveKitRoom's flip path: same pipe and track, new sensor. */
@@ -225,5 +242,8 @@ internal class SnapCameraCapturer(
 
     private companion object {
         const val TAG = "XaniSnapCap"
+
+        /** First-processed-frame deadline; includes Camera Kit native engine load. */
+        const val FrameWaitMs = 5000L
     }
 }
