@@ -99,6 +99,17 @@ val rtcEnabled = brand("XANI_RTC", "0") == "1"
 val googleWebClientIdDebug = brand("GOOGLE_WEB_CLIENT_ID", "")
 val googleWebClientIdRelease = brand("GOOGLE_WEB_CLIENT_ID_RELEASE", googleWebClientIdDebug)
 
+// Snap Camera Kit (free; no MAU fees). Brand-specific credentials live in
+// gradle.properties like the Google client id — never in source, never ported
+// across brands. Empty values disable the integration and every camera takes
+// the in-house beauty path, so a brand without a Snap app still builds and runs.
+// Staging token draws Snap's watermark; the production token (after Snap's app
+// review) is used for release builds when present.
+val snapApiTokenStaging = brand("SNAP_API_TOKEN_STAGING", "")
+val snapApiTokenProduction = brand("SNAP_API_TOKEN_PRODUCTION", snapApiTokenStaging)
+val snapLensGroupId = brand("SNAP_LENS_GROUP_ID", "")
+val snapLensId = brand("SNAP_LENS_ID", "")
+
 android {
     namespace = "app.xani"
     compileSdk = 37
@@ -119,6 +130,11 @@ android {
         buildConfigField("long", "SPLASH_MIN_MS", "${brand("SPLASH_MIN_MS", "900").toLong()}L")
         // Overridden per buildType: debug package vs release app.xani.
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientIdDebug\"")
+
+        // Snap Camera Kit; token overridden per buildType (staging/production).
+        buildConfigField("String", "SNAP_API_TOKEN", "\"$snapApiTokenStaging\"")
+        buildConfigField("String", "SNAP_LENS_GROUP_ID", "\"$snapLensGroupId\"")
+        buildConfigField("String", "SNAP_LENS_ID", "\"$snapLensId\"")
 
         // Custom-scheme deep links (scheme://join/…, scheme://u/…). Domain for
         // https share links comes from /v1/config (dashboard Website URL) — never
@@ -176,6 +192,7 @@ android {
                 if (uploadKeystore.isEmpty()) "debug" else "release",
             )
             buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientIdRelease\"")
+            buildConfigField("String", "SNAP_API_TOKEN", "\"$snapApiTokenProduction\"")
         }
 
         /**
@@ -258,6 +275,11 @@ dependencies {
     // runtime if this ever fails to load, so removing the dep/model is still
     // safe and never a crash.
     implementation("com.google.mediapipe:tasks-vision:0.10.26.1")
+
+    // Snap Camera Kit: Snapchat's beauty/AR engine (free, no MAU fees). Used
+    // headless — camera Surface in, beautified Surface out — by
+    // core/lens/snap/SnapBeauty.kt; inert without brand credentials above.
+    implementation("com.snap.camerakit:camerakit:1.50.0")
 
     // Installs the merged baseline profile (ours from src/main/baseline-prof.txt plus
     // the ones shipped inside the Compose artifacts) on API 26-30, where the platform

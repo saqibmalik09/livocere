@@ -6,6 +6,7 @@ import android.view.ViewGroup
 import app.xani.core.device.DeviceClass
 import app.xani.core.isolate.runFeature
 import app.xani.core.lens.Lens
+import app.xani.core.lens.snap.SnapBeauty
 import app.xani.feature.call.RtcLink
 import app.xani.feature.call.RtcRoom
 import com.twilio.audioswitch.AudioDevice
@@ -109,6 +110,10 @@ internal class LiveKitRoom(
     private var closed = false
     private var lensProc: LensRtcProcessor? = null
 
+    // Snap Camera Kit capturer when active; the track owns its lifecycle
+    // (stopCapture/dispose), this reference only serves the flip path.
+    private var snapCapturer: SnapCameraCapturer? = null
+
     /**
      * Local playback mute (viewer backgrounded the app). Volatile because the
      * flag is read on the event thread when a late track subscribes.
@@ -191,7 +196,21 @@ internal class LiveKitRoom(
                 runFeature(Unit) { me.setCameraEnabled(true) }
                 return
             }
-            val track = runFeature(null) { me.createVideoTrack("", me.videoTrackCaptureDefaults, proc) }
+            // Snap Camera Kit beauty when the brand is onboarded: a custom
+            // capturer feeds beautified frames into the same processor. Chosen
+            // per attempt — if Camera Kit fails to start, startCapture() throws,
+            // the track is disposed below and the next attempt sees
+            // SnapBeauty.broken and takes the stock capturer + in-house beauty.
+            val snapCap = if (SnapBeauty.shouldUse) SnapCameraCapturer(appCtx, front) else null
+            snapCapturer = snapCap
+            proc.snapSource = snapCap != null
+            val track = runFeature(null) {
+                if (snapCap != null) {
+                    me.createVideoTrack("", snapCap, me.videoTrackCaptureDefaults, proc)
+                } else {
+                    me.createVideoTrack("", me.videoTrackCaptureDefaults, proc)
+                }
+            }
             if (track != null) {
                 val ok = runFeature(false) {
                     // Capture is not part of publishing. publishVideoTrack()
@@ -329,7 +348,14 @@ internal class LiveKitRoom(
         val track = room.localParticipant.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack ?: return
         front = !front
         lensProc?.front = front
-        runFeature(Unit) { track.switchCamera() }
+        // track.switchCamera() only drives LiveKit's stock CameraCapturer; the
+        // Snap capturer flips its own Camera2 leg on the same track.
+        val snap = snapCapturer
+        if (snap != null) {
+            runFeature(Unit) { snap.switchTo(front) }
+        } else {
+            runFeature(Unit) { track.switchCamera() }
+        }
         // Published frames are already upright (and optionally mirrored in the
         // GPU). Flipping the TextureViewRenderer again swapped left/right for
         // the host only and stretched the face under SCALE_ASPECT_FILL.

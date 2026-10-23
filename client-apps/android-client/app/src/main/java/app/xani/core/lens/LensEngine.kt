@@ -73,6 +73,12 @@ internal class LensEngine(
         private set
 
     /**
+     * Frames entering [start]'s Surface were already beautified by Snap Camera
+     * Kit; skip the in-house beauty stage (shaders kept as the fallback path).
+     */
+    @Volatile var externalBeauty = false
+
+    /**
      * Bring the context up (first call) and point the input at this camera
      * geometry. Returns the Surface the camera must render into, or null when
      * the GPU cannot give us an ES 3.0 context — the caller then previews
@@ -252,7 +258,13 @@ internal class LensEngine(
             Surface.ROTATION_270 -> 90
             else -> 0
         }
-        val state = controller.value
+        // Snap Camera Kit upstream already applied beauty to these frames, so
+        // the in-house beauty shaders are gated to identity here — NOT removed:
+        // they are the automatic fallback whenever Camera Kit is unavailable
+        // (no brand credentials, session failure, unsupported device). Looks,
+        // masks, background and mirror still run from this pipeline either way.
+        val raw = controller.value
+        val state = if (externalBeauty) raw.copy(beauty = Beauty.Off) else raw
         val identity = state.identity
         // Camera2's front SurfaceTexture is already selfie-oriented; LiveKit's
         // capturer is not. [LensState.mirror] means "selfie" on both paths, so

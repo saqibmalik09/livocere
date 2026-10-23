@@ -92,6 +92,8 @@ import app.xani.core.isolate.runFeature
 import app.xani.core.lens.LensCaps
 import app.xani.core.lens.LensController
 import app.xani.core.lens.LensEngine
+import app.xani.core.lens.snap.SnapBeauty
+import app.xani.core.lens.snap.SnapBeautyPipe
 import app.xani.core.media.ImageLoader
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
@@ -582,6 +584,9 @@ private class Camera2Session : VideoRecorder {
     // TextureView (and the encoder). Null = raw sensor, identity blit skipped.
     private var lensEngine: LensEngine? = null
 
+    // Snap Camera Kit leg when the brand is onboarded: camera -> pipe -> engine.
+    private var snapPipe: SnapBeautyPipe? = null
+
     // Bumped on every open()/close(). Camera2 cannot cancel an in-flight
     // openCamera; with the lens engine in the path the open is slow enough
     // that the composable can close this session (live room handed the sensor
@@ -724,15 +729,43 @@ private class Camera2Session : VideoRecorder {
         if (lens != null) {
             val caps = LensCaps.forDevice(DeviceClass.read(context.applicationContext))
             lens.caps = caps
+            // Snap Camera Kit sits between the camera and the engine when the
+            // brand is onboarded: camera -> pipe.cameraSurface -> (beauty lens)
+            // -> engine input. Open fails soft (null) and the camera goes
+            // straight to the engine with the in-house beauty shaders instead.
+            val pipe = if (SnapBeauty.shouldUse) {
+                SnapBeautyPipe.open(context, size.width, size.height, sensorOrientation, facingFront)
+            } else {
+                null
+            }
             val engine = LensEngine(context.applicationContext, lens, caps)
-            val input = engine.start(size.width, size.height, sensorOrientation, facingFront, rot)
+            // Camera Kit output is upright portrait with rotation consumed, so
+            // the engine sees sensorOrientation 0 / ROTATION_0 and a buffer
+            // already in display orientation.
+            val swap = pipe != null && sensorOrientation % 180 != 0
+            val bufW = if (swap) size.height else size.width
+            val bufH = if (swap) size.width else size.height
+            val input = engine.start(
+                bufW,
+                bufH,
+                if (pipe != null) 0 else sensorOrientation,
+                facingFront,
+                if (pipe != null) Surface.ROTATION_0 else rot,
+            )
             if (input != null && !engine.failed && engine.attachPreview(texture, vw, vh)) {
                 view.setTransform(Matrix())
+                engine.externalBeauty = pipe != null
                 lensEngine = engine
                 videoSize = engine.recordSize(vw, vh)
+                if (pipe != null) {
+                    pipe.connectOutput(input)
+                    snapPipe = pipe
+                    return pipe.cameraSurface
+                }
                 return input
             }
             android.util.Log.w("XaniCam", "lens engine unavailable, raw preview")
+            pipe?.close()
             engine.release()
         }
         texture.setDefaultBufferSize(size.width, size.height)
@@ -987,6 +1020,12 @@ private class Camera2Session : VideoRecorder {
         previewSurface = null
         if (recorder != null) {
             if (recording) stopVideo() else dropRecorder()
+        }
+        // Snap pipe goes before the engine: closing it stops the producer side
+        // of the engine's input Surface, mirroring the camera-then-engine order.
+        snapPipe?.let { p ->
+            snapPipe = null
+            runFeature(Unit) { p.close() }
         }
         val engine = lensEngine
         lensEngine = null

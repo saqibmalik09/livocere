@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import app.xani.BuildConfig
+import app.xani.core.lens.snap.SnapBeauty
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -100,7 +101,12 @@ fun LensTray(
             }
         }
         Spacer(Modifier.height(rdp(8)))
-        if (cat == LensCatalog.Category.Beauty) {
+        // Snap Camera Kit active: beauty is the Snap lens (Off/Auto only). The
+        // per-channel circles drive the in-house shaders, which are gated off
+        // while Snap runs — kept in code as the automatic fallback, so the
+        // circles come back by themselves the moment Snap is unavailable.
+        val snapBeauty = SnapBeauty.shouldUse
+        if (cat == LensCatalog.Category.Beauty && !snapBeauty) {
             // Fixed-height row so the carousel does not jump when a channel
             // is picked; empty until the host taps a circle.
             val ch = channel
@@ -125,12 +131,17 @@ fun LensTray(
                 LensCatalog.Category.Beauty -> {
                     item(key = "b.off") {
                         LensChip(copy.t(Copy.CreateLensOff), "○", BeautyOff, !state.beauty.active, chip) {
+                            // Both engines together: the Snap lens clears and the
+                            // in-house state goes Off, so whichever path is live
+                            // shows the raw camera.
                             controller.setBeauty(Beauty.Off)
+                            SnapBeauty.setEnabled(false)
                         }
                     }
                     item(key = "b.auto") {
                         LensChip(copy.t(Copy.CreateBeautyAuto), "🪄", BeautyInk, state.beauty == Beauty.Auto, chip) {
                             controller.setBeauty(Beauty.Auto)
+                            SnapBeauty.setEnabled(true)
                         }
                     }
                     if (BuildConfig.DEBUG) {
@@ -152,12 +163,14 @@ fun LensTray(
                             }
                         }
                     }
-                    items(BeautyChannel.entries, key = { it.name }) { c ->
-                        val pct = pctOf(state.beauty.channel(c))
-                        // The circle's ink deepens with the amount, so a glance
-                        // at the rail shows which channels are doing work.
-                        val ink = BeautyInk.copy(alpha = 0.30f + 0.70f * (pct / 100f))
-                        LensChip(beautyChannelLabel(c, copy), "$pct", ink, channel == c, chip) { channel = c }
+                    if (!snapBeauty) {
+                        items(BeautyChannel.entries, key = { it.name }) { c ->
+                            val pct = pctOf(state.beauty.channel(c))
+                            // The circle's ink deepens with the amount, so a glance
+                            // at the rail shows which channels are doing work.
+                            val ink = BeautyInk.copy(alpha = 0.30f + 0.70f * (pct / 100f))
+                            LensChip(beautyChannelLabel(c, copy), "$pct", ink, channel == c, chip) { channel = c }
+                        }
                     }
                 }
                 LensCatalog.Category.Looks -> items(LensCatalog.looks, key = { it.id }) { look ->

@@ -9,6 +9,7 @@ import android.util.Log
 import app.xani.core.debug.AgentDebugLog
 import app.xani.core.device.DeviceClass
 import app.xani.core.isolate.runFeature
+import app.xani.core.lens.Beauty
 import app.xani.core.lens.Lens
 import app.xani.core.lens.LensCaps
 import app.xani.core.lens.LensController
@@ -16,6 +17,7 @@ import app.xani.core.lens.LensMath
 import app.xani.core.lens.LensPipeline
 import app.xani.core.lens.LensSource
 import app.xani.core.lens.Target
+import app.xani.core.lens.snap.SnapBeauty
 import livekit.org.webrtc.RendererCommon
 import livekit.org.webrtc.TextureBufferImpl
 import livekit.org.webrtc.VideoFrame
@@ -51,6 +53,16 @@ internal class LensRtcProcessor(
             if (field != value) pipeline?.resetTracking()
             field = value
         }
+
+    /**
+     * Frames come from [SnapCameraCapturer] (Snap Camera Kit already applied
+     * beauty, upright and selfie-oriented) instead of LiveKit's stock camera
+     * capturer. The in-house beauty stage is gated to identity — NOT removed,
+     * it is the automatic fallback path — and the mirror bake inverts because
+     * the buffers arrive selfie-oriented like Camera2's, not raw like stock
+     * LiveKit's. Looks, masks and background still run here unchanged.
+     */
+    @Volatile var snapSource = false
 
     /**
      * The host's own renderer. It cannot read the published track: LiveKit
@@ -214,15 +226,21 @@ internal class LensRtcProcessor(
         val st = RendererCommon.convertMatrixFromAndroidGraphicsMatrix(tb.transformMatrix)
         // Clockwise degrees that stand this buffer up, per the capturer.
         val rot = ((frame.rotation % 360) + 360) % 360
-        val state = controller.value
+        // Snap source: beauty already applied upstream by Camera Kit, so the
+        // in-house beauty shaders run as identity (kept in code as fallback).
+        val raw = controller.value
+        val state = if (snapSource) raw.copy(beauty = Beauty.Off) else raw
+        // Front LiveKit buffers are not pre-mirrored (Camera2 preview is, and
+        // so is Camera Kit output when [SnapBeauty.OutputSelfieOriented]).
+        // [mirror] true (live default) = selfie on the wire, matching the
+        // setup viewfinder; false = true camera. Baked here so self-view,
+        // viewers, and recording agree. See LensEngine's inverse bake.
+        val selfieBaked = snapSource && SnapBeauty.OutputSelfieOriented
+        val flip = if (selfieBaked) front && !state.mirror else front && state.mirror
         val src = LensSource(
             tb.textureId,
             oes,
-            // Front LiveKit buffers are not pre-mirrored (Camera2 preview is).
-            // [mirror] true (live default) = selfie on the wire, matching the
-            // setup viewfinder; false = true camera. Baked here so self-view,
-            // viewers, and recording agree. See LensEngine's inverse bake.
-            LensMath.sourceMatrix(st, tb.width, tb.height, Portrait, rot, state.mirror && front),
+            LensMath.sourceMatrix(st, tb.width, tb.height, Portrait, rot, flip),
         )
         // A look that fails to render still publishes upright, just ungraded —
         // geometry is not something a filter gets to break.
