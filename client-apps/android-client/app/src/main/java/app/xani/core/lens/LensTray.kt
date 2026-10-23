@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
+import app.xani.BuildConfig
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -130,6 +131,25 @@ fun LensTray(
                     item(key = "b.auto") {
                         LensChip(copy.t(Copy.CreateBeautyAuto), "🪄", BeautyInk, state.beauty == Beauty.Auto, chip) {
                             controller.setBeauty(Beauty.Auto)
+                        }
+                    }
+                    if (BuildConfig.DEBUG) {
+                        // Dev-only pipeline viewer: cycles the preview through
+                        // the internal skin mask, tone map and semantic mask so
+                        // beauty gates are tuned by sight, not by APK-per-guess.
+                        // English literals are fine — never ships in release.
+                        item(key = "b.debug") {
+                            var dbgView by remember { mutableIntStateOf(LensDebug.view) }
+                            val label = when (dbgView) {
+                                1 -> "Skin"
+                                2 -> "Tone"
+                                3 -> "Hair"
+                                else -> "Debug"
+                            }
+                            LensChip(label, "🔬", Color(0xFF0EA5E9), dbgView != 0, chip) {
+                                dbgView = (dbgView + 1) % LensDebug.Views
+                                LensDebug.view = dbgView
+                            }
                         }
                     }
                     items(BeautyChannel.entries, key = { it.name }) { c ->

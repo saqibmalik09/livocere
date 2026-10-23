@@ -96,21 +96,24 @@ data class Beauty(
     companion object {
         val Off = Beauty()
         /**
-         * Live default, deliberately conservative (~35% package): at the old
-         * 0.55 glam / 0.32 brightness / 0.30 lightening the face went chalk
-         * white in dim rooms, and any region the guards correctly exclude
-         * (eye sockets, beard) read as a dark hole against it. Skin should
-         * look like lit skin at default; anyone wanting the hard-white look
-         * can push the sliders themselves.
+         * Live default: natural-first. Glam (LUT whitening + its hair/eye
+         * exclusion gates) is OFF here — every reported defect class (chalk
+         * flash, white boundary hairs, dark socket rings, gate-flip pumping)
+         * is a product of whitening-with-exclusions, and no gate tuning makes
+         * "whiten the face except hair/eyes/beard" invisible at its seams.
+         * Default Auto therefore runs only the same-frame, boundary-safe
+         * channels: edge-preserving smoothing, gentle brightness/evenness
+         * lift toward the person's own tone (landmark-anchored), redness,
+         * lips. Anyone wanting the hard-white look raises Glam manually.
          */
         val Auto = Beauty(
-            glam = 0.35f,
-            smooth = 0.55f,
-            whiten = 0.05f,
+            glam = 0f,
+            smooth = 0.50f,
+            whiten = 0f,
             sharpen = 0.12f,
             glow = 0.06f,
-            brightness = 0.18f,
-            lightening = 0.16f,
+            brightness = 0.12f,
+            lightening = 0.10f,
             redness = 0.18f,
             pinkness = 0.15f,
             contrast = 0f,
@@ -309,6 +312,19 @@ class LensController(private val initial: LensState = LensState()) {
             if (cur == next || _state.compareAndSet(cur, next)) return
         }
     }
+}
+
+/**
+ * Debug-build-only pipeline introspection: which internal texture the
+ * renderer draws instead of the finished frame. Tuning the beauty gates
+ * blind (one APK per guess) is what made every fix break something else —
+ * this makes the skin mask, tone map and semantic mask visible on-device.
+ * 0 = off, 1 = same-frame skin mask, 2 = skin-tone map, 3 = semantic
+ * hair/skin mask. Release builds never read it (guarded by BuildConfig.DEBUG).
+ */
+object LensDebug {
+    const val Views = 4
+    @Volatile var view: Int = 0
 }
 
 /** Process-wide controllers: one per camera owner, so Create's picks do not leak into a live room. */

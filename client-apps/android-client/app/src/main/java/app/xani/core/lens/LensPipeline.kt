@@ -340,11 +340,14 @@ internal class LensPipeline(
         val state = controller.value
         val beauty = state.beauty
         // Gate for the semantic (hair/skin) analyzer round — caps.semantic
-        // keeps Low-tier chips off it entirely; otherwise it runs whenever
-        // glam or any in-house beauty channel that reads the skin mask is on,
-        // same condition the skin-mask/tone build below uses plus glam (glam
-        // alone is deliberately excluded from Beauty.needsFace elsewhere).
-        val needSem = caps.semantic && (beauty.glam > 0f || beauty.needsFace)
+        // keeps Low-tier chips off it entirely; otherwise it runs ONLY while
+        // glam is on. The 256px class mask exists to keep LUT whitening off
+        // hair; with glam at 0 (the natural-first default) there is nothing
+        // to protect, and leaving it running meant the default path could
+        // still flip between semantic and colour-fallback gates — one of the
+        // sources of visible pumping. The same-frame skin mask and tone map
+        // (not this model) carry all default-path beauty.
+        val needSem = caps.semantic && beauty.glam > 0f
         // Low-light factor 0..1: fully on below ~0.10 mean scene luma, gone
         // above ~0.26. Most of our hosts stream in dim rooms — in the dark
         // the shaders lift the toe gently (no face warp, no clipping) while
@@ -431,7 +434,10 @@ internal class LensPipeline(
         //              blind (no face, no velocity) but the scene is moving.
         // The same-frame fallback gates take over whenever this drops, so
         // beauty itself never detaches — only the stale refinement lets go.
-        semTrust = if (!semReady) {
+        // needSem gate: once glam turns off, any mask left from earlier in
+        // the session is stale and unrefreshed — trust must read zero so the
+        // composite's hair cut never consumes it.
+        semTrust = if (!semReady || !needSem) {
             0f
         } else {
             val f = faces.firstOrNull()
@@ -538,8 +544,12 @@ internal class LensPipeline(
         val toneTex = if (needBeauty && toneReady) toneA?.tex else null
         val evenOn = toneTex != null
         GlKit.bind(5, GLES30.GL_TEXTURE_2D, toneTex ?: whiteTex, p.u("uTone"))
-        GlKit.bind(8, GLES30.GL_TEXTURE_2D, if (semReady) semCur().tex else whiteTex, p.u("uSemMask"))
-        p.set("uHasSem", if (semReady) 1f else 0f)
+        // Semantic data reaches the composite only while the sem rounds are
+        // actually being refreshed (needSem); a sticky semReady from an
+        // earlier glam session must not feed a stale mask to the hair cut.
+        val semOn = semReady && needSem
+        GlKit.bind(8, GLES30.GL_TEXTURE_2D, if (semOn) semCur().tex else whiteTex, p.u("uSemMask"))
+        p.set("uHasSem", if (semOn) 1f else 0f)
         p.set("uSemTrust", semTrust)
         p.set("uSize", w.toFloat(), h.toFloat())
         p.set("uSmoothAmt", beauty.smooth)
@@ -600,6 +610,20 @@ internal class LensPipeline(
 
         // 7. Face masks.
         if (state.masks.isNotEmpty() && faces.isNotEmpty()) drawMasks(state, w, h)
+
+        // 7b. Debug builds only: replace the frame with an internal texture so
+        // the gates can be tuned by looking at what they actually see, instead
+        // of guessing from the finished frame. Red = skin confidence (R8),
+        // red/green = semantic skin/hair (RG8), colour = the tone map.
+        if (BuildConfig.DEBUG && LensDebug.view != 0) {
+            out.bind()
+            val dbgTex = when (LensDebug.view) {
+                1 -> if (needBeauty) skinCur().tex else whiteTex
+                2 -> if (needBeauty && toneReady) toneA?.tex ?: whiteTex else whiteTex
+                else -> if (semReady) semCur().tex else whiteTex
+            }
+            blit2D(dbgTex)
+        }
 
         // 8. If the GPU has already finished this frame's readback, hand it to
         // the trackers now instead of at the top of the next render — buys the
@@ -787,7 +811,10 @@ internal class LensPipeline(
         // Both throttled in low light: the whitening grade reads grey/washed
         // on a dark noisy frame (the low-light assist in the composite lifts
         // luma properly instead), and sharpening would amplify sensor noise.
-        p.set("uWhiten", (glam * (1f - 0.30f * lowLight)).coerceIn(0f, 1f))
+        // Manual-opt-in ceiling (0.85): glam is no longer in the Auto default,
+        // and even a slider at 100 must not reach the full chalk grade whose
+        // exclusion seams caused every reported boundary defect.
+        p.set("uWhiten", (glam * 0.85f * (1f - 0.30f * lowLight)).coerceIn(0f, 1f))
         p.set("uSharpen", glam * 0.24f * (1f - 0.6f * lowLight))
         GlKit.drawQuad(p.aPos, p.aTex)
         return out
