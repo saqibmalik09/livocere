@@ -8,6 +8,7 @@ const LoginPage = lazy(() => import('./pages/Login').then((m) => ({ default: m.L
 const JoinApplyPage = lazy(() => import('./pages/JoinApply').then((m) => ({ default: m.JoinApplyPage })))
 const PublicProfilePage = lazy(() => import('./pages/PublicProfile').then((m) => ({ default: m.PublicProfilePage })))
 const PublicLivePage = lazy(() => import('./pages/PublicLive').then((m) => ({ default: m.PublicLivePage })))
+const PrivacyPolicyPage = lazy(() => import('./pages/PrivacyPolicy').then((m) => ({ default: m.PrivacyPolicyPage })))
 const ForbiddenPage = lazy(() => import('./pages/Forbidden').then((m) => ({ default: m.ForbiddenPage })))
 const DashboardPage = lazy(() => import('./pages/Dashboard').then((m) => ({ default: m.DashboardPage })))
 const ProfilePage = lazy(() => import('./pages/Profile').then((m) => ({ default: m.ProfilePage })))
@@ -146,6 +147,8 @@ function AppRoutes() {
         <Route path="/u/:username" element={<PublicProfilePage />} />
         <Route path="/@:username" element={<PublicProfilePage />} />
         <Route path="/live/:roomId" element={<PublicLivePage />} />
+        <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+        <Route path="/privacy" element={<Navigate to="/privacy-policy" replace />} />
         <Route path="/forbidden" element={<ForbiddenPage />} />
         <Route
           path="/"

@@ -80,6 +80,9 @@ func (h *handlers) config(w http.ResponseWriter, r *http.Request) {
 		// state the window before the user picks, so it has to come from the
 		// same setting the server enforces, not a number typed into a screen.
 		"username_change_days": h.settings.UsernameChangeDays(),
+		// The privacy policy states the deletion window; it reads the one the
+		// server enforces so the page can never promise a different number.
+		"account_deletion_grace_hours": int(auth.DeletionGrace / time.Hour),
 		// The public site a shared link points at. Apps build profile and post
 		// links from it, so the brand's domain is never compiled into a client.
 		"web_base_url":            h.publicWeb(),

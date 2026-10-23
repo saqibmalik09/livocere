@@ -13,7 +13,7 @@ import (
 // DeletionGrace is how long a deleted account stays recoverable. The user is
 // signed out immediately but the account is only closed after this window, and
 // signing in again inside it cancels the deletion.
-const DeletionGrace = 24 * time.Hour
+const DeletionGrace = 48 * time.Hour
 
 const (
 	purgeEvery = 5 * time.Minute
