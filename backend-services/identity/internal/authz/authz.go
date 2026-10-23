@@ -118,15 +118,23 @@ func (g *Grants) CanSlug(slug string, scopeType int16, scopeID int64) bool {
 	return g.Can(perm.ID, scopeType, scopeID)
 }
 
-// IsAdministrator reports an active membership in the platform Administrator
-// role. The owner role is allowed to grant any permission (escalation bypass)
-// because it is the root of authority — see RoleAdministrator.
+// IsAdministrator reports that the account holds the platform Administrator
+// role (id RoleAdministrator / slug "administrator"). Checks both the
+// memberships engine and legacy user_roles rows: resolve() only puts
+// MembershipID != 0 grants into Memberships, so an owner assigned via
+// user_roles would otherwise fail every escalation check.
 func (g *Grants) IsAdministrator() bool {
 	if g == nil {
 		return false
 	}
 	for i := range g.Memberships {
-		if g.Memberships[i].RoleID == store.RoleAdministrator {
+		if g.Memberships[i].RoleID == store.RoleAdministrator ||
+			g.Memberships[i].RoleSlug == "administrator" {
+			return true
+		}
+	}
+	for _, r := range g.Roles {
+		if r.RoleID == store.RoleAdministrator || r.RoleSlug == "administrator" {
 			return true
 		}
 	}
