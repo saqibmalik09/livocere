@@ -607,6 +607,14 @@ private class Camera2Session : VideoRecorder {
     @Volatile
     private var framed = false
 
+    // Recovery loop for a viewfinder that cannot come up on the current
+    // surfaces (snap fallback racing the old engine's teardown, bare capture
+    // session config failure). [reopen] replays the last open() arguments;
+    // bounded by [MaxReopens] and reset once frames actually flow.
+    private var reopen: (() -> Unit)? = null
+    private var reopens = 0
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     fun open(context: Context, view: TextureView, front: Boolean, lens: LensController? = null, mirror: Boolean = true) {
         val mgr = context.getSystemService(CameraManager::class.java) ?: return
         val id = pick(mgr, front) ?: return
@@ -632,6 +640,7 @@ private class Camera2Session : VideoRecorder {
         }
         close()
         openedKey = key
+        reopen = { if (view.isAttachedToWindow) open(context, view, front, lens, mirror) }
         previewW = size.width
         previewH = size.height
         facingFront = front
@@ -712,7 +721,7 @@ private class Camera2Session : VideoRecorder {
         // Snap fallback watchdog. The tuned-request watchdog in startPreview
         // only proves the HAL is capturing — with Camera Kit in the path the
         // camera can fill Camera Kit's surface forever while nothing comes out
-        // the other side (bad token, graphics failure), and the viewfinder
+        // the other side (GPU too slow, graphics failure), and the viewfinder
         // stays black. If the engine saw no frame in time, mark Camera Kit
         // broken and reopen this exact camera on the in-house pipeline.
         if (snapPipe != null) {
@@ -722,12 +731,31 @@ private class Camera2Session : VideoRecorder {
                 if (engine == null || engine.framed || snapPipe == null) return@postDelayed
                 android.util.Log.w("XaniCam", "camera kit delivered no frames in ${SnapFrameWaitMs}ms, in-house fallback")
                 SnapBeauty.broken = true
-                Handler(Looper.getMainLooper()).post {
-                    if (gen != generation) return@post
-                    close()
-                    open(context, view, front, lens)
-                }
+                scheduleReopen(gen)
             }, SnapFrameWaitMs)
+        }
+    }
+
+    /**
+     * Full teardown, then replay the last open() after a short delay. An
+     * immediate reopen loses a race: the outgoing engine's GL thread can still
+     * hold the TextureView (and a wedged GPU drains for seconds), so the new
+     * bind fails with EGL_BAD_ALLOC and even the bare capture session refuses
+     * to configure — seen live during the Camera Kit fallback. The delay lets
+     * the old producer disconnect; the bound keeps a truly dead camera from
+     * flapping forever.
+     */
+    private fun scheduleReopen(gen: Int) {
+        if (reopens >= MaxReopens) {
+            android.util.Log.w("XaniCam", "giving up after $reopens reopens")
+            return
+        }
+        reopens++
+        val again = reopen ?: return
+        mainHandler.post {
+            if (gen != generation) return@post
+            close()
+            mainHandler.postDelayed({ runFeature(Unit) { again() } }, ReopenDelayMs)
         }
     }
 
@@ -828,7 +856,15 @@ private class Camera2Session : VideoRecorder {
                 }
                 override fun onConfigureFailed(session: android.hardware.camera2.CameraCaptureSession) {
                     android.util.Log.w("XaniCam", "capture session config failed tuned=$tuned")
-                    if (gen == generation && tuned) startPreview(camera, surface, h, tuned = false)
+                    if (gen != generation) return
+                    if (tuned) {
+                        startPreview(camera, surface, h, tuned = false)
+                        return
+                    }
+                    // Bare template failed too: the surface itself is unusable
+                    // (previous producer still attached). Tear down fully and
+                    // try again once things settle instead of staying black.
+                    scheduleReopen(gen)
                 }
             }, h)
         }
@@ -840,7 +876,11 @@ private class Camera2Session : VideoRecorder {
             request: CaptureRequest,
             result: android.hardware.camera2.TotalCaptureResult,
         ) {
-            framed = true
+            if (!framed) {
+                framed = true
+                // Frames are flowing: a later failure gets a fresh retry budget.
+                reopens = 0
+            }
         }
     }
 
@@ -1033,6 +1073,8 @@ private class Camera2Session : VideoRecorder {
     fun close() {
         generation++
         openedKey = null
+        // Drop the view reference; scheduleReopen captured its own copy first.
+        reopen = null
         // A clip in flight is finalised rather than abandoned: the file is
         // already on disk and the encoder holds a surface we are about to
         // drop. The preview is cleared first so stopping does not rebuild a
@@ -1159,6 +1201,12 @@ private class Camera2Session : VideoRecorder {
          * [FrameWaitMs]: a fresh session also loads Camera Kit's native engine.
          */
         const val SnapFrameWaitMs = 4000L
+
+        /** Teardown-to-reopen gap; long enough for the old GL producer to let go. */
+        const val ReopenDelayMs = 700L
+
+        /** Recovery reopens before accepting a black viewfinder (reset once frames flow). */
+        const val MaxReopens = 3
     }
 }
 

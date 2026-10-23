@@ -201,6 +201,7 @@ internal class LiveKitRoom(
             // per attempt — if Camera Kit fails to start, startCapture() throws,
             // the track is disposed below and the next attempt sees
             // SnapBeauty.broken and takes the stock capturer + in-house beauty.
+            SnapBeauty.ensureInit(appCtx)
             val snapCap = if (SnapBeauty.shouldUse) SnapCameraCapturer(appCtx, front) else null
             snapCapturer = snapCap
             proc.snapSource = snapCap != null

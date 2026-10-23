@@ -1,6 +1,7 @@
 package app.xani.core.lens.snap
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.SurfaceTexture
 import android.util.Log
 import android.view.Surface
@@ -54,13 +55,39 @@ object SnapBeauty {
     val configured: Boolean get() = apiToken.isNotEmpty() && groupId.isNotEmpty()
 
     /**
-     * Set when Session creation fails (bad token, unsupported chip, missing
-     * native libs). From then on every camera open takes the in-house path —
+     * Set when Camera Kit cannot deliver on this device: session creation
+     * fails, or it accepts frames but renders none (seen on low-end Adreno
+     * chips, where its GL work takes seconds per frame and wedges the whole
+     * process). From then on every camera open takes the in-house path —
      * beauty degrades, the camera never goes black.
+     *
+     * Persisted: the no-output failure is a device trait, and merely booting
+     * Camera Kit stalls the GPU for everything (camera, UI) for tens of
+     * seconds — a bad device must not re-try on every app start. A new app
+     * version (potentially a new Camera Kit) clears the flag for one retry.
      */
     @Volatile internal var broken = false
+        set(value) {
+            field = value
+            if (value) prefs?.edit()?.putBoolean(KeyBroken, true)?.apply()
+        }
 
     val shouldUse: Boolean get() = configured && !broken
+
+    @Volatile private var prefs: SharedPreferences? = null
+
+    /** Load the persisted [broken] flag; cheap no-op after the first call. */
+    fun ensureInit(context: Context) {
+        if (prefs != null) return
+        val p = context.applicationContext
+            .getSharedPreferences("xani_snap_beauty", Context.MODE_PRIVATE)
+        if (p.getInt(KeyVersion, -1) != BuildConfig.VERSION_CODE) {
+            p.edit().putInt(KeyVersion, BuildConfig.VERSION_CODE).remove(KeyBroken).apply()
+        } else if (p.getBoolean(KeyBroken, false)) {
+            broken = true
+        }
+        prefs = p
+    }
 
     /**
      * Host's beauty switch: Auto chip = on (lens applied), Off chip = off
@@ -87,6 +114,9 @@ object SnapBeauty {
     internal fun unregister(pipe: SnapBeautyPipe) {
         pipes.remove(pipe)
     }
+
+    private const val KeyBroken = "broken"
+    private const val KeyVersion = "version"
 }
 
 /**
@@ -222,8 +252,9 @@ internal class SnapBeautyPipe private constructor(
             rotationDegrees: Int,
             facingFront: Boolean,
         ): SnapBeautyPipe? {
-            if (!SnapBeauty.shouldUse) return null
             val app = context.applicationContext
+            SnapBeauty.ensureInit(app)
+            if (!SnapBeauty.shouldUse) return null
             // Session is an interface. The Kotlin `Session(ctx) { }` invoke DSL
             // is not on our classpath; camerakit 1.50 exposes top-level
             // newBuilder / supported (JVM facade Sessions) for headless use.
