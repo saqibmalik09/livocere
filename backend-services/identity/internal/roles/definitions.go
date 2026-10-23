@@ -349,12 +349,11 @@ func (s *Service) SetFeaturePermission(ctx context.Context, a Actor, ref, slug s
 	if r.Status == store.RoleRetired {
 		return RoleView{}, httpx.E(http.StatusConflict, "role_retired", "A retired role cannot be edited.")
 	}
-	// The escalation rule stops an actor granting a permission they do not hold
-	// themselves — but access.manage_features IS the authority over these four
-	// switches, so its holder may flip any of them back on for any role even
-	// after removing it from their own role. Without this, turning a feature off
-	// for Administrator would lock the admin out of ever turning it on again.
-	if allow && !manageFeatures && !a.Grants.Can(perm.ID, store.ScopeGlobal, 0) {
+	// Escalation: nobody grants what they do not hold — except
+	// access.manage_features (authority over the feature switches) and the
+	// platform Administrator role (owner; always allowed to set any
+	// permission so a missing seed row cannot lock the console out).
+	if allow && !manageFeatures && !a.Grants.IsAdministrator() && !a.Grants.Can(perm.ID, store.ScopeGlobal, 0) {
 		return RoleView{}, httpx.E(http.StatusForbidden, "escalation",
 			"You cannot grant "+perm.Slug+" because you do not hold it platform-wide yourself.")
 	}
@@ -409,13 +408,15 @@ func (s *Service) SetRolePermissions(ctx context.Context, a Actor, ref string, p
 	if err != nil {
 		return RoleView{}, err
 	}
-	// Nobody may hand out more than they hold: every permission being granted
-	// must be held by the actor at platform reach (Administrator holds all).
-	for _, p := range resolved {
-		if !a.Grants.Can(p.PermissionID, store.ScopeGlobal, 0) {
-			slug := s.ref.PermissionSlug(p.PermissionID)
-			return RoleView{}, httpx.E(http.StatusForbidden, "escalation",
-				"You cannot grant "+slug+" because you do not hold it platform-wide yourself.")
+	// Nobody may hand out more than they hold, unless they are the platform
+	// Administrator (owner role — holds / may grant every permission).
+	if !a.Grants.IsAdministrator() {
+		for _, p := range resolved {
+			if !a.Grants.Can(p.PermissionID, store.ScopeGlobal, 0) {
+				slug := s.ref.PermissionSlug(p.PermissionID)
+				return RoleView{}, httpx.E(http.StatusForbidden, "escalation",
+					"You cannot grant "+slug+" because you do not hold it platform-wide yourself.")
+			}
 		}
 	}
 	before := s.roleView(ctx, r, false)

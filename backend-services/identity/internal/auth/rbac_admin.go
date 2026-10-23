@@ -57,6 +57,10 @@ func (s *Service) CreatePermission(ctx context.Context, in CreatePermissionInput
 		return store.Permission{}, fmt.Errorf("create permission: %w", err)
 	}
 	s.reloadRef(ctx)
+	// Administrator's role set grew — every member's cached grants are stale.
+	if s.grants != nil {
+		s.grants.InvalidateAll()
+	}
 	s.attempts.Log(store.Attempt{
 		Kind: store.KindRoleChange, UserID: in.ActorID, Outcome: store.OutcomeOK,
 		Message: fmt.Sprintf("created permission %s", slug),

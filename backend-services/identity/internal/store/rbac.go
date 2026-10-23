@@ -770,6 +770,17 @@ func (s *Store) CreatePermission(ctx context.Context, slug, name, category strin
 	if err != nil {
 		return Permission{}, err
 	}
+	// Platform owner always holds every ability at platform reach — same
+	// invariant as 00002's seed and 00078's backfill. Without this, a newly
+	// created permission cannot be granted by Administrator (escalation).
+	if _, err = tx.Exec(ctx,
+		`INSERT INTO role_permissions (role_id, permission_id, reach)
+		 VALUES ($1, $2, $3)
+		 ON CONFLICT (role_id, permission_id) DO UPDATE SET reach = EXCLUDED.reach`,
+		RoleAdministrator, id, ReachPlatform,
+	); err != nil {
+		return Permission{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Permission{}, err
 	}

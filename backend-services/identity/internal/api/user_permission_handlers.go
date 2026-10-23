@@ -233,13 +233,14 @@ func (h *handlers) adminUserPermissionSet(w http.ResponseWriter, r *http.Request
 	}
 	// Rule two: delegation never creates authority. Holding
 	// admin.manage_permissions lets you move what you already hold, nothing
-	// more — otherwise it would be a one-click path to full admin.
+	// more — otherwise it would be a one-click path to full admin. Platform
+	// Administrator is the exception (owner may grant any permission).
 	actorGrants, err := h.svc.Grants().For(r.Context(), p.UserID)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	if !actorGrants.CanSlug(perm.Slug, store.ScopeGlobal, 0) {
+	if !actorGrants.IsAdministrator() && !actorGrants.CanSlug(perm.Slug, store.ScopeGlobal, 0) {
 		httpx.WriteError(w, httpx.E(http.StatusForbidden, "not_yours_to_give",
 			"You do not hold “"+perm.Name+"” yourself, so you cannot grant or revoke it."))
 		return

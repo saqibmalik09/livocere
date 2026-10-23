@@ -118,6 +118,21 @@ func (g *Grants) CanSlug(slug string, scopeType int16, scopeID int64) bool {
 	return g.Can(perm.ID, scopeType, scopeID)
 }
 
+// IsAdministrator reports an active membership in the platform Administrator
+// role. The owner role is allowed to grant any permission (escalation bypass)
+// because it is the root of authority — see RoleAdministrator.
+func (g *Grants) IsAdministrator() bool {
+	if g == nil {
+		return false
+	}
+	for i := range g.Memberships {
+		if g.Memberships[i].RoleID == store.RoleAdministrator {
+			return true
+		}
+	}
+	return false
+}
+
 // Platform reports platform-wide authority for a slug (classic global check).
 func (g *Grants) Platform(slug string) bool { return g.CanSlug(slug, store.ScopeGlobal, 0) }
 
