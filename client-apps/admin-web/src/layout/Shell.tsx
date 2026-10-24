@@ -138,6 +138,25 @@ const NAV: NavEntry[] = [
   },
   {
     kind: 'group',
+    id: 'transfers',
+    label: 'Transfers',
+    children: [
+      { to: '/transfers', label: 'Transactions', anyOf: ['transfer.manage', 'transfer.view'], end: true },
+      { to: '/transfers/disputes', label: 'Disputes', anyOf: ['transfer.manage', 'transfer.view'] },
+      { to: '/settings/transfer', label: 'Settings', anyOf: ['transfer.manage', 'admin.manage_settings'] },
+    ],
+  },
+  {
+    kind: 'group',
+    id: 'exchange',
+    label: 'Exchange',
+    children: [
+      { to: '/exchanges', label: 'Transactions', anyOf: ['exchange.manage', 'exchange.view'], end: true },
+      { to: '/settings/exchange', label: 'Settings', anyOf: ['exchange.manage', 'admin.manage_settings'] },
+    ],
+  },
+  {
+    kind: 'group',
     id: 'organization',
     label: 'Organization',
     children: [

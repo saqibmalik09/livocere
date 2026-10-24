@@ -287,6 +287,8 @@ fun ProfileScreen(
             "recharge" -> route = ProfileRoute.Recharge
             "seller_hub" -> route = ProfileRoute.SellerHub
             "coin_sellers" -> route = ProfileRoute.CoinSellers
+            "transfer" -> route = ProfileRoute.Transfer
+            "exchange" -> route = ProfileRoute.Exchange
             "paid_contact" -> route = ProfileRoute.PaidContact
             "diamonds" -> route = ProfileRoute.Withdraw
             "help" -> {
@@ -562,6 +564,14 @@ fun ProfileScreen(
                 onBack = { route = ProfileRoute.Home },
             )
             ProfileRoute.CoinSellers -> CoinSellersScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
+            )
+            ProfileRoute.Transfer -> TransferScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
+            )
+            ProfileRoute.Exchange -> ExchangeScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
             )

@@ -53,6 +53,18 @@ const (
 	WalletPaidContactPay  int16 = 18
 	WalletPaidContactEarn int16 = 19
 	WalletPaidContactFee  int16 = 20
+	// WalletTransferSend / WalletTransferReceive are the two sides of a
+	// user → user transfer (refs "tsend:{id}" / "trecv:{id}");
+	// WalletTransferFee is the platform's cut ("tfee:{id}").
+	WalletTransferSend    int16 = 21
+	WalletTransferReceive int16 = 22
+	WalletTransferFee     int16 = 23
+	// WalletExchangeOut / WalletExchangeIn are the debit and credit of a
+	// user ↔ system currency exchange (refs "exout:{id}" / "exin:{id}");
+	// WalletExchangeFee is the platform's cut ("exfee:{id}").
+	WalletExchangeOut int16 = 24
+	WalletExchangeIn  int16 = 25
+	WalletExchangeFee int16 = 26
 )
 
 // Balance is the wallet row clients render.

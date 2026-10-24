@@ -141,6 +141,12 @@ object Xani {
     /** Typed coin-seller endpoints: the seller hub and the user-side list. */
     val sellers: SellerApi get() = SellerApi(api)
 
+    /** User → user transfers: my rule, sends, history and disputes. */
+    val transfers: TransferApi get() = TransferApi(api)
+
+    /** Currency exchange with the system: pairs, conversions and history. */
+    val exchange: ExchangeApi get() = ExchangeApi(api)
+
     /** Paid chat & calls: my policy card, own rates, earnings record and claims. */
     val paid: PaidContactApi get() = PaidContactApi(api)
 

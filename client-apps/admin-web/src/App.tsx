@@ -99,6 +99,21 @@ const SellerDisputesPage = lazy(() =>
 const SettingsSellersPage = lazy(() =>
   import('./pages/SettingsSellers').then((m) => ({ default: m.SettingsSellersPage })),
 )
+const TransferTransactionsPage = lazy(() =>
+  import('./pages/TransferTransactions').then((m) => ({ default: m.TransferTransactionsPage })),
+)
+const TransferDisputesPage = lazy(() =>
+  import('./pages/TransferDisputes').then((m) => ({ default: m.TransferDisputesPage })),
+)
+const SettingsTransferPage = lazy(() =>
+  import('./pages/SettingsTransfer').then((m) => ({ default: m.SettingsTransferPage })),
+)
+const ExchangeTransactionsPage = lazy(() =>
+  import('./pages/ExchangeTransactions').then((m) => ({ default: m.ExchangeTransactionsPage })),
+)
+const SettingsExchangePage = lazy(() =>
+  import('./pages/SettingsExchange').then((m) => ({ default: m.SettingsExchangePage })),
+)
 const SettingsCommissionPage = lazy(() =>
   import('./pages/SettingsCommission').then((m) => ({ default: m.SettingsCommissionPage })),
 )
@@ -405,6 +420,46 @@ function AppRoutes() {
             element={
               <RequirePerm anyOf={['sellers.manage', 'admin.manage_settings']}>
                 <SettingsSellersPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="transfers"
+            element={
+              <RequirePerm anyOf={['transfer.manage', 'transfer.view']}>
+                <TransferTransactionsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="transfers/disputes"
+            element={
+              <RequirePerm anyOf={['transfer.manage', 'transfer.view']}>
+                <TransferDisputesPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="settings/transfer"
+            element={
+              <RequirePerm anyOf={['transfer.manage', 'admin.manage_settings']}>
+                <SettingsTransferPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="exchanges"
+            element={
+              <RequirePerm anyOf={['exchange.manage', 'exchange.view']}>
+                <ExchangeTransactionsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="settings/exchange"
+            element={
+              <RequirePerm anyOf={['exchange.manage', 'admin.manage_settings']}>
+                <SettingsExchangePage />
               </RequirePerm>
             }
           />

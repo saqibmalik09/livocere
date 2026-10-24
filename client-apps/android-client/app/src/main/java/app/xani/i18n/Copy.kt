@@ -349,6 +349,55 @@ class Copy(private val lang: String) {
         const val SellerStatusOpen = "seller.status_open"
         const val SellerStatusResolved = "seller.status_resolved"
         const val SellerStatusDismissed = "seller.status_dismissed"
+
+        // Transfers (user → user)
+        const val TransferTitle = "transfer.title"
+        const val TransferDrawer = "transfer.drawer"
+        const val TransferTabSend = "transfer.tab_send"
+        const val TransferTabHistory = "transfer.tab_history"
+        const val TransferTabDisputes = "transfer.tab_disputes"
+        const val TransferFindUser = "transfer.find_user"
+        const val TransferFindHint = "transfer.find_hint"
+        const val TransferAmount = "transfer.amount"
+        const val TransferAmountHint = "transfer.amount_hint"
+        const val TransferLimits = "transfer.limits"
+        const val TransferFeeLine = "transfer.fee_line"
+        const val TransferTheyGet = "transfer.they_get"
+        const val TransferNote = "transfer.note"
+        const val TransferSendBtn = "transfer.send_btn"
+        const val TransferSentOk = "transfer.sent_ok"
+        const val TransferWindowLine = "transfer.window_line"
+        const val TransferRecvRemaining = "transfer.recv_remaining"
+        const val TransferCantReceive = "transfer.cant_receive"
+        const val TransferDisabled = "transfer.disabled"
+        const val TransferNoHistory = "transfer.no_history"
+        const val TransferDirSent = "transfer.dir_sent"
+        const val TransferDirReceived = "transfer.dir_received"
+        const val TransferDisputeBtn = "transfer.dispute_btn"
+        const val TransferDisputeReason = "transfer.dispute_reason"
+        const val TransferDisputeOpened = "transfer.dispute_opened"
+        const val TransferNoDisputes = "transfer.no_disputes"
+        const val TransferDisputeTitle = "transfer.dispute_title"
+
+        // Exchange (user ↔ system)
+        const val ExchangeTitle = "exchange.title"
+        const val ExchangeDrawer = "exchange.drawer"
+        const val ExchangeTabConvert = "exchange.tab_convert"
+        const val ExchangeTabHistory = "exchange.tab_history"
+        const val ExchangePair = "exchange.pair"
+        const val ExchangeAmount = "exchange.amount"
+        const val ExchangeAmountHint = "exchange.amount_hint"
+        const val ExchangeRateLine = "exchange.rate_line"
+        const val ExchangeFeeLine = "exchange.fee_line"
+        const val ExchangeYouGet = "exchange.you_get"
+        const val ExchangeBtn = "exchange.btn"
+        const val ExchangeDone = "exchange.done"
+        const val ExchangeDisabled = "exchange.disabled"
+        const val ExchangeNoHistory = "exchange.no_history"
+        const val ExchangeLimits = "exchange.limits"
+        const val ExchangeWindowLine = "exchange.window_line"
+        const val ExchangeTotal = "exchange.total"
+        const val ExchangeFeesPaid = "exchange.fees_paid"
         const val TxnBy = "txn.by"
         const val TxnWith = "txn.with"
         const val LiveSaySomething = "live.say_something"
@@ -1694,6 +1743,51 @@ private val En = mapOf(
     Copy.SellerHubTitle to "Coin seller",
     Copy.SellerDrawerHub to "Coin seller",
     Copy.SellerDrawerList to "Buy from a seller",
+    Copy.TransferTitle to "Transfer",
+    Copy.TransferDrawer to "Transfer",
+    Copy.TransferTabSend to "Send",
+    Copy.TransferTabHistory to "History",
+    Copy.TransferTabDisputes to "Disputes",
+    Copy.TransferFindUser to "Send to",
+    Copy.TransferFindHint to "User id or username",
+    Copy.TransferAmount to "Amount",
+    Copy.TransferAmountHint to "How much to send",
+    Copy.TransferLimits to "Min {min} · Max {max}",
+    Copy.TransferFeeLine to "Fee: {n}",
+    Copy.TransferTheyGet to "{name} gets {n} {cur}",
+    Copy.TransferNote to "Note (optional)",
+    Copy.TransferSendBtn to "Send",
+    Copy.TransferSentOk to "Sent.",
+    Copy.TransferWindowLine to "Used {used} of {max} per {d} day(s)",
+    Copy.TransferRecvRemaining to "They can still receive {n}",
+    Copy.TransferCantReceive to "This account cannot receive transfers from you.",
+    Copy.TransferDisabled to "Transfers are not available for your account.",
+    Copy.TransferNoHistory to "No transfers yet.",
+    Copy.TransferDirSent to "Sent",
+    Copy.TransferDirReceived to "Received",
+    Copy.TransferDisputeBtn to "Report a problem",
+    Copy.TransferDisputeReason to "What went wrong? e.g. wrong deduction",
+    Copy.TransferDisputeOpened to "Dispute opened.",
+    Copy.TransferNoDisputes to "No disputes.",
+    Copy.TransferDisputeTitle to "Dispute",
+    Copy.ExchangeTitle to "Exchange",
+    Copy.ExchangeDrawer to "Exchange",
+    Copy.ExchangeTabConvert to "Convert",
+    Copy.ExchangeTabHistory to "History",
+    Copy.ExchangePair to "Convert",
+    Copy.ExchangeAmount to "Amount",
+    Copy.ExchangeAmountHint to "How much to convert",
+    Copy.ExchangeRateLine to "Rate: {r}×",
+    Copy.ExchangeFeeLine to "Fee: {n} ({p}%)",
+    Copy.ExchangeYouGet to "You get {n} {cur}",
+    Copy.ExchangeBtn to "Exchange",
+    Copy.ExchangeDone to "Exchanged.",
+    Copy.ExchangeDisabled to "Exchange is not available for your account.",
+    Copy.ExchangeNoHistory to "No exchanges yet.",
+    Copy.ExchangeLimits to "Min {min} · Max {max}",
+    Copy.ExchangeWindowLine to "Used {used} of {max} per {d} day(s)",
+    Copy.ExchangeTotal to "Total exchanged",
+    Copy.ExchangeFeesPaid to "Fees paid",
     Copy.SellerTabOverview to "Overview",
     Copy.SellerTabSend to "Send",
     Copy.SellerTabRequests to "Requests",
@@ -3199,6 +3293,51 @@ private val Ar = mapOf(
     Copy.SellerHubTitle to "بائع العملات",
     Copy.SellerDrawerHub to "بائع العملات",
     Copy.SellerDrawerList to "الشراء من بائع",
+    Copy.TransferTitle to "تحويل",
+    Copy.TransferDrawer to "تحويل",
+    Copy.TransferTabSend to "إرسال",
+    Copy.TransferTabHistory to "السجل",
+    Copy.TransferTabDisputes to "النزاعات",
+    Copy.TransferFindUser to "إرسال إلى",
+    Copy.TransferFindHint to "معرّف المستخدم أو اسم المستخدم",
+    Copy.TransferAmount to "المبلغ",
+    Copy.TransferAmountHint to "المبلغ المراد إرساله",
+    Copy.TransferLimits to "الحد الأدنى {min} · الأقصى {max}",
+    Copy.TransferFeeLine to "الرسوم: {n}",
+    Copy.TransferTheyGet to "يحصل {name} على {n} {cur}",
+    Copy.TransferNote to "ملاحظة (اختياري)",
+    Copy.TransferSendBtn to "إرسال",
+    Copy.TransferSentOk to "تم الإرسال.",
+    Copy.TransferWindowLine to "استُخدم {used} من {max} لكل {d} يوم",
+    Copy.TransferRecvRemaining to "يمكنه استلام {n} إضافية",
+    Copy.TransferCantReceive to "لا يمكن لهذا الحساب استلام تحويلات منك.",
+    Copy.TransferDisabled to "التحويلات غير متاحة لحسابك.",
+    Copy.TransferNoHistory to "لا توجد تحويلات بعد.",
+    Copy.TransferDirSent to "المرسلة",
+    Copy.TransferDirReceived to "المستلمة",
+    Copy.TransferDisputeBtn to "الإبلاغ عن مشكلة",
+    Copy.TransferDisputeReason to "ما المشكلة؟ مثل خصم خاطئ",
+    Copy.TransferDisputeOpened to "تم فتح النزاع.",
+    Copy.TransferNoDisputes to "لا توجد نزاعات.",
+    Copy.TransferDisputeTitle to "نزاع",
+    Copy.ExchangeTitle to "صرف العملات",
+    Copy.ExchangeDrawer to "صرف العملات",
+    Copy.ExchangeTabConvert to "تحويل",
+    Copy.ExchangeTabHistory to "السجل",
+    Copy.ExchangePair to "تحويل",
+    Copy.ExchangeAmount to "المبلغ",
+    Copy.ExchangeAmountHint to "المبلغ المراد تحويله",
+    Copy.ExchangeRateLine to "السعر: {r}×",
+    Copy.ExchangeFeeLine to "الرسوم: {n} ({p}%)",
+    Copy.ExchangeYouGet to "تحصل على {n} {cur}",
+    Copy.ExchangeBtn to "صرف",
+    Copy.ExchangeDone to "تم الصرف.",
+    Copy.ExchangeDisabled to "الصرف غير متاح لحسابك.",
+    Copy.ExchangeNoHistory to "لا توجد عمليات صرف بعد.",
+    Copy.ExchangeLimits to "الحد الأدنى {min} · الأقصى {max}",
+    Copy.ExchangeWindowLine to "استُخدم {used} من {max} لكل {d} يوم",
+    Copy.ExchangeTotal to "إجمالي الصرف",
+    Copy.ExchangeFeesPaid to "الرسوم المدفوعة",
     Copy.SellerTabOverview to "نظرة عامة",
     Copy.SellerTabSend to "إرسال",
     Copy.SellerTabRequests to "الطلبات",
@@ -3691,6 +3830,51 @@ private val Bn = mapOf(
     Copy.SellerHubTitle to "কয়েন সেলার",
     Copy.SellerDrawerHub to "কয়েন সেলার",
     Copy.SellerDrawerList to "সেলারের কাছ থেকে কিনুন",
+    Copy.TransferTitle to "ট্রান্সফার",
+    Copy.TransferDrawer to "ট্রান্সফার",
+    Copy.TransferTabSend to "পাঠান",
+    Copy.TransferTabHistory to "ইতিহাস",
+    Copy.TransferTabDisputes to "অভিযোগ",
+    Copy.TransferFindUser to "যাকে পাঠাবেন",
+    Copy.TransferFindHint to "ইউজার আইডি বা ইউজারনেম",
+    Copy.TransferAmount to "পরিমাণ",
+    Copy.TransferAmountHint to "কত পাঠাবেন",
+    Copy.TransferLimits to "সর্বনিম্ন {min} · সর্বোচ্চ {max}",
+    Copy.TransferFeeLine to "ফি: {n}",
+    Copy.TransferTheyGet to "{name} পাবেন {n} {cur}",
+    Copy.TransferNote to "নোট (ঐচ্ছিক)",
+    Copy.TransferSendBtn to "পাঠান",
+    Copy.TransferSentOk to "পাঠানো হয়েছে।",
+    Copy.TransferWindowLine to "প্রতি {d} দিনে {max}-এর মধ্যে {used} ব্যবহৃত",
+    Copy.TransferRecvRemaining to "তিনি আরও {n} নিতে পারবেন",
+    Copy.TransferCantReceive to "এই অ্যাকাউন্ট আপনার কাছ থেকে ট্রান্সফার নিতে পারবে না।",
+    Copy.TransferDisabled to "আপনার অ্যাকাউন্টে ট্রান্সফার উপলব্ধ নয়।",
+    Copy.TransferNoHistory to "এখনও কোনো ট্রান্সফার নেই।",
+    Copy.TransferDirSent to "পাঠানো",
+    Copy.TransferDirReceived to "প্রাপ্ত",
+    Copy.TransferDisputeBtn to "সমস্যা জানান",
+    Copy.TransferDisputeReason to "কী সমস্যা হয়েছে? যেমন ভুল কাটা হয়েছে",
+    Copy.TransferDisputeOpened to "অভিযোগ খোলা হয়েছে।",
+    Copy.TransferNoDisputes to "কোনো অভিযোগ নেই।",
+    Copy.TransferDisputeTitle to "অভিযোগ",
+    Copy.ExchangeTitle to "এক্সচেঞ্জ",
+    Copy.ExchangeDrawer to "এক্সচেঞ্জ",
+    Copy.ExchangeTabConvert to "রূপান্তর",
+    Copy.ExchangeTabHistory to "ইতিহাস",
+    Copy.ExchangePair to "রূপান্তর",
+    Copy.ExchangeAmount to "পরিমাণ",
+    Copy.ExchangeAmountHint to "কত রূপান্তর করবেন",
+    Copy.ExchangeRateLine to "রেট: {r}×",
+    Copy.ExchangeFeeLine to "ফি: {n} ({p}%)",
+    Copy.ExchangeYouGet to "আপনি পাবেন {n} {cur}",
+    Copy.ExchangeBtn to "এক্সচেঞ্জ",
+    Copy.ExchangeDone to "এক্সচেঞ্জ সম্পন্ন।",
+    Copy.ExchangeDisabled to "আপনার অ্যাকাউন্টে এক্সচেঞ্জ উপলব্ধ নয়।",
+    Copy.ExchangeNoHistory to "এখনও কোনো এক্সচেঞ্জ নেই।",
+    Copy.ExchangeLimits to "সর্বনিম্ন {min} · সর্বোচ্চ {max}",
+    Copy.ExchangeWindowLine to "প্রতি {d} দিনে {max}-এর মধ্যে {used} ব্যবহৃত",
+    Copy.ExchangeTotal to "মোট এক্সচেঞ্জ",
+    Copy.ExchangeFeesPaid to "প্রদত্ত ফি",
     Copy.SellerTabOverview to "সারাংশ",
     Copy.SellerTabSend to "পাঠান",
     Copy.SellerTabRequests to "অনুরোধ",
@@ -4184,6 +4368,51 @@ private val Fil = mapOf(
     Copy.SellerHubTitle to "Coin seller",
     Copy.SellerDrawerHub to "Coin seller",
     Copy.SellerDrawerList to "Bumili sa seller",
+    Copy.TransferTitle to "Transfer",
+    Copy.TransferDrawer to "Transfer",
+    Copy.TransferTabSend to "Magpadala",
+    Copy.TransferTabHistory to "History",
+    Copy.TransferTabDisputes to "Mga reklamo",
+    Copy.TransferFindUser to "Ipadala kay",
+    Copy.TransferFindHint to "User id o username",
+    Copy.TransferAmount to "Halaga",
+    Copy.TransferAmountHint to "Magkano ang ipapadala",
+    Copy.TransferLimits to "Min {min} · Max {max}",
+    Copy.TransferFeeLine to "Bayad: {n}",
+    Copy.TransferTheyGet to "Makakatanggap si {name} ng {n} {cur}",
+    Copy.TransferNote to "Tala (opsyonal)",
+    Copy.TransferSendBtn to "Ipadala",
+    Copy.TransferSentOk to "Naipadala.",
+    Copy.TransferWindowLine to "Nagamit na ang {used} sa {max} kada {d} araw",
+    Copy.TransferRecvRemaining to "Maaari pa siyang tumanggap ng {n}",
+    Copy.TransferCantReceive to "Hindi makakatanggap ng transfer mula sa iyo ang account na ito.",
+    Copy.TransferDisabled to "Hindi available ang transfer para sa iyong account.",
+    Copy.TransferNoHistory to "Wala pang transfer.",
+    Copy.TransferDirSent to "Ipinadala",
+    Copy.TransferDirReceived to "Natanggap",
+    Copy.TransferDisputeBtn to "Mag-ulat ng problema",
+    Copy.TransferDisputeReason to "Ano ang nangyari? hal. maling bawas",
+    Copy.TransferDisputeOpened to "Nabuksan ang reklamo.",
+    Copy.TransferNoDisputes to "Walang reklamo.",
+    Copy.TransferDisputeTitle to "Reklamo",
+    Copy.ExchangeTitle to "Exchange",
+    Copy.ExchangeDrawer to "Exchange",
+    Copy.ExchangeTabConvert to "I-convert",
+    Copy.ExchangeTabHistory to "History",
+    Copy.ExchangePair to "I-convert",
+    Copy.ExchangeAmount to "Halaga",
+    Copy.ExchangeAmountHint to "Magkano ang iko-convert",
+    Copy.ExchangeRateLine to "Rate: {r}×",
+    Copy.ExchangeFeeLine to "Bayad: {n} ({p}%)",
+    Copy.ExchangeYouGet to "Makakatanggap ka ng {n} {cur}",
+    Copy.ExchangeBtn to "I-exchange",
+    Copy.ExchangeDone to "Na-exchange.",
+    Copy.ExchangeDisabled to "Hindi available ang exchange para sa iyong account.",
+    Copy.ExchangeNoHistory to "Wala pang exchange.",
+    Copy.ExchangeLimits to "Min {min} · Max {max}",
+    Copy.ExchangeWindowLine to "Nagamit na ang {used} sa {max} kada {d} araw",
+    Copy.ExchangeTotal to "Kabuuang na-exchange",
+    Copy.ExchangeFeesPaid to "Mga bayad",
     Copy.SellerTabOverview to "Buod",
     Copy.SellerTabSend to "Ipadala",
     Copy.SellerTabRequests to "Mga request",

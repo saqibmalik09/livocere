@@ -90,6 +90,8 @@ enum class ProfileRoute {
     Recharge,
     SellerHub,
     CoinSellers,
+    Transfer,
+    Exchange,
     PaidContact,
     Share,
     Notifications,

@@ -468,6 +468,23 @@ func New(d Deps) http.Handler {
 	get("/v1/seller-disputes", readLimit, h.authed(h.mySellerDisputes))
 	get("/v1/seller-disputes/{id}", readLimit, h.authed(h.sellerDisputeGet))
 	post("/v1/seller-disputes/{id}/messages", loginLimit, h.authed(h.sellerDisputeMessage))
+	// Transfers (user → user, role-gated by the console's rules): drawer gate
+	// + my rule/limits/totals, receiver lookup (with their receive limit),
+	// the send itself (idempotent on client_id), my history and disputes.
+	get("/v1/transfer/me", readLimit, h.authed(h.transferMe))
+	get("/v1/transfer/lookup", readLimit, h.authed(h.transferLookup))
+	post("/v1/transfer/send", loginLimit, h.authed(h.transferSend))
+	get("/v1/transfer/history", readLimit, h.authed(h.transferHistory))
+	post("/v1/transfer-disputes", loginLimit, h.authed(h.transferDisputeCreate))
+	get("/v1/transfer-disputes", readLimit, h.authed(h.myTransferDisputes))
+	get("/v1/transfer-disputes/{id}", readLimit, h.authed(h.transferDisputeGet))
+	post("/v1/transfer-disputes/{id}/messages", loginLimit, h.authed(h.transferDisputeMessage))
+	// Exchange (user ↔ system conversion): gate + pairs/totals, the instant
+	// conversion (idempotent on client_id) and my history. Separate feature
+	// from transfers — different settings, mechanism and history.
+	get("/v1/exchange/me", readLimit, h.authed(h.exchangeMe))
+	post("/v1/exchange/convert", loginLimit, h.authed(h.exchangeConvert))
+	get("/v1/exchange/history", readLimit, h.authed(h.exchangeHistory))
 	// Frames shop: browse, buy a duration package (idempotent on client_id),
 	// list what you own, wear one.
 	get("/v1/store/frames", readLimit, h.authed(h.framesCatalog))
@@ -872,6 +889,24 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/sellers/{id}/team", readLimit, h.authed(h.requireAnyPerm(sellersRead, h.adminSellerTeam)))
 	get("/v1/admin/settings/sellers", readLimit, h.authed(h.requireAnyPerm([]string{permSellersManage, "admin.manage_settings"}, h.adminSellerSettingsGet)))
 	put("/v1/admin/settings/sellers", loginLimit, h.authed(h.requireAnyPerm([]string{permSellersManage, "admin.manage_settings"}, h.adminSellerSettingsPut)))
+
+	// Admin: transfers — the console. Reads need transfer.view (or manage);
+	// writes need transfer.manage. Settings also answer to admin.manage_settings.
+	transfersRead := []string{permTransferManage, permTransferView}
+	get("/v1/admin/transfers", readLimit, h.authed(h.requireAnyPerm(transfersRead, h.adminTransfers)))
+	post("/v1/admin/transfers/{id}/status", loginLimit, h.authed(h.requirePerm(permTransferManage, h.adminTransferStatus)))
+	get("/v1/admin/transfers/disputes", readLimit, h.authed(h.requireAnyPerm(transfersRead, h.adminTransferDisputes)))
+	post("/v1/admin/transfers/disputes/{id}/resolve", loginLimit, h.authed(h.requirePerm(permTransferManage, h.adminTransferDisputeResolve)))
+	get("/v1/admin/transfers/limits/{id}", readLimit, h.authed(h.requireAnyPerm(transfersRead, h.adminTransferLimitsGet)))
+	put("/v1/admin/transfers/limits/{id}", loginLimit, h.authed(h.requirePerm(permTransferManage, h.adminTransferLimitsPut)))
+	get("/v1/admin/settings/transfer", readLimit, h.authed(h.requireAnyPerm([]string{permTransferManage, "admin.manage_settings"}, h.adminTransferSettingsGet)))
+	put("/v1/admin/settings/transfer", loginLimit, h.authed(h.requireAnyPerm([]string{permTransferManage, "admin.manage_settings"}, h.adminTransferSettingsPut)))
+
+	// Admin: exchange — its own console section, separate from transfers.
+	exchangeRead := []string{permExchangeManage, permExchangeView}
+	get("/v1/admin/exchanges", readLimit, h.authed(h.requireAnyPerm(exchangeRead, h.adminExchanges)))
+	get("/v1/admin/settings/exchange", readLimit, h.authed(h.requireAnyPerm([]string{permExchangeManage, "admin.manage_settings"}, h.adminExchangeSettingsGet)))
+	put("/v1/admin/settings/exchange", loginLimit, h.authed(h.requireAnyPerm([]string{permExchangeManage, "admin.manage_settings"}, h.adminExchangeSettingsPut)))
 
 	// Admin: legacy role import (previous app's role holders, matched by
 	// email). Temporary console; same reach as assigning roles platform-wide.

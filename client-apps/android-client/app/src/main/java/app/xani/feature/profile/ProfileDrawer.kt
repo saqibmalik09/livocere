@@ -194,6 +194,26 @@ internal fun ProfileDrawer(
                         ProfileIco.Path("M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z", ProfileTokens.Accent)
                     }
                 }
+                // Transfers and Exchange: separate features, each behind its
+                // own server gate; one cheap read per row decides visibility.
+                var transferOn by remember { androidx.compose.runtime.mutableStateOf(false) }
+                var exchangeOn by remember { androidx.compose.runtime.mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    Xani.transfers.me().value?.let { transferOn = it.enabled && it.canSend }
+                    Xani.exchange.me().value?.let { exchangeOn = it.enabled && it.canUse }
+                }
+                if (transferOn) {
+                    DrawerRow(copy.t(Copy.TransferDrawer), onClick = { onAction("transfer") }) {
+                        // Two opposing arrows: send/receive.
+                        ProfileIco.Path("M7 16l-4-4m0 0l4-4m-4 4h18M17 8l4 4m0 0l-4 4", Color(0xFF555555))
+                    }
+                }
+                if (exchangeOn) {
+                    DrawerRow(copy.t(Copy.ExchangeDrawer), onClick = { onAction("exchange") }) {
+                        // Circular arrows: conversion.
+                        ProfileIco.Path("M4 4v5h5M20 20v-5h-5M5.07 9A8 8 0 0119.07 12M18.93 15A8 8 0 014.93 12", Color(0xFF555555))
+                    }
+                }
                 DrawerRow(copy.t(Copy.ProfileDiamonds), snapshot.diamonds, onClick = { onAction("diamonds") }) {
                     ProfileIco.Diamond(Color(0xFF555555), rdp(18))
                 }

@@ -5,7 +5,7 @@ import { Button } from '../ui/Button'
 import { Card, Field } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
 
-type Control = {
+export type Control = {
   name: string
   kind: 'bool' | 'int' | 'string' | 'enum'
   label: string
@@ -129,7 +129,7 @@ export function SettingsSellersPage() {
   )
 }
 
-function ControlField({
+export function ControlField({
   control: c,
   value,
   roles,
