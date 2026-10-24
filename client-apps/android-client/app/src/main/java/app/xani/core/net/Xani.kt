@@ -147,6 +147,9 @@ object Xani {
     /** Currency exchange with the system: pairs, conversions and history. */
     val exchange: ExchangeApi get() = ExchangeApi(api)
 
+    /** Live leaderboards: top gift senders, hosts and agencies per period. */
+    val leaderboard: LeaderboardApi get() = LeaderboardApi(api)
+
     /** Paid chat & calls: my policy card, own rates, earnings record and claims. */
     val paid: PaidContactApi get() = PaidContactApi(api)
 

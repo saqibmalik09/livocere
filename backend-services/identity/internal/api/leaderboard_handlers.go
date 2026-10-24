@@ -1,0 +1,105 @@
+package api
+
+import (
+	"net/http"
+	"sync"
+	"time"
+
+	"xani.dev/identity/internal/store"
+	"xani.dev/pkg/httpx"
+)
+
+// Live leaderboards: top gift senders (coins spent), top hosts (diamonds
+// earned) and top agencies (downline diamonds), each over daily / weekly /
+// monthly / all-time windows, 15 rows max.
+//
+// Hot-path cost is a map lookup: every board is cached in-process for
+// 15 minutes, and a per-key mutex acts as singleflight so a cold or expired
+// key runs its aggregate exactly once no matter how many requests race on
+// it. Twelve keys total (3 kinds × 4 periods) — a traffic spike can never
+// add database load beyond one query per key per 15 minutes, and other
+// endpoints are untouched.
+
+const (
+	leaderboardTTL  = 15 * time.Minute
+	leaderboardSize = 15
+)
+
+type lbEntry struct {
+	mu   sync.Mutex // serialises the refresh: singleflight per key
+	at   time.Time  // when rows were computed; zero = never
+	rows []store.LeaderboardRow
+}
+
+type leaderboardCache struct {
+	mu      sync.Mutex
+	entries map[string]*lbEntry
+}
+
+func (c *leaderboardCache) entry(key string) *lbEntry {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[string]*lbEntry, 12)
+	}
+	e := c.entries[key]
+	if e == nil {
+		e = &lbEntry{}
+		c.entries[key] = e
+	}
+	return e
+}
+
+var lbCache leaderboardCache
+
+// GET /v1/leaderboard?kind=senders|hosts|agencies&period=daily|weekly|monthly|total
+func (h *handlers) leaderboard(w http.ResponseWriter, r *http.Request, _ principal) {
+	kind := r.URL.Query().Get("kind")
+	switch kind {
+	case "senders", "hosts", "agencies":
+	default:
+		kind = "senders"
+	}
+	period := r.URL.Query().Get("period")
+	switch period {
+	case "daily", "weekly", "monthly", "total":
+	default:
+		period = "daily"
+	}
+
+	e := lbCache.entry(kind + ":" + period)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if time.Since(e.at) > leaderboardTTL {
+		from := store.LeaderboardFrom(period, time.Now().UTC())
+		var rows []store.LeaderboardRow
+		var err error
+		switch kind {
+		case "hosts":
+			rows, err = h.store.TopGiftReceivers(r.Context(), from, leaderboardSize)
+		case "agencies":
+			rows, err = h.store.TopAgencies(r.Context(), from, leaderboardSize)
+		default:
+			rows, err = h.store.TopGiftSenders(r.Context(), from, leaderboardSize)
+		}
+		if err != nil {
+			if e.at.IsZero() { // nothing stale to serve
+				httpx.WriteError(w, err)
+				return
+			}
+			// Serve the stale board rather than an error wall, and retry
+			// the refresh in a minute — not on every request.
+			e.at = time.Now().Add(time.Minute - leaderboardTTL)
+		} else {
+			e.rows = rows
+			e.at = time.Now()
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
+		"kind":           kind,
+		"period":         period,
+		"items":          e.rows,
+		"computed_at_ms": e.at.UnixMilli(),
+		"ttl_ms":         int64(leaderboardTTL / time.Millisecond),
+	})
+}

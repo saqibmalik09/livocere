@@ -398,6 +398,20 @@ class Copy(private val lang: String) {
         const val ExchangeWindowLine = "exchange.window_line"
         const val ExchangeTotal = "exchange.total"
         const val ExchangeFeesPaid = "exchange.fees_paid"
+
+        // Live leaderboard (trophy on the Live lane)
+        const val LbTitle = "lb.title"
+        const val LbSenders = "lb.senders"
+        const val LbHosts = "lb.hosts"
+        const val LbAgencies = "lb.agencies"
+        const val LbDaily = "lb.daily"
+        const val LbWeekly = "lb.weekly"
+        const val LbMonthly = "lb.monthly"
+        const val LbTotal = "lb.total"
+        const val LbMembers = "lb.members"
+        const val LbJoin = "lb.join"
+        const val LbEmpty = "lb.empty"
+
         const val TxnBy = "txn.by"
         const val TxnWith = "txn.with"
         const val LiveSaySomething = "live.say_something"
@@ -1788,6 +1802,17 @@ private val En = mapOf(
     Copy.ExchangeWindowLine to "Used {used} of {max} per {d} day(s)",
     Copy.ExchangeTotal to "Total exchanged",
     Copy.ExchangeFeesPaid to "Fees paid",
+    Copy.LbTitle to "Leaderboard",
+    Copy.LbSenders to "Top senders",
+    Copy.LbHosts to "Top hosts",
+    Copy.LbAgencies to "Top agencies",
+    Copy.LbDaily to "Daily",
+    Copy.LbWeekly to "Weekly",
+    Copy.LbMonthly to "Monthly",
+    Copy.LbTotal to "All time",
+    Copy.LbMembers to "{n} members",
+    Copy.LbJoin to "Join",
+    Copy.LbEmpty to "No rankings yet.",
     Copy.SellerTabOverview to "Overview",
     Copy.SellerTabSend to "Send",
     Copy.SellerTabRequests to "Requests",
@@ -3338,6 +3363,17 @@ private val Ar = mapOf(
     Copy.ExchangeWindowLine to "استُخدم {used} من {max} لكل {d} يوم",
     Copy.ExchangeTotal to "إجمالي الصرف",
     Copy.ExchangeFeesPaid to "الرسوم المدفوعة",
+    Copy.LbTitle to "لوحة الصدارة",
+    Copy.LbSenders to "أكبر المرسلين",
+    Copy.LbHosts to "أفضل المضيفين",
+    Copy.LbAgencies to "أفضل الوكالات",
+    Copy.LbDaily to "يومي",
+    Copy.LbWeekly to "أسبوعي",
+    Copy.LbMonthly to "شهري",
+    Copy.LbTotal to "كل الأوقات",
+    Copy.LbMembers to "{n} عضو",
+    Copy.LbJoin to "انضم",
+    Copy.LbEmpty to "لا توجد تصنيفات بعد.",
     Copy.SellerTabOverview to "نظرة عامة",
     Copy.SellerTabSend to "إرسال",
     Copy.SellerTabRequests to "الطلبات",
@@ -3875,6 +3911,17 @@ private val Bn = mapOf(
     Copy.ExchangeWindowLine to "প্রতি {d} দিনে {max}-এর মধ্যে {used} ব্যবহৃত",
     Copy.ExchangeTotal to "মোট এক্সচেঞ্জ",
     Copy.ExchangeFeesPaid to "প্রদত্ত ফি",
+    Copy.LbTitle to "লিডারবোর্ড",
+    Copy.LbSenders to "শীর্ষ প্রেরক",
+    Copy.LbHosts to "শীর্ষ হোস্ট",
+    Copy.LbAgencies to "শীর্ষ এজেন্সি",
+    Copy.LbDaily to "দৈনিক",
+    Copy.LbWeekly to "সাপ্তাহিক",
+    Copy.LbMonthly to "মাসিক",
+    Copy.LbTotal to "সর্বকাল",
+    Copy.LbMembers to "{n} সদস্য",
+    Copy.LbJoin to "যোগ দিন",
+    Copy.LbEmpty to "এখনও কোনো র‍্যাঙ্কিং নেই।",
     Copy.SellerTabOverview to "সারাংশ",
     Copy.SellerTabSend to "পাঠান",
     Copy.SellerTabRequests to "অনুরোধ",
@@ -4413,6 +4460,17 @@ private val Fil = mapOf(
     Copy.ExchangeWindowLine to "Nagamit na ang {used} sa {max} kada {d} araw",
     Copy.ExchangeTotal to "Kabuuang na-exchange",
     Copy.ExchangeFeesPaid to "Mga bayad",
+    Copy.LbTitle to "Leaderboard",
+    Copy.LbSenders to "Top senders",
+    Copy.LbHosts to "Top hosts",
+    Copy.LbAgencies to "Top agencies",
+    Copy.LbDaily to "Araw-araw",
+    Copy.LbWeekly to "Lingguhan",
+    Copy.LbMonthly to "Buwanan",
+    Copy.LbTotal to "All time",
+    Copy.LbMembers to "{n} miyembro",
+    Copy.LbJoin to "Sumali",
+    Copy.LbEmpty to "Wala pang ranking.",
     Copy.SellerTabOverview to "Buod",
     Copy.SellerTabSend to "Ipadala",
     Copy.SellerTabRequests to "Mga request",

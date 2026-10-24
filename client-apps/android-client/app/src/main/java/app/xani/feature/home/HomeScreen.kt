@@ -57,7 +57,7 @@ import app.xani.ui.vector.VShape
 import app.xani.ui.vector.VectorCanvas
 import app.xani.ui.vector.stroke
 
-private enum class HomeOverlay { None, Search, Comments, Sound }
+private enum class HomeOverlay { None, Search, Comments, Sound, Leaderboard }
 
 /**
  * For You / Following / Live. Cache-first: the first page is a typed seed so the
@@ -326,6 +326,7 @@ fun HomeScreen(
                     paused = false
                 },
                 onSearch = { overlay = HomeOverlay.Search },
+                onLeaderboard = { overlay = HomeOverlay.Leaderboard },
                 copy = copy,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -418,6 +419,7 @@ fun HomeScreen(
             HomeOverlay.Sound -> overlayPost?.let { post ->
                 FeedSoundPage(post = post, copy = copy, onClose = { overlay = HomeOverlay.None })
             }
+            HomeOverlay.Leaderboard -> LeaderboardScreen(copy = copy, onClose = { overlay = HomeOverlay.None })
             HomeOverlay.None -> Unit
         }
     }
@@ -429,6 +431,7 @@ private fun HomeTopBar(
     showLive: Boolean,
     onLane: (HomeLane) -> Unit,
     onSearch: () -> Unit,
+    onLeaderboard: () -> Unit,
     copy: Copy,
     modifier: Modifier = Modifier,
 ) {
@@ -472,10 +475,11 @@ private fun HomeTopBar(
                 .align(Alignment.CenterEnd)
                 .padding(end = rdp(14))
                 .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
-                .pressable(onClick = onSearch),
+                .pressable(onClick = if (lane == HomeLane.Live) onLeaderboard else onSearch),
             contentAlignment = Alignment.Center,
         ) {
-            if (lane == HomeLane.Live) BellIcon() else SearchIcon(size = rdp(22), tint = Color.White)
+            // Live lane: the trophy opens the gift leaderboards; other lanes search.
+            if (lane == HomeLane.Live) TrophyIcon() else SearchIcon(size = rdp(22), tint = Color.White)
         }
     }
 }
@@ -557,15 +561,19 @@ private fun EmptyFollowing(copy: Copy) {
     }
 }
 
+/** Trophy cup: opens the live gift leaderboards (replaced the old bell). */
 @Composable
-private fun BellIcon() {
+private fun TrophyIcon() {
     VectorCanvas(
         shapes = listOf(
-            VShape.D(
-                "M11 3C7.5 3 4.5 5.7 4.5 9v4.5L2.5 16h17l-2-2.5V9C17.5 5.7 14.5 3 11 3z",
-                stroke(Color.White, 1.8f),
-            ),
-            VShape.D("M9 17.5a2 2 0 004 0", stroke(Color.White, 1.8f)),
+            // Cup
+            VShape.D("M7 3h8v6a4 4 0 01-8 0V3z", stroke(Color.White, 1.8f)),
+            // Handles
+            VShape.D("M7 4.5H3.5v1A3.5 3.5 0 007 9", stroke(Color.White, 1.8f)),
+            VShape.D("M15 4.5h3.5v1A3.5 3.5 0 0115 9", stroke(Color.White, 1.8f)),
+            // Stem and base
+            VShape.D("M11 13v3.5", stroke(Color.White, 1.8f)),
+            VShape.D("M7.5 19h7", stroke(Color.White, 1.8f)),
         ),
         viewport = 22f,
         modifier = Modifier.size(rdp(22)),

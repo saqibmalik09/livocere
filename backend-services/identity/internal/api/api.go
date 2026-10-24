@@ -485,6 +485,9 @@ func New(d Deps) http.Handler {
 	get("/v1/exchange/me", readLimit, h.authed(h.exchangeMe))
 	post("/v1/exchange/convert", loginLimit, h.authed(h.exchangeConvert))
 	get("/v1/exchange/history", readLimit, h.authed(h.exchangeHistory))
+	// Live leaderboards (gift senders / hosts / agencies). Served from a
+	// 15-minute in-process cache; the aggregate never runs on the hot path.
+	get("/v1/leaderboard", readLimit, h.authed(h.leaderboard))
 	// Frames shop: browse, buy a duration package (idempotent on client_id),
 	// list what you own, wear one.
 	get("/v1/store/frames", readLimit, h.authed(h.framesCatalog))
