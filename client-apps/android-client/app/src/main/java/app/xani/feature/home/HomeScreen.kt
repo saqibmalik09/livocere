@@ -564,16 +564,24 @@ private fun EmptyFollowing(copy: Copy) {
 /** Trophy cup: opens the live gift leaderboards (replaced the old bell). */
 @Composable
 private fun TrophyIcon() {
+    // Open strokes only (no closed z-paths) — same style as SearchIcon /
+    // the old BellIcon, so round caps stay crisp at 22dp instead of blobbing.
     VectorCanvas(
         shapes = listOf(
-            // Cup
-            VShape.D("M7 3h8v6a4 4 0 01-8 0V3z", stroke(Color.White, 1.8f)),
+            // Rim
+            VShape.D("M6 3.5h10", stroke(Color.White, 1.7f)),
+            // Cup sides + rounded bottom
+            VShape.D(
+                "M6 3.5v5.2C6 11.8 8.2 13.8 11 13.8s5-2 5-5.1V3.5",
+                stroke(Color.White, 1.7f),
+            ),
             // Handles
-            VShape.D("M7 4.5H3.5v1A3.5 3.5 0 007 9", stroke(Color.White, 1.8f)),
-            VShape.D("M15 4.5h3.5v1A3.5 3.5 0 0115 9", stroke(Color.White, 1.8f)),
-            // Stem and base
-            VShape.D("M11 13v3.5", stroke(Color.White, 1.8f)),
-            VShape.D("M7.5 19h7", stroke(Color.White, 1.8f)),
+            VShape.D("M6 5.2C3.6 5.2 3.2 7 3.6 8.4c.4 1.3 1.8 1.8 2.8 1.6", stroke(Color.White, 1.7f)),
+            VShape.D("M16 5.2C18.4 5.2 18.8 7 18.4 8.4c-.4 1.3-1.8 1.8-2.8 1.6", stroke(Color.White, 1.7f)),
+            // Stem + pedestal + base
+            VShape.D("M11 13.8v3", stroke(Color.White, 1.7f)),
+            VShape.D("M8.5 16.8h5", stroke(Color.White, 1.7f)),
+            VShape.D("M7 19.2h8", stroke(Color.White, 1.7f)),
         ),
         viewport = 22f,
         modifier = Modifier.size(rdp(22)),
