@@ -412,6 +412,13 @@ class Copy(private val lang: String) {
         const val LbJoin = "lb.join"
         const val LbEmpty = "lb.empty"
 
+        // Post gift sheet (gift button on a feed post → its creator)
+        const val PostGiftTitle = "post.gift_title"
+        const val PostGiftSend = "post.gift_send"
+        const val PostGiftSent = "post.gift_sent"
+        const val PostGiftNoCoins = "post.gift_no_coins"
+        const val PostGiftFailed = "post.gift_failed"
+        const val PostGiftEmpty = "post.gift_empty"
         const val TxnBy = "txn.by"
         const val TxnWith = "txn.with"
         const val LiveSaySomething = "live.say_something"
@@ -1813,6 +1820,12 @@ private val En = mapOf(
     Copy.LbMembers to "{n} members",
     Copy.LbJoin to "Join",
     Copy.LbEmpty to "No rankings yet.",
+    Copy.PostGiftTitle to "Send a gift to {name}",
+    Copy.PostGiftSend to "Send",
+    Copy.PostGiftSent to "Sent {gift} ✓",
+    Copy.PostGiftNoCoins to "Not enough coins",
+    Copy.PostGiftFailed to "Couldn't send the gift",
+    Copy.PostGiftEmpty to "No gifts available right now.",
     Copy.SellerTabOverview to "Overview",
     Copy.SellerTabSend to "Send",
     Copy.SellerTabRequests to "Requests",
@@ -3374,6 +3387,12 @@ private val Ar = mapOf(
     Copy.LbMembers to "{n} عضو",
     Copy.LbJoin to "انضم",
     Copy.LbEmpty to "لا توجد تصنيفات بعد.",
+    Copy.PostGiftTitle to "أرسل هدية إلى {name}",
+    Copy.PostGiftSend to "إرسال",
+    Copy.PostGiftSent to "تم إرسال {gift} ✓",
+    Copy.PostGiftNoCoins to "عملات غير كافية",
+    Copy.PostGiftFailed to "تعذّر إرسال الهدية",
+    Copy.PostGiftEmpty to "لا توجد هدايا متاحة حالياً.",
     Copy.SellerTabOverview to "نظرة عامة",
     Copy.SellerTabSend to "إرسال",
     Copy.SellerTabRequests to "الطلبات",
@@ -3922,6 +3941,12 @@ private val Bn = mapOf(
     Copy.LbMembers to "{n} সদস্য",
     Copy.LbJoin to "যোগ দিন",
     Copy.LbEmpty to "এখনও কোনো র‍্যাঙ্কিং নেই।",
+    Copy.PostGiftTitle to "{name}-কে উপহার পাঠান",
+    Copy.PostGiftSend to "পাঠান",
+    Copy.PostGiftSent to "{gift} পাঠানো হয়েছে ✓",
+    Copy.PostGiftNoCoins to "পর্যাপ্ত কয়েন নেই",
+    Copy.PostGiftFailed to "উপহার পাঠানো যায়নি",
+    Copy.PostGiftEmpty to "এই মুহূর্তে কোনো উপহার নেই।",
     Copy.SellerTabOverview to "সারাংশ",
     Copy.SellerTabSend to "পাঠান",
     Copy.SellerTabRequests to "অনুরোধ",
@@ -4471,6 +4496,12 @@ private val Fil = mapOf(
     Copy.LbMembers to "{n} miyembro",
     Copy.LbJoin to "Sumali",
     Copy.LbEmpty to "Wala pang ranking.",
+    Copy.PostGiftTitle to "Magpadala ng regalo kay {name}",
+    Copy.PostGiftSend to "Ipadala",
+    Copy.PostGiftSent to "Naipadala ang {gift} ✓",
+    Copy.PostGiftNoCoins to "Kulang ang coins",
+    Copy.PostGiftFailed to "Hindi naipadala ang regalo",
+    Copy.PostGiftEmpty to "Wala pang available na regalo.",
     Copy.SellerTabOverview to "Buod",
     Copy.SellerTabSend to "Ipadala",
     Copy.SellerTabRequests to "Mga request",

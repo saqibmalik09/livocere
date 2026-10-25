@@ -284,11 +284,55 @@ data class StickerCatalogData(val categories: List<StickerCategoryData>, val rev
     }
 }
 
+/**
+ * The result of gifting a feed post: the sender's new [balance] (so the coin
+ * pill can settle without waiting for the wallet stream) plus the gift title
+ * and count for the confirmation line. No animation — a post gift is quiet.
+ */
+@Immutable
+data class PostGiftResultData(
+    val title: String,
+    val count: Int,
+    val applied: Boolean,
+    val balance: Balance,
+)
+
 /** Typed gift endpoints. */
 class GiftApi internal constructor(private val api: ApiClient) {
 
     suspend fun catalog(): ApiResponse<GiftCatalogData> =
         api.get("/v1/gifts/catalog", authenticated = true) { GiftCatalogData.from(it) }
+
+    /**
+     * Sends [count] of gift [giftId] to the author of feed post [postId].
+     * [clientId] is the idempotency key: a retry lands the gift once and debits
+     * once. 409 `insufficient_funds` when the sender cannot cover it. The server
+     * credits the creator (or holds it for claim, per the dashboard) and updates
+     * creator projections in the same transaction — this call just pays and acks.
+     */
+    suspend fun sendToPost(
+        postId: Long,
+        giftId: Long,
+        clientId: String,
+        count: Int = 1,
+    ): ApiResponse<PostGiftResultData> =
+        api.post(
+            "/v1/posts/$postId/gift",
+            jsonOf(
+                "gift_id" to giftId.toString(),
+                "count" to count,
+                "client_id" to clientId,
+            ),
+            authenticated = true,
+        ) { d ->
+            val g = d.obj("gift") ?: JSONObject()
+            PostGiftResultData(
+                title = g.str("title"),
+                count = g.int("count", 1),
+                applied = g.bool("applied"),
+                balance = Balance.from(d.obj("balance") ?: JSONObject()),
+            )
+        }
 
     /** The chat sticker tray: dashboard categories with their active stickers. */
     suspend fun stickerCatalog(): ApiResponse<StickerCatalogData> =

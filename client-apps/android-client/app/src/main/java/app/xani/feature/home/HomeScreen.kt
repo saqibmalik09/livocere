@@ -43,6 +43,7 @@ import app.xani.core.net.Xani
 import app.xani.core.net.can
 import app.xani.feature.call.LiveRole
 import app.xani.feature.call.LiveSession
+import app.xani.feature.gift.PostGiftSheet
 import app.xani.feature.notify.PushRouter
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.PersonRouter
@@ -57,7 +58,7 @@ import app.xani.ui.vector.VShape
 import app.xani.ui.vector.VectorCanvas
 import app.xani.ui.vector.stroke
 
-private enum class HomeOverlay { None, Search, Comments, Sound, Leaderboard }
+private enum class HomeOverlay { None, Search, Comments, Sound, Leaderboard, Gift }
 
 /**
  * For You / Following / Live. Cache-first: the first page is a typed seed so the
@@ -299,6 +300,10 @@ fun HomeScreen(
                             commentsClosing = false
                             overlay = HomeOverlay.Comments
                         },
+                        onGift = { post ->
+                            overlayPost = post
+                            overlay = HomeOverlay.Gift
+                        },
                         onSound = { post ->
                             overlayPost = post
                             overlay = HomeOverlay.Sound
@@ -420,6 +425,14 @@ fun HomeScreen(
                 FeedSoundPage(post = post, copy = copy, onClose = { overlay = HomeOverlay.None })
             }
             HomeOverlay.Leaderboard -> LeaderboardScreen(copy = copy, onClose = { overlay = HomeOverlay.None })
+            HomeOverlay.Gift -> overlayPost?.let { post ->
+                PostGiftSheet(
+                    postId = post.id,
+                    creatorName = post.creator.name,
+                    copy = copy,
+                    onClose = { overlay = HomeOverlay.None },
+                )
+            }
             HomeOverlay.None -> Unit
         }
     }
