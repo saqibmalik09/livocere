@@ -385,6 +385,49 @@ func (s *Store) MarkView(ctx context.Context, postID, userID int64) (Counts, int
 	return counts, authorID, tx.Commit(ctx)
 }
 
+// SharePost records that userID shared postID and returns every counter plus
+// the author. Same honesty contract as MarkView — one row per (post, sharer),
+// so tapping "share" ten times or sharing to ten apps moves the number once.
+// Unlike views, the author's own share counts: sharing your own post is reach.
+func (s *Store) SharePost(ctx context.Context, postID, userID int64) (Counts, int64, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return Counts{}, 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var state, visibility int16
+	var authorID int64
+	if err := tx.QueryRow(ctx,
+		`SELECT state, visibility, author_id FROM posts WHERE id = $1 FOR UPDATE`, postID,
+	).Scan(&state, &visibility, &authorID); err != nil {
+		if noRows(err) {
+			return Counts{}, 0, ErrNotFound
+		}
+		return Counts{}, 0, err
+	}
+	// A private post can't be shared by anyone but its author.
+	if state != PostLive || (visibility == VisibilityPrivate && authorID != userID) {
+		return Counts{}, 0, ErrNotFound
+	}
+	tag, err := tx.Exec(ctx,
+		`INSERT INTO post_shares (post_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, postID, userID)
+	if err != nil {
+		return Counts{}, 0, err
+	}
+	var counts Counts
+	if tag.RowsAffected() == 1 {
+		counts, err = scanCounts(tx.QueryRow(ctx,
+			`UPDATE posts SET share_count = share_count + 1 WHERE id = $1 RETURNING `+countCols, postID))
+	} else {
+		counts, err = scanCounts(tx.QueryRow(ctx, `SELECT `+countCols+` FROM posts WHERE id = $1`, postID))
+	}
+	if err != nil {
+		return Counts{}, 0, err
+	}
+	return counts, authorID, tx.Commit(ctx)
+}
+
 // Comment is one visible comment.
 type Comment struct {
 	ID        int64

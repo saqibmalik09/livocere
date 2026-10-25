@@ -212,6 +212,15 @@ type SendRequest struct {
 	PkSide    int16
 	// BlockChecked: the caller already verified the pair is not blocked.
 	BlockChecked bool
+	// Post gifts (creator rewards). PostID stamps the fact and routes the
+	// receiver credit through the creator projections; HoldReceiver parks the
+	// credit for an explicit claim; ReceiveCurrency/ReceiveRateBps pay the
+	// creator in coins or beans instead of diamonds (rate 10000 = 1:1).
+	// All zero on live gifts, which therefore behave exactly as before.
+	PostID          int64
+	HoldReceiver    bool
+	ReceiveCurrency string
+	ReceiveRateBps  int
 }
 
 // SendOutcome is what the caller renders and publishes.
@@ -271,8 +280,35 @@ func (s *Service) Send(ctx context.Context, in SendRequest) (SendOutcome, error)
 	platformID := s.rel.PlatformAccount(ctx)
 	plan := BuildPlan(c, dist, rs.conv, platformID, in.ClientKey, chainFacts)
 
+	// Post gifts: only the receiver credit rows change — payout currency and
+	// an optional claim hold. Cashback, platform and upline shares are
+	// untouched, and live gifts (PostID 0) never enter this branch.
+	if in.PostID > 0 {
+		rate := int64(in.ReceiveRateBps)
+		if rate <= 0 {
+			rate = 10_000
+		}
+		for i := range plan.Rows {
+			a := &plan.Rows[i]
+			if a.WalletKind != idstore.WalletGiftReceived || a.Skipped {
+				continue
+			}
+			switch in.ReceiveCurrency {
+			case "coins":
+				a.Coins, a.Diamonds = a.Diamonds*rate/10_000, 0
+			case "beans":
+				a.Beans, a.Diamonds = a.Diamonds*rate/10_000, 0
+			default: // diamonds
+				a.Diamonds = a.Diamonds * rate / 10_000
+			}
+			if in.HoldReceiver {
+				a.Inline, a.Held = false, true
+			}
+		}
+	}
+
 	fact := gstore.Fact{
-		ID: s.ids(), CreatedAt: now.UTC(), Day: c.Day, RoomID: in.RoomID, SenderID: in.SenderID, ReceiverID: in.ReceiverID,
+		ID: s.ids(), CreatedAt: now.UTC(), Day: c.Day, RoomID: in.RoomID, PostID: in.PostID, SenderID: in.SenderID, ReceiverID: in.ReceiverID,
 		GiftID: g.ID, GiftTitle: g.Title, UnitCoins: g.CoinPrice, Count: in.Count, TotalCoins: c.Coins, Combo: in.Combo,
 		IdemKey: in.ClientKey, ReceiverDiamonds: plan.ReceiverDiamonds, PlatformDiamonds: plan.PlatformDiamonds,
 		ShareDiamonds: plan.ShareDiamonds, CashbackCoins: plan.CashbackCoins, Status: FactCommitted,
@@ -396,6 +432,7 @@ type ReceivedEvent struct {
 	TodayDiamonds int64  `json:"today_diamonds"`
 	TodayCount    int64  `json:"today_count"`
 	RoomID        string `json:"room_id,omitempty"`
+	PostID        string `json:"post_id,omitempty"`
 	AtMs          int64  `json:"at_ms"`
 }
 
@@ -410,6 +447,7 @@ type SentEvent struct {
 	CashbackCoins int64  `json:"cashback_coins"`
 	TodayCoins    int64  `json:"today_coins"`
 	RoomID        string `json:"room_id,omitempty"`
+	PostID        string `json:"post_id,omitempty"`
 	AtMs          int64  `json:"at_ms"`
 }
 
@@ -417,14 +455,14 @@ func receivedEvent(r gstore.SendResult, g gstore.Gift) ReceivedEvent {
 	f := r.Fact
 	return ReceivedEvent{GiftID: id64(f.ID), SenderID: id64(f.SenderID), CatalogGiftID: id64(g.ID), Title: f.GiftTitle,
 		Count: f.Count, Coins: f.TotalCoins, Diamonds: f.ReceiverDiamonds, TodayDiamonds: r.ReceiverTodayDiamonds,
-		TodayCount: r.ReceiverTodayCount, RoomID: optID(f.RoomID), AtMs: f.CreatedAt.UnixMilli()}
+		TodayCount: r.ReceiverTodayCount, RoomID: optID(f.RoomID), PostID: optID(f.PostID), AtMs: f.CreatedAt.UnixMilli()}
 }
 
 func sentEvent(r gstore.SendResult, g gstore.Gift) SentEvent {
 	f := r.Fact
 	return SentEvent{GiftID: id64(f.ID), ReceiverID: id64(f.ReceiverID), CatalogGiftID: id64(g.ID), Title: f.GiftTitle,
 		Count: f.Count, Coins: f.TotalCoins, CashbackCoins: f.CashbackCoins, TodayCoins: r.SenderTodayCoins,
-		RoomID: optID(f.RoomID), AtMs: f.CreatedAt.UnixMilli()}
+		RoomID: optID(f.RoomID), PostID: optID(f.PostID), AtMs: f.CreatedAt.UnixMilli()}
 }
 
 // NoticePayload is what the outbox worker turns into a notice / push.

@@ -17,6 +17,7 @@ import (
 	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/chat"
 	"xani.dev/identity/internal/commission"
+	"xani.dev/identity/internal/creator"
 	"xani.dev/identity/internal/paidcontact"
 	"xani.dev/identity/internal/contacts"
 	"xani.dev/identity/internal/legacyroles"
@@ -55,6 +56,7 @@ type handlers struct {
 	faces    *face.Service
 	rewards  *rewards.Service // nil: reward routes answer 503
 	gifting  *gifting.Service // nil: gifting routes answer 503
+	creator  *creator.Service // nil: creator-rewards routes answer 503
 	comm     *commission.Service // nil: commission routes answer 503
 	paid     *paidcontact.Service // nil: paid chat & calls routes answer 503
 	gstore   *gstore.Store
@@ -94,6 +96,7 @@ type Deps struct {
 	Faces          *face.Service
 	Rewards        *rewards.Service
 	Gifting        *gifting.Service
+	Creator        *creator.Service
 	Commission     *commission.Service
 	PaidContact    *paidcontact.Service
 	Store          *store.Store
@@ -115,7 +118,7 @@ func New(d Deps) http.Handler {
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
 		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, stories: d.Stories, covers: d.LiveCovers,
 		gifts: d.GiftAssets, levels: d.Levels, roles: d.Roles, faces: d.Faces, rewards: d.Rewards, store: d.Store, hub: d.Hub,
-		contacts: d.Contacts, legacy: d.Legacy, ids: d.IDs, gifting: d.Gifting, comm: d.Commission, paid: d.PaidContact,
+		contacts: d.Contacts, legacy: d.Legacy, ids: d.IDs, gifting: d.Gifting, creator: d.Creator, comm: d.Commission, paid: d.PaidContact,
 		mediaBase: d.MediaBase, webBase: strings.TrimRight(d.WebBase, "/"),
 		reconnectGrace: d.ReconnectGrace, metricsToken: strings.TrimSpace(d.MetricsToken),
 	}
@@ -266,6 +269,11 @@ func New(d Deps) http.Handler {
 	// budget here only has to stop a client looping the call, not keep the
 	// number honest.
 	post("/v1/posts/{id}/view", typeLimit, h.authed(h.postView))
+	// One counted share per person per post, same honesty rule as views.
+	post("/v1/posts/{id}/share", typeLimit, h.authed(h.postShare))
+	// Gifting a post moves money, so it runs at the login budget and is
+	// idempotent on the client key.
+	post("/v1/posts/{id}/gift", loginLimit, h.authed(h.postGift))
 	get("/v1/posts/{id}/comments", readLimit, h.authed(h.postComments))
 	post("/v1/posts/{id}/comments", loginLimit, h.authed(h.postComment))
 	post("/v1/posts/{id}/comments/{cid}/like", typeLimit, h.authed(h.postCommentLike))
@@ -485,9 +493,16 @@ func New(d Deps) http.Handler {
 	get("/v1/exchange/me", readLimit, h.authed(h.exchangeMe))
 	post("/v1/exchange/convert", loginLimit, h.authed(h.exchangeConvert))
 	get("/v1/exchange/history", readLimit, h.authed(h.exchangeHistory))
-	// Live leaderboards (gift senders / hosts / agencies). Served from a
-	// 15-minute in-process cache; the aggregate never runs on the hot path.
+	// Live leaderboards (gift senders / hosts / agencies / creators). Served
+	// from an in-process cache; the aggregate never runs on the hot path.
 	get("/v1/leaderboard", readLimit, h.authed(h.leaderboard))
+	// Creator rewards: earnings dashboard, per-post numbers, claims. Reads
+	// hit projections only; claim moves money so it gets the login budget.
+	get("/v1/creator/me", readLimit, h.authed(h.creatorMe))
+	get("/v1/creator/posts", readLimit, h.authed(h.creatorPosts))
+	get("/v1/creator/posts/{id}", readLimit, h.authed(h.creatorPostDetail))
+	get("/v1/creator/rewards", readLimit, h.authed(h.creatorRewardsList))
+	post("/v1/creator/claim", loginLimit, h.authed(h.creatorClaim))
 	// Frames shop: browse, buy a duration package (idempotent on client_id),
 	// list what you own, wear one.
 	get("/v1/store/frames", readLimit, h.authed(h.framesCatalog))
@@ -904,6 +919,19 @@ func New(d Deps) http.Handler {
 	put("/v1/admin/transfers/limits/{id}", loginLimit, h.authed(h.requirePerm(permTransferManage, h.adminTransferLimitsPut)))
 	get("/v1/admin/settings/transfer", readLimit, h.authed(h.requireAnyPerm([]string{permTransferManage, "admin.manage_settings"}, h.adminTransferSettingsGet)))
 	put("/v1/admin/settings/transfer", loginLimit, h.authed(h.requireAnyPerm([]string{permTransferManage, "admin.manage_settings"}, h.adminTransferSettingsPut)))
+
+	// Admin: creator rewards — program settings, milestone rules, grants.
+	creatorRead := []string{permCreatorManage, permCreatorView}
+	get("/v1/admin/creator/overview", readLimit, h.authed(h.requireAnyPerm(creatorRead, h.adminCreatorOverview)))
+	get("/v1/admin/creator/rules", readLimit, h.authed(h.requireAnyPerm(creatorRead, h.adminCreatorRules)))
+	post("/v1/admin/creator/rules", loginLimit, h.authed(h.requirePerm(permCreatorManage, h.adminCreatorRuleCreate)))
+	put("/v1/admin/creator/rules/{id}", loginLimit, h.authed(h.requirePerm(permCreatorManage, h.adminCreatorRuleUpdate)))
+	del("/v1/admin/creator/rules/{id}", loginLimit, h.authed(h.requirePerm(permCreatorManage, h.adminCreatorRuleDelete)))
+	get("/v1/admin/creator/rewards", readLimit, h.authed(h.requireAnyPerm(creatorRead, h.adminCreatorRewards)))
+	get("/v1/admin/creator/users/{id}", readLimit, h.authed(h.requireAnyPerm(creatorRead, h.adminCreatorUser)))
+	get("/v1/admin/creator/gifts", readLimit, h.authed(h.requireAnyPerm(creatorRead, h.adminCreatorGifts)))
+	get("/v1/admin/settings/creator", readLimit, h.authed(h.requireAnyPerm([]string{permCreatorManage, "admin.manage_settings"}, h.adminCreatorSettingsGet)))
+	put("/v1/admin/settings/creator", loginLimit, h.authed(h.requireAnyPerm([]string{permCreatorManage, "admin.manage_settings"}, h.adminCreatorSettingsPut)))
 
 	// Admin: exchange — its own console section, separate from transfers.
 	exchangeRead := []string{permExchangeManage, permExchangeView}

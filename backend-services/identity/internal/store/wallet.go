@@ -65,6 +65,9 @@ const (
 	WalletExchangeOut int16 = 24
 	WalletExchangeIn  int16 = 25
 	WalletExchangeFee int16 = 26
+	// WalletCreatorBonus is a creator-rewards milestone bonus (reaching X
+	// views / likes / comments / gift value on posts). Ref "cbonus:{reward_id}".
+	WalletCreatorBonus int16 = 27
 )
 
 // Balance is the wallet row clients render.

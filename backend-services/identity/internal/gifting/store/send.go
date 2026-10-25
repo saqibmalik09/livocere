@@ -17,6 +17,10 @@ type Fact struct {
 	CreatedAt             time.Time `json:"created_at"`
 	Day                   time.Time `json:"day"`
 	RoomID                int64     `json:"room_id,string,omitempty"`
+	// PostID is set when the gift was sent on a feed post (creator rewards);
+	// live gifts keep 0. Never overloaded onto RoomID: the room projections
+	// must not mix contexts.
+	PostID                int64     `json:"post_id,string,omitempty"`
 	SenderID              int64     `json:"sender_id,string"`
 	ReceiverID            int64     `json:"receiver_id,string"`
 	GiftID                int64     `json:"gift_id,string"`
@@ -52,14 +56,14 @@ type Fact struct {
 const factCols = `id, created_at, day, room_id, sender_id, receiver_id, gift_id, gift_title, unit_coins, count, total_coins, combo,
 	idem_key, receiver_diamonds, platform_diamonds, share_diamonds, cashback_coins, status, COALESCE(reversed_by, 0), reversed_at, reverse_reason,
 	sender_role_id, receiver_role_id, live_role, live_mode, pk_match_id, pk_side, catalog_version, conversion_version, distributable_value,
-	eligibility_version_id, distribution_version_id, program_version_ids, analytics_excluded`
+	eligibility_version_id, distribution_version_id, program_version_ids, analytics_excluded, post_id`
 
 func scanFact(row pgx.Row) (Fact, error) {
 	var f Fact
 	err := row.Scan(&f.ID, &f.CreatedAt, &f.Day, &f.RoomID, &f.SenderID, &f.ReceiverID, &f.GiftID, &f.GiftTitle, &f.UnitCoins, &f.Count, &f.TotalCoins, &f.Combo,
 		&f.IdemKey, &f.ReceiverDiamonds, &f.PlatformDiamonds, &f.ShareDiamonds, &f.CashbackCoins, &f.Status, &f.ReversedBy, &f.ReversedAt, &f.ReverseReason,
 		&f.SenderRoleID, &f.ReceiverRoleID, &f.LiveRole, &f.LiveMode, &f.PkMatchID, &f.PkSide, &f.CatalogVersion, &f.ConversionVersion, &f.DistributableValue,
-		&f.EligibilityVersionID, &f.DistributionVersionID, &f.ProgramVersionIDs, &f.AnalyticsExcluded)
+		&f.EligibilityVersionID, &f.DistributionVersionID, &f.ProgramVersionIDs, &f.AnalyticsExcluded, &f.PostID)
 	if noRows(err) {
 		return Fact{}, ErrNotFound
 	}
@@ -90,8 +94,13 @@ type Allocation struct {
 	Value             int64           `json:"value"`
 	Diamonds          int64           `json:"diamonds"`
 	Coins             int64           `json:"coins"`
+	Beans             int64           `json:"beans,omitempty"`
 	Idem              string          `json:"idem"`
 	Inline            bool            `json:"inline"`
+	// Held parks the row for a creator claim (settle_state 6): no wallet move
+	// now, never picked by the settler; a creator_rewards row is the ticket
+	// and the money lands on claim under this row's Idem key.
+	Held bool `json:"held,omitempty"`
 	// Skipped allocations are recorded (settle_state 5) with the reason in
 	// Calc so the ledger explains every zero.
 	Skipped bool            `json:"skipped"`
@@ -191,13 +200,13 @@ func (s *Store) Send(ctx context.Context, in SendInput) (SendResult, error) {
 		`INSERT INTO gifting.gifts (id, created_at, day, room_id, sender_id, receiver_id, gift_id, gift_title, unit_coins, count, total_coins, combo,
 		   idem_key, receiver_diamonds, platform_diamonds, share_diamonds, cashback_coins, status,
 		   sender_role_id, receiver_role_id, live_role, live_mode, pk_match_id, pk_side, catalog_version, conversion_version, distributable_value,
-		   eligibility_version_id, distribution_version_id, program_version_ids)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 1, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)
+		   eligibility_version_id, distribution_version_id, program_version_ids, post_id)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 1, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)
 		 RETURNING `+factCols,
 		f.ID, f.CreatedAt, f.Day, f.RoomID, f.SenderID, f.ReceiverID, f.GiftID, f.GiftTitle, f.UnitCoins, f.Count, f.TotalCoins, f.Combo,
 		f.IdemKey, f.ReceiverDiamonds, f.PlatformDiamonds, f.ShareDiamonds, f.CashbackCoins,
 		f.SenderRoleID, f.ReceiverRoleID, f.LiveRole, f.LiveMode, f.PkMatchID, f.PkSide, f.CatalogVersion, f.ConversionVersion, f.DistributableValue,
-		f.EligibilityVersionID, f.DistributionVersionID, nonNil(f.ProgramVersionIDs)))
+		f.EligibilityVersionID, f.DistributionVersionID, nonNil(f.ProgramVersionIDs), f.PostID))
 	if err != nil {
 		return SendResult{}, err
 	}
@@ -241,9 +250,13 @@ func (s *Store) Send(ctx context.Context, in SendInput) (SendResult, error) {
 		switch {
 		case a.Skipped:
 			a.SettleState = 5
+		case a.Held:
+			// Creator claim flow: recorded, not paid. The settler only picks
+			// state 2, so held rows wait for POST /v1/creator/claim.
+			a.SettleState = 6
 		case a.Inline:
 			a.SettleState = 1
-			if a.Diamonds == 0 && a.Coins == 0 {
+			if a.Diamonds == 0 && a.Coins == 0 && a.Beans == 0 {
 				break
 			}
 			eid := int64(0)
@@ -269,7 +282,7 @@ func (s *Store) Send(ctx context.Context, in SendInput) (SendResult, error) {
 				peer = f.ReceiverID
 			}
 			bal, _, err := in.Ledger.ApplyEntryTx(ctx, tx, idstore.WalletEntry{
-				ID: eid, UserID: a.BeneficiaryID, Kind: a.WalletKind, Coins: a.Coins, Diamonds: a.Diamonds,
+				ID: eid, UserID: a.BeneficiaryID, Kind: a.WalletKind, Coins: a.Coins, Diamonds: a.Diamonds, Beans: a.Beans,
 				Ref: a.Idem, PeerID: peer, Note: a.Note,
 			})
 			if err != nil {
@@ -304,11 +317,11 @@ func (s *Store) Send(ctx context.Context, in SendInput) (SendResult, error) {
 				settledAt = &t
 			}
 			rows = append(rows, []any{a.ID, f.CreatedAt, f.ID, int16(1), a.Target, a.Relation, a.Depth, a.BeneficiaryID, a.BeneficiaryRoleID,
-				a.Bps, a.Fixed, a.Value, a.Diamonds, a.Coins, a.Idem, we, a.SettleState, settledAt, calcOrNil(a.Calc)})
+				a.Bps, a.Fixed, a.Value, a.Diamonds, a.Coins, a.Beans, a.Idem, we, a.SettleState, settledAt, calcOrNil(a.Calc)})
 		}
 		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"gifting", "distribution_ledger"},
 			[]string{"id", "created_at", "gift_id", "kind", "target", "relation", "depth", "beneficiary_id", "beneficiary_role_id",
-				"bps", "fixed", "value", "diamonds", "coins", "idem", "wallet_entry_id", "settle_state", "settled_at", "calc"},
+				"bps", "fixed", "value", "diamonds", "coins", "beans", "idem", "wallet_entry_id", "settle_state", "settled_at", "calc"},
 			pgx.CopyFromRows(rows)); err != nil {
 			return SendResult{}, err
 		}
@@ -353,6 +366,60 @@ func (s *Store) Send(ctx context.Context, in SendInput) (SendResult, error) {
 			   coins = gifting.room_contrib.coins + EXCLUDED.coins, diamonds = gifting.room_contrib.diamonds + EXCLUDED.diamonds,
 			   count = gifting.room_contrib.count + 1, last_at = EXCLUDED.last_at`,
 			f.RoomID, f.ReceiverID, f.SenderID, f.TotalCoins, f.ReceiverDiamonds, f.CreatedAt); err != nil {
+			return SendResult{}, err
+		}
+	}
+	// Post gift: creator projections + claim tickets, same transaction. The
+	// receiver credit rows carry the amount in the configured payout
+	// currency; summing them is the "this post earned X" number.
+	if f.PostID > 0 {
+		var earned int64
+		for _, a := range in.Allocations {
+			if a.WalletKind != idstore.WalletGiftReceived || a.Skipped {
+				continue
+			}
+			amount := a.Coins + a.Diamonds + a.Beans
+			earned += amount
+			if a.Held && amount > 0 {
+				// The claim ticket. The wallet moves on claim under a.Idem,
+				// so a replayed claim can never pay twice.
+				if _, err := tx.Exec(ctx,
+					`INSERT INTO creator_rewards (id, user_id, post_id, kind, gift_fact_id, amount, currency, status, ledger_idem, note)
+					 VALUES ($1, $2, $3, 1, $4, $5, $6, 2, $7, $8)
+					 ON CONFLICT (ledger_idem) DO NOTHING`,
+					a.ID, f.ReceiverID, f.PostID, f.ID, amount, allocCurrency(a), a.Idem, giftNote(f.GiftTitle, f.Count)); err != nil {
+					return SendResult{}, err
+				}
+			}
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO creator_post_stats (post_id, author_id, gift_count, gift_coins, earned)
+			 VALUES ($1, $2, 1, $3, $4)
+			 ON CONFLICT (post_id) DO UPDATE SET
+			   gift_count = creator_post_stats.gift_count + 1,
+			   gift_coins = creator_post_stats.gift_coins + EXCLUDED.gift_coins,
+			   earned = creator_post_stats.earned + EXCLUDED.earned, updated_at = now()`,
+			f.PostID, f.ReceiverID, f.TotalCoins, earned); err != nil {
+			return SendResult{}, err
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO creator_user_daily (user_id, day, gift_count, gift_coins, earned)
+			 VALUES ($1, $2, 1, $3, $4)
+			 ON CONFLICT (user_id, day) DO UPDATE SET
+			   gift_count = creator_user_daily.gift_count + 1,
+			   gift_coins = creator_user_daily.gift_coins + EXCLUDED.gift_coins,
+			   earned = creator_user_daily.earned + EXCLUDED.earned, updated_at = now()`,
+			f.ReceiverID, f.Day, f.TotalCoins, earned); err != nil {
+			return SendResult{}, err
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO creator_post_senders (post_id, sender_id, gift_count, gift_coins, last_at)
+			 VALUES ($1, $2, 1, $3, $4)
+			 ON CONFLICT (post_id, sender_id) DO UPDATE SET
+			   gift_count = creator_post_senders.gift_count + 1,
+			   gift_coins = creator_post_senders.gift_coins + EXCLUDED.gift_coins,
+			   last_at = EXCLUDED.last_at`,
+			f.PostID, f.SenderID, f.TotalCoins, f.CreatedAt); err != nil {
 			return SendResult{}, err
 		}
 	}
@@ -455,6 +522,19 @@ func balanceTx(ctx context.Context, db DB, userID int64) (idstore.Balance, error
 		return idstore.Balance{}, ErrNotFound
 	}
 	return b, err
+}
+
+// allocCurrency names the one asset an allocation pays (post-gift receiver
+// rows may pay coins or beans instead of diamonds).
+func allocCurrency(a Allocation) string {
+	switch {
+	case a.Coins > 0:
+		return "coins"
+	case a.Beans > 0:
+		return "beans"
+	default:
+		return "diamonds"
+	}
 }
 
 func giftNote(title string, count int) string {

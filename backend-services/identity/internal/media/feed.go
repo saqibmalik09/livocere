@@ -241,6 +241,23 @@ func (s *Service) View(ctx context.Context, userID, postID int64) (ViewView, err
 	return ViewView{PostID: strconv.FormatInt(postID, 10), Counts: cv}, nil
 }
 
+// Share counts a share (to chat, story, or an outside app — the client calls
+// this once whichever lane it used) and pushes the new rail everywhere, same
+// as View. Idempotent per (post, sharer).
+func (s *Service) Share(ctx context.Context, userID, postID int64) (ViewView, error) {
+	counts, authorID, err := s.st.SharePost(ctx, postID, userID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return ViewView{}, httpx.E(http.StatusNotFound, "not_found", "That post is not available.")
+		}
+		return ViewView{}, err
+	}
+	cv := countsView(counts)
+	s.hub.Publish(live.PostTopic(postID), countsEvent(postID, cv))
+	s.hub.Publish(authorID, countsEvent(postID, cv))
+	return ViewView{PostID: strconv.FormatInt(postID, 10), Counts: cv}, nil
+}
+
 // SubscribePost opens a stream for one post's comment sheet.
 func (s *Service) SubscribePost(postID int64) *live.Sub { return s.hub.Subscribe(live.PostTopic(postID)) }
 

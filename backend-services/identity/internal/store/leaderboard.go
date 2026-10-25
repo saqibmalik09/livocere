@@ -19,8 +19,11 @@ type LeaderboardRow struct {
 	Username  string `json:"username"`
 	FullName  string `json:"full_name"`
 	AvatarURL string `json:"avatar_url,omitempty"`
-	// Total is coins for senders, diamonds for hosts and agencies.
+	// Total is coins for senders, diamonds for hosts and agencies, and the
+	// creator's post-gift earnings (in the program currency) for creators.
 	Total int64 `json:"total"`
+	// Creators only: lifetime views across their live posts.
+	Views int64 `json:"views,omitempty"`
 	// Agencies only.
 	Members  int64  `json:"members,omitempty"`
 	JoinCode string `json:"join_code,omitempty"`
@@ -93,6 +96,52 @@ func (s *Store) TopGiftSenders(ctx context.Context, from time.Time, limit int) (
 // TopGiftReceivers ranks users (hosts) by diamonds earned from gifts.
 func (s *Store) TopGiftReceivers(ctx context.Context, from time.Time, limit int) ([]LeaderboardRow, error) {
 	return s.topGiftUsers(ctx, 1, "diamonds", from, limit)
+}
+
+// TopCreators ranks creators by post-gift earnings (gifts + bonuses) in the
+// period, from the creator_user_daily projection — never gifting facts. Each
+// row also carries the creator's total post views, read in one grouped
+// aggregate over at most 15 authors after the board is cut.
+func (s *Store) TopCreators(ctx context.Context, from time.Time, limit int) ([]LeaderboardRow, error) {
+	dayCond := ""
+	args := []any{limit}
+	if !from.IsZero() {
+		dayCond = " AND d.day >= $2"
+		args = append(args, from)
+	}
+	rows, err := s.pool.Query(ctx, `
+		WITH top AS (
+		    SELECT d.user_id, sum(d.earned + d.bonus) AS total
+		    FROM creator_user_daily d
+		    WHERE TRUE`+dayCond+`
+		    GROUP BY 1
+		    HAVING sum(d.earned + d.bonus) > 0
+		    ORDER BY 2 DESC
+		    LIMIT $1
+		)
+		SELECT t.user_id, t.total, u.username, coalesce(p.full_name,''), coalesce(p.avatar_url,''),
+		       coalesce(v.views, 0)
+		FROM top t
+		JOIN users u ON u.id = t.user_id
+		LEFT JOIN profiles p ON p.user_id = t.user_id
+		LEFT JOIN LATERAL (
+		    SELECT sum(view_count) AS views FROM posts WHERE author_id = t.user_id AND state = 2
+		) v ON TRUE
+		ORDER BY t.total DESC, t.user_id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]LeaderboardRow, 0, limit)
+	for rows.Next() {
+		var r LeaderboardRow
+		if err := rows.Scan(&r.UserID, &r.Total, &r.Username, &r.FullName, &r.AvatarURL, &r.Views); err != nil {
+			return nil, err
+		}
+		r.Rank = len(out) + 1
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // TopAgencies ranks agency owners by the diamonds their whole downline earned

@@ -141,7 +141,7 @@ export function ControlField({
   onChange: (v: boolean | number | string) => void
 }) {
   // Role-id lists get a picker; the stored value stays a CSV string.
-  if (c.kind === 'string' && (c.name === 'role_ids' || c.name === 'target_role_ids')) {
+  if (c.kind === 'string' && (c.name === 'role_ids' || c.name === 'target_role_ids' || c.name.endsWith('_role_ids'))) {
     return <RolePicker label={c.label} help={c.help} value={String(value ?? '')} roles={roles} onChange={onChange} />
   }
   if (c.kind === 'bool') {

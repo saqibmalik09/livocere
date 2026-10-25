@@ -10,19 +10,21 @@ import (
 )
 
 // Live leaderboards: top gift senders (coins spent), top hosts (diamonds
-// earned) and top agencies (downline diamonds), each over daily / weekly /
-// monthly / all-time windows, 15 rows max.
+// earned), top agencies (downline diamonds) and top creators (post-gift
+// earnings), each over daily / weekly / monthly / all-time windows, 15 rows
+// max.
 //
-// Hot-path cost is a map lookup: every board is cached in-process for
-// 15 minutes, and a per-key mutex acts as singleflight so a cold or expired
-// key runs its aggregate exactly once no matter how many requests race on
-// it. Twelve keys total (3 kinds × 4 periods) — a traffic spike can never
-// add database load beyond one query per key per 15 minutes, and other
-// endpoints are untouched.
+// Hot-path cost is a map lookup: every board is cached in-process, and a
+// per-key mutex acts as singleflight so a cold or expired key runs its
+// aggregate exactly once no matter how many requests race on it. Sixteen
+// keys total (4 kinds × 4 periods) — a traffic spike can never add database
+// load beyond one query per key per TTL, and other endpoints are untouched.
 
 const (
-	leaderboardTTL  = 15 * time.Minute
-	leaderboardSize = 15
+	leaderboardTTL = 15 * time.Minute
+	// Creator earnings move slower than live gifting; half the refresh rate.
+	leaderboardCreatorsTTL = 30 * time.Minute
+	leaderboardSize        = 15
 )
 
 type lbEntry struct {
@@ -52,11 +54,11 @@ func (c *leaderboardCache) entry(key string) *lbEntry {
 
 var lbCache leaderboardCache
 
-// GET /v1/leaderboard?kind=senders|hosts|agencies&period=daily|weekly|monthly|total
+// GET /v1/leaderboard?kind=senders|hosts|agencies|creators&period=daily|weekly|monthly|total
 func (h *handlers) leaderboard(w http.ResponseWriter, r *http.Request, _ principal) {
 	kind := r.URL.Query().Get("kind")
 	switch kind {
-	case "senders", "hosts", "agencies":
+	case "senders", "hosts", "agencies", "creators":
 	default:
 		kind = "senders"
 	}
@@ -66,11 +68,15 @@ func (h *handlers) leaderboard(w http.ResponseWriter, r *http.Request, _ princip
 	default:
 		period = "daily"
 	}
+	ttl := leaderboardTTL
+	if kind == "creators" {
+		ttl = leaderboardCreatorsTTL
+	}
 
 	e := lbCache.entry(kind + ":" + period)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if time.Since(e.at) > leaderboardTTL {
+	if time.Since(e.at) > ttl {
 		from := store.LeaderboardFrom(period, time.Now().UTC())
 		var rows []store.LeaderboardRow
 		var err error
@@ -79,6 +85,8 @@ func (h *handlers) leaderboard(w http.ResponseWriter, r *http.Request, _ princip
 			rows, err = h.store.TopGiftReceivers(r.Context(), from, leaderboardSize)
 		case "agencies":
 			rows, err = h.store.TopAgencies(r.Context(), from, leaderboardSize)
+		case "creators":
+			rows, err = h.store.TopCreators(r.Context(), from, leaderboardSize)
 		default:
 			rows, err = h.store.TopGiftSenders(r.Context(), from, leaderboardSize)
 		}
@@ -89,7 +97,7 @@ func (h *handlers) leaderboard(w http.ResponseWriter, r *http.Request, _ princip
 			}
 			// Serve the stale board rather than an error wall, and retry
 			// the refresh in a minute — not on every request.
-			e.at = time.Now().Add(time.Minute - leaderboardTTL)
+			e.at = time.Now().Add(time.Minute - ttl)
 		} else {
 			e.rows = rows
 			e.at = time.Now()
@@ -100,6 +108,6 @@ func (h *handlers) leaderboard(w http.ResponseWriter, r *http.Request, _ princip
 		"period":         period,
 		"items":          e.rows,
 		"computed_at_ms": e.at.UnixMilli(),
-		"ttl_ms":         int64(leaderboardTTL / time.Millisecond),
+		"ttl_ms":         int64(ttl / time.Millisecond),
 	})
 }

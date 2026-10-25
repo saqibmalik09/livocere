@@ -148,6 +148,17 @@ const NAV: NavEntry[] = [
   },
   {
     kind: 'group',
+    id: 'creator',
+    label: 'Creator rewards',
+    children: [
+      { to: '/creator', label: 'Overview', anyOf: ['creator.manage', 'creator.view'], end: true },
+      { to: '/creator/rules', label: 'Rules', anyOf: ['creator.manage', 'creator.view'] },
+      { to: '/creator/rewards', label: 'Rewards', anyOf: ['creator.manage', 'creator.view'] },
+      { to: '/settings/creator', label: 'Settings', anyOf: ['creator.manage', 'admin.manage_settings'] },
+    ],
+  },
+  {
+    kind: 'group',
     id: 'exchange',
     label: 'Exchange',
     children: [

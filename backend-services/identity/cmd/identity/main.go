@@ -27,6 +27,7 @@ import (
 	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/chat"
 	"xani.dev/identity/internal/commission"
+	"xani.dev/identity/internal/creator"
 	"xani.dev/identity/internal/paidcontact"
 	"xani.dev/identity/internal/config"
 	"xani.dev/identity/internal/contacts"
@@ -442,6 +443,12 @@ func serve() error {
 	// Paid contact claim-expiry sweeper (idempotent; safe to re-run).
 	go paidSvc.Run(workersCtx)
 
+	// Creator rewards: milestone evaluation (throttled on-demand from the
+	// API, plus this bounded sweeper so bonuses land even for creators who
+	// never open the screen). Granting is idempotent in the database.
+	creatorSvc := creator.New(creator.Deps{Store: st, Settings: cache, IDs: ids.Next})
+	go creatorSvc.Run(workersCtx)
+
 	// Find friends: privacy-preserving contact matching (hashes only). The
 	// one-time backfill of existing accounts' own-number hashes runs in the
 	// background so phones registered before this deploy become discoverable
@@ -459,6 +466,7 @@ func serve() error {
 			Faces:          faceSvc,
 			Rewards:        rewardSvc,
 			Gifting:        giftSvc,
+			Creator:        creatorSvc,
 			Commission:     commissionSvc,
 			PaidContact:    paidSvc,
 			Contacts:       contactsSvc,

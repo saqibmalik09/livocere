@@ -108,6 +108,16 @@ const TransferDisputesPage = lazy(() =>
 const SettingsTransferPage = lazy(() =>
   import('./pages/SettingsTransfer').then((m) => ({ default: m.SettingsTransferPage })),
 )
+const CreatorOverviewPage = lazy(() =>
+  import('./pages/CreatorOverview').then((m) => ({ default: m.CreatorOverviewPage })),
+)
+const CreatorRulesPage = lazy(() => import('./pages/CreatorRules').then((m) => ({ default: m.CreatorRulesPage })))
+const CreatorRewardsPage = lazy(() =>
+  import('./pages/CreatorRewards').then((m) => ({ default: m.CreatorRewardsPage })),
+)
+const SettingsCreatorPage = lazy(() =>
+  import('./pages/SettingsCreator').then((m) => ({ default: m.SettingsCreatorPage })),
+)
 const ExchangeTransactionsPage = lazy(() =>
   import('./pages/ExchangeTransactions').then((m) => ({ default: m.ExchangeTransactionsPage })),
 )
@@ -444,6 +454,38 @@ function AppRoutes() {
             element={
               <RequirePerm anyOf={['transfer.manage', 'admin.manage_settings']}>
                 <SettingsTransferPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="creator"
+            element={
+              <RequirePerm anyOf={['creator.manage', 'creator.view']}>
+                <CreatorOverviewPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="creator/rules"
+            element={
+              <RequirePerm anyOf={['creator.manage', 'creator.view']}>
+                <CreatorRulesPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="creator/rewards"
+            element={
+              <RequirePerm anyOf={['creator.manage', 'creator.view']}>
+                <CreatorRewardsPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="settings/creator"
+            element={
+              <RequirePerm anyOf={['creator.manage', 'admin.manage_settings']}>
+                <SettingsCreatorPage />
               </RequirePerm>
             }
           />
