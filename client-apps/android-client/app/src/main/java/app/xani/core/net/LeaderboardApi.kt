@@ -19,6 +19,8 @@ data class LeaderboardRowData(
     val fullName: String,
     val avatarUrl: String,
     val total: Long,
+    /** Creators only: lifetime views across their live posts. */
+    val views: Long,
     /** Agencies only: distinct downline members who earned in the period. */
     val members: Long,
     /** Agencies only: referral code + the role it grants, for the Join button. */
@@ -30,7 +32,7 @@ data class LeaderboardRowData(
             rank = json.int("rank"), userId = json.id("user_id"),
             username = json.str("username"), fullName = json.str("full_name"),
             avatarUrl = json.str("avatar_url"), total = json.long("total"),
-            members = json.long("members"),
+            views = json.long("views"), members = json.long("members"),
             joinCode = json.str("join_code"), joinRole = json.str("join_role"),
         )
     }
@@ -53,7 +55,7 @@ data class LeaderboardData(
 /** Typed leaderboard endpoint bound to the live session. */
 class LeaderboardApi internal constructor(private val api: ApiClient) {
 
-    /** [kind]: senders | hosts | agencies · [period]: daily | weekly | monthly | total. */
+    /** [kind]: senders | hosts | agencies | creators · [period]: daily | weekly | monthly | total. */
     suspend fun board(kind: String, period: String): ApiResponse<LeaderboardData> =
         api.get(
             "/v1/leaderboard",

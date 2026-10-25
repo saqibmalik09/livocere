@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.xani.core.device.DeviceClass
 import app.xani.core.device.rememberReduceMotion
@@ -63,6 +64,7 @@ fun PostViewer(
 ) {
     val reduceMotion = rememberReduceMotion()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var card by remember(post.id) { mutableStateOf(FeedRepo.toCard(post)) }
     var muted by remember { mutableStateOf(false) }
     var paused by remember { mutableStateOf(false) }
@@ -172,6 +174,7 @@ fun PostViewer(
                     comments = true
                 },
                 onGift = { gifting = true },
+                onShare = { PostShare.share(context, scope, copy, card) },
                 onSound = {},
                 onOpenProfile = {
                     // Closes this viewer first: the profile is the destination,

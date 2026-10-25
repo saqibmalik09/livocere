@@ -150,6 +150,9 @@ object Xani {
     /** Live leaderboards: top gift senders, hosts and agencies per period. */
     val leaderboard: LeaderboardApi get() = LeaderboardApi(api)
 
+    /** Creator rewards: post-gift earnings, milestone bonuses, claim. */
+    val creator: CreatorApi get() = CreatorApi(api)
+
     /** Paid chat & calls: my policy card, own rates, earnings record and claims. */
     val paid: PaidContactApi get() = PaidContactApi(api)
 

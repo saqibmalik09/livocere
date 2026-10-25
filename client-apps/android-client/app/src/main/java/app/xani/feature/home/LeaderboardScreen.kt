@@ -69,7 +69,7 @@ private val LbBronze = Color(0xFFD98E5A)
 private val LbDim = Color.White.copy(alpha = 0.55f)
 private val LbCard = Color.White.copy(alpha = 0.06f)
 
-private val lbKinds = listOf("senders", "hosts", "agencies")
+private val lbKinds = listOf("senders", "hosts", "agencies", "creators")
 private val lbPeriods = listOf("daily", "weekly", "monthly", "total")
 
 private fun rankColor(rank: Int) = when (rank) {
@@ -150,6 +150,7 @@ internal fun LeaderboardScreen(copy: Copy, onClose: () -> Unit) {
                 val label = when (k) {
                     "hosts" -> copy.t(Copy.LbHosts)
                     "agencies" -> copy.t(Copy.LbAgencies)
+                    "creators" -> copy.t(Copy.LbCreators)
                     else -> copy.t(Copy.LbSenders)
                 }
                 val active = kind == k
@@ -210,13 +211,14 @@ internal fun LeaderboardScreen(copy: Copy, onClose: () -> Unit) {
             rows.isEmpty() -> LbMessage(copy.t(Copy.LbEmpty))
             else -> {
                 val isAgency = kind == "agencies"
+                val isCreator = kind == "creators"
                 val unit = if (kind == "senders") "\uD83E\uDE99" else "\uD83D\uDC8E" // 🪙 / 💎
                 LazyColumn(Modifier.fillMaxSize()) {
                     item(key = "podium") {
-                        LbPodium(copy, rows.take(3), unit, isAgency, onClose)
+                        LbPodium(copy, rows.take(3), unit, isAgency, isCreator, onClose)
                     }
                     items(rows.drop(3), key = { it.rank }) { row ->
-                        LbRow(copy, row, unit, isAgency, onClose)
+                        LbRow(copy, row, unit, isAgency, isCreator, onClose)
                     }
                     item(key = "tail") { Spacer(Modifier.height(rdp(24))) }
                 }
@@ -239,6 +241,7 @@ private fun LbPodium(
     top: List<LeaderboardRowData>,
     unit: String,
     isAgency: Boolean,
+    isCreator: Boolean,
     onClose: () -> Unit,
 ) {
     val first = top.getOrNull(0)
@@ -249,13 +252,13 @@ private fun LbPodium(
         verticalAlignment = Alignment.Bottom,
     ) {
         Box(Modifier.weight(1f), contentAlignment = Alignment.BottomCenter) {
-            second?.let { LbPodiumSlot(copy, it, unit, isAgency, big = false, onClose) }
+            second?.let { LbPodiumSlot(copy, it, unit, isAgency, isCreator, big = false, onClose) }
         }
         Box(Modifier.weight(1.2f), contentAlignment = Alignment.BottomCenter) {
-            first?.let { LbPodiumSlot(copy, it, unit, isAgency, big = true, onClose) }
+            first?.let { LbPodiumSlot(copy, it, unit, isAgency, isCreator, big = true, onClose) }
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.BottomCenter) {
-            third?.let { LbPodiumSlot(copy, it, unit, isAgency, big = false, onClose) }
+            third?.let { LbPodiumSlot(copy, it, unit, isAgency, isCreator, big = false, onClose) }
         }
     }
 }
@@ -266,6 +269,7 @@ private fun LbPodiumSlot(
     row: LeaderboardRowData,
     unit: String,
     isAgency: Boolean,
+    isCreator: Boolean,
     big: Boolean,
     onClose: () -> Unit,
 ) {
@@ -306,6 +310,12 @@ private fun LbPodiumSlot(
             maxLines = 1, fontSizeOverride = if (big) 14f else 12f,
         )
         XaniText("$unit ${lbAmount(row.total)}", Type.LabelBold, color = ring, fontSizeOverride = if (big) 14f else 12f)
+        if (isCreator) {
+            XaniText(
+                copy.t(Copy.LbViews, "n" to lbAmount(row.views)),
+                Type.Label, color = LbDim, fontSizeOverride = 10f,
+            )
+        }
         if (isAgency) {
             XaniText(
                 copy.t(Copy.LbMembers, "n" to row.members.toString()),
@@ -329,6 +339,7 @@ private fun LbRow(
     row: LeaderboardRowData,
     unit: String,
     isAgency: Boolean,
+    isCreator: Boolean,
     onClose: () -> Unit,
 ) {
     Row(
@@ -352,6 +363,12 @@ private fun LbRow(
             if (isAgency) {
                 XaniText(
                     copy.t(Copy.LbMembers, "n" to row.members.toString()),
+                    Type.Label, color = LbDim, fontSizeOverride = 11f,
+                )
+            }
+            if (isCreator) {
+                XaniText(
+                    copy.t(Copy.LbViews, "n" to lbAmount(row.views)),
                     Type.Label, color = LbDim, fontSizeOverride = 11f,
                 )
             }

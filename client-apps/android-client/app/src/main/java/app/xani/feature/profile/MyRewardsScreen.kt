@@ -70,6 +70,9 @@ import java.util.UUID
  */
 @Composable
 internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
+    // Two programs share this screen: live-time rewards and creator (post
+    // gift) rewards. The switch below flips panes; the live half is untouched.
+    var mode by remember { mutableStateOf("live") }
     var range by remember { mutableStateOf("today") }
     var filter by remember { mutableStateOf("") }
     var summary by remember { mutableStateOf(RewardSummary.Empty) }
@@ -220,6 +223,29 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
                 if (loading) Spinner(rdp(18), ProfileTokens.Accent)
             }
 
+            // Live-time rewards | Creator rewards
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = rdp(16)).clip(RoundedCornerShape(rdp(14))).background(ProfileTokens.Bg2).padding(rdp(3)),
+            ) {
+                listOf("live" to Copy.CreatorTabLive, "creator" to Copy.CreatorTabCreator).forEach { (k, label) ->
+                    val on = mode == k
+                    Box(
+                        Modifier.weight(1f).clip(RoundedCornerShape(rdp(11)))
+                            .background(if (on) ProfileTokens.Bg else Color.Transparent)
+                            .pressable(onClick = { if (!on) mode = k })
+                            .padding(vertical = rdp(8)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        XaniText(copy.t(label), if (on) Type.LabelBold else Type.Label, color = if (on) ProfileTokens.Text else ProfileTokens.Sub, fontSizeOverride = 13f)
+                    }
+                }
+            }
+            Spacer(Modifier.height(rdp(10)))
+
+            if (mode == "creator") {
+                CreatorRewardsPane(copy)
+            } else {
+
             // Today / Week / Month / All
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = rdp(16)).clip(RoundedCornerShape(rdp(14))).background(ProfileTokens.Bg2).padding(rdp(3)),
@@ -353,6 +379,7 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
                     )
                 }
             }
+            } // mode == "live"
         }
 
         if (toast.isNotEmpty()) {

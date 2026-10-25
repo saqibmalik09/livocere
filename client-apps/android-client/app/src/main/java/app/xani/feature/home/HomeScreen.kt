@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -31,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -73,6 +75,8 @@ fun HomeScreen(
     onImmersive: (Boolean) -> Unit = {},
 ) {
     val reduceMotion = rememberReduceMotion()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     var lane by rememberSaveable { mutableStateOf(HomeLane.ForYou) }
     // Live is a permission, not a given: without it the tab is not drawn, and
@@ -120,7 +124,11 @@ fun HomeScreen(
     // A full-screen live broadcast owns the screen — and so does the comments
     // sheet: the shell drops its bottom nav while one is open, so the sheet's
     // own input bar sits on the bottom edge instead of under the nav.
-    LaunchedEffect(viewing, overlay) { onImmersive(viewing != null || overlay == HomeOverlay.Comments) }
+    // The gift sheet owns the bottom edge too: the nav drops while it is open,
+    // so its coin bar sits on the screen edge instead of under the nav.
+    LaunchedEffect(viewing, overlay) {
+        onImmersive(viewing != null || overlay == HomeOverlay.Comments || overlay == HomeOverlay.Gift)
+    }
 
     // While comments are open the card keeps playing, scaled into the strip the
     // sheet leaves free on top — the TikTok move.
@@ -304,6 +312,7 @@ fun HomeScreen(
                             overlayPost = post
                             overlay = HomeOverlay.Gift
                         },
+                        onShare = { post -> PostShare.share(context, scope, copy, post) },
                         onSound = { post ->
                             overlayPost = post
                             overlay = HomeOverlay.Sound

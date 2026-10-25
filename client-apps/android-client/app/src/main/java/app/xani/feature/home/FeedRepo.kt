@@ -377,6 +377,16 @@ object FeedRepo {
         react(id, like = true)
     }
 
+    /**
+     * One share: the card's number moves now. The server counts each person
+     * once per post, so a repeat share is a no-op there and the realtime
+     * counter event squares the figure for everyone.
+     */
+    fun share(id: Long) {
+        patch(id) { p -> p.copy(shareCount = p.shareCount + 1) }
+        scope.launch { Xani.media.share(id) }
+    }
+
     private fun react(id: Long, like: Boolean) {
         val before = _state.value.items.firstOrNull { it.id == id } ?: return
         val on = if (like) !before.liked else !before.saved

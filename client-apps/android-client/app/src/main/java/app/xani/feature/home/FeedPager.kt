@@ -105,6 +105,8 @@ internal fun FeedPager(
     onComments: (FeedPost) -> Unit,
     /** The gift button: open the quiet gift sheet for this post's creator. */
     onGift: (FeedPost) -> Unit,
+    /** The share arrow: system share sheet + the server's share counter. */
+    onShare: (FeedPost) -> Unit,
     onSound: (FeedPost) -> Unit,
     /** The picture or the handle was tapped: open that account's profile. */
     onOpenProfile: (FeedPost) -> Unit = {},
@@ -173,6 +175,7 @@ internal fun FeedPager(
             onFollow = { onFollow(post.creator.handle) },
             onComments = { onComments(post) },
             onGift = { onGift(post) },
+            onShare = { onShare(post) },
             onSound = { onSound(post) },
             onOpenProfile = { onOpenProfile(post) },
         )
@@ -203,6 +206,7 @@ private fun FeedPage(
     onFollow: () -> Unit,
     onComments: () -> Unit,
     onGift: () -> Unit,
+    onShare: () -> Unit,
     onSound: () -> Unit,
     onOpenProfile: () -> Unit,
 ) {
@@ -305,7 +309,8 @@ private fun FeedPage(
                 .padding(end = rdp(10), bottom = bottomReserve + rdp(24))
                 .graphicsLayer { alpha = chromeAlpha },
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(rdp(20)),
+            // Six actions share the rail now; tighter rhythm keeps them all on screen.
+            verticalArrangement = Arrangement.spacedBy(rdp(4)),
         ) {
             Box(Modifier.padding(bottom = rdp(4))) {
                 Box(
@@ -375,7 +380,7 @@ private fun FeedPage(
                 activeColor = Color(0xFFFBBF24),
                 onClick = onSave,
             ) { BookmarkIcon(saved) }
-            Action(label = post.shares, onClick = { }) { ShareIcon() }
+            Action(label = post.shares, onClick = onShare) { ShareIcon() }
             if (post.sound.isNotEmpty()) {
                 SoundDisc(
                     spinning = playing && !muted && !reduceMotion && !holding,
@@ -668,12 +673,15 @@ private fun Action(
         verticalArrangement = Arrangement.spacedBy(rdp(4)),
     ) {
         icon()
-        XaniText(
-            text = label,
-            style = Type.LabelBold,
-            color = if (active) activeColor else Color.White,
-            fontSizeOverride = 12f,
-        )
+        // No label (the gift button) → no empty text line stretching the rail.
+        if (label.isNotEmpty()) {
+            XaniText(
+                text = label,
+                style = Type.LabelBold,
+                color = if (active) activeColor else Color.White,
+                fontSizeOverride = 12f,
+            )
+        }
     }
 }
 

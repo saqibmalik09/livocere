@@ -419,6 +419,25 @@ class Copy(private val lang: String) {
         const val PostGiftNoCoins = "post.gift_no_coins"
         const val PostGiftFailed = "post.gift_failed"
         const val PostGiftEmpty = "post.gift_empty"
+        const val PostShareBody = "post.share_body"
+
+        // Leaderboard: top creators tab
+        const val LbCreators = "lb.creators"
+        const val LbViews = "lb.views"
+
+        // Creator rewards (profile → Rewards → Creator)
+        const val CreatorTabLive = "creator.tab_live"
+        const val CreatorTabCreator = "creator.tab_creator"
+        const val CreatorEarned = "creator.earned"
+        const val CreatorGiftsLbl = "creator.gifts"
+        const val CreatorBonusLbl = "creator.bonus"
+        const val CreatorClaim = "creator.claim"
+        const val CreatorClaimClosed = "creator.claim_closed"
+        const val CreatorHow = "creator.how"
+        const val CreatorEmpty = "creator.empty"
+        const val CreatorOff = "creator.off"
+        const val CreatorKindGift = "creator.kind_gift"
+        const val CreatorKindBonus = "creator.kind_bonus"
         const val TxnBy = "txn.by"
         const val TxnWith = "txn.with"
         const val LiveSaySomething = "live.say_something"
@@ -1826,6 +1845,21 @@ private val En = mapOf(
     Copy.PostGiftNoCoins to "Not enough coins",
     Copy.PostGiftFailed to "Couldn't send the gift",
     Copy.PostGiftEmpty to "No gifts available right now.",
+    Copy.PostShareBody to "Watch {name} on {app}",
+    Copy.LbCreators to "Top creators",
+    Copy.LbViews to "{n} views",
+    Copy.CreatorTabLive to "Live",
+    Copy.CreatorTabCreator to "Creator",
+    Copy.CreatorEarned to "Creator earnings",
+    Copy.CreatorGiftsLbl to "Gifts",
+    Copy.CreatorBonusLbl to "Bonus",
+    Copy.CreatorClaim to "Claim",
+    Copy.CreatorClaimClosed to "Claiming is closed right now.",
+    Copy.CreatorHow to "How it works",
+    Copy.CreatorEmpty to "No creator rewards yet.",
+    Copy.CreatorOff to "Creator rewards are not available right now.",
+    Copy.CreatorKindGift to "Gift credit",
+    Copy.CreatorKindBonus to "Milestone bonus",
     Copy.SellerTabOverview to "Overview",
     Copy.SellerTabSend to "Send",
     Copy.SellerTabRequests to "Requests",
@@ -3393,6 +3427,21 @@ private val Ar = mapOf(
     Copy.PostGiftNoCoins to "عملات غير كافية",
     Copy.PostGiftFailed to "تعذّر إرسال الهدية",
     Copy.PostGiftEmpty to "لا توجد هدايا متاحة حالياً.",
+    Copy.PostShareBody to "شاهد {name} على {app}",
+    Copy.LbCreators to "أفضل المبدعين",
+    Copy.LbViews to "{n} مشاهدة",
+    Copy.CreatorTabLive to "البث",
+    Copy.CreatorTabCreator to "المبدع",
+    Copy.CreatorEarned to "أرباح المبدع",
+    Copy.CreatorGiftsLbl to "الهدايا",
+    Copy.CreatorBonusLbl to "مكافأة",
+    Copy.CreatorClaim to "استلام",
+    Copy.CreatorClaimClosed to "الاستلام مغلق حالياً.",
+    Copy.CreatorHow to "كيف يعمل",
+    Copy.CreatorEmpty to "لا توجد مكافآت مبدع بعد.",
+    Copy.CreatorOff to "مكافآت المبدعين غير متاحة حالياً.",
+    Copy.CreatorKindGift to "رصيد هدية",
+    Copy.CreatorKindBonus to "مكافأة إنجاز",
     Copy.SellerTabOverview to "نظرة عامة",
     Copy.SellerTabSend to "إرسال",
     Copy.SellerTabRequests to "الطلبات",
@@ -3947,6 +3996,21 @@ private val Bn = mapOf(
     Copy.PostGiftNoCoins to "পর্যাপ্ত কয়েন নেই",
     Copy.PostGiftFailed to "উপহার পাঠানো যায়নি",
     Copy.PostGiftEmpty to "এই মুহূর্তে কোনো উপহার নেই।",
+    Copy.PostShareBody to "{app}-এ {name}-কে দেখুন",
+    Copy.LbCreators to "শীর্ষ ক্রিয়েটর",
+    Copy.LbViews to "{n} ভিউ",
+    Copy.CreatorTabLive to "লাইভ",
+    Copy.CreatorTabCreator to "ক্রিয়েটর",
+    Copy.CreatorEarned to "ক্রিয়েটর আয়",
+    Copy.CreatorGiftsLbl to "উপহার",
+    Copy.CreatorBonusLbl to "বোনাস",
+    Copy.CreatorClaim to "দাবি করুন",
+    Copy.CreatorClaimClosed to "দাবি এখন বন্ধ।",
+    Copy.CreatorHow to "কীভাবে কাজ করে",
+    Copy.CreatorEmpty to "এখনও কোনো ক্রিয়েটর পুরস্কার নেই।",
+    Copy.CreatorOff to "ক্রিয়েটর পুরস্কার এখন উপলব্ধ নয়।",
+    Copy.CreatorKindGift to "উপহার ক্রেডিট",
+    Copy.CreatorKindBonus to "মাইলফলক বোনাস",
     Copy.SellerTabOverview to "সারাংশ",
     Copy.SellerTabSend to "পাঠান",
     Copy.SellerTabRequests to "অনুরোধ",
@@ -4502,6 +4566,21 @@ private val Fil = mapOf(
     Copy.PostGiftNoCoins to "Kulang ang coins",
     Copy.PostGiftFailed to "Hindi naipadala ang regalo",
     Copy.PostGiftEmpty to "Wala pang available na regalo.",
+    Copy.PostShareBody to "Panoorin si {name} sa {app}",
+    Copy.LbCreators to "Top creators",
+    Copy.LbViews to "{n} views",
+    Copy.CreatorTabLive to "Live",
+    Copy.CreatorTabCreator to "Creator",
+    Copy.CreatorEarned to "Kita ng creator",
+    Copy.CreatorGiftsLbl to "Mga regalo",
+    Copy.CreatorBonusLbl to "Bonus",
+    Copy.CreatorClaim to "I-claim",
+    Copy.CreatorClaimClosed to "Sarado ang pag-claim ngayon.",
+    Copy.CreatorHow to "Paano ito gumagana",
+    Copy.CreatorEmpty to "Wala pang creator reward.",
+    Copy.CreatorOff to "Hindi available ang creator rewards ngayon.",
+    Copy.CreatorKindGift to "Gift credit",
+    Copy.CreatorKindBonus to "Milestone bonus",
     Copy.SellerTabOverview to "Buod",
     Copy.SellerTabSend to "Ipadala",
     Copy.SellerTabRequests to "Mga request",
