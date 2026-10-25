@@ -236,7 +236,8 @@ fun FaceVerifyScreen(copy: Copy, onClose: (verified: Boolean) -> Unit) {
             // No selfie mirror here: the reviewer and the matcher must see the
             // face the way the camera did, and the snapshot is a grab of this
             // view, so a mirrored preview would also upload mirrored.
-            CameraPreview(Modifier.fillMaxSize(), front = true, holder = holder, mirrorFront = false)
+            // lens=null → CameraPreview unmirrors the front HAL (true view).
+            CameraPreview(Modifier.fillMaxSize(), front = true, holder = holder)
         }
         // Scrim with an oval window; the stroke turns green when every gate holds.
         if (phase == FacePhase.Capture || phase == FacePhase.Challenge) {
