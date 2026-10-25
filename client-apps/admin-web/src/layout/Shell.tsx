@@ -227,7 +227,9 @@ export function Shell() {
   const [pending, setPending] = useState(0)
   const [legacyPending, setLegacyPending] = useState(0)
   const [roles, setRoles] = useState<RoleView[]>([])
+  const [navQuery, setNavQuery] = useState('')
   const accountRef = useRef<HTMLDivElement>(null)
+  const navSearchRef = useRef<HTMLInputElement>(null)
   const user = session?.user
   const face = mediaUrl(mediaBase, user?.avatar_url || '')
   const memberships = session?.memberships || []
@@ -334,17 +336,26 @@ export function Shell() {
   }, [accountOpen])
 
   const entries = useMemo(() => {
+    const q = navQuery.trim().toLowerCase()
+    const match = (label: string) => !q || label.toLowerCase().includes(q)
+
     const base = NAV.map((entry) => {
       if (entry.kind === 'link') {
-        return leafVisible(entry, can, hasMembership) ? entry : null
+        return leafVisible(entry, can, hasMembership) && match(entry.label) ? entry : null
       }
-      const children = entry.children.filter((c) => leafVisible(c, can, hasMembership))
+      // Group matches when its title or any visible child matches — keep only
+      // the matching children so search stays tight.
+      const children = entry.children.filter(
+        (c) => leafVisible(c, can, hasMembership) && (match(c.label) || match(entry.label)),
+      )
       if (children.length === 0) return null
       return { ...entry, children }
     }).filter(Boolean) as NavEntry[]
 
     if (canBrowseRoles) {
-      const visible = visibleRolesForContext(roles, active, canPlatform)
+      const visible = visibleRolesForContext(roles, active, canPlatform).filter(
+        (r) => match(r.title) || match(r.slug) || match('Roles'),
+      )
       if (visible.length > 0) {
         const group: NavEntry = {
           kind: 'group',
@@ -361,7 +372,7 @@ export function Shell() {
       }
     }
     return base
-  }, [can, hasMembership, canBrowseRoles, roles, active, canPlatform])
+  }, [can, hasMembership, canBrowseRoles, roles, active, canPlatform, navQuery])
 
   const renderLabel = (leaf: NavLeaf) => (
     <span className="admin-nav-label">
@@ -409,7 +420,39 @@ export function Shell() {
           </button>
         </div>
 
+        {!collapsed ? (
+          <div className="admin-nav-search">
+            <input
+              ref={navSearchRef}
+              type="search"
+              className="admin-nav-search-input"
+              placeholder="Search menu…"
+              value={navQuery}
+              onChange={(e) => setNavQuery(e.target.value)}
+              aria-label="Search sidebar menu"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            {navQuery ? (
+              <button
+                type="button"
+                className="admin-nav-search-clear"
+                aria-label="Clear search"
+                onClick={() => {
+                  setNavQuery('')
+                  navSearchRef.current?.focus()
+                }}
+              >
+                ✕
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
         <nav className="admin-nav">
+          {entries.length === 0 && navQuery.trim() ? (
+            <div className="admin-nav-empty">No menu items match “{navQuery.trim()}”.</div>
+          ) : null}
           {entries.map((entry) => {
             if (entry.kind === 'link') {
               return (
@@ -431,7 +474,9 @@ export function Shell() {
                 ? location.pathname + location.search === c.to
                 : location.pathname === c.to || location.pathname.startsWith(c.to + '/'),
             )
-            const expanded = childActive || !!openGroups[entry.id]
+            // Searching: expand every matching group so hits are visible without
+            // an extra click. Otherwise keep the user's open/close preference.
+            const expanded = !!navQuery.trim() || childActive || !!openGroups[entry.id]
 
             // Rail mode: flatten children so icons/titles still work.
             if (collapsed) {

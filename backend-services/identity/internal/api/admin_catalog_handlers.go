@@ -104,6 +104,30 @@ func (h *handlers) adminUserSetPassword(w http.ResponseWriter, r *http.Request, 
 		map[string]bool{"password_updated": ok, "password_login_active": true})
 }
 
+// adminUserSetUsername sets a target account's @handle with no change-window
+// limit (admins can correct a handle anytime). Format and uniqueness rules are
+// the same as the user-facing rename.
+func (h *handlers) adminUserSetUsername(w http.ResponseWriter, r *http.Request, _ principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		Username string `json:"username"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	view, err := h.profile.AdminRename(r.Context(), id, req.Username)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Username updated.", map[string]any{"profile": view})
+}
+
 // ─── gift categories ─────────────────────────────────────────────────────────
 
 func (h *handlers) giftCategoriesList(w http.ResponseWriter, r *http.Request, _ principal) {

@@ -70,6 +70,34 @@ export function AccountsPage() {
   const [error, setError] = useState('')
   const [loadingUser, setLoadingUser] = useState(false)
   const [ghostBusy, setGhostBusy] = useState(false)
+  const [editUsername, setEditUsername] = useState(false)
+  const [usernameDraft, setUsernameDraft] = useState('')
+  const [usernameBusy, setUsernameBusy] = useState(false)
+  const [usernameErr, setUsernameErr] = useState('')
+
+  const saveUsername = async () => {
+    if (!user || usernameBusy) return
+    const name = usernameDraft.trim().replace(/^@+/, '')
+    if (!/^[A-Za-z0-9._]{3,24}$/.test(name)) {
+      setUsernameErr('3-24 characters: letters, numbers, dot or underscore.')
+      return
+    }
+    setUsernameBusy(true)
+    setUsernameErr('')
+    const r = await post<{ profile: { username: string } }>(
+      `/v1/admin/users/${user.id}/username`,
+      { username: name },
+    )
+    setUsernameBusy(false)
+    if (r.ok) {
+      const next = r.data?.profile?.username || name.toLowerCase()
+      setUser((cur) => (cur && cur.id === user.id ? { ...cur, username: next } : cur))
+      setQ(`@${next}`)
+      setEditUsername(false)
+    } else {
+      setUsernameErr(r.message || 'Could not update username.')
+    }
+  }
 
   const toggleGhost = async (u: Hit) => {
     if (ghostBusy) return
@@ -191,7 +219,7 @@ export function AccountsPage() {
         <p>Find a person by username, email, phone, or name, then pick them from the list.</p>
       </div>
 
-      <Card>
+      <Card allowOverflow>
         <div className="accounts-search" ref={wrapRef}>
           <label className="field-label" style={{ width: '100%' }}>
             Search
@@ -291,7 +319,61 @@ export function AccountsPage() {
                 </div>
                 <div className="muted">
                   @{user.username} · ID <code>{user.id}</code>
+                  {can('admin.manage_users') && !editUsername ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      style={{ marginLeft: 8, minWidth: 0 }}
+                      onClick={() => {
+                        setUsernameDraft(user.username)
+                        setUsernameErr('')
+                        setEditUsername(true)
+                      }}
+                    >
+                      Edit
+                    </Button>
+                  ) : null}
                 </div>
+                {editUsername ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      gap: 8,
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      marginTop: 6,
+                    }}
+                  >
+                    <span className="muted">@</span>
+                    <input
+                      className="accounts-search-input"
+                      style={{ height: 'var(--btn-h-sm)', maxWidth: 220 }}
+                      value={usernameDraft}
+                      maxLength={24}
+                      placeholder="new_username"
+                      autoFocus
+                      onChange={(e) => setUsernameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void saveUsername()
+                        if (e.key === 'Escape') setEditUsername(false)
+                      }}
+                    />
+                    <Button size="sm" loading={usernameBusy} onClick={() => void saveUsername()}>
+                      Save
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={usernameBusy}
+                      onClick={() => setEditUsername(false)}
+                    >
+                      Cancel
+                    </Button>
+                    {usernameErr ? (
+                      <span style={{ color: 'var(--danger)', fontSize: 12 }}>{usernameErr}</span>
+                    ) : null}
+                  </div>
+                ) : null}
                 <div className="chip-row" style={{ marginTop: 8 }}>
                   {(user.role_names || []).map((n) => (
                     <span key={n} className="chip">

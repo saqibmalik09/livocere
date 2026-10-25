@@ -438,6 +438,45 @@ func (s *Service) Rename(ctx context.Context, userID int64, raw string) (View, e
 	return s.commit(userID, s.viewOf(ctx, p)), nil
 }
 
+// AdminRename sets a target account's username on behalf of an administrator.
+// Same format and reserved-name rules as Rename, but the change window is not
+// enforced (window 0): staff can correct a handle at any time, as often as
+// needed. Uniqueness is still guarded by the unique index on users.username.
+func (s *Service) AdminRename(ctx context.Context, targetUserID int64, raw string) (View, error) {
+	name := normalizeUsername(raw)
+	if !usernameRe.MatchString(name) {
+		return View{}, httpx.E(http.StatusUnprocessableEntity, "invalid_username",
+			"Usernames are 3-24 characters: letters, numbers, dot or underscore.")
+	}
+	if _, bad := reserved[name]; bad {
+		return View{}, httpx.E(http.StatusConflict, "reserved_username",
+			"That username is not available.")
+	}
+
+	current, err := s.Me(ctx, targetUserID)
+	if err != nil {
+		return View{}, err
+	}
+	if name == current.Username {
+		return current, nil // no-op
+	}
+
+	if _, err := s.store.ChangeUsername(ctx, targetUserID, name, 0); err != nil {
+		if constraint, ok := store.UniqueViolation(err); ok && strings.Contains(constraint, "username") {
+			return View{}, httpx.E(http.StatusConflict, "duplicate_username",
+				"That username is taken.")
+		}
+		return View{}, mapStoreErr(err)
+	}
+
+	s.cache.drop(targetUserID)
+	p, err := s.store.GetProfile(ctx, targetUserID)
+	if err != nil {
+		return View{}, mapStoreErr(err)
+	}
+	return s.commit(targetUserID, s.viewOf(ctx, p)), nil
+}
+
 // Move applies one wallet movement and returns the new balance.
 //
 // Idempotent on Ref: a retried purchase, a re-delivered gift or a double tap
