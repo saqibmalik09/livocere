@@ -42,10 +42,13 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import app.xani.BuildConfig
+import app.xani.core.media.RemoteImage
 import app.xani.core.lens.snap.SnapBeauty
+import app.xani.core.lens.snap.SnapState
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -80,6 +83,28 @@ fun LensTray(
         if (uri != null) controller.setBackground(Background.Image(uri))
     }
     val chip = if (compact) rdp(56) else rdp(68)
+    // Post gets a single Beauty toggle (no separate Auto chip, no dev tools);
+    // live keeps Off/Auto plus the dev-only verdict/pipeline chips exactly as
+    // before. Reference check on the shared singletons below, not a new flag.
+    val isPost = controller === Lens.post
+    // Snap Camera Kit owning the camera: the tray is Snap's controls only —
+    // Beauty Off/Auto drive the Snap lens; Looks / Background / Masks and the
+    // per-channel circles drive the in-house shaders, which are not in the
+    // path while Snap runs. They are kept in code as the automatic fallback
+    // and come back by themselves the moment the state leaves Snap.
+    val snapState by SnapBeauty.state.collectAsState()
+    val snapBeauty = when (snapState) {
+        SnapState.SNAP_INITIALIZING, SnapState.SNAP_FIRST_FRAME_RECEIVED, SnapState.SNAP_ACTIVE -> true
+        else -> false
+    }
+    // Brand has Camera Kit: its lens groups as one Snapchat-style row, always.
+    // The in-house tray below (Beauty Off/Auto, slider, Looks, Background,
+    // Masks) is hidden, not removed — it serves brands without Camera Kit.
+    if (SnapBeauty.configured) {
+        SnapLensCarousel(copy, chip, modifier)
+        return
+    }
+    if (snapBeauty && cat != LensCatalog.Category.Beauty) cat = LensCatalog.Category.Beauty
     Column(modifier.fillMaxWidth()) {
         Row(
             Modifier
@@ -90,33 +115,50 @@ fun LensTray(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CatChip(copy.t(Copy.CreateBeauty), cat == LensCatalog.Category.Beauty) { cat = LensCatalog.Category.Beauty }
-            CatChip(copy.t(Copy.CreateLooks), cat == LensCatalog.Category.Looks) { cat = LensCatalog.Category.Looks }
-            if (controller.caps.background) {
-                CatChip(copy.t(Copy.CreateBackground), cat == LensCatalog.Category.Background) {
-                    cat = LensCatalog.Category.Background
+            if (!snapBeauty) {
+                CatChip(copy.t(Copy.CreateLooks), cat == LensCatalog.Category.Looks) { cat = LensCatalog.Category.Looks }
+                if (controller.caps.background) {
+                    CatChip(copy.t(Copy.CreateBackground), cat == LensCatalog.Category.Background) {
+                        cat = LensCatalog.Category.Background
+                    }
                 }
-            }
-            if (controller.caps.masks) {
-                CatChip(copy.t(Copy.CreateMasks), cat == LensCatalog.Category.Masks) { cat = LensCatalog.Category.Masks }
+                if (controller.caps.masks) {
+                    CatChip(copy.t(Copy.CreateMasks), cat == LensCatalog.Category.Masks) { cat = LensCatalog.Category.Masks }
+                }
             }
         }
         Spacer(Modifier.height(rdp(8)))
-        // Snap Camera Kit active: beauty is the Snap lens (Off/Auto only). The
-        // per-channel circles drive the in-house shaders, which are gated off
-        // while Snap runs — kept in code as the automatic fallback, so the
-        // circles come back by themselves the moment Snap is unavailable.
-        val snapBeauty = SnapBeauty.shouldUse
-        if (cat == LensCatalog.Category.Beauty && !snapBeauty) {
+        if (cat == LensCatalog.Category.Beauty) {
             // Fixed-height row so the carousel does not jump when a channel
-            // is picked; empty until the host taps a circle.
+            // is picked; empty until the host taps a circle (in-house) — the
+            // Snap slider is always present once a lens is applying.
             val ch = channel
+            val snapIntensity by SnapBeauty.intensity.collectAsState()
             Box(Modifier.fillMaxWidth().height(rdp(30)).padding(horizontal = rdp(16))) {
-                if (ch != null) {
+                if (snapBeauty) {
+                    BeautyChannelSlider(
+                        label = copy.t(Copy.CreateBeauty),
+                        pct = (snapIntensity * 100f).roundToInt().coerceIn(0, 100),
+                        compact = compact,
+                        onChangeNow = { SnapBeauty.setIntensity(it / 100f) },
+                    )
+                } else if (ch != null) {
                     BeautyChannelSlider(
                         label = beautyChannelLabel(ch, copy),
                         pct = pctOf(state.beauty.channel(ch)),
                         compact = compact,
                         onChangeNow = { controller.setBeautyChannel(ch, it / 100f) },
+                    )
+                } else if (state.beauty.active) {
+                    // Overall Auto strength, shown the moment beauty is on:
+                    // one slider drives the whole mix (50 = the authored Auto,
+                    // 30 = the create default). Tapping a circle swaps this
+                    // for that channel's own slider; tapping it again returns.
+                    BeautyChannelSlider(
+                        label = copy.t(Copy.CreateBeautyAuto),
+                        pct = (state.beauty.smooth * 100f).roundToInt().coerceIn(0, 100),
+                        compact = compact,
+                        onChangeNow = { controller.setBeauty(Beauty.autoAt(it)) },
                     )
                 }
             }
@@ -129,37 +171,40 @@ fun LensTray(
         ) {
             when (cat) {
                 LensCatalog.Category.Beauty -> {
+                    // Separate Off and Auto chips on both post and live.
+                    // Camera Kit still owns the camera in both states when it
+                    // is the active path; Off only skips the lens.
                     item(key = "b.off") {
                         LensChip(copy.t(Copy.CreateLensOff), "○", BeautyOff, !state.beauty.active, chip) {
                             // Both engines together: the Snap lens clears and the
                             // in-house state goes Off, so whichever path is live
                             // shows the raw camera.
+                            channel = null
                             controller.setBeauty(Beauty.Off)
                             SnapBeauty.setEnabled(false)
                         }
                     }
                     item(key = "b.auto") {
-                        LensChip(copy.t(Copy.CreateBeautyAuto), "🪄", BeautyInk, state.beauty == Beauty.Auto, chip) {
-                            controller.setBeauty(Beauty.Auto)
+                        LensChip(copy.t(Copy.CreateBeautyAuto), "🪄", BeautyInk, state.beauty.active, chip) {
+                            // Post comes back at its gentle default (30); live
+                            // at the full Auto mix. The strength slider above
+                            // the chips takes it anywhere from there.
+                            channel = null
+                            controller.setBeauty(if (isPost) Beauty.AutoSoft else Beauty.Auto)
                             SnapBeauty.setEnabled(true)
                         }
                     }
-                    if (BuildConfig.DEBUG) {
-                        // Dev-only pipeline viewer: cycles the preview through
-                        // the internal skin mask, tone map and semantic mask so
-                        // beauty gates are tuned by sight, not by APK-per-guess.
-                        // English literals are fine — never ships in release.
-                        item(key = "b.debug") {
-                            var dbgView by remember { mutableIntStateOf(LensDebug.view) }
-                            val label = when (dbgView) {
-                                1 -> "Skin"
-                                2 -> "Tone"
-                                3 -> "Hair"
-                                else -> "Debug"
-                            }
-                            LensChip(label, "🔬", Color(0xFF0EA5E9), dbgView != 0, chip) {
-                                dbgView = (dbgView + 1) % LensDebug.Views
-                                LensDebug.view = dbgView
+                    if (BuildConfig.DEBUG && SnapBeauty.configured) {
+                        // Dev-only: the Snap verdict at a glance, and a tap
+                        // forces the in-house path on the next camera open so
+                        // the fallback can be exercised on a device where
+                        // Snap works. English literals never ship in release.
+                        item(key = "b.snap") {
+                            var forced by remember { mutableStateOf(SnapBeauty.debugForceInHouse) }
+                            val label = snapState.name.removePrefix("SNAP_").lowercase()
+                            LensChip(if (forced) "in-house!" else label, "👻", Color(0xFFFFFC00), snapBeauty, chip) {
+                                forced = !forced
+                                SnapBeauty.debugForceInHouse = forced
                             }
                         }
                     }
@@ -169,7 +214,10 @@ fun LensTray(
                             // The circle's ink deepens with the amount, so a glance
                             // at the rail shows which channels are doing work.
                             val ink = BeautyInk.copy(alpha = 0.30f + 0.70f * (pct / 100f))
-                            LensChip(beautyChannelLabel(c, copy), "$pct", ink, channel == c, chip) { channel = c }
+                            // Tap again to put the overall strength slider back.
+                            LensChip(beautyChannelLabel(c, copy), "$pct", ink, channel == c, chip) {
+                                channel = if (channel == c) null else c
+                            }
                         }
                     }
                 }
@@ -323,6 +371,65 @@ private fun CatChip(label: String, on: Boolean, onClick: () -> Unit) {
             .padding(horizontal = rdp(12), vertical = rdp(6)),
     ) {
         XaniText(label, Type.LabelBold, color = if (on) Color(0xFF111111) else Color.White, fontSizeOverride = 12f)
+    }
+}
+
+/**
+ * "No lens" circle, then every lens of the brand's Camera Kit group with
+ * Snap's own icon and name. A pick applies on every open camera (post, live
+ * setup, live room); tapping the selected lens again takes it off, as in
+ * Snapchat. Until the group resolves only the "no lens" circle shows.
+ */
+@Composable
+private fun SnapLensCarousel(copy: Copy, chip: Dp, modifier: Modifier) {
+    val lenses by SnapBeauty.lenses.collectAsState()
+    val selected by SnapBeauty.selectedLensId.collectAsState()
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = rdp(12)),
+        horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        item(key = "snap.none") {
+            LensChip(copy.t(Copy.CreateLensOff), "○", BeautyOff, selected == null, chip) {
+                SnapBeauty.selectLens(null)
+            }
+        }
+        items(lenses, key = { "snap." + it.id }) { l ->
+            val on = l.id == selected
+            SnapLensChip(l, on, chip) { SnapBeauty.selectLens(if (on) null else l.id) }
+        }
+    }
+}
+
+@Composable
+private fun SnapLensChip(lens: SnapBeauty.SnapLens, on: Boolean, size: Dp, onClick: () -> Unit) {
+    Column(Modifier.width(size + rdp(8)), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier
+                .size(size)
+                .clip(CircleShape)
+                .then(
+                    if (on) Modifier.border(rdp(2.5f), Color.White, CircleShape)
+                    else Modifier.border(rdp(1f), Color.White.copy(alpha = 0.25f), CircleShape),
+                )
+                .background(Color.White.copy(alpha = 0.12f))
+                .pressable(role = Role.Button, pressedScale = 0.92f, onClick = onClick),
+        ) {
+            RemoteImage(
+                url = lens.iconUrl,
+                modifier = Modifier.matchParentSize().padding(rdp(4)).clip(CircleShape),
+                maxEdge = 192,
+                fallback = Color.Transparent,
+            )
+        }
+        Spacer(Modifier.height(rdp(4)))
+        XaniText(
+            lens.name,
+            Type.Micro,
+            color = if (on) Color.White else Color.White.copy(alpha = 0.7f),
+            fontSizeOverride = 10f,
+            maxLines = 1,
+        )
     }
 }
 

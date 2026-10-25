@@ -109,6 +109,12 @@ val snapApiTokenStaging = brand("SNAP_API_TOKEN_STAGING", "")
 val snapApiTokenProduction = brand("SNAP_API_TOKEN_PRODUCTION", snapApiTokenStaging)
 val snapLensGroupId = brand("SNAP_LENS_GROUP_ID", "")
 val snapLensId = brand("SNAP_LENS_ID", "")
+// Flip once Snap's app review (free, ~1-2 business days) approves the
+// production token, to see the final no-watermark build on a debug install
+// without also shipping release's minify/shrink. Defaults off so an
+// unreviewed brand's debug builds keep drawing the staging watermark, which
+// is the correct, ToS-compliant state pre-approval.
+val snapProductionInDebug = brand("SNAP_PRODUCTION_IN_DEBUG", "false").toBoolean()
 
 android {
     namespace = "app.xani"
@@ -175,6 +181,11 @@ android {
             applicationIdSuffix = ".debug"
             isPseudoLocalesEnabled = false
             buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientIdDebug\"")
+            buildConfigField(
+                "String",
+                "SNAP_API_TOKEN",
+                "\"${if (snapProductionInDebug) snapApiTokenProduction else snapApiTokenStaging}\"",
+            )
         }
 
         release {
@@ -280,6 +291,9 @@ dependencies {
     // headless — camera Surface in, beautified Surface out — by
     // core/lens/snap/SnapBeauty.kt; inert without brand credentials above.
     implementation("com.snap.camerakit:camerakit:1.50.0")
+    // "Powered by Snapchat" mark (optional for a mobile app, but on the
+    // production-review checklist) — see core/lens/snap/SnapAttribution.kt.
+    implementation("com.snap.camerakit:support-snap-attribution:1.50.0")
 
     // Installs the merged baseline profile (ours from src/main/baseline-prof.txt plus
     // the ones shipped inside the Compose artifacts) on API 26-30, where the platform

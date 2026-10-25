@@ -37,6 +37,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import app.xani.core.lens.Lens
 import app.xani.core.lens.LensCatalog
 import app.xani.core.lens.LensTray
+import app.xani.core.lens.snap.SnapAttribution
+import app.xani.core.lens.snap.SnapTermsDialog
 import app.xani.core.net.LiveChatData
 import app.xani.core.net.LivePersonData
 import app.xani.core.net.StageData
@@ -133,6 +135,9 @@ internal fun CreateLiveRoom(
     onEnd: () -> Unit,
     onMinimize: () -> Unit,
 ) {
+    // Snap's Terms of Service prompt (see SnapLegal) — a full-window overlay,
+    // renders nothing while no prompt is pending.
+    SnapTermsDialog(copy)
     var elapsed by remember { mutableIntStateOf(0) }
     // Hosting holds the screen awake: a sleeping phone stops the camera and
     // freezes the broadcast for everyone watching.
@@ -320,6 +325,17 @@ internal fun CreateLiveRoom(
             Box(Modifier.fillMaxSize().background(Color(0xFF0D0D12)), contentAlignment = Alignment.Center) {
                 CreateIco.Cam(Color.White.copy(alpha = 0.4f), rdp(40), off = true)
             }
+        }
+        if (config.isVideo) {
+            // Clear of the bottom action bar and the toolsMenu anchor above
+            // it (rdp(68) from the bottom); only drawn once Camera Kit is
+            // actually the camera, same as the in-house path's invisibility.
+            SnapAttribution(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = rdp(14), bottom = rdp(72)),
+            )
         }
 
         // Figma HUD theming: audio rooms sit on the light lavender wash, video

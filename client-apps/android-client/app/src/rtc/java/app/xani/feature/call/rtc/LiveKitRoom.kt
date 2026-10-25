@@ -200,11 +200,20 @@ internal class LiveKitRoom(
             // capturer feeds beautified frames into the same processor. Chosen
             // per attempt — if Camera Kit fails to start, startCapture() throws,
             // the track is disposed below and the next attempt sees
-            // SnapBeauty.broken and takes the stock capturer + in-house beauty.
+            // SnapBeauty.shouldUse false and takes the stock capturer +
+            // in-house beauty. A pipe that dies after publishing calls back
+            // and the track is republished the same way.
             SnapBeauty.ensureInit(appCtx)
-            val snapCap = if (SnapBeauty.shouldUse) SnapCameraCapturer(appCtx, front) else null
+            val snapCap = if (SnapBeauty.shouldUse) {
+                SnapCameraCapturer(appCtx, front, Lens.live) { republishInHouse() }
+            } else {
+                null
+            }
             snapCapturer = snapCap
             proc.snapSource = snapCap != null
+            if (snapCap == null && SnapBeauty.configured) {
+                SnapBeauty.markInHouse("live: ${SnapBeauty.verdict.ifEmpty { "stock capturer" }}")
+            }
             val track = runFeature(null) {
                 if (snapCap != null) {
                     me.createVideoTrack("", snapCap, me.videoTrackCaptureDefaults, proc)
@@ -247,6 +256,30 @@ internal class LiveKitRoom(
             }
             if (me.getTrackPublication(Track.Source.CAMERA)?.track != null) return
             delay(350L * (attempt + 1))
+        }
+    }
+
+    /**
+     * Camera Kit stopped delivering after the track was published (timeout,
+     * session error, lens never resolved). One owner at a time: unpublish
+     * stops and disposes the Snap capturer — its Camera2 leg and pipe close
+     * synchronously — before publishCamera() opens the stock capturer, which
+     * by now is the only choice (SnapBeauty verdict is set). Viewers see a
+     * brief re-subscribe, not a black broadcast.
+     */
+    private fun republishInHouse() {
+        scope.launch {
+            if (closed || snapCapturer == null) return@launch
+            SnapBeauty.markSwitching("live republish")
+            val me = room.localParticipant
+            (me.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack)?.let { t ->
+                runFeature(Unit) { me.unpublishTrack(t, true) }
+            }
+            snapCapturer = null
+            lensProc?.snapSource = false
+            publishCamera()
+            bindLocalView()
+            listener.onLocalVideo()
         }
     }
 

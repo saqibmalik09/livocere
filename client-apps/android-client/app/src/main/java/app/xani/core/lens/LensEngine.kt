@@ -72,6 +72,9 @@ internal class LensEngine(
     @Volatile var failed = false
         private set
 
+    /** Logged once per streak so a context that cannot bind is visible in reports. */
+    private var anchorFailed = false
+
     /**
      * Frames entering [start]'s Surface were already beautified by Snap Camera
      * Kit; skip the in-house beauty stage (shaders kept as the fallback path).
@@ -262,7 +265,16 @@ internal class LensEngine(
         val prev = preview
         val rec = record
         val anchor = prev?.egl ?: rec?.egl ?: pbuffer
-        if (!EGL14.eglMakeCurrent(display, anchor, anchor, eglContext)) return
+        if (!EGL14.eglMakeCurrent(display, anchor, anchor, eglContext)) {
+            // Without this line a context that cannot bind reads as a silent
+            // black viewfinder with zero evidence in the device report.
+            if (!anchorFailed) {
+                anchorFailed = true
+                Log.w(TAG, "anchor makeCurrent failed err=0x${Integer.toHexString(EGL14.eglGetError())}")
+            }
+            return
+        }
+        anchorFailed = false
         runFeature(Unit) {
             tex.updateTexImage()
             tex.getTransformMatrix(st)

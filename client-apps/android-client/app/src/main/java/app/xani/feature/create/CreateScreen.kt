@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -59,10 +60,13 @@ import androidx.core.content.FileProvider
 import app.xani.core.isolate.runFeature
 import app.xani.core.lens.Lens
 import app.xani.core.lens.LensTray
+import app.xani.core.lens.snap.SnapAttribution
+import app.xani.core.lens.snap.SnapTermsDialog
 import app.xani.feature.inbox.CameraPreview
 import app.xani.feature.inbox.LocalThumb
 import app.xani.feature.inbox.TextureHolder
 import app.xani.feature.inbox.captureDir
+import app.xani.feature.inbox.saveSharedMedia
 import app.xani.feature.upload.PostFormScreen
 import app.xani.feature.upload.TextPoster
 import app.xani.core.net.Perm
@@ -105,6 +109,9 @@ fun CreateScreen(
      */
     onMinimize: () -> Unit,
 ) {
+    // Snap's Terms of Service prompt (see SnapLegal) — a full-window overlay,
+    // renders nothing while no prompt is pending.
+    SnapTermsDialog(copy)
     var lane by rememberSaveable { mutableStateOf(CreateLane.Post) }
     var closing by remember { mutableStateOf(false) }
     // Going live and posting are each a permission: without Go Live the Live
@@ -294,6 +301,39 @@ private fun PostStudio(
     var micAsked by rememberSaveable { mutableStateOf(false) }
     val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { startClip() }
 
+    // Save a capture to the gallery: the same MediaStore copy chat uses
+    // (Pictures / Movies). Android 8–9 still gate that behind the legacy
+    // write permission; Q+ needs none for the app's own inserts.
+    fun saveCapture(uri: Uri, video: Boolean) {
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { saveSharedMedia(context, uri.toString(), video) }
+            android.widget.Toast.makeText(
+                context,
+                copy.t(if (ok) Copy.CreateSavedToGallery else Copy.CreateSaveFailed),
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+    var pendingSave by remember { mutableStateOf<Pair<Uri, Boolean>?>(null) }
+    val savePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val p = pendingSave ?: return@rememberLauncherForActivityResult
+        pendingSave = null
+        if (granted) saveCapture(p.first, p.second) else {
+            android.widget.Toast.makeText(context, copy.t(Copy.CreateSaveFailed), android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    fun requestSave(uri: Uri, video: Boolean) {
+        val needsLegacyWrite = Build.VERSION.SDK_INT < 29 &&
+            context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (needsLegacyWrite) {
+            pendingSave = uri to video
+            savePerm.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            saveCapture(uri, video)
+        }
+    }
+
     // Leaving mid-take drops it: the camera is about to be closed under the
     // encoder, and half a clip is not something to hand anyone.
     LaunchedEffect(active) {
@@ -355,11 +395,15 @@ private fun PostStudio(
     composing?.let { uri ->
         if (!previewed) {
             // Capture / pick → watch it back → Next → details form.
+            // Save is offered for what the camera just made (our own
+            // provider); a gallery pick is already in the gallery.
+            val captured = uri.authority == "${context.packageName}.files"
             MediaPreviewScreen(
                 copy = copy,
                 uri = uri,
                 onBack = { composing = null },
                 onNext = { previewed = true },
+                onSave = if (captured) { video -> requestSave(uri, video) } else null,
             )
             return
         }
@@ -413,6 +457,11 @@ private fun PostStudio(
             )
             if (grid) GridOverlay()
             if (flash) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.08f)))
+            SnapAttribution(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(rdp(12)),
+            )
         }
 
         // Top bar — glass, Figma placement

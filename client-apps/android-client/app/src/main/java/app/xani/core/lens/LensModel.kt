@@ -96,29 +96,62 @@ data class Beauty(
     companion object {
         val Off = Beauty()
         /**
-         * Live default: natural-first. Glam (LUT whitening + its hair/eye
-         * exclusion gates) is OFF here — every reported defect class (chalk
-         * flash, white boundary hairs, dark socket rings, gate-flip pumping)
-         * is a product of whitening-with-exclusions, and no gate tuning makes
-         * "whiten the face except hair/eyes/beard" invisible at its seams.
-         * Default Auto therefore runs only the same-frame, boundary-safe
-         * channels: edge-preserving smoothing, gentle brightness/evenness
-         * lift toward the person's own tone (landmark-anchored), redness,
-         * lips. Anyone wanting the hard-white look raises Glam manually.
+         * Live default. Every tray channel carries a visible value here —
+         * tapping any circle with Auto on shows what Auto is doing, never a
+         * dead 0 — and the whitening channels are strong enough to read on
+         * camera, which hosts asked for explicitly.
+         *
+         * Glam (LUT whitening) is included MILD, not at the hard grade: the
+         * reported defect classes (chalk flash, white boundary hairs, dark
+         * socket rings, gate-flip pumping) all came from heavy
+         * whitening-with-exclusions, so Auto stays well under that while the
+         * manual slider still goes all the way up.
          */
         val Auto = Beauty(
-            glam = 0f,
+            glam = 0.18f,
             smooth = 0.50f,
             whiten = 0f,
             sharpen = 0.12f,
             glow = 0.06f,
-            brightness = 0.12f,
-            lightening = 0.10f,
+            brightness = 0.20f,
+            lightening = 0.20f,
             redness = 0.18f,
             pinkness = 0.15f,
-            contrast = 0f,
+            contrast = 0.10f,
             lips = 0.45f,
         )
+
+        /**
+         * The Auto mix at an overall strength the tray's one slider drives.
+         * 50 reproduces [Auto]'s authored values exactly, 30 is the create
+         * camera's default, 100 doubles the mix (each channel clamped to its
+         * 0..1 range). The slider's shown value is `smooth * 100`, so the
+         * mapping round-trips. Per-channel circles still fine-tune on top.
+         */
+        fun autoAt(pct: Int): Beauty {
+            val f = pct.coerceIn(0, 100) / 50f
+            fun c(v: Float) = (v * f).coerceIn(0f, 1f)
+            return Beauty(
+                glam = c(Auto.glam),
+                smooth = c(Auto.smooth),
+                whiten = 0f,
+                sharpen = c(Auto.sharpen),
+                glow = c(Auto.glow),
+                brightness = c(Auto.brightness),
+                lightening = c(Auto.lightening),
+                redness = c(Auto.redness),
+                pinkness = c(Auto.pinkness),
+                contrast = c(Auto.contrast),
+                lips = c(Auto.lips),
+            )
+        }
+
+        /**
+         * Create-camera default: the Auto mix at a gentle overall strength
+         * (smoothing at 30), so the first frame flatters without reading as
+         * a filter. The post tray's Auto chip comes back to exactly this.
+         */
+        val AutoSoft = autoAt(30)
     }
 }
 
@@ -211,10 +244,11 @@ data class LensState(
     val background: Background = Background.None,
     val masks: List<String> = emptyList(),
     /**
-     * Publish the frame flipped horizontally (selfie mirror). Both the post
-     * and live controllers default this on so every front-camera screen
-     * matches. Hosts can still flip it from the live video ⋯ menu. The
-     * renderers ignore it on the rear camera.
+     * Publish the frame flipped horizontally (selfie mirror). On by default
+     * for both controllers — preview, recorded clip and published live video
+     * all show the familiar selfie view, and all match each other. Hosts can
+     * still flip live to true view (text legible for viewers) from the live
+     * video ⋯ menu. The renderers ignore it on the rear camera.
      */
     val mirror: Boolean = false,
 ) {
@@ -302,7 +336,7 @@ class LensController(private val initial: LensState = LensState()) {
 
     fun clearMasks() = update { it.copy(masks = emptyList()) }
 
-    /** Back to this controller's defaults (live keeps selfie mirror on). */
+    /** Back to this controller's defaults (including its selfie-mirror default). */
     fun reset() = update { initial }
 
     private inline fun update(f: (LensState) -> LensState) {
@@ -329,10 +363,18 @@ object LensDebug {
 
 /** Process-wide controllers: one per camera owner, so Create's picks do not leak into a live room. */
 object Lens {
-    // Selfie mirror on by default for both: post, live setup and the
-    // published LiveKit path must agree, or the front camera flips
-    // left/right between screens (live ⋯ still toggles it).
-    val post = LensController(LensState(mirror = true))
+    // Selfie mirror ON by default on both: the cameras behave like every
+    // camera app's selfie view (your right hand shows on the screen side your
+    // right hand is on), and what is recorded/published matches the preview
+    // exactly (the renderers draw the same frame everywhere). Hosts can still
+    // flip live to true view from the live video ⋯ menu.
+    //
+    // Post starts with beauty on at a gentle strength (AutoSoft ≈ 30); the
+    // tray's Beauty toggle switches Off ↔ AutoSoft. Live keeps the full Auto
+    // default. Camera Kit still owns the camera either way when it's the
+    // active path — Off only means no lens is applied, frames pass through
+    // untouched — so Snap's pipeline is unaffected by this default.
+    val post = LensController(LensState(mirror = true, beauty = Beauty.AutoSoft))
     val live = LensController(LensState(mirror = true))
 }
 

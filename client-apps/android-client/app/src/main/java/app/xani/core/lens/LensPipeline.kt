@@ -162,6 +162,8 @@ internal class LensPipeline(
     private var sceneLuma = 0.5f
     /** Rendered low-light factor, eased per frame — see the render() note on AE hunting. */
     private var lowLightShown = 0f
+    /** Hysteresis state for the low-light assist: engaged or not. */
+    private var lowLightOn = false
     /**
      * Tracker-INDEPENDENT motion: mean |Δluma| of the same readback samples
      * against the previous round. The face tracker goes blind exactly when
@@ -312,8 +314,12 @@ internal class LensPipeline(
     }
 
     /**
-     * The same prewarm as individually runnable pieces, cheapest first and the
-     * multi-second ones (MediaPipe model load + GPU delegate build) last.
+     * The same prewarm as individually runnable pieces, cheapest first. The
+     * multi-second ones (MediaPipe model load + GPU delegate build) are only
+     * QUEUED from here — the analyzer builds them on its own `lens-ml`
+     * thread, because even one such block on the frame thread starves
+     * `updateTexImage`, fills the camera's buffer queue and wedges the HAL
+     * (seen as a whole-phone freeze at go-live on a weak chip).
      *
      * Running the whole prewarm as one block on the frame thread holds every
      * camera frame behind it: on a budget chip (slow shader compiler, memory
@@ -343,11 +349,13 @@ internal class LensPipeline(
             val (w, h) = workSize(aspect)
             ensureTargets(w, h)
         }
-        // Same reasoning as the shaders above: MediaPipe's model load + GPU
-        // delegate build is a few hundred ms on a mid chip, paid here behind
-        // camera-open instead of on the first frame a face is tracked.
+        // Queue the MediaPipe face build on the analyzer's own thread (see
+        // the kdoc above) so it starts behind camera-open instead of on the
+        // first frame a face is tracked — but never runs here. The semantic
+        // model is deliberately NOT prewarmed: Auto never uses it (see the
+        // needSem gate in render) and its multi-second build is pure waste —
+        // it builds lazily, async, if glam is ever raised past the floor.
         add { analyzer.prewarmFace() }
-        if (caps.semantic) add { analyzer.prewarmSem() }
     }
 
     /**
@@ -358,30 +366,32 @@ internal class LensPipeline(
         val state = controller.value
         val beauty = state.beauty
         // Gate for the semantic (hair/skin) analyzer round — caps.semantic
-        // keeps Low-tier chips off it entirely; otherwise it runs ONLY while
-        // glam is on. The 256px class mask exists to keep LUT whitening off
-        // hair; with glam at 0 (the natural-first default) there is nothing
-        // to protect, and leaving it running meant the default path could
-        // still flip between semantic and colour-fallback gates — one of the
-        // sources of visible pumping. The same-frame skin mask and tone map
-        // (not this model) carry all default-path beauty.
-        val needSem = caps.semantic && beauty.glam > 0f
-        // Low-light factor 0..1: fully on below ~0.10 mean scene luma, gone
-        // above ~0.26. Most of our hosts stream in dim rooms — in the dark
-        // the shaders lift the toe gently (no face warp, no clipping) while
-        // the noise-amplifying channels (sharpen, whiten) are throttled and
+        // keeps Low-tier chips off it entirely; otherwise it runs only when
+        // glam is raised MANUALLY past the Auto default. The 256px class mask
+        // exists to keep LUT whitening off hair, which matters at the hard
+        // grades; at Auto's mild glam the colour-heuristic gates are enough,
+        // and a third continuously-running ML model is exactly the load that
+        // melted the weak-GPU devices (render fps 4–9, heat, system freeze
+        // mid-broadcast). The same-frame skin mask and tone map (not this
+        // model) carry all default-path beauty.
+        val needSem = caps.semantic && beauty.glam >= SemGlamFloor
+        // Low-light factor 0..1. Most hosts stream in dim rooms — in the dark
+        // the shaders lift the toe gently while sharpen/whiten throttle and
         // the bilateral denoises harder.
-        // The assist must always LOSE the race against the camera's own
-        // auto-exposure: both react to the same darkness, and when ours
-        // engaged while the AE was still settling the two compensations
-        // stacked — a chalk-white bump for the 2–4 s it took the slower side
-        // to back off. So: engage only below the luma AE usually recovers to
-        // (0.22), rise much slower than any AE settle (~0.012/frame ≈ 4 s),
-        // and fall fast (0.06/frame) the moment the AE has brightened the
-        // scene. Steady state it only lifts rooms the AE genuinely cannot
-        // fix; transient dips never engage it at all.
-        val lowTarget = ((0.22f - sceneLuma) / 0.14f).coerceIn(0f, 1f)
-        lowLightShown += (lowTarget - lowLightShown).coerceIn(-0.06f, 0.012f)
+        //
+        // The assist MUST NOT race the camera's own auto-exposure. The old
+        // "fall fast / rise slow" shape lost that race the other way: AE
+        // brightened → our lift dropped in ~1 s → sudden dim → AE eased off
+        // → our lift climbed back → bright↔dim pump forever (the live report).
+        // Two states only — off, or fully on — with a wide hysteresis band
+        // and a slow equal-rate ramp (~10 s full swing at 10 fps). The
+        // earlier continuous mapping made the lift track every AE wobble,
+        // which on skin reads as the filter itself pulsing bright and dim.
+        val lowRaw = ((0.18f - sceneLuma) / 0.12f).coerceIn(0f, 1f)
+        if (lowRaw > 0.60f) lowLightOn = true
+        else if (lowRaw < 0.15f) lowLightOn = false
+        val lowTarget = if (lowLightOn) 1f else 0f
+        lowLightShown += (lowTarget - lowLightShown).coerceIn(-0.008f, 0.008f)
         val lowLight = lowLightShown
         val (w, h) = workSize(aspect)
         ensureTargets(w, h)
@@ -968,12 +978,17 @@ internal class LensPipeline(
         val next = if (skinCurIsA) skinB!! else skinA!!
         val hasRef = skinRefCb.isFinite() && skinRefCr.isFinite()
         // Ease body fade in once we have a skin ref or a tracked face.
+        // A sticky skin ref keeps want at 1 even across brief tracker misses —
+        // otherwise a MediaPipe gap of a few hundred ms pulled bodyFade toward
+        // 0 (rate 0.28) and beauty visibly dimmed then flashed back, which
+        // read as the bright↔dark pump on a still face.
         val want = when {
             hasRef -> 1f
             faces.isNotEmpty() -> 0.85f
             else -> 0f
         }
-        bodyFade += (want - bodyFade) * 0.28f
+        val ease = if (want >= bodyFade) 0.28f else 0.06f
+        bodyFade += (want - bodyFade) * ease
         toneReady = false
         if (bodyFade < 0.02f && want <= 0f) {
             bodyFade = 0f
@@ -1042,8 +1057,13 @@ internal class LensPipeline(
         m.setMat4("uTexMatrix", GlKit.IDENTITY)
         GlKit.bind(0, GLES30.GL_TEXTURE_2D, prev.tex, m.u("uPrev"))
         GlKit.bind(1, GLES30.GL_TEXTURE_2D, a.tex, m.u("uNext"))
-        // Current frame ≥0.62 — never lag the leading edge of a moving arm/face.
-        m.set("uMix", 0.68f)
+        // Current-heavy under motion (never lag the leading edge of a moving
+        // arm/face); history-heavy at rest, where frame-to-frame mask jitter
+        // from sensor noise is the only thing changing and shows up as the
+        // face brightening/dimming on its own. Motion comes from the pixel
+        // diff, not the tracker, so it is right even when ML is slow.
+        val moving = ((frameMotion - (0.03f + motionBase * 1.6f)) / 0.05f).coerceIn(0f, 1f)
+        m.set("uMix", 0.30f + 0.38f * moving)
         m.set("uFlipNext", 0)
         GlKit.drawQuad(m.aPos, m.aTex)
         skinCurIsA = !skinCurIsA
@@ -1138,7 +1158,10 @@ internal class LensPipeline(
                 if (n > 0) {
                     // Eased per ML round (~10–25 Hz): settles within a second,
                     // never flickers the lift on a single dark/bright frame.
-                    sceneLuma += (lum / n - sceneLuma) * 0.2f
+                    // Slow ease: AE hunting must not yank sceneLuma (and the
+                    // low-light assist) every ML round — that was half of the
+                    // bright↔dim pump in dim rooms.
+                    sceneLuma += (lum / n - sceneLuma) * 0.08f
                     // Motion rises instantly, decays 0.75×/round (~4 rounds
                     // to clear) — see [frameMotion]. The baseline trails it
                     // slowly upward / quickly downward — see [motionBase].
@@ -1271,8 +1294,18 @@ internal class LensPipeline(
                 skinRefCb = a.skinCb
                 skinRefCr = a.skinCr
             } else {
-                skinRefCb += (a.skinCb - skinRefCb) * 0.22f
-                skinRefCr += (a.skinCr - skinRefCr) * 0.22f
+                // The reference gates the skin mask at ±0.055 chroma. A
+                // noisy sample (dim room, 3 Hz tracker) that moved the ref
+                // 22 % per round shifted mask coverage every round, and the
+                // brightness / whitening lifts followed it — the "still face
+                // pumps bright and dim" report. Ease slowly, and ignore a
+                // single sample far from the running ref outright.
+                val dCb = a.skinCb - skinRefCb
+                val dCr = a.skinCr - skinRefCr
+                if (hypot(dCb, dCr) < SkinRefOutlier) {
+                    skinRefCb += dCb * SkinRefEase
+                    skinRefCr += dCr * SkinRefEase
+                }
             }
         }
     }
@@ -1410,8 +1443,13 @@ internal class LensPipeline(
         lastStepNs = now
         if (targetFaces.isEmpty()) {
             if (holdFaces.isNotEmpty() && now < holdUntilNs) {
-                val left = ((holdUntilNs - now) / FaceHoldNs.toFloat()).coerceIn(0f, 1f)
-                faceFade = left
+                // Stay at full strength for almost the whole hold; only the
+                // last FaceFadeTailNs eases out. The old linear fade over the
+                // entire hold made every brief MediaPipe miss (common at 3 Hz
+                // with 400–600 ms age) dim beauty on a face that never left.
+                val leftNs = holdUntilNs - now
+                faceFade = if (leftNs >= FaceFadeTailNs) 1f
+                else (leftNs / FaceFadeTailNs.toFloat()).coerceIn(0f, 1f)
                 faces = holdFaces
                 shownFaces = holdFaces
             } else {
@@ -1675,10 +1713,22 @@ internal class LensPipeline(
     }
 
     private companion object {
-        /** How long to keep the last face after ML drops it, then fade out. */
-        // Brief ML misses must not hard-cut beauty (host/viewer blink). ~400 ms
-        // hold with fade keeps the last ellipse while the detector recovers.
-        const val FaceHoldNs = 400_000_000L
+        /**
+         * How long to keep the last face after ML drops it. Must cover the
+         * worst MediaPipe gap on a weak chip (~600 ms age at 3 Hz) with
+         * margin, otherwise a still face "loses" beauty every other miss.
+         * Only the last [FaceFadeTailNs] actually fades — see advanceFaces.
+         */
+        const val FaceHoldNs = 1_600_000_000L
+
+        /** Soft fade at the end of [FaceHoldNs]; the rest of the hold is full strength. */
+        const val FaceFadeTailNs = 250_000_000L
+
+        /** Per-round ease of the personal skin chroma reference (was 0.22). */
+        const val SkinRefEase = 0.06f
+
+        /** A single sample this far (Cb/Cr) from the running ref is noise; skip it. */
+        const val SkinRefOutlier = 0.05f
 
         /**
          * Renders between a frame's capture and its display with masks /
@@ -1693,6 +1743,14 @@ internal class LensPipeline(
 
         /** Sparse pixels sampled from the ML readback for scene luma + motion. */
         const val SceneSamples = 128
+
+        /**
+         * Glam level at which the semantic (hair/skin) model joins in. Above
+         * Auto's mild default (0.18) so default beauty never runs a third ML
+         * model; a manual slider past ~35 is asking for the hard grade, where
+         * the hair exclusion earns its cost.
+         */
+        const val SemGlamFloor = 0.35f
         val FLIP_V: FloatArray = FloatArray(16).also {
             Matrix.setIdentityM(it, 0)
             Matrix.translateM(it, 0, 0f, 1f, 0f)

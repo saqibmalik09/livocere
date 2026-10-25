@@ -87,6 +87,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.xani.core.device.DeviceClass
 import app.xani.core.isolate.runFeature
 import app.xani.core.lens.LensCaps
@@ -102,7 +105,12 @@ import app.xani.ui.theme.Dark
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -484,14 +492,6 @@ fun CameraPreview(
     holder: TextureHolder? = null,
     /** Xani Lens effects for this viewfinder; null previews the sensor directly. */
     lens: LensController? = null,
-    /**
-     * Selfie-mirror the front camera. On for chat, live and calls, where people
-     * expect to see themselves as in a mirror. Off for document-like captures
-     * (face verification), where the shot must read the way a camera saw it —
-     * [TextureHolder.snapshot] grabs the transformed view, so this also decides
-     * whether the saved bitmap is flipped.
-     */
-    mirrorFront: Boolean = true,
 ) {
     val context = LocalContext.current
     val session = remember { Camera2Session() }
@@ -522,32 +522,54 @@ fun CameraPreview(
     // it was given: the "switch sticks" freeze. Tearing the view down with the
     // camera guarantees the new one starts on a texture nobody owns.
     key(front) {
+        val viewRef = remember { arrayOfNulls<TextureView>(1) }
+        // A screen lock stops the camera stream behind our back, and nothing
+        // recomposes on unlock — the viewfinder stayed black until some
+        // unrelated state change. ON_RESUME asks the session to rebuild
+        // itself if frames are not actually flowing (a painting preview is
+        // left alone, so returning from a picker/chooser costs nothing).
+        val lifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(lifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    val v = viewRef[0] ?: return@LifecycleEventObserver
+                    if (v.isAvailable) session.resume(context, v, front, lens)
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
         AndroidView(
             modifier = modifier,
             factory = { ctx ->
+                session.resetRecovery()
                 TextureView(ctx).apply {
+                    viewRef[0] = this
                     holder?.view = this
                     holder?.camera = session
                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                         override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                            session.open(context, this@apply, front, lens, mirrorFront)
-                            if (w < 32 || h < 32) post { session.open(context, this@apply, front, lens, mirrorFront) }
+                            session.open(context, this@apply, front, lens)
+                            if (w < 32 || h < 32) post { session.open(context, this@apply, front, lens) }
                         }
                         override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                            session.open(context, this@apply, front, lens, mirrorFront)
+                            session.open(context, this@apply, front, lens)
                         }
                         override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
                             session.close()
                             return true
                         }
-                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                        // One volatile read per frame: the proof that whoever
+                        // paints this view (camera, engine or Camera Kit)
+                        // actually delivered; the open() watchdogs read it.
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) = session.onPreviewFrame()
                     }
                 }
             },
             update = { view ->
                 holder?.view = view
                 holder?.camera = session
-                if (enabled && view.isAvailable) session.open(context, view, front, lens, mirrorFront)
+                if (enabled && view.isAvailable) session.open(context, view, front, lens)
             },
         )
     }
@@ -559,10 +581,15 @@ private class Camera2Session : VideoRecorder {
     private var device: CameraDevice? = null
     private var capture: android.hardware.camera2.CameraCaptureSession? = null
     private var openedKey: String? = null
+
+    // openCamera is in flight for openedKey. A second open() with the same key
+    // (Compose recomposes Create a lot right after mount) must wait for
+    // onOpened instead of tearing the session down mid-open — that
+    // teardown/reopen churn left the first viewfinder black until a flip.
+    @Volatile private var opening = false
     private var previewW = 1
     private var previewH = 1
     private var facingFront = false
-    private var mirrorFront = true
     private var displayRot = Surface.ROTATION_0
 
     // Recording state. The preview surface is kept because a clip is a second
@@ -584,8 +611,36 @@ private class Camera2Session : VideoRecorder {
     // TextureView (and the encoder). Null = raw sensor, identity blit skipped.
     private var lensEngine: LensEngine? = null
 
-    // Snap Camera Kit leg when the brand is onboarded: camera -> pipe -> engine.
+    // The controller handed to open(), kept so relayout() on the raw path can
+    // honor its selfie-mirror preference (the engine reads it per frame).
+    private var lensCtl: LensController? = null
+
+    // Snap Camera Kit leg when the brand is onboarded: camera -> pipe ->
+    // TextureView + encoder directly. No LensEngine in that path: one render
+    // per frame, one face tracker, and no second GL pipeline to wait on.
     private var snapPipe: SnapBeautyPipe? = null
+
+    // The TextureView's Surface while Camera Kit paints it (released with the pipe).
+    private var snapPreview: Surface? = null
+
+    // Re-attaches the Camera Kit input when the host flips the mirror toggle.
+    private var mirrorScope: CoroutineScope? = null
+
+    // Encoder frames already upright (Camera Kit RECORDING output): hint 0.
+    private var uprightRecord = false
+
+    // INFO_SUPPORTED_HARDWARE_LEVEL of the open camera, for the open log line
+    // and device reports (2 = LEGACY: HAL1 shim, refuses stream reconfigs).
+    private var halLevel = -1
+
+    /** Set by the TextureView's first buffer after open(); the Snap watchdog reads it. */
+    @Volatile
+    private var previewFramed = false
+    private var openedAt = 0L
+
+    /** Uptime of the latest TextureView buffer; resume() judges a stalled stream by it. */
+    @Volatile
+    private var lastFrameAt = 0L
 
     // Bumped on every open()/close(). Camera2 cannot cancel an in-flight
     // openCamera; with the lens engine in the path the open is slow enough
@@ -607,6 +662,10 @@ private class Camera2Session : VideoRecorder {
     @Volatile
     private var framed = false
 
+    /** Uptime when [framed] first flipped; lets the engine watchdog judge input lag. */
+    @Volatile
+    private var framedAt = 0L
+
     // Recovery loop for a viewfinder that cannot come up on the current
     // surfaces (snap fallback racing the old engine's teardown, bare capture
     // session config failure). [reopen] replays the last open() arguments;
@@ -619,7 +678,7 @@ private class Camera2Session : VideoRecorder {
     // preview raw (camera straight to the TextureView, beauty/looks off).
     private var engineBroken = false
 
-    fun open(context: Context, view: TextureView, front: Boolean, lens: LensController? = null, mirror: Boolean = true) {
+    fun open(context: Context, view: TextureView, front: Boolean, lens: LensController? = null) {
         val mgr = context.getSystemService(CameraManager::class.java) ?: return
         val id = pick(mgr, front) ?: return
         val vw = view.width.coerceAtLeast(1)
@@ -630,8 +689,8 @@ private class Camera2Session : VideoRecorder {
         }
         val size = chooseSize(mgr, id, vw, vh)
         val rot = view.display?.rotation ?: Surface.ROTATION_0
-        val key = "$id-${size.width}x${size.height}-$front-$mirror-$rot-${if (lens != null) "L" else "R"}"
-        if (openedKey == key && device != null) {
+        val key = "$id-${size.width}x${size.height}-$front-$rot-${if (lens != null) "L" else "R"}"
+        if (openedKey == key && (device != null || opening)) {
             relayout(view)
             return
         }
@@ -644,15 +703,37 @@ private class Camera2Session : VideoRecorder {
         }
         close()
         openedKey = key
-        reopen = { if (view.isAttachedToWindow) open(context, view, front, lens, mirror) }
+        reopen = {
+            if (view.isAttachedToWindow) {
+                // A dead producer can still own the view's SurfaceTexture —
+                // seen live: the old engine's EGL surface waits behind a GL
+                // thread busy compiling shaders, detachPreview's 2s budget
+                // expires, and Camera2 then refuses every capture session on
+                // that texture ("capture session config failed", tuned AND
+                // bare). A brand-new texture makes the reopen unconditional;
+                // the late detach then tears down an abandoned surface.
+                runFeature(Unit) {
+                    val old = view.surfaceTexture
+                    view.setSurfaceTexture(SurfaceTexture(false))
+                    old?.release()
+                }
+                open(context, view, front, lens)
+            }
+        }
         previewW = size.width
         previewH = size.height
         facingFront = front
-        mirrorFront = mirror
+        lensCtl = lens
         displayRot = rot
         appContext = context.applicationContext
+        previewFramed = false
+        uprightRecord = false
+        openedAt = android.os.SystemClock.uptimeMillis()
         sensorOrientation = runFeature(90) {
             mgr.getCameraCharacteristics(id).get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        }
+        halLevel = runFeature(-1) {
+            mgr.getCameraCharacteristics(id).get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL) ?: -1
         }
         runFeature(Unit) {
             val chars = mgr.getCameraCharacteristics(id)
@@ -693,14 +774,23 @@ private class Camera2Session : VideoRecorder {
         }
         val camSurface = bindPreview(context, view, texture, size, vw, vh, rot, lens) ?: return
         previewSurface = camSurface
+        val path = when {
+            snapPipe != null -> "snap"
+            lensEngine != null -> "engine"
+            else -> "raw"
+        }
         android.util.Log.i(
             "XaniCam",
             "open id=$id front=$front view=${vw}x$vh buf=${size.width}x${size.height} " +
-                "sensor=$sensorOrientation rot=$rot video=$videoSize lens=${lensEngine != null} " +
-                "af=$afMode fps=$aeFpsRange ois=$ois",
+                "sensor=$sensorOrientation rot=$rot hal=$halLevel video=$videoSize path=$path " +
+                "snap='${SnapBeauty.verdict}' af=$afMode fps=$aeFpsRange ois=$ois",
         )
+        if (snapPipe == null && lens != null && SnapBeauty.configured) {
+            SnapBeauty.markInHouse("create: ${SnapBeauty.verdict.ifEmpty { "engine unavailable" }}")
+        }
         val gen = generation
-        runFeature(Unit) {
+        opening = true
+        val started = runFeature(false) {
             mgr.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     if (gen != generation) {
@@ -709,6 +799,7 @@ private class Camera2Session : VideoRecorder {
                         runFeature(Unit) { camera.close() }
                         return
                     }
+                    opening = false
                     device = camera
                     startPreview(camera, camSurface, h)
                 }
@@ -717,33 +808,130 @@ private class Camera2Session : VideoRecorder {
                     if (gen == generation) close()
                 }
                 override fun onError(camera: CameraDevice, error: Int) {
+                    // IN_USE / MAX_IN_USE right after a teardown: the HAL has
+                    // not let the previous device go yet. Retry on the usual
+                    // bounded path instead of closing into a black viewfinder.
+                    android.util.Log.w("XaniCam", "camera error=$error, scheduling reopen")
                     runFeature(Unit) { camera.close() }
-                    if (gen == generation) close()
+                    if (gen == generation) scheduleReopen(gen)
                 }
             }, h)
+            true
         }
-        // Engine watchdog. The tuned-request watchdog in startPreview only
-        // proves the HAL is capturing — with the engine (or Camera Kit) in the
-        // path the camera can fill an intermediate surface forever while
-        // nothing reaches the screen, and the viewfinder stays black. If the
-        // engine saw no frame in time: Camera Kit active → retry on the
-        // in-house pipeline; already in-house → retry with the raw preview
-        // (beauty off, but a picture). The camera is never left black.
-        if (lensEngine != null) {
-            h.postDelayed({
-                if (gen != generation) return@postDelayed
-                val engine = lensEngine
-                if (engine == null || engine.framed) return@postDelayed
-                if (snapPipe != null) {
-                    android.util.Log.w("XaniCam", "camera kit delivered no frames in ${SnapFrameWaitMs}ms, in-house fallback")
-                    SnapBeauty.broken = true
-                } else {
-                    android.util.Log.w("XaniCam", "lens engine received no frames in ${SnapFrameWaitMs}ms, raw fallback")
-                    engineBroken = true
+        if (!started) opening = false
+        // Watchdogs. The tuned-request watchdog in startPreview only proves
+        // the HAL is capturing — with Camera Kit or the engine in the path the
+        // camera can fill an intermediate surface forever while nothing
+        // reaches the screen, and the viewfinder stays black.
+        val pipe = snapPipe
+        if (pipe != null) {
+            // Verdicts reached inside the pipe (session error, lens never
+            // resolved) release it and reopen on the in-house pipeline.
+            pipe.onFallback = { if (gen == generation) scheduleReopen(gen) }
+            watchSnap(gen, h, 1)
+            // The mirror toggle re-attaches Camera Kit's input; same camera.
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+            mirrorScope = scope
+            if (lens != null) {
+                scope.launch {
+                    lens.state.map { it.mirror }.distinctUntilChanged().collect { m ->
+                        if (gen == generation) snapPipe?.setMirror(SnapBeautyPipe.mirrorFor(front, m))
+                    }
                 }
-                scheduleReopen(gen)
-            }, SnapFrameWaitMs)
+            }
+        } else if (lensEngine != null) {
+            watchEngine(gen, h, 1)
         }
+    }
+
+    /** TextureView got a buffer: whoever paints the viewfinder is delivering. */
+    fun onPreviewFrame() {
+        val now = android.os.SystemClock.uptimeMillis()
+        lastFrameAt = now
+        if (previewFramed) return
+        // A buffer the previous producer queued before it was detached can
+        // land right after open(); Camera Kit cannot have painted that fast.
+        if (now - openedAt < StaleFrameMs) return
+        previewFramed = true
+        if (snapPipe != null) SnapBeauty.markFirstFrame("create preview")
+    }
+
+    /**
+     * Screen unlocked / app back in the foreground. A lock usually stops (or
+     * revokes) the stream behind our back and nothing recomposes on unlock,
+     * so a viewfinder that is not actually painting must be rebuilt from
+     * scratch — a device handle that stopped delivering never recovers by
+     * itself. A healthy, still-painting preview is left alone.
+     */
+    fun resume(context: Context, view: TextureView, front: Boolean, lens: LensController? = null) {
+        if (recording || opening) return
+        val flowing = device != null && lastFrameAt > 0 &&
+            android.os.SystemClock.uptimeMillis() - lastFrameAt < ResumeStallMs
+        if (flowing) return
+        android.util.Log.i("XaniCam", "resume: stream stalled (device=${device != null}), reopening")
+        reopens = 0
+        close()
+        open(context, view, front, lens)
+    }
+
+    /** A fresh TextureView (screen entry, flip) earns a fresh recovery budget. */
+    fun resetRecovery() {
+        reopens = 0
+    }
+
+    /**
+     * In-house engine supervision. The engine is only ever blamed (and the
+     * camera reopened raw, beauty off) when the camera is PROVEN to be
+     * capturing while nothing reaches the screen for the full budget. A
+     * session that never configured is the camera's own failure — its
+     * config/error callbacks reopen it — and a slow chip compiling the
+     * effect shaders (seen taking 10s+) must not get the engine benched:
+     * that false verdict is how beauty silently disappeared for a session.
+     */
+    private fun watchEngine(gen: Int, h: Handler, check: Int) {
+        h.postDelayed({
+            if (gen != generation) return@postDelayed
+            val engine = lensEngine ?: return@postDelayed
+            if (engine.framed && previewFramed) return@postDelayed
+            // Camera capturing for over a second yet not one buffer reached
+            // the engine's input: that connection is dead, not warming —
+            // bench now rather than sitting black for the full budget.
+            val inputDead = framed && !engine.framed &&
+                framedAt > 0 && android.os.SystemClock.uptimeMillis() - framedAt > 1000
+            if (!inputDead && check < MaxEngineChecks) {
+                watchEngine(gen, h, check + 1)
+                return@postDelayed
+            }
+            if (!framed) return@postDelayed // no captures at all: not the engine's fault
+            android.util.Log.w(
+                "XaniCam",
+                "engine viewfinder black after ${check * SnapFrameWaitMs}ms " +
+                    "(captures=$framed input=${engine.framed} painted=$previewFramed), raw fallback",
+            )
+            engineBroken = true
+            scheduleReopen(gen)
+        }, SnapFrameWaitMs)
+    }
+
+    /**
+     * Snap first-frame budget, measured from the camera's own first frame so
+     * a slow HAL open is not billed to Camera Kit: each check waits
+     * [SnapFrameWaitMs]; once the HAL is producing (or after [MaxSnapChecks]
+     * either way) a viewfinder still blank is a Camera Kit timeout — per
+     * process, never persisted — and the camera reopens in-house.
+     */
+    private fun watchSnap(gen: Int, h: Handler, check: Int) {
+        h.postDelayed({
+            if (gen != generation || previewFramed || snapPipe == null) return@postDelayed
+            if (framed || check >= MaxSnapChecks) {
+                SnapBeauty.markTimedOut(
+                    "create: no preview frame after ${check * SnapFrameWaitMs}ms (camera framed=$framed hal=$halLevel)",
+                )
+                scheduleReopen(gen)
+            } else {
+                watchSnap(gen, h, check + 1)
+            }
+        }, SnapFrameWaitMs)
     }
 
     /**
@@ -764,8 +952,18 @@ private class Camera2Session : VideoRecorder {
         val again = reopen ?: return
         mainHandler.post {
             if (gen != generation) return@post
-            close()
-            mainHandler.postDelayed({ runFeature(Unit) { again() } }, ReopenDelayMs)
+            if (snapPipe != null) SnapBeauty.markSwitching("create reopen #$reopens")
+            // One owner at a time: the replacement opens only after the HAL
+            // confirmed the old device closed (plus the GL settle gap), with
+            // a cap so a hung close() still ends in a retry rather than black.
+            var fired = false
+            val go = Runnable {
+                if (fired) return@Runnable
+                fired = true
+                mainHandler.postDelayed({ runFeature(Unit) { again() } }, ReopenDelayMs)
+            }
+            close { mainHandler.post(go) }
+            mainHandler.postDelayed(go, ReleaseCapMs)
         }
     }
 
@@ -787,48 +985,60 @@ private class Camera2Session : VideoRecorder {
         if (lens != null && !engineBroken) {
             val caps = LensCaps.forDevice(DeviceClass.read(context.applicationContext))
             lens.caps = caps
-            // Snap Camera Kit sits between the camera and the engine when the
-            // brand is onboarded: camera -> pipe.cameraSurface -> (beauty lens)
-            // -> engine input. Open fails soft (null) and the camera goes
-            // straight to the engine with the in-house beauty shaders instead.
+            // Snap Camera Kit when the brand is onboarded: camera ->
+            // pipe.cameraSurface -> (beauty lens) -> this TextureView, and the
+            // encoder during a take. No LensEngine in between — Camera Kit
+            // renders upright at the view's size, rotation consumed. Open
+            // fails soft (null, verdict logged) and the camera goes to the
+            // engine with the in-house beauty shaders instead.
             val pipe = if (SnapBeauty.shouldUse) {
-                SnapBeautyPipe.open(context, size.width, size.height, sensorOrientation, facingFront)
+                SnapBeautyPipe.open(
+                    context,
+                    size.width,
+                    size.height,
+                    sensorOrientation,
+                    facingFront,
+                    SnapBeautyPipe.mirrorFor(facingFront, lens.value.mirror),
+                    where = "create",
+                )
             } else {
                 null
             }
+            if (pipe != null) {
+                texture.setDefaultBufferSize(vw, vh)
+                view.setTransform(Matrix())
+                val out = Surface(texture)
+                pipe.connectOutput(out)
+                snapPipe = pipe
+                snapPreview = out
+                // Portrait encoder fed by Camera Kit's RECORDING output; the
+                // view decides the orientation, the sensor's size the pixels.
+                val long = maxOf(videoSize.width, videoSize.height)
+                val short = minOf(videoSize.width, videoSize.height)
+                videoSize = if (vw < vh) Size(short, long) else Size(long, short)
+                uprightRecord = true
+                return pipe.cameraSurface
+            }
             val engine = LensEngine(context.applicationContext, lens, caps)
-            // Camera Kit output is upright portrait with rotation consumed, so
-            // the engine sees sensorOrientation 0 / ROTATION_0 and a buffer
-            // already in display orientation.
-            val swap = pipe != null && sensorOrientation % 180 != 0
-            val bufW = if (swap) size.height else size.width
-            val bufH = if (swap) size.width else size.height
-            val input = engine.start(
-                bufW,
-                bufH,
-                if (pipe != null) 0 else sensorOrientation,
-                facingFront,
-                if (pipe != null) Surface.ROTATION_0 else rot,
-            )
+            val input = engine.start(size.width, size.height, sensorOrientation, facingFront, rot)
             if (input != null && !engine.failed && engine.attachPreview(texture, vw, vh)) {
                 view.setTransform(Matrix())
-                engine.externalBeauty = pipe != null
                 lensEngine = engine
                 videoSize = engine.recordSize(vw, vh)
-                if (pipe != null) {
-                    pipe.connectOutput(input)
-                    snapPipe = pipe
-                    return pipe.cameraSurface
-                }
                 return input
             }
             android.util.Log.w("XaniCam", "lens engine unavailable, raw preview")
-            pipe?.close()
             engine.release()
         }
         texture.setDefaultBufferSize(size.width, size.height)
+        // The HAL already selfie-mirrors front preview buffers; the extra flip
+        // (true view) is applied only when the controller does not want the
+        // selfie mirror — same rule the engine's bakeMirror uses.
         view.setTransform(
-            previewTransform(vw, vh, size.width, size.height, rot, sensorOrientation, facingFront && mirrorFront),
+            previewTransform(
+                vw, vh, size.width, size.height, rot, sensorOrientation,
+                unmirror = facingFront && lens?.value?.mirror != true,
+            ),
         )
         return Surface(texture)
     }
@@ -847,6 +1057,7 @@ private class Camera2Session : VideoRecorder {
             }
             val gen = generation
             framed = false
+            framedAt = 0L
             camera.createCaptureSession(listOf(surface), object : android.hardware.camera2.CameraCaptureSession.StateCallback() {
                 override fun onConfigured(session: android.hardware.camera2.CameraCaptureSession) {
                     if (gen != generation) {
@@ -857,8 +1068,18 @@ private class Camera2Session : VideoRecorder {
                     runFeature(Unit) { session.setRepeatingRequest(req.build(), frameMark, h) }
                     if (!tuned) return
                     h.postDelayed({
-                        if (gen != generation || framed || device !== camera) return@postDelayed
-                        android.util.Log.w("XaniCam", "no frames from tuned request, retrying bare")
+                        if (gen != generation || device !== camera) return@postDelayed
+                        // Captures "completing" is not proof of a picture: a
+                        // vendor HAL can complete every request and still hand
+                        // the surface no buffers. Judge by pixels actually
+                        // reaching whoever paints the viewfinder.
+                        val flowing = when {
+                            snapPipe != null -> framed
+                            lensEngine != null -> lensEngine?.framed == true
+                            else -> previewFramed
+                        }
+                        if (flowing) return@postDelayed
+                        android.util.Log.w("XaniCam", "no frames from tuned request (captures=$framed), retrying bare")
                         runFeature(Unit) { capture?.close() }
                         capture = null
                         startPreview(camera, surface, h, tuned = false)
@@ -888,6 +1109,7 @@ private class Camera2Session : VideoRecorder {
         ) {
             if (!framed) {
                 framed = true
+                framedAt = android.os.SystemClock.uptimeMillis()
                 // Frames are flowing: a later failure gets a fresh retry budget.
                 reopens = 0
             }
@@ -952,6 +1174,18 @@ private class Camera2Session : VideoRecorder {
         val ctx = appContext ?: return false
         val rec = buildRecorder(ctx, file, withAudio) ?: return false
         recorder = rec
+        val pipe = snapPipe
+        if (pipe != null) {
+            // Camera Kit paints the encoder as a second output of the same
+            // processed frame: no camera reconfigure, so a legacy HAL that
+            // refuses a second stream (-38) cannot fail the take.
+            val ok = pipe.connectRecording(rec.surface) && runFeature(false) { rec.start(); true }
+            if (ok) recording = true else {
+                pipe.disconnectRecording()
+                dropRecorder()
+            }
+            return ok
+        }
         val engine = lensEngine
         if (engine != null) {
             engine.setRecord(rec.surface, videoSize.width, videoSize.height)
@@ -997,6 +1231,7 @@ private class Camera2Session : VideoRecorder {
         val wasRecording = recording
         recording = false
         recorder = null
+        snapPipe?.disconnectRecording()
         lensEngine?.setRecord(null, 0, 0)
         // stop() throws when the encoder never got a frame (a tap-length
         // "recording"); the file is then unusable and the caller is told.
@@ -1006,7 +1241,11 @@ private class Camera2Session : VideoRecorder {
         val camera = device
         val preview = previewSurface
         val h = handler
-        if (lensEngine == null && camera != null && preview != null && h != null) startPreview(camera, preview, h)
+        // Only the raw path shared the camera session with the encoder; the
+        // engine and Camera Kit paths never touched it, so nothing to rebuild.
+        if (lensEngine == null && snapPipe == null && camera != null && preview != null && h != null) {
+            startPreview(camera, preview, h)
+        }
         return ok
     }
 
@@ -1014,6 +1253,7 @@ private class Camera2Session : VideoRecorder {
         val rec = recorder ?: return
         recorder = null
         recording = false
+        snapPipe?.disconnectRecording()
         lensEngine?.setRecord(null, 0, 0)
         runFeature(Unit) { rec.reset() }
         runFeature(Unit) { rec.release() }
@@ -1039,7 +1279,9 @@ private class Camera2Session : VideoRecorder {
             rec.setAudioEncodingBitRate(128_000)
             rec.setAudioSamplingRate(44_100)
         }
-        rec.setOrientationHint(orientationHint())
+        // Camera Kit's RECORDING output is already upright: a sensor hint on
+        // top would play the clip sideways.
+        rec.setOrientationHint(if (uprightRecord) 0 else orientationHint())
         rec.prepare()
         rec
     }
@@ -1064,6 +1306,12 @@ private class Camera2Session : VideoRecorder {
         val vh = view.height.coerceAtLeast(1)
         val rot = view.display?.rotation ?: displayRot
         displayRot = rot
+        if (snapPipe != null) {
+            // Camera Kit fills whatever size the view's buffer has.
+            view.setTransform(Matrix())
+            view.surfaceTexture?.setDefaultBufferSize(vw, vh)
+            return
+        }
         val engine = lensEngine
         if (engine != null) {
             view.setTransform(Matrix())
@@ -1071,7 +1319,10 @@ private class Camera2Session : VideoRecorder {
             return
         }
         view.setTransform(
-            previewTransform(vw, vh, previewW, previewH, rot, sensorOrientation, facingFront && mirrorFront),
+            previewTransform(
+                vw, vh, previewW, previewH, rot, sensorOrientation,
+                unmirror = facingFront && lensCtl?.value?.mirror != true,
+            ),
         )
     }
 
@@ -1080,11 +1331,14 @@ private class Camera2Session : VideoRecorder {
      * can take seconds when another client (the live encoder) is opening the
      * same sensor. That wait belongs on the camera thread, not on Main.
      */
-    fun close() {
+    fun close(onReleased: (() -> Unit)? = null) {
         generation++
         openedKey = null
+        opening = false
         // Drop the view reference; scheduleReopen captured its own copy first.
         reopen = null
+        mirrorScope?.cancel()
+        mirrorScope = null
         // A clip in flight is finalised rather than abandoned: the file is
         // already on disk and the encoder holds a surface we are about to
         // drop. The preview is cleared first so stopping does not rebuild a
@@ -1093,11 +1347,16 @@ private class Camera2Session : VideoRecorder {
         if (recorder != null) {
             if (recording) stopVideo() else dropRecorder()
         }
-        // Snap pipe goes before the engine: closing it stops the producer side
-        // of the engine's input Surface, mirroring the camera-then-engine order.
+        // Snap pipe first: closing it stops the producer side of the
+        // TextureView before the next owner binds the same texture.
         snapPipe?.let { p ->
             snapPipe = null
+            p.onFallback = null
             runFeature(Unit) { p.close() }
+        }
+        snapPreview?.let { s ->
+            snapPreview = null
+            runFeature(Unit) { s.release() }
         }
         val engine = lensEngine
         lensEngine = null
@@ -1125,6 +1384,8 @@ private class Camera2Session : VideoRecorder {
             runFeature(Unit) { cap?.close() }
             runFeature(Unit) { dev?.close() }
             ht?.quitSafely()
+            // The HAL has let go: a reopen from here cannot fight this device.
+            onReleased?.let { runFeature(Unit) { it() } }
         }
         if (h != null && ht?.isAlive == true && Looper.myLooper() != ht.looper) {
             if (!h.post(release)) release.run()
@@ -1206,14 +1467,34 @@ private class Camera2Session : VideoRecorder {
         const val FrameWaitMs = 1500L
 
         /**
-         * How long Camera Kit gets to deliver its first processed frame before
-         * the camera is reopened on the in-house pipeline. Longer than
-         * [FrameWaitMs]: a fresh session also loads Camera Kit's native engine.
+         * One Snap watchdog check: how long Camera Kit gets past the camera's
+         * first frame to paint the viewfinder. Longer than [FrameWaitMs]: a
+         * fresh session also loads Camera Kit's native engine.
          */
         const val SnapFrameWaitMs = 4000L
 
+        /** Checks before a camera that never framed is treated as a Snap timeout anyway. */
+        const val MaxSnapChecks = 3
+
+        /**
+         * Engine supervision budget: [MaxEngineChecks] × [SnapFrameWaitMs]
+         * before a capturing camera with a blank screen benches the engine.
+         * Generous on purpose — a mid chip compiling the effect shaders was
+         * measured taking ~10s, and a false verdict turns beauty off.
+         */
+        const val MaxEngineChecks = 3
+
+        /** A TextureView buffer this soon after open() is the previous producer's last frame. */
+        const val StaleFrameMs = 150L
+
         /** Teardown-to-reopen gap; long enough for the old GL producer to let go. */
         const val ReopenDelayMs = 700L
+
+        /** Longest wait for the HAL to confirm a close before reopening regardless. */
+        const val ReleaseCapMs = 5000L
+
+        /** No TextureView buffer for this long at ON_RESUME = the stream died behind a lock. */
+        const val ResumeStallMs = 1000L
 
         /** Recovery reopens before accepting a black viewfinder (reset once frames flow). */
         const val MaxReopens = 3
@@ -1242,8 +1523,8 @@ private fun previewTransform(
     bufH: Int,
     displayRotation: Int,
     sensorOrientation: Int,
-    /** Horizontal flip (selfie mirror); callers pass front && mirrorFront. */
-    mirror: Boolean,
+    /** Undo the HAL's automatic front-camera selfie mirror (show true view). */
+    unmirror: Boolean,
 ): Matrix {
     val matrix = Matrix()
     if (viewW <= 0 || viewH <= 0 || bufW <= 0 || bufH <= 0) return matrix
@@ -1279,7 +1560,7 @@ private fun previewTransform(
             if (displayRotation == Surface.ROTATION_180) matrix.postRotate(180f, cx, cy)
         }
     }
-    if (mirror) matrix.postScale(-1f, 1f, cx, cy)
+    if (unmirror) matrix.postScale(-1f, 1f, cx, cy)
     return matrix
 }
 

@@ -13,8 +13,16 @@ import android.util.Log
 import android.util.Range
 import android.view.Surface
 import app.xani.core.isolate.runFeature
+import app.xani.core.lens.LensController
 import app.xani.core.lens.snap.SnapBeauty
 import app.xani.core.lens.snap.SnapBeautyPipe
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import livekit.org.webrtc.CapturerObserver
 import livekit.org.webrtc.SurfaceTextureHelper
 import livekit.org.webrtc.VideoCapturer
@@ -24,9 +32,10 @@ import livekit.org.webrtc.VideoCapturer
  * track: Camera2 renders into the pipe's input, Camera Kit applies the beauty
  * lens, and the processed upright frames land on LiveKit's
  * [SurfaceTextureHelper] — from there the existing [LensRtcProcessor] runs
- * exactly as with the stock capturer (geometry, mirror, Looks, background),
- * minus the in-house beauty stage which the processor gates off via
- * [LensRtcProcessor.snapSource].
+ * exactly as with the stock capturer (geometry, Looks, background), minus the
+ * in-house beauty stage and the mirror flip, which the processor gates off via
+ * [LensRtcProcessor.snapSource]. The outgoing track's frames are therefore
+ * Camera Kit's output; nothing raw reaches the wire while this capturer runs.
  *
  * A custom capturer because LiveKit's `track.switchCamera()` and stock
  * CameraCapturer cannot host a foreign Surface in the middle; [switchTo] is
@@ -34,12 +43,18 @@ import livekit.org.webrtc.VideoCapturer
  *
  * [startCapture] throws when the pipe cannot open, so publishCamera's
  * runFeature sees the failure, disposes the track and retries — by then
- * [app.xani.core.lens.snap.SnapBeauty.broken] routes the retry to the stock
- * capturer and the in-house beauty path. The camera never stays black.
+ * [SnapBeauty.shouldUse] is false and the retry takes the stock capturer and
+ * the in-house beauty path. A pipe that opens but never delivers (or reports
+ * an error later) calls [onFallback] once; the room republishes with the
+ * stock capturer. The broadcast never stays black.
  */
 internal class SnapCameraCapturer(
     context: Context,
     initialFront: Boolean,
+    /** Live lens state; only its mirror flag is read here (input option). */
+    private val controller: LensController,
+    /** Camera Kit gave up after capture started: the room must republish in-house. */
+    private val onFallback: () -> Unit,
 ) : VideoCapturer {
     private val app = context.applicationContext
     private var helper: SurfaceTextureHelper? = null
@@ -52,6 +67,7 @@ internal class SnapCameraCapturer(
     private var session: CameraCaptureSession? = null
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
+    private var mirrorScope: CoroutineScope? = null
     private var captureW = 1280
     private var captureH = 720
     private var fps = 30
@@ -62,6 +78,11 @@ internal class SnapCameraCapturer(
 
     /** True once Camera Kit delivered a processed frame; the watchdog reads it. */
     @Volatile private var framed = false
+
+    /** The camera HAL completed a capture into the pipe (Snap's input side is alive). */
+    @Volatile private var cameraFramed = false
+
+    @Volatile private var fallbackFired = false
 
     override fun initialize(helper: SurfaceTextureHelper, context: Context, observer: CapturerObserver) {
         this.helper = helper
@@ -81,9 +102,17 @@ internal class SnapCameraCapturer(
         val sensor = sensorOrientation(mgr, id)
         // Throws when Camera Kit cannot start: the failed track is disposed by
         // publishCamera and the retry takes the stock capturer path instead.
-        val p = SnapBeautyPipe.open(app, captureW, captureH, sensor, front)
-            ?: error("camera kit unavailable")
+        val p = SnapBeautyPipe.open(
+            app,
+            captureW,
+            captureH,
+            sensor,
+            front,
+            SnapBeautyPipe.mirrorFor(front, controller.value.mirror),
+            where = "live",
+        ) ?: error("camera kit unavailable")
         pipe = p
+        p.onFallback = { fallback("pipe verdict") }
         val ht = HandlerThread("snap-cam").also { it.start() }
         thread = ht
         handler = Handler(ht.looper)
@@ -92,21 +121,49 @@ internal class SnapCameraCapturer(
         outputSurface = out
         p.connectOutput(out)
         h.startListening { frame ->
-            framed = true
+            if (!framed) {
+                framed = true
+                SnapBeauty.markFirstFrame("live capturer")
+            }
             observer?.onFrameCaptured(frame)
         }
         obs.onCapturerStarted(true)
+        Log.i(TAG, "start ${captureW}x$captureH fps=$fps front=$front hal=${halLevel(mgr, id)}")
         openCamera(mgr, id)
-        // Camera capturing into Camera Kit proves nothing about frames coming
-        // out the other side. If none arrive, flag Camera Kit broken so every
-        // later camera open (and publish retry) takes the in-house pipeline.
         val gen = generation
+        watch(gen, 1)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        mirrorScope = scope
+        scope.launch {
+            controller.state.map { it.mirror }.distinctUntilChanged().collect { m ->
+                if (gen == generation) pipe?.setMirror(SnapBeautyPipe.mirrorFor(front, m))
+            }
+        }
+    }
+
+    /**
+     * Camera capturing into Camera Kit proves nothing about frames coming out
+     * the other side. Each check waits [FrameWaitMs]; once the HAL is
+     * producing (or after [MaxChecks] regardless) a helper still silent is a
+     * Camera Kit timeout — per process — and the room republishes in-house.
+     */
+    private fun watch(gen: Int, check: Int) {
         handler?.postDelayed({
-            if (gen == generation && !framed) {
-                Log.w(TAG, "camera kit delivered no frames, marking broken")
-                SnapBeauty.broken = true
+            if (gen != generation || framed) return@postDelayed
+            if (cameraFramed || check >= MaxChecks) {
+                SnapBeauty.markTimedOut("live: no processed frame after ${check * FrameWaitMs}ms (camera framed=$cameraFramed)")
+                fallback("no frames")
+            } else {
+                watch(gen, check + 1)
             }
         }, FrameWaitMs)
+    }
+
+    private fun fallback(why: String) {
+        if (fallbackFired) return
+        fallbackFired = true
+        Log.w(TAG, "fallback: $why")
+        runFeature(Unit) { onFallback() }
     }
 
     /** LiveKitRoom's flip path: same pipe and track, new sensor. */
@@ -117,12 +174,20 @@ internal class SnapCameraCapturer(
         closeCamera()
         val mgr = app.getSystemService(CameraManager::class.java) ?: return
         val id = pick(mgr, newFront) ?: return
-        pipe?.reconnectInput(captureW, captureH, sensorOrientation(mgr, id), newFront)
+        pipe?.reconnectInput(
+            captureW,
+            captureH,
+            sensorOrientation(mgr, id),
+            newFront,
+            SnapBeautyPipe.mirrorFor(newFront, controller.value.mirror),
+        )
         openCamera(mgr, id)
     }
 
     override fun stopCapture() {
         generation++
+        mirrorScope?.cancel()
+        mirrorScope = null
         runFeature(Unit) { helper?.stopListening() }
         closeCamera()
         observer?.onCapturerStopped()
@@ -134,7 +199,10 @@ internal class SnapCameraCapturer(
 
     override fun dispose() {
         generation++
+        mirrorScope?.cancel()
+        mirrorScope = null
         closeCamera()
+        pipe?.onFallback = null
         runFeature(Unit) { pipe?.close() }
         pipe = null
         runFeature(Unit) { outputSurface?.release() }
@@ -150,6 +218,7 @@ internal class SnapCameraCapturer(
         val h = handler ?: return
         val target = pipe?.cameraSurface ?: return
         val gen = generation
+        cameraFramed = false
         runFeature(Unit) {
             mgr.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
@@ -191,7 +260,7 @@ internal class SnapCameraCapturer(
                             val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
                             req.addTarget(target)
                             tune(camera.id, req)
-                            s.setRepeatingRequest(req.build(), null, h)
+                            s.setRepeatingRequest(req.build(), frameMark, h)
                         }
                     }
 
@@ -201,6 +270,16 @@ internal class SnapCameraCapturer(
                 },
                 h,
             )
+        }
+    }
+
+    private val frameMark = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(
+            s: CameraCaptureSession,
+            request: CaptureRequest,
+            result: android.hardware.camera2.TotalCaptureResult,
+        ) {
+            if (!cameraFramed) cameraFramed = true
         }
     }
 
@@ -240,10 +319,17 @@ internal class SnapCameraCapturer(
         mgr.getCameraCharacteristics(id).get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
     }
 
+    private fun halLevel(mgr: CameraManager, id: String): Int = runFeature(-1) {
+        mgr.getCameraCharacteristics(id).get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL) ?: -1
+    }
+
     private companion object {
         const val TAG = "XaniSnapCap"
 
-        /** First-processed-frame deadline; includes Camera Kit native engine load. */
+        /** One watchdog check; includes Camera Kit native engine load on the first. */
         const val FrameWaitMs = 5000L
+
+        /** Checks before a camera that never framed is treated as a Snap timeout anyway. */
+        const val MaxChecks = 3
     }
 }

@@ -176,11 +176,43 @@ internal class LensAnalyzer(context: Context) {
     private val staleSeg = AtomicInteger(0)
     private val staleSem = AtomicInteger(0)
     private val executor: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "lens-ml").apply { isDaemon = true } }
+    /**
+     * Model load + GPU-delegate build. MUST stay off [executor]: ML Kit's
+     * success/failure callbacks also land there, and a multi-tens-of-seconds
+     * MediaPipe build on the same queue wedges every in-flight ML Kit result
+     * behind it — busyFace stuck, detectHz=0 for the whole build, then a
+     * 48-second-stale first face result (seen live on go-live).
+     */
+    private val buildExecutor: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "lens-ml-build").apply { isDaemon = true } }
     private var faceFast: FaceDetector? = null
     private var faceFull: FaceDetector? = null
     private var segmenter: Segmenter? = null
-    private var faceLandmarker: FaceLandmarker? = null
-    private var imageSegmenter: ImageSegmenter? = null
+    @Volatile private var faceLandmarker: FaceLandmarker? = null
+    @Volatile private var imageSegmenter: ImageSegmenter? = null
+    /** One async build in flight per model, ever — see [buildFaceAsync]. */
+    private val faceBuilding = AtomicBoolean(false)
+    private val semBuilding = AtomicBoolean(false)
+    /**
+     * Consecutive MediaPipe results whose age exceeds [SlowAgeMs]. A healthy
+     * GPU landmarker stays under ~100 ms; this chip was publishing at
+     * 350–600 ms / 3 Hz and the beauty hold kept dropping. Eight in a row
+     * benches MediaPipe for the session — ML Kit on CPU is faster here and
+     * frees the GPU for the beauty shaders (render fps was stuck at ~10).
+     */
+    private val slowHits = AtomicInteger(0)
+    /** EMA of MediaPipe result age in ms; written only on MediaPipe's callback thread. */
+    @Volatile private var slowAvgMs = 0f
+    /**
+     * Consecutive stalled rounds with zero results. A healthy model never
+     * stalls twice in a row; a zombie GPU delegate (loads, accepts frames,
+     * never answers — seen live: detectHz=0.0 for 14 s while render fps fell
+     * to 4 and the phone heated until it froze) stalls every round while its
+     * internal queue keeps the GPU saturated. Three in a row benches the
+     * model for the session: face falls back to ML Kit (CPU), semantic falls
+     * back to the glam colour-heuristic gates.
+     */
+    private val faceStalls = AtomicInteger(0)
+    private val semStalls = AtomicInteger(0)
     @Volatile private var mpUnavailable = false
     @Volatile private var semUnavailable = false
     @Volatile private var released = false
@@ -216,24 +248,27 @@ internal class LensAnalyzer(context: Context) {
     val staleDrops: Int get() = staleFace.get() + staleSeg.get() + staleSem.get()
 
     /**
-     * Load the model and build the GPU delegate ahead of the first frame
-     * that needs a face, on this thread (GL, with the EGL context MediaPipe's
-     * GPU delegate needs) — so the first live/post frame never pays a
-     * multi-hundred-ms model-load stall. No-op once built, or if ML Kit is
-     * already the active engine.
+     * Kick the model load + GPU delegate build ahead of the first frame that
+     * needs a face — on the analyzer's OWN thread, never the caller's. The
+     * build is multi-second on a weak chip, and running it on the GL thread
+     * (as this once did) blocked `updateTexImage` for its whole duration: the
+     * camera's buffer queue filled, the HAL stalled behind it, and the entire
+     * phone froze while the viewfinder watchdog benched the engine as black.
+     * MediaPipe doesn't need our EGL context — input is CPU bitmaps — so the
+     * delegate builds its own standalone GL environment on `lens-ml`.
+     * No-op once built, or if ML Kit is already the active engine.
      */
     fun prewarmFace() {
-        if (LensTracking.engine == LensTracking.Engine.MediaPipe) ensureFaceLandmarker()
+        if (LensTracking.engine == LensTracking.Engine.MediaPipe) buildFaceAsync()
     }
 
     /**
-     * Same reasoning as [prewarmFace], for the semantic (hair/skin) model:
-     * pays the model-load + GPU-delegate-build cost behind camera-open. Only
-     * called by the pipeline when device caps allow the semantic pass, so
-     * Low-tier devices never build it at all.
+     * Same reasoning as [prewarmFace], for the semantic (hair/skin) model.
+     * Only called by the pipeline when device caps allow the semantic pass,
+     * so Low-tier devices never build it at all.
      */
     fun prewarmSem() {
-        ensureImageSegmenter()
+        buildSemAsync()
     }
 
     /** Forget the last result — camera flipped or the host tore the session down. */
@@ -257,8 +292,19 @@ internal class LensAnalyzer(context: Context) {
         if (busyFace.get() && System.nanoTime() - busyFaceSinceNs > FaceStallNs) {
             // MediaPipe/ML Kit never called back for a full second-plus —
             // a dropped live-stream frame must not freeze tracking for the
-            // rest of the session. Treat it as a miss and try again.
+            // rest of the session. Treat it as a miss and try again — unless
+            // it keeps happening: see [faceStalls].
             busyFace.set(false)
+            if (LensTracking.engine == LensTracking.Engine.MediaPipe &&
+                faceStalls.incrementAndGet() >= MaxModelStalls
+            ) {
+                mpUnavailable = true
+                LensTracking.demoteToMlKit("no result after $MaxModelStalls stalled rounds")
+                val lm = faceLandmarker
+                faceLandmarker = null
+                // Close off this thread: closing a hung graph can block.
+                if (lm != null) executor.execute { runFeature(Unit) { lm.close() } }
+            }
         }
         if (!busyFace.compareAndSet(false, true)) return false
         busyFaceSinceNs = System.nanoTime()
@@ -311,8 +357,17 @@ internal class LensAnalyzer(context: Context) {
         val imgSeg = ensureImageSegmenter() ?: return false
         if (busySem.get() && System.nanoTime() - busySemSinceNs > FaceStallNs) {
             // Same dropped-live-stream-frame recovery as submitFace: never a
-            // permanent stall just because one round's callback never fired.
+            // permanent stall just because one round's callback never fired —
+            // and the same zombie bench after [MaxModelStalls] in a row.
             busySem.set(false)
+            if (semStalls.incrementAndGet() >= MaxModelStalls) {
+                semUnavailable = true
+                Log.w("XaniLens", "semantic segmenter never returns ($MaxModelStalls stalled rounds); benched, glam keeps its colour-heuristic gates")
+                val seg = imageSegmenter
+                imageSegmenter = null
+                if (seg != null) executor.execute { runFeature(Unit) { seg.close() } }
+                return false
+            }
         }
         if (!busySem.compareAndSet(false, true)) return false
         busySemSinceNs = System.nanoTime()
@@ -372,25 +427,42 @@ internal class LensAnalyzer(context: Context) {
         return true
     }
 
-    /** Lazily built on first use, on whichever thread first needs it (the GL thread here). */
+    /**
+     * The built landmarker, or null while it is still building (the caller's
+     * ML Kit fallback covers those rounds). NEVER builds on the calling
+     * thread: the GL thread reaches here through [submitFaceMediaPipe], and a
+     * multi-second model build there starves `updateTexImage` — black
+     * viewfinder, stalled camera HAL, frozen phone.
+     */
     private fun ensureFaceLandmarker(): FaceLandmarker? {
         faceLandmarker?.let { return it }
-        if (mpUnavailable) return null
-        val gpu = runFeature(null) { buildFaceLandmarker(Delegate.GPU) }
-        if (gpu != null) {
-            faceLandmarker = gpu
-            return gpu
-        }
-        // GPU delegate can fail on devices without the right GL/driver
-        // support — retry once on CPU before giving up for the session.
-        val cpu = runFeature(null) { buildFaceLandmarker(Delegate.CPU) }
-        if (cpu != null) {
-            faceLandmarker = cpu
-            return cpu
-        }
-        mpUnavailable = true
-        LensTracking.demoteToMlKit("init failed (GPU and CPU delegate)")
+        buildFaceAsync()
         return null
+    }
+
+    private fun buildFaceAsync() {
+        if (faceLandmarker != null || mpUnavailable || released) return
+        if (!faceBuilding.compareAndSet(false, true)) return
+        buildExecutor.execute {
+            runFeature(Unit) {
+                // GPU delegate can fail on devices without the right GL/driver
+                // support — retry once on CPU before giving up for the session.
+                val built = runFeature(null) { buildFaceLandmarker(Delegate.GPU) }
+                    ?: runFeature(null) { buildFaceLandmarker(Delegate.CPU) }
+                when {
+                    built == null -> {
+                        mpUnavailable = true
+                        LensTracking.demoteToMlKit("init failed (GPU and CPU delegate)")
+                    }
+                    released -> runFeature(Unit) { built.close() }
+                    else -> {
+                        faceLandmarker = built
+                        Log.i("XaniLens", "face landmarker ready")
+                    }
+                }
+            }
+            faceBuilding.set(false)
+        }
     }
 
     private fun buildFaceLandmarker(delegate: Delegate): FaceLandmarker {
@@ -418,8 +490,31 @@ internal class LensAnalyzer(context: Context) {
     }
 
     private fun onMpResult(result: FaceLandmarkerResult, input: MPImage) {
+        faceStalls.set(0)
         val serial = pendingFaceSerial
-        val captureNs = pendingFaceCaptureNs
+        // A result that took >2 s is from a readback that sat behind a
+        // multi-second model build (or a GPU stall). Publishing it with its
+        // original captureNs makes ageMs read in the tens of thousands and
+        // the smoother's lead prediction go wild — stamp "now" instead.
+        var captureNs = pendingFaceCaptureNs
+        val ageNs = System.nanoTime() - captureNs
+        if (ageNs > StaleResultNs) captureNs = System.nanoTime()
+        // Chronically slow MediaPipe keeps beauty a half-second behind the
+        // face. Judge the running AVERAGE age over a warm-up window — on the
+        // reported chip rounds straddled 340–520 ms, so a "consecutive over
+        // threshold" rule never fired while ML Kit (160–290 ms, 5–7 Hz) was
+        // plainly the better tracker. Bench MediaPipe for the session.
+        if (ageNs < StaleResultNs) {
+            val ageMs = ageNs / 1_000_000f
+            slowAvgMs = if (slowAvgMs <= 0f) ageMs else slowAvgMs + (ageMs - slowAvgMs) * 0.2f
+            if (slowHits.incrementAndGet() >= MaxSlowHits && slowAvgMs > SlowAgeNs / 1_000_000f) {
+                mpUnavailable = true
+                LensTracking.demoteToMlKit("slow (avg ${slowAvgMs.toInt()}ms > ${SlowAgeNs / 1_000_000}ms)")
+                val lm = faceLandmarker
+                faceLandmarker = null
+                if (lm != null) buildExecutor.execute { runFeature(Unit) { lm.close() } }
+            }
+        }
         runFeature(Unit) {
             val landmarksPerFace = result.faceLandmarks()
             val ids = matchMpIds(landmarksPerFace.map(::faceCenterMp))
@@ -457,29 +552,39 @@ internal class LensAnalyzer(context: Context) {
     // ─── semantic multiclass segmentation (hair / skin for glam) ────────────
 
     /**
-     * Lazily built on first use, on whichever thread first needs it (the GL
-     * thread). GPU delegate first, CPU retry once, then permanently
-     * unavailable for the session — same shape as [ensureFaceLandmarker], but
-     * with no ML Kit fallback: there is no equivalent model there, so a
-     * failure here just means the glam shader keeps using its Part 1
-     * colour-heuristic gates, never a crash.
+     * The built segmenter, or null while it is still building — the round is
+     * simply skipped and glam keeps its colour-heuristic gates meanwhile.
+     * Same no-inline-build contract as [ensureFaceLandmarker], and no ML Kit
+     * fallback: there is no equivalent model there, so permanent failure just
+     * means the Part 1 gates stay in effect, never a crash.
      */
     private fun ensureImageSegmenter(): ImageSegmenter? {
         imageSegmenter?.let { return it }
-        if (semUnavailable) return null
-        val gpu = runFeature(null) { buildImageSegmenter(Delegate.GPU) }
-        if (gpu != null) {
-            imageSegmenter = gpu
-            return gpu
-        }
-        val cpu = runFeature(null) { buildImageSegmenter(Delegate.CPU) }
-        if (cpu != null) {
-            imageSegmenter = cpu
-            return cpu
-        }
-        semUnavailable = true
-        Log.w("XaniLens", "Semantic segmenter unavailable (GPU and CPU delegate); glam keeps its colour-heuristic gates")
+        buildSemAsync()
         return null
+    }
+
+    private fun buildSemAsync() {
+        if (imageSegmenter != null || semUnavailable || released) return
+        if (!semBuilding.compareAndSet(false, true)) return
+        buildExecutor.execute {
+            runFeature(Unit) {
+                val built = runFeature(null) { buildImageSegmenter(Delegate.GPU) }
+                    ?: runFeature(null) { buildImageSegmenter(Delegate.CPU) }
+                when {
+                    built == null -> {
+                        semUnavailable = true
+                        Log.w("XaniLens", "Semantic segmenter unavailable (GPU and CPU delegate); glam keeps its colour-heuristic gates")
+                    }
+                    released -> runFeature(Unit) { built.close() }
+                    else -> {
+                        imageSegmenter = built
+                        Log.i("XaniLens", "semantic segmenter ready")
+                    }
+                }
+            }
+            semBuilding.set(false)
+        }
     }
 
     private fun buildImageSegmenter(delegate: Delegate): ImageSegmenter {
@@ -505,6 +610,7 @@ internal class LensAnalyzer(context: Context) {
     }
 
     private fun onSemResult(result: ImageSegmenterResult, input: MPImage) {
+        semStalls.set(0)
         val serial = pendingSemSerial
         val captureNs = pendingSemCaptureNs
         runFeature(Unit) {
@@ -817,10 +923,22 @@ internal class LensAnalyzer(context: Context) {
         val w = bmp.width
         val h = bmp.height
         if (w < 8 || h < 8) return null
+        // 3×3 patch mean per point, not one pixel: a single pixel of a 256px
+        // readback in a dim room is mostly sensor noise, and a ref that
+        // jumps round to round moves the skin mask with it.
         fun px(u: Float, vUp: Float): Int {
-            val x = (u * (w - 1)).roundToInt().coerceIn(0, w - 1)
-            val y = ((1f - vUp) * (h - 1)).roundToInt().coerceIn(0, h - 1)
-            return bmp.getPixel(x, y)
+            val cx = (u * (w - 1)).roundToInt().coerceIn(1, w - 2)
+            val cy = ((1f - vUp) * (h - 1)).roundToInt().coerceIn(1, h - 2)
+            var r = 0
+            var g = 0
+            var b = 0
+            for (dy in -1..1) for (dx in -1..1) {
+                val p = bmp.getPixel(cx + dx, cy + dy)
+                r += (p shr 16) and 0xFF
+                g += (p shr 8) and 0xFF
+                b += p and 0xFF
+            }
+            return ((r / 9) shl 16) or ((g / 9) shl 8) or (b / 9)
         }
         // Mid-cheek left/right + forehead — avoid eyes/lips/hair.
         val midY = (face.eyeL.y + face.nose.y) * 0.5f
@@ -878,5 +996,17 @@ internal class LensAnalyzer(context: Context) {
 
         /** Treat a dropped live-stream frame as a miss, not a permanent stall. */
         const val FaceStallNs = 1_500_000_000L
+
+        /** Consecutive no-result stalls before a model is benched for the session. */
+        const val MaxModelStalls = 3
+
+        /** Average result age above which MediaPipe is demoted to ML Kit. */
+        const val SlowAgeNs = 320_000_000L
+
+        /** MediaPipe rounds observed before the average is trusted. */
+        const val MaxSlowHits = 10
+
+        /** Capture timestamps older than this are rewritten to "now". */
+        const val StaleResultNs = 2_000_000_000L
     }
 }

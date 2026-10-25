@@ -749,6 +749,12 @@ class Copy(private val lang: String) {
         const val CreateChipAma = "create.chip_ama"
         const val CreateChipStudy = "create.chip_study"
         const val CreateSaved = "create.saved"
+        const val CreateSave = "create.save"
+        const val CreateSavedToGallery = "create.saved_to_gallery"
+        const val CreateSaveFailed = "create.save_failed"
+        const val SnapTermsTitle = "snap.terms_title"
+        const val SnapTermsAccept = "snap.terms_accept"
+        const val SnapTermsDecline = "snap.terms_decline"
         const val CreateEndLive = "create.end_live"
         const val CreateFlashOn = "create.flash_on"
         const val CreateFlashOff = "create.flash_off"
@@ -2229,6 +2235,12 @@ private val En = mapOf(
     Copy.CreateChipAma to "Ask me anything",
     Copy.CreateChipStudy to "Study with me",
     Copy.CreateSaved to "Saved",
+    Copy.CreateSave to "Save",
+    Copy.CreateSavedToGallery to "Saved to your gallery",
+    Copy.CreateSaveFailed to "Couldn't save to gallery",
+    Copy.SnapTermsTitle to "Terms of Service",
+    Copy.SnapTermsAccept to "Accept",
+    Copy.SnapTermsDecline to "Decline",
     Copy.CreateEndLive to "End LIVE",
     Copy.CreateFlashOn to "Flash On",
     Copy.CreateFlashOff to "Flash Off",
@@ -2974,6 +2986,12 @@ private val En = mapOf(
 )
 
 private val Zh = mapOf(
+    Copy.SnapTermsTitle to "服务条款",
+    Copy.SnapTermsAccept to "接受",
+    Copy.SnapTermsDecline to "拒绝",
+    Copy.CreateSave to "保存",
+    Copy.CreateSavedToGallery to "已保存到相册",
+    Copy.CreateSaveFailed to "无法保存到相册",
     Copy.TabHome to "首页",
     Copy.TabGames to "游戏",
     Copy.TabCreate to "创作",
@@ -3013,6 +3031,12 @@ private val Zh = mapOf(
 )
 
 private val Ar = mapOf(
+    Copy.SnapTermsTitle to "شروط الخدمة",
+    Copy.SnapTermsAccept to "قبول",
+    Copy.SnapTermsDecline to "رفض",
+    Copy.CreateSave to "حفظ",
+    Copy.CreateSavedToGallery to "تم الحفظ في المعرض",
+    Copy.CreateSaveFailed to "تعذّر الحفظ في المعرض",
     Copy.TabHome to "الرئيسية",
     Copy.TabGames to "ألعاب",
     Copy.TabCreate to "إنشاء",
@@ -3582,6 +3606,12 @@ private val Ar = mapOf(
 )
 
 private val Bn = mapOf(
+    Copy.SnapTermsTitle to "পরিষেবার শর্তাবলী",
+    Copy.SnapTermsAccept to "গ্রহণ করুন",
+    Copy.SnapTermsDecline to "প্রত্যাখ্যান",
+    Copy.CreateSave to "সংরক্ষণ",
+    Copy.CreateSavedToGallery to "গ্যালারিতে সংরক্ষিত হয়েছে",
+    Copy.CreateSaveFailed to "গ্যালারিতে সংরক্ষণ করা যায়নি",
     Copy.TabHome to "হোম",
     Copy.TabGames to "গেমস",
     Copy.TabCreate to "তৈরি",
@@ -4151,6 +4181,12 @@ private val Bn = mapOf(
 )
 
 private val Fil = mapOf(
+    Copy.SnapTermsTitle to "Mga Tuntunin ng Serbisyo",
+    Copy.SnapTermsAccept to "Tanggapin",
+    Copy.SnapTermsDecline to "Tanggihan",
+    Copy.CreateSave to "I-save",
+    Copy.CreateSavedToGallery to "Na-save sa gallery mo",
+    Copy.CreateSaveFailed to "Hindi ma-save sa gallery",
     Copy.TabHome to "Home",
     Copy.TabGames to "Mga Laro",
     Copy.TabCreate to "Gumawa",
@@ -4721,6 +4757,12 @@ private val Fil = mapOf(
 )
 
 private val Ru = mapOf(
+    Copy.SnapTermsTitle to "Условия использования",
+    Copy.SnapTermsAccept to "Принять",
+    Copy.SnapTermsDecline to "Отклонить",
+    Copy.CreateSave to "Сохранить",
+    Copy.CreateSavedToGallery to "Сохранено в галерею",
+    Copy.CreateSaveFailed to "Не удалось сохранить в галерею",
     Copy.TabHome to "Главная",
     Copy.TabGames to "Игры",
     Copy.TabCreate to "Создать",
@@ -4760,6 +4802,12 @@ private val Ru = mapOf(
 )
 
 private val Ur = mapOf(
+    Copy.SnapTermsTitle to "سروس کی شرائط",
+    Copy.SnapTermsAccept to "قبول کریں",
+    Copy.SnapTermsDecline to "مسترد کریں",
+    Copy.CreateSave to "محفوظ کریں",
+    Copy.CreateSavedToGallery to "گیلری میں محفوظ ہو گیا",
+    Copy.CreateSaveFailed to "گیلری میں محفوظ نہیں ہو سکا",
     Copy.TabHome to "ہوم",
     Copy.TabGames to "گیمز",
     Copy.TabCreate to "بنائیں",
@@ -4799,6 +4847,12 @@ private val Ur = mapOf(
 )
 
 private val Hi = mapOf(
+    Copy.SnapTermsTitle to "सेवा की शर्तें",
+    Copy.SnapTermsAccept to "स्वीकार करें",
+    Copy.SnapTermsDecline to "अस्वीकार करें",
+    Copy.CreateSave to "सेव करें",
+    Copy.CreateSavedToGallery to "गैलरी में सेव हो गया",
+    Copy.CreateSaveFailed to "गैलरी में सेव नहीं हो सका",
     Copy.TabHome to "होम",
     Copy.TabGames to "गेम्स",
     Copy.TabCreate to "बनाएँ",
@@ -4838,6 +4892,12 @@ private val Hi = mapOf(
 )
 
 private val Fr = mapOf(
+    Copy.SnapTermsTitle to "Conditions d'utilisation",
+    Copy.SnapTermsAccept to "Accepter",
+    Copy.SnapTermsDecline to "Refuser",
+    Copy.CreateSave to "Enregistrer",
+    Copy.CreateSavedToGallery to "Enregistré dans votre galerie",
+    Copy.CreateSaveFailed to "Impossible d'enregistrer dans la galerie",
     Copy.TabHome to "Accueil",
     Copy.TabGames to "Jeux",
     Copy.TabCreate to "Créer",
@@ -4880,6 +4940,12 @@ private val Fr = mapOf(
 )
 
 private val Nl = mapOf(
+    Copy.SnapTermsTitle to "Servicevoorwaarden",
+    Copy.SnapTermsAccept to "Accepteren",
+    Copy.SnapTermsDecline to "Weigeren",
+    Copy.CreateSave to "Opslaan",
+    Copy.CreateSavedToGallery to "Opgeslagen in je galerij",
+    Copy.CreateSaveFailed to "Opslaan in galerij mislukt",
     Copy.TabHome to "Home",
     Copy.TabGames to "Games",
     Copy.TabCreate to "Maken",
