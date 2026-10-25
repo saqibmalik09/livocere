@@ -154,7 +154,7 @@ internal fun PostGiftSheet(
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = rdp(16), bottom = rdp(10)),
+                    modifier = Modifier.padding(start = rdp(16), end = rdp(16), bottom = rdp(10)),
                 )
             }
 
