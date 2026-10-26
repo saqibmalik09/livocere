@@ -494,13 +494,13 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                 // two cards a screen. Covers are still uploaded at 3:4 and are
                 // centre-cropped into this one by ContentScale.Crop.
                 .aspectRatio(1f)
-                .drawWithCache {
-                    val brush = Brush.linearGradient(
+            .drawWithCache {
+                val brush = Brush.linearGradient(
                         colors = listOf(color, Color(0xFF0A0514)),
-                        start = Offset.Zero,
-                        end = Offset(size.width, size.height),
-                    )
-                    onDrawBehind { drawRect(brush) }
+                    start = Offset.Zero,
+                    end = Offset(size.width, size.height),
+                )
+                onDrawBehind { drawRect(brush) }
                 },
         ) {
             // The host's picture, cropped into the card frame. A host who
@@ -513,17 +513,17 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
             if (coverUrl.isNotEmpty()) {
                 RemoteImage(url = coverUrl, modifier = Modifier.fillMaxSize(), maxEdge = 720, fallback = Color.Transparent)
             }
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .drawWithCache {
-                        val brush = Brush.verticalGradient(
+        Box(
+            Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val brush = Brush.verticalGradient(
                             colors = listOf(Color.Transparent, Color(0xE60A0514)),
-                            startY = size.height * 0.45f,
-                        )
-                        onDrawBehind { drawRect(brush) }
-                    },
-            )
+                        startY = size.height * 0.45f,
+                    )
+                    onDrawBehind { drawRect(brush) }
+                },
+        )
             Row(
                 Modifier
                     .align(Alignment.TopCenter)
@@ -568,7 +568,7 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
             Row(
                 Modifier
                     .align(Alignment.BottomStart)
-                    .padding(rdp(8))
+                .padding(rdp(8))
                     .clip(RoundedCornerShape(rdp(10)))
                     .background(Color.Black.copy(alpha = 0.5f))
                     .padding(horizontal = rdp(7), vertical = rdp(3)),
@@ -582,8 +582,8 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                 Row(
                     Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(rdp(8))
-                        .clip(RoundedCornerShape(rdp(10)))
+                .padding(rdp(8))
+                .clip(RoundedCornerShape(rdp(10)))
                         .background(Color(0xCC17112B))
                         .padding(horizontal = rdp(7), vertical = rdp(3)),
                     verticalAlignment = Alignment.CenterVertically,
@@ -665,9 +665,9 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                         .background(Color.White.copy(alpha = 0.07f))
                         .padding(horizontal = rdp(7), vertical = rdp(1.5f)),
                 ) {
-                    XaniText(
-                        tile.category,
-                        Type.Caption,
+            XaniText(
+                tile.category,
+                Type.Caption,
                         color = Color.White.copy(alpha = 0.5f),
                         fontSizeOverride = 9.5f,
                         maxLines = 1,

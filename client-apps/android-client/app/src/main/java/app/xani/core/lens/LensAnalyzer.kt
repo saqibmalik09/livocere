@@ -329,11 +329,11 @@ internal class LensAnalyzer(context: Context) {
             return false
         }
         val id = segSerial.incrementAndGet().toLong()
-        val s = segmenter ?: buildSegmenter().also { segmenter = it }
-        s.process(image)
-            .addOnSuccessListener(executor) { mask ->
-                runFeature(Unit) {
-                    val bytes = toBytes(mask)
+            val s = segmenter ?: buildSegmenter().also { segmenter = it }
+            s.process(image)
+                .addOnSuccessListener(executor) { mask ->
+                    runFeature(Unit) {
+                        val bytes = toBytes(mask)
                     publishSeg(bytes, mask.width, mask.height, id, captureNs)
                 }
                 busySeg.set(false)

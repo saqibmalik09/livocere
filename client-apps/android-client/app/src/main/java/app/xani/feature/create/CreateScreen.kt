@@ -530,7 +530,7 @@ private fun PostStudio(
                 elapsed = elapsed,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .statusBarsPadding()
+            .statusBarsPadding()
                     .padding(top = rdp(108)),
             )
         }

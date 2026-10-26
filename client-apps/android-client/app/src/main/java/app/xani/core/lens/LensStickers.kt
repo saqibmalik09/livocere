@@ -438,7 +438,7 @@ internal object LensStickers {
                 val wk = stroke(0xFFFFFFFF.toInt(), h * 0.022f).apply {
                     shader = LinearGradient(rootX, y0, endX, endY, intArrayOf(0xE6FFFFFF.toInt(), 0x8CFFFFFF.toInt(), 0x00FFFFFF), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
                 }
-                val p = Path()
+        val p = Path()
                 p.moveTo(rootX, y0)
                 p.quadTo(rootX + dir * w * 0.17f, y0 + sag, endX, endY)
                 c.drawPath(p, wk)

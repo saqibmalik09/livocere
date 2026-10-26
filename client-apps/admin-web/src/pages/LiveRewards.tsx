@@ -987,6 +987,243 @@ function RosterDayDetail({ uid, day }: { uid: string; day: string }) {
   )
 }
 
+// ─── Host lookup: one host's time + payouts by day / week / month ────────────
+
+const RANGE_LABEL: Record<string, string> = { day: 'Today', week: 'This week', month: 'This month' }
+
+/**
+ * Find one host by username / email / phone / id and read their verified live
+ * time and rewards added, broken down by business day inside the day / week /
+ * month window — plus every payout in that window. Uses the same figures as
+ * the host's full profile, focused on time + payments.
+ */
+function HostTimeAndPayouts() {
+  const [q, setQ] = useState('')
+  const [hits, setHits] = useState<Hit[] | null>(null)
+  const [searching, setSearching] = useState(false)
+  const [sel, setSel] = useState<Hit | null>(null)
+  const [range, setRange] = useState<'day' | 'week' | 'month'>('month')
+  const [summary, setSummary] = useState<Summary | null>(null)
+  const [payouts, setPayouts] = useState<LedgerView[] | null>(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+  const searchRef = useRef<AbortController | null>(null)
+
+  // Debounced account search — only while nobody is selected.
+  useEffect(() => {
+    if (sel) return
+    const term = q.trim()
+    if (!term) {
+      setHits(null)
+      return
+    }
+    const id = window.setTimeout(() => {
+      void (async () => {
+        searchRef.current?.abort()
+        const ac = new AbortController()
+        searchRef.current = ac
+        setSearching(true)
+        const r = await get<{ items: Hit[] }>(`/v1/admin/rewards/search?q=${encodeURIComponent(term)}`, { signal: ac.signal })
+        if (ac.signal.aborted) return
+        setSearching(false)
+        if (r.ok) setHits((r.data as unknown as { items?: Hit[] }).items ?? (r.data as unknown as Hit[]) ?? [])
+        else setError(r.message)
+      })()
+    }, 250)
+    return () => window.clearTimeout(id)
+  }, [q, sel])
+
+  // Selected host: per-day summary for the window + its payouts.
+  const loadHost = useCallback(async (uid: string, rng: string) => {
+    setLoading(true)
+    setError('')
+    const u = await get<UserResp>(`/v1/admin/rewards/users/${uid}?range=${rng}`)
+    if (!u.ok) {
+      setLoading(false)
+      setError(u.message)
+      return
+    }
+    const sum = u.data.summary
+    setSummary(sum)
+    const p = new URLSearchParams({ user_id: uid, limit: '200' })
+    if (sum?.from) p.set('from', sum.from)
+    if (sum?.to) p.set('to', sum.to)
+    const pr = await get<PayoutsResp>(`/v1/admin/rewards/payouts?${p}`)
+    setLoading(false)
+    setPayouts(pr.ok ? pr.data.items || [] : [])
+  }, [])
+
+  useEffect(() => {
+    if (sel) void loadHost(sel.id, range)
+  }, [sel, range, loadHost])
+
+  const pick = (h: Hit) => {
+    setSel(h)
+    setHits(null)
+  }
+  const clear = () => {
+    setSel(null)
+    setSummary(null)
+    setPayouts(null)
+    setHits(null)
+    setQ('')
+  }
+
+  return (
+    <Card title="Find a host · time & payouts">
+      <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
+        Search a host by username, email, phone or id to see their verified live time and rewards added — by day inside the day,
+        week or month window — and every payout in it.
+      </p>
+      {!sel ? (
+        <>
+          <Field
+            label="Username, name, email, phone or id"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="e.g. @host, host@mail.com, +15551234567"
+          />
+          {error ? <div className="form-error" style={{ marginTop: 8 }}>{error}</div> : null}
+          {searching ? <PageLoader label="Searching…" /> : null}
+          {hits && !searching ? (
+            hits.length === 0 ? (
+              <p className="muted" style={{ margin: '10px 0 0' }}>
+                No account matches “{q.trim()}”.
+              </p>
+            ) : (
+              <table className="table" style={{ marginTop: 10 }}>
+                <tbody>
+                  {hits.map((h) => (
+                    <tr key={h.id} className="row-link" style={{ cursor: 'pointer' }} onClick={() => pick(h)}>
+                      <td>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                          <Avatar url={h.avatar_url} name={displayName(h)} />
+                          <span>
+                            <strong>{displayName(h)}</strong>
+                            <span className="muted" style={{ display: 'block', fontSize: 11 }}>
+                              @{h.username} · #{h.id}
+                              {h.email ? ` · ${h.email}` : h.phone ? ` · ${h.phone}` : ''}
+                            </span>
+                          </span>
+                        </span>
+                      </td>
+                      <td className="muted">Open →</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )
+          ) : null}
+        </>
+      ) : (
+        <>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <Avatar url={sel.avatar_url} name={displayName(sel)} size={36} />
+            <div style={{ flex: 1, minWidth: 180 }}>
+              <strong>{displayName(sel)}</strong>
+              <div className="muted" style={{ fontSize: 11 }}>
+                @{sel.username} · #{sel.id}
+                {sel.email ? ` · ${sel.email}` : sel.phone ? ` · ${sel.phone}` : ''}
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              {(['day', 'week', 'month'] as const).map((b) => (
+                <Button key={b} size="sm" variant={range === b ? 'primary' : 'ghost'} onClick={() => setRange(b)}>
+                  {b === 'day' ? 'Daily' : b === 'week' ? 'Weekly' : 'Monthly'}
+                </Button>
+              ))}
+            </div>
+            <Button size="sm" variant="secondary" onClick={clear}>
+              Change host
+            </Button>
+            <Link to={`/live-rewards/users/${sel.id}`} className="muted" style={{ fontSize: 12 }}>
+              Full profile →
+            </Link>
+          </div>
+
+          {error ? <div className="form-error" style={{ marginTop: 10 }}>{error}</div> : null}
+          {loading && !summary ? (
+            <PageLoader />
+          ) : summary ? (
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, margin: '12px 0' }}>
+                <Stat label={`Live time · ${RANGE_LABEL[range]}`} value={fmtMs(summary.live_ms || 0, { seconds: false })} sub={`${summary.from || '—'} → ${summary.to || '—'}`} />
+                <Stat label={`Rewards added · ${RANGE_LABEL[range]}`} value={fmtAmounts(summary.added)} sub={`${summary.count || 0} reward${summary.count === 1 ? '' : 's'}`} />
+                <Stat label="Pending" value={fmtAmounts(summary.pending)} sub="earned, not yet in wallet" />
+                <Stat label="Claimable" value={fmtAmounts(summary.claimable)} />
+              </div>
+
+              <div style={{ fontSize: 13, fontWeight: 700, margin: '4px 0 6px' }}>By business day</div>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Day</th>
+                    <th>Live time</th>
+                    <th>Rewards added</th>
+                    <th>Count</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(summary.days || []).length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="muted">
+                        No live time or rewards in this {range}.
+                      </td>
+                    </tr>
+                  ) : (
+                    summary.days.map((d) => (
+                      <tr key={d.day}>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{d.label || d.day}</div>
+                          <div className="muted" style={{ fontSize: 11 }}>{d.day}</div>
+                        </td>
+                        <td style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 700 }}>{fmtMs(d.live_ms || 0, { seconds: false })}</td>
+                        <td>{fmtAmounts(d.added)}</td>
+                        <td>{d.count || 0}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+
+              <div style={{ fontSize: 13, fontWeight: 700, margin: '14px 0 6px' }}>Payouts · {RANGE_LABEL[range]}</div>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Day · completed</th>
+                    <th>Reward</th>
+                    <th>Required</th>
+                    <th>Added · balance</th>
+                    <th>Status</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {!payouts ? (
+                    <tr>
+                      <td colSpan={6} className="muted">
+                        Loading…
+                      </td>
+                    </tr>
+                  ) : payouts.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="muted">
+                        Nothing paid in this {range}.
+                      </td>
+                    </tr>
+                  ) : (
+                    payouts.map((r) => <RewardRow key={r.id} r={r} to={`/live-rewards/payouts/${r.id}`} />)
+                  )}
+                </tbody>
+              </table>
+            </>
+          ) : null}
+        </>
+      )}
+    </Card>
+  )
+}
+
 // ─── Time & payouts page ─────────────────────────────────────────────────────
 
 /**
@@ -1008,6 +1245,8 @@ function TimeAndPayouts() {
         </p>
       </div>
       <SectionNav />
+      <HostTimeAndPayouts />
+      <div style={{ marginTop: 16 }} />
       <OnlineRoster
         day={day}
         onDayChange={(d) => {

@@ -930,7 +930,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
                 durationMs = 0,
                 replyTo = replyTo,
             ) { ctx?.contentResolver?.openInputStream(uri) }
-        }
+    }
 
     fun patch(chatId: Int, msgId: Long, text: String) {
         val list = thread(chatId)
@@ -1192,7 +1192,7 @@ class InboxController private constructor(seed: InboxSnapshot) {
         handle = "@" + p.username,
         preview = "",
         time = "",
-        unread = 0,
+            unread = 0,
         initials = initials(p.fullName.ifBlank { p.username }),
         color = colorFor(p.id),
         peerId = p.id,

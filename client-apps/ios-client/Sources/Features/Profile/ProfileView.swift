@@ -61,16 +61,16 @@ struct ProfileView: View {
     var body: some View {
         let columns = [GridItem(.flexible(), spacing: 2), GridItem(.flexible(), spacing: 2), GridItem(.flexible(), spacing: 2)]
         ZStack {
-            ScrollView {
-                VStack(spacing: 0) {
+        ScrollView {
+            VStack(spacing: 0) {
                     header
                     if posts.isEmpty, mine.loaded, filter == .posts {
                         AppText(Copy.t(.profileNoPosts), style: Type.caption, color: ProfileTokens.muted, alignment: .center)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 40 * scale)
                     }
-                    LazyVGrid(columns: columns, spacing: 2 * scale) {
-                        ForEach(posts) { post in
+                LazyVGrid(columns: columns, spacing: 2 * scale) {
+                    ForEach(posts) { post in
                             postCell(post)
                                 .aspectRatio(9 / 14, contentMode: .fit)
                                 .contentShape(Rectangle())
@@ -353,14 +353,14 @@ struct ProfileView: View {
                 // who is looking at you is not.
                 Button(action: { route = .visits }) {
                     HStack(spacing: 5 * scale) {
-                        VectorCanvas(
-                            [
+                    VectorCanvas(
+                        [
                                 .data("M1 9s3-5.5 8-5.5S17 9 17 9s-3 5.5-8 5.5S1 9 1 9z", .stroke(ProfileTokens.text, 1.5)),
                                 .circle(9, 9, 2.4, .fill(ProfileTokens.text)),
-                            ],
+                        ],
                             viewport: 18,
                             side: 19 * scale
-                        )
+                    )
                         AppText(store.snapshot.profileViews, style: Type.labelBold, color: ProfileTokens.text, sizeOverride: 13)
                     }
                     .frame(minHeight: 44, alignment: .leading)
@@ -463,8 +463,8 @@ struct ProfileView: View {
                     )
                     .padding(.horizontal, 8 * scale)
                     .padding(.vertical, 2 * scale)
-                }
-                .buttonStyle(PressScaleStyle())
+                    }
+                    .buttonStyle(PressScaleStyle())
 
                 HStack(spacing: 0) {
                     stat(store.snapshot.following, Copy.t(.profileFollowing)) { statsKind = .following; route = .stats }
@@ -635,9 +635,9 @@ struct ProfileView: View {
             VStack(spacing: 2 * scale) {
                 AppText(value, style: Type.labelBold, color: ProfileTokens.text, sizeOverride: 18)
                 AppText("\(label) ›", style: Type.caption, color: ProfileTokens.accentDeep, sizeOverride: 11)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10 * scale)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10 * scale)
         }
         .buttonStyle(.plain)
     }

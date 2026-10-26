@@ -105,6 +105,9 @@ export function UserDetailPage() {
   if (!data) return null
 
   const face = mediaUrl(mediaBase, data.avatar_url)
+  const canPerms = can('admin.manage_permissions')
+  const canLedger = can('finance.view_ledger')
+  const canRecharge = can('finance.manage_recharge')
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -112,23 +115,6 @@ export function UserDetailPage() {
         <Link to="/users" className="muted" style={{ fontWeight: 600 }}>
           ← Users
         </Link>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', marginLeft: 'auto' }}>
-          {can('admin.manage_permissions') ? (
-            <Link to={`/users/${id}/permissions`} style={{ fontWeight: 600 }}>
-              Permissions →
-            </Link>
-          ) : null}
-          {can('finance.view_ledger') ? (
-            <Link to={`/users/${id}/ledger`} style={{ fontWeight: 600 }}>
-              Ledger · where coins came from and went →
-            </Link>
-          ) : null}
-          {can('finance.manage_recharge') ? (
-            <Link to={`/recharge?user_id=${id}`} style={{ fontWeight: 600 }}>
-              Recharge requests →
-            </Link>
-          ) : null}
-        </div>
       </div>
 
       <Card>
@@ -153,6 +139,32 @@ export function UserDetailPage() {
           </div>
         </div>
       </Card>
+
+      {canPerms || canLedger || canRecharge ? (
+        <div className="settings-hub">
+          {canPerms ? (
+            <Link to={`/users/${id}/permissions`} className="settings-hub-card">
+              <strong>Permissions &amp; roles</strong>
+              <span>Roles this account holds and per-user permission overrides.</span>
+              <em>Open →</em>
+            </Link>
+          ) : null}
+          {canLedger ? (
+            <Link to={`/users/${id}/ledger`} className="settings-hub-card">
+              <strong>Ledger</strong>
+              <span>Every coin, diamond and bean — where it was added and where it was cut.</span>
+              <em>Open →</em>
+            </Link>
+          ) : null}
+          {canRecharge ? (
+            <Link to={`/recharge?user_id=${id}`} className="settings-hub-card">
+              <strong>Recharge requests</strong>
+              <span>Coin top-up requests from this user — pending and approved.</span>
+              <em>Open →</em>
+            </Link>
+          ) : null}
+        </div>
+      ) : null}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12 }}>
         <Stat label="Coins" value={data.coins.toLocaleString()} />

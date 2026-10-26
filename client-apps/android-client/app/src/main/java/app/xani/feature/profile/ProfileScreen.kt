@@ -343,20 +343,20 @@ fun ProfileScreen(
                 )
             },
     ) {
-        LazyVerticalGrid(
+    LazyVerticalGrid(
             state = gridState,
-            columns = GridCells.Fixed(3),
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding(),
-            contentPadding = PaddingValues(bottom = bottom + rdp(8)),
-            horizontalArrangement = Arrangement.spacedBy(rdp(2)),
-            verticalArrangement = Arrangement.spacedBy(rdp(2)),
-        ) {
-            item(span = { GridItemSpan(3) }, key = "header") {
+        columns = GridCells.Fixed(3),
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(bottom = bottom + rdp(8)),
+        horizontalArrangement = Arrangement.spacedBy(rdp(2)),
+        verticalArrangement = Arrangement.spacedBy(rdp(2)),
+    ) {
+        item(span = { GridItemSpan(3) }, key = "header") {
                 ProfileHeader(
-                    copy = copy,
-                    handle = handle,
+                copy = copy,
+                handle = handle,
                     // Live memberships from the session: the role title(s) this
                     // account holds, refreshed with the access token.
                     roleTitles = signedIn?.access?.memberships
@@ -365,17 +365,17 @@ fun ProfileScreen(
                         ?.distinct()
                         .orEmpty(),
                     onRoles = { route = ProfileRoute.Roles },
-                    snapshot = snapshot,
+                snapshot = snapshot,
                     onVisits = { route = ProfileRoute.Visits },
                     status = snapshot.status,
                     whatsOnMind = copy.t(Copy.ProfileWhatsOnMind),
                     onOpenStatus = { statusSheet = true },
                     onPickPhoto = { photoSheet = true },
                     onHoldPhoto = { pictureOpen = true },
-                    filter = filter,
-                    onFilter = { filter = it },
-                    sort = sort,
-                    onSort = { sort = it },
+                filter = filter,
+                onFilter = { filter = it },
+                sort = sort,
+                onSort = { sort = it },
                     onDrawer = { drawer = true },
                     onEdit = { route = ProfileRoute.Edit },
                     onShare = { route = ProfileRoute.Share },
@@ -868,14 +868,14 @@ private fun ProfileHeader(
                 kotlinx.coroutines.delay(700)
                 handleFlash = false
             }
-            Box(
-                modifier = Modifier
+                Box(
+                    modifier = Modifier
                     .padding(top = rdp(4))
                     .clip(RoundedCornerShape(rdp(8)))
                     .background(Color.Transparent)
                     .pressable(onClick = onSwitchAccounts)
-                    .padding(horizontal = rdp(8), vertical = rdp(2)),
-            ) {
+                        .padding(horizontal = rdp(8), vertical = rdp(2)),
+                ) {
                 XaniText(handle, Type.Caption, color = ProfileTokens.Sub)
             }
             // Account id under the handle: support asks for it, copy is one tap.
@@ -883,18 +883,18 @@ private fun ProfileHeader(
                 copy = copy,
                 userId = ProfileStore.currentUserId,
                 onCopied = onCopied,
-                modifier = Modifier.padding(top = rdp(6)),
+                    modifier = Modifier.padding(top = rdp(6)),
             )
             if (roleTitles.isNotEmpty()) {
                 // Current role title(s); tap opens the roles workspace.
-                Box(
-                    modifier = Modifier
+                    Box(
+                        modifier = Modifier
                         .padding(top = rdp(6))
                         .clip(RoundedCornerShape(rdp(12)))
                         .background(ProfileTokens.AccentSoft)
                         .pressable(onClick = onRoles)
-                        .padding(horizontal = rdp(10), vertical = rdp(4)),
-                ) {
+                            .padding(horizontal = rdp(10), vertical = rdp(4)),
+                    ) {
                     XaniText(
                         roleTitles.joinToString(" · "),
                         Type.LabelBold,
@@ -1065,7 +1065,7 @@ private fun PostCell(
             // a still or a text post has no watch time, so it leads with likes.
             if (post.kind == "video") {
                 ProfileIco.Play(Color.White, rdp(10))
-                XaniText(post.views, Type.LabelBold, color = Color.White, fontSizeOverride = 10f)
+            XaniText(post.views, Type.LabelBold, color = Color.White, fontSizeOverride = 10f)
             } else {
                 ProfileIco.HeartSmall(Color.White, rdp(10))
                 XaniText(post.likes, Type.LabelBold, color = Color.White, fontSizeOverride = 10f)

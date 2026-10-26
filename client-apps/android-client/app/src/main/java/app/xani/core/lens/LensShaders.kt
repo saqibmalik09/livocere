@@ -378,11 +378,11 @@ uniform float uMix;
 uniform int uFlipNext;
 in vec2 vTex;
 out vec4 o;
-    void main() {
-        vec2 n = uFlipNext == 1 ? vec2(vTex.x, 1.0 - vTex.y) : vTex;
-        float a = texture(uPrev, vTex).r;
-        float b = texture(uNext, n).r;
-        o = vec4(vec3(mix(a, b, uMix)), 1.0);
+void main() {
+    vec2 n = uFlipNext == 1 ? vec2(vTex.x, 1.0 - vTex.y) : vTex;
+    float a = texture(uPrev, vTex).r;
+    float b = texture(uNext, n).r;
+    o = vec4(vec3(mix(a, b, uMix)), 1.0);
     }
     """
 
