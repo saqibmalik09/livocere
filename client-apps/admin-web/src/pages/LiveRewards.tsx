@@ -151,6 +151,8 @@ type LadderStatus = {
   new_host: boolean
   new_host_days_left?: number
   unlocked: boolean
+  // Milestone: the ladder prices ONE fixed-level payout per period, not each hour.
+  milestone?: boolean
   // Group switches, flippable on the active version from the campaign page.
   weekly_on?: boolean
   new_host_on?: boolean
@@ -574,8 +576,8 @@ function LevelCell({ levels }: { levels?: LevelBrief[] }) {
             {l ? (
               <>
                 <strong>{l.unlocked ? l.tier_name : 'no level'}</strong>
-                {l.unlocked ? ` ${l.rate.toLocaleString()}/h` : ''}
-                {l.cap_hours_today ? <span className="muted"> · {l.hours_paid_today}/{l.cap_hours_today} h today</span> : l.hours_paid_today ? <span className="muted"> · {l.hours_paid_today} h today</span> : null}
+                {l.unlocked ? ` ${l.rate.toLocaleString()}${l.milestone ? ' once' : '/h'}` : ''}
+                {l.milestone ? null : l.cap_hours_today ? <span className="muted"> · {l.hours_paid_today}/{l.cap_hours_today} h today</span> : l.hours_paid_today ? <span className="muted"> · {l.hours_paid_today} h today</span> : null}
                 {l.next_tier_name ? <div className="muted">{l.remaining_diamonds.toLocaleString()} diamonds → {l.next_tier_name}</div> : <div className="muted">{l.new_host ? 'new-signup window' : 'top level'}</div>}
               </>
             ) : (
@@ -1686,7 +1688,13 @@ function LadderPanel({ ladder }: { ladder: LadderStatus }) {
           {l.weekly_on === false ? <span className="status-pill" style={{ marginLeft: 6, fontSize: 10, background: '#fee2e2', color: '#991b1b' }}>weekly off</span> : null}
           {l.new_host_on === false ? <span className="status-pill" style={{ marginLeft: 6, fontSize: 10, background: '#fee2e2', color: '#991b1b' }}>new-signup off</span> : null}
         </div>
-        <div>{l.unlocked ? <>pays <strong>{l.rate.toLocaleString()} {l.asset}</strong> per paid hour</> : <span style={{ color: '#991b1b' }}>no paid hours until the first level’s diamonds are received</span>}</div>
+        <div>
+          {l.unlocked ? (
+            <>pays <strong>{l.rate.toLocaleString()} {l.asset}</strong> {l.milestone ? 'once this period, when the level time and its conditions are met' : 'per paid hour'}</>
+          ) : (
+            <span style={{ color: '#991b1b' }}>{l.milestone ? 'nothing is paid until the first level’s diamonds are received' : 'no paid hours until the first level’s diamonds are received'}</span>
+          )}
+        </div>
       </div>
       <div>
         <div className="muted">Diamonds received this period</div>
@@ -1694,7 +1702,7 @@ function LadderPanel({ ladder }: { ladder: LadderStatus }) {
         {l.next_tier_name ? (
           <>
             <div>
-              <strong>{l.remaining_diamonds.toLocaleString()}</strong> more → {l.next_tier_name} ({(l.next_tier_rate || 0).toLocaleString()}/h)
+              <strong>{l.remaining_diamonds.toLocaleString()}</strong> more → {l.next_tier_name} ({(l.next_tier_rate || 0).toLocaleString()}{l.milestone ? '' : '/h'})
             </div>
             <Bar value={l.received_diamonds - prevMin} max={span} />
           </>
@@ -1704,22 +1712,24 @@ function LadderPanel({ ladder }: { ladder: LadderStatus }) {
           <div className="muted">top level reached</div>
         )}
       </div>
-      <div>
-        <div className="muted">Paid hours today</div>
-        <div style={{ fontSize: 15, fontWeight: 600 }}>
-          {l.hours_paid_today}
-          {l.cap_hours_today ? ` / ${l.cap_hours_today}` : ''}
+      {l.milestone ? null : (
+        <div>
+          <div className="muted">Paid hours today</div>
+          <div style={{ fontSize: 15, fontWeight: 600 }}>
+            {l.hours_paid_today}
+            {l.cap_hours_today ? ` / ${l.cap_hours_today}` : ''}
+          </div>
+          {l.cap_hours_today ? <Bar value={l.hours_paid_today} max={l.cap_hours_today} color={l.hours_paid_today >= l.cap_hours_today ? '#92400e' : undefined} /> : <div className="muted">no daily cap</div>}
+          {l.cap_hours_today && l.hours_paid_today >= l.cap_hours_today ? <div style={{ color: '#92400e' }}>cap reached — more hours pay again tomorrow</div> : null}
         </div>
-        {l.cap_hours_today ? <Bar value={l.hours_paid_today} max={l.cap_hours_today} color={l.hours_paid_today >= l.cap_hours_today ? '#92400e' : undefined} /> : <div className="muted">no daily cap</div>}
-        {l.cap_hours_today && l.hours_paid_today >= l.cap_hours_today ? <div style={{ color: '#92400e' }}>cap reached — more hours pay again tomorrow</div> : null}
-      </div>
+      )}
       <div>
         <div className="muted">Today’s total from this program</div>
         <div style={{ fontSize: 15, fontWeight: 600 }}>
           {l.today_total.toLocaleString()} {l.asset || ''}
         </div>
         <div className="muted">
-          {l.hours_paid_today} paid hour{l.hours_paid_today === 1 ? '' : 's'} · added to wallet
+          {l.milestone ? `${l.hours_paid_today} reward${l.hours_paid_today === 1 ? '' : 's'} today` : `${l.hours_paid_today} paid hour${l.hours_paid_today === 1 ? '' : 's'}`} · added to wallet
         </div>
       </div>
       <div style={{ gridColumn: '1 / -1', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -1735,7 +1745,7 @@ function LadderPanel({ ladder }: { ladder: LadderStatus }) {
               outline: t.current ? '1px solid var(--accent-hover)' : undefined,
             }}
           >
-            {t.name} · {t.amount.toLocaleString()}/h{t.max_hours_per_day ? ` · max ${t.max_hours_per_day}/day` : ''}
+            {t.name} · {t.amount.toLocaleString()}{l.milestone ? '' : '/h'}{t.max_hours_per_day ? ` · max ${t.max_hours_per_day}/day` : ''}
             {t.kind === 'new_host' ? ` · ≤${t.new_host_days}d` : ` · ≥${t.min_received.toLocaleString()}`}
             {t.current ? ' ← now' : ''}
           </span>
@@ -2269,11 +2279,19 @@ function RewardDetailPage() {
         />
         <Stat label="Status" value={d.status_label} sub={`${d.kind} · ${d.source} · ${d.delivery}`} />
         {typeof d.evidence?.tier_name === 'string' ? (
-          <Stat
-            label="Gift level for this hour"
-            value={String(d.evidence.tier_name)}
-            sub={`${Number(d.evidence.rate || d.amount).toLocaleString()} ${d.asset}/h · ${Number(d.evidence.received_diamonds || 0).toLocaleString()} diamonds received${d.evidence.hour_no_today ? ` · hour ${String(d.evidence.hour_no_today)} of the day` : ''}${d.evidence.max_hours_per_day ? ` (max ${String(d.evidence.max_hours_per_day)})` : ''}`}
-          />
+          d.evidence.milestone ? (
+            <Stat
+              label="Gift level at completion"
+              value={String(d.evidence.tier_name)}
+              sub={`${Number(d.evidence.rate || d.amount).toLocaleString()} ${d.asset} once this period · ${Number(d.evidence.received_diamonds || 0).toLocaleString()} diamonds received`}
+            />
+          ) : (
+            <Stat
+              label="Gift level for this hour"
+              value={String(d.evidence.tier_name)}
+              sub={`${Number(d.evidence.rate || d.amount).toLocaleString()} ${d.asset}/h · ${Number(d.evidence.received_diamonds || 0).toLocaleString()} diamonds received${d.evidence.hour_no_today ? ` · hour ${String(d.evidence.hour_no_today)} of the day` : ''}${d.evidence.max_hours_per_day ? ` (max ${String(d.evidence.max_hours_per_day)})` : ''}`}
+            />
+          )
         ) : null}
       </div>
       <Card title="Timeline">

@@ -146,7 +146,9 @@ const STARTER_LADDER = (asset: string): RateTier[] => [
 
 const weeklyTiers = (v: Version) => (v.rate_tiers || []).filter((t) => t.kind === 'weekly').sort((a, b) => a.min_received - b.min_received)
 const newHostTier = (v: Version) => (v.rate_tiers || []).find((t) => t.kind === 'new_host')
-const hasLadder = (v: Version) => v.reward_mode === 'repeating' && (v.rate_tiers || []).length > 0
+const hasLadder = (v: Version) => (v.rate_tiers || []).length > 0
+// Milestone: a fixed level whose one payout per period is priced by the gift ladder (no per-hour pay).
+const isMilestone = (v: Version) => v.reward_mode === 'fixed_levels' && hasLadder(v)
 
 type Campaign = { id: string; name: string; description: string; status: string; created_at: string; active_version?: Version }
 
@@ -436,6 +438,15 @@ function describePolicy(v: Version, vocab: Vocab | null, userRoles: UserRole[]):
             : ''
     return `the rate of the level reached by diamonds received in the period — ${list(lines, 'and')}${off}`
   }
+  const milestoneWords = () => {
+    const w = weeklyTiers(v)
+    const nh = newHostTier(v)
+    const l = sortedLevels[0]
+    const lines = w.map((t) => `${t.name || 'level'} from ${t.min_received.toLocaleString()} diamonds received this period: ${amt(t.amount, t.asset)}${cohostNote(t.amount, t.amount_cohost)}`)
+    if (nh) lines.push(`${nh.name || 'new host'} (the ONLY level during the first ${nh.new_host_days} days after signup): ${amt(nh.amount, nh.asset)}${cohostNote(nh.amount, nh.amount_cohost)}`)
+    const rules = l ? levelRuleWords(l, 1, userRoles) : []
+    return `ONE reward per period when ${l?.threshold_ms ? mins(l.threshold_ms) : '{minutes}'} is reached${rules.length ? ` (${rules.join('; ')})` : ''} — the amount is the gift level the host holds at that moment, not every level passed: ${list(lines, 'and')}. Nothing is paid per hour`
+  }
   const reward =
     v.reward_mode === 'repeating'
       ? hasLadder(v)
@@ -443,7 +454,9 @@ function describePolicy(v: Version, vocab: Vocab | null, userRoles: UserRole[]):
         : `${amt(v.repeat_amount, v.repeat_asset)}${cohostNote(v.repeat_amount, v.repeat_amount_cohost)} every ${v.repeat_interval_ms ? mins(v.repeat_interval_ms) : '{minutes}'} of live time`
       : v.levels.length === 0
         ? '{levels not set}'
-        : list(
+        : isMilestone(v)
+          ? milestoneWords()
+          : list(
             sortedLevels.map((l, i) => {
               const rules = levelRuleWords(l, i + 1, userRoles)
               return `${amt(l.amount, l.asset)}${cohostNote(l.amount, l.amount_cohost)} at ${l.threshold_ms ? mins(l.threshold_ms) : '{minutes}'}${l.label ? ` (${l.label})` : ''}${rules.length ? ` — ${rules.join('; ')}` : ''}`
@@ -942,7 +955,9 @@ function RuleSummary({ v }: { v: Version }) {
       ? hasLadder(v)
         ? `${weeklyTiers(v).length} gift level${weeklyTiers(v).length === 1 ? '' : 's'}${newHostTier(v) ? ' + new host' : ''} · ${weeklyTiers(v).map((t) => t.amount).join('/')} ${v.repeat_asset} per ${fmtMs(v.repeat_interval_ms, { seconds: false })}`
         : `${v.repeat_amount} ${v.repeat_asset} every ${fmtMs(v.repeat_interval_ms, { seconds: false })}`
-      : v.levels.map((l) => `${fmtMs(l.threshold_ms, { seconds: false })}→${l.amount} ${l.asset}`).join(', ')
+      : isMilestone(v)
+        ? `${v.levels.map((l) => fmtMs(l.threshold_ms, { seconds: false })).join(', ')} → gift level once per period (${weeklyTiers(v).length} level${weeklyTiers(v).length === 1 ? '' : 's'}${newHostTier(v) ? ' + new host' : ''} · ${weeklyTiers(v).map((t) => t.amount).join('/')} ${weeklyTiers(v)[0]?.asset || ''})`
+        : v.levels.map((l) => `${fmtMs(l.threshold_ms, { seconds: false })}→${l.amount} ${l.asset}`).join(', ')
   const ruled = v.reward_mode === 'fixed_levels' ? [...v.levels].sort((a, b) => a.threshold_ms - b.threshold_ms).map((l, i) => (levelHasRules(l) ? i + 1 : 0)).filter(Boolean) : []
   return (
     <span>
@@ -1190,16 +1205,19 @@ function LadderEditor({ v, assets, onChange, set }: { v: Version; assets: string
   const tiers = v.rate_tiers || []
   const weekly = weeklyTiers(v)
   const nh = newHostTier(v)
+  // Milestone (fixed level priced by the ladder): one payout, so per-hour caps do not exist.
+  const milestone = v.reward_mode === 'fixed_levels'
+  const defaultAsset = v.repeat_asset || v.levels[0]?.asset || assets[0]
   const setTier = (t: RateTier, patch: Partial<RateTier>) => onChange(tiers.map((x) => (x === t ? { ...x, ...patch } : x)))
   const remove = (t: RateTier) => onChange(tiers.filter((x) => x !== t))
   const addWeekly = () => {
     const last = weekly[weekly.length - 1]
     onChange([
       ...tiers,
-      { kind: 'weekly', name: `Level ${weekly.length + 1}`, min_received: last ? last.min_received * 2 || 100_000 : 0, amount: last ? last.amount * 2 : 1000, asset: v.repeat_asset || assets[0], max_hours_per_day: last?.max_hours_per_day ?? 2 },
+      { kind: 'weekly', name: `Level ${weekly.length + 1}`, min_received: last ? last.min_received * 2 || 100_000 : 0, amount: last ? last.amount * 2 : 1000, asset: defaultAsset, max_hours_per_day: milestone ? 0 : (last?.max_hours_per_day ?? 2) },
     ])
   }
-  const addNewHost = () => onChange([...tiers, { kind: 'new_host', name: 'New host', min_received: 0, new_host_days: 6, amount: weekly[0]?.amount ?? 1000, asset: v.repeat_asset || assets[0], max_hours_per_day: weekly[0]?.max_hours_per_day ?? 2 }])
+  const addNewHost = () => onChange([...tiers, { kind: 'new_host', name: 'New host', min_received: 0, new_host_days: 6, amount: weekly[0]?.amount ?? 1000, asset: defaultAsset, max_hours_per_day: milestone ? 0 : (weekly[0]?.max_hours_per_day ?? 2) }])
   const num = (t: RateTier, k: 'min_received' | 'amount' | 'max_hours_per_day' | 'new_host_days', val: string) => setTier(t, { [k]: Math.max(0, Math.round(Number(val) || 0)) } as Partial<RateTier>)
   const cell = { padding: '4px 6px' }
   // Narrow inputs: the whole ladder must be readable without sideways scroll.
@@ -1207,15 +1225,25 @@ function LadderEditor({ v, assets, onChange, set }: { v: Version; assets: string
   const nameW = { width: 110 }
   const periodWord = v.period_kind === 'cycle' ? 'cycle' : v.period_kind === 'rolling_days' ? 'window' : v.period_kind
   const intervalWord = v.repeat_interval_ms ? fmtMs(v.repeat_interval_ms, { seconds: false }) : 'interval'
+  const levelWord = v.levels[0]?.threshold_ms ? fmtMs(v.levels[0].threshold_ms, { seconds: false }) : 'the level time'
   return (
     <div style={{ marginTop: 14, borderTop: '1px solid var(--border, #e5e7eb)', paddingTop: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
         <div>
-          <strong>Levels by gifts received</strong> <span className="muted">(optional)</span>
+          <strong>{milestone ? 'Reward amount by gift level' : 'Levels by gifts received'}</strong> {milestone ? null : <span className="muted">(optional)</span>}
           <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-            Each paid {v.repeat_interval_ms ? fmtMs(v.repeat_interval_ms, { seconds: false }) : 'interval'} pays the rate of the highest level whose diamonds-received threshold the host has reached this {periodWord}
-            (diamonds = what the host is credited for gifts; the sender pays coins). Diamonds received reset with the {periodWord}; the level is worked out in memory from the gift totals the engine already keeps, so adding levels adds no load.
-            {nh ? ` During the first ${nh.new_host_days} days after signup the new-signup rate is the only rate — the weekly levels start automatically the day the window ends.` : ''}
+            {milestone ? (
+              <>
+                When {levelWord} is reached (and every condition holds) the host is paid ONCE this {periodWord}: the amount of the highest level whose diamonds-received threshold they hold at that moment — a Level 7 host gets the Level 7 amount only, not Levels 1–7. Nothing is paid per hour.
+                Diamonds received reset with the {periodWord}; the level is worked out in memory from the gift totals the engine already keeps.
+              </>
+            ) : (
+              <>
+                Each paid {v.repeat_interval_ms ? fmtMs(v.repeat_interval_ms, { seconds: false }) : 'interval'} pays the rate of the highest level whose diamonds-received threshold the host has reached this {periodWord}
+                (diamonds = what the host is credited for gifts; the sender pays coins). Diamonds received reset with the {periodWord}; the level is worked out in memory from the gift totals the engine already keeps, so adding levels adds no load.
+              </>
+            )}
+            {nh ? ` During the first ${nh.new_host_days} days after signup the new-signup ${milestone ? 'level' : 'rate'} is the only one — the weekly levels start automatically the day the window ends.` : ''}
           </div>
           {tiers.length ? (
             <div style={{ display: 'flex', gap: 16, marginTop: 6, fontSize: 13 }}>
@@ -1237,7 +1265,7 @@ function LadderEditor({ v, assets, onChange, set }: { v: Version; assets: string
         </div>
         <div style={{ display: 'flex', gap: 6 }}>
           {tiers.length === 0 ? (
-            <Button size="sm" variant="ghost" onClick={() => onChange(STARTER_LADDER(v.repeat_asset || assets[0]))}>
+            <Button size="sm" variant="ghost" onClick={() => onChange(STARTER_LADDER(defaultAsset).map((t) => (milestone ? { ...t, max_hours_per_day: 0 } : t)))}>
               Prefill starter ladder
             </Button>
           ) : null}
@@ -1261,10 +1289,10 @@ function LadderEditor({ v, assets, onChange, set }: { v: Version; assets: string
               <th>Level</th>
               <th>Name</th>
               <th>From diamonds received</th>
-              <th>Pays per {intervalWord} (host)</th>
+              <th>{milestone ? 'Reward (host)' : `Pays per ${intervalWord} (host)`}</th>
               <th>Co-host (blank = same)</th>
               <th title="The wallet currency the host is paid in">Paid in</th>
-              <th title={`Counts paid rewards, not hours: 2 = two ${intervalWord} rewards, then nothing more that day`}>Max rewards / day (0 = no cap)</th>
+              {milestone ? null : <th title={`Counts paid rewards, not hours: 2 = two ${intervalWord} rewards, then nothing more that day`}>Max rewards / day (0 = no cap)</th>}
               <th />
             </tr>
           </thead>
@@ -1291,9 +1319,11 @@ function LadderEditor({ v, assets, onChange, set }: { v: Version; assets: string
                     ))}
                   </select>
                 </td>
-                <td style={cell}>
-                  <input className="admin-context-select" style={{ width: 64 }} type="number" min={0} max={24} value={t.max_hours_per_day} onChange={(e) => num(t, 'max_hours_per_day', e.target.value)} />
-                </td>
+                {milestone ? null : (
+                  <td style={cell}>
+                    <input className="admin-context-select" style={{ width: 64 }} type="number" min={0} max={24} value={t.max_hours_per_day} onChange={(e) => num(t, 'max_hours_per_day', e.target.value)} />
+                  </td>
+                )}
                 <td style={cell}>
                   <Button size="sm" variant="ghost" onClick={() => remove(t)}>
                     Remove
@@ -1325,9 +1355,11 @@ function LadderEditor({ v, assets, onChange, set }: { v: Version; assets: string
                     ))}
                   </select>
                 </td>
-                <td style={cell}>
-                  <input className="admin-context-select" style={{ width: 64 }} type="number" min={0} max={24} value={nh.max_hours_per_day} onChange={(e) => num(nh, 'max_hours_per_day', e.target.value)} />
-                </td>
+                {milestone ? null : (
+                  <td style={cell}>
+                    <input className="admin-context-select" style={{ width: 64 }} type="number" min={0} max={24} value={nh.max_hours_per_day} onChange={(e) => num(nh, 'max_hours_per_day', e.target.value)} />
+                  </td>
+                )}
                 <td style={cell}>
                   <Button size="sm" variant="ghost" onClick={() => remove(nh)}>
                     Remove
@@ -1339,7 +1371,16 @@ function LadderEditor({ v, assets, onChange, set }: { v: Version; assets: string
         </table>
         </div>
       ) : null}
-      {tiers.length ? (
+      {tiers.length && milestone ? (
+        <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
+          Reads as: when {levelWord} is reached this {periodWord}, a host holding {weekly[0]?.name || 'the first level'} is paid {weekly[0]?.amount ?? 0} {weekly[0]?.asset || defaultAsset} once
+          {weekly[1] ? `; a host who has received ${weekly[1].min_received.toLocaleString()} diamonds this ${periodWord} is paid the ${weekly[1].name} amount (${weekly[1].amount}) instead` : ''}
+          {nh ? `. A host in the first ${nh.new_host_days} days after signup is paid ${nh.amount} — the weekly levels take over automatically the day the window ends` : ''}.
+          {' '}Add conditions (e.g. Days that reached the target ≥ 5, role, face verified) under Conditions to decide WHEN the level counts as reached.
+          {(v.period_kind === 'session' || v.period_kind === 'lifetime') ? ' Levels need a day, week, month, rolling or cycle period.' : ''}
+        </div>
+      ) : null}
+      {tiers.length && !milestone ? (
         <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
           Reads as: a host at {weekly[0]?.name || 'the first level'} earns {weekly[0]?.amount ?? 0} {weekly[0]?.asset || v.repeat_asset} per paid {v.repeat_interval_ms ? fmtMs(v.repeat_interval_ms, { seconds: false }) : 'interval'}
           {weekly[1] ? `; once ${weekly[1].min_received.toLocaleString()} diamonds are received this ${periodWord}, the next paid hour is at ${weekly[1].name} (${weekly[1].amount})` : ''}
@@ -1398,11 +1439,15 @@ function VersionEditor() {
 
   const set = <K extends keyof Version>(k: K, val: Version[K]) => setV((p) => ({ ...p, [k]: val }))
   const setLevel = (i: number, patch: Partial<Level>) => setV((p) => ({ ...p, levels: p.levels.map((x, j) => (j === i ? { ...x, ...patch } : x)) }))
+  // "Amount from gift level" on fixed levels: shown while the toggle is on or a ladder is already stored.
+  const [ladderToggle, setLadderToggle] = useState(false)
+  const fixedLadder = v.reward_mode === 'fixed_levels' && (ladderToggle || hasLadder(v))
   const payload = useMemo(
     () => ({
       ...v,
-      // Ladder only makes sense for a repeating reward; keys are server-assigned.
-      rate_tiers: v.reward_mode === 'repeating' ? (v.rate_tiers || []).map((t) => ({ ...t, amount_cohost: t.amount_cohost ?? null })) : [],
+      // Ladder prices each hour of a repeating reward, or the one milestone
+      // payout of a fixed level (no hour caps there); keys are server-assigned.
+      rate_tiers: (v.rate_tiers || []).map((t) => ({ ...t, amount_cohost: t.amount_cohost ?? null, max_hours_per_day: v.reward_mode === 'fixed_levels' ? 0 : t.max_hours_per_day })),
       levels: v.levels.map((l) => ({
         ...l,
         amount_cohost: l.amount_cohost ?? null,
@@ -1570,6 +1615,24 @@ function VersionEditor() {
             <LadderEditor v={v} assets={vocab.assets} onChange={(tiers) => set('rate_tiers', tiers)} set={set} />
           </>
         ) : (
+          <>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, fontSize: 13 }}>
+            <input
+              type="checkbox"
+              checked={fixedLadder}
+              onChange={(e) => {
+                setLadderToggle(e.target.checked)
+                if (!e.target.checked) set('rate_tiers', [])
+                else if (v.levels.length > 1) set('levels', v.levels.slice(0, 1))
+              }}
+            />
+            <span>
+              Amount comes from the host&apos;s gift level (one payout per period)
+              <span className="muted" style={{ marginLeft: 6, fontSize: 12 }}>
+                — one level only: its minutes define when the reward is due; the amount is the gift level held at that moment. Hourly campaigns are not affected.
+              </span>
+            </span>
+          </label>
           <table className="table">
             <thead>
               <tr>
@@ -1587,25 +1650,33 @@ function VersionEditor() {
                   <td>
                     <input className="admin-context-select" type="number" value={minutes(l.threshold_ms)} onChange={(e) => set('levels', v.levels.map((x, j) => (j === i ? { ...x, threshold_ms: fromMinutes(e.target.value) } : x)))} />
                   </td>
-                  <td>
-                    <select className="admin-context-select" value={l.asset} onChange={(e) => set('levels', v.levels.map((x, j) => (j === i ? { ...x, asset: e.target.value } : x)))}>
-                      {vocab.assets.map((a) => (
-                        <option key={a}>{a}</option>
-                      ))}
-                    </select>
-                  </td>
-                  <td>
-                    <input className="admin-context-select" type="number" value={l.amount} onChange={(e) => set('levels', v.levels.map((x, j) => (j === i ? { ...x, amount: Number(e.target.value) || 0 } : x)))} />
-                  </td>
-                  <td>
-                    <input
-                      className="admin-context-select"
-                      type="number"
-                      placeholder="same"
-                      value={l.amount_cohost ?? ''}
-                      onChange={(e) => set('levels', v.levels.map((x, j) => (j === i ? { ...x, amount_cohost: e.target.value === '' ? null : Number(e.target.value) } : x)))}
-                    />
-                  </td>
+                  {fixedLadder ? (
+                    <td colSpan={3} className="muted" style={{ fontSize: 12 }}>
+                      Paid in / amount come from the gift level below
+                    </td>
+                  ) : (
+                    <>
+                      <td>
+                        <select className="admin-context-select" value={l.asset} onChange={(e) => set('levels', v.levels.map((x, j) => (j === i ? { ...x, asset: e.target.value } : x)))}>
+                          {vocab.assets.map((a) => (
+                            <option key={a}>{a}</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <input className="admin-context-select" type="number" value={l.amount} onChange={(e) => set('levels', v.levels.map((x, j) => (j === i ? { ...x, amount: Number(e.target.value) || 0 } : x)))} />
+                      </td>
+                      <td>
+                        <input
+                          className="admin-context-select"
+                          type="number"
+                          placeholder="same"
+                          value={l.amount_cohost ?? ''}
+                          onChange={(e) => set('levels', v.levels.map((x, j) => (j === i ? { ...x, amount_cohost: e.target.value === '' ? null : Number(e.target.value) } : x)))}
+                        />
+                      </td>
+                    </>
+                  )}
                   <td>
                     <input className="admin-context-select" value={l.label || ''} onChange={(e) => set('levels', v.levels.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
                   </td>
@@ -1623,8 +1694,10 @@ function VersionEditor() {
               ))}
             </tbody>
           </table>
+          {fixedLadder ? <LadderEditor v={v} assets={vocab.assets} onChange={(tiers) => set('rate_tiers', tiers)} set={set} /> : null}
+          </>
         )}
-        {v.reward_mode === 'fixed_levels' ? (
+        {v.reward_mode === 'fixed_levels' && (!fixedLadder || v.levels.length === 0) ? (
           <Button size="sm" variant="secondary" style={{ marginTop: 8 }} onClick={() => set('levels', [...v.levels, { threshold_ms: (v.levels.at(-1)?.threshold_ms || 0) + 30 * MIN, asset: 'coins', amount: 100, amount_cohost: null, label: '' }])}>
             Add level
           </Button>
