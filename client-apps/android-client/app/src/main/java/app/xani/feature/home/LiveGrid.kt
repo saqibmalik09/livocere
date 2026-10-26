@@ -114,6 +114,9 @@ internal fun LiveBrowsePane(
                     LiveMedia.Audio -> t.kind == LiveKind.Audio
                 } &&
                 when (category) {
+                    // Live = video rooms only; Audio = audio rooms only. Explore
+                    // stays "everything" (it is the trending/all tab).
+                    LiveCategory.Live -> t.kind == LiveKind.Video
                     LiveCategory.Pk -> t.pk
                     LiveCategory.Audio -> t.kind == LiveKind.Audio
                     else -> true
@@ -537,7 +540,9 @@ private fun LiveCard(tile: LiveTile, copy: Copy, showPk: Boolean, onClick: () ->
                     horizontalArrangement = Arrangement.spacedBy(rdp(4)),
                 ) {
                     Box(Modifier.size(rdp(4)).clip(CircleShape).background(Color.White.copy(alpha = 0.85f)))
-                    XaniText(copy.t(Copy.LiveBadge), Type.LabelBold, color = Color.White, fontSizeOverride = 9f)
+                    // Audio rooms are "party" rooms; video stays "Live".
+                    val badgeKey = if (tile.kind == LiveKind.Audio) Copy.LivePartyBadge else Copy.LiveBadge
+                    XaniText(copy.t(badgeKey), Type.LabelBold, color = Color.White, fontSizeOverride = 9f)
                 }
                 Spacer(Modifier.weight(1f))
                 Box(

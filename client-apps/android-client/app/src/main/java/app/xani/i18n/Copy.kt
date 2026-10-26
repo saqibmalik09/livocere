@@ -32,6 +32,7 @@ class Copy(private val lang: String) {
         const val HomeLive = "home.live"
         const val HomeFollowEmpty = "home.follow_empty"
         const val LiveBadge = "home.live_badge"
+        const val LivePartyBadge = "home.party_badge"
         const val Home2x = "home.speed_2x"
         const val HomeCommentsCount = "home.comments_count"
         const val HomeReply = "home.reply"
@@ -1530,6 +1531,7 @@ private val En = mapOf(
     Copy.HomeLive to "Live",
     Copy.HomeFollowEmpty to "Follow creators to see their videos",
     Copy.LiveBadge to "LIVE",
+    Copy.LivePartyBadge to "PARTY",
     Copy.Home2x to "2×",
     Copy.HomeCommentsCount to "{n} comments",
     Copy.HomeReply to "Reply",
@@ -3002,6 +3004,7 @@ private val Zh = mapOf(
     Copy.HomeLive to "直播",
     Copy.HomeFollowEmpty to "关注创作者后即可看到他们的视频",
     Copy.LiveBadge to "直播",
+    Copy.LivePartyBadge to "派对",
     Copy.GamesTitle to "游戏",
     Copy.GamesBody to "第三方游戏即将接入。",
     Copy.ComingSoon to "即将推出",
@@ -3047,6 +3050,7 @@ private val Ar = mapOf(
     Copy.HomeLive to "مباشر",
     Copy.HomeFollowEmpty to "تابع صنّاع المحتوى لمشاهدة فيديوهاتهم",
     Copy.LiveBadge to "مباشر",
+    Copy.LivePartyBadge to "حفلة",
     Copy.GamesTitle to "ألعاب",
     Copy.GamesBody to "دمج الألعاب من أطراف ثالثة قريبًا.",
     Copy.ComingSoon to "قريبًا",
@@ -3622,6 +3626,7 @@ private val Bn = mapOf(
     Copy.HomeLive to "লাইভ",
     Copy.HomeFollowEmpty to "ভিডিও দেখতে ক্রিয়েটরদের ফলো করুন",
     Copy.LiveBadge to "লাইভ",
+    Copy.LivePartyBadge to "পার্টি",
     Copy.GamesTitle to "গেমস",
     Copy.GamesBody to "তৃতীয় পক্ষের গেম শিগগিরই যুক্ত হবে।",
     Copy.ComingSoon to "শিগগিরই",
@@ -4197,6 +4202,7 @@ private val Fil = mapOf(
     Copy.HomeLive to "Live",
     Copy.HomeFollowEmpty to "I-follow ang mga creator para makita ang kanilang mga video",
     Copy.LiveBadge to "LIVE",
+    Copy.LivePartyBadge to "PARTY",
     Copy.GamesTitle to "Mga Laro",
     Copy.GamesBody to "Malapit nang maidagdag ang mga laro mula sa iba.",
     Copy.ComingSoon to "Malapit na",
@@ -4773,6 +4779,7 @@ private val Ru = mapOf(
     Copy.HomeLive to "Эфир",
     Copy.HomeFollowEmpty to "Подпишитесь на авторов, чтобы видеть их видео",
     Copy.LiveBadge to "ЭФИР",
+    Copy.LivePartyBadge to "ВЕЧЕРИНКА",
     Copy.GamesTitle to "Игры",
     Copy.GamesBody to "Сторонние игры появятся позже.",
     Copy.ComingSoon to "СКОРО",
@@ -4818,6 +4825,7 @@ private val Ur = mapOf(
     Copy.HomeLive to "لائیو",
     Copy.HomeFollowEmpty to "کریٹرز کو فالو کریں تاکہ ان کی ویڈیوز نظر آئیں",
     Copy.LiveBadge to "لائیو",
+    Copy.LivePartyBadge to "پارٹی",
     Copy.GamesTitle to "گیمز",
     Copy.GamesBody to "تھرڈ پارٹی گیمز جلد آ رہی ہیں۔",
     Copy.ComingSoon to "جلد آرہا ہے",
@@ -4863,6 +4871,7 @@ private val Hi = mapOf(
     Copy.HomeLive to "लाइव",
     Copy.HomeFollowEmpty to "क्रिएटर्स को फ़ॉलो करें ताकि उनके वीडियो दिखें",
     Copy.LiveBadge to "लाइव",
+    Copy.LivePartyBadge to "पार्टी",
     Copy.GamesTitle to "गेम्स",
     Copy.GamesBody to "थर्ड-पार्टी गेम्स जल्द आएँगी।",
     Copy.ComingSoon to "जल्द आ रहा है",
@@ -4908,6 +4917,7 @@ private val Fr = mapOf(
     Copy.HomeLive to "Live",
     Copy.HomeFollowEmpty to "Abonnez-vous pour voir leurs vidéos",
     Copy.LiveBadge to "LIVE",
+    Copy.LivePartyBadge to "FÊTE",
     Copy.GamesTitle to "Jeux",
     Copy.GamesBody to "Les jeux tiers arrivent bientôt.",
     Copy.ComingSoon to "BIENTÔT",
@@ -4956,6 +4966,7 @@ private val Nl = mapOf(
     Copy.HomeLive to "Live",
     Copy.HomeFollowEmpty to "Volg makers om hun video’s te zien",
     Copy.LiveBadge to "LIVE",
+    Copy.LivePartyBadge to "FEEST",
     Copy.GamesTitle to "Games",
     Copy.GamesBody to "Games van derden komen binnenkort.",
     Copy.ComingSoon to "BINNENKORT",
