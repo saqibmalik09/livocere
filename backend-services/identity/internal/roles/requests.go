@@ -119,6 +119,13 @@ func (s *Service) canDecide(ctx context.Context, a Actor, r store.RoleRequest) (
 	if r.Kind == store.RequestAssign && r.SubjectUserID == a.UserID && r.RequestedBy != a.UserID {
 		return true, nil
 	}
+	// A member's own leave takes effect at once: a departure needs no consent
+	// (the same philosophy as LeaveUpline — leaving never waits for the team
+	// being left). Scoped to a revoke the member opened on their own seat; a
+	// removal opened by anyone else still needs the usual reach or policy.
+	if r.Kind == store.RequestRevoke && r.SubjectUserID == a.UserID && r.RequestedBy == a.UserID {
+		return true, nil
+	}
 	// Policy-based consent — no engine permission needed, the role's own
 	// switches grant it (and switching one off kills in-flight requests):
 	//  * a member's own shift-upline lands on the destination node; its owner
@@ -662,8 +669,9 @@ type RevokeInput struct {
 	IdempotencyKey string
 }
 
-// Revoke opens (and, for eligible approvers, completes) a removal. The member
-// may also ask to leave; that request waits for their upline.
+// Revoke opens (and, for eligible approvers, completes) a removal. A member's
+// own leave completes at once — the membership ends, every surface (profile,
+// dashboard, rewards) follows immediately; the old upline is informed.
 func (s *Service) Revoke(ctx context.Context, a Actor, in RevokeInput) (RequestView, error) {
 	m, err := s.st.GetMembership(ctx, in.MembershipID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -711,7 +719,10 @@ func (s *Service) Revoke(ctx context.Context, a Actor, in RevokeInput) (RequestV
 			approverUser = p.UserID
 		}
 	}
-	return s.open(ctx, a, req, !self, m.ParentID, approverUser)
+	// Inline for everyone: an eligible approver completes the removal on the
+	// spot (as before), and canDecide now lets the member complete their own
+	// leave immediately instead of waiting for an upline who may never act.
+	return s.open(ctx, a, req, true, m.ParentID, approverUser)
 }
 
 // RequestReactivation asks to restore a suspended membership (the member or
@@ -998,6 +1009,23 @@ func (s *Service) afterApproval(ctx context.Context, req store.RoleRequest) {
 			body = fmt.Sprintf("Your %s membership has ended. Reason: %s", role.Title, reason)
 		}
 		s.notify(ctx, req.SubjectUserID, NoticeRoleChange, "Role removed", body, req.ID)
+		if req.RequestedBy == req.SubjectUserID {
+			// Self-leave: the old upline hears it (parity with LeaveUpline).
+			// The revoked row still carries parent_id.
+			if m, err := s.st.GetMembership(ctx, req.MembershipID); err == nil && m.ParentID != 0 {
+				if p, err := s.st.GetMembership(ctx, m.ParentID); err == nil && p.UserID != req.SubjectUserID {
+					name := s.userName(ctx, req.SubjectUserID)
+					if name == "" {
+						name = "A member"
+					}
+					ub := fmt.Sprintf("%s left the %s role.", name, role.Title)
+					if reason := strings.TrimSpace(req.Reason); reason != "" {
+						ub += " Reason: " + reason
+					}
+					s.notify(ctx, p.UserID, NoticeRoleChange, "Member left your team", ub, req.ID)
+				}
+			}
+		}
 	case store.RequestReactivate:
 		s.notify(ctx, req.SubjectUserID, NoticeRoleChange, "Role reactivated",
 			fmt.Sprintf("Your %s membership is active again.", role.Title), req.ID)
