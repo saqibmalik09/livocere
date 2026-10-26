@@ -451,6 +451,8 @@ func ExplainFail(err error, kind string) string {
 		return "No device push token. Open the app once so it can register."
 	case "tokens":
 		return "Could not load this account’s push tokens."
+	case "inbox":
+		return "Could not write the inbox notice. Try again."
 	}
 	if err == nil {
 		return "Send failed."
