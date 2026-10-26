@@ -266,6 +266,11 @@ func (s *Store) CreateMembershipTx(ctx context.Context, tx pgx.Tx, in CreateMemb
 			return Membership{}, err
 		}
 	}
+	// The account just gained a role: wake its reward evaluation so
+	// USER_ROLE campaign messages follow immediately (same tx as the grant).
+	if err := MarkRewardDirty(ctx, tx, m.UserID, RewardDirtyRole, RewardRoleDebounce); err != nil {
+		return Membership{}, err
+	}
 	return m, nil
 }
 
@@ -284,7 +289,16 @@ func (s *Store) SetMembershipStatusTx(ctx context.Context, tx pgx.Tx, id int64, 
 		 WHERE m.id = $1 AND m.status = ANY($5)
 		 RETURNING `+membershipCols,
 		id, to, ended, reason, from)
-	return scanMembership(row)
+	m, err := scanMembership(row)
+	if err != nil {
+		return m, err
+	}
+	// Any status move can gain or lose the role slug (active ↔ suspended /
+	// revoked / blocked): wake the account's reward evaluation in the same tx.
+	if err := MarkRewardDirty(ctx, tx, m.UserID, RewardDirtyRole, RewardRoleDebounce); err != nil {
+		return Membership{}, err
+	}
+	return m, nil
 }
 
 // SetMembershipStatus is the single-statement form.
@@ -424,15 +438,27 @@ func (s *Store) CountDirectChildren(ctx context.Context, parentID int64) (int64,
 }
 
 // SuspendChildrenTx suspends every live direct child (revoke disposition 3).
+// Each affected account is marked reward-dirty in the same statement
+// (mirrors MarkRewardDirty) so their campaign messages follow the change.
 func (s *Store) SuspendChildrenTx(ctx context.Context, tx pgx.Tx, parentID int64, reason string) (int64, error) {
-	tag, err := tx.Exec(ctx,
-		`UPDATE memberships SET status = $2, version = version + 1, updated_at = now(), ended_reason = $3
-		 WHERE parent_id = $1 AND status = $4`,
-		parentID, MembershipSuspended, reason, MembershipActive)
+	var n int64
+	err := tx.QueryRow(ctx,
+		`WITH ended AS (
+		    UPDATE memberships SET status = $2, version = version + 1, updated_at = now(), ended_reason = $3
+		     WHERE parent_id = $1 AND status = $4
+		     RETURNING user_id
+		 ), marked AS (
+		    INSERT INTO reward_dirty (user_id, mask, first_dirty_at, next_eval_at)
+		    SELECT DISTINCT user_id, $5, now(), now() + $6::interval FROM ended
+		    ON CONFLICT (user_id) DO UPDATE SET mask = reward_dirty.mask | EXCLUDED.mask,
+		      next_eval_at = LEAST(reward_dirty.next_eval_at, EXCLUDED.next_eval_at), updated_at = now()
+		 )
+		 SELECT count(*) FROM ended`,
+		parentID, MembershipSuspended, reason, MembershipActive, RewardDirtyRole, RewardRoleDebounce).Scan(&n)
 	if err != nil {
 		return 0, err
 	}
-	return tag.RowsAffected(), nil
+	return n, nil
 }
 
 // DownlineQuery is a scoped, paginated read of a subtree.

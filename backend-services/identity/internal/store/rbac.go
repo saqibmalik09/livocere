@@ -726,27 +726,51 @@ func (s *Store) RoleMemberUserIDs(ctx context.Context, roleID int16, limit int) 
 
 // TransferRoleMemberships moves every live membership from one role to another
 // in place: tree links, uplines and downlines stay exactly where they are.
+// Each affected account is marked reward-dirty in the same statement
+// (mirrors MarkRewardDirty) so USER_ROLE campaign messages follow the change.
 func (s *Store) TransferRoleMemberships(ctx context.Context, from, to int16) (int64, error) {
-	tag, err := s.pool.Exec(ctx,
-		`UPDATE memberships SET role_id = $2, version = version + 1, updated_at = now()
-		  WHERE role_id = $1 AND status IN (2, 3)`, from, to)
+	var n int64
+	err := s.pool.QueryRow(ctx,
+		`WITH moved AS (
+		    UPDATE memberships SET role_id = $2, version = version + 1, updated_at = now()
+		     WHERE role_id = $1 AND status IN (2, 3)
+		     RETURNING user_id
+		 ), marked AS (
+		    INSERT INTO reward_dirty (user_id, mask, first_dirty_at, next_eval_at)
+		    SELECT DISTINCT user_id, $3, now(), now() + $4::interval FROM moved
+		    ON CONFLICT (user_id) DO UPDATE SET mask = reward_dirty.mask | EXCLUDED.mask,
+		      next_eval_at = LEAST(reward_dirty.next_eval_at, EXCLUDED.next_eval_at), updated_at = now()
+		 )
+		 SELECT count(*) FROM moved`, from, to, RewardDirtyRole, RewardRoleDebounce).Scan(&n)
 	if err != nil {
 		return 0, err
 	}
-	return tag.RowsAffected(), nil
+	return n, nil
 }
 
 // RevokeRoleMemberships ends every live membership of a role. Children keep
 // their parent links (DispositionKeep semantics: the tree does not collapse).
+// Each affected account is marked reward-dirty in the same statement
+// (mirrors MarkRewardDirty) so USER_ROLE campaign messages follow the change.
 func (s *Store) RevokeRoleMemberships(ctx context.Context, roleID int16, reason string) (int64, error) {
-	tag, err := s.pool.Exec(ctx,
-		`UPDATE memberships SET status = $2, version = version + 1, updated_at = now(),
-		        ended_at = now(), ended_reason = $3
-		  WHERE role_id = $1 AND status IN (2, 3)`, roleID, MembershipRevoked, reason)
+	var n int64
+	err := s.pool.QueryRow(ctx,
+		`WITH ended AS (
+		    UPDATE memberships SET status = $2, version = version + 1, updated_at = now(),
+		           ended_at = now(), ended_reason = $3
+		     WHERE role_id = $1 AND status IN (2, 3)
+		     RETURNING user_id
+		 ), marked AS (
+		    INSERT INTO reward_dirty (user_id, mask, first_dirty_at, next_eval_at)
+		    SELECT DISTINCT user_id, $4, now(), now() + $5::interval FROM ended
+		    ON CONFLICT (user_id) DO UPDATE SET mask = reward_dirty.mask | EXCLUDED.mask,
+		      next_eval_at = LEAST(reward_dirty.next_eval_at, EXCLUDED.next_eval_at), updated_at = now()
+		 )
+		 SELECT count(*) FROM ended`, roleID, MembershipRevoked, reason, RewardDirtyRole, RewardRoleDebounce).Scan(&n)
 	if err != nil {
 		return 0, err
 	}
-	return tag.RowsAffected(), nil
+	return n, nil
 }
 
 // CreatePermission inserts a custom permission.

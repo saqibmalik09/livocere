@@ -1458,6 +1458,10 @@ func BumpRewardGiftMetrics(ctx context.Context, db DB, senderID, receiverID, coi
 const (
 	RewardDirtyGiftsReceived = 1 << 0
 	RewardDirtyGiftsSent     = 1 << 1
+	// RewardDirtyRole mirrors rewards.DirtyRole: raised when an account
+	// gains, loses or changes a role, so cached campaign progress (the live
+	// HUD message) re-evaluates instead of waiting out the stale window.
+	RewardDirtyRole = 1 << 2
 	// RewardDirtyFace mirrors rewards.DirtyFace: raised when a face identity
 	// is approved so a FACE_VERIFIED rule is re-judged promptly.
 	RewardDirtyFace = 1 << 5
@@ -1488,6 +1492,12 @@ func MarkRewardDirty(ctx context.Context, db DB, userID int64, mask int, debounc
 		userID, mask, debounce)
 	return err
 }
+
+// RewardRoleDebounce coalesces role-change dirty marks. The exact window is
+// not critical — next_eval_at only ever moves earlier — so the store-level
+// membership hooks use this fixed value rather than reading settings;
+// it matches the reward.dirty_debounce_ms default.
+const RewardRoleDebounce = 2 * time.Second
 
 type RewardDirty struct {
 	UserID       int64
@@ -2079,7 +2089,7 @@ func (s *Store) UserPendingThresholds(ctx context.Context, userID int64) ([]Rewa
 func (s *Store) UserRoleSlugs(ctx context.Context, userID int64) ([]string, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT r.slug FROM user_roles ur JOIN roles r ON r.id = ur.role_id
-		 WHERE ur.user_id = $1 AND (ur.expires_at IS NULL OR ur.expires_at > now())
+		 WHERE ur.user_id = $1 AND (ur.expires_at IS NULL OR ur.expires_at > now()) AND r.status = 2
 		 UNION
 		 SELECT r.slug FROM memberships m JOIN roles r ON r.id = m.role_id
 		 WHERE m.user_id = $1 AND m.status = 2 AND r.status = 2`, userID)
