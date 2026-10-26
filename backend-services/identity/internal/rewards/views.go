@@ -390,6 +390,11 @@ type CampaignStatus struct {
 	Delivery    string      `json:"delivery"`
 	Conditions  []LeafState   `json:"conditions"`
 	Pending     []PendingView `json:"pending"`
+	// TodayMs: today's business-day live time toward the daily target (set
+	// only for campaigns with a QUALIFIED_DAYS condition — levels[0]'s
+	// threshold_ms is that target). A progress line instead of a flat
+	// "not eligible" while the cycle is still open.
+	TodayMs int64 `json:"today_ms,omitempty"`
 	// Ladder: gift-level ladder state (nil when the campaign has none).
 	Ladder *LadderStatus `json:"ladder,omitempty"`
 	// Snapshot bookkeeping: when this status was computed, its revision,
@@ -690,7 +695,7 @@ func (s *Service) campaignStatus(c CampaignView, at time.Time) CampaignStatus {
 		Eligible: c.Eligible, Reason: c.Reason, VerifiedMs: c.Verified.Ms, NextMs: c.NextMs, RemainingMs: c.RemainingMs,
 		NextAmount: c.NextAmount, NextAsset: c.NextAsset, Count: c.Count, MaxTotal: c.MaxTotal, ModeRule: c.Version.ModeRule,
 		Delivery: c.Version.Delivery, Conditions: c.Trail, Roles: []string{}, Levels: []LevelView{}, Pending: []PendingView{},
-		ComputedAt: at}
+		TodayMs: c.TodayMs, ComputedAt: at}
 	if cs.Conditions == nil {
 		cs.Conditions = []LeafState{}
 	}

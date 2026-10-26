@@ -60,6 +60,11 @@ type CampaignView struct {
 	// Received coins in the period and account age, the ladder's inputs.
 	Received   int64
 	AccountAge time.Duration
+	// TodayMs is today's business-day live time toward a daily target (set
+	// only when the version has a QUALIFIED_DAYS condition — the "valid day"
+	// style campaigns): how far today is, for a progress display instead of
+	// a plain "not eligible" while the cycle is still running.
+	TodayMs int64
 }
 
 type target struct {
@@ -232,6 +237,9 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 	ver := snap.Verified(v, t.per)
 	view.Verified = ver
 	view.MaxTotal = v.MaxTotal
+	if contains(v.ConditionTypes, CondQualifiedDays) {
+		view.TodayMs = snap.DayMs(v, t.per, cal.DayOf(at))
+	}
 
 	// Role / mode of the current moment (display + conditions on the open piece).
 	role, mode, live := snap.CurrentRoleMode()

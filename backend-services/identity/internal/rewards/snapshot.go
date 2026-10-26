@@ -421,6 +421,27 @@ func reachWalk(v *Policy, ps []piece, threshold int64) Reach {
 	return Reach{}
 }
 
+// DayMs sums one business day's live time (combined per the version's mode
+// rule) within the period — "how much of today has counted toward the daily
+// target" for a client display. Independent of QualifiedDays' day-count:
+// that answers "how many days passed the minimum"; this answers "where is
+// today, right now".
+func (s *TimeSnapshot) DayMs(v *Policy, per Period, day livetime.Day) int64 {
+	ps, _ := s.piecesFor(v, per)
+	var audio, video int64
+	for _, p := range ps {
+		if p.Day != day {
+			continue
+		}
+		if p.Mode == ModeAudio {
+			audio += p.Ms
+		} else {
+			video += p.Ms
+		}
+	}
+	return v.scalar(audio, video)
+}
+
 // QualifiedDays counts business days in the period with verified >= minMs.
 func (s *TimeSnapshot) QualifiedDays(v *Policy, per Period, minMs int64) int {
 	ps, _ := s.piecesFor(v, per)
