@@ -77,7 +77,7 @@ internal fun RewardEligibilityChip(copy: Copy, el: RewardEligibility?) {
         )
         el.campaigns.all { it.complete } -> Color(0xFF16A34A) to copy.t(Copy.RewardsEligibleDone)
         else -> {
-            val bad = el.campaigns.firstOrNull { !it.eligible }
+            val bad = whyNotCampaign(el)
             Color(0xFFD97706) to copy.t(Copy.RewardsNotEligible) + " · " + notEligibleWhy(copy, bad)
         }
     }
@@ -111,7 +111,7 @@ internal fun rewardHudText(copy: Copy, el: RewardEligibility?, verifiedMs: Long)
         faceBlockedHudText(copy, el, verifiedMs)?.let { return it }
         // Nothing to earn right now: say why (cap reached, level not unlocked,
         // group off, …) instead of going silent — the host asked the screen.
-        val bad = el.campaigns.firstOrNull { !it.eligible } ?: return null
+        val bad = whyNotCampaign(el) ?: return null
         return copy.t(Copy.RewardsNotEligible) + " · " + notEligibleWhy(copy, bad)
     }
     val amt = "${next.nextAmount} ${next.nextAsset}"
@@ -122,6 +122,23 @@ internal fun rewardHudText(copy: Copy, el: RewardEligibility?, verifiedMs: Long)
     val remaining = (next.remainingMs - gained).coerceAtLeast(0L)
     return if (remaining == 0L) copy.t(Copy.RewardsHudEarned, "amt" to amt)
     else copy.t(Copy.RewardsHudNext, "amt" to amt, "t" to fmtCountdown(remaining))
+}
+
+/**
+ * The ineligible campaign this user actually belongs to. Campaigns are
+ * independent (a Star host and a Host/Agency account can each run their own),
+ * so when several are ineligible the one worth explaining is the one whose
+ * role the user holds — only a progress rule (time, gifts, qualifying days)
+ * is holding them back, not USER_ROLE/LIVE_ROLE. A role mismatch on every
+ * campaign (account truly has no eligible role anywhere) falls back to the
+ * first, same as before.
+ */
+private fun whyNotCampaign(el: RewardEligibility): RewardCampaignStatus? {
+    val bad = el.campaigns.filter { !it.eligible }
+    return bad.firstOrNull { c ->
+        c.reason != "USER_ROLE" &&
+            c.conditions.none { !it.pass && (it.type == "USER_ROLE" || it.type == "LIVE_ROLE") }
+    } ?: bad.firstOrNull()
 }
 
 /** The campaign is held back only by the FACE_VERIFIED rule (server reason or the failed leaf). */
