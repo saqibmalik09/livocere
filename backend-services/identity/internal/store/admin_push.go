@@ -17,6 +17,10 @@ const (
 	PushRcptSent    int16 = 1
 	PushRcptFailed  int16 = 2
 	PushRcptSkipped int16 = 3
+
+	// Delivery channels (bitmask on admin_push_jobs.channels).
+	PushChannelPush  int16 = 1 // device push
+	PushChannelInbox int16 = 2 // inbox system notice
 )
 
 type AdminPushJob struct {
@@ -25,6 +29,7 @@ type AdminPushJob struct {
 	Title      string     `json:"title"`
 	Body       string     `json:"body"`
 	Audience   string     `json:"audience"`
+	Channels   int16      `json:"channels"`
 	Status     int16      `json:"status"`
 	Total      int        `json:"total"`
 	Sent       int        `json:"sent"`
@@ -45,11 +50,14 @@ type AdminPushPerson struct {
 	FailReason string `json:"fail_reason,omitempty"`
 }
 
-func (s *Store) CreateAdminPushJob(ctx context.Context, id, by int64, title, body, audience string) error {
+func (s *Store) CreateAdminPushJob(ctx context.Context, id, by int64, title, body, audience string, channels int16) error {
+	if channels == 0 {
+		channels = PushChannelPush
+	}
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO admin_push_jobs (id, created_by, title, body, audience, status)
-		VALUES ($1, $2, $3, $4, $5, $6)`,
-		id, by, title, body, audience, PushJobSending)
+		INSERT INTO admin_push_jobs (id, created_by, title, body, audience, channels, status)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		id, by, title, body, audience, channels, PushJobSending)
 	if err != nil {
 		return fmt.Errorf("create push job: %w", err)
 	}
@@ -59,10 +67,10 @@ func (s *Store) CreateAdminPushJob(ctx context.Context, id, by int64, title, bod
 func (s *Store) GetAdminPushJob(ctx context.Context, id int64) (AdminPushJob, error) {
 	var j AdminPushJob
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, created_by, title, body, audience, status, total, sent, failed, skipped,
+		SELECT id, created_by, title, body, audience, channels, status, total, sent, failed, skipped,
 		       COALESCE(fail_reason, ''), created_at, started_at, finished_at
 		FROM admin_push_jobs WHERE id = $1`, id).Scan(
-		&j.ID, &j.CreatedBy, &j.Title, &j.Body, &j.Audience, &j.Status,
+		&j.ID, &j.CreatedBy, &j.Title, &j.Body, &j.Audience, &j.Channels, &j.Status,
 		&j.Total, &j.Sent, &j.Failed, &j.Skipped, &j.FailReason, &j.CreatedAt, &j.StartedAt, &j.FinishedAt,
 	)
 	if err != nil {
@@ -76,7 +84,7 @@ func (s *Store) ListAdminPushJobs(ctx context.Context, afterID int64, limit int)
 		limit = 30
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, created_by, title, body, audience, status, total, sent, failed, skipped,
+		SELECT id, created_by, title, body, audience, channels, status, total, sent, failed, skipped,
 		       COALESCE(fail_reason, ''), created_at, started_at, finished_at
 		FROM admin_push_jobs
 		WHERE ($1 = 0 OR id < $1)
@@ -90,7 +98,7 @@ func (s *Store) ListAdminPushJobs(ctx context.Context, afterID int64, limit int)
 	for rows.Next() {
 		var j AdminPushJob
 		if err := rows.Scan(
-			&j.ID, &j.CreatedBy, &j.Title, &j.Body, &j.Audience, &j.Status,
+			&j.ID, &j.CreatedBy, &j.Title, &j.Body, &j.Audience, &j.Channels, &j.Status,
 			&j.Total, &j.Sent, &j.Failed, &j.Skipped, &j.FailReason, &j.CreatedAt, &j.StartedAt, &j.FinishedAt,
 		); err != nil {
 			return nil, err

@@ -8,6 +8,7 @@ import { PageLoader } from '../ui/Loader'
 import type { Catalog, Role } from './Roles'
 
 type Audience = 'all' | 'users' | 'roles'
+type Delivery = 'push' | 'inbox' | 'both'
 
 type Person = {
   id: string
@@ -24,6 +25,7 @@ type Job = {
   title: string
   body: string
   audience: Audience
+  channels: number
   status: number
   total: number
   sent: number
@@ -44,6 +46,15 @@ function audienceLabel(a: string) {
   if (a === 'users') return 'Selected users'
   if (a === 'roles') return 'Selected roles'
   return 'All users'
+}
+
+// Bitmask on the job: bit 1 = device push, bit 2 = inbox system notice.
+function channelsLabel(c: number) {
+  const push = (c & 1) !== 0
+  const inbox = (c & 2) !== 0
+  if (push && inbox) return 'Push + Inbox'
+  if (inbox) return 'Inbox'
+  return 'Push'
 }
 
 function Face({ url, name }: { url: string; name: string }) {
@@ -165,6 +176,7 @@ function NotificationsHome() {
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [audience, setAudience] = useState<Audience>('all')
+  const [delivery, setDelivery] = useState<Delivery>('push')
   const [picked, setPicked] = useState<Person[]>([])
   const [roles, setRoles] = useState<Role[]>([])
   const [roleIds, setRoleIds] = useState<Set<number>>(new Set())
@@ -223,6 +235,7 @@ function NotificationsHome() {
     title: title.trim(),
     body: body.trim(),
     audience,
+    delivery,
     user_ids: audience === 'users' ? picked.map((p) => p.id) : [],
     role_ids: audience === 'roles' ? [...roleIds] : [],
   })
@@ -283,6 +296,22 @@ function NotificationsHome() {
             <label>
               <input type="radio" name="aud" checked={audience === 'roles'} onChange={() => setAudience('roles')} /> Selected
               roles
+            </label>
+          </fieldset>
+
+          <fieldset className="notify-audience">
+            <legend>Deliver as</legend>
+            <label>
+              <input type="radio" name="deliver" checked={delivery === 'push'} onChange={() => setDelivery('push')} /> Push
+              only
+            </label>
+            <label>
+              <input type="radio" name="deliver" checked={delivery === 'inbox'} onChange={() => setDelivery('inbox')} /> Inbox
+              notice only
+            </label>
+            <label>
+              <input type="radio" name="deliver" checked={delivery === 'both'} onChange={() => setDelivery('both')} /> Push +
+              inbox
             </label>
           </fieldset>
 
@@ -369,6 +398,7 @@ function NotificationsHome() {
             <tr>
               <th>Title</th>
               <th>To</th>
+              <th>Via</th>
               <th>Status</th>
               <th className="num">Sent</th>
             </tr>
@@ -376,7 +406,7 @@ function NotificationsHome() {
           <tbody>
             {jobs.length === 0 ? (
               <tr>
-                <td colSpan={4} className="muted">
+                <td colSpan={5} className="muted">
                   None yet.
                 </td>
               </tr>
@@ -385,6 +415,7 @@ function NotificationsHome() {
                 <tr key={j.id} className="is-click" onClick={() => navigate(`/notifications/${j.id}`)}>
                   <td>{j.title}</td>
                   <td>{audienceLabel(j.audience)}</td>
+                  <td>{channelsLabel(j.channels)}</td>
                   <td>
                     {jobStatus(j.status)}
                     {j.fail_reason ? <div className="notify-fail-why">{j.fail_reason}</div> : null}
@@ -497,7 +528,7 @@ function NotificationJobPage({ id }: { id: string }) {
         </button>
         <h1>{job.title}</h1>
         <p>
-          {job.body} · {audienceLabel(job.audience)} · {jobStatus(job.status)}
+          {job.body} · {audienceLabel(job.audience)} · {channelsLabel(job.channels)} · {jobStatus(job.status)}
         </p>
       </div>
       {error ? <div className="err-banner">{error}</div> : null}

@@ -295,7 +295,7 @@ func serve() error {
 	// or on the SFU we run. Live rooms share the SFU token minter.
 	rtc := cfg.RTC
 	callPush := &push.Bridge{Store: st, Sender: fcmSender}
-	go push.RunCampaigns(ctx, st, fcmSender)
+	go push.RunCampaigns(ctx, st, fcmSender, ids.Next)
 	callSvc := call.New(call.Deps{
 		Store: st, Hub: hub, IDs: ids.Next, Presence: chatSvc, Push: callPush, Chat: chatSvc, Paid: paidSvc,
 		Config: call.Config{

@@ -93,44 +93,56 @@ type pushAudienceReq struct {
 	Title    string   `json:"title"`
 	Body     string   `json:"body"`
 	Audience string   `json:"audience"`
+	Delivery string   `json:"delivery"` // push | inbox | both (default push)
 	UserIDs  []string `json:"user_ids"`
 	RoleIDs  []int16  `json:"role_ids"`
 }
 
-func parsePushAudience(w http.ResponseWriter, r *http.Request) (title, body, audience string, userIDs []int64, roleIDs []int16, ok bool) {
+func parsePushAudience(w http.ResponseWriter, r *http.Request) (title, body, audience string, channels int16, userIDs []int64, roleIDs []int16, ok bool) {
 	var req pushAudienceReq
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
-		return "", "", "", nil, nil, false
+		return "", "", "", 0, nil, nil, false
 	}
 	title = strings.TrimSpace(req.Title)
 	body = strings.TrimSpace(req.Body)
 	audience = strings.ToLower(strings.TrimSpace(req.Audience))
 	if title == "" || len(title) > maxPushTitle {
 		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_title", "Title must be 1–80 characters."))
-		return "", "", "", nil, nil, false
+		return "", "", "", 0, nil, nil, false
 	}
 	if body == "" || len(body) > maxPushBody {
 		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_body", "Message must be 1–240 characters."))
-		return "", "", "", nil, nil, false
+		return "", "", "", 0, nil, nil, false
+	}
+	switch strings.ToLower(strings.TrimSpace(req.Delivery)) {
+	case "", "push":
+		channels = store.PushChannelPush
+	case "inbox":
+		channels = store.PushChannelInbox
+	case "both":
+		channels = store.PushChannelPush | store.PushChannelInbox
+	default:
+		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_delivery", "Choose push, inbox, or both."))
+		return "", "", "", 0, nil, nil, false
 	}
 	switch audience {
 	case "all", "users", "roles":
 	default:
 		httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_audience", "Choose all users, selected users, or selected roles."))
-		return "", "", "", nil, nil, false
+		return "", "", "", 0, nil, nil, false
 	}
 	if audience == "users" {
 		if len(req.UserIDs) == 0 || len(req.UserIDs) > maxPushUsers {
 			httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_users", "Pick between 1 and 2000 people."))
-			return "", "", "", nil, nil, false
+			return "", "", "", 0, nil, nil, false
 		}
 		seen := make(map[int64]struct{}, len(req.UserIDs))
 		for _, raw := range req.UserIDs {
 			id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 			if err != nil || id < 1 {
 				httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_users", "Pick valid accounts."))
-				return "", "", "", nil, nil, false
+				return "", "", "", 0, nil, nil, false
 			}
 			if _, dup := seen[id]; dup {
 				continue
@@ -142,15 +154,15 @@ func parsePushAudience(w http.ResponseWriter, r *http.Request) (title, body, aud
 	if audience == "roles" {
 		if len(req.RoleIDs) == 0 || len(req.RoleIDs) > maxPushRoles {
 			httpx.WriteError(w, httpx.E(http.StatusUnprocessableEntity, "invalid_roles", "Pick between 1 and 40 roles."))
-			return "", "", "", nil, nil, false
+			return "", "", "", 0, nil, nil, false
 		}
 		roleIDs = req.RoleIDs
 	}
-	return title, body, audience, userIDs, roleIDs, true
+	return title, body, audience, channels, userIDs, roleIDs, true
 }
 
 func (h *handlers) adminPushPreview(w http.ResponseWriter, r *http.Request, _ principal) {
-	title, body, audience, userIDs, roleIDs, ok := parsePushAudience(w, r)
+	title, body, audience, _, userIDs, roleIDs, ok := parsePushAudience(w, r)
 	if !ok {
 		return
 	}
@@ -188,7 +200,7 @@ func (h *handlers) adminPushPreview(w http.ResponseWriter, r *http.Request, _ pr
 }
 
 func (h *handlers) adminPushCreate(w http.ResponseWriter, r *http.Request, p principal) {
-	title, body, audience, userIDs, roleIDs, ok := parsePushAudience(w, r)
+	title, body, audience, channels, userIDs, roleIDs, ok := parsePushAudience(w, r)
 	if !ok {
 		return
 	}
@@ -203,7 +215,7 @@ func (h *handlers) adminPushCreate(w http.ResponseWriter, r *http.Request, p pri
 		return
 	}
 	id := h.ids()
-	if err := h.store.CreateAdminPushJob(ctx, id, p.UserID, title, body, audience); err != nil {
+	if err := h.store.CreateAdminPushJob(ctx, id, p.UserID, title, body, audience, channels); err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
