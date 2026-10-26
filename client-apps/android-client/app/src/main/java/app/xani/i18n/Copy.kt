@@ -1035,6 +1035,9 @@ class Copy(private val lang: String) {
         const val RolesUpline = "roles.upline"
         const val RolesLeaveUpline = "roles.leave_upline"
         const val RolesLeaveUplineHint = "roles.leave_upline_hint"
+        const val RolesLeaveRole = "roles.leave_role"
+        const val RolesLeaveRoleHint = "roles.leave_role_hint"
+        const val RolesLeftRole = "roles.left_role"
         const val RolesShiftUpline = "roles.shift_upline"
         const val RolesShiftUplineHint = "roles.shift_upline_hint"
         const val RolesShiftCodePlaceholder = "roles.shift_code_placeholder"
@@ -2540,6 +2543,9 @@ private val En = mapOf(
     Copy.RolesReasonRequired to "Add a short reason.",
     Copy.RolesLeaveUpline to "Leave upline",
     Copy.RolesLeaveUplineHint to "You keep your role and your team — only the link to your upline is removed. Your upline will be informed with your reason.",
+    Copy.RolesLeaveRole to "Leave role",
+    Copy.RolesLeaveRoleHint to "This ends your membership in this role immediately — its permissions, team link and role rewards stop. Your upline will be informed with your reason.",
+    Copy.RolesLeftRole to "You left the role.",
     Copy.RolesShiftUpline to "Change upline",
     Copy.RolesShiftUplineHint to "Enter your new upline's referral code. The move happens only after they approve your request.",
     Copy.RolesShiftCodePlaceholder to "New upline's referral code",
