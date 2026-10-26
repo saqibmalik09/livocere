@@ -5,7 +5,6 @@ import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 import { Field, TextArea } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
-import { facesApi, type FaceSettings } from '../lib/faces'
 import { SettingsLiveTime } from './SettingsLiveTime'
 import { SettingsRewards } from './SettingsRewards'
 import { SettingsGifting } from './SettingsGifting'
@@ -97,7 +96,6 @@ export function SettingsPage() {
       <Route path="live-time" element={<SettingsLiveTime />} />
       <Route path="rewards" element={<SettingsRewards />} />
       <Route path="gifting" element={<SettingsGifting />} />
-      <Route path="faces" element={<SettingsFaces />} />
       <Route path="*" element={<SettingsHub />} />
     </Routes>
   )
@@ -111,13 +109,8 @@ function SettingsHub() {
   const [rewardsOn, setRewardsOn] = useState<boolean | null>(null)
   const [giftingOn, setGiftingOn] = useState<boolean | null>(null)
   const [googleOn, setGoogleOn] = useState<boolean | null>(null)
-  const [facesOn, setFacesOn] = useState<boolean | null>(null)
 
   useEffect(() => {
-    void (async () => {
-      const r = await facesApi.settings()
-      if (r.ok) setFacesOn(!!r.data.enabled)
-    })()
     void (async () => {
       const r = await get<{ enabled: boolean }>('/v1/admin/settings/gifting')
       if (r.ok) setGiftingOn(!!r.data.enabled)
@@ -190,11 +183,6 @@ function SettingsHub() {
           <strong>Gifting engine</strong>
           <span>Master switch, built-in defaults, platform account, coin → diamond rate and worker timings. Rules live in Gifting → Policies.</span>
           <em>{giftingOn === null ? 'Open →' : giftingOn ? 'Enabled' : 'Disabled'}</em>
-        </Link>
-        <Link to="/settings/faces" className="settings-hub-card">
-          <strong>Face verification</strong>
-          <span>Master switch, auto-approve, accounts allowed per face, match thresholds and attempt limits.</span>
-          <em>{facesOn === null ? 'Open →' : facesOn ? 'Enabled' : 'Disabled'}</em>
         </Link>
       </div>
     </div>
@@ -1113,172 +1101,6 @@ function SettingsAccounts() {
             value={renameDays}
             onChange={(e) => setRenameDays(Number(e.target.value) || 30)}
             hint="Between 1 and 365. After changing their username, a user waits this many days before changing it again. Default 30."
-            required
-          />
-          <div className="form-actions">
-            <Button type="button" size="sm" variant="ghost" onClick={() => navigate('/settings')}>
-              Back
-            </Button>
-            <Button type="submit" size="sm" loading={busy}>
-              Save
-            </Button>
-          </div>
-        </form>
-      </section>
-    </div>
-  )
-}
-
-/**
- * Face verification engine: the master switch ships OFF and must stay off
- * until the face sidecar is deployed. Everything here applies live (30s
- * settings cache) — no release needed.
- */
-function SettingsFaces() {
-  const navigate = useNavigate()
-  const [loading, setLoading] = useState(true)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [ok, setOk] = useState('')
-  const [s, setS] = useState<FaceSettings | null>(null)
-
-  useEffect(() => {
-    void (async () => {
-      const r = await facesApi.settings()
-      setLoading(false)
-      if (!r.ok) {
-        setError(r.message)
-        return
-      }
-      setS(r.data)
-    })()
-  }, [])
-
-  const save = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!s) return
-    setBusy(true)
-    setError('')
-    setOk('')
-    const r = await facesApi.saveSettings(s)
-    setBusy(false)
-    if (!r.ok) {
-      setError(r.message)
-      return
-    }
-    setS(r.data)
-    setOk('Saved. Applies within 30 seconds, no release needed.')
-  }
-
-  if (loading || !s) return <PageLoader label="Loading face verification…" />
-
-  const num = (v: string, fallback: number) => {
-    const n = Number(v)
-    return Number.isFinite(n) ? n : fallback
-  }
-
-  return (
-    <div className="settings-page">
-      <div className="page-head">
-        <BackLink />
-        <h1>Face verification</h1>
-        <p>
-          One real face per account (or the cap you set). Clean captures verify automatically; lookalikes and
-          duplicates land in the review queue. Review the queue under Organization → Face verification.
-        </p>
-      </div>
-      {error ? <div className="err-banner">{error}</div> : null}
-      {ok ? <div className="ok-banner">{ok}</div> : null}
-      <section className="settings-card settings-card-wide">
-        <form className="settings-form" onSubmit={(e) => void save(e)}>
-          <label className="muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={s.enabled}
-              onChange={(e) => setS({ ...s, enabled: e.target.checked })}
-              disabled={busy}
-            />
-            Face verification is on (requires the face service to be deployed)
-          </label>
-          <label className="muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={s.auto_approve}
-              onChange={(e) => setS({ ...s, auto_approve: e.target.checked })}
-              disabled={busy}
-            />
-            Auto-approve clean captures (no similar face found) — only ambiguous cases reach the review queue
-          </label>
-          <Field
-            label="Accounts allowed per face"
-            type="number"
-            min={1}
-            max={100}
-            value={s.max_accounts_per_face}
-            onChange={(e) => setS({ ...s, max_accounts_per_face: Math.max(1, num(e.target.value, 1)) })}
-            hint="How many accounts one person's face may verify. At the cap, the next account is flagged as a duplicate anomaly. Default 1."
-            required
-          />
-          <Field
-            label="Match threshold"
-            type="number"
-            min={0.01}
-            max={0.99}
-            step={0.01}
-            value={s.match_threshold}
-            onChange={(e) => setS({ ...s, match_threshold: num(e.target.value, 0.52) })}
-            hint="Similarity at or above this counts as the same person. Raise to be stricter about duplicates."
-            required
-          />
-          <Field
-            label="Review threshold"
-            type="number"
-            min={0.01}
-            max={0.99}
-            step={0.01}
-            value={s.review_threshold}
-            onChange={(e) => setS({ ...s, review_threshold: num(e.target.value, 0.4) })}
-            hint="Similarity between this and the match threshold is a lookalike: held for human review instead of deciding automatically."
-            required
-          />
-          <Field
-            label="Minimum capture quality"
-            type="number"
-            min={0}
-            max={1}
-            step={0.05}
-            value={s.min_quality}
-            onChange={(e) => setS({ ...s, min_quality: num(e.target.value, 0.35) })}
-            hint="0 to 1. Captures below this (dark, far, blurred) are rejected with a retry message before any matching."
-            required
-          />
-          <Field
-            label="Attempts per hour"
-            type="number"
-            min={1}
-            max={100}
-            value={s.max_attempts_per_hour}
-            onChange={(e) => setS({ ...s, max_attempts_per_hour: Math.max(1, num(e.target.value, 6)) })}
-            hint="Per account. Stops brute-force probing of the matcher."
-            required
-          />
-          <Field
-            label="Attempts per day"
-            type="number"
-            min={1}
-            max={500}
-            value={s.max_attempts_per_day}
-            onChange={(e) => setS({ ...s, max_attempts_per_day: Math.max(1, num(e.target.value, 20)) })}
-            required
-          />
-          <Field
-            label="Challenge expiry (seconds)"
-            type="number"
-            min={30}
-            max={600}
-            value={s.challenge_ttl_secs}
-            onChange={(e) => setS({ ...s, challenge_ttl_secs: Math.max(30, num(e.target.value, 120)) })}
-            hint="How long the head-turn challenge stays valid after it is issued."
             required
           />
           <div className="form-actions">
