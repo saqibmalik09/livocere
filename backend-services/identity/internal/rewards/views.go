@@ -422,6 +422,9 @@ type LadderStatus struct {
 	NewHost        bool  `json:"new_host"`
 	NewHostDaysLeft int  `json:"new_host_days_left,omitempty"`
 	Unlocked       bool  `json:"unlocked"` // false = no level reached yet (RATE_NOT_UNLOCKED / LADDER_OFF)
+	// Milestone: the ladder prices one fixed-level payout per period, not
+	// each hour (absent on repeating campaigns).
+	Milestone bool `json:"milestone,omitempty"`
 	// Group switches (migration 00072), flippable on the active version.
 	WeeklyOn  bool       `json:"weekly_on"`
 	NewHostOn bool       `json:"new_host_on"`
@@ -702,7 +705,12 @@ func (s *Service) campaignStatus(c CampaignView, at time.Time) CampaignStatus {
 	if c.Version.RewardMode == RewardFixedLevels {
 		for _, l := range c.Version.Levels {
 			skipped := c.Floor > 0 && l.ThresholdMs <= c.Floor && consumed < l.ThresholdMs
-			cs.Levels = append(cs.Levels, LevelView{ThresholdMs: l.ThresholdMs, Asset: l.Asset, Amount: l.Amount, AmountCohost: l.AmountCohost,
+			asset, amount, cohost := l.Asset, l.Amount, l.AmountCohost
+			if c.Ladder != nil && c.Ladder.OK {
+				// Milestone priced by the gift ladder: show the level the host holds now.
+				asset, amount, cohost = c.Ladder.Tier.Asset, c.Ladder.Tier.Amount, c.Ladder.Tier.AmountCohost
+			}
+			cs.Levels = append(cs.Levels, LevelView{ThresholdMs: l.ThresholdMs, Asset: asset, Amount: amount, AmountCohost: cohost,
 				Label: l.Label, Reached: c.Verified.Ms >= l.ThresholdMs, Paid: consumed >= l.ThresholdMs, Skipped: skipped,
 				HasRules: c.Version.LevelCond(l.ThresholdMs) != nil || levelHasSchedule(l) || levelHasCaps(l) || l.RequiresPrevious})
 		}
@@ -755,7 +763,8 @@ func (s *Service) campaignStatus(c CampaignView, at time.Time) CampaignStatus {
 func ladderStatus(c CampaignView) *LadderStatus {
 	tr := c.Ladder
 	ls := &LadderStatus{ReceivedDiamonds: c.Received, HoursPaidToday: c.DayCount, TodayTotal: c.DayAmount, Unlocked: tr.OK,
-		WeeklyOn: c.Version.TiersWeeklyOn, NewHostOn: c.Version.TiersNewHostOn, Tiers: []TierView{}}
+		Milestone: c.Version.RewardMode == RewardFixedLevels,
+		WeeklyOn:  c.Version.TiersWeeklyOn, NewHostOn: c.Version.TiersNewHostOn, Tiers: []TierView{}}
 	if tr.OK {
 		ls.TierKey, ls.TierName, ls.TierKind, ls.Asset = tr.Tier.Key, tr.Tier.Name, tr.Tier.Kind, tr.Tier.Asset
 		ls.Rate = c.NextAmount

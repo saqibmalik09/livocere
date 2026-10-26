@@ -227,12 +227,65 @@ func TestValidateRateTiers(t *testing.T) {
 	if err := s.Validate(&v); err == nil {
 		t.Fatal("lifetime period with a ladder must be refused")
 	}
-	// Fixed levels never carry a ladder.
-	f := base(seedLadder)
+	// Fixed levels without a ladder are stored with "[]" exactly as before.
+	f := base(`[]`)
 	f.RewardMode, f.RepeatIntervalMs = RewardFixedLevels, 0
 	f.Levels = []store.RewardLevel{{ThresholdMs: 10 * minute, Asset: AssetCoins, Amount: 1}}
-	if err := s.Validate(&f); err != nil || string(f.RateTiers) != "[]" {
+	if err := s.Validate(&f); err != nil || string(f.RateTiers) != "[]" || f.Levels[0].Amount != 1 {
 		t.Fatalf("fixed levels: %v %s", err, f.RateTiers)
+	}
+}
+
+// A fixed level priced by the gift ladder: one milestone payout per period
+// at the level the host holds. Hour caps and multi-level ladders are refused.
+func TestValidateMilestoneLadder(t *testing.T) {
+	s := &Service{settings: fakeSettings{}}
+	const milestone = `[
+	 {"kind":"weekly","key":"l1","name":"Level 1","min_received":250000,"amount":70000,"asset":"coins"},
+	 {"kind":"weekly","key":"l2","name":"Level 2","min_received":600000,"amount":150000,"asset":"coins"}]`
+	base := func(tiers string) store.RewardVersion {
+		return store.RewardVersion{
+			EligibleRoles: []int16{RoleHost}, ModeRule: ModeRuleCombined, TimeRequirement: TimeAccumulated,
+			PeriodKind: PeriodCycle, CyclePerHost: true, CycleEveryDays: 7, RewardMode: RewardFixedLevels,
+			Delivery: DeliveryDirect, RateTiers: json.RawMessage(tiers), TiersWeeklyOn: true, TiersNewHostOn: true,
+			Levels: []store.RewardLevel{{ThresholdMs: 180 * minute, Asset: AssetCoins}},
+		}
+	}
+	v := base(milestone)
+	if err := s.Validate(&v); err != nil {
+		t.Fatal(err)
+	}
+	tiers, err := parseRateTiers(v.RateTiers)
+	if err != nil || len(tiers) != 2 {
+		t.Fatalf("milestone ladder must be kept on fixed levels: %v %s", err, v.RateTiers)
+	}
+	// The level keeps the first tier's price so every reader of levels[] stays valid.
+	if v.Levels[0].Amount != 70000 || v.Levels[0].Asset != AssetCoins || v.RepeatIntervalMs != 0 {
+		t.Fatalf("level placeholder: %+v", v.Levels[0])
+	}
+	p, err := newPolicy(v, store.RewardCampaign{ID: 9})
+	if err != nil || !p.HasLadder() || p.dirtyMask()&DirtyGiftsReceived == 0 {
+		t.Fatalf("policy must load the ladder and wake on gifts: %v", err)
+	}
+	if tr := p.resolveRateTier(700000, 400*day); !tr.OK || tr.Tier.Key != "l2" || tierAmount(tr.Tier, RoleHost) != 150000 {
+		t.Fatalf("tier at issue: %+v", tr)
+	}
+	if tr := p.resolveRateTier(1000, 400*day); tr.OK {
+		t.Fatal("below the first level nothing is unlocked")
+	}
+
+	bad := map[string]func(*store.RewardVersion){
+		"two levels":        func(v *store.RewardVersion) { v.Levels = append(v.Levels, store.RewardLevel{ThresholdMs: 240 * minute, Asset: AssetCoins}) },
+		"hour cap":          func(v *store.RewardVersion) { v.RateTiers = json.RawMessage(seedLadder) },
+		"lifetime period":   func(v *store.RewardVersion) { v.PeriodKind, v.CyclePerHost, v.CycleEveryDays = PeriodLifetime, false, 0 },
+		"session period":    func(v *store.RewardVersion) { v.PeriodKind, v.TimeRequirement, v.CyclePerHost, v.CycleEveryDays = PeriodSession, TimeSingleSession, false, 0 },
+	}
+	for name, mut := range bad {
+		v := base(milestone)
+		mut(&v)
+		if err := s.Validate(&v); err == nil {
+			t.Fatalf("%s: expected a validation error", name)
+		}
 	}
 }
 

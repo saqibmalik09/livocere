@@ -107,6 +107,27 @@ func (s *Service) Validate(v *store.RewardVersion) error {
 			return verr("levels", "at most %d levels", max)
 		}
 		sort.Slice(v.Levels, func(i, j int) bool { return v.Levels[i].ThresholdMs < v.Levels[j].ThresholdMs })
+		// Milestone ladder: a fixed level whose amount is the gift level the
+		// host holds when the level issues (one payout per period). Fixed
+		// levels without a ladder are validated exactly as before.
+		tiers, err := validateRateTiers(v, s.settings.Int(KeyMaxLevels, 20))
+		if err != nil {
+			return err
+		}
+		milestone := len(tiers) > 0
+		if milestone {
+			if len(v.Levels) != 1 {
+				return verr("rate_tiers", "a gift-level payout needs exactly one level (the time that completes the milestone)")
+			}
+			if v.PeriodKind == PeriodSession || v.PeriodKind == PeriodLifetime {
+				return verr("rate_tiers", "gift levels need a day, week, month, rolling or cycle period")
+			}
+			for i := range tiers {
+				if tiers[i].MaxHoursPerDay != 0 {
+					return verr(fmt.Sprintf("rate_tiers[%d].max_hours_per_day", i), "hour caps only apply to repeating rewards")
+				}
+			}
+		}
 		for i := range v.Levels {
 			l := &v.Levels[i]
 			l.LevelNo = i + 1
@@ -115,6 +136,11 @@ func (s *Service) Validate(v *store.RewardVersion) error {
 			}
 			if i > 0 && l.ThresholdMs == v.Levels[i-1].ThresholdMs {
 				return verr(fmt.Sprintf("levels[%d].threshold_ms", i), "duplicate threshold")
+			}
+			if milestone {
+				// The ladder prices the payout; the level keeps the first
+				// tier's asset/amount so every reader of levels[] stays valid.
+				l.Asset, l.Amount, l.AmountCohost = tiers[0].Asset, tiers[0].Amount, tiers[0].AmountCohost
 			}
 			if !validAsset(l.Asset) {
 				return verr(fmt.Sprintf("levels[%d].asset", i), "unknown asset %q", l.Asset)
@@ -130,8 +156,10 @@ func (s *Service) Validate(v *store.RewardVersion) error {
 			}
 		}
 		v.RepeatIntervalMs, v.RepeatAmount, v.RepeatAsset, v.RepeatAmountCohost = 0, 0, "", nil
-		v.RateTiers = json.RawMessage(`[]`)
-		v.TiersWeeklyOn, v.TiersNewHostOn = true, true
+		if !milestone {
+			v.RateTiers = json.RawMessage(`[]`)
+			v.TiersWeeklyOn, v.TiersNewHostOn = true, true
+		}
 	case RewardRepeating:
 		if v.RepeatIntervalMs < 60_000 {
 			return verr("repeat_interval_ms", "interval must be at least 1 minute")

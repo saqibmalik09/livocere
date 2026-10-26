@@ -69,7 +69,10 @@ func parseRateTiers(raw []byte) ([]RateTier, error) {
 
 func newPolicy(v store.RewardVersion, c store.RewardCampaign) (*Policy, error) {
 	p := &Policy{RewardVersion: v, Campaign: c, byMs: map[int64]store.RewardLevel{}, levelCond: map[int64]*condNode{}}
-	if v.RewardMode == RewardRepeating {
+	// A ladder prices each hour of a repeating reward, or — on a fixed level —
+	// the one milestone payout (validation stores "[]" on fixed levels that
+	// have none, so existing versions resolve exactly as before).
+	if v.RewardMode == RewardRepeating || len(v.RateTiers) > 2 {
 		tiers, err := parseRateTiers(v.RateTiers)
 		if err != nil {
 			return nil, err

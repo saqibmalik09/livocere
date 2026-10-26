@@ -734,14 +734,21 @@ func (s *Service) issue(ctx context.Context, tx store.DB, prog *store.RewardProg
 			s.metrics.tierBlocked.WithLabelValues(reason).Inc()
 			return block(reason, time.Time{})
 		}
-		if tr.Tier.MaxHoursPerDay > 0 && prog.DayCount >= tr.Tier.MaxHoursPerDay {
+		hourly := v.RewardMode == RewardRepeating
+		if hourly && tr.Tier.MaxHoursPerDay > 0 && prog.DayCount >= tr.Tier.MaxHoursPerDay {
 			s.metrics.tierBlocked.WithLabelValues(ReasonTierMaxHours).Inc()
 			return block(ReasonTierMaxHours, cal.End(today))
 		}
 		asset, amount = tr.Tier.Asset, tierAmount(tr.Tier, reach.Role)
 		ev["tier_key"], ev["tier_name"], ev["tier_kind"] = tr.Tier.Key, tr.Tier.Name, tr.Tier.Kind
-		ev["rate"], ev["received_diamonds"], ev["max_hours_per_day"] = amount, received, tr.Tier.MaxHoursPerDay
-		ev["hour_no_today"] = prog.DayCount + 1
+		ev["rate"], ev["received_diamonds"] = amount, received
+		if hourly {
+			ev["max_hours_per_day"], ev["hour_no_today"] = tr.Tier.MaxHoursPerDay, prog.DayCount+1
+		} else {
+			// Fixed level priced by the ladder: one milestone payout at the
+			// level the host held when the time completed.
+			ev["milestone"] = true
+		}
 		// Switch state at pay time, recorded only when off, so the auditor
 		// replays the decision that was actually in force.
 		if !v.TiersWeeklyOn {
