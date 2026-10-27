@@ -883,3 +883,68 @@ func TestSimulate(t *testing.T) {
 		t.Fatal("role not allowed")
 	}
 }
+
+// ─── period-shape change: legacy periods never mint ──────────────────────────
+
+// When a version changes the period shape (per-host cycle → calendar week),
+// a host's old cycle can still be open while the new week runs. The old
+// period must stay a target (its blocked rows drip out to their deadline)
+// but tagged legacy, so evaluateTarget never mints new thresholds there —
+// otherwise one live hour would pay in both periods.
+func TestTargetSetPeriodShapeChange(t *testing.T) {
+	cal := karachi(t)
+	now := at(cal, 2026, time.November, 3, 12, 0) // Tuesday 3 Nov 2026
+
+	// The active policy now runs on the shared calendar week.
+	v := fixedPolicy(t, 10*minute).RewardVersion
+	v.PeriodKind = PeriodWeek
+	p, err := newPolicy(v, store.RewardCampaign{Status: "active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	week := periodForPolicy(cal, p, now, time.Time{})
+	if week.Key != "w:2026-11-02" {
+		t.Fatalf("week key %s", week.Key)
+	}
+
+	// A pending row still lives in the host's old per-host cycle, which
+	// overlaps the new week (runs to Thu 5 Nov).
+	legacy, err := ParsePeriodKey(cal, "c:2026-10-29:2026-11-05")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ts := newTargetSet(now)
+	ts.add(1, week, true)    // from the active policy
+	ts.add(1, legacy, false) // reconstructed from the pending row
+	if len(ts.m) != 2 {
+		t.Fatalf("want 2 targets, got %d", len(ts.m))
+	}
+	if tgt := ts.m["1|"+week.Key]; !tgt.current {
+		t.Fatal("the active policy's period must mint")
+	}
+	if tgt := ts.m["1|"+legacy.Key]; tgt.current {
+		t.Fatal("a pending-row-only period must not mint")
+	}
+	// The snapshot span covers the earliest target so old rows are judged
+	// on full numbers.
+	if !ts.spanStart.Equal(legacy.Start) {
+		t.Fatalf("spanStart %v, want %v", ts.spanStart, legacy.Start)
+	}
+
+	// Current wins whatever the add order: a pending row in the CURRENT
+	// period (the normal case) must never downgrade it …
+	ts2 := newTargetSet(now)
+	ts2.add(1, week, false)
+	ts2.add(1, week, true)
+	if !ts2.m["1|"+week.Key].current {
+		t.Fatal("re-adding as current must upgrade")
+	}
+	// … and the reverse order keeps it current too.
+	ts3 := newTargetSet(now)
+	ts3.add(1, week, true)
+	ts3.add(1, week, false)
+	if !ts3.m["1|"+week.Key].current {
+		t.Fatal("a later pending add must not downgrade")
+	}
+}

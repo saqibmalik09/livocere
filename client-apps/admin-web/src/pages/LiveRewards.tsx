@@ -411,6 +411,32 @@ function CalendarLine({ cal }: { cal?: CalendarInfo }) {
   )
 }
 
+/**
+ * The window a campaign's required time accumulates over, so "5h 00m" reads
+ * as "5h total this week" (the 5th hourly reward of the week), never as
+ * "5 hours needed today".
+ */
+function periodNoun(kind?: string): string {
+  switch (kind) {
+    case 'week':
+      return 'this week'
+    case 'cycle':
+      return 'this cycle'
+    case 'day':
+      return 'this day'
+    case 'month':
+      return 'this month'
+    case 'rolling_days':
+      return 'rolling window'
+    case 'session':
+      return 'this session'
+    case 'lifetime':
+      return 'lifetime'
+    default:
+      return 'this period'
+  }
+}
+
 /** One payout row: the same words the host sees, plus the audit numbers. */
 export function RewardRow({ r, person, showUser, to }: { r: LedgerView; person?: Hit; showUser?: boolean; to: string }) {
   return (
@@ -447,7 +473,7 @@ export function RewardRow({ r, person, showUser, to }: { r: LedgerView; person?:
       <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
         {fmtMs(r.required_ms, { seconds: false })}
         <div className="muted" style={{ fontSize: 11 }}>
-          verified {fmtMs(r.verified_ms, { seconds: false })}
+          total {periodNoun(r.period_kind)} · verified {fmtMs(r.verified_ms, { seconds: false })}
         </div>
       </td>
       <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
@@ -601,6 +627,7 @@ function LevelCell({ levels }: { levels?: LevelBrief[] }) {
         return (
           <div key={b.campaign_id} style={{ marginBottom: 4 }}>
             {levels.length > 1 ? <span className="muted">{b.campaign} · </span> : null}
+            {b.roles?.length ? <span className="muted" style={{ fontSize: 11 }}>pays {b.roles.join(' + ')} · </span> : null}
             {l ? (
               <>
                 <strong>{l.unlocked ? l.tier_name : 'no level'}</strong>
@@ -791,6 +818,7 @@ function OnlineRoster({ day: dayProp, onDayChange, detail }: { day?: string; onD
             <span className="muted">
               total <strong>{fmtMs(resp.total_ms, { seconds: false })}</strong>
             </span>
+            <CalendarLine cal={resp.calendar} />
           </div>
           {resp.entries.length === 0 ? (
             <p className="muted">Nobody went live {isToday ? 'today' : `on ${day}`}.</p>
@@ -1004,7 +1032,9 @@ function RosterDayDetail({ uid, day }: { uid: string; day: string }) {
                     {r.kind === 'reversal' ? '' : '+'}
                     {r.amount.toLocaleString()} {r.asset}
                   </td>
-                  <td style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtMs(r.required_ms)}</td>
+                  <td style={{ fontVariantNumeric: 'tabular-nums' }} title={`Campaign requires ${fmtMs(r.required_ms, { seconds: false })} total ${periodNoun(r.period_kind)}`}>
+                    {fmtMs(r.required_ms)}
+                  </td>
                   <td>
                     <Link to={`/live-rewards/payouts/${r.id}`}>v{r.version_no}</Link>
                   </td>
@@ -1228,7 +1258,7 @@ function HostTimeAndPayouts() {
                   <tr>
                     <th>Day · completed</th>
                     <th>Reward</th>
-                    <th>Required</th>
+                    <th>Campaign requires</th>
                     <th>Added · balance</th>
                     <th>Status</th>
                     <th />
@@ -1517,7 +1547,7 @@ function RewardsPayouts() {
                 <th>Day · completed</th>
                 <th>Host</th>
                 <th>Reward</th>
-                <th>Required</th>
+                <th>Campaign requires</th>
                 <th>Added · balance</th>
                 <th>Status</th>
                 <th />
@@ -2304,7 +2334,7 @@ function RewardDetailPage() {
       <SectionNav />
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
         <Stat label="Reward day" value={d.day} sub={`${d.calendar.tz} · day starts ${d.calendar.day_start}`} />
-        <Stat label="Completed at" value={d.message.reached_at || '—'} sub={`required ${fmtMs(d.required_ms, { seconds: false })} · verified ${fmtMs(d.verified_ms, { seconds: false })}`} />
+        <Stat label="Completed at" value={d.message.reached_at || '—'} sub={`campaign requires ${fmtMs(d.required_ms, { seconds: false })} total ${periodNoun(d.period_kind)} · verified ${fmtMs(d.verified_ms, { seconds: false })}`} />
         <Stat label="Added at" value={d.message.added_at || '—'} sub={d.delay_ms ? `${fmtMs(d.delay_ms)} after completion` : undefined} tone={d.delay_ms > 60_000 ? 'warn' : undefined} />
         <Stat
           label="Balance"

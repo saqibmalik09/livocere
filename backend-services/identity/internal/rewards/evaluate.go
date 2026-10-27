@@ -70,6 +70,48 @@ type CampaignView struct {
 type target struct {
 	campaignID int64
 	per        Period
+	// current marks a period the ACTIVE policy generates right now (or a
+	// live session of a session campaign). A target reconstructed only from
+	// pending rows is a legacy period: its unresolved rows are still judged,
+	// paid or expired, but no NEW thresholds mint there. Normally this is a
+	// no-op (an ended period's verified time is frozen) — it matters when a
+	// version changes the period shape (e.g. per-host cycle → calendar week)
+	// and an old-shape period is still open: without the guard the same live
+	// hour would mint in both the old and the new period and pay twice.
+	current bool
+}
+
+// targetSet collects the periods one evaluation pass will judge, deduped by
+// (campaign, period key). A key added both as the policy's current period
+// and from a pending row stays current — current wins whatever the order —
+// so a legacy period can never shadow the one that mints. spanStart tracks
+// the earliest period start so the snapshot covers every target.
+type targetSet struct {
+	m         map[string]target
+	spanStart time.Time
+}
+
+func newTargetSet(at time.Time) *targetSet {
+	return &targetSet{m: map[string]target{}, spanStart: at}
+}
+
+func (ts *targetSet) add(cid int64, per Period, current bool) {
+	k := fmt.Sprintf("%d|%s", cid, per.Key)
+	if t, ok := ts.m[k]; ok {
+		if current && !t.current {
+			t.current = true
+			ts.m[k] = t
+		}
+		return
+	}
+	ts.m[k] = target{campaignID: cid, per: per, current: current}
+	ts.extendSpan(per.Start)
+}
+
+func (ts *targetSet) extendSpan(t time.Time) {
+	if t.Before(ts.spanStart) {
+		ts.spanStart = t
+	}
 }
 
 // EvaluateUser is the single evaluation path for every driver. One
@@ -102,18 +144,8 @@ func (s *Service) evaluateUser(ctx context.Context, userID int64, source string,
 	// Targets: the current period of every active campaign plus every
 	// period that still holds an unresolved row. Session campaigns get one
 	// target per session touching today.
-	targets := map[string]target{}
-	spanStart := at
-	addTarget := func(cid int64, per Period) {
-		k := fmt.Sprintf("%d|%s", cid, per.Key)
-		if _, ok := targets[k]; ok {
-			return
-		}
-		targets[k] = target{campaignID: cid, per: per}
-		if per.Start.Before(spanStart) {
-			spanStart = per.Start
-		}
-	}
+	ts := newTargetSet(at)
+	addTarget := ts.add
 	active := s.set.ActiveCampaigns(at)
 	// Per-host cycles anchor at the user's signup day: one primary-key read,
 	// and only when such a campaign is active. Accuracy over convenience —
@@ -137,13 +169,10 @@ func (s *Service) evaluateUser(ctx context.Context, userID int64, source string,
 		}
 		if cur.PeriodKind == PeriodSession {
 			needSessions = true
-			d := cal.DayOf(at)
-			if dayStart := cal.Start(d.Prev()); dayStart.Before(spanStart) {
-				spanStart = dayStart
-			}
+			ts.extendSpan(cal.Start(cal.DayOf(at).Prev()))
 			continue
 		}
-		addTarget(cid, periodForPolicy(cal, cur, at, created))
+		addTarget(cid, periodForPolicy(cal, cur, at, created), true)
 	}
 	for _, row := range pending {
 		per, err := ParsePeriodKey(cal, row.PeriodKey)
@@ -154,10 +183,10 @@ func (s *Service) evaluateUser(ctx context.Context, userID int64, source string,
 			needSessions = true
 			continue
 		}
-		addTarget(row.CampaignID, per)
+		addTarget(row.CampaignID, per, false)
 	}
 	// Lifetime periods read the whole ledger; everything else is bounded.
-	snap, err := buildSnapshot(ctx, s.st, cal, userID, spanStart, at, at)
+	snap, err := buildSnapshot(ctx, s.st, cal, userID, ts.spanStart, at, at)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +205,7 @@ func (s *Service) evaluateUser(ctx context.Context, userID int64, source string,
 				if end.Before(cal.Start(cal.DayOf(at).Prev())) {
 					continue
 				}
-				addTarget(cid, sessionPeriod(cal, key, start, end))
+				addTarget(cid, sessionPeriod(cal, key, start, end), true)
 			}
 		}
 		for _, row := range pending {
@@ -185,7 +214,7 @@ func (s *Service) evaluateUser(ctx context.Context, userID int64, source string,
 				if !ok {
 					continue
 				}
-				addTarget(row.CampaignID, sessionPeriod(cal, per.SessionKey, start, snap.SessionEnd[per.SessionKey]))
+				addTarget(row.CampaignID, sessionPeriod(cal, per.SessionKey, start, snap.SessionEnd[per.SessionKey]), false)
 			}
 		}
 	}
@@ -199,7 +228,7 @@ func (s *Service) evaluateUser(ctx context.Context, userID int64, source string,
 		liveStart = snap.SessionStart[liveKey]
 	}
 
-	for _, t := range targets {
+	for _, t := range ts.m {
 		sessionStart := liveStart
 		if t.per.Kind == PeriodSession {
 			sessionStart = snap.SessionStart[t.per.SessionKey]
@@ -287,8 +316,15 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 	paidMax := consumed
 
 	// 1. Project reached thresholds into state rows (version-owned).
+	// Legacy periods (kept alive only by their unresolved rows, see
+	// target.current) never mint: their rows are decided in step 2, but new
+	// live time belongs to the active policy's current period only.
 	deadline := s.deadline(cal, v, t.per, snap)
-	for _, th := range v.ReachedThresholds(consumed, ver.Ms) {
+	var reachable []int64
+	if t.current {
+		reachable = v.ReachedThresholds(consumed, ver.Ms)
+	}
+	for _, th := range reachable {
 		reach := snap.ReachedAt(v, t.per, th)
 		if !reach.OK {
 			continue
@@ -404,7 +440,11 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 	if prog.DayKey != nil && livetime.DayFromDate(*prog.DayKey) == cal.DayOf(at) {
 		view.DayCount, view.DayAmount = prog.DayCount, prog.DayAmount
 	}
-	view.NextMs = v.NextThreshold(above)
+	// Legacy periods have no "next" reward: nothing new mints there, so
+	// projecting a next threshold would schedule wake-ups that can never pay.
+	if t.current {
+		view.NextMs = v.NextThreshold(above)
+	}
 	if view.NextMs > 0 {
 		view.RemainingMs = view.NextMs - ver.Ms
 		if view.RemainingMs < 0 {
