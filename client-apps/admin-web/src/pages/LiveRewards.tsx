@@ -174,6 +174,12 @@ type LevelBrief = {
   computed_at: string
   revision: number
   stale?: boolean
+  /** Counted live time in this campaign's period, as of the snapshot. */
+  verified_ms?: number
+  /** Live roles the campaign pays (host / cohost). */
+  roles?: string[]
+  /** The policy's condition checks with each one's pass state for this user. */
+  conditions?: LeafState[]
 }
 
 type Explain = {
@@ -561,8 +567,30 @@ export function EngineBanner() {
 }
 
 /**
+ * One campaign's condition checks (platform role, face verification, gifts, …)
+ * as compact ✓/✗ ticks, each with the full rule and current value on hover.
+ */
+function CondTicks({ conditions }: { conditions?: LeafState[] }) {
+  if (!conditions || conditions.length === 0) return null
+  return (
+    <div style={{ fontSize: 11, lineHeight: 1.7 }}>
+      {conditions.map((c, i) => (
+        <span
+          key={i}
+          title={`${COND_NAME[c.type] || c.type} must be ${OP_TEXT[c.op] || c.op} ${condValue(c.type, c.required)} — now: ${condValue(c.type, c.actual)}`}
+          style={{ color: c.pass ? undefined : '#991b1b', marginRight: 6, whiteSpace: 'nowrap' }}
+        >
+          {c.pass ? '✓' : '✗'} {COND_NAME[c.type] || c.type}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+/**
  * Roster / search column: current level and rate, diamonds to the next level,
- * paid hours today — from the stored snapshot, one line per active campaign.
+ * paid hours today, the period's counted live time, and the policy's
+ * condition checks — from the stored snapshot, one block per active campaign.
  */
 function LevelCell({ levels }: { levels?: LevelBrief[] }) {
   if (!levels || levels.length === 0) return <span className="muted">—</span>
@@ -571,21 +599,27 @@ function LevelCell({ levels }: { levels?: LevelBrief[] }) {
       {levels.map((b) => {
         const l = b.ladder
         return (
-          <div key={b.campaign_id} style={{ marginBottom: 2 }}>
+          <div key={b.campaign_id} style={{ marginBottom: 4 }}>
             {levels.length > 1 ? <span className="muted">{b.campaign} · </span> : null}
             {l ? (
               <>
                 <strong>{l.unlocked ? l.tier_name : 'no level'}</strong>
                 {l.unlocked ? ` ${l.rate.toLocaleString()}${l.milestone ? ' once' : '/h'}` : ''}
                 {l.milestone ? null : l.cap_hours_today ? <span className="muted"> · {l.hours_paid_today}/{l.cap_hours_today} h today</span> : l.hours_paid_today ? <span className="muted"> · {l.hours_paid_today} h today</span> : null}
+                {b.verified_ms ? <span className="muted"> · {fmtMs(b.verified_ms, { seconds: false })} this period</span> : null}
                 {l.next_tier_name ? <div className="muted">{l.remaining_diamonds.toLocaleString()} diamonds → {l.next_tier_name}</div> : <div className="muted">{l.new_host ? 'new-signup window' : 'top level'}</div>}
+                {!b.eligible && b.reason && b.reason !== 'TIME_NOT_REACHED' ? (
+                  <div style={{ color: '#991b1b', fontSize: 11 }}>{reasonText(b.reason)}</div>
+                ) : null}
               </>
             ) : (
               <>
                 {b.eligible ? <span>next {b.next_amount.toLocaleString()} {b.next_asset || ''} in {fmtMs(b.remaining_ms || 0, { seconds: false })}</span> : <span style={{ color: '#991b1b' }}>{reasonText(b.reason) || 'not eligible'}</span>}
                 {b.rewards_in_period ? <span className="muted"> · {b.rewards_in_period} paid</span> : null}
+                {b.verified_ms ? <span className="muted"> · {fmtMs(b.verified_ms, { seconds: false })} this period</span> : null}
               </>
             )}
+            <CondTicks conditions={b.conditions} />
             {b.stale ? <span className="muted"> · refreshing</span> : null}
           </div>
         )

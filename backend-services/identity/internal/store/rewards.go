@@ -2252,7 +2252,7 @@ func (s *Store) RosterTimeForDay(ctx context.Context, from, to time.Time) ([]Ros
 	rows, err := s.pool.Query(ctx,
 		`SELECT user_id, coalesce(sum(duration_ms),0), min(started_at), max(ended_at)
 		 FROM live_time_segments
-		 WHERE agg_state = 2 AND started_at >= $1 AND started_at < $2
+		 WHERE started_at >= $1 AND started_at < $2
 		 GROUP BY user_id`, from, to)
 	if err != nil {
 		return nil, err

@@ -57,7 +57,7 @@ func buildSnapshot(ctx context.Context, st *store.Store, cal livetime.Calendar, 
 		spanEnd = at
 	}
 	snap := &TimeSnapshot{UserID: userID, At: at, SessionStart: map[string]time.Time{}, SessionEnd: map[string]time.Time{}}
-	segs, err := st.LiveTimeSegmentsForUserBetween(ctx, st.Pool(), userID, spanStart, spanEnd)
+	segs, err := st.LiveTimeSegmentsForRewards(ctx, st.Pool(), userID, spanStart, spanEnd)
 	if err != nil {
 		return nil, err
 	}

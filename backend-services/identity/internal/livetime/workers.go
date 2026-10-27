@@ -801,6 +801,10 @@ type UserNow struct {
 	Counting   bool  `json:"counting"`
 	PausedMs   int64 `json:"paused_ms"`
 	Pending    int64 `json:"pending_ms"` // closed, not yet aggregated (ledger-only)
+	// ByDay is the time NOT yet in live_time_daily (pending segments + the
+	// open session), per business-day label, so a by-day display can put
+	// each slice on its own day instead of lumping it all into today.
+	ByDay map[string]int64 `json:"by_day,omitempty"`
 }
 
 // UserNow composes today / week / month / lifetime for a user at `now`,
@@ -811,7 +815,7 @@ func (s *Service) UserNow(ctx context.Context, userID int64, now time.Time) (Use
 	today := cal.DayOf(now)
 	week := cal.WeekOf(today)
 	month := MonthOf(today)
-	var out UserNow
+	out := UserNow{ByDay: map[string]int64{}}
 
 	tot, err := s.st.LiveTimeTotalsRow(ctx, userID)
 	if err != nil {
@@ -886,6 +890,9 @@ func (s *Service) UserNow(ctx context.Context, userID int64, now time.Time) (Use
 
 func (s *Service) addLive(out *UserNow, cal Calendar, sl Slice, today, week, month Day) {
 	out.LifetimeMs += sl.Ms
+	if out.ByDay != nil {
+		out.ByDay[sl.Day.String()] += sl.Ms
+	}
 	if sl.Day == today {
 		out.TodayMs += sl.Ms
 	}

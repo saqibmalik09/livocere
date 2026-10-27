@@ -205,9 +205,18 @@ func (s *Service) UserSummary(ctx context.Context, userID int64, now time.Time, 
 	for _, d := range days {
 		liveBy[livetime.DayFromDate(d.Day)] = d.HostVideoMs + d.HostAudioMs + d.CohostVideoMs + d.CohostAudioMs
 	}
-	// Today's open session is not yet in live_time_daily; add the running total.
-	if un, err := s.time.UserNow(ctx, userID, now); err == nil && un.Live {
-		liveBy[today] += un.RunningMs + un.Pending
+	// Time not yet in live_time_daily (the open session plus closed segments
+	// the aggregator has not folded in) lands on the business day it belongs
+	// to — never lumped into today — so the by-day rows stay correct even
+	// when the aggregator is behind.
+	if un, err := s.time.UserNow(ctx, userID, now); err == nil {
+		for key, ms := range un.ByDay {
+			d, perr := livetime.ParseDay(key)
+			if perr != nil || ms <= 0 || d.Before(f) || t.Before(d) {
+				continue
+			}
+			liveBy[d] += ms
+		}
 	}
 	byDay := map[livetime.Day]*DaySummary{}
 	for _, r := range daily {
@@ -289,9 +298,12 @@ func (s *Service) UserHistory(ctx context.Context, userID int64, now time.Time, 
 				}
 			}
 		}
-		if g := groups[today.String()]; g != nil {
-			if un, err := s.time.UserNow(ctx, userID, now); err == nil && un.Live {
-				g.LiveMs += un.RunningMs + un.Pending
+		// Unaggregated time (open session + pending segments) on its own day.
+		if un, err := s.time.UserNow(ctx, userID, now); err == nil {
+			for key, ms := range un.ByDay {
+				if g := groups[key]; g != nil && ms > 0 {
+					g.LiveMs += ms
+				}
 			}
 		}
 	}
@@ -617,6 +629,15 @@ type LevelBrief struct {
 	ComputedAt     time.Time `json:"computed_at"`
 	Revision       int64     `json:"revision"`
 	Stale          bool      `json:"stale,omitempty"`
+	// VerifiedMs: the host's counted live time in this campaign's period, as
+	// of the snapshot — so the roster shows how far along the person is.
+	VerifiedMs int64 `json:"verified_ms"`
+	// Roles: the live roles this campaign pays (host / cohost).
+	Roles []string `json:"roles,omitempty"`
+	// Conditions: the policy's condition checks (platform role, face
+	// verification, gifts, …) with each one's pass state for this user, from
+	// the stored snapshot — what "eligible / not eligible" is made of.
+	Conditions []LeafState `json:"conditions,omitempty"`
 }
 
 // LevelBriefs reads the current-period snapshot of every active campaign
@@ -674,7 +695,8 @@ func (s *Service) LevelBriefs(ctx context.Context, userIDs []int64, now time.Tim
 				}
 				b := LevelBrief{CampaignID: cid, Campaign: camp.Name, PeriodKey: key, Eligible: cs.Eligible, Reason: cs.Reason,
 					NextAmount: cs.NextAmount, NextAsset: cs.NextAsset, RemainingMs: cs.RemainingMs, Count: cs.Count, Ladder: cs.Ladder,
-					ComputedAt: cs.ComputedAt, Revision: v.Revision}
+					ComputedAt: cs.ComputedAt, Revision: v.Revision,
+					VerifiedMs: cs.VerifiedMs, Roles: cs.Roles, Conditions: cs.Conditions}
 				if v.LastEvaluatedAt != nil && now.Sub(*v.LastEvaluatedAt) > stale {
 					b.Stale = true
 				}

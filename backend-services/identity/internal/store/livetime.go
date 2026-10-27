@@ -451,6 +451,33 @@ func (s *Store) LiveTimeSegmentsForUserBetween(ctx context.Context, db DB, userI
 	return out, rows.Err()
 }
 
+// LiveTimeSegmentsForRewards lists closed ledger rows overlapping a window,
+// whatever their agg_state: the reward TimeSnapshot's documented contract is
+// "closed segments, any agg_state", so verified time never depends on the
+// aggregator having caught up. The rebuild paths keep the agg_state=2 read
+// above — including pending rows there would double-count once the
+// aggregator folds them in.
+func (s *Store) LiveTimeSegmentsForRewards(ctx context.Context, db DB, userID int64, from, to time.Time) ([]LiveTimeSegment, error) {
+	rows, err := db.Query(ctx,
+		`SELECT `+liveTimeSegmentCols+` FROM live_time_segments
+		 WHERE user_id = $1 AND started_at < $3::timestamptz AND ended_at > $2::timestamptz
+		   AND started_at >= $2::timestamptz - INTERVAL '13 hours'
+		 ORDER BY started_at`, userID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []LiveTimeSegment
+	for rows.Next() {
+		g, err := scanLiveTimeSegment(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
 // SetLiveTimeDaily overwrites one day row (rebuild).
 func (s *Store) SetLiveTimeDaily(ctx context.Context, db DB, userID int64, day time.Time, d LiveTimeDelta) error {
 	if d.Total() == 0 {
