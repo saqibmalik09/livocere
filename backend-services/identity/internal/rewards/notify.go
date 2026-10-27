@@ -55,6 +55,14 @@ func local(cal livetime.Calendar, t time.Time) string {
 
 // Render builds the message for a ledger row.
 func Render(cal livetime.Calendar, l store.RewardLedgerRow, campaignName string) Message {
+	return RenderWith(cal, l, campaignName, 0)
+}
+
+// RenderWith is Render for callers that know the version's repeat interval:
+// a repeating reward is then worded as "your Nth reward (1h of live time
+// each)" instead of the bare cumulative mark ("8h of live time"), which
+// hosts and operators read as an 8-hour requirement that no campaign has.
+func RenderWith(cal livetime.Calendar, l store.RewardLedgerRow, campaignName string, repeatMs int64) Message {
 	day := livetime.DayFromDate(l.RewardDay)
 	st := userStatus(l.Status)
 	msg := Message{
@@ -74,6 +82,13 @@ func Render(cal livetime.Calendar, l store.RewardLedgerRow, campaignName string)
 	what := fmtDur(l.RequiredMs) + " of " + role + " time"
 	if tier != "" {
 		what = fmt.Sprintf("%s paid hour at %s", ordinalHour(l), tier)
+	} else if repeatMs > 0 && l.RequiredMs >= repeatMs {
+		n := l.RequiredMs / repeatMs
+		if repeatMs == 3_600_000 {
+			what = fmt.Sprintf("your %s hour of %s time this period", ordinalN(n), role)
+		} else {
+			what = fmt.Sprintf("your %s reward (%s of %s time each)", ordinalN(n), fmtDur(repeatMs), role)
+		}
 	}
 	switch l.EntryKind {
 	case EntryReversal:
@@ -85,30 +100,32 @@ func Render(cal livetime.Calendar, l store.RewardLedgerRow, campaignName string)
 		msg.Body = fmt.Sprintf("You received %s (%s).", amt, campaignName)
 		msg.StatusLabel = "Added to wallet"
 	default:
+		// Every earn body names the campaign, so "which program paid this"
+		// never needs a second look.
 		switch st {
 		case "added":
 			msg.Title = fmt.Sprintf("+%s", amt)
-			msg.Body = fmt.Sprintf("%s on %s — %s added at %s.", what, day, amt, msg.AddedAt)
+			msg.Body = fmt.Sprintf("%s: %s on %s — %s added at %s.", campaignName, what, day, amt, msg.AddedAt)
 			msg.StatusLabel = "Added to wallet"
 		case "claimable":
 			msg.Title = fmt.Sprintf("%s ready to claim", amt)
-			msg.Body = fmt.Sprintf("%s on %s — tap to claim.", what, day)
+			msg.Body = fmt.Sprintf("%s: %s on %s — tap to claim.", campaignName, what, day)
 			msg.StatusLabel = "Waiting to claim"
 		case "claimed":
 			msg.Title = fmt.Sprintf("+%s", amt)
-			msg.Body = fmt.Sprintf("%s on %s — claimed.", what, day)
+			msg.Body = fmt.Sprintf("%s: %s on %s — claimed.", campaignName, what, day)
 			msg.StatusLabel = "Claimed"
 		case "expired":
 			msg.Title = fmt.Sprintf("%s expired", amt)
-			msg.Body = fmt.Sprintf("The claim window for %s on %s closed.", what, day)
+			msg.Body = fmt.Sprintf("%s: the claim window for %s on %s closed.", campaignName, what, day)
 			msg.StatusLabel = "Expired"
 		case "cancelled":
 			msg.Title = "Reward cancelled"
-			msg.Body = fmt.Sprintf("%s for %s on %s was cancelled.", amt, what, day)
+			msg.Body = fmt.Sprintf("%s for %s on %s was cancelled (%s).", amt, what, day, campaignName)
 			msg.StatusLabel = "Cancelled"
 		default:
 			msg.Title = fmt.Sprintf("%s earned", amt)
-			msg.Body = fmt.Sprintf("%s on %s — being added.", what, day)
+			msg.Body = fmt.Sprintf("%s: %s on %s — being added.", campaignName, what, day)
 			msg.StatusLabel = "Pending — being added"
 		}
 	}
@@ -122,7 +139,12 @@ func Render(cal livetime.Calendar, l store.RewardLedgerRow, campaignName string)
 		sb.WriteString("\n")
 	}
 	fmt.Fprintf(&sb, "Reward day: %s (%s)\n", day, cal.Loc)
-	fmt.Fprintf(&sb, "Required: %s · Verified: %s\n", fmtDur(l.RequiredMs), fmtDur(l.VerifiedMs))
+	if repeatMs > 0 && l.RequiredMs >= repeatMs {
+		fmt.Fprintf(&sb, "Pays per %s of %s time · this was the %s (%s total in the period) · Verified: %s\n",
+			fmtDur(repeatMs), role, ordinalN(l.RequiredMs/repeatMs), fmtDur(l.RequiredMs), fmtDur(l.VerifiedMs))
+	} else {
+		fmt.Fprintf(&sb, "Required: %s · Verified: %s\n", fmtDur(l.RequiredMs), fmtDur(l.VerifiedMs))
+	}
 	if !l.ThresholdReachedAt.IsZero() {
 		fmt.Fprintf(&sb, "Completed at: %s\n", msg.ReachedAt)
 	}
@@ -178,6 +200,11 @@ func ordinalHour(l store.RewardLedgerRow) string {
 	if n <= 0 {
 		n = int64(l.LevelNo)
 	}
+	return ordinalN(n)
+}
+
+// ordinalN renders 1st / 2nd / 3rd / 4th … 11th / 21st.
+func ordinalN(n int64) string {
 	suffix := "th"
 	switch {
 	case n%100 >= 11 && n%100 <= 13:
@@ -198,7 +225,11 @@ func (s *Service) notify(ctx context.Context, o store.RewardOutbox) error {
 		return err
 	}
 	camp, _ := s.campaign(l.CampaignID)
-	msg := Render(s.Calendar(), l, camp.Name)
+	var repeatMs int64
+	if v := s.set.Version(l.VersionID); v != nil && v.RewardMode == RewardRepeating {
+		repeatMs = v.RepeatIntervalMs
+	}
+	msg := RenderWith(s.Calendar(), l, camp.Name, repeatMs)
 	params := map[string]string{
 		"ledger_id": fmtID(l.ID), "asset": l.Asset, "amount": fmt.Sprint(l.Amount), "status": msg.Status, "day": msg.Day,
 	}

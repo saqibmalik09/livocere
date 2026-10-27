@@ -116,7 +116,7 @@ func (s *Service) OnlineRoster(ctx context.Context, day string) (RosterResult, e
 		}
 	}
 
-	rewards, err := s.st.RosterRewardsForDay(ctx, d.Date())
+	rewards, err := s.st.RosterRewardsForDay(ctx, from, to)
 	if err != nil {
 		return RosterResult{}, err
 	}

@@ -46,6 +46,11 @@ type LedgerView struct {
 	ModeRule       string     `json:"mode_rule"`
 	RequiredMs     int64      `json:"required_ms"`
 	VerifiedMs     int64      `json:"verified_ms"`
+	// RepeatIntervalMs: for repeating rewards, the time ONE reward takes
+	// (e.g. 1h). RequiredMs is then the cumulative mark in the period —
+	// RequiredMs/RepeatIntervalMs-th reward — not a standalone requirement,
+	// and the UI words it that way.
+	RepeatIntervalMs int64 `json:"repeat_interval_ms,omitempty"`
 	Asset          string     `json:"asset"`
 	Amount         int64      `json:"amount"`
 	Status         string     `json:"status"`
@@ -74,17 +79,21 @@ func (s *Service) view(l store.RewardLedgerRow) LedgerView {
 	cal := s.Calendar()
 	camp, _ := s.campaign(l.CampaignID)
 	verNo := 0
+	var repeatMs int64
 	if v := s.set.Version(l.VersionID); v != nil {
 		verNo = v.VersionNo
+		if v.RewardMode == RewardRepeating {
+			repeatMs = v.RepeatIntervalMs
+		}
 	}
 	out := LedgerView{
 		ID: l.ID, Kind: l.EntryKind, CampaignID: l.CampaignID, Campaign: camp.Name, VersionNo: verNo, UserID: l.UserID,
 		Day: livetime.DayFromDate(l.RewardDay).String(), PeriodKind: l.PeriodKind, PeriodKey: l.PeriodKey,
-		Role: roleName(l.Role), ModeRule: l.Mode, RequiredMs: l.RequiredMs, VerifiedMs: l.VerifiedMs, Asset: l.Asset, Amount: l.Amount,
+		Role: roleName(l.Role), ModeRule: l.Mode, RequiredMs: l.RequiredMs, VerifiedMs: l.VerifiedMs, RepeatIntervalMs: repeatMs, Asset: l.Asset, Amount: l.Amount,
 		Status: userStatus(l.Status), Delivery: l.Delivery, Source: l.Source, ReachedAt: l.ThresholdReachedAt, EvaluatedAt: l.EvaluatedAt,
 		EarnedAt: l.EarnedAt, IssuedAt: l.IssuedAt, ClaimableFrom: l.ClaimableFrom, ClaimableUntil: l.ClaimableUntil, ClaimedAt: l.ClaimedAt,
 		BalanceBefore: l.BalanceBefore, BalanceAfter: l.BalanceAfter, WalletRef: l.WalletEntryRef, Note: l.Note,
-		Message: Render(cal, l, camp.Name),
+		Message: RenderWith(cal, l, camp.Name, repeatMs),
 	}
 	out.StatusLabel = out.Message.StatusLabel
 	if l.IssuedAt != nil && !l.ThresholdReachedAt.IsZero() {

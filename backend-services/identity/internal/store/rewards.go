@@ -2304,16 +2304,20 @@ type RosterRewardRow struct {
 	VersionIDs []int64
 }
 
-// RosterRewardsForDay totals what each host was paid (net of reversals) on a
-// business day, per asset, with the most recent add time and the policy
-// versions that paid.
-func (s *Store) RosterRewardsForDay(ctx context.Context, day time.Time) ([]RosterRewardRow, error) {
+// RosterRewardsForDay totals what each host was paid (net of reversals)
+// during a business day's window [from, to), per asset, with the most recent
+// add time and the policy versions that paid. It keys on earned_at (an index
+// range scan on reward_ledger_time), NOT on the reward_day label: labels are
+// frozen under the calendar in force at pay time, so after a calendar change
+// a reward added today could carry another day's label and vanish from the
+// roster, while the money is visibly in the wallet.
+func (s *Store) RosterRewardsForDay(ctx context.Context, from, to time.Time) ([]RosterRewardRow, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT user_id, asset, coalesce(sum(amount),0), count(*), max(coalesce(issued_at, earned_at)),
 		        array_agg(DISTINCT version_id)
 		 FROM reward_ledger
-		 WHERE reward_day = $1 AND status IN ('issued','claimable','claimed','earned')
-		 GROUP BY user_id, asset`, day)
+		 WHERE earned_at >= $1 AND earned_at < $2 AND status IN ('issued','claimable','claimed','earned')
+		 GROUP BY user_id, asset`, from, to)
 	if err != nil {
 		return nil, err
 	}

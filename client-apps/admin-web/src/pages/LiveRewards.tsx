@@ -45,6 +45,8 @@ export type LedgerView = {
   mode_rule: string
   required_ms: number
   verified_ms: number
+  /** Repeating rewards: the time ONE reward takes (required_ms is then the cumulative mark, e.g. the 8th hour of the period). */
+  repeat_interval_ms?: number
   asset: string
   amount: number
   status: string
@@ -437,6 +439,13 @@ function periodNoun(kind?: string): string {
   }
 }
 
+/** 1st / 2nd / 3rd / 4th … 11th / 21st. */
+function ordinal(n: number): string {
+  const rem100 = n % 100
+  const suffix = rem100 >= 11 && rem100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] || 'th'
+  return `${n}${suffix}`
+}
+
 /** One payout row: the same words the host sees, plus the audit numbers. */
 export function RewardRow({ r, person, showUser, to }: { r: LedgerView; person?: Hit; showUser?: boolean; to: string }) {
   return (
@@ -471,10 +480,21 @@ export function RewardRow({ r, person, showUser, to }: { r: LedgerView; person?:
         </div>
       </td>
       <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-        {fmtMs(r.required_ms, { seconds: false })}
-        <div className="muted" style={{ fontSize: 11 }}>
-          total {periodNoun(r.period_kind)} · verified {fmtMs(r.verified_ms, { seconds: false })}
-        </div>
+        {r.repeat_interval_ms ? (
+          <>
+            {fmtMs(r.repeat_interval_ms, { seconds: false })} / reward
+            <div className="muted" style={{ fontSize: 11 }}>
+              {ordinal(Math.round(r.required_ms / r.repeat_interval_ms))} reward {periodNoun(r.period_kind)} · verified {fmtMs(r.verified_ms, { seconds: false })}
+            </div>
+          </>
+        ) : (
+          <>
+            {fmtMs(r.required_ms, { seconds: false })}
+            <div className="muted" style={{ fontSize: 11 }}>
+              total {periodNoun(r.period_kind)} · verified {fmtMs(r.verified_ms, { seconds: false })}
+            </div>
+          </>
+        )}
       </td>
       <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
         {r.message.added_at || '—'}
@@ -1032,8 +1052,15 @@ function RosterDayDetail({ uid, day }: { uid: string; day: string }) {
                     {r.kind === 'reversal' ? '' : '+'}
                     {r.amount.toLocaleString()} {r.asset}
                   </td>
-                  <td style={{ fontVariantNumeric: 'tabular-nums' }} title={`Campaign requires ${fmtMs(r.required_ms, { seconds: false })} total ${periodNoun(r.period_kind)}`}>
-                    {fmtMs(r.required_ms)}
+                  <td
+                    style={{ fontVariantNumeric: 'tabular-nums' }}
+                    title={
+                      r.repeat_interval_ms
+                        ? `${r.campaign} pays per ${fmtMs(r.repeat_interval_ms, { seconds: false })} of live time — this was the ${ordinal(Math.round(r.required_ms / r.repeat_interval_ms))} reward ${periodNoun(r.period_kind)}`
+                        : `${r.campaign} requires ${fmtMs(r.required_ms, { seconds: false })} total ${periodNoun(r.period_kind)}`
+                    }
+                  >
+                    {r.repeat_interval_ms ? `${fmtMs(r.repeat_interval_ms, { seconds: false })} ×${Math.round(r.required_ms / r.repeat_interval_ms)}` : fmtMs(r.required_ms)}
                   </td>
                   <td>
                     <Link to={`/live-rewards/payouts/${r.id}`}>v{r.version_no}</Link>
@@ -2334,7 +2361,15 @@ function RewardDetailPage() {
       <SectionNav />
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
         <Stat label="Reward day" value={d.day} sub={`${d.calendar.tz} · day starts ${d.calendar.day_start}`} />
-        <Stat label="Completed at" value={d.message.reached_at || '—'} sub={`campaign requires ${fmtMs(d.required_ms, { seconds: false })} total ${periodNoun(d.period_kind)} · verified ${fmtMs(d.verified_ms, { seconds: false })}`} />
+        <Stat
+          label="Completed at"
+          value={d.message.reached_at || '—'}
+          sub={
+            d.repeat_interval_ms
+              ? `${d.campaign} pays per ${fmtMs(d.repeat_interval_ms, { seconds: false })} of live time · this was the ${ordinal(Math.round(d.required_ms / d.repeat_interval_ms))} reward ${periodNoun(d.period_kind)} · verified ${fmtMs(d.verified_ms, { seconds: false })}`
+              : `${d.campaign} requires ${fmtMs(d.required_ms, { seconds: false })} total ${periodNoun(d.period_kind)} · verified ${fmtMs(d.verified_ms, { seconds: false })}`
+          }
+        />
         <Stat label="Added at" value={d.message.added_at || '—'} sub={d.delay_ms ? `${fmtMs(d.delay_ms)} after completion` : undefined} tone={d.delay_ms > 60_000 ? 'warn' : undefined} />
         <Stat
           label="Balance"
