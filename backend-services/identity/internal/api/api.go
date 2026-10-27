@@ -715,6 +715,12 @@ func New(d Deps) http.Handler {
 	post("/v1/admin/reward-rules/{id}/grant", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.rewardGrantEligible)))
 	get("/v1/admin/reward-grants", readLimit, h.authed(h.requirePerm("finance.manage_store", h.rewardGrantsList)))
 
+	// Promotional grants: bulk-assign frames/badges/entrances to roles for a timed window.
+	get("/v1/admin/reward-promos", readLimit, h.authed(h.requirePerm("finance.manage_store", h.adminListPromos)))
+	post("/v1/admin/reward-promos", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.adminCreatePromo)))
+	post("/v1/admin/reward-promos/{id}/grant", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.adminGrantPromo)))
+	post("/v1/admin/reward-promos/{id}/cancel", loginLimit, h.authed(h.requirePerm("finance.manage_store", h.adminCancelPromo)))
+
 	get("/v1/admin/country-rates", readLimit, h.authed(h.requirePerm("finance.manage_coin_rates", h.countryRatesList)))
 	put("/v1/admin/country-rates", loginLimit, h.authed(h.requirePerm("finance.manage_coin_rates", h.countryRatePut)))
 	del("/v1/admin/country-rates/{id}", loginLimit, h.authed(h.requirePerm("finance.manage_coin_rates", h.countryRateDelete)))

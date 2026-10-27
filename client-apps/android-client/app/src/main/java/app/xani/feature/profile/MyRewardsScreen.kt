@@ -504,8 +504,11 @@ private fun CampaignCard(copy: Copy, c: RewardCampaignStatus) {
         }
         if (c.nextAmount > 0L && c.nextThresholdMs > 0L) {
             Spacer(Modifier.height(rdp(7)))
+            // remaining_ms, not next_threshold_ms: "after {t} live" means time
+            // still to go, and the threshold is a cumulative period mark
+            // (the Nth hour), not a per-reward requirement.
             XaniText(
-                copy.t(Copy.RewardsEligibleNext, "amt" to fmtAmount(c.nextAsset, c.nextAmount), "t" to fmtShort(c.nextThresholdMs)),
+                copy.t(Copy.RewardsEligibleNext, "amt" to fmtAmount(c.nextAsset, c.nextAmount), "t" to fmtShort(c.remainingMs.coerceAtLeast(0L))),
                 Type.Micro, color = ProfileTokens.Muted, fontSizeOverride = 10.5f,
             )
         }

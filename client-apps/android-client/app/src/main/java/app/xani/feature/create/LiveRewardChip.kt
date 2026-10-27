@@ -70,10 +70,14 @@ internal fun RewardEligibilityChip(copy: Copy, el: RewardEligibility?) {
     if (!el.enabled || el.campaigns.isEmpty()) return
     val next = el.next
     val (tint, text) = when {
+        // "after {t} live" is time STILL TO GO (remaining), never the
+        // cumulative cycle mark: next_threshold_ms is "the 3rd hour of the
+        // cycle", and a host who already has 2 paid hours would read
+        // "1000 after 3h live" as a 3-hour requirement no campaign has.
         next != null -> Color(0xFF16A34A) to copy.t(Copy.RewardsEligible) + " · " + copy.t(
             Copy.RewardsEligibleNext,
             "amt" to "${next.nextAmount} ${next.nextAsset}",
-            "t" to fmtShort(next.nextThresholdMs),
+            "t" to fmtShort(next.remainingMs.coerceAtLeast(0L)),
         )
         el.campaigns.all { it.complete } -> Color(0xFF16A34A) to copy.t(Copy.RewardsEligibleDone)
         else -> {
@@ -92,8 +96,14 @@ internal fun RewardEligibilityChip(copy: Copy, el: RewardEligibility?) {
         Column(Modifier.weight(1f)) {
             XaniText(text, Type.LabelBold, color = tint, fontSizeOverride = 12f, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (next != null && next.levels.size > 1) {
+                // Each step shows the live time still to go from the verified
+                // total ("+55m → 1000  +1h 55m → 1000"), not the cumulative
+                // period mark — truthful for repeating hours and milestones
+                // alike. Paid or already-reached steps collapse to "✓ amount".
                 val ladder = next.levels.joinToString("  ") { l ->
-                    (if (l.paid) "✓ " else "") + fmtShort(l.thresholdMs) + " → " + l.amount
+                    val toGo = (l.thresholdMs - next.verifiedMs).coerceAtLeast(0L)
+                    if (l.paid || toGo == 0L) "✓ ${l.amount}"
+                    else "+" + fmtShort(toGo) + " → " + l.amount
                 }
                 XaniText(ladder, Type.Micro, color = tint.copy(alpha = 0.85f), fontSizeOverride = 10.5f, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
