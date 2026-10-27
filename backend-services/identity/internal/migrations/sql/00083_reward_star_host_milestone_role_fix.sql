@@ -17,7 +17,7 @@
 -- acts while the seeded version (…012) is still the one actively running.
 -- If an admin already superseded it (via the dashboard) before this
 -- deploys, this migration finds the seeded version no longer active and
-    10|-- does nothing, so it can never clobber a manual fix made in between.
+-- does nothing, so it can never clobber a manual fix made in between.
 -- +goose StatementBegin
 DO $$
 DECLARE
@@ -28,7 +28,7 @@ DECLARE
     new_cond JSONB := jsonb_build_object('all', jsonb_build_array(
         jsonb_build_object('type', 'USER_ROLE', 'op', 'in', 'value', jsonb_build_array('star_host')),
         jsonb_build_object('type', 'FACE_VERIFIED', 'op', 'eq', 'window', 'period', 'value', true),
-    20|        jsonb_build_object('type', 'QUALIFIED_DAYS', 'op', 'gte', 'window', 'period', 'value', 5)
+        jsonb_build_object('type', 'QUALIFIED_DAYS', 'op', 'gte', 'window', 'period', 'value', 5)
     ));
     new_types TEXT[];
 BEGIN
@@ -39,7 +39,7 @@ BEGIN
     END IF;
     IF EXISTS (SELECT 1 FROM reward_policy_versions WHERE id = new_ver) THEN
         RETURN;
-    30|    END IF;
+    END IF;
 
     SELECT COALESCE(array_agg(DISTINCT t #>> '{}'), '{}')
       INTO new_types
@@ -50,7 +50,7 @@ BEGIN
     UPDATE reward_policy_versions SET status = 'retired', effective_to = now()
      WHERE id = old_ver AND status = 'active';
 
-    40|    -- Same shape as the version it replaces, conditions corrected.
+    -- Same shape as the version it replaces, conditions corrected.
     INSERT INTO reward_policy_versions (
         id, campaign_id, version_no, status, effective_from, effective_to, activated_by, activated_at,
         change_behavior, reset_progress, eligible_roles, mode_rule, time_requirement, min_session_ms,
@@ -61,7 +61,7 @@ BEGIN
         notify_push, notify_notice, notify_live_toast, notify_title, notify_body,
         conditions, condition_types, editor_snapshot, created_by, note, created_at,
         cycle_per_host, cycle_every_days, cycle_weekdays, cycle_days_of_month, cycle_anchor, reset_to_level_no,
-    50|        rate_tiers, tiers_weekly_on, tiers_new_host_on
+        rate_tiers, tiers_weekly_on, tiers_new_host_on
     )
     SELECT
         new_ver, campaign_id, version_no + 1, 'active', now(), NULL, 0, now(),
@@ -72,7 +72,7 @@ BEGIN
         claim_days_of_month, claim_from, claim_until, claim_min, claim_max_per_request, claim_max_per_day,
         notify_push, notify_notice, notify_live_toast, notify_title, notify_body,
         new_cond, new_types, editor_snapshot, created_by,
-    60|        'Migration 00083: corrected USER_ROLE to star_host (v1 inherited host/agency by mistake from the weekly ladder seed).',
+        'Migration 00083: corrected USER_ROLE to star_host (v1 inherited host/agency by mistake from the weekly ladder seed).',
         now(),
         cycle_per_host, cycle_every_days, cycle_weekdays, cycle_days_of_month, cycle_anchor, reset_to_level_no,
         rate_tiers, tiers_weekly_on, tiers_new_host_on
@@ -83,7 +83,7 @@ BEGIN
       FROM reward_policy_levels WHERE version_id = old_ver;
 
     UPDATE reward_campaigns SET status = 'active', updated_at = now() WHERE id = camp_id;
-    70|END $$;
+END $$;
 -- +goose StatementEnd
 
 -- +goose Down
@@ -95,7 +95,7 @@ DECLARE
     new_ver BIGINT := 690000000000000014;
     new_lvl BIGINT := 690000000000000015;
 BEGIN
-    80|    IF NOT EXISTS (SELECT 1 FROM reward_policy_versions WHERE id = new_ver AND status = 'active') THEN
+    IF NOT EXISTS (SELECT 1 FROM reward_policy_versions WHERE id = new_ver AND status = 'active') THEN
         RETURN;
     END IF;
     IF EXISTS (SELECT 1 FROM reward_ledger WHERE version_id = new_ver) THEN
@@ -105,5 +105,5 @@ BEGIN
     DELETE FROM reward_policy_levels WHERE id = new_lvl AND version_id = new_ver;
     DELETE FROM reward_policy_versions WHERE id = new_ver;
     UPDATE reward_policy_versions SET status = 'active', effective_to = NULL
-    90|     WHERE id = old_ver AND status = 'retired';
+     WHERE id = old_ver AND status = 'retired';
 END $$;
