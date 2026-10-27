@@ -541,6 +541,8 @@ fun ProfileScreen(
                 onRecharge = { route = ProfileRoute.Recharge },
                 onWithdraw = { route = ProfileRoute.Withdraw },
                 onHistory = { route = ProfileRoute.Transactions },
+                onTransfer = { route = ProfileRoute.Transfer },
+                onExchange = { route = ProfileRoute.Exchange },
             )
             ProfileRoute.MyLive -> MyLiveScreen(
                 copy = copy,

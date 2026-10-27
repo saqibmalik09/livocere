@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import app.xani.core.net.LiveFeed
 import app.xani.core.net.RewardAmounts
 import app.xani.core.net.RewardCalendar
+import app.xani.core.net.RewardCampaignStatus
 import app.xani.core.net.RewardClaimable
 import app.xani.core.net.RewardDayGroup
 import app.xani.core.net.RewardDetail
@@ -46,6 +47,9 @@ import app.xani.core.net.RewardLedger
 import app.xani.core.net.RewardSummary
 import app.xani.core.net.Xani
 import app.xani.feature.call.LiveSession
+import app.xani.feature.create.conditionSummary
+import app.xani.feature.create.fmtShort
+import app.xani.feature.create.roleMatches
 import app.xani.i18n.Copy
 import app.xani.ui.components.Spinner
 import app.xani.ui.components.XaniText
@@ -69,7 +73,10 @@ import java.util.UUID
  * same ledger row support reads, so what the host sees here is final.
  */
 @Composable
-internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
+internal fun MyRewardsScreen(
+    copy: Copy,
+    onBack: () -> Unit,
+) {
     // Two programs share this screen: live-time rewards and creator (post
     // gift) rewards. The switch below flips panes; the live half is untouched.
     var mode by remember { mutableStateOf("live") }
@@ -90,6 +97,10 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
     var key by remember { mutableIntStateOf(0) }
     var detailId by remember { mutableStateOf(0L) }
     var toast by remember { mutableStateOf("") }
+    // The running campaigns and where this host stands on each: criteria
+    // reached vs remaining, straight from the same projection the live HUD
+    // reads — never computed on the phone.
+    var campaigns by remember { mutableStateOf<List<RewardCampaignStatus>>(emptyList()) }
 
     // One coroutine per (range, filter, refresh): header and first page together.
     LaunchedEffect(range, filter, key) {
@@ -154,6 +165,14 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
         if (toast.isEmpty()) return@LaunchedEffect
         delay(3_500)
         toast = ""
+    }
+    // Campaign standing refreshes with the same key the ledger uses, so a
+    // reward landing updates the criteria list too. Only campaigns whose
+    // role rules match this account are kept — someone else's campaign
+    // shown as "not eligible" reads as a problem, not information.
+    LaunchedEffect(key) {
+        val r = Xani.rewards.eligibility(role = "host", mode = "video")
+        r.value?.let { campaigns = it.campaigns.filter { c -> c.roleMatches() } }
     }
 
     var moreKey by remember { mutableIntStateOf(0) }
@@ -287,6 +306,16 @@ internal fun MyRewardsScreen(copy: Copy, onBack: () -> Unit) {
                                 onError = { error = it },
                             )
                         }
+                    }
+                }
+                if (campaigns.isNotEmpty()) {
+                    item(key = "campaigns-h") {
+                        Spacer(Modifier.height(rdp(18)))
+                        XaniText(copy.t(Copy.RewardsCampaigns), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 15f, modifier = Modifier.padding(start = rdp(4)))
+                        Spacer(Modifier.height(rdp(8)))
+                    }
+                    campaigns.forEach { c ->
+                        item(key = "camp-${c.campaignId}") { CampaignCard(copy, c) }
                     }
                 }
                 if (error.isNotEmpty()) {
@@ -435,6 +464,50 @@ private fun HeroCard(copy: Copy, summary: RewardSummary, enabled: Boolean) {
         if (sub.isNotEmpty()) {
             Spacer(Modifier.height(rdp(6)))
             XaniText(sub.joinToString(" · "), Type.Micro, color = Color.White.copy(alpha = 0.85f), fontSizeOverride = 11f, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/**
+ * One campaign and where the host stands: an Eligible / In progress pill,
+ * each criterion marked reached (green) or still remaining (amber) with the
+ * server's required-vs-actual, then what it pays next. All figures are the
+ * server's own projection — the same one the live HUD explains.
+ */
+@Composable
+private fun CampaignCard(copy: Copy, c: RewardCampaignStatus) {
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = rdp(6)).clip(RoundedCornerShape(rdp(14)))
+            .background(ProfileTokens.Bg2).padding(horizontal = rdp(14), vertical = rdp(12)),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            XaniText(c.campaign, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 13.5f, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(rdp(8)))
+            val (bg, fg, label) =
+                if (c.eligible) Triple(Color(0x1416A34A), Color(0xFF15803D), Copy.RewardsCampaignEligible)
+                else Triple(Color(0x14F59E0B), Color(0xFFB45309), Copy.RewardsCampaignProgress)
+            Box(Modifier.clip(RoundedCornerShape(rdp(8))).background(bg).padding(horizontal = rdp(7), vertical = rdp(2))) {
+                XaniText(copy.t(label), Type.Micro, color = fg, fontSizeOverride = 10f)
+            }
+        }
+        c.conditions.forEach { cond ->
+            Spacer(Modifier.height(rdp(5)))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(rdp(6)).clip(CircleShape).background(if (cond.pass) Color(0xFF16A34A) else Color(0xFFD97706)))
+                Spacer(Modifier.width(rdp(8)))
+                XaniText(
+                    conditionSummary(cond), Type.Caption,
+                    color = if (cond.pass) ProfileTokens.Sub else Color(0xFFB45309),
+                    fontSizeOverride = 11.5f, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (c.nextAmount > 0L && c.nextThresholdMs > 0L) {
+            Spacer(Modifier.height(rdp(7)))
+            XaniText(
+                copy.t(Copy.RewardsEligibleNext, "amt" to fmtAmount(c.nextAsset, c.nextAmount), "t" to fmtShort(c.nextThresholdMs)),
+                Type.Micro, color = ProfileTokens.Muted, fontSizeOverride = 10.5f,
+            )
         }
     }
 }

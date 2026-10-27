@@ -78,7 +78,8 @@ internal fun RewardEligibilityChip(copy: Copy, el: RewardEligibility?) {
         el.campaigns.all { it.complete } -> Color(0xFF16A34A) to copy.t(Copy.RewardsEligibleDone)
         else -> {
             val bad = whyNotCampaign(el)
-            Color(0xFFD97706) to copy.t(Copy.RewardsNotEligible) + " · " + notEligibleWhy(copy, bad)
+            val policy = bad?.let { qualifiedDaysPolicy(copy, it) }
+            Color(0xFFD97706) to (policy ?: (copy.t(Copy.RewardsNotEligible) + " · " + notEligibleWhy(copy, bad)))
         }
     }
     Row(
@@ -112,6 +113,7 @@ internal fun rewardHudText(copy: Copy, el: RewardEligibility?, verifiedMs: Long)
         // Nothing to earn right now: say why (cap reached, level not unlocked,
         // group off, …) instead of going silent — the host asked the screen.
         val bad = whyNotCampaign(el) ?: return null
+        qualifiedDaysPolicy(copy, bad)?.let { return it }
         return copy.t(Copy.RewardsNotEligible) + " · " + notEligibleWhy(copy, bad)
     }
     val amt = "${next.nextAmount} ${next.nextAsset}"
@@ -125,6 +127,15 @@ internal fun rewardHudText(copy: Copy, el: RewardEligibility?, verifiedMs: Long)
 }
 
 /**
+ * This campaign's role rules fit the account: neither the server reason nor
+ * a failing USER_ROLE/LIVE_ROLE leaf says "wrong role". Shared by the chip's
+ * campaign picker and My Rewards' campaign list — a Star-host-only campaign
+ * on a plain host account is noise, not status.
+ */
+internal fun RewardCampaignStatus.roleMatches(): Boolean =
+    reason != "USER_ROLE" && conditions.none { !it.pass && (it.type == "USER_ROLE" || it.type == "LIVE_ROLE") }
+
+/**
  * The ineligible campaign this user actually belongs to. Campaigns are
  * independent (a Star host and a Host/Agency account can each run their own),
  * so when several are ineligible the one worth explaining is the one whose
@@ -135,10 +146,7 @@ internal fun rewardHudText(copy: Copy, el: RewardEligibility?, verifiedMs: Long)
  */
 private fun whyNotCampaign(el: RewardEligibility): RewardCampaignStatus? {
     val bad = el.campaigns.filter { !it.eligible }
-    return bad.firstOrNull { c ->
-        c.reason != "USER_ROLE" &&
-            c.conditions.none { !it.pass && (it.type == "USER_ROLE" || it.type == "LIVE_ROLE") }
-    } ?: bad.firstOrNull()
+    return bad.firstOrNull { it.roleMatches() } ?: bad.firstOrNull()
 }
 
 /** The campaign is held back only by the FACE_VERIFIED rule (server reason or the failed leaf). */
@@ -220,13 +228,32 @@ internal fun RewardToastView(copy: Copy, t: RewardToast, modifier: Modifier = Mo
     }
 }
 
+/**
+ * "Valid days" campaigns (QUALIFIED_DAYS): while the cycle is open the rule
+ * itself is the whole message — go live {target} a day, {need} valid days,
+ * then the reward. No live counters here on purpose: the day tally and
+ * today's hours refresh too slowly to show truthfully in real time, and a
+ * number that lags behind the clock reads as broken, not merely stale.
+ * Null unless QUALIFIED_DAYS is the only thing holding the campaign back,
+ * so every other reason keeps its existing "Not eligible" message.
+ */
+private fun qualifiedDaysPolicy(copy: Copy, c: RewardCampaignStatus): String? {
+    val failed = c.conditions.firstOrNull { !it.pass } ?: return null
+    if (failed.type != "QUALIFIED_DAYS") return null
+    val need = failed.required.toIntOrNull() ?: return null
+    val target = c.levels.firstOrNull()?.thresholdMs?.takeIf { it > 0L } ?: return null
+    val base = copy.t(Copy.RewardsQualifyingPolicy, "target" to fmtShort(target), "need" to need.toString())
+    if (c.nextAmount <= 0L) return base
+    return base + " · " + copy.t(Copy.RewardsQualifyingReward, "amt" to "${c.nextAmount} ${c.nextAsset}")
+}
+
 /** Prefer the first failed condition (type + required vs actual); else the reason code. */
 private fun notEligibleWhy(copy: Copy, c: RewardCampaignStatus?): String {
     c ?: return copy.t(Copy.RewardsNotEligibleNone)
     val failed = c.conditions.firstOrNull { !it.pass }
     if (failed != null) {
         if (failed.type == "FACE_VERIFIED") return copy.t(Copy.RewardsNotEligibleFace)
-        return copy.t(Copy.RewardsNotEligibleNeed, "which" to failedConditionWhich(failed))
+        return copy.t(Copy.RewardsNotEligibleNeed, "which" to conditionSummary(failed))
     }
     return when (c.reason) {
         "ROLE_NOT_ALLOWED", "MODE_NOT_ALLOWED" -> copy.t(Copy.RewardsNotEligibleRole)
@@ -254,8 +281,12 @@ private fun notEligibleWhy(copy: Copy, c: RewardCampaignStatus?): String {
     }
 }
 
-/** "platform role host (yours: moderator)" — short enough for the chip. */
-private fun failedConditionWhich(c: RewardCondition): String {
+/**
+ * "platform role host (yours: moderator)" — one condition as a short line.
+ * Also used by My Rewards' campaign list, where a passed condition renders
+ * as just "label value" (the "yours:" part is dropped when they match).
+ */
+internal fun conditionSummary(c: RewardCondition): String {
     val need = prettyVal(c.required)
     val have = prettyVal(c.actual)
     val label = when (c.type) {
