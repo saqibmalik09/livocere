@@ -18,6 +18,9 @@
 -- If an admin already superseded it (via the dashboard) before this
 -- deploys, this migration finds the seeded version no longer active and
 -- does nothing, so it can never clobber a manual fix made in between.
+--
+-- version_no is MAX(existing)+1 (not old+1): an admin draft or edit may
+-- already hold old.version_no+1 under a different id.
 -- +goose StatementBegin
 DO $$
 DECLARE
@@ -25,6 +28,7 @@ DECLARE
     old_ver  BIGINT := 690000000000000012;
     new_ver  BIGINT := 690000000000000014;
     new_lvl  BIGINT := 690000000000000015;
+    next_no  INTEGER;
     new_cond JSONB := jsonb_build_object('all', jsonb_build_array(
         jsonb_build_object('type', 'USER_ROLE', 'op', 'in', 'value', jsonb_build_array('star_host')),
         jsonb_build_object('type', 'FACE_VERIFIED', 'op', 'eq', 'window', 'period', 'value', true),
@@ -40,6 +44,11 @@ BEGIN
     IF EXISTS (SELECT 1 FROM reward_policy_versions WHERE id = new_ver) THEN
         RETURN;
     END IF;
+
+    SELECT COALESCE(MAX(version_no), 0) + 1
+      INTO next_no
+      FROM reward_policy_versions
+     WHERE campaign_id = camp_id;
 
     SELECT COALESCE(array_agg(DISTINCT t #>> '{}'), '{}')
       INTO new_types
@@ -64,7 +73,7 @@ BEGIN
         rate_tiers, tiers_weekly_on, tiers_new_host_on
     )
     SELECT
-        new_ver, campaign_id, version_no + 1, 'active', now(), NULL, 0, now(),
+        new_ver, campaign_id, next_no, 'active', now(), NULL, 0, now(),
         'immediate', reset_progress, eligible_roles, mode_rule, time_requirement, min_session_ms,
         period_kind, rolling_days, include_historical, reward_mode, repeat_interval_ms, repeat_asset,
         repeat_amount, repeat_amount_cohost, max_total, max_per_day, max_per_week, max_per_month,
@@ -89,6 +98,7 @@ END $$;
 -- +goose Down
 -- Only unwind while the corrected version never paid anything and is still
 -- the active one — otherwise leave it: a real correction stands.
+-- +goose StatementBegin
 DO $$
 DECLARE
     old_ver BIGINT := 690000000000000012;
@@ -107,3 +117,4 @@ BEGIN
     UPDATE reward_policy_versions SET status = 'active', effective_to = NULL
      WHERE id = old_ver AND status = 'retired';
 END $$;
+-- +goose StatementEnd
