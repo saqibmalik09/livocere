@@ -415,9 +415,10 @@ func validateRateTiers(v *store.RewardVersion, max int) ([]RateTier, error) {
 			return nil, verr(field(i, "max_hours_per_day"), "max paid hours per day are 0..24")
 		}
 	}
-	if weekly == 0 {
-		return nil, verr("rate_tiers", "add at least one weekly level (a new-host level alone pays nobody after the first days)")
-	}
+	// A ladder with only a new-host level is allowed: it pays during the
+	// new-signup window and blocks hours with RATE_NOT_UNLOCKED afterwards —
+	// the intended shape for a campaign aimed only at brand-new hosts
+	// (typically scoped with USER_ROLE_DAYS / ACCOUNT_AGE conditions).
 	sort.SliceStable(tiers, func(i, j int) bool {
 		if tiers[i].Kind != tiers[j].Kind {
 			return tiers[i].Kind == TierWeekly

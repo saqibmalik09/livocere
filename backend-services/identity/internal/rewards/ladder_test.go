@@ -207,7 +207,6 @@ func TestValidateRateTiers(t *testing.T) {
 	bad := map[string]string{
 		"duplicate threshold": `[{"kind":"weekly","min_received":0,"amount":1,"asset":"coins"},{"kind":"weekly","min_received":0,"amount":2,"asset":"coins"}]`,
 		"two new-host levels": `[{"kind":"weekly","min_received":0,"amount":1,"asset":"coins"},{"kind":"new_host","new_host_days":3,"amount":2,"asset":"coins"},{"kind":"new_host","new_host_days":4,"amount":2,"asset":"coins"}]`,
-		"new host alone":      `[{"kind":"new_host","new_host_days":3,"amount":2,"asset":"coins"}]`,
 		"zero amount":         `[{"kind":"weekly","min_received":0,"amount":0,"asset":"coins"}]`,
 		"unknown asset":       `[{"kind":"weekly","min_received":0,"amount":1,"asset":"gold"}]`,
 		"unknown kind":        `[{"kind":"monthly","min_received":0,"amount":1,"asset":"coins"}]`,
@@ -221,6 +220,29 @@ func TestValidateRateTiers(t *testing.T) {
 			t.Fatalf("%s: expected a validation error", name)
 		}
 	}
+	// A new-host-only ladder is allowed: it pays inside the new-signup
+	// window and resolves no tier afterwards (RATE_NOT_UNLOCKED) — the shape
+	// of a campaign aimed only at brand-new hosts.
+	nh := base(`[{"kind":"new_host","new_host_days":3,"amount":2,"asset":"coins"}]`)
+	nh.TiersWeeklyOn, nh.TiersNewHostOn = true, true
+	if err := s.Validate(&nh); err != nil {
+		t.Fatalf("new host alone: %v", err)
+	}
+	tiers, _ = parseRateTiers(nh.RateTiers)
+	if len(tiers) != 1 || tiers[0].Kind != TierNewHost || tiers[0].NewHostDays != 3 {
+		t.Fatalf("new host alone stored %+v", tiers)
+	}
+	p, err := newPolicy(nh, store.RewardCampaign{Status: "active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr := p.resolveRateTier(0, 2*24*time.Hour); !tr.OK || !tr.NewHost || tr.Tier.Amount != 2 {
+		t.Fatalf("inside window: %+v", tr)
+	}
+	if tr := p.resolveRateTier(1_000_000, 10*24*time.Hour); tr.OK || tr.Off || tr.Next != nil {
+		t.Fatalf("after window nothing unlocks: %+v", tr)
+	}
+
 	// A ladder needs a calendar period (the week it measures gifts in).
 	v = base(seedLadder)
 	v.PeriodKind, v.CycleWeekdays = PeriodLifetime, nil
