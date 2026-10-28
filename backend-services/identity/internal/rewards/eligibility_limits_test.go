@@ -1,0 +1,96 @@
+package rewards
+
+import (
+	"testing"
+	"time"
+
+	"xani.dev/identity/internal/store"
+)
+
+func limitPolicy(maxTotal, maxPerDay int, minIntervalMs int64) *Policy {
+	return &Policy{RewardVersion: store.RewardVersion{MaxTotal: maxTotal, MaxPerDay: maxPerDay, MinIntervalMs: minIntervalMs}}
+}
+
+// HUD projection must refuse the same way issue() would: at a used-up
+// version cap the chip is ineligible and must not tease a next payout.
+func TestApplyVersionLimitsMaxTotal(t *testing.T) {
+	v := limitPolicy(2, 0, 0)
+	view := &CampaignView{Eligible: true, Count: 2, NextMs: 3_600_000, RemainingMs: 600_000, NextAmount: 1000, NextAsset: AssetCoins, NextDueAt: time.Now()}
+	applyVersionLimits(v, view, time.Now())
+	if view.Eligible || view.Reason != ReasonMaxTotal {
+		t.Fatalf("eligible=%v reason=%q", view.Eligible, view.Reason)
+	}
+	if view.NextMs != 0 || view.NextAmount != 0 || view.NextAsset != "" || !view.NextDueAt.IsZero() {
+		t.Fatalf("next tease must clear at max_total: %+v", view)
+	}
+}
+
+func TestApplyVersionLimitsMaxPerDayKeepsNext(t *testing.T) {
+	v := limitPolicy(0, 2, 0)
+	view := &CampaignView{Eligible: true, DayCount: 2, NextMs: 3_600_000, RemainingMs: 0, NextAmount: 500, NextAsset: AssetCoins, NextDueAt: time.Now()}
+	applyVersionLimits(v, view, time.Now())
+	if view.Eligible || view.Reason != ReasonMaxPerDay {
+		t.Fatalf("eligible=%v reason=%q", view.Eligible, view.Reason)
+	}
+	// Day cap is temporary — keep the amount so the host sees what resumes tomorrow.
+	if view.NextAmount != 500 || view.NextMs != 3_600_000 || !view.NextDueAt.IsZero() {
+		t.Fatalf("day cap should clear due only: %+v", view)
+	}
+}
+
+func TestApplyVersionLimitsMinInterval(t *testing.T) {
+	v := limitPolicy(0, 0, 60_000)
+	last := time.Now().Add(-10 * time.Second)
+	view := &CampaignView{Eligible: true, LastRewardAt: &last, NextAmount: 100}
+	applyVersionLimits(v, view, time.Now())
+	if view.Eligible || view.Reason != ReasonMinInterval {
+		t.Fatalf("eligible=%v reason=%q", view.Eligible, view.Reason)
+	}
+}
+
+func TestApplyVersionLimitsNoopWhenAlreadyIneligible(t *testing.T) {
+	v := limitPolicy(1, 0, 0)
+	view := &CampaignView{Eligible: false, Reason: ReasonUserRole, Count: 5, NextAmount: 100}
+	applyVersionLimits(v, view, time.Now())
+	if view.Reason != ReasonUserRole || view.NextAmount != 100 {
+		t.Fatalf("must not overwrite a prior fail: %+v", view)
+	}
+}
+
+func TestClampCampaignCap(t *testing.T) {
+	cs := CampaignStatus{Eligible: true, MaxTotal: 3, Count: 3, NextMs: 1, RemainingMs: 1, NextAmount: 50, NextAsset: AssetCoins}
+	due := time.Now()
+	cs.NextDueAt = &due
+	clampCampaignCap(&cs)
+	if cs.Eligible || cs.Reason != ReasonMaxTotal || cs.NextMs != 0 || cs.NextAmount != 0 || cs.NextDueAt != nil {
+		t.Fatalf("%+v", cs)
+	}
+	// Below the cap: untouched.
+	ok := CampaignStatus{Eligible: true, MaxTotal: 3, Count: 2, NextAmount: 50}
+	clampCampaignCap(&ok)
+	if !ok.Eligible || ok.NextAmount != 50 {
+		t.Fatalf("%+v", ok)
+	}
+}
+
+// Member /me must not mix another platform role's campaign into the list.
+func TestMemberFacingCampaignsDropsUserRole(t *testing.T) {
+	in := []CampaignStatus{
+		{CampaignID: 1, Campaign: "Star", Reason: ReasonUserRole, Conditions: []LeafState{{Type: CondUserRole, Pass: false}}},
+		{CampaignID: 2, Campaign: "Host", Eligible: true, Conditions: []LeafState{{Type: CondUserRole, Pass: true}}},
+		{CampaignID: 3, Campaign: "Days", Eligible: false, Reason: ReasonQualifiedDaysNotMet, Conditions: []LeafState{
+			{Type: CondUserRole, Pass: true},
+			{Type: CondQualifiedDays, Pass: false},
+		}},
+		{CampaignID: 4, Campaign: "Cohost seat", Eligible: false, Reason: ReasonRoleNotAllowed, Conditions: []LeafState{{Type: CondLiveRole, Pass: false}}},
+	}
+	out := MemberFacingCampaigns(in)
+	if len(out) != 3 {
+		t.Fatalf("got %d campaigns: %+v", len(out), out)
+	}
+	for _, c := range out {
+		if c.CampaignID == 1 {
+			t.Fatal("USER_ROLE mismatch must be omitted")
+		}
+	}
+}

@@ -145,11 +145,15 @@ func (h *handlers) myRewardEligibility(w http.ResponseWriter, r *http.Request, p
 	}
 	// Live users read the stored snapshot (primary-key probes, no
 	// re-evaluation on the request path); the pre-live sheet dry-runs.
+	// Stale snapshots fall back to a dry-run inside UserProgress so the
+	// chip matches the dashboard. Member response drops USER_ROLE-
+	// mismatched campaigns — another role's card is noise, not status.
 	el, err := h.rewards.UserProgress(r.Context(), p.UserID, time.Now(), role, mode)
 	if err != nil {
 		rewardErr(w, err)
 		return
 	}
+	el.Campaigns = rewards.MemberFacingCampaigns(el.Campaigns)
 	el.Calendar = h.rewards.CalendarInfo(time.Now())
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"eligibility": el, "enabled": h.rewards.Enabled()})
 }

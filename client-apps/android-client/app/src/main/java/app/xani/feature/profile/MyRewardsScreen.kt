@@ -49,6 +49,7 @@ import app.xani.core.net.Xani
 import app.xani.feature.call.LiveSession
 import app.xani.feature.create.conditionSummary
 import app.xani.feature.create.fmtShort
+import app.xani.feature.create.notEligibleWhy
 import app.xani.feature.create.roleMatches
 import app.xani.i18n.Copy
 import app.xani.ui.components.Spinner
@@ -469,10 +470,10 @@ private fun HeroCard(copy: Copy, summary: RewardSummary, enabled: Boolean) {
 }
 
 /**
- * One campaign and where the host stands: an Eligible / In progress pill,
- * each criterion marked reached (green) or still remaining (amber) with the
- * server's required-vs-actual, then what it pays next. All figures are the
- * server's own projection — the same one the live HUD explains.
+ * One campaign and where the host stands — same standing the dashboard
+ * shows: Eligible / In progress from server [eligible], each condition
+ * leaf, period cap used/max, why-not from server [reason], next payout
+ * only when the server still projects one. No client policy math.
  */
 @Composable
 private fun CampaignCard(copy: Copy, c: RewardCampaignStatus) {
@@ -490,6 +491,17 @@ private fun CampaignCard(copy: Copy, c: RewardCampaignStatus) {
                 XaniText(copy.t(label), Type.Micro, color = fg, fontSizeOverride = 10f)
             }
         }
+        if (!c.eligible) {
+            Spacer(Modifier.height(rdp(5)))
+            XaniText(notEligibleWhy(copy, c), Type.Caption, color = Color(0xFFB45309), fontSizeOverride = 11.5f, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (c.maxTotal > 0) {
+            Spacer(Modifier.height(rdp(4)))
+            XaniText(
+                "${c.rewardsInPeriod}/${c.maxTotal}",
+                Type.Micro, color = ProfileTokens.Muted, fontSizeOverride = 10.5f,
+            )
+        }
         c.conditions.forEach { cond ->
             Spacer(Modifier.height(rdp(5)))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -502,11 +514,10 @@ private fun CampaignCard(copy: Copy, c: RewardCampaignStatus) {
                 )
             }
         }
-        if (c.nextAmount > 0L && c.nextThresholdMs > 0L) {
+        // Only tease a next payout when the server still says this campaign
+        // can pay (eligible + a remaining threshold) — never after a cap.
+        if (c.eligible && c.nextAmount > 0L && c.nextThresholdMs > 0L) {
             Spacer(Modifier.height(rdp(7)))
-            // remaining_ms, not next_threshold_ms: "after {t} live" means time
-            // still to go, and the threshold is a cumulative period mark
-            // (the Nth hour), not a per-reward requirement.
             XaniText(
                 copy.t(Copy.RewardsEligibleNext, "amt" to fmtAmount(c.nextAsset, c.nextAmount), "t" to fmtShort(c.remainingMs.coerceAtLeast(0L))),
                 Type.Micro, color = ProfileTokens.Muted, fontSizeOverride = 10.5f,

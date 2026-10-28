@@ -55,6 +55,13 @@ type CampaignView struct {
 	// repeating reward); CapToday the tier's cap when a ladder applies.
 	DayCount  int
 	DayAmount int64
+	// WeekCount / MonthCount / LastRewardAt: progress counters the HUD needs
+	// so version caps (max per week/month, min interval) show the same
+	// "not eligible" the issue path would refuse — never a teaser payout
+	// that cannot pay.
+	WeekCount    int
+	MonthCount   int
+	LastRewardAt *time.Time
 	// Ladder is the resolved gift-level tier for the next hour (nil = no ladder).
 	Ladder *TierResolution
 	// Received coins in the period and account age, the ladder's inputs.
@@ -436,9 +443,19 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 	}
 	view.Count = prog.TotalCount
 	view.Consumed = consumedNow
-	// Day counter as the HUD will see it: rolled to today when stale.
-	if prog.DayKey != nil && livetime.DayFromDate(*prog.DayKey) == cal.DayOf(at) {
+	view.LastRewardAt = prog.LastRewardAt
+	// Day/week/month counters as the HUD will see them: only today's
+	// (this week's / month's) figures count — a stale key means zero, same
+	// as the roll under the issue lock.
+	today := cal.DayOf(at)
+	if prog.DayKey != nil && livetime.DayFromDate(*prog.DayKey) == today {
 		view.DayCount, view.DayAmount = prog.DayCount, prog.DayAmount
+	}
+	if prog.WeekKey != nil && livetime.DayFromDate(*prog.WeekKey) == cal.WeekOf(today) {
+		view.WeekCount = prog.WeekCount
+	}
+	if prog.MonthKey != nil && livetime.DayFromDate(*prog.MonthKey) == livetime.MonthOf(today) {
+		view.MonthCount = prog.MonthCount
 	}
 	// Legacy periods have no "next" reward: nothing new mints there, so
 	// projecting a next threshold would schedule wake-ups that can never pay.
@@ -457,6 +474,7 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 	}
 	view.Eligible, view.Reason, view.Trail = s.eligibleNow(ctx, snap, cs, v, t.per, ver, role, mode, live, view.NextMs, at)
 	s.applyLadder(ctx, cs, v, t.per, role, at, view)
+	applyVersionLimits(v, view, at)
 	var due *time.Time
 	if !view.NextDueAt.IsZero() {
 		d := view.NextDueAt
@@ -630,11 +648,19 @@ func (s *Service) dryRunView(ctx context.Context, snap *TimeSnapshot, cs *Condit
 	}
 	if ps, err := s.st.RewardProgressForUser(ctx, snap.UserID); err == nil {
 		today := cs.cal.DayOf(at)
+		week, month := cs.cal.WeekOf(today), livetime.MonthOf(today)
 		for _, p := range ps {
 			if p.CampaignID == v.CampaignID && p.PeriodKey == per.Key {
 				view.Count = p.TotalCount
+				view.LastRewardAt = p.LastRewardAt
 				if p.DayKey != nil && livetime.DayFromDate(*p.DayKey) == today {
 					view.DayCount, view.DayAmount = p.DayCount, p.DayAmount
+				}
+				if p.WeekKey != nil && livetime.DayFromDate(*p.WeekKey) == week {
+					view.WeekCount = p.WeekCount
+				}
+				if p.MonthKey != nil && livetime.DayFromDate(*p.MonthKey) == month {
+					view.MonthCount = p.MonthCount
 				}
 			}
 		}
@@ -642,7 +668,45 @@ func (s *Service) dryRunView(ctx context.Context, snap *TimeSnapshot, cs *Condit
 	live := snap.Open != nil
 	view.Eligible, view.Reason, view.Trail = s.eligibleNow(ctx, snap, cs, v, per, ver, role, mode, live, view.NextMs, at)
 	s.applyLadder(ctx, cs, v, per, role, at, view)
+	applyVersionLimits(v, view, at)
 	return view, nil
+}
+
+// applyVersionLimits mirrors the version-wide cap checks in issue() for the
+// HUD and pre-live sheet. Caps refuse money only in issue(); this makes the
+// projection say the same thing first so the app never teases a payout that
+// will be blocked. Pure on the view — no DB, no ledger writes.
+func applyVersionLimits(v *Policy, view *CampaignView, at time.Time) {
+	if v == nil || !view.Eligible {
+		return
+	}
+	switch {
+	case v.MaxTotal > 0 && view.Count >= v.MaxTotal:
+		view.Eligible, view.Reason = false, ReasonMaxTotal
+		clearNextPayout(view)
+	case v.MaxPerDay > 0 && view.DayCount >= v.MaxPerDay:
+		view.Eligible, view.Reason = false, ReasonMaxPerDay
+		view.NextDueAt = time.Time{}
+	case v.MaxPerWeek > 0 && view.WeekCount >= v.MaxPerWeek:
+		view.Eligible, view.Reason = false, ReasonMaxPerWeek
+		view.NextDueAt = time.Time{}
+	case v.MaxPerMonth > 0 && view.MonthCount >= v.MaxPerMonth:
+		view.Eligible, view.Reason = false, ReasonMaxPerMonth
+		view.NextDueAt = time.Time{}
+	case v.MinIntervalMs > 0 && view.LastRewardAt != nil:
+		if nxt := view.LastRewardAt.Add(time.Duration(v.MinIntervalMs) * time.Millisecond); nxt.After(at) {
+			view.Eligible, view.Reason = false, ReasonMinInterval
+			view.NextDueAt = time.Time{}
+		}
+	}
+}
+
+// clearNextPayout drops the "next reward" tease when the period cap is used
+// up — nothing left to earn until the next period.
+func clearNextPayout(view *CampaignView) {
+	view.NextMs, view.RemainingMs, view.NextAmount = 0, 0, 0
+	view.NextAsset = ""
+	view.NextDueAt = time.Time{}
 }
 
 type outcomeKind int

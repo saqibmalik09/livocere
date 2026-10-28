@@ -81,8 +81,12 @@ internal fun RewardEligibilityChip(copy: Copy, el: RewardEligibility?) {
         )
         el.campaigns.all { it.complete } -> Color(0xFF16A34A) to copy.t(Copy.RewardsEligibleDone)
         else -> {
+            // Server reason wins: caps / face / role from the projection.
+            // QUALIFIED_DAYS alone may use the short policy line (no live counters).
             val bad = whyNotCampaign(el)
-            val policy = bad?.let { qualifiedDaysPolicy(copy, it) }
+            val limitOrFace = bad != null && (bad.reason.startsWith("MAX_") || bad.reason.startsWith("LEVEL_MAX_") ||
+                bad.reason == "MIN_INTERVAL" || bad.reason == "TIER_MAX_HOURS" || bad.reason == "FACE_NOT_VERIFIED")
+            val policy = if (limitOrFace) null else bad?.let { qualifiedDaysPolicy(copy, it) }
             Color(0xFFD97706) to (policy ?: (copy.t(Copy.RewardsNotEligible) + " · " + notEligibleWhy(copy, bad)))
         }
     }
@@ -122,8 +126,11 @@ internal fun rewardHudText(copy: Copy, el: RewardEligibility?, verifiedMs: Long)
         faceBlockedHudText(copy, el, verifiedMs)?.let { return it }
         // Nothing to earn right now: say why (cap reached, level not unlocked,
         // group off, …) instead of going silent — the host asked the screen.
+        // Server cap/face reasons win over the QUALIFIED_DAYS policy short-form.
         val bad = whyNotCampaign(el) ?: return null
-        qualifiedDaysPolicy(copy, bad)?.let { return it }
+        val limitOrFace = bad.reason.startsWith("MAX_") || bad.reason.startsWith("LEVEL_MAX_") ||
+            bad.reason == "MIN_INTERVAL" || bad.reason == "TIER_MAX_HOURS" || bad.reason == "FACE_NOT_VERIFIED"
+        if (!limitOrFace) qualifiedDaysPolicy(copy, bad)?.let { return it }
         return copy.t(Copy.RewardsNotEligible) + " · " + notEligibleWhy(copy, bad)
     }
     val amt = "${next.nextAmount} ${next.nextAsset}"
@@ -257,9 +264,19 @@ private fun qualifiedDaysPolicy(copy: Copy, c: RewardCampaignStatus): String? {
     return base + " · " + copy.t(Copy.RewardsQualifyingReward, "amt" to "${c.nextAmount} ${c.nextAsset}")
 }
 
-/** Prefer the first failed condition (type + required vs actual); else the reason code. */
-private fun notEligibleWhy(copy: Copy, c: RewardCampaignStatus?): String {
+/**
+ * Server standing → one short line. Caps and face are taken from [reason]
+ * first so a used-up max_total is never hidden behind a soft condition leaf;
+ * everything else prefers the first failed condition (required vs actual).
+ */
+internal fun notEligibleWhy(copy: Copy, c: RewardCampaignStatus?): String {
     c ?: return copy.t(Copy.RewardsNotEligibleNone)
+    when (c.reason) {
+        "MAX_TOTAL", "MAX_PER_DAY", "MAX_PER_WEEK", "MAX_PER_MONTH", "MIN_INTERVAL",
+        "TIER_MAX_HOURS", "LEVEL_MAX_TOTAL", "LEVEL_MAX_PER_DAY", "LEVEL_MAX_PER_WEEK", "LEVEL_MAX_PER_MONTH",
+        -> return copy.t(Copy.RewardsNotEligibleLimit)
+        "FACE_NOT_VERIFIED" -> return copy.t(Copy.RewardsNotEligibleFace)
+    }
     val failed = c.conditions.firstOrNull { !it.pass }
     if (failed != null) {
         if (failed.type == "FACE_VERIFIED") return copy.t(Copy.RewardsNotEligibleFace)
@@ -267,12 +284,8 @@ private fun notEligibleWhy(copy: Copy, c: RewardCampaignStatus?): String {
     }
     return when (c.reason) {
         "ROLE_NOT_ALLOWED", "MODE_NOT_ALLOWED" -> copy.t(Copy.RewardsNotEligibleRole)
-        "FACE_NOT_VERIFIED" -> copy.t(Copy.RewardsNotEligibleFace)
         "USER_ROLE" -> copy.t(Copy.RewardsNotEligibleNeed, "which" to "platform role")
         "TIME_NOT_REACHED" -> copy.t(Copy.RewardsNotEligibleTime, "t" to fmtShort(c.remainingMs.coerceAtLeast(0L)))
-        "MAX_TOTAL", "MAX_PER_DAY", "MAX_PER_WEEK", "MAX_PER_MONTH", "MIN_INTERVAL",
-        "TIER_MAX_HOURS", "LEVEL_MAX_TOTAL", "LEVEL_MAX_PER_DAY", "LEVEL_MAX_PER_WEEK", "LEVEL_MAX_PER_MONTH",
-        -> copy.t(Copy.RewardsNotEligibleLimit)
         // Gift-level ladder: no tier reached yet / the paying group is off.
         "RATE_NOT_UNLOCKED" -> copy.t(Copy.RewardsNotEligibleUnlock)
         "LADDER_OFF" -> copy.t(Copy.RewardsNotEligibleOff)

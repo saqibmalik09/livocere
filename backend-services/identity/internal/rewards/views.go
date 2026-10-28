@@ -523,11 +523,11 @@ func (s *Service) UserEligibilityAs(ctx context.Context, userID int64, now time.
 
 // UserProgress is the HUD read. For a live user it returns the stored
 // snapshots — one primary-key probe per active campaign on reward_progress,
-// written by the last evaluation — and never re-evaluates on the request
-// path. A snapshot older than reward.progress_stale_sec is returned as is,
-// flagged stale, and one coalesced refresh is queued through the dirty
-// marker. A user who is not live (pre-live sheet), or a campaign that has
-// no snapshot yet, falls back to the dry-run (UserEligibilityAs).
+// written by the last evaluation — and does not re-evaluate on the hot
+// path. A snapshot older than reward.progress_stale_sec, missing, or
+// corrupt falls back to the dry-run (UserEligibilityAs) so the chip
+// matches the dashboard while a coalesced dirty refresh is queued. A user
+// who is not live (pre-live sheet) always dry-runs.
 //
 // The client advances verified_ms / remaining_ms locally from computed_at
 // while `counting`; nothing time-only is a reason to re-evaluate.
@@ -588,11 +588,18 @@ func (s *Service) UserProgress(ctx context.Context, userID int64, now time.Time,
 	deb := time.Duration(s.settings.Int(KeyDirtyDebounceMs, 2000)) * time.Millisecond
 	end := open.LastSeenAt.Add(time.Duration(open.AllowanceMs) * time.Millisecond)
 	out := Eligibility{Live: true, Counting: !end.Before(now), Calendar: s.CalendarInfo(now), Campaigns: make([]CampaignStatus, 0, len(ws)), Claimable: []ClaimableSummary{}}
-	refresh := false
 	for _, w := range ws {
 		v, ok := byKey[w.p.CampaignID]
 		if !ok || len(v.View) <= 2 || v.LastEvaluatedAt == nil {
 			// No snapshot yet (first pass after going live is in flight).
+			s.m.ProgressSnapshotMiss.Add(1)
+			_ = store.MarkRewardDirty(ctx, s.st.Pool(), userID, DirtyTime, deb)
+			return s.UserEligibilityAs(ctx, userID, now, assumeRole, assumeMode)
+		}
+		// Stale projection must not disagree with the dashboard while a
+		// refresh is in flight (role grant, policy flip, …). One dry-run
+		// for the whole response — never mix fresh and stale campaigns.
+		if now.Sub(*v.LastEvaluatedAt) > stale {
 			s.m.ProgressSnapshotMiss.Add(1)
 			_ = store.MarkRewardDirty(ctx, s.st.Pool(), userID, DirtyTime, deb)
 			return s.UserEligibilityAs(ctx, userID, now, assumeRole, assumeMode)
@@ -603,14 +610,10 @@ func (s *Service) UserProgress(ctx context.Context, userID int64, now time.Time,
 			return s.UserEligibilityAs(ctx, userID, now, assumeRole, assumeMode)
 		}
 		cs.Revision = v.Revision
-		if now.Sub(*v.LastEvaluatedAt) > stale {
-			cs.Stale = true
-			refresh = true
-		}
+		// Belt: older snapshots may still say eligible at a used-up
+		// max_total; clamp without a re-eval so the chip never teases.
+		clampCampaignCap(&cs)
 		out.Campaigns = append(out.Campaigns, cs)
-	}
-	if refresh {
-		_ = store.MarkRewardDirty(ctx, s.st.Pool(), userID, DirtyTime, deb)
 	}
 	s.m.ProgressSnapshotHit.Add(1)
 	sort.Slice(out.Campaigns, func(i, j int) bool { return out.Campaigns[i].CampaignID < out.Campaigns[j].CampaignID })
@@ -620,6 +623,54 @@ func (s *Service) UserProgress(ctx context.Context, userID int64, now time.Time,
 		out.Claimable = []ClaimableSummary{}
 	}
 	return out, nil
+}
+
+// clampCampaignCap forces a used-up period cap onto a stored CampaignStatus
+// without re-evaluating. Cheap PK-path safety for snapshots written before
+// applyVersionLimits existed.
+func clampCampaignCap(cs *CampaignStatus) {
+	if cs == nil || cs.MaxTotal <= 0 || cs.Count < cs.MaxTotal {
+		return
+	}
+	if cs.Eligible {
+		cs.Eligible = false
+		cs.Reason = ReasonMaxTotal
+	}
+	cs.NextMs, cs.RemainingMs, cs.NextAmount = 0, 0, 0
+	cs.NextAsset = ""
+	cs.NextDueAt = nil
+}
+
+// MemberFacingCampaigns drops campaigns this account's platform role cannot
+// enter (USER_ROLE fail). The member app must not mix another role's
+// campaign into "not eligible" noise. Admin Explain keeps the full list.
+func MemberFacingCampaigns(in []CampaignStatus) []CampaignStatus {
+	if len(in) == 0 {
+		return in
+	}
+	out := make([]CampaignStatus, 0, len(in))
+	for _, c := range in {
+		if campaignUserRoleMismatch(c) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// campaignUserRoleMismatch: the account lacks the required platform role.
+// LIVE_ROLE (host/cohost seat) is left alone — that is the live presumption,
+// not a different campaign's audience.
+func campaignUserRoleMismatch(c CampaignStatus) bool {
+	if c.Reason == ReasonUserRole {
+		return true
+	}
+	for _, leaf := range c.Conditions {
+		if !leaf.Pass && leaf.Type == CondUserRole {
+			return true
+		}
+	}
+	return false
 }
 
 // LevelBrief is the roster / search column for one host on one campaign:
