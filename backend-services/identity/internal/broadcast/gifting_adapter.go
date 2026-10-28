@@ -229,7 +229,7 @@ func (s *Service) sendEngineOne(ctx context.Context, r *room, roomID, sender, re
 	ev.RoomDiamonds = r.giftDiamonds.Add(f.ReceiverDiamonds)
 	r.giftCount.Add(1)
 	r.dirty.Store(true)
-	s.stageCoins(r, receiver, f.TotalCoins)
+	s.stageCoins(r, receiver, f.TotalCoins, f.ReceiverDiamonds)
 	s.pkCoins(r, receiver, f.TotalCoins)
 	ev.ReceiverLiveCoins = s.receiverLiveCoins(r, receiver)
 

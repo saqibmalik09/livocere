@@ -321,12 +321,26 @@ data class StageMemberData(
     val satAtMs: Long,
     val coins: Long,
     /**
+     * Diamonds the gift split actually credited to this person on stage —
+     * what the seat box shows. Falls back to [coins] against an older server
+     * that does not send it (see [displayDiamonds]).
+     */
+    val diamonds: Long = 0L,
+    /**
      * This person is publishing their camera. Their own choice, never the
      * host's: it stays false until they turn it on, so a tile draws the
      * profile picture and not a stranger's room.
      */
     val cam: Boolean = false,
 ) {
+    /**
+     * What the seat's 💎 box displays: the credited diamonds (70 for a
+     * 100-coin gift under a 70% split), never the sender's coin spend. An
+     * older server without the field sends no diamonds; the coin total keeps
+     * the box moving there rather than freezing it at 0.
+     */
+    val displayDiamonds: Long get() = if (diamonds > 0L) diamonds else coins
+
     companion object {
         fun from(json: JSONObject) = StageMemberData(
             user = LivePersonData.from(json.obj("user") ?: JSONObject()),
@@ -334,6 +348,7 @@ data class StageMemberData(
             muted = json.bool("muted"),
             satAtMs = json.long("sat_at_ms"),
             coins = json.long("coins"),
+            diamonds = json.long("diamonds"),
             cam = json.bool("cam"),
         )
     }

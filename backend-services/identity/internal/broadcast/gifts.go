@@ -587,7 +587,7 @@ func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGif
 	r.dirty.Store(true)
 	// The receiver's seat box counts along (coalesced with everything else
 	// moving on the stage; a combo is one frame, not fifty).
-	s.stageCoins(r, receiver, res.Gift.TotalCoins)
+	s.stageCoins(r, receiver, res.Gift.TotalCoins, res.Gift.ReceiverDiamonds)
 	s.pkCoins(r, receiver, res.Gift.TotalCoins)
 
 	// One publish for the whole room (and the PK partner room while a fight
@@ -696,7 +696,7 @@ func (s *Service) sendLegacyMulti(ctx context.Context, r *room, roomID, sender i
 			ev.RoomCoins = r.giftCoins.Add(res.Gift.TotalCoins)
 			ev.RoomDiamonds = r.giftDiamonds.Add(res.Gift.ReceiverDiamonds)
 			r.giftCount.Add(1)
-			s.stageCoins(r, receiver, res.Gift.TotalCoins)
+			s.stageCoins(r, receiver, res.Gift.TotalCoins, res.Gift.ReceiverDiamonds)
 			s.pkCoins(r, receiver, res.Gift.TotalCoins)
 		}
 		ev.TotalCoins += res.Gift.TotalCoins

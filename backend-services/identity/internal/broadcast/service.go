@@ -309,6 +309,9 @@ type room struct {
 	pending   map[int64]int64
 	// hostCoins: coins gifted to the host in this room (their seat box).
 	hostCoins atomic.Int64
+	// hostDiamonds: diamonds the gift split actually credited to the host
+	// here — what their seat box displays.
+	hostDiamonds atomic.Int64
 	// stageDue/lastStage: the coalescing stage frame (stage.go).
 	stageDue  atomic.Bool
 	lastStage atomic.Int64

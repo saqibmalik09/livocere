@@ -217,8 +217,8 @@ private fun CoHostTile(m: StageMemberData, index: Int, mediaRev: Int, onClick: (
             Row(verticalAlignment = Alignment.CenterVertically) {
                 MicMark(muted = m.muted, size = rdp(10))
                 Spacer(Modifier.weight(1f))
-                if (m.coins > 0) {
-                    XaniText("💎" + formatCoins(m.coins), Type.Micro, color = Diamond, fontSizeOverride = 8f, maxLines = 1)
+                if (m.displayDiamonds > 0) {
+                    XaniText("💎" + formatCoins(m.displayDiamonds), Type.Micro, color = Diamond, fontSizeOverride = 8f, maxLines = 1)
                 }
             }
         }
@@ -347,7 +347,7 @@ internal fun CoHostSheet(
                                     LevelMark(m.user.senderLevel, rdp(16))
                                     if (m.user.badgeUrl.isNotEmpty()) NameBadge(m.user.badgeUrl, m.user.badgeMime, rdp(16))
                                 }
-                                XaniText("💎 " + formatCoins(m.coins), Type.Caption, color = Diamond, fontSizeOverride = 12f)
+                                XaniText("💎 " + formatCoins(m.displayDiamonds), Type.Caption, color = Diamond, fontSizeOverride = 12f)
                             }
                             MicMark(muted = m.muted, size = rdp(12))
                             if (isHost) {
@@ -427,7 +427,7 @@ internal fun StagePersonSheet(
                 XaniText(it, Type.Caption, color = Color.White.copy(alpha = 0.7f), fontSizeOverride = 12f, maxLines = 2, align = TextAlign.Center, modifier = Modifier.padding(top = rdp(6)))
             }
             Row(Modifier.padding(top = rdp(14)), horizontalArrangement = Arrangement.spacedBy(rdp(10))) {
-                StageStat("💎 " + formatCoins(member.coins), copy.t(Copy.LiveStageCoins))
+                StageStat("💎 " + formatCoins(member.displayDiamonds), copy.t(Copy.LiveStageCoins))
                 StageStat(copy.t(Copy.LiveStageSince, "t" to stageClock(member.satAtMs)), "seat ${member.seat}")
                 person?.let { StageStat(compact(it.followers.toLong()), copy.t(Copy.LiveHostFollowers)) }
             }
@@ -783,7 +783,7 @@ private fun SeatBox(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             XaniText("💎", Type.Micro, fontSizeOverride = 7f)
-            XaniText(formatCoins(member.coins), Type.Micro, color = Diamond, fontSizeOverride = 8f, maxLines = 1)
+            XaniText(formatCoins(member.displayDiamonds), Type.Micro, color = Diamond, fontSizeOverride = 8f, maxLines = 1)
         }
         // Mic, bottom-left.
         Box(Modifier.align(Alignment.BottomStart).padding(rdp(3))) {

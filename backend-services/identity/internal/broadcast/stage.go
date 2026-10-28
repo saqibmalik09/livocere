@@ -59,7 +59,11 @@ type seat struct {
 	// the host's rule opens the door, the co-host walks through it.
 	cam   bool
 	coins int64 // gifted to them while on this seat
-	row   int64 // live_seat_sessions id; 0 when the write failed
+	// diamonds actually credited to them by the gift split while on this
+	// seat — what the seat box shows, so a 70% policy reads 70, never the
+	// sender's 100 coins.
+	diamonds int64
+	row      int64 // live_seat_sessions id; 0 when the write failed
 }
 
 // StageMember is one seat as the room sees it.
@@ -76,6 +80,10 @@ type StageMember struct {
 	Cam bool `json:"cam"`
 	// Coins gifted to this person while on stage in this room.
 	Coins int64 `json:"coins"`
+	// Diamonds actually credited to this person by the gift split while on
+	// stage — what the seat box displays. Coins stays the raw gift spend for
+	// clients that still read it.
+	Diamonds int64 `json:"diamonds"`
 }
 
 // StageView is the stage snapshot: capacity, policy and everyone on it,
@@ -774,14 +782,16 @@ func (s *Service) viewerSeat(r *room, user int64) call.RoomJoin {
 	return call.RoomJoin{URL: url, Token: token, Room: r.name}
 }
 
-// stageCoins credits a gift to the receiver's seat box. Only stage members
-// have a box; a gift to a viewer moves nothing here.
-func (s *Service) stageCoins(r *room, receiver, coins int64) {
-	if coins <= 0 {
+// stageCoins credits a gift to the receiver's seat box: the raw coin spend
+// and the diamonds the split actually paid them (what the box displays).
+// Only stage members have a box; a gift to a viewer moves nothing here.
+func (s *Service) stageCoins(r *room, receiver, coins, diamonds int64) {
+	if coins <= 0 && diamonds <= 0 {
 		return
 	}
 	if receiver == r.host {
 		r.hostCoins.Add(coins)
+		r.hostDiamonds.Add(diamonds)
 		s.pushStage(r)
 		return
 	}
@@ -789,6 +799,7 @@ func (s *Service) stageCoins(r *room, receiver, coins int64) {
 	st, up := r.guests[receiver]
 	if up {
 		st.coins += coins
+		st.diamonds += diamonds
 	}
 	r.pmu.Unlock()
 	if up {
@@ -851,7 +862,7 @@ func (s *Service) stageView(ctx context.Context, r *room) StageView {
 	hp.Role = "host"
 	members = append(members, StageMember{
 		User: hp, Seat: 0, Muted: hostMuted, Cam: r.kind == "video",
-		SatAtMs: r.started.UnixMilli(), Coins: r.hostCoins.Load(),
+		SatAtMs: r.started.UnixMilli(), Coins: r.hostCoins.Load(), Diamonds: r.hostDiamonds.Load(),
 	})
 	for _, u := range ids {
 		p, ok := briefs[u]
@@ -862,7 +873,7 @@ func (s *Service) stageView(ctx context.Context, r *room) StageView {
 		st := seats[u]
 		members = append(members, StageMember{
 			User: p, Seat: st.seat, Muted: st.muted, Cam: st.cam,
-			SatAtMs: st.satAt, Coins: st.coins,
+			SatAtMs: st.satAt, Coins: st.coins, Diamonds: st.diamonds,
 		})
 	}
 	sort.Slice(members, func(i, j int) bool { return members[i].Seat < members[j].Seat })
