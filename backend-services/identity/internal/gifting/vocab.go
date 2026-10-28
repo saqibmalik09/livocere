@@ -38,6 +38,10 @@ const (
 	KindEligibility  = "eligibility"
 	KindDistribution = "distribution"
 	KindProgram      = "program"
+	// KindRandomReward is a weighted chance that part of a gift's value pays
+	// back to the sender, on top of the normal split. Optional, scoped like
+	// every other kind; with none active a gift's send is unchanged.
+	KindRandomReward = "random_reward"
 )
 
 // Policy scopes, most specific last.
@@ -142,11 +146,16 @@ const (
 
 // Wallet entry kinds owned by gifting (store.Wallet* 2/3/8 remain in use).
 const (
-	WalletGiftShare    int16 = 12 // upline / relation share (diamonds)
-	WalletGiftCashback int16 = 13 // sender cashback (coins)
-	WalletGiftBonus    int16 = 14 // program bonus (P2)
-	WalletGiftReversal int16 = 15 // compensating entry (P3)
+	WalletGiftShare     int16 = 12 // upline / relation share (diamonds)
+	WalletGiftCashback  int16 = 13 // sender cashback (coins)
+	WalletGiftBonus     int16 = 14 // program bonus (P2)
+	WalletGiftReversal  int16 = 15 // compensating entry (P3)
+	WalletGiftRandomWin int16 = 16 // random-reward draw win (coins, paid like cashback)
 )
+
+// DefaultRandomWinMessage is the win text when a random_reward policy sets
+// notify but no custom message. "{coins}" is substituted with the amount.
+const DefaultRandomWinMessage = "Lucky! You won {coins} coins back on that gift."
 
 // Condition types. Shared vocabulary with the reward engine where the
 // meaning is identical, plus gifting-only ones.

@@ -34,6 +34,7 @@ type Fact struct {
 	PlatformDiamonds      int64     `json:"platform_diamonds"`
 	ShareDiamonds         int64     `json:"share_diamonds"`
 	CashbackCoins         int64     `json:"cashback_coins"`
+	RandomWinCoins        int64     `json:"random_win_coins,omitempty"`
 	Status                int16     `json:"status"`
 	ReversedBy            int64     `json:"reversed_by,string,omitempty"`
 	ReversedAt            *time.Time `json:"reversed_at,omitempty"`
@@ -54,14 +55,14 @@ type Fact struct {
 }
 
 const factCols = `id, created_at, day, room_id, sender_id, receiver_id, gift_id, gift_title, unit_coins, count, total_coins, combo,
-	idem_key, receiver_diamonds, platform_diamonds, share_diamonds, cashback_coins, status, COALESCE(reversed_by, 0), reversed_at, reverse_reason,
+	idem_key, receiver_diamonds, platform_diamonds, share_diamonds, cashback_coins, random_win_coins, status, COALESCE(reversed_by, 0), reversed_at, reverse_reason,
 	sender_role_id, receiver_role_id, live_role, live_mode, pk_match_id, pk_side, catalog_version, conversion_version, distributable_value,
 	eligibility_version_id, distribution_version_id, program_version_ids, analytics_excluded, post_id`
 
 func scanFact(row pgx.Row) (Fact, error) {
 	var f Fact
 	err := row.Scan(&f.ID, &f.CreatedAt, &f.Day, &f.RoomID, &f.SenderID, &f.ReceiverID, &f.GiftID, &f.GiftTitle, &f.UnitCoins, &f.Count, &f.TotalCoins, &f.Combo,
-		&f.IdemKey, &f.ReceiverDiamonds, &f.PlatformDiamonds, &f.ShareDiamonds, &f.CashbackCoins, &f.Status, &f.ReversedBy, &f.ReversedAt, &f.ReverseReason,
+		&f.IdemKey, &f.ReceiverDiamonds, &f.PlatformDiamonds, &f.ShareDiamonds, &f.CashbackCoins, &f.RandomWinCoins, &f.Status, &f.ReversedBy, &f.ReversedAt, &f.ReverseReason,
 		&f.SenderRoleID, &f.ReceiverRoleID, &f.LiveRole, &f.LiveMode, &f.PkMatchID, &f.PkSide, &f.CatalogVersion, &f.ConversionVersion, &f.DistributableValue,
 		&f.EligibilityVersionID, &f.DistributionVersionID, &f.ProgramVersionIDs, &f.AnalyticsExcluded, &f.PostID)
 	if noRows(err) {
@@ -140,6 +141,18 @@ type SendInput struct {
 	SenderEntryID  int64
 	WalletEntryIDs []int64
 	Ledger         WalletLedger
+	// RandomRewardDay bumps the sender's day-cap counter inside this same
+	// transaction. Nil on every gift that did not draw a win: zero overhead
+	// (no query, no row) on the path that existed before this feature.
+	RandomRewardDay *RandomRewardDayUpsert
+}
+
+// RandomRewardDayUpsert is one random-reward win to add to a sender's
+// per-business-day winnings total (the per-user daily cap probe).
+type RandomRewardDayUpsert struct {
+	UserID int64
+	Day    time.Time
+	Coins  int64
 }
 
 // WalletLedger is the shared double-entry ledger (identity store).
@@ -198,13 +211,13 @@ func (s *Store) Send(ctx context.Context, in SendInput) (SendResult, error) {
 	// 2. Fact.
 	f, err = scanFact(tx.QueryRow(ctx,
 		`INSERT INTO gifting.gifts (id, created_at, day, room_id, sender_id, receiver_id, gift_id, gift_title, unit_coins, count, total_coins, combo,
-		   idem_key, receiver_diamonds, platform_diamonds, share_diamonds, cashback_coins, status,
+		   idem_key, receiver_diamonds, platform_diamonds, share_diamonds, cashback_coins, random_win_coins, status,
 		   sender_role_id, receiver_role_id, live_role, live_mode, pk_match_id, pk_side, catalog_version, conversion_version, distributable_value,
 		   eligibility_version_id, distribution_version_id, program_version_ids, post_id)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 1, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 1, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)
 		 RETURNING `+factCols,
 		f.ID, f.CreatedAt, f.Day, f.RoomID, f.SenderID, f.ReceiverID, f.GiftID, f.GiftTitle, f.UnitCoins, f.Count, f.TotalCoins, f.Combo,
-		f.IdemKey, f.ReceiverDiamonds, f.PlatformDiamonds, f.ShareDiamonds, f.CashbackCoins,
+		f.IdemKey, f.ReceiverDiamonds, f.PlatformDiamonds, f.ShareDiamonds, f.CashbackCoins, f.RandomWinCoins,
 		f.SenderRoleID, f.ReceiverRoleID, f.LiveRole, f.LiveMode, f.PkMatchID, f.PkSide, f.CatalogVersion, f.ConversionVersion, f.DistributableValue,
 		f.EligibilityVersionID, f.DistributionVersionID, nonNil(f.ProgramVersionIDs), f.PostID))
 	if err != nil {
@@ -435,6 +448,14 @@ func (s *Store) Send(ctx context.Context, in SendInput) (SendResult, error) {
 		   count = gifting.platform_daily.count + 1`,
 		f.Day, int16(f.ID%32), f.TotalCoins, f.DistributableValue, f.ReceiverDiamonds, f.PlatformDiamonds, f.ShareDiamonds, f.CashbackCoins); err != nil {
 		return SendResult{}, err
+	}
+	if in.RandomRewardDay != nil && in.RandomRewardDay.Coins > 0 {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO gifting.random_reward_day (user_id, day, coins) VALUES ($1, $2, $3)
+			 ON CONFLICT (user_id, day) DO UPDATE SET coins = gifting.random_reward_day.coins + EXCLUDED.coins`,
+			in.RandomRewardDay.UserID, in.RandomRewardDay.Day, in.RandomRewardDay.Coins); err != nil {
+			return SendResult{}, err
+		}
 	}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO gifting.progress_events (id, created_at, gift_id, kind, sender_id, receiver_id, coins, value, category_ids, live_role, live_mode, pk_match_id, pk_side, room_id, day)

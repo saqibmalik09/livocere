@@ -11,6 +11,8 @@ import {
   type Condition,
   type DistributionBody,
   type EligibilityBody,
+  type RandomRewardBody,
+  type RandomRewardTier,
   type Simulation,
   type Tree,
   type TreeCategory,
@@ -25,14 +27,14 @@ import {
  */
 
 export type BuilderValue = {
-  kind: 'eligibility' | 'distribution'
+  kind: 'eligibility' | 'distribution' | 'random_reward'
   scope_kind: 'global' | 'category' | 'gift'
   scope_id: string
   name: string
   description: string
   priority: number
   activation: string
-  body: EligibilityBody | DistributionBody
+  body: EligibilityBody | DistributionBody | RandomRewardBody
 }
 
 export const emptyBuilder = (kind: BuilderValue['kind']): BuilderValue => ({
@@ -43,7 +45,19 @@ export const emptyBuilder = (kind: BuilderValue['kind']): BuilderValue => ({
   description: '',
   priority: 0,
   activation: 'immediate',
-  body: kind === 'distribution' ? { allocations: [{ target: 'receiver', bps: 9000, asset: 'diamonds' }], remainder: 'platform' } : {},
+  body:
+    kind === 'distribution'
+      ? { allocations: [{ target: 'receiver', bps: 9000, asset: 'diamonds' }], remainder: 'platform' }
+      : kind === 'random_reward'
+        ? {
+            tiers: [
+              { label: 'No win', bps: 0, weight: 80 },
+              { label: 'Win', bps: 2000, weight: 20 },
+            ],
+            platform_guard_bps: 2000,
+            notify: true,
+          }
+        : {},
 })
 
 type Props = {
@@ -237,7 +251,7 @@ export function PolicyBuilder({ value, onChange, lockMeta, vocab, tree }: Props)
   const timer = useRef<number | null>(null)
 
   const body = value.body
-  const setBody = (b: EligibilityBody | DistributionBody) => onChange({ ...value, body: b })
+  const setBody = (b: EligibilityBody | DistributionBody | RandomRewardBody) => onChange({ ...value, body: b })
 
   // Live validation + summary, debounced to the server (cheap: no DB write).
   useEffect(() => {
@@ -307,6 +321,8 @@ export function PolicyBuilder({ value, onChange, lockMeta, vocab, tree }: Props)
 
       {value.kind === 'eligibility' ? (
         <EligibilityCards body={body as EligibilityBody} onChange={setBody} roles={roles} vocab={vocab} tree={tree} />
+      ) : value.kind === 'random_reward' ? (
+        <RandomRewardCards body={body as RandomRewardBody} onChange={setBody} />
       ) : (
         <DistributionCards body={body as DistributionBody} onChange={setBody} roles={roles} vocab={vocab} tree={tree} />
       )}
@@ -329,7 +345,7 @@ export function PolicyBuilder({ value, onChange, lockMeta, vocab, tree }: Props)
         </p>
       </Card>
 
-      <Simulator value={value} vocab={vocab} tree={tree} />
+      {value.kind !== 'random_reward' ? <Simulator value={value} vocab={vocab} tree={tree} /> : null}
 
       <div>
         <Button type="button" size="sm" variant="ghost" onClick={() => setAdvanced(!advanced)}>
@@ -489,6 +505,86 @@ function OptNum({ label, value, onChange, min, max, hint }: { label: string; val
       </label>
       {value !== undefined ? <Field label="" type="number" min={min} max={max} value={String(value)} onChange={(e) => onChange(Number(e.target.value))} hint={hint} /> : null}
     </div>
+  )
+}
+
+// ─── Random reward cards ─────────────────────────────────────────────────────
+
+function RandomRewardCards({ body, onChange }: { body: RandomRewardBody; onChange: (b: RandomRewardBody) => void }) {
+  const tiers = body.tiers
+  const setTiers = (t: RandomRewardTier[] | undefined) => {
+    const next = { ...body }
+    if (t === undefined) delete next.tiers
+    else next.tiers = t
+    onChange(next)
+  }
+  const totalWeight = (tiers || []).reduce((s, t) => s + (t.weight || 0), 0)
+  const expectedBps = totalWeight > 0 ? Math.round((tiers || []).reduce((s, t) => s + (t.bps || 0) * (t.weight || 0), 0) / totalWeight) : 0
+  const setField = <K extends keyof RandomRewardBody>(k: K, v: RandomRewardBody[K]) => {
+    const next = { ...body }
+    if (v === undefined) delete next[k]
+    else next[k] = v
+    onChange(next)
+  }
+  return (
+    <>
+      <Card title="2 · The weighted draw">
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 10 }}>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
+            <input type="checkbox" checked={tiers !== undefined} onChange={(e) => setTiers(e.target.checked ? [{ label: 'No win', bps: 0, weight: 80 }, { label: 'Win', bps: 2000, weight: 20 }] : undefined)} />
+            Set tiers here (otherwise inherit)
+          </label>
+          {tiers !== undefined && totalWeight > 0 ? (
+            <span className="status-pill" style={{ marginLeft: 'auto', background: 'var(--accent-soft)', color: 'var(--accent-hover)' }}>
+              expected return ≈ {pct(expectedBps)} of each gift's value
+            </span>
+          ) : null}
+        </div>
+        {tiers !== undefined ? (
+          <div style={{ display: 'grid', gap: 10 }}>
+            <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+              On every gift, one tier is drawn at random, weighted by "Weight". "Back" is the share of that gift's value paid to the sender as a bonus win (0% = no win this round).
+            </p>
+            {tiers.map((tier, i) => (
+              <div key={i} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr auto', gap: 10, alignItems: 'end', padding: 10, border: '1px solid var(--line)', borderRadius: 8 }}>
+                <Field label="Label" value={tier.label || ''} onChange={(e) => setTiers(tiers.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} placeholder="e.g. Jackpot" />
+                <Field label="Back (%)" type="number" min={0} max={130} step={0.01} value={String((tier.bps || 0) / 100)} onChange={(e) => setTiers(tiers.map((x, j) => (j === i ? { ...x, bps: Math.round(Number(e.target.value) * 100) } : x)))} />
+                <Field label="Weight" type="number" min={1} value={String(tier.weight || 1)} onChange={(e) => setTiers(tiers.map((x, j) => (j === i ? { ...x, weight: Number(e.target.value) } : x)))} />
+                <Button type="button" size="sm" variant="ghost" onClick={() => setTiers(tiers.filter((_, j) => j !== i))}>
+                  Remove
+                </Button>
+              </div>
+            ))}
+            <div>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setTiers([...tiers, { label: '', bps: 0, weight: 10 }])}>
+                + Add a tier
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </Card>
+
+      <Card title="3 · Caps and limits">
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+          <OptNum label="Max any one tier may pay (%)" value={body.max_bps === undefined ? undefined : body.max_bps / 100} onChange={(v) => setField('max_bps', v === undefined ? undefined : Math.round(v * 100))} min={0} max={130} hint="Hard ceiling, default 130%." />
+          <OptNum label="Platform always keeps at least (%)" value={body.platform_guard_bps === undefined ? undefined : body.platform_guard_bps / 100} onChange={(v) => setField('platform_guard_bps', v === undefined ? undefined : Math.round(v * 100))} min={0} max={100} hint="A win never dips into this floor of the gift's value. Default 20%." />
+          <OptNum label="Max winnings per sender per day (coins)" value={body.per_user_day_coins} onChange={(v) => setField('per_user_day_coins', v)} min={0} hint="0 / unset = no cap." />
+        </div>
+      </Card>
+
+      <Card title="4 · Tell the sender">
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+          <Tri label="Notify the sender on a win" value={body.notify} onChange={(v) => setField('notify', v)} />
+          <Field
+            label="Win message"
+            value={body.message || ''}
+            onChange={(e) => setField('message', e.target.value || undefined)}
+            placeholder="Lucky! You won {coins} coins back on that gift."
+            hint='Use "{coins}" for the amount. Blank = built-in message.'
+          />
+        </div>
+      </Card>
+    </>
   )
 }
 

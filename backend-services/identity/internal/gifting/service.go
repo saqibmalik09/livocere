@@ -236,6 +236,11 @@ type SendOutcome struct {
 	SenderTodayCoins      int64
 	Notify                NotifyResolved
 	Rows                  []gstore.Allocation
+	// RandomWinCoins/RandomWinMessage: the random-reward draw's result, 0/""
+	// on every gift that did not win (the overwhelming majority, and every
+	// gift until an admin turns the feature on for its scope).
+	RandomWinCoins   int64
+	RandomWinMessage string
 	// Levels after the gift (0 when no provider).
 	SenderLevel, ReceiverLevel int
 }
@@ -280,6 +285,50 @@ func (s *Service) Send(ctx context.Context, in SendRequest) (SendOutcome, error)
 	platformID := s.rel.PlatformAccount(ctx)
 	plan := BuildPlan(c, dist, rs.conv, platformID, in.ClientKey, chainFacts)
 
+	// Random-reward draw: an optional, admin-configured weighted chance that
+	// pays part of the gift's value back to the sender, on top of the normal
+	// split. Paid only out of the platform's own share (never the receiver's
+	// or an upline's), clamped to a guard floor and an optional per-sender
+	// daily cap. Live gifts only — a post gift (PostID > 0) never enters this
+	// branch. No active policy for this gift's scope chain leaves Tiers
+	// empty, so this whole block is a no-op: the send is exactly what it was
+	// before this feature existed.
+	var winCoins int64
+	var winMessage string
+	if in.PostID == 0 {
+		rr := rs.resolveRandomReward(g.ID)
+		if len(rr.Tiers) > 0 {
+			if bps, ok := DrawTier(rr.Tiers); ok && bps > 0 {
+				if bps > rr.MaxBps {
+					bps = rr.MaxBps
+				}
+				drawnValue := clampWinValue(plan.Value, int64(bps), plan.PlatformValue, int64(rr.PlatformGuardBps))
+				if drawnValue > 0 {
+					cand := valueToCoins(drawnValue, rs.conv)
+					if rr.PerUserDayCoins > 0 && cand > 0 {
+						won, derr := s.st.RandomRewardDayCoins(ctx, in.SenderID, c.Day)
+						if derr != nil {
+							return SendOutcome{}, derr
+						}
+						cand = clampDayCap(cand, won, rr.PerUserDayCoins)
+					}
+					if cand > 0 {
+						winCoins = cand
+						winValue := coinsToValue(winCoins, rs.conv)
+						plan.Rows = append(plan.Rows, gstore.Allocation{
+							Target: TargetSender, Relation: RelationSelf, BeneficiaryID: in.SenderID, BeneficiaryRoleID: c.Sender.PrimaryRole,
+							Value: winValue, Coins: winCoins, Idem: fmt.Sprintf("giftw:%s", in.ClientKey),
+							Inline: true, WalletKind: WalletGiftRandomWin, Note: "Random reward win", Calc: calc(calcNote{Rule: KindRandomReward}),
+						})
+						if rr.Notify {
+							winMessage = renderWinMessage(rr.Message, winCoins)
+						}
+					}
+				}
+			}
+		}
+	}
+
 	// Post gifts: only the receiver credit rows change — payout currency and
 	// an optional claim hold. Cashback, platform and upline shares are
 	// untouched, and live gifts (PostID 0) never enter this branch.
@@ -311,7 +360,7 @@ func (s *Service) Send(ctx context.Context, in SendRequest) (SendOutcome, error)
 		ID: s.ids(), CreatedAt: now.UTC(), Day: c.Day, RoomID: in.RoomID, PostID: in.PostID, SenderID: in.SenderID, ReceiverID: in.ReceiverID,
 		GiftID: g.ID, GiftTitle: g.Title, UnitCoins: g.CoinPrice, Count: in.Count, TotalCoins: c.Coins, Combo: in.Combo,
 		IdemKey: in.ClientKey, ReceiverDiamonds: plan.ReceiverDiamonds, PlatformDiamonds: plan.PlatformDiamonds,
-		ShareDiamonds: plan.ShareDiamonds, CashbackCoins: plan.CashbackCoins, Status: FactCommitted,
+		ShareDiamonds: plan.ShareDiamonds, CashbackCoins: plan.CashbackCoins, RandomWinCoins: winCoins, Status: FactCommitted,
 		SenderRoleID: c.Sender.PrimaryRole, ReceiverRoleID: c.Receiver.PrimaryRole, LiveRole: in.LiveRole, LiveMode: in.LiveMode,
 		PkMatchID: in.PkMatch, PkSide: in.PkSide, CatalogVersion: rs.cat.version, ConversionVersion: rs.conv.Version,
 		DistributableValue: plan.Value, EligibilityVersionID: elig.VersionID, DistributionVersionID: dist.VersionID,
@@ -331,9 +380,13 @@ func (s *Service) Send(ctx context.Context, in SendRequest) (SendOutcome, error)
 	if elig.Notify.PushSender && in.SenderID != in.ReceiverID {
 		outbox = append(outbox, gstore.OutboxItem{ID: s.ids(), UserID: in.SenderID, Channel: "push", Payload: sentPayload(fact, g)})
 	}
+	var rrDay *gstore.RandomRewardDayUpsert
+	if winCoins > 0 {
+		rrDay = &gstore.RandomRewardDayUpsert{UserID: in.SenderID, Day: c.Day, Coins: winCoins}
+	}
 	res, err := s.st.Send(ctx, gstore.SendInput{
 		Fact: fact, Participants: plan.Participants, Allocations: plan.Rows, CategoryIDs: rs.cat.categoryPath(g.ID),
-		Outbox: outbox, Hooks: s.hooks, SenderEntryID: s.ids(), WalletEntryIDs: entryIDs, Ledger: s.ledger,
+		Outbox: outbox, Hooks: s.hooks, SenderEntryID: s.ids(), WalletEntryIDs: entryIDs, Ledger: s.ledger, RandomRewardDay: rrDay,
 	})
 	if err != nil {
 		return SendOutcome{}, err
@@ -342,6 +395,15 @@ func (s *Service) Send(ctx context.Context, in SendRequest) (SendOutcome, error)
 		Fact: res.Fact, Gift: g, Applied: res.Applied, Sender: res.Sender, Receiver: res.Receiver,
 		ReceiverTodayDiamonds: res.ReceiverTodayDiamonds, ReceiverTodayCount: res.ReceiverTodayCount,
 		SenderTodayCoins: res.SenderTodayCoins, Notify: elig.Notify, Rows: res.Allocations,
+		RandomWinCoins: res.Fact.RandomWinCoins,
+	}
+	// res.Fact.RandomWinCoins is the persisted truth (correct on both a fresh
+	// apply and an idempotent replay). winMessage is only set when this call
+	// actually drew the win that produced it; a retried ClientKey still
+	// shows the right coin amount even on the rare case its own (discarded)
+	// re-draw differs.
+	if out.RandomWinCoins > 0 && winMessage != "" {
+		out.RandomWinMessage = winMessage
 	}
 	if s.levels != nil && res.Applied {
 		out.SenderLevel, _ = s.levels.Levels(ctx, c.Sender.SentCoins+c.Coins, c.Sender.ReceivedCoins)
@@ -351,7 +413,7 @@ func (s *Service) Send(ctx context.Context, in SendRequest) (SendOutcome, error)
 		rev := res.Fact.CreatedAt.UnixMilli()
 		s.pub.PublishUser(in.ReceiverID, "gift_received", rev, receivedEvent(res, g))
 		if in.SenderID != in.ReceiverID {
-			s.pub.PublishUser(in.SenderID, "gift_sent", rev, sentEvent(res, g))
+			s.pub.PublishUser(in.SenderID, "gift_sent", rev, sentEvent(res, g, out.RandomWinMessage))
 		}
 	}
 	return out, nil
@@ -445,10 +507,14 @@ type SentEvent struct {
 	Count         int    `json:"count"`
 	Coins         int64  `json:"coins"`
 	CashbackCoins int64  `json:"cashback_coins"`
-	TodayCoins    int64  `json:"today_coins"`
-	RoomID        string `json:"room_id,omitempty"`
-	PostID        string `json:"post_id,omitempty"`
-	AtMs          int64  `json:"at_ms"`
+	// RandomWinCoins/RandomWinMessage: set only on a gift that actually won
+	// the random-reward draw; omitted (0/"") on every other gift.
+	RandomWinCoins   int64  `json:"random_win_coins,omitempty"`
+	RandomWinMessage string `json:"random_win_message,omitempty"`
+	TodayCoins       int64  `json:"today_coins"`
+	RoomID           string `json:"room_id,omitempty"`
+	PostID           string `json:"post_id,omitempty"`
+	AtMs             int64  `json:"at_ms"`
 }
 
 func receivedEvent(r gstore.SendResult, g gstore.Gift) ReceivedEvent {
@@ -458,11 +524,11 @@ func receivedEvent(r gstore.SendResult, g gstore.Gift) ReceivedEvent {
 		TodayCount: r.ReceiverTodayCount, RoomID: optID(f.RoomID), PostID: optID(f.PostID), AtMs: f.CreatedAt.UnixMilli()}
 }
 
-func sentEvent(r gstore.SendResult, g gstore.Gift) SentEvent {
+func sentEvent(r gstore.SendResult, g gstore.Gift, winMessage string) SentEvent {
 	f := r.Fact
 	return SentEvent{GiftID: id64(f.ID), ReceiverID: id64(f.ReceiverID), CatalogGiftID: id64(g.ID), Title: f.GiftTitle,
-		Count: f.Count, Coins: f.TotalCoins, CashbackCoins: f.CashbackCoins, TodayCoins: r.SenderTodayCoins,
-		RoomID: optID(f.RoomID), PostID: optID(f.PostID), AtMs: f.CreatedAt.UnixMilli()}
+		Count: f.Count, Coins: f.TotalCoins, CashbackCoins: f.CashbackCoins, RandomWinCoins: f.RandomWinCoins, RandomWinMessage: winMessage,
+		TodayCoins: r.SenderTodayCoins, RoomID: optID(f.RoomID), PostID: optID(f.PostID), AtMs: f.CreatedAt.UnixMilli()}
 }
 
 // NoticePayload is what the outbox worker turns into a notice / push.
@@ -706,7 +772,8 @@ func (s *Service) ExplainGift(ctx context.Context, giftID int64) (Explain, error
 		scopes = append(scopes, k.kind+":"+id64(k.id))
 	}
 	return Explain{GiftID: giftID, Scopes: scopes, Eligibility: rs.resolveEligibility(giftID, d),
-		Distribution: rs.resolveDistribution(giftID, d), Conversion: rs.conv, CatalogRev: rs.cat.rev}, nil
+		Distribution: rs.resolveDistribution(giftID, d), RandomReward: rs.resolveRandomReward(giftID),
+		Conversion: rs.conv, CatalogRev: rs.cat.rev}, nil
 }
 
 // Simulation is a dry run of a gift: the decision and the money, no writes.
@@ -717,10 +784,11 @@ type Simulation struct {
 	Platform     int64               `json:"platform_diamonds"`
 	Shares       int64               `json:"share_diamonds"`
 	Cashback     int64               `json:"cashback_coins"`
-	Rows         []gstore.Allocation `json:"rows"`
-	Eligibility  ResolvedEligibility `json:"eligibility"`
-	Distribution ResolvedDistribution `json:"distribution"`
-	Chain        []ChainNode         `json:"chain"`
+	Rows         []gstore.Allocation   `json:"rows"`
+	Eligibility  ResolvedEligibility   `json:"eligibility"`
+	Distribution ResolvedDistribution  `json:"distribution"`
+	RandomReward ResolvedRandomReward  `json:"random_reward"`
+	Chain        []ChainNode           `json:"chain"`
 }
 
 // Simulate runs the engine for a hypothetical gift. Optional body overrides
@@ -755,7 +823,7 @@ func (s *Service) Simulate(ctx context.Context, in SendRequest, eligOverride *El
 			dist.Remainder = *distOverride.Remainder
 		}
 	}
-	sim := Simulation{State: Evaluate(c, elig, rs.cat), Eligibility: elig, Distribution: dist, Chain: c.Receiver.Chain}
+	sim := Simulation{State: Evaluate(c, elig, rs.cat), Eligibility: elig, Distribution: dist, RandomReward: rs.resolveRandomReward(g.ID), Chain: c.Receiver.Chain}
 	plan := BuildPlan(c, dist, rs.conv, s.rel.PlatformAccount(ctx), "simulate", chainFacts)
 	sim.Value, sim.Receiver, sim.Platform, sim.Shares, sim.Cashback = plan.Value, plan.ReceiverDiamonds, plan.PlatformDiamonds, plan.ShareDiamonds, plan.CashbackCoins
 	sim.Rows = plan.Rows

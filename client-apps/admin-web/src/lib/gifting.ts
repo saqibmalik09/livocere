@@ -68,12 +68,23 @@ export type DistributionBody = {
   remainder?: string
 }
 
+export type RandomRewardTier = { label?: string; bps: number; weight: number }
+
+export type RandomRewardBody = {
+  tiers?: RandomRewardTier[]
+  max_bps?: number
+  per_user_day_coins?: number
+  platform_guard_bps?: number
+  notify?: boolean
+  message?: string
+}
+
 export type PolicyVersion = {
   id: string
   policy_id: string
   version_no: number
   status: 'draft' | 'active' | 'retired'
-  body: EligibilityBody | DistributionBody
+  body: EligibilityBody | DistributionBody | RandomRewardBody
   summary: string
   activation: string
   activated_by?: string
@@ -85,7 +96,7 @@ export type PolicyVersion = {
 
 export type Policy = {
   id: string
-  kind: 'eligibility' | 'distribution' | 'program'
+  kind: 'eligibility' | 'distribution' | 'program' | 'random_reward'
   scope_kind: 'global' | 'category' | 'gift'
   scope_id?: string
   name: string
@@ -228,8 +239,10 @@ export type TreeGift = {
   animation_key?: string
   status: number
   sort_order: number
-  policies: { Eligibility: number; Distribution: number }
+  policies: PolicyCounts
 }
+
+export type PolicyCounts = { Eligibility: number; Distribution: number; RandomReward: number }
 
 export type TreeCategory = {
   id: string
@@ -238,12 +251,12 @@ export type TreeCategory = {
   status: number
   sort_order: number
   lucky: boolean
-  policies: { Eligibility: number; Distribution: number }
+  policies: PolicyCounts
   gifts: TreeGift[]
   children: TreeCategory[]
 }
 
-export type Tree = { categories: TreeCategory[]; global: { Eligibility: number; Distribution: number }; version: number; rev: number }
+export type Tree = { categories: TreeCategory[]; global: PolicyCounts; version: number; rev: number }
 
 export type Conversion = {
   version: number
@@ -299,7 +312,18 @@ export type Simulation = {
   rows: LedgerAllocation[]
   eligibility: Record<string, unknown>
   distribution: Record<string, unknown>
+  random_reward: RandomRewardResolved
   chain: { user_id: string; role_id: number; membership_id: string; depth: number }[]
+}
+
+export type RandomRewardResolved = {
+  Tiers: RandomRewardTier[] | null
+  MaxBps: number
+  PerUserDayCoins: number
+  PlatformGuardBps: number
+  Notify: boolean
+  Message: string
+  sources: Record<string, string>
 }
 
 export type Explain = {
@@ -307,6 +331,7 @@ export type Explain = {
   scopes: string[]
   eligibility: Record<string, unknown> & { sources: Record<string, string> }
   distribution: Record<string, unknown> & { sources: Record<string, string> }
+  random_reward: RandomRewardResolved
   conversion: Conversion
 }
 
@@ -387,6 +412,7 @@ export const GIFTING_TEXT: Record<string, string> = {
   eligibility: 'Who can send',
   distribution: 'Where the value goes',
   program: 'Programs',
+  random_reward: 'Random reward',
   // scopes
   global: 'Everywhere',
   category: 'One category (and its sub-categories)',

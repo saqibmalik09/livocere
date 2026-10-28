@@ -83,6 +83,44 @@ type DistributionBody struct {
 	Remainder   *string       `json:"remainder,omitempty"` // platform · receiver (default platform)
 }
 
+// maxRandomRewardBps bounds any one tier's payout: 130% of the gift's value,
+// so a win can feel generous without ever being able to run away.
+const maxRandomRewardBps = 13_000
+
+// RandomRewardTier is one weighted outcome of the draw on a gift: Bps of the
+// gift's distributable value paid back to the sender (0 = no win this
+// round), Weight relative to the other tiers (the draw is weighted, not a
+// flat chance per tier).
+type RandomRewardTier struct {
+	Label  string `json:"label,omitempty"`
+	Bps    int    `json:"bps"`
+	Weight int    `json:"weight"`
+}
+
+// RandomRewardBody configures a weighted chance-of-return for gifts in this
+// scope (global → category → gift, the same chain eligibility and
+// distribution walk). Nil fields inherit from the next wider scope; Tiers is
+// all-or-nothing — a scope that sets it replaces the wider scope's whole
+// table, the same rule Distribution.Allocations follows. No active policy
+// anywhere in the chain means the draw never runs for that gift.
+type RandomRewardBody struct {
+	Tiers *[]RandomRewardTier `json:"tiers,omitempty"`
+	// MaxBps hard-caps any one tier's payout (and any inherited tier above
+	// it); 0/unset = the built-in 130% ceiling.
+	MaxBps *int `json:"max_bps,omitempty"`
+	// PerUserDayCoins caps one sender's total winnings per business day
+	// across every gift this policy covers; 0 = no cap.
+	PerUserDayCoins *int64 `json:"per_user_day_coins,omitempty"`
+	// PlatformGuardBps is the slice of the gift's value the platform always
+	// keeps; a win is clamped so it never dips into this floor. Default 2000
+	// (20%).
+	PlatformGuardBps *int `json:"platform_guard_bps,omitempty"`
+	// Notify tells the sender they won (default true); Message is the text
+	// shown, "{coins}" substituted with the amount (default built-in text).
+	Notify  *bool   `json:"notify,omitempty"`
+	Message *string `json:"message,omitempty"`
+}
+
 // ParseEligibility decodes and validates a body.
 func ParseEligibility(raw json.RawMessage) (EligibilityBody, error) {
 	var b EligibilityBody
@@ -109,6 +147,20 @@ func ParseDistribution(raw json.RawMessage) (DistributionBody, error) {
 		return b, fmt.Errorf("distribution: %w", err)
 	}
 	return b, ValidateDistribution(b)
+}
+
+// ParseRandomReward decodes and validates a body.
+func ParseRandomReward(raw json.RawMessage) (RandomRewardBody, error) {
+	var b RandomRewardBody
+	if len(raw) == 0 {
+		return b, nil
+	}
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&b); err != nil {
+		return b, fmt.Errorf("random_reward: %w", err)
+	}
+	return b, ValidateRandomReward(b)
 }
 
 var (
@@ -297,6 +349,45 @@ func ValidateDistribution(b DistributionBody) error {
 	return nil
 }
 
+// ValidateRandomReward rejects bodies the engine cannot draw from safely.
+func ValidateRandomReward(b RandomRewardBody) error {
+	if b.MaxBps != nil && (*b.MaxBps < 0 || *b.MaxBps > maxRandomRewardBps) {
+		return fmt.Errorf("max_bps: 0–%d", maxRandomRewardBps)
+	}
+	if b.PlatformGuardBps != nil && (*b.PlatformGuardBps < 0 || *b.PlatformGuardBps > 10_000) {
+		return errors.New("platform_guard_bps: 0–10000")
+	}
+	if b.PerUserDayCoins != nil && *b.PerUserDayCoins < 0 {
+		return errors.New("per_user_day_coins: must be ≥ 0")
+	}
+	if b.Message != nil && len(*b.Message) > 280 {
+		return errors.New("message: 280 characters max")
+	}
+	if b.Tiers != nil {
+		if len(*b.Tiers) == 0 {
+			return errors.New("tiers: at least one")
+		}
+		ceiling := maxRandomRewardBps
+		if b.MaxBps != nil {
+			ceiling = *b.MaxBps
+		}
+		totalWeight := 0
+		for i, tier := range *b.Tiers {
+			if tier.Weight <= 0 {
+				return fmt.Errorf("tiers[%d]: weight must be > 0", i)
+			}
+			if tier.Bps < 0 || tier.Bps > ceiling {
+				return fmt.Errorf("tiers[%d]: bps 0–%d", i, ceiling)
+			}
+			totalWeight += tier.Weight
+		}
+		if totalWeight <= 0 {
+			return errors.New("tiers: total weight must be > 0")
+		}
+	}
+	return nil
+}
+
 // RoleNamer resolves role ids to titles for summaries (refdata).
 type RoleNamer interface {
 	RoleTitle(id int16) string
@@ -326,6 +417,12 @@ func Summarize(kind string, raw json.RawMessage, roles RoleNamer, cats CategoryN
 		return summarizeDistribution(b, roles), nil
 	case KindProgram:
 		return "Program (progress, levels and bonuses).", nil
+	case KindRandomReward:
+		b, err := ParseRandomReward(raw)
+		if err != nil {
+			return "", err
+		}
+		return summarizeRandomReward(b), nil
 	}
 	return "", fmt.Errorf("unknown policy kind %q", kind)
 }
@@ -508,6 +605,44 @@ func summarizeDistribution(b DistributionBody, roles RoleNamer) string {
 	parts = append(parts, "whatever is left "+Describe("fallback:"+rem))
 	out := strings.Join(parts, "; ") + "."
 	return strings.ToUpper(out[:1]) + out[1:]
+}
+
+func summarizeRandomReward(b RandomRewardBody) string {
+	parts := make([]string, 0, 4)
+	if b.Tiers != nil {
+		segs := make([]string, 0, len(*b.Tiers))
+		for _, tier := range *b.Tiers {
+			label := tier.Label
+			if label == "" {
+				if tier.Bps <= 0 {
+					label = "no win"
+				} else {
+					label = pct(tier.Bps) + " back"
+				}
+			}
+			segs = append(segs, fmt.Sprintf("%s (weight %d)", label, tier.Weight))
+		}
+		parts = append(parts, "On each gift, one weighted draw: "+strings.Join(segs, ", ")+".")
+	}
+	if b.MaxBps != nil {
+		parts = append(parts, fmt.Sprintf("No tier may pay more than %s.", pct(*b.MaxBps)))
+	}
+	if b.PerUserDayCoins != nil && *b.PerUserDayCoins > 0 {
+		parts = append(parts, fmt.Sprintf("Capped at %d coins of winnings per sender per day.", *b.PerUserDayCoins))
+	}
+	if b.PlatformGuardBps != nil {
+		parts = append(parts, fmt.Sprintf("The platform always keeps at least %s of the value.", pct(*b.PlatformGuardBps)))
+	}
+	if b.Notify != nil && !*b.Notify {
+		parts = append(parts, "The sender is not told when they win.")
+	}
+	if b.Message != nil && *b.Message != "" {
+		parts = append(parts, fmt.Sprintf("Win message: %q.", *b.Message))
+	}
+	if len(parts) == 0 {
+		return "No changes: everything inherits from the wider scope."
+	}
+	return strings.Join(parts, " ")
 }
 
 func plural(n int) string {

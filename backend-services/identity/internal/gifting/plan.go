@@ -14,9 +14,14 @@ type Plan struct {
 	Value            int64 // distributable value (conversion applied to coins)
 	ReceiverDiamonds int64
 	PlatformDiamonds int64
-	ShareDiamonds    int64
-	CashbackCoins    int64
-	Rows             []gstore.Allocation
+	// PlatformValue is PlatformDiamonds before the floor-to-diamonds
+	// conversion: the exact Value-unit slice the platform was given, so a
+	// random-reward draw can clamp against it without a lossy inverse
+	// conversion.
+	PlatformValue int64
+	ShareDiamonds int64
+	CashbackCoins int64
+	Rows          []gstore.Allocation
 	// Participants is the receiver chain snapshot (depth 0 = receiver).
 	Participants []gstore.Participant
 }
@@ -107,6 +112,7 @@ func BuildPlan(c Context, d ResolvedDistribution, conv gstore.Conversion, platfo
 		}
 		dia := valueToDiamonds(v, conv)
 		p.PlatformDiamonds += dia
+		p.PlatformValue += v
 		remaining -= v
 		p.Rows = append(p.Rows, gstore.Allocation{
 			Target: a.Target, Relation: RelationPlatform, BeneficiaryID: platformID,

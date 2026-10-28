@@ -332,8 +332,8 @@ type policyBodyReq struct {
 
 func (h *handlers) validatePolicyReq(req *policyBodyReq, requireMeta bool) (summary string, err error) {
 	req.Kind = strings.TrimSpace(req.Kind)
-	if req.Kind != gifting.KindEligibility && req.Kind != gifting.KindDistribution {
-		return "", httpx.E(http.StatusBadRequest, "invalid_kind", "kind must be eligibility or distribution.")
+	if req.Kind != gifting.KindEligibility && req.Kind != gifting.KindDistribution && req.Kind != gifting.KindRandomReward {
+		return "", httpx.E(http.StatusBadRequest, "invalid_kind", "kind must be eligibility, distribution or random_reward.")
 	}
 	if requireMeta {
 		req.ScopeKind = strings.TrimSpace(req.ScopeKind)
@@ -716,7 +716,7 @@ func (h *handlers) adminGiftTree(w http.ResponseWriter, r *http.Request, _ princ
 		giftingErr(w, err)
 		return
 	}
-	type count struct{ Eligibility, Distribution int }
+	type count struct{ Eligibility, Distribution, RandomReward int }
 	counts := map[string]*count{}
 	bump := func(key, kind string) {
 		c := counts[key]
@@ -724,10 +724,13 @@ func (h *handlers) adminGiftTree(w http.ResponseWriter, r *http.Request, _ princ
 			c = &count{}
 			counts[key] = c
 		}
-		if kind == gifting.KindEligibility {
+		switch kind {
+		case gifting.KindEligibility:
 			c.Eligibility++
-		} else {
+		case gifting.KindDistribution:
 			c.Distribution++
+		case gifting.KindRandomReward:
+			c.RandomReward++
 		}
 	}
 	for _, p := range policies {

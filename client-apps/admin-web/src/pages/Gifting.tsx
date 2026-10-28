@@ -361,6 +361,7 @@ function Policies() {
             <option value="">All</option>
             <option value="eligibility">{t('eligibility')}</option>
             <option value="distribution">{t('distribution')}</option>
+            <option value="random_reward">{t('random_reward')}</option>
           </Select>
         </div>
         <div style={{ width: 160 }}>
@@ -390,6 +391,11 @@ function Policies() {
         </Link>
         <Link to="/gifting/policies/new?kind=distribution" style={{ textDecoration: 'none' }}>
           <Button size="sm">+ Where the value goes</Button>
+        </Link>
+        <Link to="/gifting/policies/new?kind=random_reward" style={{ textDecoration: 'none' }}>
+          <Button size="sm" variant="ghost">
+            + Random reward
+          </Button>
         </Link>
       </div>
       {error ? <div className="form-error">{error}</div> : null}
@@ -445,7 +451,8 @@ function PolicyNew() {
   const [params] = useSearchParams()
   const vocab = useVocab()
   const { tree } = useTree()
-  const kind = (params.get('kind') === 'distribution' ? 'distribution' : 'eligibility') as BuilderValue['kind']
+  const kindParam = params.get('kind')
+  const kind = (kindParam === 'distribution' || kindParam === 'random_reward' ? kindParam : 'eligibility') as BuilderValue['kind']
   const [v, setV] = useState<BuilderValue>(() => {
     const b = emptyBuilder(kind)
     const sk = params.get('scope_kind')
@@ -490,7 +497,13 @@ function PolicyNew() {
       </Link>
       <div className="page-head">
         <h1>New policy · {t(kind)}</h1>
-        <p>{kind === 'eligibility' ? 'Decide who may send which gift to whom, and when. Anything you do not set is inherited.' : 'Decide how the value of a gift is shared between the receiver, the platform, cashback and uplines.'}</p>
+        <p>
+          {kind === 'eligibility'
+            ? 'Decide who may send which gift to whom, and when. Anything you do not set is inherited.'
+            : kind === 'random_reward'
+              ? "Give selected categories or gifts a weighted chance to pay part of the gift's value back to the sender, on top of the normal split."
+              : 'Decide how the value of a gift is shared between the receiver, the platform, cashback and uplines.'}
+        </p>
       </div>
       <PolicyBuilder value={v} onChange={setV} vocab={vocab} tree={tree} />
       {error ? <div className="form-error" style={{ marginTop: 10 }}>{error}</div> : null}
@@ -842,9 +855,9 @@ function CatalogTree() {
   )
 }
 
-function PolicyCount({ c, scope, id }: { c: { Eligibility: number; Distribution: number }; scope: string; id?: string }) {
+function PolicyCount({ c, scope, id }: { c: { Eligibility: number; Distribution: number; RandomReward?: number }; scope: string; id?: string }) {
   const to = `/gifting/policies?scope_kind=${scope}${id ? `&scope_id=${id}` : ''}`
-  if (!c.Eligibility && !c.Distribution)
+  if (!c.Eligibility && !c.Distribution && !c.RandomReward)
     return (
       <Link to={to} className="muted" style={{ fontSize: 11, textDecoration: 'none' }}>
         inherits
@@ -854,6 +867,7 @@ function PolicyCount({ c, scope, id }: { c: { Eligibility: number; Distribution:
     <Link to={to} style={{ textDecoration: 'none', display: 'inline-flex', gap: 4 }}>
       {c.Eligibility ? <Pill tone="ok">{c.Eligibility} who</Pill> : null}
       {c.Distribution ? <Pill tone="ok">{c.Distribution} split</Pill> : null}
+      {c.RandomReward ? <Pill tone="warn">{c.RandomReward} random</Pill> : null}
     </Link>
   )
 }
@@ -867,6 +881,9 @@ function NewPolicyLinks({ scope, id }: { scope: string; id?: string }) {
       </Link>
       <Link to={`/gifting/policies/new?kind=distribution${sid}`} className="status-pill" style={{ textDecoration: 'none', fontSize: 11 }}>
         + split
+      </Link>
+      <Link to={`/gifting/policies/new?kind=random_reward${sid}`} className="status-pill" style={{ textDecoration: 'none', fontSize: 11 }}>
+        + random
       </Link>
     </span>
   )

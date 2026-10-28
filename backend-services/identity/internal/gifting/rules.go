@@ -28,6 +28,7 @@ type rule struct {
 	ActivatedAt time.Time
 	Elig        *EligibilityBody
 	Dist        *DistributionBody
+	Rand        *RandomRewardBody
 }
 
 // catalogIndex is the tree the resolver walks.
@@ -47,6 +48,7 @@ type ruleSet struct {
 	rulesRev time.Time
 	elig     map[scopeKey][]rule
 	dist     map[scopeKey][]rule
+	rand     map[scopeKey][]rule
 	cat      *catalogIndex
 	conv     gstore.Conversion
 }
@@ -125,7 +127,7 @@ func (r *rules) load(ctx context.Context) (*ruleSet, error) {
 	}
 	rs := &ruleSet{
 		loadedAt: time.Now(), rulesRev: rev,
-		elig: make(map[scopeKey][]rule, 16), dist: make(map[scopeKey][]rule, 16),
+		elig: make(map[scopeKey][]rule, 16), dist: make(map[scopeKey][]rule, 16), rand: make(map[scopeKey][]rule, 4),
 		cat: indexCatalog(cat), conv: conv,
 	}
 	for _, a := range active {
@@ -151,6 +153,14 @@ func (r *rules) load(ctx context.Context) (*ruleSet, error) {
 			}
 			ru.Dist = &b
 			rs.dist[k] = append(rs.dist[k], ru)
+		case KindRandomReward:
+			b, err := ParseRandomReward(a.Body)
+			if err != nil {
+				slog.Error("gifting: skipping unreadable random_reward version", "version", a.VersionID, "err", err)
+				continue
+			}
+			ru.Rand = &b
+			rs.rand[k] = append(rs.rand[k], ru)
 		}
 	}
 	// LoadActiveRules orders by priority DESC within a scope already.
@@ -373,14 +383,70 @@ func (rs *ruleSet) resolveDistribution(giftID int64, d Defaults) ResolvedDistrib
 	return out
 }
 
+// ResolvedRandomReward is the effective random-reward config for one gift.
+// Empty Tiers means no active policy covers this gift anywhere in its scope
+// chain: the draw is skipped entirely and the send is unchanged.
+type ResolvedRandomReward struct {
+	Tiers            []RandomRewardTier
+	MaxBps           int
+	PerUserDayCoins  int64
+	PlatformGuardBps int
+	Notify           bool
+	Message          string
+	VersionID        int64
+	Sources          map[string]int64
+}
+
+// resolveRandomReward merges field by field along the scope chain, the same
+// inheritance rule eligibility uses. With no policy in the chain, Tiers
+// stays nil and the caller must treat the feature as off for this gift.
+func (rs *ruleSet) resolveRandomReward(giftID int64) ResolvedRandomReward {
+	out := ResolvedRandomReward{MaxBps: maxRandomRewardBps, PlatformGuardBps: 2000, Notify: true, Sources: make(map[string]int64, 6)}
+	set := func(field string, vid int64) bool {
+		if _, done := out.Sources[field]; done {
+			return false
+		}
+		out.Sources[field] = vid
+		if out.VersionID == 0 {
+			out.VersionID = vid
+		}
+		return true
+	}
+	for _, k := range rs.cat.scopeChain(giftID) {
+		for _, ru := range rs.rand[k] {
+			b := ru.Rand
+			if b.Tiers != nil && set("tiers", ru.VersionID) {
+				out.Tiers = *b.Tiers
+			}
+			if b.MaxBps != nil && set("max_bps", ru.VersionID) {
+				out.MaxBps = *b.MaxBps
+			}
+			if b.PerUserDayCoins != nil && set("per_user_day_coins", ru.VersionID) {
+				out.PerUserDayCoins = *b.PerUserDayCoins
+			}
+			if b.PlatformGuardBps != nil && set("platform_guard_bps", ru.VersionID) {
+				out.PlatformGuardBps = *b.PlatformGuardBps
+			}
+			if b.Notify != nil && set("notify", ru.VersionID) {
+				out.Notify = *b.Notify
+			}
+			if b.Message != nil && set("message", ru.VersionID) {
+				out.Message = *b.Message
+			}
+		}
+	}
+	return out
+}
+
 // Explain is the admin debugger's view of one gift's effective rules.
 type Explain struct {
-	GiftID       int64                `json:"gift_id,string"`
-	Scopes       []string             `json:"scopes"`
-	Eligibility  ResolvedEligibility  `json:"eligibility"`
-	Distribution ResolvedDistribution `json:"distribution"`
-	Conversion   gstore.Conversion    `json:"conversion"`
-	CatalogRev   int64                `json:"catalog_rev"`
+	GiftID       int64                 `json:"gift_id,string"`
+	Scopes       []string              `json:"scopes"`
+	Eligibility  ResolvedEligibility   `json:"eligibility"`
+	Distribution ResolvedDistribution  `json:"distribution"`
+	RandomReward ResolvedRandomReward  `json:"random_reward"`
+	Conversion   gstore.Conversion     `json:"conversion"`
+	CatalogRev   int64                 `json:"catalog_rev"`
 }
 
 // MarshalJSON renders Sources deterministically.
@@ -399,6 +465,15 @@ func (d ResolvedDistribution) MarshalJSON() ([]byte, error) {
 		alias
 		Sources map[string]string `json:"sources"`
 	}{alias(d), stringSources(d.Sources)})
+}
+
+// MarshalJSON renders Sources deterministically.
+func (r ResolvedRandomReward) MarshalJSON() ([]byte, error) {
+	type alias ResolvedRandomReward
+	return json.Marshal(struct {
+		alias
+		Sources map[string]string `json:"sources"`
+	}{alias(r), stringSources(r.Sources)})
 }
 
 func stringSources(m map[string]int64) map[string]string {
