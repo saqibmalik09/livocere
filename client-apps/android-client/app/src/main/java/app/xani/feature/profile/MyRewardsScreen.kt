@@ -544,13 +544,21 @@ private fun CampaignCard(copy: Copy, c: RewardCampaignStatus) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             XaniText(c.campaign, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 13.5f, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(rdp(8)))
-            val (bg, fg, label) = when {
+            // The corner pill states only settled facts: green once every
+            // criterion is met, grey when a limit already refused more. While
+            // conditions are still being worked on there is NO pill — the
+            // ✓/✗ rows below say exactly what is missing, and an amber
+            // "In progress" badge on top read like a warning.
+            val pill = when {
                 c.eligible -> Triple(Color(0x1416A34A), Color(0xFF15803D), Copy.RewardsCampaignEligible)
                 capped -> Triple(Color(0x14777777), Color(0xFF666666), Copy.RewardsCampaignLimit)
-                else -> Triple(Color(0x14F59E0B), Color(0xFFB45309), Copy.RewardsCampaignProgress)
+                else -> null
             }
-            Box(Modifier.clip(RoundedCornerShape(rdp(8))).background(bg).padding(horizontal = rdp(7), vertical = rdp(2))) {
-                XaniText(copy.t(label), Type.Micro, color = fg, fontSizeOverride = 10f)
+            if (pill != null) {
+                val (bg, fg, label) = pill
+                Box(Modifier.clip(RoundedCornerShape(rdp(8))).background(bg).padding(horizontal = rdp(7), vertical = rdp(2))) {
+                    XaniText(copy.t(label), Type.Micro, color = fg, fontSizeOverride = 10f)
+                }
             }
         }
         if (!c.eligible) {
@@ -610,10 +618,22 @@ private fun CampaignCard(copy: Copy, c: RewardCampaignStatus) {
         val levelLine = d?.levelLine?.takeIf { it.isNotBlank() }
         if (levelLine != null) {
             Spacer(Modifier.height(rdp(7)))
-            XaniText(
-                levelLine, Type.Caption, color = ProfileTokens.Sub,
-                fontSizeOverride = 11.5f, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            )
+            // One fact per line. The server words the ladder standing as
+            // segments joined by " · " ("Level 3 · 5000 diamonds per hour ·
+            // 1 of 2 paid today · 2000 diamonds to Level 4") — on one line
+            // the level name, rate, paid count and next level blur into one
+            // confusing sentence. The separator is stable on every server
+            // version, so splitting here needs no API change; the first
+            // segment (the level itself) is emphasized.
+            levelLine.split(" · ").forEachIndexed { i, part ->
+                if (i > 0) Spacer(Modifier.height(rdp(2)))
+                XaniText(
+                    part, if (i == 0) Type.LabelBold else Type.Caption,
+                    color = if (i == 0) ProfileTokens.Text else ProfileTokens.Sub,
+                    fontSizeOverride = if (i == 0) 12f else 11.5f,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         // Current level (highest already earned), shown as a settled fact.
         val current = c.levels.lastOrNull { it.paid || it.reached }
