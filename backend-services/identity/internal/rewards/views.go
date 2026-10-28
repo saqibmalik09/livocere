@@ -405,6 +405,12 @@ type CampaignStatus struct {
 	NextDueAt   *time.Time  `json:"next_due_at,omitempty"`
 	Count       int         `json:"rewards_in_period"`
 	MaxTotal    int         `json:"max_total"`
+	// DayCount / MaxPerDay: rewards already paid today (business day) and
+	// the version's daily cap (0 = none) — so the app can show "2/2 today ·
+	// resumes tomorrow" instead of a generic limit line, and the snapshot
+	// clamp below can refuse a same-day tease without re-evaluating.
+	DayCount  int `json:"rewards_today"`
+	MaxPerDay int `json:"max_per_day,omitempty"`
 	Levels      []LevelView `json:"levels"`
 	Roles       []string    `json:"roles"`
 	ModeRule    string      `json:"mode_rule"`
@@ -613,6 +619,11 @@ func (s *Service) UserProgress(ctx context.Context, userID int64, now time.Time,
 		// Belt: older snapshots may still say eligible at a used-up
 		// max_total; clamp without a re-eval so the chip never teases.
 		clampCampaignCap(&cs)
+		// Same belt for the daily cap: a snapshot written just before
+		// today's last allowed reward landed may still say eligible. Only
+		// meaningful while the snapshot's business day is still today —
+		// yesterday's used-up count must not block a fresh day.
+		clampDayCap(&cs, cal.DayOf(cs.ComputedAt) == cal.DayOf(now))
 		out.Campaigns = append(out.Campaigns, cs)
 	}
 	s.m.ProgressSnapshotHit.Add(1)
@@ -638,6 +649,22 @@ func clampCampaignCap(cs *CampaignStatus) {
 	}
 	cs.NextMs, cs.RemainingMs, cs.NextAmount = 0, 0, 0
 	cs.NextAsset = ""
+	cs.NextDueAt = nil
+}
+
+// clampDayCap is clampCampaignCap for the daily cap, applied only while the
+// snapshot's business day is still the current one. Mirrors
+// applyVersionLimits: the next amount/threshold stay (they resume tomorrow),
+// only the eligibility and the due time go, so nothing ever counts down to a
+// reward today's cap already refused.
+func clampDayCap(cs *CampaignStatus, sameDay bool) {
+	if cs == nil || !sameDay || cs.MaxPerDay <= 0 || cs.DayCount < cs.MaxPerDay {
+		return
+	}
+	if cs.Eligible {
+		cs.Eligible = false
+		cs.Reason = ReasonMaxPerDay
+	}
 	cs.NextDueAt = nil
 }
 
@@ -775,7 +802,8 @@ func (s *Service) LevelBriefs(ctx context.Context, userIDs []int64, now time.Tim
 func (s *Service) campaignStatus(c CampaignView, at time.Time) CampaignStatus {
 	cs := CampaignStatus{CampaignID: c.Campaign.ID, Campaign: c.Campaign.Name, PeriodKind: c.Period.Kind, PeriodKey: c.Period.Key,
 		Eligible: c.Eligible, Reason: c.Reason, VerifiedMs: c.Verified.Ms, NextMs: c.NextMs, RemainingMs: c.RemainingMs,
-		NextAmount: c.NextAmount, NextAsset: c.NextAsset, Count: c.Count, MaxTotal: c.MaxTotal, ModeRule: c.Version.ModeRule,
+		NextAmount: c.NextAmount, NextAsset: c.NextAsset, Count: c.Count, MaxTotal: c.MaxTotal,
+		DayCount: c.DayCount, MaxPerDay: c.Version.MaxPerDay, ModeRule: c.Version.ModeRule,
 		Delivery: c.Version.Delivery, Conditions: c.Trail, Roles: []string{}, Levels: []LevelView{}, Pending: []PendingView{},
 		TodayMs: c.TodayMs, ComputedAt: at}
 	if cs.Conditions == nil {

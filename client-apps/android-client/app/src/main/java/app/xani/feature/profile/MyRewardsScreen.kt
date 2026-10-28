@@ -49,6 +49,7 @@ import app.xani.core.net.Xani
 import app.xani.feature.call.LiveSession
 import app.xani.feature.create.conditionSummary
 import app.xani.feature.create.fmtShort
+import app.xani.feature.create.limitKind
 import app.xani.feature.create.notEligibleWhy
 import app.xani.feature.create.roleMatches
 import app.xani.i18n.Copy
@@ -171,8 +172,15 @@ internal fun MyRewardsScreen(
     // reward landing updates the criteria list too. Only campaigns whose
     // role rules match this account are kept — someone else's campaign
     // shown as "not eligible" reads as a problem, not information.
+    // No role/mode presumption: the server fits each campaign's own allowed
+    // role and live type, so an audio-only or cohost campaign shows its real
+    // criteria instead of a false "role/type not allowed".
     LaunchedEffect(key) {
-        val r = Xani.rewards.eligibility(role = "host", mode = "video")
+        var r = Xani.rewards.eligibility()
+        if (r.value == null) {
+            delay(1_200)
+            r = Xani.rewards.eligibility()
+        }
         r.value?.let { campaigns = it.campaigns.filter { c -> c.roleMatches() } }
     }
 
@@ -471,9 +479,12 @@ private fun HeroCard(copy: Copy, summary: RewardSummary, enabled: Boolean) {
 
 /**
  * One campaign and where the host stands — same standing the dashboard
- * shows: Eligible / In progress from server [eligible], each condition
- * leaf, period cap used/max, why-not from server [reason], next payout
- * only when the server still projects one. No client policy math.
+ * shows: Eligible / Limit reached / In progress from server [eligible] and
+ * [reason], each condition leaf, used/max counters, a progress bar toward
+ * the next reward, and the current + next level only. The next payout is
+ * previewed ONLY while the server still projects one (eligible + remaining
+ * threshold) — a capped campaign shows "limit reached", never a countdown.
+ * No client policy math.
  */
 @Composable
 private fun CampaignCard(copy: Copy, c: RewardCampaignStatus) {
@@ -481,26 +492,41 @@ private fun CampaignCard(copy: Copy, c: RewardCampaignStatus) {
         Modifier.fillMaxWidth().padding(bottom = rdp(6)).clip(RoundedCornerShape(rdp(14)))
             .background(ProfileTokens.Bg2).padding(horizontal = rdp(14), vertical = rdp(12)),
     ) {
+        val capped = !c.eligible && limitKind(c.reason) != null
         Row(verticalAlignment = Alignment.CenterVertically) {
             XaniText(c.campaign, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 13.5f, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(rdp(8)))
-            val (bg, fg, label) =
-                if (c.eligible) Triple(Color(0x1416A34A), Color(0xFF15803D), Copy.RewardsCampaignEligible)
-                else Triple(Color(0x14F59E0B), Color(0xFFB45309), Copy.RewardsCampaignProgress)
+            val (bg, fg, label) = when {
+                c.eligible -> Triple(Color(0x1416A34A), Color(0xFF15803D), Copy.RewardsCampaignEligible)
+                capped -> Triple(Color(0x14777777), Color(0xFF666666), Copy.RewardsCampaignLimit)
+                else -> Triple(Color(0x14F59E0B), Color(0xFFB45309), Copy.RewardsCampaignProgress)
+            }
             Box(Modifier.clip(RoundedCornerShape(rdp(8))).background(bg).padding(horizontal = rdp(7), vertical = rdp(2))) {
                 XaniText(copy.t(label), Type.Micro, color = fg, fontSizeOverride = 10f)
             }
         }
         if (!c.eligible) {
             Spacer(Modifier.height(rdp(5)))
-            XaniText(notEligibleWhy(copy, c), Type.Caption, color = Color(0xFFB45309), fontSizeOverride = 11.5f, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        if (c.maxTotal > 0) {
-            Spacer(Modifier.height(rdp(4)))
+            // notEligibleWhy already words caps as "… limit reached · earning
+            // resumes tomorrow" via limitLine — one source of wording.
             XaniText(
-                "${c.rewardsInPeriod}/${c.maxTotal}",
-                Type.Micro, color = ProfileTokens.Muted, fontSizeOverride = 10.5f,
+                notEligibleWhy(copy, c), Type.Caption,
+                color = if (capped) ProfileTokens.Sub else Color(0xFFB45309),
+                fontSizeOverride = 11.5f, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
+        }
+        // Used/max counters, in words — never a bare "2/2" the host has to decode.
+        val counters = buildList {
+            if (c.maxPerDay > 0) {
+                add(copy.t(Copy.RewardsTodayCount, "n" to minOf(c.rewardsToday, c.maxPerDay).toString(), "max" to c.maxPerDay.toString()))
+            }
+            if (c.maxTotal > 0) {
+                add(copy.t(Copy.RewardsPeriodCount, "n" to minOf(c.rewardsInPeriod, c.maxTotal).toString(), "max" to c.maxTotal.toString()))
+            }
+        }
+        if (counters.isNotEmpty()) {
+            Spacer(Modifier.height(rdp(4)))
+            XaniText(counters.joinToString(" · "), Type.Micro, color = ProfileTokens.Muted, fontSizeOverride = 10.5f)
         }
         c.conditions.forEach { cond ->
             Spacer(Modifier.height(rdp(5)))
@@ -514,14 +540,36 @@ private fun CampaignCard(copy: Copy, c: RewardCampaignStatus) {
                 )
             }
         }
-        // Only tease a next payout when the server still says this campaign
-        // can pay (eligible + a remaining threshold) — never after a cap.
-        if (c.eligible && c.nextAmount > 0L && c.nextThresholdMs > 0L) {
+        // Current level (highest already earned), shown as a settled fact.
+        val current = c.levels.lastOrNull { it.paid || it.reached }
+        if (current != null) {
             Spacer(Modifier.height(rdp(7)))
             XaniText(
-                copy.t(Copy.RewardsEligibleNext, "amt" to fmtAmount(c.nextAsset, c.nextAmount), "t" to fmtShort(c.remainingMs.coerceAtLeast(0L))),
-                Type.Micro, color = ProfileTokens.Muted, fontSizeOverride = 10.5f,
+                "✓ ${copy.t(Copy.RewardsLevelCurrent)} · ${fmtAmount(current.asset, current.amount)} · ${fmtShort(current.thresholdMs)}",
+                Type.Caption, color = Color(0xFF15803D), fontSizeOverride = 11.5f, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
+        }
+        // Next reward, ONLY while the server still projects one: progress bar
+        // on the verified period time plus "Next: {amt} · {t} to go". A capped
+        // or ineligible campaign never shows an upcoming reward here.
+        if (c.eligible && c.nextAmount > 0L && c.nextThresholdMs > 0L) {
+            Spacer(Modifier.height(rdp(6)))
+            val frac = (c.verifiedMs.toFloat() / c.nextThresholdMs.toFloat()).coerceIn(0f, 1f)
+            Box(Modifier.fillMaxWidth().height(rdp(6)).clip(RoundedCornerShape(rdp(3))).background(ProfileTokens.Bg)) {
+                Box(Modifier.fillMaxWidth(frac).height(rdp(6)).clip(RoundedCornerShape(rdp(3))).background(Color(0xFF16A34A)))
+            }
+            Spacer(Modifier.height(rdp(4)))
+            XaniText(
+                copy.t(
+                    Copy.RewardsNextProgress,
+                    "amt" to fmtAmount(c.nextAsset, c.nextAmount),
+                    "t" to fmtShort(c.remainingMs.coerceAtLeast(0L)),
+                ),
+                Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 10.5f,
+            )
+        } else if (c.complete) {
+            Spacer(Modifier.height(rdp(6)))
+            XaniText(copy.t(Copy.RewardsAllReached), Type.Caption, color = Color(0xFF15803D), fontSizeOverride = 11.5f)
         }
     }
 }

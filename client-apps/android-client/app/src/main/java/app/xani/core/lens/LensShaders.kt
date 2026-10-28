@@ -80,6 +80,22 @@ void main() {
      *     less noisy, so the motion/noise call is more accurate. `uTemporalMin`
      *     floors the current-frame weight so the output is never fully frozen.
      *
+     * Anti-ghost clamp (TAA-style): before the temporal blend, the history
+     * pixel is clamped into the min/max range of the current frame's own
+     * 5-sample neighbourhood (± GHOST_BAND of noise margin). The per-pixel
+     * luma delta alone cannot tell a moving face from grain when the face
+     * and whatever is behind it have similar brightness — deltas sit below
+     * `uMotionLo`, the blend keeps reusing history, and the old pose stays
+     * printed on screen for the length of the IIR tail ("face shadow trails
+     * every move in a dim room"). Chroma was worse: the motion test never
+     * looked at colour at all, so skin sliding across an equal-luma wall
+     * ghosted fully in colour. Clamping makes a ghost structurally
+     * impossible — history may only contribute values that could plausibly
+     * be THIS frame's content — while flat noisy areas still average exactly
+     * as before, because at rest the converged history mean always sits
+     * inside the neighbourhood's noise spread. Costs no extra texture
+     * fetches: all five current-frame samples are already read for stage 1.
+     *
      * Colour (chroma) gets a flat (non-edge-aware) version of the same
      * two-stage treatment — colour noise has no edges worth protecting, and
      * the eye is far less sensitive to soft colour than to soft luma detail.
@@ -98,6 +114,11 @@ uniform float uChroma;
 in vec2 vTex;
 out vec4 o;
 const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+// Noise margin added around the neighbourhood min/max before clamping the
+// history pixel. Wide enough that at rest the converged history mean never
+// gets clipped by one unlucky sample set (which would re-admit grain), small
+// enough that a real structure from a previous pose is always expelled.
+const float GHOST_BAND = 0.02;
 vec2 cbcrOf(vec3 c, float y) {
     return vec2(0.564 * (c.b - y) + 0.5, 0.713 * (c.r - y) + 0.5);
 }
@@ -130,16 +151,35 @@ void main() {
     float ySpatial = (yCurRaw + yN0 * w0 + yN1 * w1 + yN2 * w2 + yN3 * w3) / wSum;
     float yCur = mix(yCurRaw, ySpatial, uSpatial);
 
-    // Stage 2 — temporal (across frames), on the already spatially-cleaned value.
-    float dl = abs(yCur - yHist);
+    // Anti-ghost clamp (see the pass doc): history may only contribute values
+    // that could plausibly be this frame's content at this spot. Anything a
+    // previous pose left behind sits outside the current neighbourhood range
+    // and is clipped away here, whatever the motion metric below decides.
+    float yLo = min(yCurRaw, min(min(yN0, yN1), min(yN2, yN3))) - GHOST_BAND;
+    float yHi = max(yCurRaw, max(max(yN0, yN1), max(yN2, yN3))) + GHOST_BAND;
+    float yHistC = clamp(yHist, yLo, yHi);
+
+    // Stage 2 — temporal (across frames), on the already spatially-cleaned
+    // value, against the clamped history: once a ghost cannot survive the
+    // clamp, a low k only ever deepens noise averaging, never trailing.
+    float dl = abs(yCur - yHistC);
     float k = clamp((dl - uMotionLo) / max(uMotionHi - uMotionLo, 1e-4), 0.0, 1.0);
     k = max(k, uTemporalMin);
-    float y = mix(yHist, yCur, k);
+    float y = mix(yHistC, yCur, k);
 
-    // Chroma: flat spatial average, same temporal treatment.
-    vec2 cbcrN = (cbcrOf(n0, yN0) + cbcrOf(n1, yN1) + cbcrOf(n2, yN2) + cbcrOf(n3, yN3)) * 0.25;
-    vec2 cbcrCur = mix(cbcrOf(cur, yCurRaw), cbcrN, uChroma);
-    vec2 cbcr = mix(cbcrOf(hist, yHist), cbcrCur, k);
+    // Chroma: flat spatial average, same temporal treatment, same clamp —
+    // the luma-only motion metric is fully blind to colour movement, so an
+    // unclamped chroma history ghosted skin tones across equal-luma areas.
+    vec2 c0 = cbcrOf(n0, yN0);
+    vec2 c1 = cbcrOf(n1, yN1);
+    vec2 c2 = cbcrOf(n2, yN2);
+    vec2 c3 = cbcrOf(n3, yN3);
+    vec2 cc = cbcrOf(cur, yCurRaw);
+    vec2 cbcrCur = mix(cc, (c0 + c1 + c2 + c3) * 0.25, uChroma);
+    vec2 cLo = min(cc, min(min(c0, c1), min(c2, c3))) - GHOST_BAND;
+    vec2 cHi = max(cc, max(max(c0, c1), max(c2, c3))) + GHOST_BAND;
+    vec2 cbcrHistC = clamp(cbcrOf(hist, yHist), cLo, cHi);
+    vec2 cbcr = mix(cbcrHistC, cbcrCur, k);
 
     o = vec4(ycbcrToRgb(y, cbcr), 1.0);
 }

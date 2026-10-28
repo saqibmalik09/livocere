@@ -579,6 +579,16 @@ class Copy(private val lang: String) {
         const val RewardsLevels = "rewards.levels"
         const val RewardsConditions = "rewards.conditions"
         const val RewardsPendingWhy = "rewards.pending_why"
+        const val RewardsCampaignLimit = "rewards.campaign_limit"
+        const val RewardsLimitDay = "rewards.limit_day"
+        const val RewardsLimitWeek = "rewards.limit_week"
+        const val RewardsLimitMonth = "rewards.limit_month"
+        const val RewardsResumesTomorrow = "rewards.resumes_tomorrow"
+        const val RewardsTodayCount = "rewards.today_count"
+        const val RewardsPeriodCount = "rewards.period_count"
+        const val RewardsNextProgress = "rewards.next_progress"
+        const val RewardsAllReached = "rewards.all_reached"
+        const val RewardsLevelCurrent = "rewards.level_current"
         const val LiveNoneLive = "live.none_live"
         const val LiveNoneLiveSub = "live.none_live_sub"
         const val LiveWatching = "live.watching"
@@ -2078,6 +2088,16 @@ private val En = mapOf(
     Copy.RewardsLevels to "Levels",
     Copy.RewardsConditions to "Conditions",
     Copy.RewardsPendingWhy to "Reached {t}, waiting: {r}",
+    Copy.RewardsCampaignLimit to "Limit reached",
+    Copy.RewardsLimitDay to "Daily reward limit reached",
+    Copy.RewardsLimitWeek to "Weekly reward limit reached",
+    Copy.RewardsLimitMonth to "Monthly reward limit reached",
+    Copy.RewardsResumesTomorrow to "earning resumes tomorrow",
+    Copy.RewardsTodayCount to "{n}/{max} rewards today",
+    Copy.RewardsPeriodCount to "{n}/{max} rewards this period",
+    Copy.RewardsNextProgress to "Next: {amt} · {t} to go",
+    Copy.RewardsAllReached to "All rewards reached for this period",
+    Copy.RewardsLevelCurrent to "Current",
     Copy.LiveNoneLive to "Nobody is live right now",
     Copy.LiveNoneLiveSub to "Go live and you'll show up here instantly.",
     Copy.LiveWatching to "{n} watching",

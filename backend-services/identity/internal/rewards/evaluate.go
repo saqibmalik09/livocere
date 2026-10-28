@@ -283,9 +283,23 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 		role, mode = RoleHost, ModeVideo
 		if res.assumeRole == RoleHost || res.assumeRole == RoleCohost {
 			role = res.assumeRole
+		} else if !v.roleAllowed(role) && len(v.EligibleRoles) > 0 {
+			// No caller presumption and this campaign never pays hosts
+			// (cohost-only): presume the role it does pay. Role and mode at
+			// go-live are the user's own choice, so a not-live standing must
+			// show the campaign's real criteria — not ROLE_NOT_ALLOWED,
+			// which My Rewards renders as "your role is wrong" to a person
+			// who holds exactly the right role.
+			role = v.EligibleRoles[0]
 		}
 		if res.assumeMode == ModeAudio || res.assumeMode == ModeVideo {
 			mode = res.assumeMode
+		} else if v.ModeRule == ModeRuleAudio {
+			// Same for audio-only campaigns: the blanket video presumption
+			// read as MODE_NOT_ALLOWED on every audio campaign. Payouts are
+			// untouched — issue() judges reach.Role / reach.Mode, and live
+			// users never enter this branch (the open segment decides).
+			mode = ModeAudio
 		}
 	}
 

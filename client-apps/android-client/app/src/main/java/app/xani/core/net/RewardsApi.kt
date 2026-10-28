@@ -385,6 +385,9 @@ data class RewardCampaignStatus(
     val nextDueAtMs: Long,
     val rewardsInPeriod: Int,
     val maxTotal: Int,
+    /** Rewards already paid today (business day) and the daily cap; 0 = no cap / old server. */
+    val rewardsToday: Int,
+    val maxPerDay: Int,
     val levels: List<RewardLevel>,
     val roles: List<String>,
     val modeRule: String,
@@ -414,6 +417,8 @@ data class RewardCampaignStatus(
             nextDueAtMs = parseRfc3339Ms(json.str("next_due_at")),
             rewardsInPeriod = json.int("rewards_in_period"),
             maxTotal = json.int("max_total"),
+            rewardsToday = json.int("rewards_today"),
+            maxPerDay = json.int("max_per_day"),
             levels = json.objects("levels").map(RewardLevel::from),
             roles = json.strings("roles"),
             modeRule = json.str("mode_rule"),

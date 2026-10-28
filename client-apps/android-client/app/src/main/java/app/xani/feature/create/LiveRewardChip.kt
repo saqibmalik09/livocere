@@ -45,7 +45,13 @@ internal fun rememberRewardEligibility(isVideo: Boolean, live: Boolean): RewardE
     var el by remember { mutableStateOf<RewardEligibility?>(null) }
     var key by remember { mutableStateOf(0) }
     LaunchedEffect(isVideo, key) {
-        val r = Xani.rewards.eligibility(role = "host", mode = if (isVideo) "video" else "audio")
+        var r = Xani.rewards.eligibility(role = "host", mode = if (isVideo) "video" else "audio")
+        if (r.value == null) {
+            // One quick retry: a single dropped request must not leave the
+            // HUD blank for a whole minute ("sometimes the line is missing").
+            delay(1_200)
+            r = Xani.rewards.eligibility(role = "host", mode = if (isVideo) "video" else "audio")
+        }
         r.value?.let { el = it }
     }
     LaunchedEffect(live) {
@@ -87,7 +93,9 @@ internal fun RewardEligibilityChip(copy: Copy, el: RewardEligibility?) {
             val limitOrFace = bad != null && (bad.reason.startsWith("MAX_") || bad.reason.startsWith("LEVEL_MAX_") ||
                 bad.reason == "MIN_INTERVAL" || bad.reason == "TIER_MAX_HOURS" || bad.reason == "FACE_NOT_VERIFIED")
             val policy = if (limitOrFace) null else bad?.let { qualifiedDaysPolicy(copy, it) }
-            Color(0xFFD97706) to (policy ?: (copy.t(Copy.RewardsNotEligible) + " · " + notEligibleWhy(copy, bad)))
+            // A used-up cap is not "Not eligible" — say "limit reached" plainly.
+            val capLine = bad?.let { limitLine(copy, it) }
+            Color(0xFFD97706) to (capLine ?: policy ?: (copy.t(Copy.RewardsNotEligible) + " · " + notEligibleWhy(copy, bad)))
         }
     }
     Row(
@@ -128,6 +136,8 @@ internal fun rewardHudText(copy: Copy, el: RewardEligibility?, verifiedMs: Long)
         // group off, …) instead of going silent — the host asked the screen.
         // Server cap/face reasons win over the QUALIFIED_DAYS policy short-form.
         val bad = whyNotCampaign(el) ?: return null
+        // A used-up cap reads as its own clear line, not "Not eligible".
+        limitLine(copy, bad)?.let { return it }
         val limitOrFace = bad.reason.startsWith("MAX_") || bad.reason.startsWith("LEVEL_MAX_") ||
             bad.reason == "MIN_INTERVAL" || bad.reason == "TIER_MAX_HOURS" || bad.reason == "FACE_NOT_VERIFIED"
         if (!limitOrFace) qualifiedDaysPolicy(copy, bad)?.let { return it }
@@ -265,16 +275,41 @@ private fun qualifiedDaysPolicy(copy: Copy, c: RewardCampaignStatus): String? {
 }
 
 /**
+ * Which cap a reason code is: "day" | "week" | "month" | "period", or null
+ * when the reason is not a cap at all. One list shared by the HUD, the chip
+ * and My Rewards, so a limit is never worded two different ways.
+ */
+internal fun limitKind(reason: String): String? = when (reason) {
+    "MAX_PER_DAY", "LEVEL_MAX_PER_DAY", "TIER_MAX_HOURS" -> "day"
+    "MAX_PER_WEEK", "LEVEL_MAX_PER_WEEK" -> "week"
+    "MAX_PER_MONTH", "LEVEL_MAX_PER_MONTH" -> "month"
+    "MAX_TOTAL", "LEVEL_MAX_TOTAL", "MIN_INTERVAL" -> "period"
+    else -> null
+}
+
+/**
+ * A used-up cap as one clear line — "Daily reward limit reached · earning
+ * resumes tomorrow" — never the "Not eligible" prefix: a capped host IS
+ * eligible, today's budget is simply spent, and wording it as ineligibility
+ * was the confusing part. Null when the reason is not a cap.
+ */
+internal fun limitLine(copy: Copy, c: RewardCampaignStatus): String? = when (limitKind(c.reason)) {
+    "day" -> copy.t(Copy.RewardsLimitDay) + " · " + copy.t(Copy.RewardsResumesTomorrow)
+    "week" -> copy.t(Copy.RewardsLimitWeek)
+    "month" -> copy.t(Copy.RewardsLimitMonth)
+    "period" -> copy.t(Copy.RewardsNotEligibleLimit)
+    else -> null
+}
+
+/**
  * Server standing → one short line. Caps and face are taken from [reason]
  * first so a used-up max_total is never hidden behind a soft condition leaf;
  * everything else prefers the first failed condition (required vs actual).
  */
 internal fun notEligibleWhy(copy: Copy, c: RewardCampaignStatus?): String {
     c ?: return copy.t(Copy.RewardsNotEligibleNone)
+    limitLine(copy, c)?.let { return it }
     when (c.reason) {
-        "MAX_TOTAL", "MAX_PER_DAY", "MAX_PER_WEEK", "MAX_PER_MONTH", "MIN_INTERVAL",
-        "TIER_MAX_HOURS", "LEVEL_MAX_TOTAL", "LEVEL_MAX_PER_DAY", "LEVEL_MAX_PER_WEEK", "LEVEL_MAX_PER_MONTH",
-        -> return copy.t(Copy.RewardsNotEligibleLimit)
         "FACE_NOT_VERIFIED" -> return copy.t(Copy.RewardsNotEligibleFace)
     }
     val failed = c.conditions.firstOrNull { !it.pass }

@@ -73,6 +73,32 @@ func TestClampCampaignCap(t *testing.T) {
 	}
 }
 
+// Stale-snapshot belt for the daily cap: same business day clamps (keeping
+// the "resumes tomorrow" amount), a rolled-over day never blocks fresh earning.
+func TestClampDayCap(t *testing.T) {
+	due := time.Now()
+	cs := CampaignStatus{Eligible: true, MaxPerDay: 2, DayCount: 2, NextMs: 3_600_000, RemainingMs: 60_000, NextAmount: 500, NextAsset: AssetCoins, NextDueAt: &due}
+	clampDayCap(&cs, true)
+	if cs.Eligible || cs.Reason != ReasonMaxPerDay || cs.NextDueAt != nil {
+		t.Fatalf("%+v", cs)
+	}
+	if cs.NextAmount != 500 || cs.NextMs != 3_600_000 {
+		t.Fatalf("day cap must keep the resumes-tomorrow amount: %+v", cs)
+	}
+	// The snapshot's day already rolled: its used-up count is yesterday's.
+	fresh := CampaignStatus{Eligible: true, MaxPerDay: 2, DayCount: 2, NextAmount: 500}
+	clampDayCap(&fresh, false)
+	if !fresh.Eligible {
+		t.Fatalf("rolled day must not clamp: %+v", fresh)
+	}
+	// Under the cap: untouched.
+	under := CampaignStatus{Eligible: true, MaxPerDay: 2, DayCount: 1, NextAmount: 500}
+	clampDayCap(&under, true)
+	if !under.Eligible {
+		t.Fatalf("under cap must not clamp: %+v", under)
+	}
+}
+
 // Member /me must not mix another platform role's campaign into the list.
 func TestMemberFacingCampaignsDropsUserRole(t *testing.T) {
 	in := []CampaignStatus{

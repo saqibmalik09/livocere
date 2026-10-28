@@ -157,8 +157,8 @@ internal fun CreateLiveFlow(
     val passwordOk = audience != LiveAudience.Private || RoomPassword.isValid(password)
     val canGoVideo = broadcast == LiveBroadcast.Video && passwordOk
     val canNextAudio = audioReady && passwordOk
-    // "Will this live earn rewards?" — asked per broadcast type, shown under the button.
-    val rewards = rememberRewardEligibility(isVideo = broadcast == LiveBroadcast.Video, live = false)
+    // Reward criteria are deliberately NOT shown here: standing lives in My
+    // Rewards (campaign cards), and the in-live HUD keeps its own line.
 
     fun buildConfig(isVideo: Boolean) = LiveRoomConfig(
         isVideo = isVideo,
@@ -612,7 +612,6 @@ private fun LiveSetupForm(
                     .background(Brush.verticalGradient(listOf(Color.Transparent, CreateTokens.LiveSetupBg)))
                     .padding(horizontal = rdp(18), vertical = rdp(14)),
             ) {
-                RewardEligibilityChip(copy, rewards)
                 val enabled = if (isVideo) canGoVideo else canNextAudio
                 Box(
                     Modifier
