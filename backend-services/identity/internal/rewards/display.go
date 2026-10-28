@@ -280,6 +280,19 @@ func criterionView(l LeafState, periodKind string) CriterionView {
 				cv.Yours = "Not verified"
 			}
 		}
+	case CondRoleDays:
+		n, _ := anyNum(l.Required)
+		role := orWords(prettySlugs(l.Roles))
+		if l.Op == OpLte {
+			cv.Label = fmt.Sprintf("Within the first %d days of having role %s", int64(n), role)
+		} else {
+			cv.Label = fmt.Sprintf("Role %s held for at least %d days", role, int64(n))
+		}
+		if a, ok := anyNum(l.Actual); ok {
+			cv.Yours = fmt.Sprintf("%d days", int64(a))
+		} else {
+			cv.Yours = "No role yet"
+		}
 	case CondAccountAge:
 		n, _ := anyNum(l.Required)
 		if l.Op == OpLte {

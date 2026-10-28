@@ -487,6 +487,54 @@ func (s *Service) CreateCampaign(ctx context.Context, actor int64, name, descrip
 	return c, s.Reload(ctx)
 }
 
+// CopyCampaign makes a new disabled campaign carrying a copy of another
+// campaign's newest rule as a draft: the active version when one exists,
+// else the latest by number. The copy is re-validated under the running
+// vocabulary and stays a draft — nothing pays until it is activated, and
+// the source campaign is untouched. A source with no versions yet copies
+// as a plain shell.
+func (s *Service) CopyCampaign(ctx context.Context, actor, srcID int64, name, description string) (store.RewardCampaign, error) {
+	src, err := s.st.GetRewardCampaign(ctx, srcID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return store.RewardCampaign{}, verr("copy_from", "unknown campaign")
+		}
+		return store.RewardCampaign{}, err
+	}
+	versions, err := s.st.ListRewardVersions(ctx, srcID)
+	if err != nil {
+		return store.RewardCampaign{}, err
+	}
+	// Newest first (version_no DESC): prefer the active rule, else the newest.
+	var pick *store.RewardVersion
+	for i := range versions {
+		if versions[i].Status == "active" {
+			pick = &versions[i]
+			break
+		}
+	}
+	if pick == nil && len(versions) > 0 {
+		pick = &versions[0]
+	}
+	c, err := s.CreateCampaign(ctx, actor, name, description)
+	if err != nil {
+		return store.RewardCampaign{}, err
+	}
+	if pick != nil {
+		v := *pick
+		v.CampaignID = c.ID
+		v.Note = strings.TrimSpace("Copied from " + src.Name + ". " + v.Note)
+		if _, err := s.SaveDraft(ctx, actor, v); err != nil {
+			// The shell exists; the draft did not validate under today's
+			// vocabulary. Surface the editor error so the admin fixes the
+			// rule rather than silently getting an empty campaign.
+			return store.RewardCampaign{}, err
+		}
+	}
+	s.audit(ctx, actor, c.ID, 0, "campaign.copy", map[string]any{"source_campaign_id": srcID, "source_name": src.Name}, c)
+	return c, nil
+}
+
 // UpdateCampaign renames / describes. Status changes go through
 // SetCampaignStatus so the version window closes correctly.
 func (s *Service) UpdateCampaign(ctx context.Context, actor, id int64, name, description string) error {

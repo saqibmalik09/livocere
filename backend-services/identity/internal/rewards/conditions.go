@@ -23,6 +23,7 @@ type condNode struct {
 	WindowN  int
 	Num      float64
 	Values   []string
+	Roles    []string // roleList leaves (USER_ROLE_DAYS): the grants the number is judged against
 }
 
 type condJSON struct {
@@ -33,6 +34,7 @@ type condJSON struct {
 	Window  string            `json:"window,omitempty"`
 	WindowN int               `json:"window_n,omitempty"`
 	Value   json.RawMessage   `json:"value,omitempty"`
+	Roles   []string          `json:"roles,omitempty"`
 }
 
 // parseConditions validates against the registry. Empty / "{}" = none.
@@ -118,6 +120,21 @@ func parseCondNode(raw json.RawMessage, depth int, groups, leaves *int) (*condNo
 		n.Values = []string{"true"}
 		return n, nil
 	}
+	if spec.roleList {
+		// The number is judged against named grants: without roles the leaf
+		// has nothing to measure.
+		seen := map[string]bool{}
+		for _, r := range j.Roles {
+			r = strings.TrimSpace(r)
+			if r != "" && !seen[r] {
+				seen[r] = true
+				n.Roles = append(n.Roles, r)
+			}
+		}
+		if len(n.Roles) == 0 {
+			return nil, fmt.Errorf("%s needs at least one role", j.Type)
+		}
+	}
 	if spec.numeric {
 		var f float64
 		if err := json.Unmarshal(j.Value, &f); err != nil || f < 0 {
@@ -170,16 +187,17 @@ func (n *condNode) dirtyMask() int {
 
 // LeafState is the explainable outcome of one leaf.
 type LeafState struct {
-	Type     string  `json:"type"`
-	Op       string  `json:"op"`
-	Window   string  `json:"window"`
-	WindowN  int     `json:"window_n,omitempty"`
-	Required any     `json:"required"`
-	Actual   any     `json:"actual"`
-	Pass     bool    `json:"pass"`
-	Reason   string  `json:"reason,omitempty"`
-	Remain   float64 `json:"remaining,omitempty"`
-	LevelNo  int     `json:"level_no,omitempty"` // set when the leaf belongs to one level's rules
+	Type     string   `json:"type"`
+	Op       string   `json:"op"`
+	Window   string   `json:"window"`
+	WindowN  int      `json:"window_n,omitempty"`
+	Required any      `json:"required"`
+	Actual   any      `json:"actual"`
+	Pass     bool     `json:"pass"`
+	Reason   string   `json:"reason,omitempty"`
+	Remain   float64  `json:"remaining,omitempty"`
+	LevelNo  int      `json:"level_no,omitempty"` // set when the leaf belongs to one level's rules
+	Roles    []string `json:"roles,omitempty"`    // roleList leaves: which grants the number was judged against
 }
 
 // evaluateFor judges the version tree and then the per-level tree of the
@@ -269,8 +287,11 @@ type ConditionSnapshot struct {
 	diamondsSince time.Time
 	roles         []string
 	rolesOK       bool
-	created       time.Time
-	hasUser       bool
+	// roleSince caches, per set of slugs, the earliest instant the account
+	// gained any of those roles (zero = holds none), for USER_ROLE_DAYS.
+	roleSince map[string]time.Time
+	created   time.Time
+	hasUser   bool
 	// face: the account's face-identity status (store.FaceVerifiedS = approved),
 	// read once per evaluation and only when a FACE_VERIFIED rule asks.
 	face   int16
@@ -279,7 +300,7 @@ type ConditionSnapshot struct {
 
 type giftWindow struct {
 	recvCoins, recvCount, sentCoins, sentCount int64
-	uniqueGifters, uniqueRecips               int64
+	uniqueGifters, uniqueRecips                int64
 }
 
 func newConditionSnapshot(st *store.Store, cal livetime.Calendar, userID int64, asOf, diamondsSince time.Time) *ConditionSnapshot {
@@ -380,6 +401,25 @@ func (c *ConditionSnapshot) userRoles(ctx context.Context) ([]string, error) {
 	}
 	c.roles, c.rolesOK = roles, true
 	return roles, nil
+}
+
+// roleHeldSince is the earliest instant the account gained any of the given
+// live roles (zero time = holds none of them), cached per slug set. One
+// indexed read per distinct leaf, shared by every campaign this evaluation.
+func (c *ConditionSnapshot) roleHeldSince(ctx context.Context, slugs []string) (time.Time, error) {
+	key := strings.Join(slugs, "|")
+	if t, ok := c.roleSince[key]; ok {
+		return t, nil
+	}
+	t, err := c.st.RoleHeldSince(ctx, c.userID, slugs)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if c.roleSince == nil {
+		c.roleSince = map[string]time.Time{}
+	}
+	c.roleSince[key] = t
+	return t, nil
 }
 
 var periodLeaf = &condNode{Window: WinPeriod}
@@ -565,6 +605,20 @@ func evalLeaf(in evalInput, n *condNode) (LeafState, error) {
 			if contains(n.Values, r) {
 				st.Pass = true
 			}
+		}
+	case CondRoleDays:
+		// Days the account has held any of the leaf's roles. Not holding the
+		// role fails both directions: a tenure window is about having it.
+		since, err := in.cs.roleHeldSince(in.ctx, n.Roles)
+		if err != nil {
+			return st, err
+		}
+		st.Roles = n.Roles
+		if since.IsZero() {
+			st.Required, st.Actual, st.Pass = n.Num, nil, false
+		} else {
+			days := in.cs.asOf.Sub(since).Hours() / 24
+			num(float64(int64(days)))
 		}
 	case CondAccountAge:
 		created, err := in.cs.accountCreated(in.ctx)

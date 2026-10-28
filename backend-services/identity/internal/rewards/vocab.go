@@ -164,6 +164,7 @@ const (
 	ReasonQualifiedDaysNotMet = "QUALIFIED_DAYS_NOT_MET"
 	ReasonAccountAge          = "ACCOUNT_AGE"
 	ReasonUserRole            = "USER_ROLE"
+	ReasonRoleDaysNotMet      = "ROLE_DAYS_NOT_MET" // the USER_ROLE_DAYS tenure window (min/max days holding a role) is not satisfied
 	ReasonFaceNotVerified     = "FACE_NOT_VERIFIED" // the rule needs an approved face identity and the account has none
 	ReasonConditionFailed     = "CONDITION_FAILED"
 	ReasonMaxTotal            = "MAX_TOTAL"
@@ -181,11 +182,11 @@ const (
 	ReasonWalletFailed        = "WALLET_FAILED"
 	ReasonDuplicatePrevented  = "DUPLICATE_PREVENTED"
 	// Per-level rules (migration 00068).
-	ReasonLevelMaxTotal      = "LEVEL_MAX_TOTAL"
-	ReasonLevelMaxPerDay     = "LEVEL_MAX_PER_DAY"
-	ReasonLevelMaxPerWeek    = "LEVEL_MAX_PER_WEEK"
-	ReasonLevelMaxPerMonth   = "LEVEL_MAX_PER_MONTH"
-	ReasonLevelSchedule      = "LEVEL_SCHEDULE"
+	ReasonLevelMaxTotal       = "LEVEL_MAX_TOTAL"
+	ReasonLevelMaxPerDay      = "LEVEL_MAX_PER_DAY"
+	ReasonLevelMaxPerWeek     = "LEVEL_MAX_PER_WEEK"
+	ReasonLevelMaxPerMonth    = "LEVEL_MAX_PER_MONTH"
+	ReasonLevelSchedule       = "LEVEL_SCHEDULE"
 	ReasonLevelPreviousUnpaid = "LEVEL_PREVIOUS_UNPAID"
 	// Gift-level ladder (migration 00069).
 	ReasonRateNotUnlocked = "RATE_NOT_UNLOCKED" // no tier unlocked for this hour yet
@@ -200,6 +201,7 @@ const (
 	CondLiveRole         = "LIVE_ROLE"
 	CondLiveMode         = "LIVE_MODE"
 	CondUserRole         = "USER_ROLE"
+	CondRoleDays         = "USER_ROLE_DAYS" // days the account has held a platform role (leaf lists the roles; gte = held at least N days, lte = within the first N days of holding it)
 	CondAccountAge       = "ACCOUNT_AGE"
 	CondFaceVerified     = "FACE_VERIFIED" // the account's face identity is approved (face_identities.status = verified)
 	CondReceivedValue    = "RECEIVED_GIFT_VALUE"
@@ -248,6 +250,7 @@ type condSpec struct {
 	dirty      int
 	numeric    bool // value is a number
 	flag       bool // value is the boolean true: "the account must have this"
+	roleList   bool // the leaf also names platform roles (`roles`): the number is judged against those grants
 	reason     string
 	needsGifts bool
 }
@@ -257,6 +260,7 @@ var condRegistry = map[string]condSpec{
 	CondLiveRole:         {ops: []string{OpIn, OpEq}, windows: []string{WinPeriod}, dirty: DirtyTime, reason: ReasonRoleNotAllowed},
 	CondLiveMode:         {ops: []string{OpIn, OpEq}, windows: []string{WinPeriod}, dirty: DirtyTime, reason: ReasonModeNotAllowed},
 	CondUserRole:         {ops: []string{OpIn, OpEq}, windows: []string{WinPeriod}, dirty: DirtyRole, reason: ReasonUserRole},
+	CondRoleDays:         {ops: []string{OpGte, OpLte}, windows: []string{WinPeriod}, dirty: DirtyRole, numeric: true, roleList: true, reason: ReasonRoleDaysNotMet},
 	CondAccountAge:       {ops: []string{OpGte, OpLte}, windows: []string{WinPeriod}, dirty: DirtyTime, numeric: true, reason: ReasonAccountAge},
 	CondFaceVerified:     {ops: []string{OpEq}, windows: []string{WinPeriod}, dirty: DirtyFace, flag: true, reason: ReasonFaceNotVerified},
 	CondReceivedValue:    {ops: []string{OpGte, OpLte}, windows: allGiftWindows, dirty: DirtyGiftsReceived, numeric: true, reason: ReasonGiftValueNotMet, needsGifts: true},
@@ -273,9 +277,9 @@ var allGiftWindows = []string{WinPeriod, WinCurrentDay, WinCalendarWeek, WinCale
 // ConditionTypes lists the registry for the dashboard editor.
 func ConditionTypes() []map[string]any {
 	out := make([]map[string]any, 0, len(condRegistry))
-	for _, t := range []string{CondSessionTime, CondLiveRole, CondLiveMode, CondUserRole, CondAccountAge, CondFaceVerified, CondReceivedValue, CondReceivedCount, CondUniqueGifters, CondSentValue, CondSentCount, CondUniqueRecipients, CondQualifiedDays} {
+	for _, t := range []string{CondSessionTime, CondLiveRole, CondLiveMode, CondUserRole, CondRoleDays, CondAccountAge, CondFaceVerified, CondReceivedValue, CondReceivedCount, CondUniqueGifters, CondSentValue, CondSentCount, CondUniqueRecipients, CondQualifiedDays} {
 		sp := condRegistry[t]
-		out = append(out, map[string]any{"type": t, "ops": sp.ops, "windows": sp.windows, "numeric": sp.numeric, "boolean": sp.flag})
+		out = append(out, map[string]any{"type": t, "ops": sp.ops, "windows": sp.windows, "numeric": sp.numeric, "boolean": sp.flag, "roles": sp.roleList})
 	}
 	return out
 }
@@ -291,18 +295,18 @@ func Vocabulary() map[string]any {
 		"period_kinds":      []string{PeriodSession, PeriodDay, PeriodWeek, PeriodMonth, PeriodLifetime, PeriodRolling, PeriodCycle},
 		"weekdays": []map[string]any{{"id": 0, "name": "sunday"}, {"id": 1, "name": "monday"}, {"id": 2, "name": "tuesday"}, {"id": 3, "name": "wednesday"},
 			{"id": 4, "name": "thursday"}, {"id": 5, "name": "friday"}, {"id": 6, "name": "saturday"}},
-		"level_reasons": []string{ReasonLevelMaxTotal, ReasonLevelMaxPerDay, ReasonLevelMaxPerWeek, ReasonLevelMaxPerMonth, ReasonLevelSchedule, ReasonLevelPreviousUnpaid},
-		"tier_kinds":    []string{TierWeekly, TierNewHost},
-		"tier_reasons":  []string{ReasonRateNotUnlocked, ReasonTierMaxHours},
-		"reward_modes":      []string{RewardFixedLevels, RewardRepeating},
-		"deliveries":        []string{DeliveryDirect, DeliveryClaim},
-		"claim_rules":       []string{ClaimImmediate, ClaimRelative, ClaimCalendarDays, ClaimFixedDates},
-		"change_behaviors":  []string{BehaviorNewPeriods, BehaviorNewSessions, BehaviorImmediate},
-		"threshold_states":  []string{StReached, StBlocked, StEligible, StIssued, StClaimable, StClaimed, StExpired, StSuperseded, StCancelled, StReversed},
-		"ledger_statuses":   []string{LedEarned, LedIssued, LedClaimable, LedClaimed, LedExpired, LedCancelled},
-		"sources":           []string{SrcHint, SrcScheduler, SrcSweeper, SrcEvent, SrcDirty, SrcReconcile, SrcRepair, SrcManual, SrcClaim, SrcAPI},
-		"conditions":        ConditionTypes(),
-		"condition_limits":  map[string]int{"depth": maxCondDepth, "groups": maxCondGroups, "leaves": maxCondLeaves},
+		"level_reasons":    []string{ReasonLevelMaxTotal, ReasonLevelMaxPerDay, ReasonLevelMaxPerWeek, ReasonLevelMaxPerMonth, ReasonLevelSchedule, ReasonLevelPreviousUnpaid},
+		"tier_kinds":       []string{TierWeekly, TierNewHost},
+		"tier_reasons":     []string{ReasonRateNotUnlocked, ReasonTierMaxHours},
+		"reward_modes":     []string{RewardFixedLevels, RewardRepeating},
+		"deliveries":       []string{DeliveryDirect, DeliveryClaim},
+		"claim_rules":      []string{ClaimImmediate, ClaimRelative, ClaimCalendarDays, ClaimFixedDates},
+		"change_behaviors": []string{BehaviorNewPeriods, BehaviorNewSessions, BehaviorImmediate},
+		"threshold_states": []string{StReached, StBlocked, StEligible, StIssued, StClaimable, StClaimed, StExpired, StSuperseded, StCancelled, StReversed},
+		"ledger_statuses":  []string{LedEarned, LedIssued, LedClaimable, LedClaimed, LedExpired, LedCancelled},
+		"sources":          []string{SrcHint, SrcScheduler, SrcSweeper, SrcEvent, SrcDirty, SrcReconcile, SrcRepair, SrcManual, SrcClaim, SrcAPI},
+		"conditions":       ConditionTypes(),
+		"condition_limits": map[string]int{"depth": maxCondDepth, "groups": maxCondGroups, "leaves": maxCondLeaves},
 		"finding_kinds": []string{FindTimePassNoThreshold, FindEligibleNotIssued, FindLateIssue, FindLedgerNoWallet, FindWalletNoLedger,
 			FindClaimedNoClaim, FindAmountMismatch, FindVersionMismatch, FindOverLimit, FindCounterDrift, FindProjectionDrift,
 			FindSegmentOverlap, FindStuckOutbox, FindStuckPending, FindClaimExpired, FindRewardBeforeReach,
@@ -320,22 +324,22 @@ const (
 
 // Settings keys (developer defaults seeded by migration 00058).
 const (
-	KeyEnabled            = "reward.enabled"
-	KeyEventLagSec        = "reward.event_lag_sec"
-	KeySweeperIntervalSec = "reward.sweeper_interval_sec"
-	KeyDirtyDebounceMs    = "reward.dirty_debounce_ms"
-	KeySchedulerBackoff   = "reward.scheduler_backoff_sec"
-	KeyProcessingGraceMs  = "reward.processing_grace_ms"
-	KeyReconcileRecent    = "reward.reconcile_recent_days"
-	KeyReconcileDeep      = "reward.reconcile_deep_days"
-	KeyRepairPerSec       = "reward.repair_per_sec"
-	KeyRepairMaxBatch     = "reward.repair_max_batch"
-	KeyMaxActiveCampaigns = "reward.max_active_campaigns"
-	KeyMaxLevels          = "reward.max_levels"
-	KeyRollingMaxDays     = "reward.rolling_window_max_days"
-	KeyMetricsMode        = "reward.metrics_mode"
-	KeyRetentionDirtyDays = "reward.retention_dirty_days"
-	KeyHintChannelSize    = "reward.hint_channel_size"
+	KeyEnabled              = "reward.enabled"
+	KeyEventLagSec          = "reward.event_lag_sec"
+	KeySweeperIntervalSec   = "reward.sweeper_interval_sec"
+	KeyDirtyDebounceMs      = "reward.dirty_debounce_ms"
+	KeySchedulerBackoff     = "reward.scheduler_backoff_sec"
+	KeyProcessingGraceMs    = "reward.processing_grace_ms"
+	KeyReconcileRecent      = "reward.reconcile_recent_days"
+	KeyReconcileDeep        = "reward.reconcile_deep_days"
+	KeyRepairPerSec         = "reward.repair_per_sec"
+	KeyRepairMaxBatch       = "reward.repair_max_batch"
+	KeyMaxActiveCampaigns   = "reward.max_active_campaigns"
+	KeyMaxLevels            = "reward.max_levels"
+	KeyRollingMaxDays       = "reward.rolling_window_max_days"
+	KeyMetricsMode          = "reward.metrics_mode"
+	KeyRetentionDirtyDays   = "reward.retention_dirty_days"
+	KeyHintChannelSize      = "reward.hint_channel_size"
 	KeyReconcileIntervalSec = "reward.reconcile_interval_sec"
 	// Migration 00069.
 	KeyHistoryMaxDays        = "reward.history_max_days"
@@ -369,8 +373,8 @@ const (
 	FindClaimExpired        = "CLAIM_EXPIRED"
 	FindRewardBeforeReach   = "REWARD_BEFORE_THRESHOLD"
 	// Gift-level ladder replay (migration 00069).
-	FindWrongTier      = "WRONG_TIER"       // the tier recorded does not match the ladder for the recorded inputs
-	FindPeriodMismatch = "PERIOD_MISMATCH"  // ledger period_key is not the period containing reached_at
+	FindWrongTier      = "WRONG_TIER"        // the tier recorded does not match the ladder for the recorded inputs
+	FindPeriodMismatch = "PERIOD_MISMATCH"   // ledger period_key is not the period containing reached_at
 	FindProgressDrift  = "PROGRESS_MISMATCH" // stored snapshot disagrees with a fresh dry-run
 )
 

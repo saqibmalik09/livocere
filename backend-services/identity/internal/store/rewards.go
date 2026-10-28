@@ -2039,7 +2039,7 @@ func (s *Store) PurgeRewardDirty(ctx context.Context, before time.Time, limit in
 // RewardHealthCounts: today's headline numbers from the state table.
 type RewardHealthCounts struct {
 	Reached, Blocked, Eligible, Issued, Claimable, Claimed, Expired int
-	IssueDelayP50Ms, IssueDelayP95Ms, IssueDelayMaxMs            int64
+	IssueDelayP50Ms, IssueDelayP95Ms, IssueDelayMaxMs               int64
 }
 
 func (s *Store) RewardHealthCounts(ctx context.Context, since time.Time) (RewardHealthCounts, error) {
@@ -2106,6 +2106,26 @@ func (s *Store) UserRoleSlugs(ctx context.Context, userID int64) ([]string, erro
 		out = append(out, slug)
 	}
 	return out, rows.Err()
+}
+
+// RoleHeldSince is the earliest instant the account gained any of the given
+// role slugs and still holds it (zero time = holds none). Matching mirrors
+// UserRoleSlugs — live grants only — so "has the role" and "days with the
+// role" can never disagree. For USER_ROLE_DAYS conditions.
+func (s *Store) RoleHeldSince(ctx context.Context, userID int64, slugs []string) (time.Time, error) {
+	var t *time.Time
+	err := s.pool.QueryRow(ctx,
+		`SELECT MIN(x.since) FROM (
+		   SELECT ur.granted_at AS since FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+		    WHERE ur.user_id = $1 AND r.slug = ANY($2) AND (ur.expires_at IS NULL OR ur.expires_at > now()) AND r.status = 2
+		   UNION ALL
+		   SELECT coalesce(m.approved_at, m.created_at) FROM memberships m JOIN roles r ON r.id = m.role_id
+		    WHERE m.user_id = $1 AND r.slug = ANY($2) AND m.status = 2 AND r.status = 2
+		 ) x`, userID, slugs).Scan(&t)
+	if err != nil || t == nil {
+		return time.Time{}, err
+	}
+	return *t, nil
 }
 
 // UserCreatedAt is the account's creation instant (ACCOUNT_AGE conditions).

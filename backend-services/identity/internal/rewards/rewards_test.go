@@ -444,6 +444,58 @@ func TestConditionTreeValidation(t *testing.T) {
 	}
 }
 
+// USER_ROLE_DAYS is a tenure rule: the number of days judged against named
+// role grants. Roles are required, de-duplicated, and the leaf wakes on the
+// role dirty bit so a grant re-judges it promptly.
+func TestRoleDaysCondition(t *testing.T) {
+	n, err := parseConditions(json.RawMessage(`{"type":"USER_ROLE_DAYS","op":"lte","value":8,"roles":["star_host"," star_host ","agency"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.Type != CondRoleDays || n.Num != 8 || len(n.Roles) != 2 || n.Roles[0] != "star_host" || n.Roles[1] != "agency" {
+		t.Fatalf("parsed %+v", n)
+	}
+	if n.dirtyMask()&DirtyRole == 0 {
+		t.Fatalf("dirty mask %b must include roles", n.dirtyMask())
+	}
+	for _, bad := range []string{
+		`{"type":"USER_ROLE_DAYS","op":"gte","value":8}`,                      // no roles named
+		`{"type":"USER_ROLE_DAYS","op":"gte","value":8,"roles":["  "]}`,       // only blank roles
+		`{"type":"USER_ROLE_DAYS","op":"in","value":8,"roles":["star_host"]}`, // tenure is a number, not a set
+		`{"type":"USER_ROLE_DAYS","op":"gte","value":-1,"roles":["star_host"]}`,
+	} {
+		if _, err := parseConditions(json.RawMessage(bad)); err == nil {
+			t.Errorf("must reject %s", bad)
+		}
+	}
+	// A whole version carries it into condition_types for dirty routing.
+	s := &Service{settings: fakeSettings{}}
+	v := store.RewardVersion{
+		EligibleRoles: []int16{RoleHost}, ModeRule: ModeRuleCombined, TimeRequirement: TimeAccumulated, PeriodKind: PeriodDay,
+		RewardMode: RewardFixedLevels, Delivery: DeliveryDirect,
+		Levels:     []store.RewardLevel{{ThresholdMs: 10 * minute, Asset: AssetCoins, Amount: 1}},
+		Conditions: json.RawMessage(`{"type":"USER_ROLE_DAYS","op":"gte","value":3,"roles":["star_host"]}`),
+	}
+	if err := s.Validate(&v); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.ConditionTypes) != 1 || v.ConditionTypes[0] != CondRoleDays {
+		t.Fatalf("condition_types %v", v.ConditionTypes)
+	}
+	// The dashboard vocabulary advertises the role picker.
+	found := false
+	for _, ct := range ConditionTypes() {
+		if ct["type"] == CondRoleDays {
+			found = ct["roles"] == true && ct["numeric"] == true
+		} else if ct["roles"] == true {
+			t.Fatalf("%v must not advertise a role picker", ct["type"])
+		}
+	}
+	if !found {
+		t.Fatal("USER_ROLE_DAYS missing from ConditionTypes or not flagged roles+numeric")
+	}
+}
+
 // FACE_VERIFIED is a yes/no rule: value true (JSON or string) parses, it
 // wakes on the face dirty bit only, and anything but true is rejected.
 func TestFaceVerifiedCondition(t *testing.T) {

@@ -593,12 +593,27 @@ func (h *handlers) adminRewardCampaignCreate(w http.ResponseWriter, r *http.Requ
 	var req struct {
 		Name        string `json:"name"`
 		Description string `json:"description"`
+		// CopyFrom: optional source campaign — the new campaign starts with
+		// a draft copy of that campaign's newest rule (levels, conditions,
+		// limits, ladder), disabled until activated.
+		CopyFrom string `json:"copy_from"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	c, err := h.rewards.CreateCampaign(r.Context(), p.UserID, req.Name, req.Description)
+	var c store.RewardCampaign
+	var err error
+	if req.CopyFrom != "" {
+		srcID, perr := strconv.ParseInt(req.CopyFrom, 10, 64)
+		if perr != nil || srcID <= 0 {
+			httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_copy_from", "copy_from is not a campaign id."))
+			return
+		}
+		c, err = h.rewards.CopyCampaign(r.Context(), p.UserID, srcID, req.Name, req.Description)
+	} else {
+		c, err = h.rewards.CreateCampaign(r.Context(), p.UserID, req.Name, req.Description)
+	}
 	if err != nil {
 		rewardErr(w, err)
 		return
@@ -736,7 +751,7 @@ type versionInput struct {
 	// keeps the default ON — absent must never silently switch a group off.
 	TiersWeeklyOn  *bool `json:"tiers_weekly_on"`
 	TiersNewHostOn *bool `json:"tiers_new_host_on"`
-	Levels    []struct {
+	Levels         []struct {
 		ThresholdMs  int64  `json:"threshold_ms"`
 		Asset        string `json:"asset"`
 		Amount       int64  `json:"amount"`

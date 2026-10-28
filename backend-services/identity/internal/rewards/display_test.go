@@ -9,6 +9,38 @@ import (
 	"xani.dev/identity/internal/store"
 )
 
+// USER_ROLE_DAYS criteria word the tenure window in plain words, both
+// directions, including an account that does not hold the role at all.
+func TestDisplayRoleDaysCriterion(t *testing.T) {
+	early := LeafState{Type: CondRoleDays, Op: OpLte, Required: float64(8), Actual: float64(3), Pass: true, Roles: []string{"star_host"}}
+	cv := criterionView(early, PeriodDay)
+	if cv.Label != "Within the first 8 days of having role Star host" || cv.Yours != "3 days" || !cv.Pass {
+		t.Fatalf("lte wording: %+v", cv)
+	}
+	held := LeafState{Type: CondRoleDays, Op: OpGte, Required: float64(5), Actual: float64(2), Pass: false, Roles: []string{"star_host", "agency"}}
+	cv = criterionView(held, PeriodDay)
+	if cv.Label != "Role Star host or Agency held for at least 5 days" || cv.Yours != "2 days" || cv.Pass {
+		t.Fatalf("gte wording: %+v", cv)
+	}
+	none := LeafState{Type: CondRoleDays, Op: OpGte, Required: float64(5), Actual: nil, Pass: false, Roles: []string{"star_host"}}
+	cv = criterionView(none, PeriodDay)
+	if cv.Yours != "No role yet" || cv.Pass {
+		t.Fatalf("no-role wording: %+v", cv)
+	}
+	// The leaf survives the stored-snapshot JSON round trip with its roles.
+	b, err := json.Marshal(none)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back LeafState
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	if len(back.Roles) != 1 || back.Roles[0] != "star_host" {
+		t.Fatalf("roles lost in round trip: %+v", back)
+	}
+}
+
 // Hourly ladder campaign (12-level style): the display block must word the
 // level standing, the paid-today counter, the distance to the next level
 // and a "Next: …" status from the server's own numbers.
