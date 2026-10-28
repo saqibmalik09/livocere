@@ -332,7 +332,7 @@ func (rs *ruleSet) resolveEligibility(giftID int64, d Defaults) ResolvedEligibil
 		}
 	}
 	if out.MaxCount <= 0 {
-		out.MaxCount = 99
+		out.MaxCount = 1_000
 	}
 	return out
 }

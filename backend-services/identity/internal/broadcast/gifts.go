@@ -28,7 +28,7 @@ const (
 	// admin edit; the admin write also drops the cache, so this is the floor
 	// for a second process.
 	giftCatalogTTL = 30 * time.Second
-	maxGiftCount   = 99
+	maxGiftCount   = 1_000
 	maxCombo       = 9_999
 	maxClientID    = 64
 	// maxGiftReceivers bounds one multi-select send: the sheet caps at the
@@ -474,7 +474,7 @@ func (s *Service) SendGift(ctx context.Context, sender, roomID int64, in SendGif
 		count = 1
 	}
 	if count > maxGiftCount {
-		return SendGiftResult{}, httpx.E(http.StatusBadRequest, "invalid_count", "Send up to 99 at once.")
+		return SendGiftResult{}, httpx.E(http.StatusBadRequest, "invalid_count", "Send up to 1000 at once.")
 	}
 	combo := in.Combo
 	if combo <= 0 {

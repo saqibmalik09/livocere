@@ -133,7 +133,7 @@ func (s *Service) Warm(ctx context.Context) error {
 }
 
 func (s *Service) defaults() Defaults {
-	d := Defaults{MaxCount: s.settings.Int(KeyMaxCount, 99), ReceiverBps: s.settings.Int(KeyLegacyReceiverBps, 9000),
+	d := Defaults{MaxCount: s.settings.Int(KeyMaxCount, 1_000), ReceiverBps: s.settings.Int(KeyLegacyReceiverBps, 9000),
 		Notify: NotifyResolved{Chat: true}}
 	{
 		var n Notify
