@@ -340,8 +340,11 @@ func (h *handlers) validatePolicyReq(req *policyBodyReq, requireMeta bool) (summ
 		if req.ScopeKind == "" {
 			req.ScopeKind = gifting.ScopeGlobal
 		}
-		if req.ScopeKind != gifting.ScopeGlobal && req.ScopeKind != gifting.ScopeCategory && req.ScopeKind != gifting.ScopeGift {
-			return "", httpx.E(http.StatusBadRequest, "invalid_scope", "scope_kind must be global, category or gift.")
+		if req.ScopeKind != gifting.ScopeGlobal && req.ScopeKind != gifting.ScopeCategory && req.ScopeKind != gifting.ScopeGift && req.ScopeKind != gifting.ScopeCategoryExcept {
+			return "", httpx.E(http.StatusBadRequest, "invalid_scope", "scope_kind must be global, category, gift or category_except.")
+		}
+		if req.ScopeKind == gifting.ScopeCategoryExcept && req.Kind != gifting.KindDistribution {
+			return "", httpx.E(http.StatusBadRequest, "invalid_scope", `"Everywhere except one category" is only for "where the value goes" policies; who-can-send and random reward use global, category or gift.`)
 		}
 		if req.ScopeKind != gifting.ScopeGlobal {
 			if id, _ := strconv.ParseInt(strings.TrimSpace(req.ScopeID), 10, 64); id <= 0 {

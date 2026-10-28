@@ -49,6 +49,12 @@ const (
 	ScopeGlobal   = "global"
 	ScopeCategory = "category"
 	ScopeGift     = "gift"
+	// ScopeCategoryExcept applies everywhere except one category (and its
+	// sub-categories). Distribution ("where the value goes") only: eligibility
+	// and random reward keep the original three scopes. In the resolution
+	// chain it sits between the gift/category scopes and global, so a gift
+	// inside the excluded category simply falls through to its own rules.
+	ScopeCategoryExcept = "category_except"
 )
 
 // Policy / version statuses.
@@ -339,7 +345,8 @@ func Vocab() Vocabulary {
 			ReasonLiveRole, ReasonPkOnly, ReasonNotInPk, ReasonOutsideWindow, ReasonDailyCap, ReasonCountCap,
 			ReasonNoUpline, ReasonUplineUnqualified, ReasonInsufficient),
 		Assets:    []Item{{AssetDiamonds, "Diamonds"}, {AssetCoins, "Coins"}},
-		Scopes:    []Item{{ScopeGlobal, "Everywhere"}, {ScopeCategory, "One category (and its sub-categories)"}, {ScopeGift, "One gift"}},
+		Scopes: []Item{{ScopeGlobal, "Everywhere"}, {ScopeCategory, "One category (and its sub-categories)"}, {ScopeGift, "One gift"},
+			{ScopeCategoryExcept, "Everywhere except one category (and its sub-categories)"}},
 		LiveModes: []Item{{"audio", "Audio live"}, {"video", "Video live"}},
 		LiveRoles: []Item{{"host", "Host"}, {"guest", "Guest on stage"}, {"viewer", "Viewer"}},
 		RoomTypes: []Item{{"live", "Normal live"}, {"pk", "PK battle"}},

@@ -81,6 +81,34 @@ func TestResolveFieldByField(t *testing.T) {
 	}
 }
 
+func TestResolveDistributionCategoryExcept(t *testing.T) {
+	rs := &ruleSet{cat: testCatalog(), elig: map[scopeKey][]rule{}, dist: map[scopeKey][]rule{}}
+	global := DistributionBody{Allocations: &[]Allocation{{Target: TargetReceiver, Bps: 9000, Asset: AssetDiamonds}}}
+	except := DistributionBody{Allocations: &[]Allocation{{Target: TargetReceiver, Bps: 7000, Asset: AssetDiamonds}}}
+	rs.dist[scopeKey{ScopeGlobal, 0}] = []rule{{VersionID: 1, Dist: &global}}
+	rs.distExcept = []rule{{VersionID: 2, Scope: scopeKey{ScopeCategoryExcept, 2}, Dist: &except}}
+
+	// Ferrari (20) sits under Luxury (2) via Super cars (3): excluded, so it
+	// falls through to the global rule.
+	ferrari := rs.resolveDistribution(20, Defaults{})
+	if ferrari.VersionID != 1 || ferrari.Allocations[0].Bps != 9000 {
+		t.Fatalf("excluded gift must fall through to global: %+v", ferrari)
+	}
+	// Rose (10) is only in Classic (1): the except rule applies and wins over global.
+	rose := rs.resolveDistribution(10, Defaults{})
+	if rose.VersionID != 2 || rose.Allocations[0].Bps != 7000 {
+		t.Fatalf("non-excluded gift must use the except rule: %+v", rose)
+	}
+
+	// A category rule stays more specific than an except rule.
+	classic := DistributionBody{Allocations: &[]Allocation{{Target: TargetReceiver, Bps: 8000, Asset: AssetDiamonds}}}
+	rs.dist[scopeKey{ScopeCategory, 1}] = []rule{{VersionID: 3, Dist: &classic}}
+	rose2 := rs.resolveDistribution(10, Defaults{})
+	if rose2.VersionID != 3 || rose2.Allocations[0].Bps != 8000 {
+		t.Fatalf("category rule must beat the except rule: %+v", rose2)
+	}
+}
+
 func TestEvaluateReasons(t *testing.T) {
 	idx := testCatalog()
 	base := Context{Now: time.Now(), Sender: Party{ID: 1, Roles: []int16{5}, Level: 2}, Receiver: Party{ID: 2, Roles: []int16{7}}, GiftID: 20, Count: 1, Coins: 1000, LiveMode: ModeVideo, LiveRole: LiveRoleHost}

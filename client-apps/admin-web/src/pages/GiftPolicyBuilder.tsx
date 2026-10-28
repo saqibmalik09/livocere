@@ -28,7 +28,7 @@ import {
 
 export type BuilderValue = {
   kind: 'eligibility' | 'distribution' | 'random_reward'
-  scope_kind: 'global' | 'category' | 'gift'
+  scope_kind: 'global' | 'category' | 'gift' | 'category_except'
   scope_id: string
   name: string
   description: string
@@ -285,21 +285,40 @@ export function PolicyBuilder({ value, onChange, lockMeta, vocab, tree }: Props)
     }
   }
 
-  const scopeOptions = value.scope_kind === 'category' ? cats.map((c) => ({ id: c.id, label: c.label })) : value.scope_kind === 'gift' ? cats.flatMap((c) => c.gifts.map((g) => ({ id: g.id, label: `${g.title} · ${c.label.replace(/— /g, '')}` }))) : []
+  const scopeOptions =
+    value.scope_kind === 'category' || value.scope_kind === 'category_except'
+      ? cats.map((c) => ({ id: c.id, label: c.label }))
+      : value.scope_kind === 'gift'
+        ? cats.flatMap((c) => c.gifts.map((g) => ({ id: g.id, label: `${g.title} · ${c.label.replace(/— /g, '')}` })))
+        : []
+  // "Everywhere except one category" exists for the value split only; who-can-send
+  // and random reward keep the original three scopes (the server enforces this too).
+  const scopeChoices = (vocab?.scopes ?? [
+    { code: 'global', text: t('global') },
+    { code: 'category', text: t('category') },
+    { code: 'gift', text: t('gift') },
+    { code: 'category_except', text: t('category_except') },
+  ]).filter((s) => s.code !== 'category_except' || value.kind === 'distribution')
 
   return (
     <div style={{ display: 'grid', gap: 12 }}>
       <Card title="1 · Where does this apply?">
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
           <Select label="Scope" value={value.scope_kind} disabled={lockMeta} onChange={(e) => onChange({ ...value, scope_kind: e.target.value as BuilderValue['scope_kind'], scope_id: '' })}>
-            {(vocab?.scopes ?? [{ code: 'global', text: t('global') }, { code: 'category', text: t('category') }, { code: 'gift', text: t('gift') }]).map((s) => (
+            {scopeChoices.map((s) => (
               <option key={s.code} value={s.code}>
                 {s.text}
               </option>
             ))}
           </Select>
           {value.scope_kind !== 'global' ? (
-            <Select label={value.scope_kind === 'gift' ? 'Gift' : 'Category'} value={value.scope_id} disabled={lockMeta} onChange={(e) => onChange({ ...value, scope_id: e.target.value })}>
+            <Select
+              label={value.scope_kind === 'gift' ? 'Gift' : value.scope_kind === 'category_except' ? 'Except category' : 'Category'}
+              value={value.scope_id}
+              disabled={lockMeta}
+              onChange={(e) => onChange({ ...value, scope_id: e.target.value })}
+              hint={value.scope_kind === 'category_except' ? 'Applies to every gift except this category and its sub-categories; those keep their own rules.' : undefined}
+            >
               <option value="">Choose…</option>
               {scopeOptions.map((o) => (
                 <option key={o.id} value={o.id}>
@@ -368,7 +387,7 @@ export function PolicyBuilder({ value, onChange, lockMeta, vocab, tree }: Props)
 
 export function builderIsValid(v: BuilderValue): string {
   if (!v.name.trim()) return 'Give the policy a name.'
-  if (v.scope_kind !== 'global' && !v.scope_id) return `Choose the ${v.scope_kind}.`
+  if (v.scope_kind !== 'global' && !v.scope_id) return `Choose the ${v.scope_kind === 'category_except' ? 'category to exclude' : v.scope_kind}.`
   return ''
 }
 

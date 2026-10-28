@@ -763,9 +763,14 @@ func (s *Service) ExplainGift(ctx context.Context, giftID int64) (Explain, error
 	}
 	d := s.defaults()
 	chain := rs.cat.scopeChain(giftID)
-	scopes := make([]string, 0, len(chain))
+	scopes := make([]string, 0, len(chain)+len(rs.distExcept))
 	for _, k := range chain {
 		if k.kind == ScopeGlobal {
+			for _, ru := range rs.distExcept {
+				if !rs.cat.underCategory(giftID, ru.Scope.id) {
+					scopes = append(scopes, ScopeCategoryExcept+":"+id64(ru.Scope.id))
+				}
+			}
 			scopes = append(scopes, "global")
 			continue
 		}

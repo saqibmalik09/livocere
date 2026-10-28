@@ -97,7 +97,7 @@ export type PolicyVersion = {
 export type Policy = {
   id: string
   kind: 'eligibility' | 'distribution' | 'program' | 'random_reward'
-  scope_kind: 'global' | 'category' | 'gift'
+  scope_kind: 'global' | 'category' | 'gift' | 'category_except'
   scope_id?: string
   name: string
   description: string
@@ -417,6 +417,7 @@ export const GIFTING_TEXT: Record<string, string> = {
   global: 'Everywhere',
   category: 'One category (and its sub-categories)',
   gift: 'One gift',
+  category_except: 'Everywhere except one category (and its sub-categories)',
   // statuses
   draft: 'Draft',
   active: 'Active',

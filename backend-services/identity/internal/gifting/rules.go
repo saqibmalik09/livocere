@@ -49,8 +49,13 @@ type ruleSet struct {
 	elig     map[scopeKey][]rule
 	dist     map[scopeKey][]rule
 	rand     map[scopeKey][]rule
-	cat      *catalogIndex
-	conv     gstore.Conversion
+	// distExcept holds "everywhere except one category" distribution rules
+	// (priority DESC, as loaded). They resolve between the specific scopes
+	// and global, and are skipped for gifts inside the excluded category.
+	// Distribution-only by API contract; other kinds never load here.
+	distExcept []rule
+	cat        *catalogIndex
+	conv       gstore.Conversion
 }
 
 // rules holds the current snapshot and refreshes it off the request path.
@@ -136,6 +141,22 @@ func (r *rules) load(ctx context.Context) (*ruleSet, error) {
 			k.id = 0
 		}
 		ru := rule{PolicyID: a.PolicyID, VersionID: a.VersionID, Priority: a.Priority, Scope: k, Activation: a.Activation, ActivatedAt: a.ActivatedAt}
+		if a.ScopeKind == ScopeCategoryExcept {
+			// Distribution-only (the API enforces it); any other kind at this
+			// scope is inert rather than an error.
+			if a.Kind != KindDistribution {
+				slog.Error("gifting: skipping category_except version of unsupported kind", "version", a.VersionID, "kind", a.Kind)
+				continue
+			}
+			b, err := ParseDistribution(a.Body)
+			if err != nil {
+				slog.Error("gifting: skipping unreadable distribution version", "version", a.VersionID, "err", err)
+				continue
+			}
+			ru.Dist = &b
+			rs.distExcept = append(rs.distExcept, ru) // LoadActiveRules already orders by priority DESC
+			continue
+		}
 		switch a.Kind {
 		case KindEligibility:
 			b, err := ParseEligibility(a.Body)
@@ -223,6 +244,21 @@ func (idx *catalogIndex) categoryPath(giftID int64) []int64 {
 		}
 	}
 	return out
+}
+
+// underCategory reports whether a gift lives inside cat (via any of its
+// linked categories or their ancestors).
+func (idx *catalogIndex) underCategory(giftID, cat int64) bool {
+	g, ok := idx.gifts[giftID]
+	if !ok {
+		return false
+	}
+	for _, cid := range g.CategoryIDs {
+		if idx.isUnder(cid, cat) {
+			return true
+		}
+	}
+	return false
 }
 
 // isUnder reports whether category id is cat or a descendant of cat.
@@ -350,27 +386,40 @@ type ResolvedDistribution struct {
 // platform) so switching the engine on changes nothing until a policy does.
 func (rs *ruleSet) resolveDistribution(giftID int64, d Defaults) ResolvedDistribution {
 	out := ResolvedDistribution{Remainder: FallbackPlatform, Sources: make(map[string]int64, 2)}
+	apply := func(ru rule) {
+		b := ru.Dist
+		if b.Allocations != nil {
+			if _, done := out.Sources["allocations"]; !done {
+				out.Sources["allocations"] = ru.VersionID
+				out.Allocations = *b.Allocations
+				if out.VersionID == 0 {
+					out.VersionID = ru.VersionID
+				}
+			}
+		}
+		if b.Remainder != nil {
+			if _, done := out.Sources["remainder"]; !done {
+				out.Sources["remainder"] = ru.VersionID
+				out.Remainder = *b.Remainder
+				if out.VersionID == 0 {
+					out.VersionID = ru.VersionID
+				}
+			}
+		}
+	}
 	for _, k := range rs.cat.scopeChain(giftID) {
+		if k.kind == ScopeGlobal {
+			// "Everywhere except one category" sits between the specific
+			// scopes and global: it applies unless the gift is inside the
+			// excluded category, which keeps its own rules or the global one.
+			for _, ru := range rs.distExcept {
+				if !rs.cat.underCategory(giftID, ru.Scope.id) {
+					apply(ru)
+				}
+			}
+		}
 		for _, ru := range rs.dist[k] {
-			b := ru.Dist
-			if b.Allocations != nil {
-				if _, done := out.Sources["allocations"]; !done {
-					out.Sources["allocations"] = ru.VersionID
-					out.Allocations = *b.Allocations
-					if out.VersionID == 0 {
-						out.VersionID = ru.VersionID
-					}
-				}
-			}
-			if b.Remainder != nil {
-				if _, done := out.Sources["remainder"]; !done {
-					out.Sources["remainder"] = ru.VersionID
-					out.Remainder = *b.Remainder
-					if out.VersionID == 0 {
-						out.VersionID = ru.VersionID
-					}
-				}
-			}
+			apply(ru)
 		}
 	}
 	if out.Allocations == nil {

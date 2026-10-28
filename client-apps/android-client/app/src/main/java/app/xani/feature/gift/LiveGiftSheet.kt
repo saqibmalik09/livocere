@@ -56,11 +56,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import app.xani.core.isolate.runFeature
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.GiftCategoryNode
@@ -340,7 +344,10 @@ internal fun LiveGiftSheet(
     val coins = (profile.coinsValue - pendingTotal).coerceAtLeast(0L)
     // The quantity multiplier for a normal send; a lucky streak always sends
     // one at a time so the combo counter and ring stay meaningful.
-    val effectiveQty = if (selectedLucky) 1 else qty.coerceIn(1, GIFT_QTY_MAX)
+    // No client-side ceiling — the balance check below (and the server's own
+    // "invalid_count" refusal, if it disagrees) are what actually gate this,
+    // not a number picked here.
+    val effectiveQty = if (selectedLucky) 1 else qty.coerceAtLeast(1)
 
     fun send() {
         val g = selected ?: return
@@ -539,24 +546,6 @@ internal fun LiveGiftSheet(
 
             Spacer(Modifier.height(rdp(8)))
 
-            // Quantity picker: presets + a custom field, opened from the ×N
-            // chip in the bottom bar. Picking a preset sends right away;
-            // typing a custom number waits for Done/the chip to close.
-            if (qtyOpen && !selectedLucky) {
-                QtyRow(
-                    qty = qty,
-                    custom = qtyCustom,
-                    onPreset = { qty = it; qtyCustom = ""; qtyOpen = false },
-                    onCustom = { text ->
-                        val digits = text.filter(Char::isDigit).take(4)
-                        qtyCustom = digits
-                        digits.toIntOrNull()?.let { n -> qty = n.coerceIn(1, GIFT_QTY_MAX) }
-                    },
-                    onDone = { qtyOpen = false },
-                    placeholder = copy.t(Copy.LiveGiftQtyCustom),
-                )
-            }
-
             // Bottom bar: coins (left) · Send / combo (right)
             Row(
                 Modifier
@@ -608,14 +597,39 @@ internal fun LiveGiftSheet(
                 // hidden for them — the picker's choice would otherwise fight
                 // the streak's own counter.
                 if (!selectedLucky && selected != null) {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(rdp(14)))
-                            .background(if (qtyOpen) Color(0x338B5CF6) else Color.White.copy(alpha = 0.08f))
-                            .pressable(pressedScale = 0.95f, onClick = { qtyOpen = !qtyOpen })
-                            .padding(horizontal = rdp(11), vertical = rdp(8)),
-                    ) {
-                        XaniText("×$qty", Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+                    Box {
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(rdp(14)))
+                                .background(if (qtyOpen) Color(0x338B5CF6) else Color.White.copy(alpha = 0.08f))
+                                .pressable(pressedScale = 0.95f, onClick = { qtyOpen = !qtyOpen })
+                                .padding(horizontal = rdp(11), vertical = rdp(8)),
+                        ) {
+                            XaniText("×$qty", Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+                        }
+                        // Dropdown, not the old inline row: floats above the
+                        // chip over the room instead of pushing the bottom
+                        // bar up, and lists presets vertically (plus the
+                        // custom field) the way a dropdown reads, not a
+                        // horizontally scrolling strip of pills.
+                        if (qtyOpen) {
+                            QtyDropdown(
+                                qty = qty,
+                                custom = qtyCustom,
+                                onPreset = { qty = it; qtyCustom = ""; qtyOpen = false },
+                                onCustom = { text ->
+                                    // 9 digits, not a business cap — just short of
+                                    // Int overflow (max ~2.1B), so any real balance
+                                    // fits; the balance check is the real limit.
+                                    val digits = text.filter(Char::isDigit).take(9)
+                                    qtyCustom = digits
+                                    digits.toIntOrNull()?.let { n -> qty = n.coerceAtLeast(1) }
+                                },
+                                onDone = { qtyOpen = false },
+                                onDismiss = { qtyOpen = false },
+                                placeholder = copy.t(Copy.LiveGiftQtyCustom),
+                            )
+                        }
                     }
                     Spacer(Modifier.width(rdp(8)))
                 }
@@ -677,58 +691,86 @@ private data class GiftHome(val rootId: Long, val subId: Long, val lucky: Boolea
 private const val HIDDEN_MIN_MS = 350L
 private const val HIDDEN_MAX_MS = 8_000L
 
-/** Quantity presets offered in the ×N picker; custom input is clamped to this ceiling. */
+/** Quantity presets offered in the ×N picker; custom input has no ceiling beyond balance. */
 private val GIFT_QTY_PRESETS = listOf(5, 10, 33, 50, 100)
-private const val GIFT_QTY_MAX = 1000
 
-/** Preset pills + a custom numeric field, for how many of one gift to send at once. */
+/**
+ * Preset values + a custom numeric field, as a dropdown anchored to the ×N
+ * chip — floats over the room instead of pushing the bottom bar's layout
+ * (the old inline row's behaviour), and lists presets as a vertical menu
+ * the way a dropdown reads, not a horizontally scrolling strip of pills.
+ */
 @Composable
-private fun QtyRow(qty: Int, custom: String, onPreset: (Int) -> Unit, onCustom: (String) -> Unit, onDone: () -> Unit, placeholder: String) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = rdp(14), vertical = rdp(6))
-            .then(LocalLiveSheetDrag.current),
-        horizontalArrangement = Arrangement.spacedBy(rdp(6)),
-        verticalAlignment = Alignment.CenterVertically,
+private fun QtyDropdown(
+    qty: Int,
+    custom: String,
+    onPreset: (Int) -> Unit,
+    onCustom: (String) -> Unit,
+    onDone: () -> Unit,
+    onDismiss: () -> Unit,
+    placeholder: String,
+) {
+    val density = LocalDensity.current
+    // Opens upward from the chip's own bottom edge — it sits in the bottom
+    // bar, so there is no room below it. BottomStart aligns the dropdown's
+    // bottom-left to the chip's bottom-left; the lift (chip height + a
+    // small gap) then clears the chip itself instead of overlapping it.
+    val liftPx = with(density) { (rdp(44) + rdp(6)).roundToPx() }
+    Popup(
+        alignment = Alignment.BottomStart,
+        offset = IntOffset(0, -liftPx),
+        onDismissRequest = onDismiss,
+        // A Popup's window is NOT focusable by default — fine for a plain
+        // menu, but it means the custom BasicTextField below could never
+        // actually receive keyboard focus (tap did nothing). Needed for any
+        // focusable/text input content inside a Popup.
+        properties = PopupProperties(focusable = true),
     ) {
-        GIFT_QTY_PRESETS.forEach { preset ->
-            val on = qty == preset && custom.isEmpty()
+        Column(
+            Modifier
+                .width(rdp(134))
+                .clip(RoundedCornerShape(rdp(14)))
+                .background(Color(0xFF1C1324))
+                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(rdp(14)))
+                .padding(vertical = rdp(6)),
+        ) {
+            GIFT_QTY_PRESETS.forEach { preset ->
+                val on = qty == preset && custom.isEmpty()
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(if (on) Color(0x338B5CF6) else Color.Transparent)
+                        .pressable(pressedScale = 0.97f, onClick = { onPreset(preset) })
+                        .padding(horizontal = rdp(14), vertical = rdp(9)),
+                ) {
+                    XaniText("×$preset", Type.LabelBold, color = Color.White, fontSizeOverride = 13f)
+                }
+            }
             Box(
                 Modifier
-                    .clip(RoundedCornerShape(rdp(12)))
-                    .background(if (on) Color(0x338B5CF6) else Color.White.copy(alpha = 0.06f))
-                    .then(if (on) Modifier.border(1.dp, Color(0xFFA78BFA), RoundedCornerShape(rdp(12))) else Modifier)
-                    .pressable(pressedScale = 0.95f, onClick = { onPreset(preset) })
-                    .padding(horizontal = rdp(11), vertical = rdp(7)),
+                    .fillMaxWidth()
+                    .background(if (custom.isNotEmpty()) Color(0x338B5CF6) else Color.Transparent)
+                    .padding(horizontal = rdp(14), vertical = rdp(7)),
             ) {
-                XaniText("×$preset", Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
-            }
-        }
-        Box(
-            Modifier
-                .clip(RoundedCornerShape(rdp(12)))
-                .background(if (custom.isNotEmpty()) Color(0x338B5CF6) else Color.White.copy(alpha = 0.06f))
-                .padding(horizontal = rdp(10), vertical = rdp(6)),
-        ) {
-            BasicTextField(
-                value = custom,
-                onValueChange = onCustom,
-                singleLine = true,
-                textStyle = Type.LabelBold.copy(color = Color.White, fontSize = 13.sp),
-                cursorBrush = SolidColor(Color.White),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onDone() }),
-                modifier = Modifier.width(rdp(42)),
-                decorationBox = { inner ->
-                    Box {
-                        if (custom.isEmpty()) {
-                            XaniText(placeholder, Type.LabelBold, color = Color.White.copy(alpha = 0.4f), fontSizeOverride = 12f)
+                BasicTextField(
+                    value = custom,
+                    onValueChange = onCustom,
+                    singleLine = true,
+                    textStyle = Type.LabelBold.copy(color = Color.White, fontSize = 13.sp),
+                    cursorBrush = SolidColor(Color.White),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onDone() }),
+                    modifier = Modifier.fillMaxWidth(),
+                    decorationBox = { inner ->
+                        Box {
+                            if (custom.isEmpty()) {
+                                XaniText(placeholder, Type.LabelBold, color = Color.White.copy(alpha = 0.4f), fontSizeOverride = 12f)
+                            }
+                            inner()
                         }
-                        inner()
-                    }
-                },
-            )
+                    },
+                )
+            }
         }
     }
 }

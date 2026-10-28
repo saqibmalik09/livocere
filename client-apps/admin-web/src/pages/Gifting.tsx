@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 import { Card, Field } from '../ui/Field'
@@ -311,9 +311,10 @@ function PersonSearch() {
 function ScopeLabel({ p, tree }: { p: Policy; tree: Tree | null }) {
   const cats = useMemo(() => flattenTree(tree), [tree])
   if (p.scope_kind === 'global') return <>{t('global')}</>
-  if (p.scope_kind === 'category') {
+  if (p.scope_kind === 'category' || p.scope_kind === 'category_except') {
     const c = cats.find((x) => x.id === p.scope_id)
-    return <>Category · {c ? c.label.replace(/— /g, '') : `#${p.scope_id}`}</>
+    const name = c ? c.label.replace(/— /g, '') : `#${p.scope_id}`
+    return p.scope_kind === 'category_except' ? <>Everywhere except · {name}</> : <>Category · {name}</>
   }
   const g = cats.flatMap((c) => c.gifts).find((x) => x.id === p.scope_id)
   return <>Gift · {g ? g.title : `#${p.scope_id}`}</>
@@ -379,6 +380,7 @@ function Policies() {
             <option value="global">{t('global')}</option>
             <option value="category">Category</option>
             <option value="gift">Gift</option>
+            <option value="category_except">Everywhere except a category</option>
           </Select>
         </div>
         <div style={{ flex: 1, minWidth: 180 }}>
@@ -446,9 +448,14 @@ function Policies() {
   )
 }
 
+/** Prefill passed by "Copy as new policy": the body travels in router state so
+ * the operator lands here with the rule intact and the scope freely choosable. */
+type PolicyCopyState = { copy?: { body: BuilderValue['body']; activation: string; name: string; description: string; priority: number } } | null
+
 function PolicyNew() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
+  const location = useLocation()
   const vocab = useVocab()
   const { tree } = useTree()
   const kindParam = params.get('kind')
@@ -456,9 +463,17 @@ function PolicyNew() {
   const [v, setV] = useState<BuilderValue>(() => {
     const b = emptyBuilder(kind)
     const sk = params.get('scope_kind')
-    if (sk === 'category' || sk === 'gift') {
+    if (sk === 'category' || sk === 'gift' || (sk === 'category_except' && kind === 'distribution')) {
       b.scope_kind = sk
       b.scope_id = params.get('scope_id') || ''
+    }
+    const copy = (location.state as PolicyCopyState)?.copy
+    if (copy) {
+      b.body = copy.body
+      b.activation = copy.activation || b.activation
+      b.name = copy.name
+      b.description = copy.description
+      b.priority = copy.priority
     }
     return b
   })
@@ -521,6 +536,7 @@ function PolicyNew() {
 
 function PolicyDetail() {
   const { id = '' } = useParams()
+  const navigate = useNavigate()
   const { can } = useAuth()
   const vocab = useVocab()
   const { tree } = useTree()
@@ -710,9 +726,24 @@ function PolicyDetail() {
             </p>
           )}
           {manage && current ? (
-            <Button size="sm" onClick={() => startEdit(current, false)}>
-              Change (new version)
-            </Button>
+            <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
+              <Button size="sm" onClick={() => startEdit(current, false)}>
+                Change (new version)
+              </Button>
+              {pol.kind !== 'program' ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    navigate(`/gifting/policies/new?kind=${pol.kind}`, {
+                      state: { copy: { body: current.body, activation: current.activation, name: `${pol.name} (copy)`, description: pol.description, priority: pol.priority } },
+                    })
+                  }
+                >
+                  Copy as new policy (pick a scope)
+                </Button>
+              ) : null}
+            </span>
           ) : null}
         </Card>
       )}
