@@ -141,6 +141,9 @@ internal fun rewardHudText(copy: Copy, el: RewardEligibility?, verifiedMs: Long)
         val limitOrFace = bad.reason.startsWith("MAX_") || bad.reason.startsWith("LEVEL_MAX_") ||
             bad.reason == "MIN_INTERVAL" || bad.reason == "TIER_MAX_HOURS" || bad.reason == "FACE_NOT_VERIFIED"
         if (!limitOrFace) qualifiedDaysPolicy(copy, bad)?.let { return it }
+        // Last resort before the generic line: the server-rendered standing,
+        // when the backend sent one (old servers: null → unchanged wording).
+        bad.display?.statusLine?.takeIf { it.isNotBlank() }?.let { return it }
         return copy.t(Copy.RewardsNotEligible) + " · " + notEligibleWhy(copy, bad)
     }
     val amt = "${next.nextAmount} ${next.nextAsset}"

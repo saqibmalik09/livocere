@@ -424,6 +424,12 @@ type CampaignStatus struct {
 	TodayMs int64 `json:"today_ms,omitempty"`
 	// Ladder: gift-level ladder state (nil when the campaign has none).
 	Ladder *LadderStatus `json:"ladder,omitempty"`
+	// Display: the server-rendered member-facing wording (criteria rows,
+	// status line, ladder level line, progress bar) — see display.go. Part
+	// of this struct so the stored reward_progress snapshot round-trips it;
+	// absent from snapshots written by older builds (the app falls back to
+	// its own wording).
+	Display *CampaignDisplay `json:"display,omitempty"`
 	// Snapshot bookkeeping: when this status was computed, its revision,
 	// and whether it is older than reward.progress_stale_sec (a refresh
 	// has been queued; the numbers shown are the last verified ones).
@@ -650,6 +656,9 @@ func clampCampaignCap(cs *CampaignStatus) {
 	cs.NextMs, cs.RemainingMs, cs.NextAmount = 0, 0, 0
 	cs.NextAsset = ""
 	cs.NextDueAt = nil
+	// The stored display was worded before the clamp: regenerate it so a
+	// stale snapshot never shows a "Next: …" tease the cap already refused.
+	cs.Display = newCampaignDisplay(cs)
 }
 
 // clampDayCap is clampCampaignCap for the daily cap, applied only while the
@@ -666,6 +675,9 @@ func clampDayCap(cs *CampaignStatus, sameDay bool) {
 		cs.Reason = ReasonMaxPerDay
 	}
 	cs.NextDueAt = nil
+	// Same belt for the wording: the snapshot's status line may still tease
+	// a payout today's cap already refused.
+	cs.Display = newCampaignDisplay(cs)
 }
 
 // MemberFacingCampaigns drops campaigns this account's platform role cannot
@@ -871,6 +883,10 @@ func (s *Service) campaignStatus(c CampaignView, at time.Time) CampaignStatus {
 	if c.Ladder != nil {
 		cs.Ladder = ladderStatus(c)
 	}
+	// Member-facing wording, rendered last so it reads the final numbers
+	// (ladder, levels, limits) — one source for the API answer and the
+	// stored snapshot alike.
+	cs.Display = newCampaignDisplay(&cs)
 	return cs
 }
 

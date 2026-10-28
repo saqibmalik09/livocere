@@ -66,7 +66,6 @@ import app.xani.core.lens.Lens
 import app.xani.core.lens.LensCatalog
 import app.xani.core.lens.LensTray
 import app.xani.core.lens.lensTrayScrim
-import app.xani.core.net.RewardEligibility
 import app.xani.core.net.StageData
 import app.xani.feature.call.LiveWash
 import app.xani.feature.call.rememberCallPermissions
@@ -225,7 +224,6 @@ internal fun CreateLiveFlow(
                 },
                 canGoVideo = canGoVideo,
                 canNextAudio = canNextAudio,
-                rewards = rewards,
                 front = frontCam,
                 // Off the moment the room page takes over: the broadcast bridge
                 // preview is about to open the same sensor, and two clients on
@@ -262,7 +260,6 @@ private fun LiveSetupForm(
     onPickCover: (Uri) -> Unit,
     canGoVideo: Boolean,
     canNextAudio: Boolean,
-    rewards: RewardEligibility?,
     front: Boolean,
     previewOn: Boolean,
     onClose: () -> Unit,

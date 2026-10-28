@@ -492,6 +492,12 @@ private fun CampaignCard(copy: Copy, c: RewardCampaignStatus) {
         Modifier.fillMaxWidth().padding(bottom = rdp(6)).clip(RoundedCornerShape(rdp(14)))
             .background(ProfileTokens.Bg2).padding(horizontal = rdp(14), vertical = rdp(12)),
     ) {
+        // Server-rendered wording wins wherever present (criteria rows, the
+        // status line, the ladder level line, the progress pair): the policy
+        // owns the words, so a wording/criteria fix ships from the backend.
+        // Every local line below stays as the fallback for old servers.
+        val d = c.display
+        val serverStatus = d?.statusLine?.takeIf { it.isNotBlank() }
         val capped = !c.eligible && limitKind(c.reason) != null
         Row(verticalAlignment = Alignment.CenterVertically) {
             XaniText(c.campaign, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 13.5f, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -507,10 +513,10 @@ private fun CampaignCard(copy: Copy, c: RewardCampaignStatus) {
         }
         if (!c.eligible) {
             Spacer(Modifier.height(rdp(5)))
-            // notEligibleWhy already words caps as "… limit reached · earning
-            // resumes tomorrow" via limitLine — one source of wording.
+            // Server status line first; else notEligibleWhy, which already
+            // words caps as "… limit reached · earning resumes tomorrow".
             XaniText(
-                notEligibleWhy(copy, c), Type.Caption,
+                serverStatus ?: notEligibleWhy(copy, c), Type.Caption,
                 color = if (capped) ProfileTokens.Sub else Color(0xFFB45309),
                 fontSizeOverride = 11.5f, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
@@ -528,17 +534,44 @@ private fun CampaignCard(copy: Copy, c: RewardCampaignStatus) {
             Spacer(Modifier.height(rdp(4)))
             XaniText(counters.joinToString(" · "), Type.Micro, color = ProfileTokens.Muted, fontSizeOverride = 10.5f)
         }
-        c.conditions.forEach { cond ->
+        // Criteria rows: server display.criteria when present (worded from
+        // the policy itself), else the local conditionSummary fallback.
+        val criteriaRows = if (d != null && d.criteria.isNotEmpty()) {
+            d.criteria.map { cr ->
+                cr.pass to buildString {
+                    append(cr.label)
+                    if (!cr.pass && cr.yours.isNotEmpty()) append(" (yours: ").append(cr.yours).append(')')
+                }
+            }
+        } else {
+            c.conditions.map { it.pass to conditionSummary(it) }
+        }
+        criteriaRows.forEach { (pass, text) ->
             Spacer(Modifier.height(rdp(5)))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(rdp(6)).clip(CircleShape).background(if (cond.pass) Color(0xFF16A34A) else Color(0xFFD97706)))
+                XaniText(
+                    if (pass) "✓" else "✗", Type.LabelBold,
+                    color = if (pass) Color(0xFF16A34A) else Color(0xFFD97706),
+                    fontSizeOverride = 11.5f,
+                )
                 Spacer(Modifier.width(rdp(8)))
                 XaniText(
-                    conditionSummary(cond), Type.Caption,
-                    color = if (cond.pass) ProfileTokens.Sub else Color(0xFFB45309),
+                    text, Type.Caption,
+                    color = if (pass) ProfileTokens.Sub else Color(0xFFB45309),
                     fontSizeOverride = 11.5f, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+        // Gift-level ladder standing, as the server worded it ("Level 3 ·
+        // 5000 diamonds per hour · 1 of 2 paid today · 2000 diamonds to
+        // Level 4"). Only ladder campaigns carry it.
+        val levelLine = d?.levelLine?.takeIf { it.isNotBlank() }
+        if (levelLine != null) {
+            Spacer(Modifier.height(rdp(7)))
+            XaniText(
+                levelLine, Type.Caption, color = ProfileTokens.Sub,
+                fontSizeOverride = 11.5f, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
         }
         // Current level (highest already earned), shown as a settled fact.
         val current = c.levels.lastOrNull { it.paid || it.reached }
@@ -554,13 +587,18 @@ private fun CampaignCard(copy: Copy, c: RewardCampaignStatus) {
         // or ineligible campaign never shows an upcoming reward here.
         if (c.eligible && c.nextAmount > 0L && c.nextThresholdMs > 0L) {
             Spacer(Modifier.height(rdp(6)))
-            val frac = (c.verifiedMs.toFloat() / c.nextThresholdMs.toFloat()).coerceIn(0f, 1f)
+            // Progress from the server display when it carries a time pair,
+            // else the existing verified/next-threshold figures.
+            val serverTime = d?.progress?.takeIf { it.targetMs > 0L }
+            val progCur = serverTime?.currentMs ?: c.verifiedMs
+            val progTarget = serverTime?.targetMs ?: c.nextThresholdMs
+            val frac = (progCur.toFloat() / progTarget.toFloat()).coerceIn(0f, 1f)
             Box(Modifier.fillMaxWidth().height(rdp(6)).clip(RoundedCornerShape(rdp(3))).background(ProfileTokens.Bg)) {
                 Box(Modifier.fillMaxWidth(frac).height(rdp(6)).clip(RoundedCornerShape(rdp(3))).background(Color(0xFF16A34A)))
             }
             Spacer(Modifier.height(rdp(4)))
             XaniText(
-                copy.t(
+                serverStatus ?: copy.t(
                     Copy.RewardsNextProgress,
                     "amt" to fmtAmount(c.nextAsset, c.nextAmount),
                     "t" to fmtShort(c.remainingMs.coerceAtLeast(0L)),
@@ -569,7 +607,7 @@ private fun CampaignCard(copy: Copy, c: RewardCampaignStatus) {
             )
         } else if (c.complete) {
             Spacer(Modifier.height(rdp(6)))
-            XaniText(copy.t(Copy.RewardsAllReached), Type.Caption, color = Color(0xFF15803D), fontSizeOverride = 11.5f)
+            XaniText(serverStatus ?: copy.t(Copy.RewardsAllReached), Type.Caption, color = Color(0xFF15803D), fontSizeOverride = 11.5f)
         }
     }
 }

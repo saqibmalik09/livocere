@@ -159,7 +159,9 @@ private fun RolePick(copy: Copy, owner: WorkspaceMembershipData, options: List<R
                     XaniText(o.role.title, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 15f)
                     val bits = ArrayList<String>(2)
                     if (o.formFields > 0) bits += copy.t(Copy.RolesQuestions, "n" to o.formFields.toString())
-                    bits += if (o.approveNow) copy.t(Copy.RolesAssignNow) else copy.t(Copy.RolesSendForApproval)
+                    // Instant approval is hidden in the app (see AssignForm): every
+                    // add goes for approval, so the row must not promise "Add now".
+                    bits += copy.t(Copy.RolesSendForApproval)
                     XaniText(bits.joinToString(" · "), Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f)
                 }
                 ProfileIco.Chevron(Color(0xFFCCCCCC), rdp(15))
@@ -260,7 +262,10 @@ private fun AssignForm(
     val answers = remember(option.role.slug) { mutableStateMapOf<String, String>() }
     var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var note by rememberSaveable { mutableStateOf("") }
-    var approveNow by rememberSaveable { mutableStateOf(option.approveNow) }
+    // Instant approval is hidden from the app for everyone: always send the
+    // request for approval (approve_now = false — the normal pending path).
+    // The dashboard keeps its own approve capability; only the app opts out.
+    var approveNow by rememberSaveable { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -311,14 +316,18 @@ private fun AssignForm(
                 imeAction = ImeAction.Done,
                 maxChars = 300,
             )
-            if (option.approveNow) {
-                Spacer(Modifier.height(rdp(14)))
-                CheckRow(
-                    checked = approveNow,
-                    title = copy.t(Copy.RolesApproveNow),
-                    sub = copy.t(Copy.RolesApproveNowHint),
-                ) { approveNow = !approveNow }
-            }
+            // "Approve now" checkbox intentionally hidden for all users (app-side
+            // only): `approveNow` is pinned to false above, so every add is sent
+            // for approval. Restore by uncommenting and re-seeding the state from
+            // `option.approveNow`.
+            // if (option.approveNow) {
+            //     Spacer(Modifier.height(rdp(14)))
+            //     CheckRow(
+            //         checked = approveNow,
+            //         title = copy.t(Copy.RolesApproveNow),
+            //         sub = copy.t(Copy.RolesApproveNowHint),
+            //     ) { approveNow = !approveNow }
+            // }
             if (error.isNotEmpty()) {
                 XaniText(error, Type.Caption, color = ProfileTokens.Danger, fontSizeOverride = 12f, modifier = Modifier.padding(top = rdp(10)))
             }
