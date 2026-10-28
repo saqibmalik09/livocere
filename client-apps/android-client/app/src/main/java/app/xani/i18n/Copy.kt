@@ -589,6 +589,10 @@ class Copy(private val lang: String) {
         const val RewardsNextProgress = "rewards.next_progress"
         const val RewardsAllReached = "rewards.all_reached"
         const val RewardsLevelCurrent = "rewards.level_current"
+        const val RewardsFirstGoal = "rewards.first_goal"
+        const val RewardsProgressDiamonds = "rewards.progress_diamonds"
+        const val RewardsCampaignsFailed = "rewards.campaigns_failed"
+        const val RewardsCampaignsNone = "rewards.campaigns_none"
         const val LiveNoneLive = "live.none_live"
         const val LiveNoneLiveSub = "live.none_live_sub"
         const val LiveWatching = "live.watching"
@@ -1223,6 +1227,7 @@ class Copy(private val lang: String) {
         const val UploadNot916 = "upload.not_916"
         const val UploadReading = "upload.reading"
         const val UploadErrTooLong = "upload.err_too_long"
+        const val UploadErrTooLongSec = "upload.err_too_long_sec"
         const val UploadErrTooLarge = "upload.err_too_large"
         const val UploadErrUnsupported = "upload.err_unsupported"
         const val UploadErrUnreadable = "upload.err_unreadable"
@@ -2098,6 +2103,10 @@ private val En = mapOf(
     Copy.RewardsNextProgress to "Next: {amt} · {t} to go",
     Copy.RewardsAllReached to "All rewards reached for this period",
     Copy.RewardsLevelCurrent to "Current",
+    Copy.RewardsFirstGoal to "Go live {t} to earn your first {amt}",
+    Copy.RewardsProgressDiamonds to "{cur} / {target} diamonds",
+    Copy.RewardsCampaignsFailed to "Couldn't load reward campaigns. Check your connection.",
+    Copy.RewardsCampaignsNone to "No reward campaigns for your account right now.",
     Copy.LiveNoneLive to "Nobody is live right now",
     Copy.LiveNoneLiveSub to "Go live and you'll show up here instantly.",
     Copy.LiveWatching to "{n} watching",
@@ -2941,6 +2950,7 @@ private val En = mapOf(
     Copy.UploadNot916 to "Not 9:16 — it will be shown with bars in the feed.",
     Copy.UploadReading to "Reading file…",
     Copy.UploadErrTooLong to "Videos can be up to {min} minutes.",
+    Copy.UploadErrTooLongSec to "Videos can be up to {sec} seconds.",
     Copy.UploadErrTooLarge to "This file is too large ({max} MB max).",
     Copy.UploadErrUnsupported to "This format isn't supported.",
     Copy.UploadErrUnreadable to "This file couldn't be read.",

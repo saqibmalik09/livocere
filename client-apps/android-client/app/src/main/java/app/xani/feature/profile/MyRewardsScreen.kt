@@ -103,6 +103,11 @@ internal fun MyRewardsScreen(
     // reached vs remaining, straight from the same projection the live HUD
     // reads — never computed on the phone.
     var campaigns by remember { mutableStateOf<List<RewardCampaignStatus>>(emptyList()) }
+    // Campaign fetch outcome: "loading" | "ok" | "failed". A failed fetch
+    // must never read as "no campaigns" — the host may be eligible and
+    // merely offline — so the section distinguishes all three.
+    var campaignsState by remember { mutableStateOf("loading") }
+    var campaignsKey by remember { mutableIntStateOf(0) }
 
     // One coroutine per (range, filter, refresh): header and first page together.
     LaunchedEffect(range, filter, key) {
@@ -175,13 +180,25 @@ internal fun MyRewardsScreen(
     // No role/mode presumption: the server fits each campaign's own allowed
     // role and live type, so an audio-only or cohost campaign shows its real
     // criteria instead of a false "role/type not allowed".
-    LaunchedEffect(key) {
+    LaunchedEffect(key, campaignsKey) {
+        // Only flip to the spinner when there is nothing on screen: a
+        // background refresh (reward landed, manual retry) keeps the
+        // last-good cards visible instead of blinking them away.
+        if (campaigns.isEmpty()) campaignsState = "loading"
         var r = Xani.rewards.eligibility()
         if (r.value == null) {
             delay(1_200)
             r = Xani.rewards.eligibility()
         }
-        r.value?.let { campaigns = it.campaigns.filter { c -> c.roleMatches() } }
+        val v = r.value
+        if (v != null) {
+            campaigns = v.campaigns.filter { c -> c.roleMatches() }
+            campaignsState = "ok"
+        } else if (campaigns.isEmpty()) {
+            // Nothing last-good to keep showing: say it failed and offer a
+            // retry — never an empty section that reads as "no campaigns".
+            campaignsState = "failed"
+        }
     }
 
     var moreKey by remember { mutableIntStateOf(0) }
@@ -317,14 +334,39 @@ internal fun MyRewardsScreen(
                         }
                     }
                 }
-                if (campaigns.isNotEmpty()) {
-                    item(key = "campaigns-h") {
-                        Spacer(Modifier.height(rdp(18)))
-                        XaniText(copy.t(Copy.RewardsCampaigns), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 15f, modifier = Modifier.padding(start = rdp(4)))
-                        Spacer(Modifier.height(rdp(8)))
-                    }
-                    campaigns.forEach { c ->
+                item(key = "campaigns-h") {
+                    Spacer(Modifier.height(rdp(18)))
+                    XaniText(copy.t(Copy.RewardsCampaigns), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 15f, modifier = Modifier.padding(start = rdp(4)))
+                    Spacer(Modifier.height(rdp(8)))
+                }
+                when {
+                    campaigns.isNotEmpty() -> campaigns.forEach { c ->
                         item(key = "camp-${c.campaignId}") { CampaignCard(copy, c) }
+                    }
+                    campaignsState == "loading" -> item(key = "camp-loading") {
+                        Box(Modifier.fillMaxWidth().padding(vertical = rdp(10)), contentAlignment = Alignment.Center) {
+                            Spinner(rdp(18), ProfileTokens.Accent)
+                        }
+                    }
+                    campaignsState == "failed" -> item(key = "camp-failed") {
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(rdp(12))).background(ProfileTokens.DangerSoft).padding(rdp(12)),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            XaniText(copy.t(Copy.RewardsCampaignsFailed), Type.Caption, color = ProfileTokens.Danger, fontSizeOverride = 12f, modifier = Modifier.weight(1f))
+                            Box(
+                                Modifier.clip(RoundedCornerShape(rdp(10))).background(ProfileTokens.Bg2).pressable(onClick = { campaignsKey++ })
+                                    .padding(horizontal = rdp(12), vertical = rdp(6)),
+                            ) { XaniText(copy.t(Copy.TxnRetry), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 11f) }
+                        }
+                    }
+                    // A successful answer with genuinely nothing for this
+                    // account: say so plainly rather than a silent gap.
+                    else -> item(key = "camp-empty") {
+                        XaniText(
+                            copy.t(Copy.RewardsCampaignsNone), Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f,
+                            modifier = Modifier.padding(start = rdp(4)),
+                        )
                     }
                 }
                 if (error.isNotEmpty()) {
@@ -582,26 +624,58 @@ private fun CampaignCard(copy: Copy, c: RewardCampaignStatus) {
                 Type.Caption, color = Color(0xFF15803D), fontSizeOverride = 11.5f, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        // Next reward, ONLY while the server still projects one: progress bar
-        // on the verified period time plus "Next: {amt} · {t} to go". A capped
-        // or ineligible campaign never shows an upcoming reward here.
-        if (c.eligible && c.nextAmount > 0L && c.nextThresholdMs > 0L) {
+        // Progress bar: drawn whenever a next target exists and no cap blocks
+        // it — a brand-new host sees a 0% bar with the target labeled, and an
+        // ineligible-but-in-progress host (qualifying days, face, gift level)
+        // sees how far along they are, not a blank card. A capped campaign
+        // never shows a bar: no countdown toward a payout a limit already
+        // refused. The server's display.progress pair wins (time toward the
+        // next threshold, else diamonds toward the next gift level); old
+        // servers without a display fall back to the verified/next-threshold
+        // figures already on the status.
+        val timePair = when {
+            capped -> null
+            d != null -> d.progress?.takeIf { it.targetMs > 0L }?.let { it.currentMs.coerceAtLeast(0L) to it.targetMs }
+            c.nextAmount > 0L && c.nextThresholdMs > 0L -> c.verifiedMs.coerceAtLeast(0L) to c.nextThresholdMs
+            else -> null
+        }
+        val diamondPair = if (capped || timePair != null) null
+        else d?.progress?.takeIf { it.targetDiamonds > 0L }?.let { it.currentDiamonds.coerceAtLeast(0L) to it.targetDiamonds }
+        val pair = timePair ?: diamondPair
+        if (pair != null) {
+            val (progCur, progTarget) = pair
             Spacer(Modifier.height(rdp(6)))
-            // Progress from the server display when it carries a time pair,
-            // else the existing verified/next-threshold figures.
-            val serverTime = d?.progress?.takeIf { it.targetMs > 0L }
-            val progCur = serverTime?.currentMs ?: c.verifiedMs
-            val progTarget = serverTime?.targetMs ?: c.nextThresholdMs
             val frac = (progCur.toFloat() / progTarget.toFloat()).coerceIn(0f, 1f)
             Box(Modifier.fillMaxWidth().height(rdp(6)).clip(RoundedCornerShape(rdp(3))).background(ProfileTokens.Bg)) {
                 Box(Modifier.fillMaxWidth(frac).height(rdp(6)).clip(RoundedCornerShape(rdp(3))).background(Color(0xFF16A34A)))
             }
             Spacer(Modifier.height(rdp(4)))
+            // Human label under the bar — "1h 20m / 3h" or "250K / 1M
+            // diamonds" — so the bar is readable without decoding anything.
+            XaniText(
+                if (timePair != null) "${fmtShort(progCur)} / ${fmtShort(progTarget)}"
+                else copy.t(Copy.RewardsProgressDiamonds, "cur" to compact(progCur), "target" to compact(progTarget)),
+                Type.Micro, color = ProfileTokens.Muted, fontSizeOverride = 10.5f,
+            )
+        }
+        // Next-reward line, ONLY while the server still projects one (eligible
+        // + remaining threshold): "Next: {amt} · {t} to go", or the plain
+        // first-time goal when nothing is earned yet. Ineligible campaigns
+        // already said why above; capped ones never tease here.
+        if (c.eligible && c.nextAmount > 0L && c.nextThresholdMs > 0L) {
+            Spacer(Modifier.height(rdp(4)))
+            // First time on this campaign (no progress, nothing paid): plain
+            // words about what to do — matches the server's own wording, and
+            // stands in for old servers that don't send a status line.
+            val firstTime = c.verifiedMs <= 0L && c.rewardsInPeriod == 0 && c.rewardsToday == 0
             XaniText(
                 serverStatus ?: copy.t(
-                    Copy.RewardsNextProgress,
+                    if (firstTime) Copy.RewardsFirstGoal else Copy.RewardsNextProgress,
                     "amt" to fmtAmount(c.nextAsset, c.nextAmount),
-                    "t" to fmtShort(c.remainingMs.coerceAtLeast(0L)),
+                    // The first-time goal quotes the SAME target the bar
+                    // draws (server pair when present), so line and bar can
+                    // never disagree.
+                    "t" to fmtShort(if (firstTime) (timePair?.second ?: c.nextThresholdMs) else c.remainingMs.coerceAtLeast(0L)),
                 ),
                 Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 10.5f,
             )

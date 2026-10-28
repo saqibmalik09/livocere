@@ -227,7 +227,7 @@ func (w *Worker) process(ctx context.Context, job store.Job) error {
 	}
 	limits := w.svc.Limits()
 	if asset.Kind == store.MediaVideo && probe.DurationMs > limits.MaxVideoSeconds*1000+500 {
-		return permanent("video is longer than %d minutes", limits.MaxVideoSeconds/60)
+		return permanent("video is longer than %d seconds", limits.MaxVideoSeconds)
 	}
 	if probe.Width < 64 || probe.Height < 64 {
 		return permanent("picture is too small (%dx%d)", probe.Width, probe.Height)

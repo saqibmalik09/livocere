@@ -59,6 +59,9 @@ object MediaProbe {
         if (info.size <= 0 || info.width <= 0 || info.height <= 0) return MediaProblem.Unreadable
         if (info.isVideo) {
             if (info.mime !in videoMimes) return MediaProblem.Unsupported
+            // A video whose container reports no duration cannot be checked
+            // against the length limit — refuse it rather than trust it.
+            if (info.durationMs <= 0) return MediaProblem.Unreadable
             if (info.durationMs > MediaConfig.maxVideoSeconds * 1000L + 500) return MediaProblem.TooLong
             if (info.size > MediaConfig.maxVideoBytes) return MediaProblem.TooLarge
         } else {

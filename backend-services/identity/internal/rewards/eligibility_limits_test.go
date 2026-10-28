@@ -1,9 +1,11 @@
 package rewards
 
 import (
+	"strings"
 	"testing"
 	"time"
 
+	"xani.dev/identity/internal/livetime"
 	"xani.dev/identity/internal/store"
 )
 
@@ -96,6 +98,42 @@ func TestClampDayCap(t *testing.T) {
 	clampDayCap(&under, true)
 	if !under.Eligible {
 		t.Fatalf("under cap must not clamp: %+v", under)
+	}
+}
+
+// The same-day gate feeding clampDayCap must follow the BUSINESS calendar
+// (campaign timezone + day-start minute), never UTC or server-local wall
+// clock. On a UTC+5 calendar whose day starts at 04:00, a snapshot computed
+// at 03:30 local still belongs to yesterday's business day: one real hour
+// later (04:30) is a fresh day and yesterday's used-up count must not clamp
+// it — while ten minutes later (03:40, same business day) must clamp and
+// drop both the "Next:" tease and the progress bar.
+func TestClampDayCapBusinessCalendarBoundary(t *testing.T) {
+	cal := livetime.Calendar{Loc: time.FixedZone("PKT", 5*3600), DayStartMin: 4 * 60, WeekStart: time.Monday}
+	computed := time.Date(2026, 10, 29, 22, 30, 0, 0, time.UTC) // 03:30 PKT Oct 30 → business day Oct 29
+
+	mk := func() CampaignStatus {
+		cs := CampaignStatus{Eligible: true, MaxPerDay: 2, DayCount: 2, VerifiedMs: 1_800_000,
+			NextMs: 3_600_000, RemainingMs: 1_800_000, NextAmount: 500, NextAsset: AssetCoins, ComputedAt: computed}
+		cs.Display = newCampaignDisplay(&cs)
+		return cs
+	}
+
+	rolled := mk()
+	fresh := computed.Add(time.Hour) // 04:30 PKT → business day Oct 30
+	clampDayCap(&rolled, cal.DayOf(rolled.ComputedAt) == cal.DayOf(fresh))
+	if !rolled.Eligible || rolled.Display.Progress == nil {
+		t.Fatalf("fresh business day must not clamp: %+v", rolled)
+	}
+
+	same := mk()
+	soon := computed.Add(10 * time.Minute) // 03:40 PKT: same business day
+	clampDayCap(&same, cal.DayOf(same.ComputedAt) == cal.DayOf(soon))
+	if same.Eligible || same.Reason != ReasonMaxPerDay {
+		t.Fatalf("same business day must clamp: %+v", same)
+	}
+	if strings.Contains(same.Display.StatusLine, "Next:") || same.Display.Progress != nil {
+		t.Fatalf("clamped display must not tease: %q %+v", same.Display.StatusLine, same.Display.Progress)
 	}
 }
 

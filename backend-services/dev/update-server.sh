@@ -184,7 +184,7 @@ esac
 # Ceilings the app reads from /v1/config, so raising them here raises them in the
 # client on its next launch. set_env, not ensure_env: an earlier deploy already
 # wrote the old numbers into the env file.
-set_env "MEDIA_MAX_VIDEO_SECONDS" "600"
+set_env "MEDIA_MAX_VIDEO_SECONDS" "60"
 set_env "MEDIA_MAX_VIDEO_MB" "500"
 set_env "MEDIA_MAX_IMAGE_MB" "500"
 

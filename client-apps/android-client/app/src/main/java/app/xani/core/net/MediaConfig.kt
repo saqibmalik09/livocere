@@ -67,7 +67,7 @@ object MediaConfig {
         private set
 
     @Volatile
-    var maxVideoSeconds: Int = 600
+    var maxVideoSeconds: Int = 60
         private set
 
     // Fallbacks only, for the first launch before /v1/config answers. Kept equal
@@ -138,7 +138,7 @@ object MediaConfig {
         prefs = p
         baseUrl = p.getString(KEY_BASE, "").orEmpty()
         webBaseUrl = p.getString(KEY_WEB, "").orEmpty()
-        maxVideoSeconds = p.getInt(KEY_VIDEO_SEC, 600)
+        maxVideoSeconds = p.getInt(KEY_VIDEO_SEC, 60)
         maxVideoBytes = p.getInt(KEY_VIDEO_MB, DEFAULT_MB.toInt()).toLong() shl 20
         maxImageBytes = p.getInt(KEY_IMAGE_MB, DEFAULT_MB.toInt()).toLong() shl 20
         maxCaption = p.getInt(KEY_CAPTION, 2200)

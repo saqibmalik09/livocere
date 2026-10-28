@@ -74,6 +74,12 @@ func newCampaignDisplay(cs *CampaignStatus) *CampaignDisplay {
 func displayStatusLine(cs *CampaignStatus) string {
 	if cs.Eligible {
 		switch {
+		case cs.NextMs > 0 && cs.NextAmount > 0 && cs.VerifiedMs <= 0 && cs.Count == 0 && cs.DayCount == 0:
+			// Brand-new standing (nothing verified, nothing paid this
+			// period): say in plain words what to do and what it pays,
+			// instead of a countdown over numbers a first-timer has no
+			// context for.
+			return "Go live " + fmtDur(cs.NextMs) + " to earn your first " + fmtAmount(cs.NextAsset, cs.NextAmount)
 		case cs.NextMs > 0 && cs.NextAmount > 0:
 			rem := cs.RemainingMs
 			if rem < 0 {
@@ -212,8 +218,15 @@ func displayLevelLine(cs *CampaignStatus) string {
 
 // displayProgressOf picks the one bar worth drawing: live time toward the
 // next threshold while one is projected, else diamonds toward the next
-// gift level.
+// gift level. Emitted even at current=0 — a brand-new host gets a 0% bar
+// with the target on it, not a blank card — but never while a used-up cap
+// holds the campaign: no bar toward a payout the cap already refused
+// (clampDayCap keeps NextMs for "resumes tomorrow", so the reason is the
+// only truthful gate here).
 func displayProgressOf(cs *CampaignStatus) *DisplayProgress {
+	if !cs.Eligible && capReason(cs.Reason) {
+		return nil
+	}
 	if cs.NextMs > 0 {
 		cur := cs.VerifiedMs
 		if cur < 0 {
@@ -225,6 +238,19 @@ func displayProgressOf(cs *CampaignStatus) *DisplayProgress {
 		return &DisplayProgress{CurrentDiamonds: ls.ReceivedDiamonds, TargetDiamonds: ls.NextTierMin}
 	}
 	return nil
+}
+
+// capReason: the reason is a used-up volume cap or interval hold — the same
+// set displayStatusLine words as a reached limit.
+func capReason(r string) bool {
+	switch r {
+	case ReasonMaxPerDay, ReasonLevelMaxPerDay, ReasonTierMaxHours,
+		ReasonMaxPerWeek, ReasonLevelMaxPerWeek,
+		ReasonMaxPerMonth, ReasonLevelMaxPerMonth,
+		ReasonMaxTotal, ReasonLevelMaxTotal, ReasonMinInterval:
+		return true
+	}
+	return false
 }
 
 // criterionView words one condition leaf from the policy's own numbers.

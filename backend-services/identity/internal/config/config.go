@@ -153,7 +153,7 @@ func Load() (Config, error) {
 			FFmpegThreads:   getint("MEDIA_FFMPEG_THREADS", max(1, runtime.NumCPU()-1)),
 			FFmpegPreset:    getenv("MEDIA_FFMPEG_PRESET", "veryfast"),
 			MaxVideoMB:      int64(getint("MEDIA_MAX_VIDEO_MB", 500)),
-			MaxVideoSeconds: getint("MEDIA_MAX_VIDEO_SECONDS", 600),
+			MaxVideoSeconds: getint("MEDIA_MAX_VIDEO_SECONDS", 60),
 			MaxImageMB:      int64(getint("MEDIA_MAX_IMAGE_MB", 500)),
 		},
 

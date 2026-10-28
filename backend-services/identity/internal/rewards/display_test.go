@@ -113,6 +113,11 @@ func TestDisplayCappedCampaign(t *testing.T) {
 	if strings.Contains(stale.Display.StatusLine, "Next:") {
 		t.Fatalf("day-capped status_line %q must not tease", stale.Display.StatusLine)
 	}
+	// Same rule for the bar: the day cap keeps NextMs ("resumes tomorrow"),
+	// but no bar may count toward a payout today's cap already refused.
+	if stale.Display.Progress != nil {
+		t.Fatalf("day-capped display must not draw a bar: %+v", stale.Display.Progress)
+	}
 
 	total := CampaignStatus{
 		Campaign: "Star host milestone", PeriodKind: PeriodCycle, Eligible: true,
@@ -126,6 +131,51 @@ func TestDisplayCappedCampaign(t *testing.T) {
 	}
 	if strings.Contains(total.Display.StatusLine, "Next:") {
 		t.Fatalf("period-capped status_line %q must not tease", total.Display.StatusLine)
+	}
+	if total.Display.Progress != nil {
+		t.Fatalf("period-capped display must not draw a bar: %+v", total.Display.Progress)
+	}
+}
+
+// A brand-new host — nothing verified, nothing paid this period — must get
+// a plain-words status ("Go live 1h to earn your first 1000 diamonds") and
+// a 0% progress pair (current 0, target set) so the app draws the bar with
+// its target instead of a blank card. Both must survive the snapshot JSON
+// round-trip: current_ms is omitempty at 0, and the parser must still read
+// the pair as 0 / target.
+func TestDisplayFirstTimeHost(t *testing.T) {
+	cs := CampaignStatus{
+		Campaign: "Hourly rewards", PeriodKind: PeriodDay, Eligible: true,
+		VerifiedMs: 0, NextMs: 3_600_000, RemainingMs: 3_600_000,
+		NextAmount: 1000, NextAsset: AssetDiamonds,
+		Conditions: []LeafState{{Type: CondUserRole, Op: OpIn, Window: WinPeriod, Required: []string{"host"}, Actual: []string{"host"}, Pass: true}},
+	}
+	cs.Display = newCampaignDisplay(&cs)
+	if cs.Display.StatusLine != "Go live 1h to earn your first 1000 diamonds" {
+		t.Fatalf("status_line %q", cs.Display.StatusLine)
+	}
+	if p := cs.Display.Progress; p == nil || p.CurrentMs != 0 || p.TargetMs != 3_600_000 {
+		t.Fatalf("progress %+v", cs.Display.Progress)
+	}
+	b, err := json.Marshal(cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back CampaignStatus
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back.Display == nil || back.Display.StatusLine != cs.Display.StatusLine {
+		t.Fatalf("display lost in round-trip: %+v", back.Display)
+	}
+	if p := back.Display.Progress; p == nil || p.CurrentMs != 0 || p.TargetMs != 3_600_000 {
+		t.Fatalf("zero-current progress lost in round-trip: %+v", back.Display.Progress)
+	}
+	// Any verified time ends the first-time wording: the regular countdown
+	// takes over.
+	cs.VerifiedMs = 60_000
+	if line := displayStatusLine(&cs); !strings.Contains(line, "Next: 1000 diamonds") {
+		t.Fatalf("status_line after first minute %q", line)
 	}
 }
 

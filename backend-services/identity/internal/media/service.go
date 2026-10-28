@@ -39,11 +39,11 @@ type Limits struct {
 	SessionTTL      time.Duration
 }
 
-// DefaultLimits match the product spec: ten-minute videos, generous originals
+// DefaultLimits match the product spec: 60-second videos, generous originals
 // (the client uploads camera output as-is; compression happens here).
 var DefaultLimits = Limits{
 	MaxVideoBytes:   2 << 30, // 2 GiB
-	MaxVideoSeconds: 600,
+	MaxVideoSeconds: 60,
 	MaxImageBytes:   25 << 20,
 	MaxCaption:      2200,
 	SessionTTL:      48 * time.Hour,
@@ -150,7 +150,7 @@ func (s *Service) Open(ctx context.Context, userID int64, in SessionInput) (Sess
 		}
 		if in.DurationMs > s.limits.MaxVideoSeconds*1000 {
 			return SessionView{}, httpx.E(http.StatusUnprocessableEntity, "video_too_long",
-				fmt.Sprintf("Videos can be up to %d minutes.", s.limits.MaxVideoSeconds/60))
+				fmt.Sprintf("Videos can be up to %d seconds.", s.limits.MaxVideoSeconds))
 		}
 	case "image":
 		kind = store.MediaImage

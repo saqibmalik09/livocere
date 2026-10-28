@@ -69,6 +69,7 @@ import app.xani.feature.inbox.captureDir
 import app.xani.feature.inbox.saveSharedMedia
 import app.xani.feature.upload.PostFormScreen
 import app.xani.feature.upload.TextPoster
+import app.xani.core.net.MediaConfig
 import app.xani.core.net.Perm
 import app.xani.core.net.can
 import app.xani.i18n.Copy
@@ -85,7 +86,11 @@ import java.io.File
 
 internal enum class CreateLane { Post, Live }
 
-/** Figma modes: 5m · 60s · 15s · PHOTO (Text opens its own screen) */
+/**
+ * Figma modes: 60s · 15s · PHOTO (Text opens its own screen). FiveMin is
+ * retired — posts cap at 60 seconds — but the value stays so a saved-state
+ * restore from an older session still deserializes; it is snapped to Sixty.
+ */
 internal enum class ShootMode { Fifteen, Sixty, FiveMin, Photo }
 
 /**
@@ -190,6 +195,8 @@ private fun PostStudio(
     var front by rememberSaveable { mutableStateOf(false) }
     var flash by rememberSaveable { mutableStateOf(false) }
     var mode by rememberSaveable { mutableStateOf(ShootMode.Fifteen) }
+    // A 5m selection restored from an app version that still offered it.
+    LaunchedEffect(Unit) { if (mode == ShootMode.FiveMin) mode = ShootMode.Sixty }
     var textPost by rememberSaveable { mutableStateOf(false) }
     var camOk by remember {
         mutableStateOf(
@@ -224,12 +231,13 @@ private fun PostStudio(
         if (!active || thumb != null) return@LaunchedEffect
         thumb = withContext(Dispatchers.IO) { lastGallery(context) }
     }
+    // A take may never outlive what the post pipeline accepts, whatever the mode.
     val capSec = when (mode) {
         ShootMode.FiveMin -> 300
         ShootMode.Sixty -> 60
         ShootMode.Fifteen -> 15
         else -> 0
-    }
+    }.let { if (it > 0) it.coerceAtMost(MediaConfig.maxVideoSeconds) else 0 }
     /** Where the take in progress is being written. */
     var clipFile by remember { mutableStateOf<File?>(null) }
     /** Set while the clip is being finalised, so a second tap cannot race it. */
@@ -683,8 +691,9 @@ private fun ModeRail(copy: Copy, mode: ShootMode, onPick: (ShootMode) -> Unit, o
         horizontalArrangement = Arrangement.spacedBy(rdp(4)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Figma order: 5m · 60s · 15s · Photo · Text (Text opens its own screen)
-        listOf(ShootMode.FiveMin, ShootMode.Sixty, ShootMode.Fifteen, ShootMode.Photo).forEach { m ->
+        // 60s · 15s · Photo · Text (Text opens its own screen). 5m is retired:
+        // posts cap at 60 seconds, so the mode is no longer offered.
+        listOf(ShootMode.Sixty, ShootMode.Fifteen, ShootMode.Photo).forEach { m ->
             val on = mode == m
             val label = when (m) {
                 ShootMode.FiveMin -> copy.t(Copy.Create5m)
