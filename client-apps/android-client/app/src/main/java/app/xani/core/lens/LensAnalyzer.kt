@@ -389,6 +389,24 @@ internal class LensAnalyzer(context: Context) {
         return ok
     }
 
+    /**
+     * Pipeline-level kill switch: the render loop measured sustained frame
+     * stalls while this model was building or running — on a weak GPU the
+     * 256px multiclass segmenter can starve the whole device (camera,
+     * compositor, input). Bench it for the session and free the GPU; glam
+     * keeps its colour-heuristic gates, exactly like the load-failure path.
+     */
+    fun benchSem(reason: String) {
+        if (semUnavailable) return
+        semUnavailable = true
+        Log.w("XaniLens", "semantic segmenter benched: $reason")
+        val seg = imageSegmenter
+        imageSegmenter = null
+        // Close off the caller's thread: closing a wedged graph can block.
+        if (seg != null) buildExecutor.execute { runFeature(Unit) { seg.close() } }
+        busySem.set(false)
+    }
+
     fun release() {
         released = true
         runFeature(Unit) { faceFast?.close() }

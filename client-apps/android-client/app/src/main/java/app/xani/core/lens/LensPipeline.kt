@@ -77,6 +77,7 @@ internal class LensPipeline(
     private var progBoxMean: Prog? = null
     private var progGlam: Prog? = null
     private var progMix2: Prog? = null
+    private var progDenoise: Prog? = null
 
     private var pw = 0
     private var ph = 0
@@ -162,6 +163,15 @@ internal class LensPipeline(
     private var sceneLuma = 0.5f
     /** Rendered low-light factor, eased per frame — see the render() note on AE hunting. */
     private var lowLightShown = 0f
+    /**
+     * Denoiser-only strength, eased MUCH faster than [lowLightShown]. The
+     * brightness lift needs the slow ~10 s ramp so it never races AE and
+     * pumps; averaging more or fewer frames has no such flicker risk, so a
+     * ~1–2 s ramp here was pure left-over caution — in practice it meant a
+     * clip filmed right after walking into a dark room never reached full
+     * noise reduction before the user already judged it ("still grainy").
+     */
+    private var denoiseStrength = 0f
     /** Hysteresis state for the low-light assist: engaged or not. */
     private var lowLightOn = false
     /**
@@ -189,12 +199,28 @@ internal class LensPipeline(
     private var lumaPrevValid = false
     /** captureNs of the semantic round on screen — stale rounds lose trust by age too. */
     private var semShownCaptureNs = 0L
+    /** When glam first crossed [SemGlamFloor]; 0 while below. Debounces the model start. */
+    private var semFloorSinceNs = 0L
+    /** Previous render() entry time, for the stall watchdog. */
+    private var lastRenderNs = 0L
+    /** Consecutive renders whose gap exceeded [SlowFrameMs] while semantic was wanted. */
+    private var slowStreak = 0
+    /** Sticky for this session: the semantic model froze this device and stays off. */
+    private var semBenched = false
     /** Eighth-res local skin tone (mask, Y, Cb, Cr × mask), widely blurred, same frame. */
     private var toneA: Target? = null
     private var toneB: Target? = null
     private var toneReady = false
     /** Glam (GPUPixel port) output, full res; null until targets exist. */
     private var glamT: Target? = null
+    /** Low-light denoiser ping-pong history, full work res — see [denoise]. */
+    private var denoiseA: Target? = null
+    private var denoiseB: Target? = null
+    private var denoiseCurIsA = true
+    /** False until the first dark frame has seeded the history (avoids blending garbage). */
+    private var denoiseReady = false
+    /** For the one-line engage/disengage log — never logs on an unchanged state. */
+    private var denoiseWasOn = false
     /** Whitening-grade LUTs from assets/lens (Apache-2.0, pixpark/gpupixel). 0 until loaded. */
     private var lutGray = 0
     private var lutOrigin = 0
@@ -342,6 +368,7 @@ internal class LensPipeline(
         add { boxMean() }
         add { glamProg() }
         add { mix2() }
+        add { denoiseProg() }
         // LUT PNG decode + upload (~0.5 MB once) behind camera-open, not on
         // the first glam frame mid-broadcast.
         add { ensureLuts() }
@@ -365,16 +392,6 @@ internal class LensPipeline(
     fun render(src: LensSource, aspect: Float): Int {
         val state = controller.value
         val beauty = state.beauty
-        // Gate for the semantic (hair/skin) analyzer round — caps.semantic
-        // keeps Low-tier chips off it entirely; otherwise it runs only when
-        // glam is raised MANUALLY past the Auto default. The 256px class mask
-        // exists to keep LUT whitening off hair, which matters at the hard
-        // grades; at Auto's mild glam the colour-heuristic gates are enough,
-        // and a third continuously-running ML model is exactly the load that
-        // melted the weak-GPU devices (render fps 4–9, heat, system freeze
-        // mid-broadcast). The same-frame skin mask and tone map (not this
-        // model) carry all default-path beauty.
-        val needSem = caps.semantic && beauty.glam >= SemGlamFloor
         // Low-light factor 0..1. Most hosts stream in dim rooms — in the dark
         // the shaders lift the toe gently while sharpen/whiten throttle and
         // the bilateral denoises harder.
@@ -387,16 +404,72 @@ internal class LensPipeline(
         // and a slow equal-rate ramp (~10 s full swing at 10 fps). The
         // earlier continuous mapping made the lift track every AE wobble,
         // which on skin reads as the filter itself pulsing bright and dim.
+        // state.lowLight is Camera2's own ISO×exposure dark flag (see
+        // Camera2Session.adapt) — authoritative, and the ONLY signal
+        // available the moment identity lifts for darkness alone (every
+        // slider at 0): sceneLuma below still sits at its startup default
+        // because analyze() never runs without a beauty/face/background need.
+        // It force-engages low-light mode; sceneLuma keeps its own wider
+        // band on top once ML analysis is also running for another reason.
         val lowRaw = ((0.18f - sceneLuma) / 0.12f).coerceIn(0f, 1f)
-        if (lowRaw > 0.60f) lowLightOn = true
-        else if (lowRaw < 0.15f) lowLightOn = false
+        if (lowRaw > 0.60f || state.lowLight) lowLightOn = true
+        else if (lowRaw < 0.15f && !state.lowLight) lowLightOn = false
         val lowTarget = if (lowLightOn) 1f else 0f
         lowLightShown += (lowTarget - lowLightShown).coerceIn(-0.008f, 0.008f)
         val lowLight = lowLightShown
+        // Denoiser strength rides the same on/off flag but ramps in ~1–2 s
+        // instead of ~10 — see the field doc on why that is safe here.
+        denoiseStrength += (lowTarget - denoiseStrength).coerceIn(-0.05f, 0.05f)
         val (w, h) = workSize(aspect)
         ensureTargets(w, h)
         frame++
         val now = System.nanoTime()
+
+        // Gate for the semantic (hair/skin) analyzer round — caps.semantic
+        // keeps Low-tier chips off it entirely; otherwise it runs only when
+        // glam is raised MANUALLY past the Auto default. The 256px class mask
+        // exists to keep LUT whitening off hair, which matters at the hard
+        // grades; at Auto's mild glam the colour-heuristic gates are enough,
+        // and a third continuously-running ML model is exactly the load that
+        // melted the weak-GPU devices (render fps 4–9, heat, system freeze
+        // mid-broadcast). The same-frame skin mask and tone map (not this
+        // model) carry all default-path beauty.
+        //
+        // Two protections on top of the caps gate (device classing is
+        // RAM-based and cannot see a weak GPU):
+        //  · Debounce — the slider must REST past the floor before the model
+        //    starts. A drag across 35% must not kick off a multi-second GPU
+        //    model build mid-gesture; that build contends with the camera and
+        //    the system compositor, which is the "whole phone froze when I
+        //    changed glam" report.
+        //  · Watchdog below — once running, sustained render stalls bench it.
+        val glamWantsSem = caps.semantic && !semBenched && beauty.glam >= SemGlamFloor
+        if (glamWantsSem) {
+            if (semFloorSinceNs == 0L) semFloorSinceNs = now
+        } else {
+            semFloorSinceNs = 0L
+        }
+        val needSem = glamWantsSem && now - semFloorSinceNs >= SemDebounceNs
+
+        // Watchdog: if frames stall hard while the semantic model is wanted
+        // (building or running), the GPU is past its budget on this device —
+        // bench the model for the session and free the GPU. Glam falls back
+        // to its colour-heuristic gates (mild visual difference); the phone
+        // stops freezing. Self-healing beats a 30-second system freeze and an
+        // ANR kill. Six consecutive >150 ms gaps ≈ one second of real misery
+        // — far above anything the dark-room 15 fps camera mode produces.
+        if (lastRenderNs != 0L && (needSem || analyzer.isSemBusy)) {
+            val gapMs = (now - lastRenderNs) / 1_000_000
+            slowStreak = if (gapMs > SlowFrameMs) slowStreak + 1 else 0
+            if (slowStreak >= SlowFrameStreak) {
+                slowStreak = 0
+                semBenched = true
+                analyzer.benchSem("render stalled: $SlowFrameStreak gaps >${SlowFrameMs}ms (last ${gapMs}ms)")
+            }
+        } else {
+            slowStreak = 0
+        }
+        lastRenderNs = now
 
         // 1. Source → full-res working frame, into this frame's ring slot.
         // Only masks/background pay the sync delay; beauty alone is already
@@ -423,6 +496,14 @@ internal class LensPipeline(
                 displayNs = ringNs[slot]
             }
         }
+
+        // Low-light temporal + chroma denoise: the actual fix for sensor
+        // grain ("dancing ants" in a dark room), not just hiding it by
+        // dimming or softening one frame. Runs even with every beauty slider
+        // at 0 — see LensState.identity / lowLight — because noise cleanup
+        // is not a "filter" from the host's point of view. No-op, zero GPU
+        // cost once denoiseStrength eases back to 0 in a brighter room.
+        s = denoise(s, denoiseStrength)
 
         // 2. ML analysis on a small copy of the *newest* frame. Face,
         // segmentation and the semantic glam mask are each bounded to one
@@ -699,17 +780,19 @@ internal class LensPipeline(
         lumaPrevValid = false
         // Ring holds the old camera's last frames — don't show them after a flip.
         ringFrame.fill(-1L)
+        // The old camera's content is not "history" for the new one.
+        denoiseReady = false
     }
 
     fun release() {
         analyzer.release()
         listOf(
             progOes, prog2d, progBilateral, progBlur, progMix, progSkin, progBeauty, progSticker, progBgPrep,
-            progBoxMean, progGlam, progMix2,
+            progBoxMean, progGlam, progMix2, progDenoise,
         ).forEach { it?.release() }
         progOes = null; prog2d = null; progBilateral = null; progBlur = null; progMix = null
         progSkin = null; progBeauty = null; progSticker = null; progBgPrep = null
-        progBoxMean = null; progGlam = null; progMix2 = null
+        progBoxMean = null; progGlam = null; progMix2 = null; progDenoise = null
         listOf(lutGray, lutOrigin, lutSkin, lutCustom).forEach { GlKit.deleteTexture(it) }
         lutGray = 0; lutOrigin = 0; lutSkin = 0; lutCustom = 0
         lutsTried = false
@@ -752,6 +835,7 @@ internal class LensPipeline(
     private fun boxMean() = progBoxMean ?: Prog(LensShaders.VERT, LensShaders.FRAG_BOXMEAN).also { progBoxMean = it }
     private fun glamProg() = progGlam ?: Prog(LensShaders.VERT, LensShaders.FRAG_GLAM).also { progGlam = it }
     private fun mix2() = progMix2 ?: Prog(LensShaders.VERT, LensShaders.FRAG_MIX2).also { progMix2 = it }
+    private fun denoiseProg() = progDenoise ?: Prog(LensShaders.VERT, LensShaders.FRAG_DENOISE).also { progDenoise = it }
 
     // ─── glam (GPUPixel port) ────────────────────────────────────────────────
 
@@ -848,6 +932,69 @@ internal class LensPipeline(
         return out
     }
 
+    /**
+     * Low-light spatial + temporal denoise ("3DNR"): an edge-aware
+     * neighbour average within this frame, then blended against the
+     * PREVIOUS OUTPUT of this same pass, motion-adaptive so random sensor
+     * noise is averaged away while a real moving edge is never trailed by a
+     * ghost — see [LensShaders.FRAG_DENOISE]. [strength] is [denoiseStrength]
+     * (fast-eased 0..1 off [lowLightOn]), so it ramps in within ~1–2 s and
+     * back out the same way — no separate state machine needed here.
+     *
+     * Returns [src] itself (no GPU work at all) once [strength] is back to
+     * 0, and seeds the history with one plain copy the first time it turns
+     * on instead of blending against stale/garbage pixels.
+     */
+    private fun denoise(src: Target, strength: Float): Target {
+        if (strength <= 0f) {
+            if (denoiseWasOn) {
+                Log.i("XaniLens", "low-light denoiser disengaged")
+                denoiseWasOn = false
+            }
+            denoiseReady = false
+            return src
+        }
+        val a = denoiseA ?: return src
+        val b = denoiseB ?: return src
+        val next = if (denoiseCurIsA) b else a
+        if (!denoiseReady) {
+            next.bind()
+            blit2D(src.tex)
+            denoiseReady = true
+            denoiseCurIsA = !denoiseCurIsA
+            if (!denoiseWasOn) {
+                Log.i("XaniLens", "low-light denoiser engaged")
+                denoiseWasOn = true
+            }
+            return next
+        }
+        val hist = if (denoiseCurIsA) a else b
+        next.bind()
+        val p = denoiseProg()
+        p.use()
+        p.setMat4("uTexMatrix", GlKit.IDENTITY)
+        GlKit.bind(0, GLES30.GL_TEXTURE_2D, src.tex, p.u("uCur"))
+        GlKit.bind(1, GLES30.GL_TEXTURE_2D, hist.tex, p.u("uHist"))
+        p.set("uTexel", 1f / next.w, 1f / next.h)
+        // Spatial stage: edge-aware 4-neighbour luma average, the piece a
+        // purely-temporal filter was missing — grain between NEIGHBOURING
+        // pixels in one still frame needs a spatial pass, not a time axis.
+        p.set("uSpatial", DenoiseSpatialMax * strength)
+        p.set("uSpatialEdge", DenoiseSpatialEdge)
+        // Temporal stage: current-frame weight floor at rest. 1.0
+        // (pass-through) the instant strength crosses above 0, easing down
+        // to DenoiseTemporalFloor at full strength — the fade-in/out IS
+        // [denoiseStrength]'s own ramp, so there is no separate transition
+        // to get wrong here.
+        p.set("uTemporalMin", 1f - (1f - DenoiseTemporalFloor) * strength)
+        p.set("uMotionLo", DenoiseMotionLo)
+        p.set("uMotionHi", DenoiseMotionHi)
+        p.set("uChroma", DenoiseChromaMax * strength)
+        GlKit.drawQuad(p.aPos, p.aTex)
+        denoiseCurIsA = !denoiseCurIsA
+        return next
+    }
+
     // ─── targets ─────────────────────────────────────────────────────────────
 
     private fun ensureTargets(w: Int, h: Int) {
@@ -859,6 +1006,10 @@ internal class LensPipeline(
         ringFrame.fill(-1L)
         outT = Target(w, h)
         glamT = Target(w, h)
+        denoiseA = Target(w, h)
+        denoiseB = Target(w, h)
+        denoiseCurIsA = true
+        denoiseReady = false
         halfT = Target(w / 2, h / 2)
         smoothT = Target(w / 2, h / 2)
         qA = Target(w / 4, h / 4)
@@ -927,8 +1078,10 @@ internal class LensPipeline(
     }
 
     private fun dropTargets() {
-        listOf(outT, glamT, halfT, smoothT, qA, qB, anaT, segA, segB, skinA, skinB, toneA, toneB, semA, semB)
-            .forEach { it?.release() }
+        listOf(
+            outT, glamT, halfT, smoothT, qA, qB, anaT, segA, segB, skinA, skinB, toneA, toneB, semA, semB,
+            denoiseA, denoiseB,
+        ).forEach { it?.release() }
         for (i in 0 until SyncRing) {
             srcRing[i]?.release()
             srcRing[i] = null
@@ -937,6 +1090,7 @@ internal class LensPipeline(
         outT = null; glamT = null; halfT = null; smoothT = null; qA = null; qB = null; anaT = null
         segA = null; segB = null; skinA = null; skinB = null; toneA = null; toneB = null
         semA = null; semB = null
+        denoiseA = null; denoiseB = null; denoiseReady = false
         toneReady = false
         semReady = false
         semFaceCx = Float.NaN
@@ -1751,6 +1905,61 @@ internal class LensPipeline(
          * the hair exclusion earns its cost.
          */
         const val SemGlamFloor = 0.35f
+
+        /** Glam must rest past the floor this long before the semantic model starts (no mid-drag builds). */
+        const val SemDebounceNs = 800_000_000L
+
+        /** A render gap above this counts as a stall for the semantic watchdog. */
+        const val SlowFrameMs = 150L
+
+        /** Consecutive stalled renders before the semantic model is benched for the session. */
+        const val SlowFrameStreak = 6
+
+        /**
+         * Low-light denoiser current-frame weight floor at rest (full dark):
+         * output ≈ history × (1 - this) + current × this per frame — an IIR
+         * average, so this compounds over many renders, not just one blend.
+         * 0.12 settles to roughly a 9-frame-equivalent average (noise std
+         * down to ~sqrt(0.12/(2-0.12)) ≈ 25% of raw). Safe to run this deep
+         * now that stage 1 (spatial, below) feeds it an already-cleaner
+         * frame — a purely-temporal filter needed a shallower floor to avoid
+         * trailing motion, since it had no other way to cut grain.
+         */
+        const val DenoiseTemporalFloor = 0.12f
+
+        /**
+         * Luma delta (0..1) below which a frame-to-frame change counts as
+         * pure sensor noise. High-ISO grain on a budget sensor swings well
+         * past a "subtle" threshold per pixel — the first pair (0.015/0.05)
+         * sat inside the noise's OWN amplitude, so individual noisy pixels
+         * kept tripping the "this is motion" branch on a static face and the
+         * average barely accumulated. Widened to actually sit above typical
+         * dark-frame grain, so only a real brightness edge counts as motion.
+         */
+        const val DenoiseMotionLo = 0.05f
+
+        /** Luma delta above which a change is trusted as real motion/an edge — full current-frame weight. */
+        const val DenoiseMotionHi = 0.16f
+
+        /** Max strength of the extra spatial chroma cross-average, at full low-light. */
+        const val DenoiseChromaMax = 0.75f
+
+        /**
+         * Max strength of the edge-aware spatial (within-one-frame) luma
+         * average — the "2D" half of 3DNR. A purely time-based filter can
+         * only catch noise a pixel shows across several frames; this catches
+         * the same frame's grain BETWEEN neighbouring pixels, with zero
+         * motion-trail risk since it never reads history.
+         */
+        const val DenoiseSpatialMax = 0.65f
+
+        /**
+         * Edge-preserving falloff for the spatial average: exp(-Δluma² × this).
+         * ≈28 keeps ~50% weight for a neighbour within the noise band
+         * ([DenoiseMotionHi]) and drops a true brightness edge (Δluma ≈ 0.3)
+         * to ~9% weight, so real detail is not smeared away.
+         */
+        const val DenoiseSpatialEdge = 28f
         val FLIP_V: FloatArray = FloatArray(16).also {
             Matrix.setIdentityM(it, 0)
             Matrix.translateM(it, 0, 0f, 1f, 0f)

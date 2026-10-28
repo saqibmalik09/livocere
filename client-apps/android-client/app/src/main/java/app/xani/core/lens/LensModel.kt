@@ -251,14 +251,25 @@ data class LensState(
      * video ⋯ menu. The renderers ignore it on the rear camera.
      */
     val mirror: Boolean = false,
+    /**
+     * Camera2's own ISO×exposure dark-scene flag (see Camera2Session.adapt),
+     * mirrored here so the GL pipeline's low-light temporal denoiser can run
+     * even with every slider at 0 — "no filters" must not mean "no noise
+     * cleanup". Not a beauty channel: it never gates a visible effect by
+     * itself, only whether [identity] may take the free passthrough.
+     */
+    val lowLight: Boolean = false,
 ) {
     /**
      * Nothing to do: the engine copies the frame through untouched.
      * `mirror` is deliberately not part of this — it is geometry, applied on
      * the passthrough path too, never a reason to run the effect chain.
+     * `lowLight` IS a reason: it is the only case where the identity frame
+     * still needs a GPU pass (temporal denoise) with every slider at 0.
      */
     val identity: Boolean
-        get() = !beauty.active && lookId == LensCatalog.NaturalLook && background.isNone && masks.isEmpty()
+        get() = !beauty.active && lookId == LensCatalog.NaturalLook && background.isNone &&
+            masks.isEmpty() && !lowLight
 
     val needsFace: Boolean get() = beauty.needsFace || masks.isNotEmpty()
     val needsSegmentation: Boolean get() = !background.isNone
@@ -323,6 +334,9 @@ class LensController(private val initial: LensState = LensState()) {
     fun setBackground(bg: Background) = update { it.copy(background = if (caps.background || bg.isNone) bg else it.background) }
 
     fun setMirror(on: Boolean) = update { it.copy(mirror = on) }
+
+    /** Driven by Camera2Session's own dark-scene detector; see [LensState.lowLight]. */
+    fun setLowLight(on: Boolean) = update { it.copy(lowLight = on) }
 
     /**
      * One mask at a time, like every live app's tray: tapping a mask replaces

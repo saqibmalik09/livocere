@@ -14,6 +14,8 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.params.MeteringRectangle
 import android.util.Range
 import android.media.MediaRecorder
 import android.net.Uri
@@ -606,6 +608,71 @@ private class Camera2Session : VideoRecorder {
     private var ois = false
     private var noiseHq = false
     private var noiseFast = false
+    /** HAL lists EDGE_MODE_OFF / FAST — used to stop sharpening grain in the dark. */
+    private var edgeOff = false
+    private var edgeFast = false
+
+    // ── Adaptive camera quality: face-priority 3A + low-light sensor mode ──
+    // The HAL's own face detector (STATISTICS_FACES) feeds AE/AF metering
+    // regions so the sensor exposes and focuses for the face, the way OEM
+    // camera apps do — the plain template meters the whole scene and a bright
+    // wall behind the host leaves the face dark. Sensor-level, so it works
+    // with every filter off and with any GL path (raw / engine / Camera Kit).
+    /** Face-detect mode the HAL supports (SIMPLE preferred); null = none. */
+    private var faceDetectMode: Int? = null
+    /** The HAL accepts AE / AF metering regions. */
+    private var meterAe = false
+    private var meterAf = false
+    /** Sensor active array — faces and metering regions share its coordinates. */
+    private var activeArray: android.graphics.Rect? = null
+    /** Wider AE fps range for dark scenes: a lower floor lets AE lengthen the shutter. */
+    private var aeFpsRangeDark: Range<Int>? = null
+    /** HQ preview noise reduction allowed in the dark (capable HAL + not a Low-tier device). */
+    private var nrBoostOk = false
+    /** PREVIEW_STABILIZATION (API 33+) listed by the HAL and not kill-switched. */
+    private var previewStab = false
+
+    // Adaptive state. All of it lives on the camera handler thread: capture
+    // callbacks, setRepeatingRequest and these fields share that one thread.
+    /** Builder of the current repeating request; null = bare template (no adaptation). */
+    private var activeReq: CaptureRequest.Builder? = null
+    /** The current repeating request also feeds the encoder (raw-path recording). */
+    private var activeRecord = false
+    /** Face rect currently metered (sensor coordinates); null = default metering. */
+    private var faceRect: android.graphics.Rect? = null
+    private var faceSeenAt = 0L
+    private var faceAppliedAt = 0L
+    /** Low-light sensor mode engaged (dark fps range + HQ noise reduction). */
+    private var lowLightOn = false
+    /** Consecutive results agreeing the scene flipped bright/dark; hysteresis. */
+    private var darkScore = 0
+    /** Capture-result throttle so adaptive checks run a few times a second, not per frame. */
+    private var resultTick = 0
+
+    // ── Face-brightness exposure servo ──
+    // Metering regions are a HINT many HALs water down against the whole
+    // scene; CONTROL_AE_EXPOSURE_COMPENSATION is an order. This loop measures
+    // how bright the face area actually is on the viewfinder (a tiny GPU copy
+    // of the TextureView a couple of times a second) and steps compensation up
+    // until the face reads like the OEM camera's, even if the background
+    // blows out — which is exactly the trade OEM selfie cameras make.
+    /** HAL's exposure-compensation index range; null = unsupported, servo off. */
+    private var aeCompRange: Range<Int>? = null
+    /** EV per compensation index (CONTROL_AE_COMPENSATION_STEP). */
+    private var aeCompStepEv = 0f
+    /** Currently applied compensation index (camera thread). */
+    private var aeComp = 0
+    private var lastMeterReq = 0L
+    private var lastServoAt = 0L
+    /** The viewfinder being measured; weak — the view outlives us, not the reverse. */
+    private var viewRef: java.lang.ref.WeakReference<TextureView>? = null
+    /** Reused 48×64 bitmap for the luma sample (main thread only). */
+    private var meterBmp: Bitmap? = null
+    private var meterBusy = false
+    /** Face-area / whole-frame luma 0..1 from the latest sample (main → camera thread). */
+    @Volatile private var meterLumaFace = Float.NaN
+    @Volatile private var meterLumaAll = Float.NaN
+    @Volatile private var meterLumaAt = 0L
 
     // Xani Lens: camera renders into the engine's input; the engine paints the
     // TextureView (and the encoder). Null = raw sensor, identity blit skipped.
@@ -761,7 +828,69 @@ private class Camera2Session : VideoRecorder {
             val nr = chars.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)
             noiseHq = nr?.contains(CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY) == true
             noiseFast = nr?.contains(CameraMetadata.NOISE_REDUCTION_MODE_FAST) == true
+            val edges = chars.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)
+            edgeOff = edges?.contains(CameraMetadata.EDGE_MODE_OFF) == true
+            edgeFast = edges?.contains(CameraMetadata.EDGE_MODE_FAST) == true
+
+            // Adaptive quality capabilities — each vetted like the modes above.
+            // Dark-scene fps range: same upper bound as the fast range (no
+            // extra lag in normal light — AE only slows down when it must),
+            // lowest floor the HAL lists, so the shutter may lengthen in the
+            // dark instead of cranking ISO noise. Equal to the fast range on
+            // sensors with no wider option → the mode switch is a no-op there.
+            aeFpsRangeDark = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                ?.filter { it.upper >= 24 }
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { ranges ->
+                    val top = ranges.maxOf { it.upper }
+                    ranges.filter { it.upper == top }.minByOrNull { it.lower }
+                }
+                ?.takeIf { it != aeFpsRange }
+            // HAL face detector: SIMPLE is enough (bounds only) and cheapest.
+            val faceModes = chars.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES)
+            faceDetectMode = when {
+                faceModes?.contains(CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE) == true ->
+                    CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE
+                faceModes?.contains(CameraMetadata.STATISTICS_FACE_DETECT_MODE_FULL) == true ->
+                    CameraMetadata.STATISTICS_FACE_DETECT_MODE_FULL
+                else -> null
+            }
+            meterAe = (chars.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0) > 0
+            meterAf = (chars.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0) > 0 && afMode != null
+            activeArray = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+            // HQ denoise on the dark viewfinder: denoise runs on the ISP, not
+            // the CPU/GPU, and dark mode has already paid the latency cost by
+            // lowering the fps floor — so any HAL that lists HQ gets it. (The
+            // old Low-tier RAM gate excluded exactly the cheap sensors whose
+            // dark preview is the grainiest.)
+            nrBoostOk = noiseHq
+            previewStab = UsePreviewStabilization && Build.VERSION.SDK_INT >= 33 &&
+                chars.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+                    ?.contains(CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION) == true
+            // Exposure-compensation servo: needs a positive range and the step size.
+            aeCompRange = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+                ?.takeIf { it.upper > 0 }
+            aeCompStepEv = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
+                ?.toFloat() ?: 0f
         }
+        // Fresh session, fresh adaptive state: metering/dark mode re-derive
+        // from this camera's own results, never inherited across a flip.
+        activeReq = null
+        activeRecord = false
+        faceRect = null
+        faceSeenAt = 0L
+        faceAppliedAt = 0L
+        lowLightOn = false
+        lensCtl?.setLowLight(false)
+        darkScore = 0
+        resultTick = 0
+        aeComp = 0
+        lastMeterReq = 0L
+        lastServoAt = 0L
+        meterLumaFace = Float.NaN
+        meterLumaAll = Float.NaN
+        meterLumaAt = 0L
+        viewRef = java.lang.ref.WeakReference(view)
         videoSize = chooseVideoSize(mgr, id, size)
         val ht = HandlerThread("chat-cam").also { it.start() }
         thread = ht
@@ -783,7 +912,10 @@ private class Camera2Session : VideoRecorder {
             "XaniCam",
             "open id=$id front=$front view=${vw}x$vh buf=${size.width}x${size.height} " +
                 "sensor=$sensorOrientation rot=$rot hal=$halLevel video=$videoSize path=$path " +
-                "snap='${SnapBeauty.verdict}' af=$afMode fps=$aeFpsRange ois=$ois",
+                "snap='${SnapBeauty.verdict}' af=$afMode fps=$aeFpsRange ois=$ois " +
+                "faceDetect=$faceDetectMode meterAe=$meterAe meterAf=$meterAf " +
+                "darkFps=$aeFpsRangeDark nrBoost=$nrBoostOk stab=$previewStab " +
+                "aeComp=$aeCompRange step=$aeCompStepEv",
         )
         if (snapPipe == null && lens != null && SnapBeauty.configured) {
             SnapBeauty.markInHouse("create: ${SnapBeauty.verdict.ifEmpty { "engine unavailable" }}")
@@ -1055,6 +1187,10 @@ private class Camera2Session : VideoRecorder {
                 addTarget(surface)
                 if (tuned) tune(this, record = false)
             }
+            // Adaptive 3A only rides a tuned request: a HAL that fell back to
+            // the bare template already refused our keys once.
+            activeReq = if (tuned) req else null
+            activeRecord = false
             val gen = generation
             framed = false
             framedAt = 0L
@@ -1113,6 +1249,273 @@ private class Camera2Session : VideoRecorder {
                 // Frames are flowing: a later failure gets a fresh retry budget.
                 reopens = 0
             }
+            // Adaptive 3A rides the same callback, throttled to a few checks
+            // per second — runs on the camera handler thread, like everything
+            // else that touches the session.
+            if (activeReq != null && ++resultTick % ResultEvery == 0) {
+                runFeature(Unit) { adapt(result) }
+            }
+        }
+    }
+
+    // ── Adaptive 3A (camera thread only) ────────────────────────────────────
+
+    /** One throttled look at the newest capture result: face metering + low light. */
+    private fun adapt(result: android.hardware.camera2.TotalCaptureResult) {
+        val now = android.os.SystemClock.uptimeMillis()
+        var dirty = false
+        var why = ""
+
+        // 1. Face-priority metering from the HAL's own face detector. Faces
+        // arrive in sensor active-array coordinates — the same space metering
+        // regions use, so no rotation/mirror mapping is needed. faceSeenAt is
+        // kept even when regions are unsupported: the exposure servo below
+        // uses it to know a face is in frame.
+        if (faceDetectMode != null) {
+            val faces = result.get(CaptureResult.STATISTICS_FACES)
+            val best = faces?.maxByOrNull { it.bounds.width().toLong() * it.bounds.height() }
+            if (best != null && best.bounds.width() > 0) {
+                faceSeenAt = now
+                val next = faceMeterRect(best.bounds)
+                val prev = faceRect
+                // Re-issue only when the face actually moved/resized and not
+                // more often than FaceApplyMs: 3A churn hunts, calm requests don't.
+                if ((meterAe || meterAf) && (prev == null || movedEnough(prev, next)) &&
+                    now - faceAppliedAt >= FaceApplyMs
+                ) {
+                    faceRect = next
+                    faceAppliedAt = now
+                    dirty = true
+                    why = "face@${next.centerX()},${next.centerY()}"
+                }
+            } else if (faceRect != null && now - faceSeenAt > FaceLostMs) {
+                // Face gone for a while (host turned away / left frame):
+                // back to default whole-scene metering, once.
+                faceRect = null
+                faceAppliedAt = now
+                dirty = true
+                why = "face-lost"
+            }
+        }
+
+        // 2. Low-light sensor mode. The brightness proxy is ISO × exposure —
+        // proportional to how hard AE is working, and stable across the mode
+        // switch itself (slower shutter halves ISO, the product holds), so it
+        // cannot pump the way a raw-ISO threshold would.
+        if (aeFpsRangeDark != null || nrBoostOk) {
+            val iso = result.get(CaptureResult.SENSOR_SENSITIVITY)
+            val expNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+            if (iso != null && expNs != null) {
+                val ev = iso.toLong() * (expNs / 1_000_000L).coerceAtLeast(1L)
+                val vote = if (lowLightOn) ev <= DarkOffEv else ev >= DarkOnEv
+                darkScore = if (vote) darkScore + 1 else 0
+                if (darkScore >= DarkFlipVotes) {
+                    darkScore = 0
+                    lowLightOn = !lowLightOn
+                    // Same hardware signal reaches the GL pipeline: its
+                    // temporal denoiser (and dark-cap on the servo above)
+                    // must engage even with every beauty slider at 0, where
+                    // the GL layer's own sceneLuma read never runs.
+                    lensCtl?.setLowLight(lowLightOn)
+                    dirty = true
+                    why = if (why.isEmpty()) "lowlight=$lowLightOn ev=$ev" else "$why lowlight=$lowLightOn ev=$ev"
+                }
+            }
+        }
+
+        // 3. Exposure servo: measure the face area on the actual viewfinder,
+        // and order (not hint) the HAL to brighten with AE compensation until
+        // the face reads right. One step at a time, slow cadence, stepping
+        // back down symmetrically — AE's own loop stays stable underneath.
+        if (aeCompRange != null && aeCompStepEv > 0f) {
+            // Kick a fresh luma sample a couple of times a second; the copy
+            // itself runs on the main thread (TextureView requirement) and is
+            // a 48×64 GPU blit, far below one frame of UI work.
+            if (now - lastMeterReq >= MeterSampleMs && lastFrameAt > 0 && now - lastFrameAt < 1000L) {
+                lastMeterReq = now
+                mainHandler.post { sampleViewLuma() }
+            }
+            val face = meterLumaFace
+            val all = meterLumaAll
+            // Only servo on a fresh sample, with a face in frame (or on HALs
+            // with no face detector, where the centre-frame assumption holds).
+            val faceInFrame = faceDetectMode == null || now - faceSeenAt < FaceLostMs
+            if (!face.isNaN() && now - meterLumaAt < 2000L && faceInFrame && now - lastServoAt >= ServoStepMs) {
+                val up = aeComp < maxCompIndex() &&
+                    face < FaceLumaLow &&
+                    // Never torch an already-bright scene to chase a dark face
+                    // (hat brim, strong profile shadow): that is a lighting
+                    // problem compensation cannot fix, only blow out.
+                    (all.isNaN() || all < SceneLumaCap)
+                // Step down when the face is bright enough — or when the
+                // ceiling dropped under us (low-light mode engaged while a
+                // bigger boost was held): walk back to the noise-safe cap.
+                val down = aeComp > 0 && (face > FaceLumaHigh || aeComp > maxCompIndex())
+                if (up || down) {
+                    aeComp += if (up) 1 else -1
+                    lastServoAt = now
+                    dirty = true
+                    val tag = "aeComp=$aeComp face=%.2f all=%.2f".format(face, all)
+                    why = if (why.isEmpty()) tag else "$why $tag"
+                }
+            }
+        }
+
+        if (dirty) refreshRepeating(why)
+    }
+
+    /**
+     * Highest compensation index worth using, HAL-capped. In low-light mode
+     * the ceiling drops to [MaxBoostEvDark]: past that the sensor delivers
+     * the boost almost purely as ISO gain, which amplifies read noise into
+     * the "dancing ants" grain — a slightly darker face beats a snowy one.
+     */
+    private fun maxCompIndex(): Int {
+        val range = aeCompRange ?: return 0
+        if (aeCompStepEv <= 0f) return 0
+        val ceilEv = if (lowLightOn) MaxBoostEvDark else MaxBoostEv
+        return minOf(range.upper, (ceilEv / aeCompStepEv).toInt())
+    }
+
+    /**
+     * Main thread: tiny scaled copy of the viewfinder, mean luma of the
+     * face area (upper-centre — where a selfie face sits; the HAL face rect
+     * cannot be used here, it lives in sensor coordinates, this bitmap in
+     * display coordinates) and of the whole frame. Runs a couple of times a
+     * second only while the servo is active and frames are flowing.
+     */
+    private fun sampleViewLuma() {
+        if (meterBusy) return
+        val view = viewRef?.get() ?: return
+        if (!view.isAvailable) return
+        meterBusy = true
+        val bmp = meterBmp?.takeIf { !it.isRecycled }
+            ?: runFeature(null) { Bitmap.createBitmap(MeterW, MeterH, Bitmap.Config.ARGB_8888) }
+                ?.also { meterBmp = it }
+        val out = bmp?.let { b -> runFeature(null) { view.getBitmap(b) } }
+        meterBusy = false
+        if (out == null) return
+        var faceSum = 0f
+        var faceN = 0
+        var allSum = 0f
+        var allN = 0
+        var y = 0
+        while (y < MeterH) {
+            var x = 0
+            while (x < MeterW) {
+                val c = out.getPixel(x, y)
+                val lum = (0.299f * ((c shr 16) and 0xFF) + 0.587f * ((c shr 8) and 0xFF) + 0.114f * (c and 0xFF)) / 255f
+                allSum += lum
+                allN++
+                // Upper-centre window: x 25–75%, y 15–65% of the frame.
+                if (x * 4 >= MeterW && x * 4 < MeterW * 3 && y * 20 >= MeterH * 3 && y * 20 < MeterH * 13) {
+                    faceSum += lum
+                    faceN++
+                }
+                x += 2
+            }
+            y += 2
+        }
+        if (allN > 0) meterLumaAll = allSum / allN
+        if (faceN > 0) meterLumaFace = faceSum / faceN
+        meterLumaAt = android.os.SystemClock.uptimeMillis()
+    }
+
+    /** Face bounds padded ~20% (cheeks/forehead meter too), clamped to the array. */
+    private fun faceMeterRect(b: android.graphics.Rect): android.graphics.Rect {
+        val arr = activeArray ?: return android.graphics.Rect(b)
+        val padW = b.width() / 5
+        val padH = b.height() / 5
+        return android.graphics.Rect(
+            (b.left - padW).coerceAtLeast(arr.left),
+            (b.top - padH).coerceAtLeast(arr.top),
+            (b.right + padW).coerceAtMost(arr.right),
+            (b.bottom + padH).coerceAtMost(arr.bottom),
+        )
+    }
+
+    /** Centre moved more than a quarter face, or area changed by ~1.5×. */
+    private fun movedEnough(prev: android.graphics.Rect, next: android.graphics.Rect): Boolean {
+        val ref = prev.width().coerceAtLeast(1)
+        if (kotlin.math.abs(prev.centerX() - next.centerX()) > ref / 4) return true
+        if (kotlin.math.abs(prev.centerY() - next.centerY()) > ref / 4) return true
+        val pa = prev.width().toLong() * prev.height()
+        val na = next.width().toLong() * next.height()
+        return na > pa + pa / 2 || na < pa / 2
+    }
+
+    /**
+     * Re-issues the repeating request with the current adaptive state. The
+     * builder is the same one the session was started with, so every static
+     * key from tune() is preserved; only the adaptive keys move.
+     */
+    private fun refreshRepeating(why: String) {
+        val session = capture ?: return
+        val req = activeReq ?: return
+        val h = handler ?: return
+        applyAdaptive(req, activeRecord)
+        val ok = runFeature(false) {
+            session.setRepeatingRequest(req.build(), frameMark, h)
+            true
+        }
+        android.util.Log.i("XaniCam", "adaptive $why ok=$ok")
+    }
+
+    /**
+     * The adaptive keys of a request: fps range, noise reduction, face-detect
+     * mode and AE/AF metering regions. Called from tune() at session build and
+     * from refreshRepeating() on every adaptive change — one source of truth,
+     * each key vetted and set alone like the rest of tune().
+     */
+    private fun applyAdaptive(req: CaptureRequest.Builder, record: Boolean) {
+        // Dark scenes get the wide range (AE may lengthen the shutter);
+        // normal light keeps today's fast range (no viewfinder lag).
+        (if (lowLightOn) aeFpsRangeDark ?: aeFpsRange else aeFpsRange)?.let {
+            runFeature(Unit) { req.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
+        }
+        // HQ denoise: always for the encoded clip (as before), and on the
+        // viewfinder only while the low-light mode is engaged on a capable device.
+        val nrMode = when {
+            record && noiseHq -> CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY
+            lowLightOn && nrBoostOk -> CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY
+            noiseFast -> CameraMetadata.NOISE_REDUCTION_MODE_FAST
+            else -> null
+        }
+        nrMode?.let { runFeature(Unit) { req.set(CaptureRequest.NOISE_REDUCTION_MODE, it) } }
+        // Edge enhancement sharpens whatever is in the frame — in a dark
+        // scene that is mostly grain, which is why the noise reads as crisp
+        // "ants". Viewfinder only: OFF while low-light mode is engaged, FAST
+        // otherwise (the usual preview default, restored explicitly because
+        // a builder key cannot be unset). The encoded clip keeps the
+        // record template's own choice, exactly as before.
+        if (!record) {
+            val edgeMode = when {
+                // OFF only on HALs that also list FAST, so the key can be
+                // walked back when the scene brightens again.
+                lowLightOn && edgeOff && edgeFast -> CameraMetadata.EDGE_MODE_OFF
+                edgeFast -> CameraMetadata.EDGE_MODE_FAST
+                else -> null
+            }
+            edgeMode?.let { runFeature(Unit) { req.set(CaptureRequest.EDGE_MODE, it) } }
+        }
+        // The HAL's face detector feeds STATISTICS_FACES in capture results.
+        faceDetectMode?.let { runFeature(Unit) { req.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, it) } }
+        // Exposure servo's current order; 0 = AE's own choice, as before.
+        if (aeCompRange != null) {
+            runFeature(Unit) { req.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, aeComp) }
+        }
+        // Metering regions: the face when one is tracked; weight 0 ("don't
+        // care") over the full array otherwise, which is default metering.
+        val f = faceRect
+        if (meterAe) {
+            val regions = f?.let { arrayOf(MeteringRectangle(it, FaceMeterWeight)) }
+                ?: activeArray?.let { arrayOf(MeteringRectangle(it, MeteringRectangle.METERING_WEIGHT_DONT_CARE)) }
+            regions?.let { runFeature(Unit) { req.set(CaptureRequest.CONTROL_AE_REGIONS, it) } }
+        }
+        if (meterAf) {
+            val regions = f?.let { arrayOf(MeteringRectangle(it, FaceMeterWeight)) }
+                ?: activeArray?.let { arrayOf(MeteringRectangle(it, MeteringRectangle.METERING_WEIGHT_DONT_CARE)) }
+            regions?.let { runFeature(Unit) { req.set(CaptureRequest.CONTROL_AF_REGIONS, it) } }
         }
     }
 
@@ -1134,9 +1537,16 @@ private class Camera2Session : VideoRecorder {
         runFeature(Unit) {
             req.set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, CameraMetadata.CONTROL_AE_ANTIBANDING_MODE_AUTO)
         }
-        aeFpsRange?.let { runFeature(Unit) { req.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) } }
+        // Classic EIS stays banned (it crops hard — reads as "zoomed"); the
+        // API 33+ PREVIEW_STABILIZATION mode crops minimally and keeps the
+        // viewfinder and the clip identical, so it is allowed where listed.
         runFeature(Unit) {
-            req.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+            val stab = if (previewStab && Build.VERSION.SDK_INT >= 33) {
+                CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
+            } else {
+                CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+            }
+            req.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, stab)
         }
         // No SCALER_CROP_REGION. The template already covers the full sensor,
         // and the crop rect is measured from the active array's own origin —
@@ -1152,14 +1562,10 @@ private class Camera2Session : VideoRecorder {
                 req.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON)
             }
         }
-        // HQ denoise smears a live viewfinder on mid chips; it is worth the
-        // latency only on the encoded clip.
-        val nrMode = when {
-            record && noiseHq -> CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY
-            noiseFast -> CameraMetadata.NOISE_REDUCTION_MODE_FAST
-            else -> null
-        }
-        nrMode?.let { runFeature(Unit) { req.set(CaptureRequest.NOISE_REDUCTION_MODE, it) } }
+        // Fps range, noise reduction, face detect and metering regions all
+        // live in applyAdaptive — the same function refreshRepeating() uses,
+        // so a session build and an adaptive update can never disagree.
+        applyAdaptive(req, record)
     }
 
     /**
@@ -1203,12 +1609,16 @@ private class Camera2Session : VideoRecorder {
                 addTarget(target)
                 tune(this, record = true)
             }
+            activeReq = req
+            activeRecord = true
             camera.createCaptureSession(
                 listOf(preview, target),
                 object : android.hardware.camera2.CameraCaptureSession.StateCallback() {
                     override fun onConfigured(session: android.hardware.camera2.CameraCaptureSession) {
                         capture = session
-                        runFeature(Unit) { session.setRepeatingRequest(req.build(), null, h) }
+                        // frameMark (not null): face metering and the low-light
+                        // mode keep adapting while a clip is being written.
+                        runFeature(Unit) { session.setRepeatingRequest(req.build(), frameMark, h) }
                         // Frames only count from here; starting the encoder
                         // earlier writes a clip with a stalled first second.
                         if (runFeature(false) { rec.start(); true }) recording = true else dropRecorder()
@@ -1335,6 +1745,10 @@ private class Camera2Session : VideoRecorder {
         generation++
         openedKey = null
         opening = false
+        // Adaptive 3A stops with the session; a late capture result finding
+        // activeReq null simply does nothing.
+        activeReq = null
+        faceRect = null
         // Drop the view reference; scheduleReopen captured its own copy first.
         reopen = null
         mirrorScope?.cancel()
@@ -1465,6 +1879,71 @@ private class Camera2Session : VideoRecorder {
     private companion object {
         /** Long enough for a cold HAL to deliver its first frame, short enough to not read as a hang. */
         const val FrameWaitMs = 1500L
+
+        // ── Adaptive 3A ──
+
+        /** Kill switch for the API 33+ low-crop stabilization; flip off if any device reads "zoomed". */
+        const val UsePreviewStabilization = true
+
+        /** AE metering weight for the face region: maximum — the face IS the subject. */
+        const val FaceMeterWeight = 1000
+
+        /** Adaptive checks run on every Nth capture result (~6/s at 30 fps). */
+        const val ResultEvery = 5
+
+        /** Min gap between re-issued metering regions; 3A needs time to settle. */
+        const val FaceApplyMs = 600L
+
+        /** Face unseen this long → back to default metering (brief turns keep the lock). */
+        const val FaceLostMs = 2500L
+
+        /**
+         * ISO × exposure-ms thresholds for the low-light sensor mode. A dim
+         * room at 30 fps sits around 800 ISO × 30 ms = 24k; ordinary indoor
+         * light well under 8k. Wide gap + [DarkFlipVotes] = no flip-flop.
+         */
+        const val DarkOnEv = 24_000L
+        const val DarkOffEv = 8_000L
+
+        /** Consecutive agreeing results (at [ResultEvery] cadence ≈ 2 s) before the mode flips. */
+        const val DarkFlipVotes = 12
+
+        // ── Exposure servo ──
+
+        /** Luma sample size: tiny GPU-scaled copy of the viewfinder. */
+        const val MeterW = 48
+        const val MeterH = 64
+
+        /** How often the viewfinder luma is sampled. */
+        const val MeterSampleMs = 600L
+
+        /** Min gap between compensation steps; AE needs 1–2 s to settle after each. */
+        const val ServoStepMs = 900L
+
+        /**
+         * Face-area luma band (gamma space, 0..1). Below Low → step exposure
+         * up; above High → step back down. OEM selfie cameras hold faces
+         * around 0.45–0.55; the band sits on the bright side of that on
+         * purpose (host feedback: the default read dull), dead band wide
+         * enough to keep the loop quiet.
+         */
+        const val FaceLumaLow = 0.42f
+        const val FaceLumaHigh = 0.66f
+
+        /** Whole-frame luma above this = already bright; never boost further. */
+        const val SceneLumaCap = 0.84f
+
+        /** Max boost the servo may order, in EV. ≈ what OEM face-AE allows itself. */
+        const val MaxBoostEv = 2.0f
+
+        /**
+         * Servo ceiling while low-light mode is engaged. Each EV of boost in
+         * the dark is delivered as a doubling of ISO (the shutter is already
+         * at the dark-range floor), and ISO gain is what turns shadows into
+         * grain. +1 EV ≈ 2× ISO is the OEM-camera comfort zone; our old
+         * +2 EV ≈ 4× ISO was a major source of the low-light "ants".
+         */
+        const val MaxBoostEvDark = 1.0f
 
         /**
          * One Snap watchdog check: how long Camera Kit gets past the camera's

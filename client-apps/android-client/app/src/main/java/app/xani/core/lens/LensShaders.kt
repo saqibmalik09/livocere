@@ -64,6 +64,88 @@ void main() {
 """
 
     /**
+     * Low-light denoiser ("3DNR" — two SPATIAL dimensions, one TIME
+     * dimension, same term OEM night modes use):
+     *
+     *  1. Spatial: a 4-neighbour edge-aware average of THIS frame alone,
+     *     weighted down near a real brightness edge (same bilateral idea as
+     *     the existing beauty smooth pass) so detail is not smeared. This is
+     *     the piece a purely-temporal filter is missing — grain between
+     *     NEIGHBOURING pixels in a single still frame cannot be removed by
+     *     comparing a pixel only to its own past.
+     *  2. Temporal: the spatially-cleaned frame is then blended against the
+     *     PREVIOUS OUTPUT of this same pass. Sensor noise flickers frame to
+     *     frame while the real image does not, so the delta tells noise from
+     *     real motion — pre-cleaning step 1 also makes that delta itself
+     *     less noisy, so the motion/noise call is more accurate. `uTemporalMin`
+     *     floors the current-frame weight so the output is never fully frozen.
+     *
+     * Colour (chroma) gets a flat (non-edge-aware) version of the same
+     * two-stage treatment — colour noise has no edges worth protecting, and
+     * the eye is far less sensitive to soft colour than to soft luma detail.
+     */
+    const val FRAG_DENOISE = """#version 300 es
+precision highp float;
+uniform sampler2D uCur;
+uniform sampler2D uHist;
+uniform vec2 uTexel;
+uniform float uSpatial;
+uniform float uSpatialEdge;
+uniform float uTemporalMin;
+uniform float uMotionLo;
+uniform float uMotionHi;
+uniform float uChroma;
+in vec2 vTex;
+out vec4 o;
+const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+vec2 cbcrOf(vec3 c, float y) {
+    return vec2(0.564 * (c.b - y) + 0.5, 0.713 * (c.r - y) + 0.5);
+}
+vec3 ycbcrToRgb(float y, vec2 cbcr) {
+    float cb = cbcr.x - 0.5;
+    float cr = cbcr.y - 0.5;
+    return vec3(y + 1.402 * cr, y - 0.344136 * cb - 0.714136 * cr, y + 1.772 * cb);
+}
+void main() {
+    vec3 cur = texture(uCur, vTex).rgb;
+    vec3 hist = texture(uHist, vTex).rgb;
+    float yCurRaw = dot(cur, LUMA);
+    float yHist = dot(hist, LUMA);
+
+    vec3 n0 = texture(uCur, vTex + vec2(uTexel.x, 0.0)).rgb;
+    vec3 n1 = texture(uCur, vTex - vec2(uTexel.x, 0.0)).rgb;
+    vec3 n2 = texture(uCur, vTex + vec2(0.0, uTexel.y)).rgb;
+    vec3 n3 = texture(uCur, vTex - vec2(0.0, uTexel.y)).rgb;
+    float yN0 = dot(n0, LUMA);
+    float yN1 = dot(n1, LUMA);
+    float yN2 = dot(n2, LUMA);
+    float yN3 = dot(n3, LUMA);
+
+    // Stage 1 — spatial (within this one frame).
+    float w0 = exp(-(yN0 - yCurRaw) * (yN0 - yCurRaw) * uSpatialEdge);
+    float w1 = exp(-(yN1 - yCurRaw) * (yN1 - yCurRaw) * uSpatialEdge);
+    float w2 = exp(-(yN2 - yCurRaw) * (yN2 - yCurRaw) * uSpatialEdge);
+    float w3 = exp(-(yN3 - yCurRaw) * (yN3 - yCurRaw) * uSpatialEdge);
+    float wSum = 1.0 + w0 + w1 + w2 + w3;
+    float ySpatial = (yCurRaw + yN0 * w0 + yN1 * w1 + yN2 * w2 + yN3 * w3) / wSum;
+    float yCur = mix(yCurRaw, ySpatial, uSpatial);
+
+    // Stage 2 — temporal (across frames), on the already spatially-cleaned value.
+    float dl = abs(yCur - yHist);
+    float k = clamp((dl - uMotionLo) / max(uMotionHi - uMotionLo, 1e-4), 0.0, 1.0);
+    k = max(k, uTemporalMin);
+    float y = mix(yHist, yCur, k);
+
+    // Chroma: flat spatial average, same temporal treatment.
+    vec2 cbcrN = (cbcrOf(n0, yN0) + cbcrOf(n1, yN1) + cbcrOf(n2, yN2) + cbcrOf(n3, yN3)) * 0.25;
+    vec2 cbcrCur = mix(cbcrOf(cur, yCurRaw), cbcrN, uChroma);
+    vec2 cbcr = mix(cbcrOf(hist, yHist), cbcrCur, k);
+
+    o = vec4(ycbcrToRgb(y, cbcr), 1.0);
+}
+"""
+
+    /**
      * 9-tap gaussian, one direction per pass (`uDir` = texel × axis). Blurs
      * all four channels: the background path stores colour premultiplied by
      * the background weight in rgb and the weight itself in alpha, so the
