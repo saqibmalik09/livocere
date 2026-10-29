@@ -135,32 +135,84 @@ if ! docker compose version >/dev/null 2>&1; then
 fi
 
 # ─── 5) TLS for TURN (and shared by SFU nginx if same box) ───────────────────
+# Ensure an HTTP :80 ACME site exists for the new hosts BEFORE certbot runs,
+# even when the previous TLS block pointed at a missing cert path (domain
+# migration). Without this, webroot challenges 404 and nginx -t stays broken.
+ensure_acme_http() {
+  local host="$1" site="/etc/nginx/sites-available/xani-acme-${1//./_}"
+  mkdir -p /var/www/html
+  cat > "$site" <<EOF
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${host};
+    location /.well-known/acme-challenge/ { root /var/www/html; }
+    location / { return 200 'ok'; add_header Content-Type text/plain; }
+}
+EOF
+  ln -sfn "$site" "/etc/nginx/sites-enabled/$(basename "$site")"
+}
+
+# If nginx is currently invalid because ssl paths were rewritten to a host
+# that has no cert yet, point them at any still-present omnilive cert so
+# nginx -t can pass long enough for certbot to run.
+for f in /etc/nginx/sites-available/xani-identity \
+         /etc/nginx/sites-available/xani-admin \
+         /etc/nginx/sites-available/xani-sfu; do
+  [ -f "$f" ] || continue
+  if [ -f /etc/letsencrypt/live/sfu.omnilive.online/fullchain.pem ]; then
+    sed -i 's|/etc/letsencrypt/live/sfu\.zevolive\.com/|/etc/letsencrypt/live/sfu.omnilive.online/|g' "$f"
+  fi
+  if [ -f /etc/letsencrypt/live/api.omnilive.online/fullchain.pem ]; then
+    sed -i 's|/etc/letsencrypt/live/api\.zevolive\.com/|/etc/letsencrypt/live/api.omnilive.online/|g' "$f"
+  fi
+  if [ -f /etc/letsencrypt/live/admin.omnilive.online/fullchain.pem ]; then
+    sed -i 's|/etc/letsencrypt/live/admin\.zevolive\.com/|/etc/letsencrypt/live/admin.omnilive.online/|g' "$f"
+  fi
+done
+
 if [ ! -f "${TLS_DIR}/fullchain.pem" ] || [ ! -f "${TLS_DIR}/privkey.pem" ]; then
   echo "==> certbot for ${TURN_HOST} and ${SFU_HOST}"
   if ! command -v certbot >/dev/null 2>&1; then
     DEBIAN_FRONTEND=noninteractive apt-get update -qq
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq certbot
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq certbot python3-certbot-nginx
   fi
-  # Prefer webroot if nginx already owns 80; else standalone (stops nginx briefly).
-  if [ -d /var/www/html ] && systemctl is-active --quiet nginx 2>/dev/null; then
-    mkdir -p /var/www/html
-    certbot certonly --webroot -w /var/www/html \
-      -d "$TURN_HOST" -d "$SFU_HOST" \
+  ensure_acme_http "$TURN_HOST"
+  ensure_acme_http "$SFU_HOST"
+  if nginx -t; then
+    systemctl reload nginx
+  else
+    echo "WARN: nginx -t still failing before certbot; trying standalone." >&2
+  fi
+  # Prefer nginx plugin when config is valid; else webroot; else standalone.
+  if nginx -t >/dev/null 2>&1; then
+    certbot certonly --nginx -d "$TURN_HOST" -d "$SFU_HOST" \
       --non-interactive --agree-tos --register-unsafely-without-email \
-      || certbot certonly --nginx -d "$TURN_HOST" -d "$SFU_HOST" \
-           --non-interactive --agree-tos --register-unsafely-without-email
+      || certbot certonly --webroot -w /var/www/html \
+           -d "$TURN_HOST" -d "$SFU_HOST" \
+           --non-interactive --agree-tos --register-unsafely-without-email \
+      || true
   else
     systemctl stop nginx 2>/dev/null || true
     certbot certonly --standalone \
       -d "$TURN_HOST" -d "$SFU_HOST" \
-      --non-interactive --agree-tos --register-unsafely-without-email
+      --non-interactive --agree-tos --register-unsafely-without-email || true
     systemctl start nginx 2>/dev/null || true
   fi
 fi
 if [ ! -f "${TLS_DIR}/fullchain.pem" ]; then
-  echo "ERROR: no cert at ${TLS_DIR}. Issue one, then re-run." >&2
-  echo "  certbot certonly --nginx -d ${TURN_HOST} -d ${SFU_HOST}" >&2
-  exit 1
+  # Fall back to the previous brand's cert so nginx can load while DNS/ACME settle.
+  if [ -f /etc/letsencrypt/live/turn.omnilive.online/fullchain.pem ]; then
+    TLS_DIR="/etc/letsencrypt/live/turn.omnilive.online"
+    echo "WARN: using temporary TLS from turn.omnilive.online — re-run after DNS for ${TURN_HOST} propagates." >&2
+  elif [ -f /etc/letsencrypt/live/sfu.omnilive.online/fullchain.pem ]; then
+    TLS_DIR="/etc/letsencrypt/live/sfu.omnilive.online"
+    echo "WARN: using temporary TLS from sfu.omnilive.online — re-run after DNS for ${TURN_HOST} propagates." >&2
+  else
+    echo "ERROR: no cert at ${TLS_DIR}. Issue one, then re-run." >&2
+    echo "  certbot certonly --nginx -d ${TURN_HOST} -d ${SFU_HOST}" >&2
+    exit 1
+  fi
 fi
 
 # If SFU has its own cert dir (certbot nginx mode often does), prefer it for nginx.

@@ -3,24 +3,16 @@
 # Creates the site on first run, or migrates server_name from the old
 # omnilive.online hostnames when the site already exists.
 #
+# Domain migration keeps nginx loadable: server_name moves to the new host,
+# but ssl_certificate paths stay on the OLD live cert until certbot issues
+# the new ones (otherwise nginx -t fails and certbot cannot run).
+#
 # Override the base domain if needed:
 #   DOMAIN_BASE=zevolive.com sudo bash backend-services/dev/install-omnilive.sh
 #
 # DNS (all A → 139.59.72.116) — include api.:
 #   api.zevolive.com  admin.zevolive.com  db.zevolive.com
 #   sfu.zevolive.com  turn.zevolive.com
-#
-# First-time stack on a fresh Ubuntu 24.04 droplet:
-#   1) git clone … && git checkout zevolive
-#   2) sudo bash backend-services/dev/deploy-server.sh
-#   3) sudo bash backend-services/dev/install-omnilive.sh
-#   4) sudo python3 -m certbot --nginx -d api.zevolive.com -d db.zevolive.com
-#   5) sudo DOMAIN=admin.zevolive.com VITE_APP_NAME=Zevolive \
-#        bash client-apps/admin-web/install-admin.sh
-#   6) sudo RTC_PUBLIC_IP=139.59.72.116 \
-#        RTC_TURN_HOST=turn.zevolive.com RTC_SFU_HOST=sfu.zevolive.com \
-#        bash infra/rtc/deploy.sh
-#   7) sudo bash backend-services/dev/update-server.sh
 #
 # Check: curl -fsS https://api.zevolive.com/healthz
 
@@ -35,9 +27,10 @@ DOMAIN_BASE="${DOMAIN_BASE:-zevolive.com}"
 API_HOST="api.${DOMAIN_BASE}"
 DB_HOST="db.${DOMAIN_BASE}"
 OLD_BASE="omnilive.online"
+OLD_API="api.${OLD_BASE}"
+OLD_DB="db.${OLD_BASE}"
 
-# Fresh Zevolive droplet: install nginx (+ certbot for the next step). Does not
-# replace existing sites; only ensures the packages and directory layout exist.
+# Fresh Zevolive droplet: install nginx (+ certbot for the next step).
 if ! command -v nginx >/dev/null 2>&1 || [ ! -d /etc/nginx/sites-available ]; then
   echo "==> installing nginx (and certbot for TLS later)"
   export DEBIAN_FRONTEND=noninteractive
@@ -69,7 +62,6 @@ server {
     client_max_body_size 1m;
     include /opt/xani/backend-services/dev/nginx-xani-media.conf;
 
-    # Server-Sent Events (live profile + balances).
     location = /v1/profile/stream {
         proxy_http_version 1.1;
         proxy_set_header Host              \$host;
@@ -115,22 +107,72 @@ server {
 NGINX
 }
 
+# Point ssl_certificate* lines at a live dir that actually exists, so nginx -t
+# can pass and certbot --nginx can issue the new hostnames.
+fix_ssl_paths() {
+  local file="$1"
+  [ -f "$file" ] || return 0
+  # Prefer brand-new certs when present.
+  if [ -f "/etc/letsencrypt/live/${API_HOST}/fullchain.pem" ]; then
+    sed -i "s|/etc/letsencrypt/live/api\\.[^/]*/|/etc/letsencrypt/live/${API_HOST}/|g" "$file"
+  elif [ -f "/etc/letsencrypt/live/${OLD_API}/fullchain.pem" ]; then
+    echo "    ssl paths: keeping ${OLD_API} certs until ${API_HOST} is issued"
+    sed -i "s|/etc/letsencrypt/live/api\\.[^/]*/|/etc/letsencrypt/live/${OLD_API}/|g" "$file"
+  fi
+  if [ -f "/etc/letsencrypt/live/${DB_HOST}/fullchain.pem" ]; then
+    sed -i "s|/etc/letsencrypt/live/db\\.[^/]*/|/etc/letsencrypt/live/${DB_HOST}/|g" "$file"
+  elif [ -f "/etc/letsencrypt/live/${OLD_DB}/fullchain.pem" ]; then
+    sed -i "s|/etc/letsencrypt/live/db\\.[^/]*/|/etc/letsencrypt/live/${OLD_DB}/|g" "$file"
+  fi
+}
+
+# Any site that was sed-rewritten to *.zevolive.com but still has missing
+# cert paths (admin / sfu) gets the same treatment.
+repair_broken_ssl_refs() {
+  local f
+  for f in /etc/nginx/sites-available/xani-identity \
+           /etc/nginx/sites-available/xani-admin \
+           /etc/nginx/sites-available/xani-sfu; do
+    [ -f "$f" ] || continue
+    if grep -q "letsencrypt/live/.*${DOMAIN_BASE}" "$f" 2>/dev/null; then
+      # Identity api/db
+      fix_ssl_paths "$f"
+      # Admin
+      if [ -f "/etc/letsencrypt/live/admin.${DOMAIN_BASE}/fullchain.pem" ]; then
+        sed -i "s|/etc/letsencrypt/live/admin\\.[^/]*/|/etc/letsencrypt/live/admin.${DOMAIN_BASE}/|g" "$f"
+      elif [ -f "/etc/letsencrypt/live/admin.${OLD_BASE}/fullchain.pem" ]; then
+        sed -i "s|/etc/letsencrypt/live/admin\\.[^/]*/|/etc/letsencrypt/live/admin.${OLD_BASE}/|g" "$f"
+      fi
+      # SFU / TURN
+      if [ -f "/etc/letsencrypt/live/sfu.${DOMAIN_BASE}/fullchain.pem" ]; then
+        sed -i "s|/etc/letsencrypt/live/sfu\\.[^/]*/|/etc/letsencrypt/live/sfu.${DOMAIN_BASE}/|g" "$f"
+      elif [ -f "/etc/letsencrypt/live/sfu.${OLD_BASE}/fullchain.pem" ]; then
+        sed -i "s|/etc/letsencrypt/live/sfu\\.[^/]*/|/etc/letsencrypt/live/sfu.${OLD_BASE}/|g" "$f"
+      fi
+      if [ -f "/etc/letsencrypt/live/turn.${DOMAIN_BASE}/fullchain.pem" ]; then
+        sed -i "s|/etc/letsencrypt/live/turn\\.[^/]*/|/etc/letsencrypt/live/turn.${DOMAIN_BASE}/|g" "$f"
+      elif [ -f "/etc/letsencrypt/live/turn.${OLD_BASE}/fullchain.pem" ]; then
+        sed -i "s|/etc/letsencrypt/live/turn\\.[^/]*/|/etc/letsencrypt/live/turn.${OLD_BASE}/|g" "$f"
+      fi
+    fi
+  done
+}
+
 if [ -e "$CONF" ] || [ -e "$LINK" ]; then
-  # Migrate an existing site (HTTP or certbot-managed TLS) to the new base
-  # domain. Only rewrites hostnames — never drops other sites.
   if [ ! -f "$CONF" ]; then
     echo "ERROR: $LINK exists but $CONF is missing." >&2
     exit 1
   fi
   if grep -qE "${OLD_BASE}|${DOMAIN_BASE}" "$CONF"; then
     echo "==> migrating nginx hostnames → *.${DOMAIN_BASE}"
-    # Rewrite every omnilive.online occurrence (server_name + any leftover
-    # certbot paths that still embed the old host). New certs are issued next.
-    sed -i "s/${OLD_BASE}/${DOMAIN_BASE}/g" "$CONF"
-    # Ensure api/db server_name lines are the current hosts even if the file
-    # was hand-edited with a different subdomain layout.
+    # 1) server_name → new host
     sed -i -E "s/server_name[[:space:]]+api\\.[^;]+;/server_name ${API_HOST};/g" "$CONF"
     sed -i -E "s/server_name[[:space:]]+db\\.[^;]+;/server_name ${DB_HOST};/g" "$CONF"
+    # 2) Any leftover hostname text (comments, etc.) — but NOT ssl paths yet
+    #    if that would point at missing cert dirs. Rewrite non-ssl lines only
+    #    by first fixing ssl back to a live dir after a full replace.
+    sed -i "s/${OLD_BASE}/${DOMAIN_BASE}/g" "$CONF"
+    fix_ssl_paths "$CONF"
   else
     echo "ERROR: $CONF already exists and is not a Zevolive identity site. Not overwriting." >&2
     exit 1
@@ -141,18 +183,40 @@ else
   ln -s "$CONF" "$LINK"
 fi
 
+# Repair sibling sites that hit the same missing-cert trap.
+repair_broken_ssl_refs
+
 if nginx -t; then
   systemctl reload nginx
+  echo "==> nginx reloaded (api/db server_name = ${API_HOST} / ${DB_HOST})"
 else
-  echo "WARN: nginx -t failed after hostname rewrite." >&2
-  echo "  Cert paths may still point at missing /etc/letsencrypt/live/${API_HOST}/." >&2
-  echo "  Issue TLS next, then: sudo nginx -t && sudo systemctl reload nginx" >&2
+  echo "WARN: nginx -t still failing — falling back to HTTP-only api+db so ACME can run." >&2
+  write_http_conf
+  ln -sfn "$CONF" "$LINK"
+  repair_broken_ssl_refs
+  if nginx -t; then
+    systemctl reload nginx
+  else
+    echo "ERROR: nginx still invalid. Inspect: nginx -t" >&2
+    nginx -t >&2 || true
+    exit 1
+  fi
+fi
+
+CERTBOT_BIN=""
+if command -v certbot >/dev/null 2>&1; then
+  CERTBOT_BIN="certbot"
 fi
 
 echo
-echo "HTTP api + db target *.${DOMAIN_BASE}."
-echo "  1) DNS: A records for ${API_HOST} ${DB_HOST} admin.${DOMAIN_BASE} sfu.${DOMAIN_BASE} turn.${DOMAIN_BASE} → this droplet"
-echo "  2) TLS:  sudo python3 -m certbot --nginx -d ${API_HOST} -d ${DB_HOST}"
+echo "HTTP/TLS api + db target *.${DOMAIN_BASE}."
+echo "  1) DNS A: ${API_HOST} ${DB_HOST} admin.${DOMAIN_BASE} sfu.${DOMAIN_BASE} turn.${DOMAIN_BASE} → this droplet"
+if [ -n "$CERTBOT_BIN" ]; then
+  echo "  2) TLS:  sudo ${CERTBOT_BIN} --nginx -d ${API_HOST} -d ${DB_HOST} --non-interactive --agree-tos --register-unsafely-without-email --redirect"
+else
+  echo "  2) TLS:  sudo apt-get install -y certbot python3-certbot-nginx"
+  echo "           sudo certbot --nginx -d ${API_HOST} -d ${DB_HOST}"
+fi
 echo "  3) Admin: sudo DOMAIN=admin.${DOMAIN_BASE} VITE_APP_NAME=Zevolive bash client-apps/admin-web/install-admin.sh"
 echo "  4) RTC:   sudo RTC_PUBLIC_IP=139.59.72.116 RTC_TURN_HOST=turn.${DOMAIN_BASE} RTC_SFU_HOST=sfu.${DOMAIN_BASE} bash infra/rtc/deploy.sh"
 echo "  5) App:   sudo bash backend-services/dev/update-server.sh"

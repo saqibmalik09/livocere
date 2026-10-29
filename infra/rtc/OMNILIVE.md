@@ -26,9 +26,11 @@ git pull --ff-only origin zevolive
 # 0) Postgres 16 + Go + identity :8081 + pgweb :5050  (skip if already up)
 sudo bash backend-services/dev/deploy-server.sh
 
-# 1) nginx api + db (creates OR migrates omnilive.online → zevolive.com); then TLS
+# 1) nginx api + db (creates OR migrates omnilive.online → zevolive.com)
+#    Keeps old SSL files loadable until new certs exist — then issue TLS.
 sudo bash backend-services/dev/install-omnilive.sh
-sudo python3 -m certbot --nginx -d api.zevolive.com -d db.zevolive.com
+sudo certbot --nginx -d api.zevolive.com -d db.zevolive.com \
+  --non-interactive --agree-tos --register-unsafely-without-email --redirect
 
 # 2) admin dashboard (rewrites the admin site to the new host + cert)
 sudo DOMAIN=admin.zevolive.com VITE_APP_NAME=Zevolive \
@@ -41,6 +43,35 @@ sudo RTC_PUBLIC_IP=139.59.72.116 \
   bash infra/rtc/deploy.sh
 
 # 4) Identity picks up RTC secrets + admin rebuild
+sudo bash backend-services/dev/update-server.sh
+```
+
+### If nginx -t fails with missing `api.zevolive.com` cert
+
+The hostname rewrite briefly pointed `ssl_certificate` at a path that does not
+exist yet. Point paths back at the old live certs, reload, then issue new ones:
+
+```bash
+# Point every rewritten cert path at the still-present omnilive certs
+sudo sed -i 's|/etc/letsencrypt/live/api\.zevolive\.com/|/etc/letsencrypt/live/api.omnilive.online/|g' \
+  /etc/nginx/sites-available/xani-identity /etc/nginx/sites-available/xani-admin 2>/dev/null || true
+sudo sed -i 's|/etc/letsencrypt/live/db\.zevolive\.com/|/etc/letsencrypt/live/db.omnilive.online/|g' \
+  /etc/nginx/sites-available/xani-identity 2>/dev/null || true
+sudo sed -i 's|/etc/letsencrypt/live/admin\.zevolive\.com/|/etc/letsencrypt/live/admin.omnilive.online/|g' \
+  /etc/nginx/sites-available/xani-admin 2>/dev/null || true
+sudo sed -i 's|/etc/letsencrypt/live/sfu\.zevolive\.com/|/etc/letsencrypt/live/sfu.omnilive.online/|g' \
+  /etc/nginx/sites-available/xani-sfu 2>/dev/null || true
+
+sudo nginx -t && sudo systemctl reload nginx
+
+# Use the certbot binary (not python3 -m certbot)
+sudo certbot --nginx -d api.zevolive.com -d db.zevolive.com \
+  --non-interactive --agree-tos --register-unsafely-without-email --redirect
+sudo DOMAIN=admin.zevolive.com VITE_APP_NAME=Zevolive \
+  bash client-apps/admin-web/install-admin.sh
+sudo RTC_PUBLIC_IP=139.59.72.116 \
+  RTC_TURN_HOST=turn.zevolive.com RTC_SFU_HOST=sfu.zevolive.com \
+  bash infra/rtc/deploy.sh
 sudo bash backend-services/dev/update-server.sh
 ```
 
