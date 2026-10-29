@@ -334,8 +334,8 @@ function SettingsBranding() {
           />
           <Field
             label="Website URL"
-            hint="Public site for shared join and profile links (from this dashboard — not baked into the APK). Change domain here anytime."
-            placeholder="https://example.com"
+            hint="Public site for share links, /privacy and /privacy-policy (not baked into the APK). For Zevolive use https://zevolive.com — not admin.* and not an old omnilive host."
+            placeholder="https://zevolive.com"
             value={webUrl}
             onChange={(e) => setWebUrl(e.target.value)}
             maxLength={200}

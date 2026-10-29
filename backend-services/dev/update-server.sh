@@ -370,6 +370,18 @@ fi
 sudo -u postgres psql -p "$PG_PORT" -d "$DB_NAME" -c "CREATE EXTENSION IF NOT EXISTS vector;"
 echo "    vector extension ready on ${DB_NAME}"
 
+# Zevolive domain move: force public website URL off any leftover omnilive host
+# so /privacy, share links and App Links stop pointing at admin.omnilive.online.
+if [ "${DEPLOY_BRANCH}" = "zevolive" ]; then
+  echo "==> branding web_url → https://zevolive.com"
+  sudo -u postgres psql -p "$PG_PORT" -d "$DB_NAME" -v ON_ERROR_STOP=1 -c \
+    "INSERT INTO app_settings (key, value, updated_at)
+     VALUES ('app.web_url', '\"https://zevolive.com\"'::jsonb, now())
+     ON CONFLICT (key) DO UPDATE
+     SET value = EXCLUDED.value, updated_at = now();" \
+    || echo "WARN: could not upsert app.web_url (table missing?)" >&2
+fi
+
 FACE_INSTALL="${APP_DIR}/face/install.sh"
 SKIP_FACE="${SKIP_FACE:-0}"
 if [ "$SKIP_FACE" = "1" ]; then
