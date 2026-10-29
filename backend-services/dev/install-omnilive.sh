@@ -203,41 +203,85 @@ else
   fi
 fi
 
-# Apex (zevolive.com): redirect to admin. www is optional — only named in
-# server_name when its A record exists (otherwise certbot NXDOMAIN fails).
+# Apex (zevolive.com): public web_base_url host — same SPA + /v1 proxy as
+# admin, NOT a redirect. Share links / App Links use this host. admin.* stays
+# the console URL; both serve the same dist.
 APEX_CONF=/etc/nginx/sites-available/xani-apex
 APEX_LINK=/etc/nginx/sites-enabled/xani-apex
 ADMIN_HOST="admin.${DOMAIN_BASE}"
 TURN_HOST="turn.${DOMAIN_BASE}"
+# Prefer the live admin dist (updated by update-server / install-admin).
+APEX_DIST=""
+for d in /root/Xani/client-apps/admin-web/dist /opt/xani/client-apps/admin-web/dist; do
+  if [ -f "$d/index.html" ]; then APEX_DIST="$d"; break; fi
+done
+if [ -z "$APEX_DIST" ]; then
+  APEX_DIST="/root/Xani/client-apps/admin-web/dist"
+fi
 APEX_NAMES="${DOMAIN_BASE}"
 if getent hosts "www.${DOMAIN_BASE}" >/dev/null 2>&1; then
   APEX_NAMES="${DOMAIN_BASE} www.${DOMAIN_BASE}"
 fi
-echo "==> apex ${APEX_NAMES} → https://${ADMIN_HOST}/"
-cat > "$APEX_CONF" <<NGINX
-# Managed by install-omnilive.sh — apex brand domain only.
+echo "==> apex ${APEX_NAMES} → SPA ${APEX_DIST} (public base URL, not redirect)"
+write_apex_server() {
+  local listen_tls="$1"
+  cat >> "$APEX_CONF" <<NGINX
+
+server {
+${listen_tls}
+    server_name ${APEX_NAMES};
+    client_max_body_size 8m;
+
+    location = /.well-known/assetlinks.json {
+        proxy_http_version 1.1;
+        proxy_set_header Host              \$host;
+        proxy_set_header X-Real-IP         \$remote_addr;
+        proxy_set_header X-Forwarded-For   \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_pass http://127.0.0.1:8081;
+    }
+    location /v1/ {
+        proxy_http_version 1.1;
+        proxy_set_header Host              \$host;
+        proxy_set_header X-Real-IP         \$remote_addr;
+        proxy_set_header X-Forwarded-For   \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header Connection        "";
+        proxy_pass http://127.0.0.1:8081;
+    }
+    location /assets/ {
+        root ${APEX_DIST};
+        access_log off;
+        expires 30d;
+        add_header Cache-Control "public, max-age=2592000, immutable";
+        try_files \$uri =404;
+    }
+    location / {
+        root ${APEX_DIST};
+        try_files \$uri \$uri/ /index.html;
+        add_header Cache-Control "no-cache";
+    }
+}
+NGINX
+}
+: > "$APEX_CONF"
+echo "# Managed by install-omnilive.sh — public brand host (web_base_url)." >> "$APEX_CONF"
+cat >> "$APEX_CONF" <<NGINX
 server {
     listen 80;
     listen [::]:80;
     server_name ${APEX_NAMES};
     location /.well-known/acme-challenge/ { root /var/www/html; }
-    location / { return 301 https://${ADMIN_HOST}\$request_uri; }
+    location / { return 301 https://\$host\$request_uri; }
 }
 NGINX
 if [ -f "/etc/letsencrypt/live/${DOMAIN_BASE}/fullchain.pem" ]; then
-  cat >> "$APEX_CONF" <<NGINX
-
-server {
-    listen 443 ssl;
+  write_apex_server "    listen 443 ssl;
     listen [::]:443 ssl;
     http2 on;
-    server_name ${APEX_NAMES};
     ssl_certificate     /etc/letsencrypt/live/${DOMAIN_BASE}/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/${DOMAIN_BASE}/privkey.pem;
-    ssl_protocols       TLSv1.2 TLSv1.3;
-    return 301 https://${ADMIN_HOST}\$request_uri;
-}
-NGINX
+    ssl_protocols       TLSv1.2 TLSv1.3;"
 fi
 ln -sfn "$APEX_CONF" "$APEX_LINK"
 
@@ -252,10 +296,18 @@ server {
     listen [::]:80;
     server_name ${TURN_HOST};
     location /.well-known/acme-challenge/ { root /var/www/html; }
-    location / { return 404 'turn is not a website — use admin.${DOMAIN_BASE}\n'; }
+    location / {
+        default_type text/plain;
+        return 200 'TURN only (ports 3478/5349). Not a website.\n';
+    }
 }
 NGINX
-if [ -f "/etc/letsencrypt/live/${TURN_HOST}/fullchain.pem" ]; then
+# Prefer the latest turn cert dir (certbot may use turn.HOST-0001).
+TURN_LIVE=""
+for d in /etc/letsencrypt/live/${TURN_HOST} /etc/letsencrypt/live/${TURN_HOST}-0001; do
+  if [ -f "$d/fullchain.pem" ]; then TURN_LIVE="$d"; break; fi
+done
+if [ -n "$TURN_LIVE" ]; then
   cat >> "$TURN_CONF" <<NGINX
 
 server {
@@ -263,25 +315,13 @@ server {
     listen [::]:443 ssl;
     http2 on;
     server_name ${TURN_HOST};
-    ssl_certificate     /etc/letsencrypt/live/${TURN_HOST}/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/${TURN_HOST}/privkey.pem;
+    ssl_certificate     ${TURN_LIVE}/fullchain.pem;
+    ssl_certificate_key ${TURN_LIVE}/privkey.pem;
     ssl_protocols       TLSv1.2 TLSv1.3;
-    return 404 'turn is not a website — use admin.${DOMAIN_BASE}\n';
-}
-NGINX
-elif [ -f "/etc/letsencrypt/live/${DOMAIN_BASE}/fullchain.pem" ]; then
-  # Temporary: use apex cert so SNI for turn.* is not answered by admin.
-  cat >> "$TURN_CONF" <<NGINX
-
-server {
-    listen 443 ssl;
-    listen [::]:443 ssl;
-    http2 on;
-    server_name ${TURN_HOST};
-    ssl_certificate     /etc/letsencrypt/live/${DOMAIN_BASE}/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/${DOMAIN_BASE}/privkey.pem;
-    ssl_protocols       TLSv1.2 TLSv1.3;
-    return 404 'turn is not a website — use admin.${DOMAIN_BASE}\n';
+    location / {
+        default_type text/plain;
+        return 200 'TURN only (ports 3478/5349). Not a website.\n';
+    }
 }
 NGINX
 fi
