@@ -114,6 +114,8 @@ class Copy(private val lang: String) {
         const val StoreFreeEmpty = "store.free_empty"
         const val LiveEntranceJoined = "live.entrance_joined"
         const val LiveSendGift = "live.send_gift"
+        /** Opens this person's DM thread — distinct from [LiveHostMessage], which posts to the room's public live chat. */
+        const val LiveOpenChat = "live.open_chat"
         const val LiveGiftsTitle = "live.gifts_title"
         const val LiveGiftSend = "live.gift_send"
         const val LiveGiftSendTo = "live.gift_send_to"
@@ -1642,6 +1644,7 @@ private val En = mapOf(
     Copy.StoreFreeEmpty to "Nothing free yet. Welcome packs land here.",
     Copy.LiveEntranceJoined to "{name} joined",
     Copy.LiveSendGift to "Send Gift",
+    Copy.LiveOpenChat to "Chat",
     Copy.LiveGiftsTitle to "Gifts",
     Copy.LiveGiftSend to "Send",
     Copy.LiveGiftSendTo to "Send to",

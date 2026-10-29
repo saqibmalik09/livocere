@@ -52,15 +52,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.xani.core.isolate.runFeature
+import app.xani.core.net.Perm
 import app.xani.core.net.PersonData
 import app.xani.core.net.StageData
 import app.xani.core.net.StageMemberData
 import app.xani.core.net.StageRequestData
 import app.xani.core.net.Xani
+import app.xani.core.net.can
 import app.xani.feature.create.CreateIco
 import app.xani.feature.gift.CardTabs
 import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.gift.formatCoins
+import app.xani.feature.inbox.InboxController
 import app.xani.feature.profile.ProfileStore
 import app.xani.feature.social.FollowStore
 import app.xani.feature.social.FrameStore
@@ -457,6 +460,24 @@ internal fun StagePersonSheet(
                         .pressable(pressedScale = 0.95f, onClick = { onGift(p.id); close() }),
                     contentAlignment = Alignment.Center,
                 ) { XaniText(copy.t(Copy.LiveSendGift), Type.LabelBold, color = Color.White, fontSizeOverride = 12f) }
+                // Straight to this person's inbox thread — same funnel as the
+                // "Message" button on their profile (InboxController.requestChat),
+                // so Follow/Send Gift/Chat all land on the same card here too.
+                if (!me && can(Perm.Chat)) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(rdp(44))
+                            .clip(RoundedCornerShape(rdp(22)))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(rdp(22)))
+                            .pressable(pressedScale = 0.95f, onClick = {
+                                person?.let { InboxController.shared.requestChat(it) }
+                                close()
+                            }),
+                        contentAlignment = Alignment.Center,
+                    ) { XaniText(copy.t(Copy.LiveOpenChat), Type.LabelBold, color = Color.White, fontSizeOverride = 12f) }
+                }
                 if (isHost && member.seat != 0) {
                     Box(
                         Modifier

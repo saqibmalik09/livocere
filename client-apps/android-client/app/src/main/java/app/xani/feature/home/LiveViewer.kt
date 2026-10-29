@@ -63,6 +63,7 @@ import app.xani.feature.call.LiveSession
 import app.xani.feature.call.LiveUserSheet
 import app.xani.feature.call.LiveWash
 import app.xani.feature.call.SeatLockSheet
+import app.xani.feature.inbox.InboxController
 import app.xani.feature.profile.ProfileStore
 import app.xani.feature.call.PkArena
 import app.xani.feature.call.RaiseHandMark
@@ -97,8 +98,10 @@ import androidx.compose.ui.unit.dp
 import app.xani.core.isolate.runFeature
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.MediaConfig
+import app.xani.core.net.Perm
 import app.xani.core.net.PersonData
 import app.xani.core.net.Xani
+import app.xani.core.net.can
 import app.xani.feature.games.LiveGamesOverlay
 import app.xani.feature.games.rememberLiveGamesState
 import app.xani.feature.gift.CardTabs
@@ -1472,6 +1475,26 @@ private fun LiveHostSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     XaniText(copy.t(Copy.LiveSendGift), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+                }
+                // Straight to the host's DM thread — distinct from the
+                // "Message" door above, which drops into this room's public
+                // live chat, not a private conversation.
+                if (stream.hostId != ProfileStore.currentUserId && can(Perm.Chat)) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(rdp(44))
+                            .clip(RoundedCornerShape(rdp(22)))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(rdp(22)))
+                            .pressable(pressedScale = 0.95f, onClick = {
+                                person?.let { InboxController.shared.requestChat(it) }
+                                close()
+                            }),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        XaniText(copy.t(Copy.LiveOpenChat), Type.LabelBold, color = Color.White, fontSizeOverride = 12f)
+                    }
                 }
             }
         }

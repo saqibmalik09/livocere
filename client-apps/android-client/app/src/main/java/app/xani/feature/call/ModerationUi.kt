@@ -43,9 +43,13 @@ import app.xani.core.net.LiveBannedData
 import app.xani.core.net.LiveChatData
 import app.xani.core.net.LiveModeratorData
 import app.xani.core.net.LivePersonData
+import app.xani.core.net.Perm
+import app.xani.core.net.PersonData
+import app.xani.core.net.can
 import app.xani.feature.gift.CardTabs
 import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.inbox.EmojiPickSheet
+import app.xani.feature.inbox.InboxController
 import app.xani.feature.inbox.QuickReactions
 import app.xani.feature.profile.ProfileStore
 import app.xani.feature.social.FollowStore
@@ -142,6 +146,27 @@ internal fun LiveUserSheet(
                     ) { FollowStore.set(user.id, !following) }
                     Pill(copy.t(Copy.LiveSendGift), Modifier.weight(1f), brush = Brush.linearGradient(listOf(Color(0xFFF59E0B), ModPink))) {
                         onGift(user.id); close()
+                    }
+                    if (can(Perm.Chat)) {
+                        // This person's DM thread. A lightweight PersonData is
+                        // enough here — requestChat only needs id/name/avatar
+                        // to find-or-create the row; the thread itself fills
+                        // in from the server like any other opened chat.
+                        Pill(copy.t(Copy.LiveOpenChat), Modifier.weight(1f), fill = Color.White.copy(alpha = 0.08f), outline = Color.White.copy(alpha = 0.16f)) {
+                            InboxController.shared.requestChat(
+                                PersonData(
+                                    id = user.id,
+                                    username = user.username,
+                                    fullName = user.fullName,
+                                    avatarUrl = user.avatarUrl,
+                                    verified = false,
+                                    followers = 0,
+                                    following = following,
+                                    followsYou = false,
+                                ),
+                            )
+                            close()
+                        }
                     }
                 }
             }
