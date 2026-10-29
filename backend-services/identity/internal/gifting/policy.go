@@ -87,6 +87,21 @@ type DistributionBody struct {
 // so a win can feel generous without ever being able to run away.
 const maxRandomRewardBps = 13_000
 
+// Bounds for the running band. They are sanity rails on what an admin can
+// type, not safety: a payout is capped by the platform's own accumulated
+// share whatever these say, so a fat-fingered ceiling cannot drain anything.
+const (
+	// A quarter is the longest window worth keeping warm; past that the
+	// per-sender day rows stop being a cheap range scan.
+	maxRandomRewardWindowDays = 90
+	// 1000% back. Far above anything the funding limit would allow, but it
+	// keeps a stray extra zero out of the policy body.
+	maxRandomRewardReturnBps = 100_000
+	// Holding winnings for more than this many gifts stops reading as a
+	// bonus and starts reading as a bug.
+	maxRandomRewardAccumGifts = 1_000
+)
+
 // RandomRewardTier is one weighted outcome of the draw on a gift: Bps of the
 // gift's distributable value paid back to the sender (0 = no win this
 // round), Weight relative to the other tiers (the draw is weighted, not a
@@ -119,6 +134,46 @@ type RandomRewardBody struct {
 	// shown, "{coins}" substituted with the amount (default built-in text).
 	Notify  *bool   `json:"notify,omitempty"`
 	Message *string `json:"message,omitempty"`
+
+	// --- Running band -------------------------------------------------
+	//
+	// Setting any one of the four below switches this scope from "every
+	// gift is its own independent draw" to "a sender's gifts are judged
+	// together over a window". Leave all four unset and the engine takes
+	// exactly the path it took before they existed: one draw per gift, no
+	// extra read, no extra write.
+	//
+	// The band is measured in coins sent versus coins won, so it does not
+	// drift when the coin/diamond conversion changes.
+
+	// WindowDays is how many business days the band looks back over,
+	// today included. 0/unset = 1 (today only). The window is also what
+	// MaxReturnBps and MaxLossBps are measured across.
+	WindowDays *int `json:"window_days,omitempty"`
+	// MaxReturnBps caps a sender's winnings across the window at this share
+	// of what they sent in it — "never more than 140% back" is 14000. 0 =
+	// no ceiling beyond the funding limit below.
+	MaxReturnBps *int `json:"max_return_bps,omitempty"`
+	// MaxLossBps is the most of their own sending a sender may be down over
+	// the window — "never worse than 30% down" is 3000. The engine tops
+	// them up toward it on later gifts. 0 = no floor, which is how every
+	// existing policy behaves.
+	//
+	// A top-up is still funded like any other win (see the funding note on
+	// PlatformGuardBps): if the platform's accumulated share of this
+	// sender's gifts cannot cover the gap, the sender is only brought as
+	// close to the floor as that share allows. The floor is a promise the
+	// platform's own slice has to be able to keep.
+	MaxLossBps *int `json:"max_loss_bps,omitempty"`
+	// AccumulateMinCoins / AccumulateMinGifts hold winnings back instead of
+	// paying a few coins on every gift: the draw still runs each time, but
+	// the result banks until the bank reaches MinCoins *or* MinGifts gifts
+	// have passed, whichever comes first, and is then paid as one win. Both
+	// 0 = pay every gift immediately. This is also what lets a payout
+	// exceed any single gift's platform share, since the bank is funded by
+	// every gift in the window rather than the one being sent.
+	AccumulateMinCoins *int64 `json:"accumulate_min_coins,omitempty"`
+	AccumulateMinGifts *int   `json:"accumulate_min_gifts,omitempty"`
 }
 
 // ParseEligibility decodes and validates a body.
@@ -362,6 +417,28 @@ func ValidateRandomReward(b RandomRewardBody) error {
 	}
 	if b.Message != nil && len(*b.Message) > 280 {
 		return errors.New("message: 280 characters max")
+	}
+	if b.WindowDays != nil && (*b.WindowDays < 1 || *b.WindowDays > maxRandomRewardWindowDays) {
+		return fmt.Errorf("window_days: 1–%d", maxRandomRewardWindowDays)
+	}
+	if b.MaxReturnBps != nil && (*b.MaxReturnBps < 0 || *b.MaxReturnBps > maxRandomRewardReturnBps) {
+		return fmt.Errorf("max_return_bps: 0–%d", maxRandomRewardReturnBps)
+	}
+	if b.MaxLossBps != nil && (*b.MaxLossBps < 0 || *b.MaxLossBps > 10_000) {
+		return errors.New("max_loss_bps: 0–10000")
+	}
+	// A floor above the ceiling has no outcome the engine can honour, and
+	// silently preferring one of them is how a policy ends up doing the
+	// opposite of what its summary says. 10000-MaxLossBps is the floor as a
+	// share of what the sender sent, so it has to sit under the ceiling.
+	if b.MaxLossBps != nil && b.MaxReturnBps != nil && *b.MaxReturnBps > 0 && 10_000-*b.MaxLossBps > *b.MaxReturnBps {
+		return errors.New("max_loss_bps: leaves a floor above max_return_bps")
+	}
+	if b.AccumulateMinCoins != nil && *b.AccumulateMinCoins < 0 {
+		return errors.New("accumulate_min_coins: must be ≥ 0")
+	}
+	if b.AccumulateMinGifts != nil && (*b.AccumulateMinGifts < 0 || *b.AccumulateMinGifts > maxRandomRewardAccumGifts) {
+		return fmt.Errorf("accumulate_min_gifts: 0–%d", maxRandomRewardAccumGifts)
 	}
 	if b.Tiers != nil {
 		if len(*b.Tiers) == 0 {
@@ -630,6 +707,7 @@ func summarizeRandomReward(b RandomRewardBody) string {
 	if b.PerUserDayCoins != nil && *b.PerUserDayCoins > 0 {
 		parts = append(parts, fmt.Sprintf("Capped at %d coins of winnings per sender per day.", *b.PerUserDayCoins))
 	}
+	parts = append(parts, summarizeRunningBand(b)...)
 	if b.PlatformGuardBps != nil {
 		parts = append(parts, fmt.Sprintf("The platform always keeps at least %s of the value.", pct(*b.PlatformGuardBps)))
 	}
@@ -643,6 +721,38 @@ func summarizeRandomReward(b RandomRewardBody) string {
 		return "No changes: everything inherits from the wider scope."
 	}
 	return strings.Join(parts, " ")
+}
+
+// summarizeRunningBand words the four band fields. Separate from
+// summarizeRandomReward because it is the half an admin most needs to read
+// back: it is the only part that can pay a sender who did not win, and the
+// only part whose promise depends on gifts other than the one in front of
+// them. Returns nothing at all when the band is off, so every policy written
+// before it existed reads exactly as it did.
+func summarizeRunningBand(b RandomRewardBody) []string {
+	if b.MaxReturnBps == nil && b.MaxLossBps == nil && b.AccumulateMinCoins == nil && b.AccumulateMinGifts == nil {
+		return nil
+	}
+	window := "today"
+	if b.WindowDays != nil && *b.WindowDays > 1 {
+		window = fmt.Sprintf("any %d days", *b.WindowDays)
+	}
+	out := make([]string, 0, 3)
+	if b.MaxReturnBps != nil && *b.MaxReturnBps > 0 {
+		out = append(out, fmt.Sprintf("Across %s a sender's winnings stop at %s of what they sent.", window, pct(*b.MaxReturnBps)))
+	}
+	if b.MaxLossBps != nil && *b.MaxLossBps > 0 {
+		out = append(out, fmt.Sprintf("A sender who is more than %s down across %s is topped up on later gifts, as far as the platform's share of their gifts covers.", pct(*b.MaxLossBps), window))
+	}
+	switch {
+	case b.AccumulateMinCoins != nil && *b.AccumulateMinCoins > 0 && b.AccumulateMinGifts != nil && *b.AccumulateMinGifts > 0:
+		out = append(out, fmt.Sprintf("Winnings are held back and paid as one amount once they reach %d coins or %d gifts have passed, whichever comes first.", *b.AccumulateMinCoins, *b.AccumulateMinGifts))
+	case b.AccumulateMinCoins != nil && *b.AccumulateMinCoins > 0:
+		out = append(out, fmt.Sprintf("Winnings are held back and paid as one amount once they reach %d coins.", *b.AccumulateMinCoins))
+	case b.AccumulateMinGifts != nil && *b.AccumulateMinGifts > 0:
+		out = append(out, fmt.Sprintf("Winnings are held back and paid as one amount every %d gifts.", *b.AccumulateMinGifts))
+	}
+	return out
 }
 
 func plural(n int) string {

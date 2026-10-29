@@ -110,6 +110,56 @@ func TestContextsCarryRoleIdentity(t *testing.T) {
 	}
 }
 
+func ownerGrant() []store.Grant {
+	return []store.Grant{{RoleID: store.RoleAdministrator, ScopeType: store.ScopeGlobal, MembershipID: 1}}
+}
+
+func TestAdministratorHoldsEveryPermission(t *testing.T) {
+	// Role definition carries one permission; the owner must still hold the
+	// whole catalog, including slugs no migration attached to role 10.
+	g := grants(testRef(), MembershipGrant{ID: 1, RoleID: store.RoleAdministrator, RoleSlug: "administrator",
+		reach: map[int16]int16{permView: store.ReachPlatform}})
+	g.globalAllow[permView] = struct{}{}
+
+	expandPlatformAdministrator(g, ownerGrant())
+
+	for _, slug := range []string{"memberships.view", "requests.approve", "memberships.delegate"} {
+		if !g.Platform(slug) {
+			t.Fatalf("administrator must hold %s platform-wide", slug)
+		}
+	}
+	m, ok := g.Membership(1)
+	if !ok || m.Reach(permApprove) != store.ReachPlatform {
+		t.Fatalf("membership reach not expanded: %+v", m)
+	}
+}
+
+func TestAdministratorExpansionSkipsOtherRoles(t *testing.T) {
+	g := grants(testRef(), MembershipGrant{ID: 1, RoleID: 4, RoleSlug: "agency",
+		reach: map[int16]int16{permView: store.ReachDescendants}})
+
+	expandPlatformAdministrator(g, []store.Grant{{RoleID: 4, ScopeType: store.ScopeGlobal, MembershipID: 1}})
+
+	if g.Platform("requests.approve") || g.HasAny("memberships.delegate") {
+		t.Fatal("a non-owner role must not receive the catalog")
+	}
+}
+
+func TestAdministratorExpansionRespectsDirectDeny(t *testing.T) {
+	g := grants(testRef(), MembershipGrant{ID: 1, RoleID: store.RoleAdministrator, RoleSlug: "administrator",
+		reach: map[int16]int16{}})
+	g.globalDeny[permView] = struct{}{}
+
+	expandPlatformAdministrator(g, ownerGrant())
+
+	if g.Platform("memberships.view") || g.HasAny("memberships.view") {
+		t.Fatal("a direct deny must still beat the owner expansion")
+	}
+	if !g.Platform("requests.approve") {
+		t.Fatal("the rest of the catalog must stay granted")
+	}
+}
+
 func TestNilGrantsDenyEverything(t *testing.T) {
 	var g *Grants
 	if g.HasAny("memberships.view") || g.Platform("memberships.view") || !g.ReachFor("memberships.view").Empty() {

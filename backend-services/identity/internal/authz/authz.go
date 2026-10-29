@@ -584,5 +584,54 @@ func (e *Engine) resolve(ctx context.Context, userID int64) (*Grants, error) {
 		}
 	}
 
+	expandPlatformAdministrator(g, roleGrants)
+
 	return g, nil
+}
+
+// expandPlatformAdministrator gives the platform owner every permission in the
+// catalog at platform reach.
+//
+// Administrator is the role the whole escalation rule assumes holds
+// everything ("nobody grants what they do not hold platform-wide"). Migrations
+// that add a permission attach it to the roles that need it and sometimes miss
+// role 10 — the owner then cannot grant the new slug to anyone, and there is
+// no account left that can. Deriving it here means a permission added in a
+// future migration is owned by Administrator the moment it exists, without
+// another backfill.
+//
+// An explicit per-account deny is still honoured: Can() checks globalDeny
+// first, so a direct deny on the owner keeps working.
+func expandPlatformAdministrator(g *Grants, roleGrants []store.Grant) {
+	if g == nil || g.ref == nil {
+		return
+	}
+	owner := false
+	for _, rg := range roleGrants {
+		if rg.RoleID == store.RoleAdministrator && rg.ScopeType == store.ScopeGlobal && rg.ScopeID == 0 {
+			owner = true
+			break
+		}
+	}
+	if !owner {
+		return
+	}
+	perms := g.ref.Permissions()
+	for i := range perms {
+		g.globalAllow[perms[i].ID] = struct{}{}
+	}
+	// Keep the membership view in step so reach-based listing queries treat the
+	// owner as platform-wide for the same set.
+	for i := range g.Memberships {
+		m := &g.Memberships[i]
+		if m.RoleID != store.RoleAdministrator {
+			continue
+		}
+		if m.reach == nil {
+			m.reach = make(map[int16]int16, len(perms))
+		}
+		for j := range perms {
+			m.reach[perms[j].ID] = store.ReachPlatform
+		}
+	}
 }

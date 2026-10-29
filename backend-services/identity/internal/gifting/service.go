@@ -289,41 +289,29 @@ func (s *Service) Send(ctx context.Context, in SendRequest) (SendOutcome, error)
 	// pays part of the gift's value back to the sender, on top of the normal
 	// split. Paid only out of the platform's own share (never the receiver's
 	// or an upline's), clamped to a guard floor and an optional per-sender
-	// daily cap. Live gifts only — a post gift (PostID > 0) never enters this
-	// branch. No active policy for this gift's scope chain leaves Tiers
-	// empty, so this whole block is a no-op: the send is exactly what it was
-	// before this feature existed.
+	// daily cap — and, where a policy sets a running band, measured across
+	// the sender's window rather than this one gift. Live gifts only — a
+	// post gift (PostID > 0) never enters this branch. No active policy for
+	// this gift's scope chain leaves Tiers empty, so this whole block is a
+	// no-op: the send is exactly what it was before this feature existed.
 	var winCoins int64
 	var winMessage string
+	var rrDay *gstore.RandomRewardDayUpsert
 	if in.PostID == 0 {
 		rr := rs.resolveRandomReward(g.ID)
 		if len(rr.Tiers) > 0 {
-			if bps, ok := DrawTier(rr.Tiers); ok && bps > 0 {
-				if bps > rr.MaxBps {
-					bps = rr.MaxBps
-				}
-				drawnValue := clampWinValue(plan.Value, int64(bps), plan.PlatformValue, int64(rr.PlatformGuardBps))
-				if drawnValue > 0 {
-					cand := valueToCoins(drawnValue, rs.conv)
-					if rr.PerUserDayCoins > 0 && cand > 0 {
-						won, derr := s.st.RandomRewardDayCoins(ctx, in.SenderID, c.Day)
-						if derr != nil {
-							return SendOutcome{}, derr
-						}
-						cand = clampDayCap(cand, won, rr.PerUserDayCoins)
-					}
-					if cand > 0 {
-						winCoins = cand
-						winValue := coinsToValue(winCoins, rs.conv)
-						plan.Rows = append(plan.Rows, gstore.Allocation{
-							Target: TargetSender, Relation: RelationSelf, BeneficiaryID: in.SenderID, BeneficiaryRoleID: c.Sender.PrimaryRole,
-							Value: winValue, Coins: winCoins, Idem: fmt.Sprintf("giftw:%s", in.ClientKey),
-							Inline: true, WalletKind: WalletGiftRandomWin, Note: "Random reward win", Calc: calc(calcNote{Rule: KindRandomReward}),
-						})
-						if rr.Notify {
-							winMessage = renderWinMessage(rr.Message, winCoins)
-						}
-					}
+			winCoins, rrDay, err = s.drawRandomReward(ctx, rs, rr, plan, in, c)
+			if err != nil {
+				return SendOutcome{}, err
+			}
+			if winCoins > 0 {
+				plan.Rows = append(plan.Rows, gstore.Allocation{
+					Target: TargetSender, Relation: RelationSelf, BeneficiaryID: in.SenderID, BeneficiaryRoleID: c.Sender.PrimaryRole,
+					Value: coinsToValue(winCoins, rs.conv), Coins: winCoins, Idem: fmt.Sprintf("giftw:%s", in.ClientKey),
+					Inline: true, WalletKind: WalletGiftRandomWin, Note: "Random reward win", Calc: calc(calcNote{Rule: KindRandomReward}),
+				})
+				if rr.Notify {
+					winMessage = renderWinMessage(rr.Message, winCoins)
 				}
 			}
 		}
@@ -380,10 +368,6 @@ func (s *Service) Send(ctx context.Context, in SendRequest) (SendOutcome, error)
 	if elig.Notify.PushSender && in.SenderID != in.ReceiverID {
 		outbox = append(outbox, gstore.OutboxItem{ID: s.ids(), UserID: in.SenderID, Channel: "push", Payload: sentPayload(fact, g)})
 	}
-	var rrDay *gstore.RandomRewardDayUpsert
-	if winCoins > 0 {
-		rrDay = &gstore.RandomRewardDayUpsert{UserID: in.SenderID, Day: c.Day, Coins: winCoins}
-	}
 	res, err := s.st.Send(ctx, gstore.SendInput{
 		Fact: fact, Participants: plan.Participants, Allocations: plan.Rows, CategoryIDs: rs.cat.categoryPath(g.ID),
 		Outbox: outbox, Hooks: s.hooks, SenderEntryID: s.ids(), WalletEntryIDs: entryIDs, Ledger: s.ledger, RandomRewardDay: rrDay,
@@ -422,6 +406,75 @@ func (s *Service) Send(ctx context.Context, in SendRequest) (SendOutcome, error)
 // buildContext gathers both parties' facts in bounded reads: one relation
 // lookup per party (memberships + upline), one lifetime-totals probe, one
 // day-totals probe, one block check.
+// drawRandomReward runs one gift's random-reward draw and reports what to
+// pay the sender now plus the day-row write that records it. (0, nil, nil)
+// whenever nothing is paid, which is the usual outcome.
+//
+// Two paths, and which one a gift takes is decided entirely by its policy.
+// Without a running band it is the original one, untouched: draw a tier,
+// clamp it to this gift's own platform share above the guard, apply the
+// per-day cap, pay — one extra read only when a day cap is configured, and
+// a row written only on a win. With a band the same money rule holds but is
+// measured across the sender's window (see planBandDraw), which costs one
+// indexed read and one row per covered gift, winner or not: the band is a
+// ratio and the sending is half of it.
+func (s *Service) drawRandomReward(ctx context.Context, rs *ruleSet, rr ResolvedRandomReward, plan Plan, in SendRequest, c Context) (int64, *gstore.RandomRewardDayUpsert, error) {
+	bps, ok := DrawTier(rr.Tiers)
+	if !ok {
+		return 0, nil, nil
+	}
+	if bps > rr.MaxBps {
+		bps = rr.MaxBps
+	}
+
+	if !rr.Running() {
+		if bps <= 0 {
+			return 0, nil, nil
+		}
+		drawnValue := clampWinValue(plan.Value, int64(bps), plan.PlatformValue, int64(rr.PlatformGuardBps))
+		if drawnValue <= 0 {
+			return 0, nil, nil
+		}
+		cand := valueToCoins(drawnValue, rs.conv)
+		if rr.PerUserDayCoins > 0 && cand > 0 {
+			won, err := s.st.RandomRewardDayCoins(ctx, in.SenderID, c.Day)
+			if err != nil {
+				return 0, nil, err
+			}
+			cand = clampDayCap(cand, won, rr.PerUserDayCoins)
+		}
+		if cand <= 0 {
+			return 0, nil, nil
+		}
+		return cand, &gstore.RandomRewardDayUpsert{UserID: in.SenderID, Day: c.Day, Coins: cand}, nil
+	}
+
+	// A losing draw still runs the whole band: it records the sending, and
+	// it is the gift that can release a bank or close a loss floor.
+	w, err := s.st.RandomRewardWindow(ctx, in.SenderID, c.Day, rr.Window())
+	if err != nil {
+		return 0, nil, err
+	}
+	poolCoins := valueToCoins(plan.PlatformValue, rs.conv)
+	d := planBandDraw(BandInput{
+		Band:            RunningBand{Sent: w.Sent, Pool: w.Pool, Won: w.Won, TodayWon: w.TodayWon, Bank: w.Bank, Gifts: w.Gifts},
+		SentCoins:       c.Coins,
+		PoolCoins:       poolCoins,
+		DrawnCoins:      valueToCoins(plan.Value*int64(bps)/10_000, rs.conv),
+		MaxReturnBps:    rr.MaxReturnBps,
+		MaxLossBps:      rr.MaxLossBps,
+		GuardBps:        rr.PlatformGuardBps,
+		PerUserDayCoins: rr.PerUserDayCoins,
+		AccumCoins:      rr.AccumulateMinCoins,
+		AccumGifts:      rr.AccumulateMinGifts,
+	})
+	return d.Release, &gstore.RandomRewardDayUpsert{
+		UserID: in.SenderID, Day: c.Day, Coins: d.Release,
+		SentCoins: c.Coins, PoolCoins: poolCoins,
+		Bank: d.Bank, Gifts: d.Gifts, Track: true,
+	}, nil
+}
+
 func (s *Service) buildContext(ctx context.Context, rs *ruleSet, in SendRequest, g gstore.Gift, now time.Time) (Context, map[int64]Party, error) {
 	facts, err := s.rel.Facts(ctx, []int64{in.SenderID, in.ReceiverID}, s.chainDepth())
 	if err != nil {

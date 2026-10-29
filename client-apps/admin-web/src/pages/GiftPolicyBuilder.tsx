@@ -564,6 +564,11 @@ function RandomRewardCards({ body, onChange }: { body: RandomRewardBody; onChang
             <p className="muted" style={{ margin: 0, fontSize: 12 }}>
               On every gift, one tier is drawn at random, weighted by "Weight". "Back" is the share of that gift's value paid to the sender as a bonus win (0% = no win this round).
             </p>
+            <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+              The expected return above is the raw average of these tiers. What a sender is actually paid comes only out of the platform's own share of the gift — whatever the
+              Distribution policy for this scope leaves it — minus the floor in "Caps and limits". If the platform keeps 10% and the floor is 20%, every draw here pays zero no
+              matter what the tiers say.
+            </p>
             {tiers.map((tier, i) => (
               <div key={i} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr auto', gap: 10, alignItems: 'end', padding: 10, border: '1px solid var(--line)', borderRadius: 8 }}>
                 <Field label="Label" value={tier.label || ''} onChange={(e) => setTiers(tiers.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} placeholder="e.g. Jackpot" />
@@ -591,7 +596,36 @@ function RandomRewardCards({ body, onChange }: { body: RandomRewardBody; onChang
         </div>
       </Card>
 
-      <Card title="4 · Tell the sender">
+      <Card title="4 · Judge a sender's gifts together (optional)">
+        <p className="muted" style={{ margin: '0 0 10px', fontSize: 12 }}>
+          Leave all four off and every gift is its own independent draw, exactly as above. Turn any of them on and the engine instead looks at everything one sender sent over
+          the window: it stops paying once they are far enough ahead, tops them up when they are far enough behind, and can hold small wins back to pay as one amount. Winnings
+          are still funded only by the platform's share of that sender's gifts, so a floor is honoured only as far as that share reaches.
+        </p>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+          <OptNum label="Window (days)" value={body.window_days} onChange={(v) => setField('window_days', v)} min={1} max={90} hint="How far back the band looks, today included. Default 1." />
+          <OptNum
+            label="Most a sender can win (% of what they sent)"
+            value={body.max_return_bps === undefined ? undefined : body.max_return_bps / 100}
+            onChange={(v) => setField('max_return_bps', v === undefined ? undefined : Math.round(v * 100))}
+            min={0}
+            max={1000}
+            hint="140 = they never end the window more than 40% up."
+          />
+          <OptNum
+            label="Most a sender can lose (% of what they sent)"
+            value={body.max_loss_bps === undefined ? undefined : body.max_loss_bps / 100}
+            onChange={(v) => setField('max_loss_bps', v === undefined ? undefined : Math.round(v * 100))}
+            min={0}
+            max={100}
+            hint="30 = later gifts top them up until they are no worse than 30% down."
+          />
+          <OptNum label="Hold winnings until they reach (coins)" value={body.accumulate_min_coins} onChange={(v) => setField('accumulate_min_coins', v)} min={0} hint="Pays one worthwhile amount instead of a few coins each gift. 0 / unset = pay every gift." />
+          <OptNum label="…or until this many gifts have passed" value={body.accumulate_min_gifts} onChange={(v) => setField('accumulate_min_gifts', v)} min={0} max={1000} hint="Whichever comes first, so a quiet sender's held winnings still arrive." />
+        </div>
+      </Card>
+
+      <Card title="5 · Tell the sender">
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
           <Tri label="Notify the sender on a win" value={body.notify} onChange={(v) => setField('notify', v)} />
           <Field

@@ -67,6 +67,126 @@ func TestClampDayCapLimitsRemainingWinnings(t *testing.T) {
 	}
 }
 
+// band is a BandInput for a sender whose window has a pool big enough not
+// to be the binding constraint, so each test below exercises the one clamp
+// it names. A 10_000-coin send with a 10_000-coin pool is "the platform
+// kept everything", which no real split does — the funding tests set a
+// realistic pool themselves.
+func band(b RunningBand, sent, pool, drawn int64) BandInput {
+	return BandInput{Band: b, SentCoins: sent, PoolCoins: pool, DrawnCoins: drawn}
+}
+
+func TestPlanBandDrawPaysImmediatelyWithoutAccumulation(t *testing.T) {
+	d := planBandDraw(band(RunningBand{}, 1000, 1000, 300))
+	if d.Release != 300 || d.Bank != 0 || d.Gifts != 0 {
+		t.Fatalf("got release=%d bank=%d gifts=%d want 300/0/0", d.Release, d.Bank, d.Gifts)
+	}
+}
+
+func TestPlanBandDrawCeilingCountsWhatIsAlreadyOwed(t *testing.T) {
+	// Sent 1000 across the window, already paid 300 and holding 100 in the
+	// bank: at a 50% ceiling only 100 more may ever be drawn. Cand is what
+	// the draw added — Release is larger here because with accumulation off
+	// the held 100 goes out with it.
+	in := band(RunningBand{Sent: 900, Pool: 10_000, Won: 300, Bank: 100}, 100, 0, 999)
+	in.MaxReturnBps = 5000
+	if d := planBandDraw(in); d.Cand != 100 || d.Release != 200 {
+		t.Fatalf("ceiling: got cand=%d release=%d want 100/200", d.Cand, d.Release)
+	}
+	// Already at the ceiling pays nothing rather than going negative.
+	in.Band.Won = 500
+	in.Band.Bank = 0
+	if d := planBandDraw(in); d.Release != 0 {
+		t.Fatalf("at the ceiling: got %d want 0", d.Release)
+	}
+}
+
+func TestPlanBandDrawFloorTopsUpALosingDraw(t *testing.T) {
+	// Sent 1000, won nothing, may not be more than 30% down: the floor is
+	// 700 and this gift drew zero, so the top-up has to produce all of it.
+	in := band(RunningBand{Sent: 900, Pool: 10_000}, 100, 0, 0)
+	in.MaxLossBps = 3000
+	if d := planBandDraw(in); d.Release != 700 {
+		t.Fatalf("floor top-up: got %d want 700", d.Release)
+	}
+	// A sender already above the floor is left alone.
+	in.Band.Won = 800
+	if d := planBandDraw(in); d.Release != 0 {
+		t.Fatalf("above the floor: got %d want 0", d.Release)
+	}
+}
+
+func TestPlanBandDrawFundingClampBeatsTheFloor(t *testing.T) {
+	// Same 70% floor, but the platform only kept 50 coins of the sender's
+	// 1000: the promise is honoured only as far as that share reaches, and
+	// never into the receiver's or an upline's slice.
+	in := band(RunningBand{Sent: 900, Pool: 45}, 100, 5, 0)
+	in.MaxLossBps = 3000
+	if d := planBandDraw(in); d.Release != 50 {
+		t.Fatalf("funding clamp: got %d want 50", d.Release)
+	}
+	// The guard comes out of the same pool before anything is payable.
+	in.GuardBps = 200 // 2% of 1000 sent = 20 coins the platform keeps
+	if d := planBandDraw(in); d.Release != 30 {
+		t.Fatalf("guard inside the clamp: got %d want 30", d.Release)
+	}
+}
+
+func TestPlanBandDrawAccumulatesUntilThreshold(t *testing.T) {
+	in := band(RunningBand{Sent: 900, Pool: 10_000, Bank: 40, Gifts: 1}, 100, 0, 30)
+	in.AccumCoins = 100
+	d := planBandDraw(in)
+	if d.Release != 0 || d.Bank != 70 || d.Gifts != 2 {
+		t.Fatalf("below threshold: got release=%d bank=%d gifts=%d want 0/70/2", d.Release, d.Bank, d.Gifts)
+	}
+	// Crossing it pays the whole bank at once and starts over.
+	in.DrawnCoins = 60
+	d = planBandDraw(in)
+	if d.Release != 100 || d.Bank != 0 || d.Gifts != 0 {
+		t.Fatalf("at threshold: got release=%d bank=%d gifts=%d want 100/0/0", d.Release, d.Bank, d.Gifts)
+	}
+}
+
+func TestPlanBandDrawGiftCountReleasesASmallBank(t *testing.T) {
+	// The coin threshold is miles away, but the gift count is what stops a
+	// quiet sender's bank sitting there forever.
+	in := band(RunningBand{Sent: 900, Pool: 10_000, Bank: 5, Gifts: 4}, 100, 0, 1)
+	in.AccumCoins = 10_000
+	in.AccumGifts = 5
+	if d := planBandDraw(in); d.Release != 6 || d.Gifts != 0 {
+		t.Fatalf("gift-count release: got release=%d gifts=%d want 6/0", d.Release, d.Gifts)
+	}
+}
+
+func TestPlanBandDrawReleasesALeftoverBankWhenAccumulationIsTurnedOff(t *testing.T) {
+	// Accumulation was on, a bank built up, an admin switched it off: the
+	// next gift pays it rather than stranding coins the sender was owed.
+	d := planBandDraw(band(RunningBand{Sent: 1000, Pool: 10_000, Bank: 250, Gifts: 3}, 100, 0, 10))
+	if d.Release != 260 || d.Bank != 0 {
+		t.Fatalf("leftover bank: got release=%d bank=%d want 260/0", d.Release, d.Bank)
+	}
+}
+
+func TestPlanBandDrawDayCapStillBoundsTheWindow(t *testing.T) {
+	// A 7-day window may be far from its ceiling while today's cap is used
+	// up; the day cap is what has to win.
+	in := band(RunningBand{Sent: 9000, Pool: 100_000, Won: 500, TodayWon: 180}, 1000, 0, 900)
+	in.PerUserDayCoins = 200
+	if d := planBandDraw(in); d.Release != 20 {
+		t.Fatalf("day cap: got %d want 20", d.Release)
+	}
+}
+
+func TestPlanBandDrawNeverNegative(t *testing.T) {
+	// Pool already overdrawn relative to what has been paid: pays nothing,
+	// and does not claw anything back.
+	in := band(RunningBand{Sent: 1000, Pool: 10, Won: 500}, 0, 0, 100)
+	in.MaxLossBps = 9000
+	if d := planBandDraw(in); d.Release != 0 || d.Bank != 0 {
+		t.Fatalf("overdrawn: got release=%d bank=%d want 0/0", d.Release, d.Bank)
+	}
+}
+
 func TestResolveRandomRewardNoPolicyIsOff(t *testing.T) {
 	rs := &ruleSet{cat: testCatalog(), rand: map[scopeKey][]rule{}}
 	rr := rs.resolveRandomReward(20)

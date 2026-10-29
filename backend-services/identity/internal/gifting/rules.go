@@ -442,15 +442,38 @@ type ResolvedRandomReward struct {
 	PlatformGuardBps int
 	Notify           bool
 	Message          string
-	VersionID        int64
-	Sources          map[string]int64
+	// Running band; all zero means the feature is off and the draw takes
+	// the original per-gift path. See RandomRewardBody for what each does.
+	WindowDays         int
+	MaxReturnBps       int
+	MaxLossBps         int
+	AccumulateMinCoins int64
+	AccumulateMinGifts int
+	VersionID          int64
+	Sources            map[string]int64
+}
+
+// Running reports whether this scope judges a sender's gifts together over
+// a window rather than one at a time. False is the path every policy took
+// before the band existed: one draw, clamped to this gift's own platform
+// share, no extra read and no extra write.
+func (r ResolvedRandomReward) Running() bool {
+	return r.MaxReturnBps > 0 || r.MaxLossBps > 0 || r.AccumulateMinCoins > 0 || r.AccumulateMinGifts > 0
+}
+
+// Window is the band's look-back in business days, today included.
+func (r ResolvedRandomReward) Window() int {
+	if r.WindowDays < 1 {
+		return 1
+	}
+	return r.WindowDays
 }
 
 // resolveRandomReward merges field by field along the scope chain, the same
 // inheritance rule eligibility uses. With no policy in the chain, Tiers
 // stays nil and the caller must treat the feature as off for this gift.
 func (rs *ruleSet) resolveRandomReward(giftID int64) ResolvedRandomReward {
-	out := ResolvedRandomReward{MaxBps: maxRandomRewardBps, PlatformGuardBps: 2000, Notify: true, Sources: make(map[string]int64, 6)}
+	out := ResolvedRandomReward{MaxBps: maxRandomRewardBps, PlatformGuardBps: 2000, Notify: true, Sources: make(map[string]int64, 11)}
 	set := func(field string, vid int64) bool {
 		if _, done := out.Sources[field]; done {
 			return false
@@ -481,6 +504,21 @@ func (rs *ruleSet) resolveRandomReward(giftID int64) ResolvedRandomReward {
 			}
 			if b.Message != nil && set("message", ru.VersionID) {
 				out.Message = *b.Message
+			}
+			if b.WindowDays != nil && set("window_days", ru.VersionID) {
+				out.WindowDays = *b.WindowDays
+			}
+			if b.MaxReturnBps != nil && set("max_return_bps", ru.VersionID) {
+				out.MaxReturnBps = *b.MaxReturnBps
+			}
+			if b.MaxLossBps != nil && set("max_loss_bps", ru.VersionID) {
+				out.MaxLossBps = *b.MaxLossBps
+			}
+			if b.AccumulateMinCoins != nil && set("accumulate_min_coins", ru.VersionID) {
+				out.AccumulateMinCoins = *b.AccumulateMinCoins
+			}
+			if b.AccumulateMinGifts != nil && set("accumulate_min_gifts", ru.VersionID) {
+				out.AccumulateMinGifts = *b.AccumulateMinGifts
 			}
 		}
 	}

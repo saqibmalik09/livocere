@@ -147,12 +147,24 @@ type SendInput struct {
 	RandomRewardDay *RandomRewardDayUpsert
 }
 
-// RandomRewardDayUpsert is one random-reward win to add to a sender's
-// per-business-day winnings total (the per-user daily cap probe).
+// RandomRewardDayUpsert is one gift's effect on a sender's random-reward
+// day row: the win to add to their per-business-day total (the per-user
+// daily cap probe), and, when the running band is on, the sending and the
+// platform share the band measures itself against.
 type RandomRewardDayUpsert struct {
 	UserID int64
 	Day    time.Time
 	Coins  int64
+	// Band fields, all zero unless the gift's policy turns the running band
+	// on. SentCoins/PoolCoins accumulate into the day like Coins does;
+	// Bank/Gifts are a running level the newest row carries, so they
+	// replace rather than add. Track makes the row happen on a gift that
+	// paid nothing, which the band needs and the day cap alone never did.
+	SentCoins int64
+	PoolCoins int64
+	Bank      int64
+	Gifts     int
+	Track     bool
 }
 
 // WalletLedger is the shared double-entry ledger (identity store).
@@ -449,11 +461,17 @@ func (s *Store) Send(ctx context.Context, in SendInput) (SendResult, error) {
 		f.Day, int16(f.ID%32), f.TotalCoins, f.DistributableValue, f.ReceiverDiamonds, f.PlatformDiamonds, f.ShareDiamonds, f.CashbackCoins); err != nil {
 		return SendResult{}, err
 	}
-	if in.RandomRewardDay != nil && in.RandomRewardDay.Coins > 0 {
+	if rr := in.RandomRewardDay; rr != nil && (rr.Coins > 0 || rr.Track) {
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO gifting.random_reward_day (user_id, day, coins) VALUES ($1, $2, $3)
-			 ON CONFLICT (user_id, day) DO UPDATE SET coins = gifting.random_reward_day.coins + EXCLUDED.coins`,
-			in.RandomRewardDay.UserID, in.RandomRewardDay.Day, in.RandomRewardDay.Coins); err != nil {
+			`INSERT INTO gifting.random_reward_day (user_id, day, coins, sent_coins, pool_coins, bank_coins, bank_gifts)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7)
+			 ON CONFLICT (user_id, day) DO UPDATE SET
+			   coins      = gifting.random_reward_day.coins      + EXCLUDED.coins,
+			   sent_coins = gifting.random_reward_day.sent_coins + EXCLUDED.sent_coins,
+			   pool_coins = gifting.random_reward_day.pool_coins + EXCLUDED.pool_coins,
+			   bank_coins = EXCLUDED.bank_coins,
+			   bank_gifts = EXCLUDED.bank_gifts`,
+			rr.UserID, rr.Day, rr.Coins, rr.SentCoins, rr.PoolCoins, rr.Bank, rr.Gifts); err != nil {
 			return SendResult{}, err
 		}
 	}

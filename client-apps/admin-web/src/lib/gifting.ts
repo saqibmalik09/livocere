@@ -77,6 +77,16 @@ export type RandomRewardBody = {
   platform_guard_bps?: number
   notify?: boolean
   message?: string
+  /**
+   * Running band. Setting any of the four switches the scope from "every
+   * gift is its own draw" to "a sender's gifts are judged together over
+   * window_days". All unset = the original per-gift behaviour.
+   */
+  window_days?: number
+  max_return_bps?: number
+  max_loss_bps?: number
+  accumulate_min_coins?: number
+  accumulate_min_gifts?: number
 }
 
 export type PolicyVersion = {
@@ -323,6 +333,11 @@ export type RandomRewardResolved = {
   PlatformGuardBps: number
   Notify: boolean
   Message: string
+  WindowDays: number
+  MaxReturnBps: number
+  MaxLossBps: number
+  AccumulateMinCoins: number
+  AccumulateMinGifts: number
   sources: Record<string, string>
 }
 
