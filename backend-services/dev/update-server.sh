@@ -140,6 +140,8 @@ case "$DEPLOY_BRANCH" in
   zevolive)
     DEFAULT_TURN_HOST="turn.zevolive.com"
     DEFAULT_SFU_HOST="sfu.zevolive.com"
+    # Public share / App Links host (overridable later from dashboard Branding).
+    set_env "APP_WEB_URL" "https://zevolive.com"
     # Zevolive Spaces: bucket wavetechnologies (sgp1), prefix zevolive/
     # Origin: https://wavetechnologies.sgp1.digitaloceanspaces.com
     SPACES_REGION="sgp1"
