@@ -203,21 +203,61 @@ else
   fi
 fi
 
+# Apex (zevolive.com): one tiny site that redirects to admin — stops the
+# default-nginx 404 and the wrong-certificate warning on https://zevolive.com/.
+APEX_CONF=/etc/nginx/sites-available/xani-apex
+APEX_LINK=/etc/nginx/sites-enabled/xani-apex
+ADMIN_HOST="admin.${DOMAIN_BASE}"
+echo "==> apex ${DOMAIN_BASE} → https://${ADMIN_HOST}/"
+cat > "$APEX_CONF" <<NGINX
+# Managed by install-omnilive.sh — apex brand domain only.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${DOMAIN_BASE} www.${DOMAIN_BASE};
+    location /.well-known/acme-challenge/ { root /var/www/html; }
+    location / { return 301 https://${ADMIN_HOST}\$request_uri; }
+}
+NGINX
+# If a cert already exists for the apex, add (or refresh) the TLS redirect block.
+if [ -f "/etc/letsencrypt/live/${DOMAIN_BASE}/fullchain.pem" ]; then
+  cat >> "$APEX_CONF" <<NGINX
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name ${DOMAIN_BASE} www.${DOMAIN_BASE};
+    ssl_certificate     /etc/letsencrypt/live/${DOMAIN_BASE}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${DOMAIN_BASE}/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    return 301 https://${ADMIN_HOST}\$request_uri;
+}
+NGINX
+fi
+ln -sfn "$APEX_CONF" "$APEX_LINK"
+# Drop Ubuntu's default site so apex is not shadowed by a catch-all 404.
+rm -f /etc/nginx/sites-enabled/default
+if nginx -t; then
+  systemctl reload nginx
+else
+  echo "WARN: apex site written but nginx -t failed — inspect $APEX_CONF" >&2
+fi
+
 CERTBOT_BIN=""
 if command -v certbot >/dev/null 2>&1; then
   CERTBOT_BIN="certbot"
 fi
 
 echo
-echo "HTTP/TLS api + db target *.${DOMAIN_BASE}."
-echo "  1) DNS A: ${API_HOST} ${DB_HOST} admin.${DOMAIN_BASE} sfu.${DOMAIN_BASE} turn.${DOMAIN_BASE} → this droplet"
+echo "HTTP/TLS api + db + apex target *.${DOMAIN_BASE}."
+echo "  1) DNS A: ${API_HOST} ${DB_HOST} ${ADMIN_HOST} sfu.${DOMAIN_BASE} turn.${DOMAIN_BASE} ${DOMAIN_BASE} → this droplet"
 if [ -n "$CERTBOT_BIN" ]; then
-  echo "  2) TLS:  sudo ${CERTBOT_BIN} --nginx -d ${API_HOST} -d ${DB_HOST} --non-interactive --agree-tos --register-unsafely-without-email --redirect"
+  echo "  2) TLS:  sudo ${CERTBOT_BIN} --nginx -d ${API_HOST} -d ${DB_HOST} -m YOUR@EMAIL --agree-tos --redirect"
+  echo "           sudo ${CERTBOT_BIN} --nginx -d ${DOMAIN_BASE} -d www.${DOMAIN_BASE} -m YOUR@EMAIL --agree-tos --redirect"
 else
-  echo "  2) TLS:  sudo apt-get install -y certbot python3-certbot-nginx"
-  echo "           sudo certbot --nginx -d ${API_HOST} -d ${DB_HOST}"
+  echo "  2) TLS:  sudo apt-get install -y certbot python3-certbot-nginx && sudo certbot --nginx ..."
 fi
-echo "  3) Admin: sudo DOMAIN=admin.${DOMAIN_BASE} VITE_APP_NAME=Zevolive bash client-apps/admin-web/install-admin.sh"
+echo "  3) Admin: sudo DOMAIN=${ADMIN_HOST} VITE_APP_NAME=Zevolive bash client-apps/admin-web/install-admin.sh"
 echo "  4) RTC:   sudo RTC_PUBLIC_IP=139.59.72.116 RTC_TURN_HOST=turn.${DOMAIN_BASE} RTC_SFU_HOST=sfu.${DOMAIN_BASE} bash infra/rtc/deploy.sh"
 echo "  5) App:   sudo bash backend-services/dev/update-server.sh"
 echo
