@@ -1,16 +1,21 @@
-# Zevolive / omnilive.online — deploy calling (TURN + SFU) then identity
+# Zevolive / zevolive.com — deploy calling (TURN + SFU) then identity
 
 Droplet public IP: `139.59.72.116`
 
-DNS (all A → that IP):
+DNS (all A → that IP) — **`api.` is required**:
 
-- `api.omnilive.online`
-- `admin.omnilive.online`
-- `db.omnilive.online`
-- `sfu.omnilive.online`
-- `turn.omnilive.online`
+- `api.zevolive.com`
+- `admin.zevolive.com`
+- `db.zevolive.com`
+- `sfu.zevolive.com`
+- `turn.zevolive.com`
 
-## One-time on the droplet
+> Migrating from `omnilive.online`: add the A records above (especially
+> **`api.zevolive.com`** — the apex `zevolive.com` alone is not enough), then
+> run the checklist below. Nginx / RTC / `update-server.sh` rewrite the old
+> hostnames automatically.
+
+## One-time on the droplet (or domain migration)
 
 ```bash
 cd /root/Xani   # or wherever the git checkout lives
@@ -18,20 +23,21 @@ git fetch origin
 git checkout zevolive
 git pull --ff-only origin zevolive
 
-# 0) Postgres 16 + Go + identity :8081 + pgweb :5050
+# 0) Postgres 16 + Go + identity :8081 + pgweb :5050  (skip if already up)
 sudo bash backend-services/dev/deploy-server.sh
 
-# 1) nginx api + db (HTTP); then TLS
+# 1) nginx api + db (creates OR migrates omnilive.online → zevolive.com); then TLS
 sudo bash backend-services/dev/install-omnilive.sh
-sudo python3 -m certbot --nginx -d api.omnilive.online -d db.omnilive.online
+sudo python3 -m certbot --nginx -d api.zevolive.com -d db.zevolive.com
 
-# 2) admin dashboard
-sudo DOMAIN=admin.omnilive.online VITE_APP_NAME=Zevolive \
+# 2) admin dashboard (rewrites the admin site to the new host + cert)
+sudo DOMAIN=admin.zevolive.com VITE_APP_NAME=Zevolive \
   bash client-apps/admin-web/install-admin.sh
 
-# 3) Media plane (coturn + LiveKit + nginx for wss://sfu.omnilive.online)
+# 3) Media plane (coturn + LiveKit + nginx for wss://sfu.zevolive.com)
+#    Re-run refreshes hosts in /opt/xani/rtc/.env; secrets are kept.
 sudo RTC_PUBLIC_IP=139.59.72.116 \
-  RTC_TURN_HOST=turn.omnilive.online RTC_SFU_HOST=sfu.omnilive.online \
+  RTC_TURN_HOST=turn.zevolive.com RTC_SFU_HOST=sfu.zevolive.com \
   bash infra/rtc/deploy.sh
 
 # 4) Identity picks up RTC secrets + admin rebuild
@@ -42,8 +48,8 @@ sudo bash backend-services/dev/update-server.sh
 
 ```bash
 docker ps | grep xani-
-curl -fsS https://sfu.omnilive.online/
-curl -fsS https://api.omnilive.online/healthz
+curl -fsS https://sfu.zevolive.com/
+curl -fsS https://api.zevolive.com/healthz
 journalctl -u xani-identity -n 40 --no-pager
 ```
 
@@ -52,11 +58,12 @@ journalctl -u xani-identity -n 40 --no-pager
 `zevolive` carries Android + iOS + admin-web (full MaxLive clone, rebranded).
 
 - Package / bundle: `com.zevolivetech.android` (must match live Play Store for updates)
-- API: `https://api.omnilive.online`
+- API: `https://api.zevolive.com`
+- Deep links: `zevolive.com`
 - Release: `cd client-apps && .\release.bat 1.0.0`
 - Debug: `cd client-apps && .\android.bat`
 
-Create Google OAuth clients for `com.zevolivetech.android` before enabling Sign-In — do not reuse MaxLive ids.
+Create Google OAuth clients for `com.zevolivetech.android` before enabling Sign-In — do not reuse MaxLive ids. After a domain change, rebuild the app so `API_BASE_URL` / `DEEP_LINK_HOST` ship the new host.
 
 ## Media (DigitalOcean Spaces)
 

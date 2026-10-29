@@ -10,7 +10,7 @@ APP_BUNDLE_ID = com.zevolivetech.android
 
 SPLASH_MIN_MS = 900
 
-API_BASE_URL = https:$()/$()/api.omnilive.online
+API_BASE_URL = https:$()/$()/api.zevolive.com
 
 // Create Zevolive-specific iOS OAuth clients — do not reuse MaxLive ids.
 GOOGLE_IOS_CLIENT_ID =

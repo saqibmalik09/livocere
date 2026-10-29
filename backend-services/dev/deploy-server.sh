@@ -13,7 +13,7 @@
 # On the droplet:
 #   sudo bash /opt/xani/backend-services/dev/deploy-server.sh
 #
-# Zevolive (branch zevolive / omnilive.online): same script. After this, run
+# Zevolive (branch zevolive / zevolive.com): same script. After this, run
 #   sudo bash backend-services/dev/install-omnilive.sh
 # See infra/rtc/OMNILIVE.md for the full checklist (Postgres → nginx → admin → RTC).
 

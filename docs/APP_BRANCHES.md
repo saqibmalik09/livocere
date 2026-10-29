@@ -4,7 +4,7 @@
 |------------|------------------------------------------------------------------|-----------------------------------------|
 | `main`     | Everything: backend, dashboard, **app clients**                  | —                                       |
 | `maxlive`  | Backend + dashboard (`admin-web`) **only** (no app clients)      | MaxLive / smilee.online                 |
-| `zevolive` | Full clone of MaxLive stack: backend + admin-web + **Android/iOS/native** | Zevolive / omnilive.online (`139.59.72.116`) |
+| `zevolive` | Full clone of MaxLive stack: backend + admin-web + **Android/iOS/native** | Zevolive / zevolive.com (`139.59.72.116`) |
 | `omni`     | Omni-brand app (`APP_ID=app.wavetechnologies`)                   | Omni                                    |
 
 ## `maxlive` never carries app client code
@@ -31,9 +31,9 @@ iOS, native-core, release bats) and rebranded for Zevolive:
 
 | Surface | Value |
 |---------|--------|
-| DNS | `api` / `admin` / `db` / `sfu` / `turn` `.omnilive.online` → `139.59.72.116` |
+| DNS | `api` / `admin` / `db` / `sfu` / `turn` `.zevolive.com` → `139.59.72.116` |
 | Package / bundle | `com.zevolivetech.android` (live Play listing) |
-| API | `https://api.omnilive.online` |
+| API | `https://api.zevolive.com` |
 | Server checklist | `infra/rtc/OMNILIVE.md` |
 | Nginx (api+db) | `backend-services/dev/install-omnilive.sh` |
 

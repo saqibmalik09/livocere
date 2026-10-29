@@ -4,7 +4,7 @@
 |--------|----------|----------|
 | `main` | backend + dashboard + **app clients** | that branch’s `gradle.properties` |
 | `maxlive` | backend (`backend-services/`) + dashboard (`client-apps/admin-web/`) **only** | — |
-| `zevolive` | full MaxLive clone: backend + admin-web + Android/iOS/native (Zevolive / omnilive.online) | `com.zevolivetech.android` |
+| `zevolive` | full MaxLive clone: backend + admin-web + Android/iOS/native (Zevolive / zevolive.com) | `com.zevolivetech.android` |
 | `omni` | Omni-brand app | `app.wavetechnologies` |
 
 ## `maxlive` must never receive app client code
@@ -13,7 +13,7 @@ Security: the servers that pull `maxlive` must not get Android / iOS / native-co
 
 ## `zevolive` is a full product branch
 
-Created from `maxlive` then given the MaxLive app client tree, rebranded for Zevolive (`online.omnilive.app`, `api.omnilive.online`). App + web + iOS + Android **are** expected on this branch. Deploy checklist: `infra/rtc/OMNILIVE.md`. Nginx: `backend-services/dev/install-omnilive.sh`.
+Created from `maxlive` then given the MaxLive app client tree, rebranded for Zevolive (`com.zevolivetech.android`, `api.zevolive.com`). App + web + iOS + Android **are** expected on this branch. Deploy checklist: `infra/rtc/OMNILIVE.md`. Nginx: `backend-services/dev/install-omnilive.sh`.
 
 ## Do not on a cross-brand merge (`main` ↔ `omni` ↔ `zevolive`)
 

@@ -128,8 +128,8 @@ set_env "AUTH_ACCESS_TTL" "72h"
 
 # ─── media: storage, public prefix, processing ───────────────────────────────
 # MaxLive (smilee): DigitalOcean Spaces under the shared `xani/` prefix.
-# Zevolive (omnilive): local disk served by nginx at /media until a dedicated
-# bucket is configured — do not force MaxLive Spaces keys onto this brand.
+# Zevolive (zevolive.com): Spaces under the zevolive/ prefix — do not force
+# MaxLive Spaces keys onto this brand.
 MEDIA_ROOT="/var/lib/xani/media"
 MEDIA_WORK="/var/lib/xani/media-work"
 NGINX_SITE="/etc/nginx/sites-available/xani-identity"
@@ -138,8 +138,8 @@ API_DOMAIN="$(grep -m1 -oE 'server_name[[:space:]]+[^; ]+' "$NGINX_SITE" 2>/dev/
 DEPLOY_BRANCH="$(git -C "$GIT_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)"
 case "$DEPLOY_BRANCH" in
   zevolive)
-    DEFAULT_TURN_HOST="turn.omnilive.online"
-    DEFAULT_SFU_HOST="sfu.omnilive.online"
+    DEFAULT_TURN_HOST="turn.zevolive.com"
+    DEFAULT_SFU_HOST="sfu.zevolive.com"
     # Zevolive Spaces: bucket wavetechnologies (sgp1), prefix zevolive/
     # Origin: https://wavetechnologies.sgp1.digitaloceanspaces.com
     SPACES_REGION="sgp1"
@@ -196,6 +196,11 @@ if [ -s "$RTC_ENV" ]; then
   echo "==> wiring RTC from ${RTC_ENV} (branch=${DEPLOY_BRANCH})"
   # shellcheck disable=SC1090
   set -a; . "$RTC_ENV"; set +a
+  # Domain migration: if the RTC env still holds a retired hostname
+  # (omnilive.online), fall through to this branch's defaults so a plain
+  # update-server.sh picks up zevolive.com without a hand edit.
+  case "${RTC_TURN_HOST:-}" in *omnilive.online*) RTC_TURN_HOST="$DEFAULT_TURN_HOST" ;; esac
+  case "${RTC_SFU_HOST:-}" in *omnilive.online*) RTC_SFU_HOST="$DEFAULT_SFU_HOST" ;; esac
   set_env "RTC_TURN_HOST" "${RTC_TURN_HOST:-$DEFAULT_TURN_HOST}"
   set_env "RTC_TURN_SECRET" "${RTC_TURN_SECRET}"
   set_env "RTC_TURN_TLS_PORT" "5349"

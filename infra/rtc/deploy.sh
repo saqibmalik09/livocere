@@ -3,9 +3,9 @@
 #
 # Smilee (maxlive):
 #   TURN  → turn.smilee.online   SFU → sfu.smilee.online   IP 168.144.65.62
-# Zevolive (zevolive branch / omnilive.online):
+# Zevolive (zevolive branch / zevolive.com):
 #   sudo RTC_PUBLIC_IP=139.59.72.116 \
-#     RTC_TURN_HOST=turn.omnilive.online RTC_SFU_HOST=sfu.omnilive.online \
+#     RTC_TURN_HOST=turn.zevolive.com RTC_SFU_HOST=sfu.zevolive.com \
 #     bash infra/rtc/deploy.sh
 #
 # First time OR after every pull:
@@ -33,8 +33,8 @@ DEPLOY_BRANCH="$(git -C "$GIT_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || e
 case "$DEPLOY_BRANCH" in
   zevolive)
     DEFAULT_PUBLIC_IP="139.59.72.116"
-    DEFAULT_TURN_HOST="turn.omnilive.online"
-    DEFAULT_SFU_HOST="sfu.omnilive.online"
+    DEFAULT_TURN_HOST="turn.zevolive.com"
+    DEFAULT_SFU_HOST="sfu.zevolive.com"
     ;;
   *)
     DEFAULT_PUBLIC_IP="168.144.65.62"
@@ -79,7 +79,19 @@ rsync -a --delete \
   --exclude '*.pem' \
   "$SCRIPT_DIR/" "$RTC_LIVE/"
 
-# ─── 3) secrets (generate once, never overwrite) ─────────────────────────────
+# ─── 3) secrets (generate once; hostnames refresh on every run) ──────────────
+# Secrets stay put so TURN/SFU credentials never rotate under clients. Host /
+# IP / TLS dir keys are rewritten so a domain migration (omnilive.online →
+# zevolive.com) takes effect on the next deploy without hand-editing .env.
+set_rtc_env() {
+  local key="$1" val="$2"
+  if grep -qE "^${key}=" "$ENV_FILE" 2>/dev/null; then
+    sed -i "s|^${key}=.*|${key}=${val}|" "$ENV_FILE"
+  else
+    printf '%s=%s\n' "$key" "$val" >> "$ENV_FILE"
+  fi
+}
+
 umask 077
 if [ ! -s "$ENV_FILE" ]; then
   echo "==> writing ${ENV_FILE} (first run)"
@@ -95,11 +107,22 @@ RTC_HLS_DIR=${HLS_DIR}
 EOF
   chmod 600 "$ENV_FILE"
 else
-  echo "==> keeping existing ${ENV_FILE}"
+  echo "==> refreshing hosts in ${ENV_FILE} (secrets kept)"
+  set_rtc_env RTC_PUBLIC_IP "$PUBLIC_IP"
+  set_rtc_env RTC_TURN_HOST "$TURN_HOST"
+  set_rtc_env RTC_SFU_HOST "$SFU_HOST"
+  set_rtc_env RTC_TLS_DIR "$TLS_DIR"
+  set_rtc_env RTC_HLS_DIR "$HLS_DIR"
 fi
 
 # shellcheck disable=SC1090
 set -a; . "$ENV_FILE"; set +a
+# Prefer the hosts this run was asked for (branch defaults / env overrides)
+# over whatever older values the file still held mid-migration.
+TURN_HOST="${RTC_TURN_HOST:-$TURN_HOST}"
+SFU_HOST="${RTC_SFU_HOST:-$SFU_HOST}"
+PUBLIC_IP="${RTC_PUBLIC_IP:-$PUBLIC_IP}"
+TLS_DIR="/etc/letsencrypt/live/${TURN_HOST}"
 
 # ─── 4) Docker ───────────────────────────────────────────────────────────────
 if ! command -v docker >/dev/null 2>&1; then
