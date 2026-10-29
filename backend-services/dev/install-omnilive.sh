@@ -203,30 +203,35 @@ else
   fi
 fi
 
-# Apex (zevolive.com): one tiny site that redirects to admin — stops the
-# default-nginx 404 and the wrong-certificate warning on https://zevolive.com/.
+# Apex (zevolive.com): redirect to admin. www is optional — only named in
+# server_name when its A record exists (otherwise certbot NXDOMAIN fails).
 APEX_CONF=/etc/nginx/sites-available/xani-apex
 APEX_LINK=/etc/nginx/sites-enabled/xani-apex
 ADMIN_HOST="admin.${DOMAIN_BASE}"
-echo "==> apex ${DOMAIN_BASE} → https://${ADMIN_HOST}/"
+TURN_HOST="turn.${DOMAIN_BASE}"
+APEX_NAMES="${DOMAIN_BASE}"
+if getent hosts "www.${DOMAIN_BASE}" >/dev/null 2>&1; then
+  APEX_NAMES="${DOMAIN_BASE} www.${DOMAIN_BASE}"
+fi
+echo "==> apex ${APEX_NAMES} → https://${ADMIN_HOST}/"
 cat > "$APEX_CONF" <<NGINX
 # Managed by install-omnilive.sh — apex brand domain only.
 server {
     listen 80;
     listen [::]:80;
-    server_name ${DOMAIN_BASE} www.${DOMAIN_BASE};
+    server_name ${APEX_NAMES};
     location /.well-known/acme-challenge/ { root /var/www/html; }
     location / { return 301 https://${ADMIN_HOST}\$request_uri; }
 }
 NGINX
-# If a cert already exists for the apex, add (or refresh) the TLS redirect block.
 if [ -f "/etc/letsencrypt/live/${DOMAIN_BASE}/fullchain.pem" ]; then
   cat >> "$APEX_CONF" <<NGINX
 
 server {
-    listen 443 ssl http2;
-    listen [::]:443 ssl http2;
-    server_name ${DOMAIN_BASE} www.${DOMAIN_BASE};
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name ${APEX_NAMES};
     ssl_certificate     /etc/letsencrypt/live/${DOMAIN_BASE}/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/${DOMAIN_BASE}/privkey.pem;
     ssl_protocols       TLSv1.2 TLSv1.3;
@@ -235,12 +240,58 @@ server {
 NGINX
 fi
 ln -sfn "$APEX_CONF" "$APEX_LINK"
-# Drop Ubuntu's default site so apex is not shadowed by a catch-all 404.
+
+# turn.* is UDP/TCP coturn (3478/5349), NOT a website. Without a stub on
+# :80/:443, nginx's default SSL site (often admin) answers https://turn.…
+# and the dashboard appears on the wrong hostname.
+TURN_CONF=/etc/nginx/sites-available/xani-turn-stub
+echo "==> turn stub ${TURN_HOST} (no dashboard — coturn owns 3478/5349)"
+cat > "$TURN_CONF" <<NGINX
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${TURN_HOST};
+    location /.well-known/acme-challenge/ { root /var/www/html; }
+    location / { return 404 'turn is not a website — use admin.${DOMAIN_BASE}\n'; }
+}
+NGINX
+if [ -f "/etc/letsencrypt/live/${TURN_HOST}/fullchain.pem" ]; then
+  cat >> "$TURN_CONF" <<NGINX
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name ${TURN_HOST};
+    ssl_certificate     /etc/letsencrypt/live/${TURN_HOST}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${TURN_HOST}/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    return 404 'turn is not a website — use admin.${DOMAIN_BASE}\n';
+}
+NGINX
+elif [ -f "/etc/letsencrypt/live/${DOMAIN_BASE}/fullchain.pem" ]; then
+  # Temporary: use apex cert so SNI for turn.* is not answered by admin.
+  cat >> "$TURN_CONF" <<NGINX
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name ${TURN_HOST};
+    ssl_certificate     /etc/letsencrypt/live/${DOMAIN_BASE}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${DOMAIN_BASE}/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    return 404 'turn is not a website — use admin.${DOMAIN_BASE}\n';
+}
+NGINX
+fi
+ln -sfn "$TURN_CONF" /etc/nginx/sites-enabled/xani-turn-stub
+
 rm -f /etc/nginx/sites-enabled/default
 if nginx -t; then
   systemctl reload nginx
 else
-  echo "WARN: apex site written but nginx -t failed — inspect $APEX_CONF" >&2
+  echo "WARN: apex/turn stub written but nginx -t failed" >&2
 fi
 
 CERTBOT_BIN=""
