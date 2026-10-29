@@ -25,6 +25,11 @@ var ErrCooldown = errors.New("store: cooldown active")
 type Profile struct {
 	UserID            int64
 	Username          string
+	// Country / CountryID: the display pair kept in sync on every write.
+	// Country is the fast-path CHAR(2) the login/geo check reads without a
+	// join; CountryID is the FK into [Country] (id, flag, name) for display.
+	Country           string
+	CountryID         int16
 	FullName          string
 	Email             string
 	EmailVerified     bool
@@ -64,7 +69,7 @@ func scanProfile(row rowScanner) (Profile, error) {
 	var p Profile
 	var birthday *time.Time
 	var changedAt *time.Time
-	err := row.Scan(&p.UserID, &p.Username, &p.FullName, &p.Email, &p.EmailVerified,
+	err := row.Scan(&p.UserID, &p.Username, &p.Country, &p.CountryID, &p.FullName, &p.Email, &p.EmailVerified,
 		&p.Bio, &p.Status, &p.Location, &p.AvatarURL, &birthday, &p.Gender, &p.Rev,
 		&changedAt, &p.Coins, &p.Diamonds, &p.Beans, &p.WalletRev, &p.CreatedAt,
 		&p.FollowerCount, &p.FollowingCount, &p.ProfileViews, &p.SentCoins, &p.ReceivedCoins)
@@ -88,7 +93,8 @@ func scanProfile(row rowScanner) (Profile, error) {
 // zeros instead of failing — reads never write.
 func (s *Store) GetProfile(ctx context.Context, userID int64) (Profile, error) {
 	return scanProfile(s.pool.QueryRow(ctx,
-		`SELECT u.id, u.username, coalesce(p.full_name,''), coalesce(u.email::text,''),
+		`SELECT u.id, u.username, coalesce(u.country,''), coalesce(u.country_id,0),
+		        coalesce(p.full_name,''), coalesce(u.email::text,''),
 		        u.email_verified_at IS NOT NULL, coalesce(p.bio,''), coalesce(p.status,''),
 		        coalesce(p.location,''), coalesce(p.avatar_url,''), p.birthday,
 		        coalesce(p.gender,0), coalesce(p.rev,1), u.username_changed_at, `+profileTail+`
@@ -107,12 +113,18 @@ type ProfilePatch struct {
 	Status   *string
 	Location *string
 	Gender   *int16
+	// Country / CountryID: set together by the caller (resolved from the
+	// client's chosen id against [RefData] before this patch is built), or
+	// both nil. Writing one without the other would let the fast-path column
+	// and the display FK drift apart — see migration 00002's design note.
+	Country   *string
+	CountryID *int16
 }
 
 // Empty reports whether the patch would change nothing.
 func (p ProfilePatch) Empty() bool {
 	return p.FullName == nil && p.Bio == nil && p.Status == nil &&
-		p.Location == nil && p.Gender == nil
+		p.Location == nil && p.Gender == nil && p.CountryID == nil
 }
 
 // UpdateProfile applies a partial write and returns the fresh row — one round
@@ -131,15 +143,29 @@ func (s *Store) UpdateProfile(ctx context.Context, userID int64, patch ProfilePa
 		         updated_at = now()
 		     WHERE user_id = $1
 		     RETURNING user_id, full_name, bio, status, location, avatar_url, birthday, gender, rev
+		 ),
+		 uu AS (
+		     -- country and country_id move together: the fast-path column the
+		     -- login/geo check reads, and the FK the display join uses. Either
+		     -- both change or neither does (see ProfilePatch's comment).
+		     UPDATE users SET
+		         country    = coalesce($7::char(2), country),
+		         country_id = coalesce($8::smallint, country_id),
+		         updated_at = now()
+		     WHERE id = $1
+		     RETURNING id, coalesce(country,'') AS country, coalesce(country_id,0) AS country_id
 		 )
-		 SELECT u.id, u.username, coalesce(up.full_name,''), coalesce(u.email::text,''),
+		 SELECT uu.id, u.username, uu.country, uu.country_id,
+		        coalesce(up.full_name,''), coalesce(u.email::text,''),
 		        u.email_verified_at IS NOT NULL, coalesce(up.bio,''), coalesce(up.status,''),
 		        coalesce(up.location,''), coalesce(up.avatar_url,''), up.birthday,
 		        up.gender, up.rev, u.username_changed_at, `+profileTail+`
 		 FROM up
+		 JOIN uu ON uu.id = up.user_id
 		 JOIN users u ON u.id = up.user_id
 		 LEFT JOIN wallets w ON w.user_id = up.user_id`,
-		userID, patch.FullName, patch.Bio, patch.Status, patch.Location, patch.Gender))
+		userID, patch.FullName, patch.Bio, patch.Status, patch.Location, patch.Gender,
+		patch.Country, patch.CountryID))
 }
 
 // NextAvatarRev claims the folder number for a new picture before a byte is
@@ -177,7 +203,8 @@ func (s *Store) SetAvatar(ctx context.Context, userID int64, key string) (Profil
 		     WHERE user_id = $1
 		     RETURNING user_id, full_name, bio, status, location, avatar_url, birthday, gender, rev
 		 )
-		 SELECT u.id, u.username, coalesce(up.full_name,''), coalesce(u.email::text,''),
+		 SELECT u.id, u.username, coalesce(u.country,''), coalesce(u.country_id,0),
+		        coalesce(up.full_name,''), coalesce(u.email::text,''),
 		        u.email_verified_at IS NOT NULL, coalesce(up.bio,''), coalesce(up.status,''),
 		        coalesce(up.location,''), coalesce(up.avatar_url,''), up.birthday,
 		        up.gender, up.rev, u.username_changed_at, `+profileTail+`

@@ -1,10 +1,22 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState, type CSSProperties, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { get, post } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
+import { useCountries, type Country } from './PaymentMethods'
 import { Button } from '../ui/Button'
 import { Card, Field } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
+
+const selectStyle: CSSProperties = {
+  height: 'var(--field-h)',
+  width: '100%',
+  borderRadius: 'var(--radius-sm)',
+  border: '1px solid var(--line)',
+  padding: '0 12px',
+  background: 'var(--surface)',
+  color: 'var(--ink)',
+  fontSize: 14,
+}
 
 type Detail = {
   id: string
@@ -18,6 +30,10 @@ type Detail = {
   location: string
   birthday?: string
   gender: number
+  /** 0 = never set. */
+  country_id: number
+  iso2: string
+  country: string
   coins: number
   diamonds: number
   beans: number
@@ -41,6 +57,11 @@ export function UserDetailPage() {
   const [passBusy, setPassBusy] = useState(false)
   const [passOk, setPassOk] = useState('')
   const [passErr, setPassErr] = useState('')
+  const [countryId, setCountryId] = useState(0)
+  const [countryBusy, setCountryBusy] = useState(false)
+  const [countryOk, setCountryOk] = useState('')
+  const [countryErr, setCountryErr] = useState('')
+  const countries = useCountries()
 
   const load = async () => {
     if (!id) return
@@ -70,6 +91,10 @@ export function UserDetailPage() {
     }
   }, [id])
 
+  useEffect(() => {
+    if (data) setCountryId(data.country_id || 0)
+  }, [data])
+
   async function savePassword(e: FormEvent) {
     e.preventDefault()
     if (!data || !can('admin.manage_users')) return
@@ -88,6 +113,22 @@ export function UserDetailPage() {
     setPassNext('')
     setPassConfirm('')
     setPassOk(data.password_login_active ? 'Password changed. Sessions signed out.' : 'Password set.')
+    await load()
+  }
+
+  async function saveCountry(e: FormEvent) {
+    e.preventDefault()
+    if (!data || !can('admin.manage_users')) return
+    setCountryBusy(true)
+    setCountryErr('')
+    setCountryOk('')
+    const r = await post(`/v1/admin/users/${data.id}/country`, { country_id: countryId })
+    setCountryBusy(false)
+    if (!r.ok) {
+      setCountryErr(r.message)
+      return
+    }
+    setCountryOk('Country updated.')
     await load()
   }
 
@@ -185,6 +226,8 @@ export function UserDetailPage() {
           <dd style={{ margin: 0 }}>{data.status || '—'}</dd>
           <dt className="muted">Location</dt>
           <dd style={{ margin: 0 }}>{data.location || '—'}</dd>
+          <dt className="muted">Country</dt>
+          <dd style={{ margin: 0 }}>{data.country ? `${data.country} (${data.iso2})` : '—'}</dd>
           <dt className="muted">Birthday</dt>
           <dd style={{ margin: 0 }}>{data.birthday || '—'}</dd>
           <dt className="muted">Bio</dt>
@@ -255,6 +298,35 @@ export function UserDetailPage() {
             />
             <Button type="submit" size="sm" loading={passBusy} disabled={passNext.length < 8 || passNext !== passConfirm}>
               {data.password_login_active ? 'Change password' : 'Set password'}
+            </Button>
+          </form>
+        </Card>
+      ) : null}
+
+      {can('admin.manage_users') ? (
+        <Card title="Change country">
+          {countryOk ? <div className="ok-banner">{countryOk}</div> : null}
+          {countryErr ? <div className="err-banner">{countryErr}</div> : null}
+          <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
+            Sets the region this account shows and is geo-checked against.
+          </p>
+          <form
+            onSubmit={(e) => void saveCountry(e)}
+            style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 420 }}
+          >
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Country</span>
+              <select value={countryId || ''} onChange={(e) => setCountryId(Number(e.target.value) || 0)} style={selectStyle}>
+                <option value="">Not set</option>
+                {countries.map((c: Country) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.iso2})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button type="submit" size="sm" loading={countryBusy} disabled={countryId === (data.country_id || 0)}>
+              Save
             </Button>
           </form>
         </Card>

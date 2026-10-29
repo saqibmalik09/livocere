@@ -76,6 +76,11 @@ func (h *handlers) adminUserGet(w http.ResponseWriter, r *http.Request, _ princi
 		httpx.WriteError(w, err)
 		return
 	}
+	if detail.CountryID != 0 {
+		if c, ok := h.svc.RefData().CountryByID(detail.CountryID); ok {
+			detail.CountryISO2, detail.Country = c.ISO2, c.Name
+		}
+	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", detail)
 }
 
@@ -126,6 +131,43 @@ func (h *handlers) adminUserSetUsername(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, "Username updated.", map[string]any{"profile": view})
+}
+
+// adminUserSetCountry: POST /v1/admin/users/{id}/country — sets a target
+// account's region from the search/accounts page. Writes the same
+// country+country_id pair the self-service path does (see
+// [store.Store.SetUserCountry]); 0 clears it.
+func (h *handlers) adminUserSetCountry(w http.ResponseWriter, r *http.Request, _ principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		CountryID int16 `json:"country_id"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	iso2 := ""
+	countryName := ""
+	if req.CountryID != 0 {
+		c, ok := h.svc.RefData().CountryByID(req.CountryID)
+		if !ok {
+			httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_country", "That country is not recognized."))
+			return
+		}
+		iso2, countryName = c.ISO2, c.Name
+	}
+	view, err := h.profile.AdminSetCountry(r.Context(), id, req.CountryID, iso2)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Country updated.", map[string]any{
+		"profile": view, "country_id": req.CountryID, "country": countryName, "iso2": iso2,
+	})
 }
 
 // ─── gift categories ─────────────────────────────────────────────────────────

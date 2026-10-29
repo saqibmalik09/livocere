@@ -456,6 +456,7 @@ fun ProfileScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
                 passwordLoginActive = Xani.session.lastKnownUser?.passwordLoginActive == true,
+                regionName = Xani.session.lastKnownUser?.country?.name.orEmpty(),
                 onAction = { action ->
                     when (action) {
                         // Signing out may land on another saved account, so leave
@@ -477,6 +478,7 @@ fun ProfileScreen(
                         "terms" -> route = ProfileRoute.Terms
                         "find_friends" -> route = ProfileRoute.FindFriends
                         "language" -> route = ProfileRoute.Language
+                        "region" -> route = ProfileRoute.Region
                         "switch" -> {
                             route = ProfileRoute.Home
                             accountSheet = true
@@ -489,6 +491,10 @@ fun ProfileScreen(
                 onBack = { route = ProfileRoute.Settings },
             )
             ProfileRoute.Language -> LanguageScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Settings },
+            )
+            ProfileRoute.Region -> RegionScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Settings },
             )

@@ -39,18 +39,36 @@ func (h *handlers) profileUpdate(w http.ResponseWriter, r *http.Request, p princ
 		Status   *string `json:"status"`
 		Location *string `json:"location"`
 		Gender   *string `json:"gender"`
+		// Country: ISO2 ("BD"), the shape every client already carries
+		// (dial-code pickers, flags). "" clears the region; absent leaves it.
+		Country *string `json:"country"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	view, err := h.profile.Update(r.Context(), p.UserID, profile.UpdateInput{
+	in := profile.UpdateInput{
 		FullName: req.FullName,
 		Bio:      req.Bio,
 		Status:   req.Status,
 		Location: req.Location,
 		Gender:   req.Gender,
-	})
+	}
+	// Resolved here, not in the profile package: this layer owns the
+	// reference-data cache.
+	if req.Country != nil {
+		iso2 := strings.ToUpper(strings.TrimSpace(*req.Country))
+		if iso2 == "" {
+			zero := int16(0)
+			in.Country, in.CountryID = req.Country, &zero
+		} else if c, ok := h.svc.RefData().CountryByISO2(iso2); ok {
+			in.Country, in.CountryID = &c.ISO2, &c.ID
+		} else {
+			httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_country", "That country is not recognized."))
+			return
+		}
+	}
+	view, err := h.profile.Update(r.Context(), p.UserID, in)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return

@@ -10,6 +10,16 @@ data class DialCountry(
     val dial: String,
 ) {
     val label: String get() = "+$dial"
+
+    /** ISO2 → regional-indicator flag glyph. Same technique as LiveDirectory's flagOf. */
+    val flag: String get() {
+        val sb = StringBuilder()
+        for (c in iso) {
+            if (c !in 'A'..'Z') return "🌍"
+            sb.appendCodePoint(0x1F1E6 + (c - 'A'))
+        }
+        return sb.toString()
+    }
 }
 
 object DialCountries {
@@ -87,6 +97,7 @@ AD 376
 AO 244
 AI 1
 AG 1
+AQ 672
 AR 54
 AM 374
 AW 297
@@ -110,6 +121,7 @@ BW 267
 BR 55
 IO 246
 VG 1
+BV 47
 BN 673
 BG 359
 BF 226
@@ -155,6 +167,7 @@ FJ 679
 FI 358
 FR 33
 GF 594
+GS 500
 PF 689
 GA 241
 GM 220
@@ -172,6 +185,7 @@ GG 44
 GN 224
 GW 245
 GY 592
+HM 672
 HT 509
 HN 504
 HK 852
@@ -237,6 +251,7 @@ NE 227
 NG 234
 NU 683
 NF 672
+PN 64
 KP 850
 MK 389
 MP 1
@@ -286,6 +301,7 @@ PM 508
 VC 1
 SD 249
 SR 597
+SJ 47
 SE 46
 CH 41
 SY 963
@@ -295,6 +311,7 @@ TZ 255
 TH 66
 TL 670
 TG 228
+TF 262
 TK 690
 TO 676
 TT 1
@@ -304,6 +321,7 @@ TM 993
 TC 1
 TV 688
 UG 256
+UM 1
 UA 380
 AE 971
 GB 44

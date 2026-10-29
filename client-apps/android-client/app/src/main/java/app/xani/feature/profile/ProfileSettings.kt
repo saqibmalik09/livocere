@@ -37,6 +37,8 @@ internal fun ProfileSettingsScreen(
     onBack: () -> Unit,
     onAction: (String) -> Unit,
     passwordLoginActive: Boolean = false,
+    /** Current region's display name, e.g. "Bangladesh"; "" shows no trailing label. */
+    regionName: String = "",
 ) {
     BackHandler(onBack = onBack)
     val passwordLabel = if (passwordLoginActive) {
@@ -103,9 +105,11 @@ internal fun ProfileSettingsScreen(
                 items = listOf(
                     copy.t(Copy.ProfileDisplay) to "display",
                     copy.t(Copy.ProfileLanguage) to "language",
+                    copy.t(Copy.ProfileRegion) to "region",
                     copy.t(Copy.ProfileTranslation) to "translation",
                 ),
                 onAction = onAction,
+                regionName = regionName,
             )
             SettingsGroup(
                 title = copy.t(Copy.ProfileNotifications),
@@ -159,6 +163,7 @@ private fun SettingsGroup(
     title: String,
     items: List<Pair<String, String>>,
     onAction: (String) -> Unit,
+    regionName: String = "",
 ) {
     XaniText(
         title.uppercase(),
@@ -186,6 +191,15 @@ private fun SettingsGroup(
                 if (key == "language") {
                     XaniText(
                         AppLang.label(lang),
+                        Type.Caption,
+                        color = Color(0xFFAAAAAA),
+                        fontSizeOverride = 13f,
+                        modifier = Modifier.padding(end = rdp(8)),
+                    )
+                }
+                if (key == "region" && regionName.isNotEmpty()) {
+                    XaniText(
+                        regionName,
                         Type.Caption,
                         color = Color(0xFFAAAAAA),
                         fontSizeOverride = 13f,

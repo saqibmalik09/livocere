@@ -25,6 +25,11 @@ type AdminUserDetail struct {
 	AdminUserRow
 	Email               string         `json:"email"`
 	EmailVerified       bool           `json:"email_verified"`
+	// CountryID / CountryISO2 / Country: the account's region, resolved for
+	// display. CountryID is 0 and the other two are "" when never set.
+	CountryID           int16          `json:"country_id"`
+	CountryISO2         string         `json:"iso2"`
+	Country             string         `json:"country"`
 	Bio                 string         `json:"bio"`
 	Status              string         `json:"status"`
 	Location            string         `json:"location"`
@@ -125,7 +130,8 @@ func (s *Store) GetAdminUserDetail(ctx context.Context, userID int64) (AdminUser
 			ID: p.UserID, Username: p.Username, FullName: p.FullName, AvatarURL: p.AvatarURL,
 			Coins: p.Coins, Diamonds: p.Diamonds, CreatedAt: p.CreatedAt,
 		},
-		Email: p.Email, EmailVerified: p.EmailVerified, Bio: p.Bio, Status: p.Status,
+		Email: p.Email, EmailVerified: p.EmailVerified, CountryID: p.CountryID,
+		Bio: p.Bio, Status: p.Status,
 		Location: p.Location, Birthday: p.Birthday, Gender: p.Gender, Beans: p.Beans,
 		FollowerCount: p.FollowerCount, FollowingCount: p.FollowingCount, ProfileViews: p.ProfileViews,
 	}
@@ -157,6 +163,23 @@ func (s *Store) GetAdminUserDetail(ctx context.Context, userID int64) (AdminUser
 		return AdminUserDetail{}, err
 	}
 	return d, nil
+}
+
+// SetUserCountry is the admin-console write for a target account's region.
+// Writes country (the CHAR(2) fast path every login/geo check reads) and
+// country_id (the display FK) together, same as the self-service path in
+// [Store.UpdateProfile] — the two must never drift apart.
+func (s *Store) SetUserCountry(ctx context.Context, userID int64, countryID int16, iso2 string) error {
+	ct, err := s.pool.Exec(ctx,
+		`UPDATE users SET country = $2, country_id = $3, updated_at = now() WHERE id = $1`,
+		userID, iso2, countryID)
+	if err != nil {
+		return err
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // SetUserGhost flips the console-granted ghost flag (00063_ghost_mode.sql).

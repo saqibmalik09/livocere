@@ -33,6 +33,9 @@ data class Balance(
 data class ProfileData(
     val id: Long = 0,
     val username: String = "",
+    /** ISO2 of the account's region; "" when never set. */
+    val country: String = "",
+    val countryId: Int = 0,
     val fullName: String = "",
     val email: String = "",
     val emailVerified: Boolean = false,
@@ -67,6 +70,8 @@ data class ProfileData(
         "receiver_level" to receiverLevel?.toJson(),
         "id" to id.toString(),
         "username" to username,
+        "country" to country,
+        "country_id" to countryId,
         "full_name" to fullName,
         "email" to email,
         "email_verified" to emailVerified,
@@ -91,6 +96,8 @@ data class ProfileData(
         fun from(json: JSONObject) = ProfileData(
             id = json.id("id"),
             username = json.str("username"),
+            country = json.str("country"),
+            countryId = json.int("country_id"),
             fullName = json.str("full_name"),
             email = json.str("email"),
             emailVerified = json.bool("email_verified"),
@@ -154,6 +161,8 @@ class ProfileApi internal constructor(private val api: ApiClient) {
         status: String? = null,
         location: String? = null,
         gender: String? = null,
+        /** ISO2 from [app.xani.feature.auth.help.DialCountries], e.g. "BD". Not sent when null; "" clears it. */
+        country: String? = null,
     ): ApiResponse<ProfileData> = api.post(
         "/v1/profile/update",
         jsonOf(
@@ -162,6 +171,7 @@ class ProfileApi internal constructor(private val api: ApiClient) {
             "status" to status,
             "location" to location,
             "gender" to gender,
+            "country" to country,
         ),
         authenticated = true,
     ) { data -> ProfileData.from(data.obj("profile") ?: JSONObject()) }

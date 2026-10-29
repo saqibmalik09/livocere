@@ -962,6 +962,8 @@ class Copy(private val lang: String) {
         const val ProfileContentDisplay = "profile.content_display"
         const val ProfileDisplay = "profile.display"
         const val ProfileLanguage = "profile.language"
+        const val ProfileRegion = "profile.region"
+        const val ProfileRegionSearch = "profile.region_search"
         const val ProfileTranslation = "profile.translation"
         const val ProfileNotifications = "profile.notifications"
         const val NotifyMessages = "notify.messages"
@@ -2481,6 +2483,8 @@ private val En = mapOf(
     Copy.ProfileContentDisplay to "Content & Display",
     Copy.ProfileDisplay to "Display",
     Copy.ProfileLanguage to "Language",
+    Copy.ProfileRegion to "Region",
+    Copy.ProfileRegionSearch to "Search countries",
     Copy.ProfileTranslation to "Translation",
     Copy.ProfileNotifications to "Notifications",
     Copy.NotifyMessages to "Messages",

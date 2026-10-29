@@ -148,9 +148,14 @@ type BalanceView struct {
 
 // View is the whole profile screen in one object.
 type View struct {
-	ID            string `json:"id"` // int64 as string: JS loses precision past 2^53
-	Username      string `json:"username"`
-	FullName      string `json:"full_name"`
+	ID       string `json:"id"` // int64 as string: JS loses precision past 2^53
+	Username string `json:"username"`
+	// CountryID / Country: the account's region. Country is the ISO2 code;
+	// the client resolves the name/flag itself from the same list it picked
+	// from. CountryID 0 / Country "" means never set.
+	CountryID int16  `json:"country_id"`
+	Country   string `json:"country"`
+	FullName  string `json:"full_name"`
 	Email         string `json:"email"`
 	EmailVerified bool   `json:"email_verified"`
 	// FaceVerified: the account passed face verification (the ID check badge).
@@ -203,6 +208,11 @@ type UpdateInput struct {
 	Status   *string
 	Location *string
 	Gender   *string
+	// CountryID / Country: both already resolved and validated against
+	// [refdata] by the handler (it has the reference-data cache; this layer
+	// does not), or both nil. See [patchOf].
+	CountryID *int16
+	Country   *string
 }
 
 // EntryInput is one wallet movement. Ref is the idempotency key: the same ref
@@ -477,6 +487,21 @@ func (s *Service) AdminRename(ctx context.Context, targetUserID int64, raw strin
 	return s.commit(targetUserID, s.viewOf(ctx, p)), nil
 }
 
+// AdminSetCountry sets a target account's region from the console. Same
+// store write and cache/live-publish shape as [Service.AdminRename] —
+// countryID 0 clears the region.
+func (s *Service) AdminSetCountry(ctx context.Context, targetUserID int64, countryID int16, iso2 string) (View, error) {
+	if err := s.store.SetUserCountry(ctx, targetUserID, countryID, iso2); err != nil {
+		return View{}, mapStoreErr(err)
+	}
+	s.cache.drop(targetUserID)
+	p, err := s.store.GetProfile(ctx, targetUserID)
+	if err != nil {
+		return View{}, mapStoreErr(err)
+	}
+	return s.commit(targetUserID, s.viewOf(ctx, p)), nil
+}
+
 // Move applies one wallet movement and returns the new balance.
 //
 // Idempotent on Ref: a retried purchase, a re-delivered gift or a double tap
@@ -591,6 +616,8 @@ func viewOf(p store.Profile, window time.Duration) View {
 	return View{
 		ID:            strconv.FormatInt(p.UserID, 10),
 		Username:      p.Username,
+		CountryID:     p.CountryID,
+		Country:       p.Country,
 		FullName:      p.FullName,
 		Email:         p.Email,
 		EmailVerified: p.EmailVerified,
@@ -649,6 +676,10 @@ func patchOf(in UpdateInput) (store.ProfilePatch, error) {
 	if in.Location != nil {
 		location := oneLine(*in.Location, MaxLocation)
 		patch.Location = &location
+	}
+	if in.CountryID != nil && in.Country != nil {
+		patch.CountryID = in.CountryID
+		patch.Country = in.Country
 	}
 	if in.Gender != nil {
 		code, ok := genderCode(*in.Gender)
