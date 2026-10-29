@@ -29,6 +29,7 @@ import (
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/profile"
+	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/rewards"
 	"xani.dev/identity/internal/roles"
 	"xani.dev/identity/internal/settings"
@@ -62,6 +63,10 @@ type handlers struct {
 	gstore   *gstore.Store
 	store    *store.Store
 	hub      *live.Hub
+	// push wakes a backgrounded/killed device for an account or device ban —
+	// the hub alone only reaches a socket connected at the moment of the ban.
+	// nil: kickSession falls back to the live hub only.
+	push     *push.Dispatcher
 	contacts *contacts.Service // nil: find-friends routes answer 503
 	legacy   *legacyroles.Service // nil: legacy import routes answer 503
 	ids      func() int64
@@ -101,6 +106,8 @@ type Deps struct {
 	PaidContact    *paidcontact.Service
 	Store          *store.Store
 	Hub            *live.Hub
+	// Push is optional: nil leaves kickSession on the live hub only.
+	Push           *push.Dispatcher
 	Contacts       *contacts.Service
 	Legacy         *legacyroles.Service
 	IDs            func() int64
@@ -118,6 +125,7 @@ func New(d Deps) http.Handler {
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
 		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, stories: d.Stories, covers: d.LiveCovers,
 		gifts: d.GiftAssets, levels: d.Levels, roles: d.Roles, faces: d.Faces, rewards: d.Rewards, store: d.Store, hub: d.Hub,
+		push: d.Push,
 		contacts: d.Contacts, legacy: d.Legacy, ids: d.IDs, gifting: d.Gifting, creator: d.Creator, comm: d.Commission, paid: d.PaidContact,
 		mediaBase: d.MediaBase, webBase: strings.TrimRight(d.WebBase, "/"),
 		reconnectGrace: d.ReconnectGrace, metricsToken: strings.TrimSpace(d.MetricsToken),

@@ -2,6 +2,7 @@ package app.xani.feature.call
 
 import app.xani.core.net.Xani
 import app.xani.feature.notify.PushNotifier
+import app.xani.feature.notify.PushRouter
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 
@@ -34,6 +35,13 @@ class XaniMessagingService : FirebaseMessagingService() {
             }
             "notify" -> {
                 ensureReady()
+                // An account or device ban: the live socket only reaches a
+                // session connected at the moment of the ban, so this is the
+                // only delivery for a backgrounded or killed app. "uid" names
+                // which saved account to drop — never the merely-active one.
+                if (data[PushRouter.EXTRA_DEST] == "session_end") {
+                    data[PushRouter.EXTRA_UID]?.toLongOrNull()?.let(Xani.session::expireAccount)
+                }
                 PushNotifier.show(this, data)
             }
             else -> {

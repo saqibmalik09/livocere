@@ -11,6 +11,7 @@ import (
 
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/profile"
+	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
 )
@@ -143,7 +144,7 @@ func (h *handlers) applyUserBan(
 			_ = h.store.SetUserState(ctx, userID, store.UserBanned)
 		}
 		_ = h.store.RevokeAllSessions(ctx, userID)
-		h.kickSession(userID, "account_banned", reason)
+		h.kickSession(ctx, userID, "account_banned", reason)
 	case store.BanGoLive:
 		if h.live != nil {
 			h.live.EndByHost(ctx, userID, "live_restricted")
@@ -204,15 +205,30 @@ func banKindType(kind string) (int16, string, error) {
 	}
 }
 
-func (h *handlers) kickSession(userID int64, reason, message string) {
-	if h.hub == nil || userID == 0 {
+// kickSession ends one account's session right now on every surface it can
+// reach: the live hub for a device connected to the stream this instant, and
+// an FCM data push for one that is backgrounded or killed — the hub alone
+// never redelivers a ban dropped while nobody was listening.
+func (h *handlers) kickSession(ctx context.Context, userID int64, reason, message string) {
+	if userID == 0 {
 		return
 	}
-	h.hub.Publish(userID, live.Event{
-		Kind: live.KindSessionEnd,
-		Rev:  time.Now().UnixMilli(),
-		Data: map[string]any{"reason": reason, "message": message},
-	})
+	if h.hub != nil {
+		h.hub.Publish(userID, live.Event{
+			Kind: live.KindSessionEnd,
+			Rev:  time.Now().UnixMilli(),
+			Data: map[string]any{"reason": reason, "message": message},
+		})
+	}
+	if h.push != nil {
+		h.push.Notify(ctx, []int64{userID}, push.Note{
+			Category: push.CatAccount,
+			Title:    "You were signed out",
+			Body:     message,
+			Dest:     "session_end",
+			To:       userID,
+		})
+	}
 }
 
 func (h *handlers) adminUserUnban(w http.ResponseWriter, r *http.Request, _ principal) {
@@ -394,7 +410,7 @@ func (h *handlers) adminDeviceBan(w http.ResponseWriter, r *http.Request, p prin
 	if users, err := h.store.ListDeviceUsers(r.Context(), id); err == nil {
 		for _, u := range users {
 			_ = h.store.RevokeAllSessions(r.Context(), u.ID)
-			h.kickSession(u.ID, "device_banned", req.Reason)
+			h.kickSession(r.Context(), u.ID, "device_banned", req.Reason)
 		}
 	}
 	out := map[string]any{"banned": true, "device_id": strconv.FormatInt(id, 10), "permanent": until == nil}

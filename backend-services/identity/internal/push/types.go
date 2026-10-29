@@ -118,6 +118,9 @@ var destParams = map[string][]string{
 	"role_request":   {"request_id"},
 	"notices":        {},
 	"home":           {},
+	// session_end: an account or device ban kicked this session. The client
+	// treats this dest as a forced sign-out (by "uid"), not a tap target.
+	"session_end": {},
 }
 
 // ValidRoute reports whether dest is known and every param is an allowed key

@@ -462,6 +462,7 @@ func serve() error {
 			Auth: svc, Settings: cache, Profiles: profiles, Media: mediaSvc, Chat: chatSvc,
 			Games: gamesSvc, Calls: callSvc, Live: liveSvc, Stories: storySvc, LiveCovers: covers, GiftAssets: giftAssets,
 			Store: st, IDs: ids.Next, Hub: hub, MediaBase: cfg.Media.PublicBase, WebBase: cfg.WebBase, Levels: levelSvc,
+			Push:           pushes,
 			Roles:          rolesSvc,
 			Faces:          faceSvc,
 			Rewards:        rewardSvc,
