@@ -656,7 +656,7 @@ function RandomRewardCards({ body, onChange }: { body: RandomRewardBody; onChang
             value={body.message || ''}
             onChange={(e) => setField('message', e.target.value || undefined)}
             placeholder="Lucky! You won {coins} coins back on that gift."
-            hint='Use "{coins}" for the amount. Blank = built-in message. This text sits in the banner\'s empty bar.'
+            hint={'Use "{coins}" for the amount. Blank = built-in message. This text sits in the banner empty bar.'}
           />
         </div>
         <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
