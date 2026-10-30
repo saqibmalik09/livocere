@@ -77,6 +77,10 @@ export type RandomRewardBody = {
   platform_guard_bps?: number
   notify?: boolean
   message?: string
+  /** Catalog media key for the styled win toast (PNG with avatar circle + text bar). */
+  banner_key?: string
+  /** When true and banner_key is set, apps show the styled frame; otherwise the plain toast. */
+  banner_active?: boolean
   /**
    * Running band. Setting any of the four switches the scope from "every
    * gift is its own draw" to "a sender's gifts are judged together over
@@ -333,6 +337,8 @@ export type RandomRewardResolved = {
   PlatformGuardBps: number
   Notify: boolean
   Message: string
+  BannerKey: string
+  BannerActive: boolean
   WindowDays: number
   MaxReturnBps: number
   MaxLossBps: number

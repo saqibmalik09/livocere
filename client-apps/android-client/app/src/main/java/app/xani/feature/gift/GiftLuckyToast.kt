@@ -1,9 +1,5 @@
 package app.xani.feature.gift
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,10 +17,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,7 +72,8 @@ internal fun rememberGiftLuckyToasts(): GiftingUserEvent? {
     }
     LaunchedEffect(current) {
         current ?: return@LaunchedEffect
-        delay(2_500)
+        // Styled banners hold a beat longer so the slide-in can finish and be read.
+        delay(if (current!!.randomWinBanner.isNotEmpty()) 3_200L else 2_500L)
         current = queue.removeFirstOrNull()
     }
     return current
@@ -95,6 +94,10 @@ private const val LUCKY_GAP_MS = 150L
  * My own win is skipped here: [rememberGiftLuckyToasts] already tells me on
  * the per-user stream, which also reaches me when I sent from outside a room.
  * One strip at a time; a burst queues a few and sheds the rest.
+ *
+ * When the winning policy has an active banner URL, the admin frame slides in
+ * from the left with the winner's face in the circle; otherwise the plain
+ * strip (unchanged) is used.
  */
 @Composable
 internal fun GiftLuckyWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modifier) {
@@ -127,45 +130,51 @@ internal fun GiftLuckyWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = 
     }
 
     val ev = playing ?: return
-    val x = remember(ev) { Animatable(0f) }
-    LaunchedEffect(ev, leaving) {
-        if (leaving) {
-            x.animateTo(0f, tween(LUCKY_EXIT_MS.toInt(), easing = FastOutLinearInEasing))
-        } else {
-            x.animateTo(1f, tween(280, easing = FastOutSlowInEasing))
-        }
-    }
     val name = ev.sender.fullName.ifBlank { ev.sender.username }.ifBlank { "…" }
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Row(
-            Modifier
-                // Just below the game-win lane, so both can play at once
-                // without either covering the other.
-                .offset(y = -rdp(18))
-                .graphicsLayer {
-                    alpha = x.value
-                    translationY = (1f - x.value) * -48f
-                    scaleX = 0.92f + 0.08f * x.value
-                    scaleY = 0.92f + 0.08f * x.value
+    val line = copy.t(Copy.GiftingLuckyWonLine, "n" to formatCoins(ev.randomWinCoins))
+    val bannerReady = rememberBannerReady(ev.randomWinBanner)
+    val useBanner = bannerReady == true
+    val progress = rememberBannerProgress(ev, leaving, exitMs = LUCKY_EXIT_MS.toInt())
+
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+        if (useBanner) {
+            ToastBanner(
+                bannerUrl = ev.randomWinBanner,
+                userId = ev.sender.id,
+                name = name,
+                avatarUrl = ev.sender.avatarUrl,
+                message = "$name $line",
+                progress = progress,
+                frameUrl = ev.sender.frameUrl,
+                frameMime = ev.sender.frameMime,
+                modifier = Modifier
+                    .padding(start = rdp(12))
+                    .offset(y = -rdp(18)),
+            )
+        } else if (bannerReady == false) {
+            // Plain strip — same look as before the banner feature existed.
+            Row(
+                Modifier
+                    .align(Alignment.Center)
+                    .offset(y = -rdp(18))
+                    .graphicsLayer {
+                        alpha = progress
+                        translationY = (1f - progress) * -48f
+                        scaleX = 0.92f + 0.08f * progress
+                        scaleY = 0.92f + 0.08f * progress
+                    }
+                    .clip(RoundedCornerShape(rdp(24)))
+                    .background(Brush.horizontalGradient(listOf(Color(0xE6B45309), Color(0xD9F59E0B), Color(0xCC10B981))))
+                    .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(rdp(24)))
+                    .padding(start = rdp(5), end = rdp(16), top = rdp(5), bottom = rdp(5)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(rdp(9)),
+            ) {
+                PersonAvatar(ev.sender.id, name, ev.sender.avatarUrl, rdp(36), frameUrl = ev.sender.frameUrl, frameMime = ev.sender.frameMime)
+                Column {
+                    XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 13f, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    XaniText(line, Type.Caption, color = Color.White.copy(alpha = 0.95f), fontSizeOverride = 12f, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                .clip(RoundedCornerShape(rdp(24)))
-                .background(Brush.horizontalGradient(listOf(Color(0xE6B45309), Color(0xD9F59E0B), Color(0xCC10B981))))
-                .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(rdp(24)))
-                .padding(start = rdp(5), end = rdp(16), top = rdp(5), bottom = rdp(5)),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(rdp(9)),
-        ) {
-            PersonAvatar(ev.sender.id, name, ev.sender.avatarUrl, rdp(36), frameUrl = ev.sender.frameUrl, frameMime = ev.sender.frameMime)
-            Column {
-                XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 13f, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                XaniText(
-                    copy.t(Copy.GiftingLuckyWonLine, "n" to formatCoins(ev.randomWinCoins)),
-                    Type.Caption,
-                    color = Color.White.copy(alpha = 0.95f),
-                    fontSizeOverride = 12f,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
     }
@@ -174,11 +183,32 @@ internal fun GiftLuckyWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = 
 @Composable
 internal fun GiftLuckyToastView(copy: Copy, ev: GiftingUserEvent, modifier: Modifier = Modifier) {
     val line = ev.randomWinMessage.ifBlank { copy.t(Copy.GiftingLuckyWon, "n" to ev.randomWinCoins.toString()) }
-    Row(
-        modifier.clip(RoundedCornerShape(rdp(16))).background(Color(0xE6111111)).padding(horizontal = rdp(14), vertical = rdp(10)),
+    val me by ProfileStore.state.collectAsState()
+    val bannerReady = rememberBannerReady(ev.randomWinBanner)
+    val progress = rememberBannerProgress(ev.giftId, leaving = false)
+
+    // Banner slides from the left edge; the plain pill stays centred like before.
+    Box(
+        modifier.fillMaxWidth().padding(horizontal = rdp(12)),
+        contentAlignment = if (bannerReady == true) Alignment.CenterStart else Alignment.Center,
     ) {
-        Box(Modifier.size(rdp(28)).clip(CircleShape).background(Color(0xFFF59E0B)))
-        Spacer(Modifier.width(rdp(10)))
-        XaniText(line, Type.LabelBold, color = Color.White, fontSizeOverride = 13f, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        when (bannerReady) {
+            true -> ToastBanner(
+                bannerUrl = ev.randomWinBanner,
+                userId = ProfileStore.currentUserId,
+                name = me.displayName.ifBlank { me.username },
+                avatarUrl = me.avatarUrl,
+                message = line,
+                progress = progress,
+            )
+            false -> Row(
+                Modifier.clip(RoundedCornerShape(rdp(16))).background(Color(0xE6111111)).padding(horizontal = rdp(14), vertical = rdp(10)),
+            ) {
+                Box(Modifier.size(rdp(28)).clip(CircleShape).background(Color(0xFFF59E0B)))
+                Spacer(Modifier.width(rdp(10)))
+                XaniText(line, Type.LabelBold, color = Color.White, fontSizeOverride = 13f, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            null -> Unit // still probing the frame; avoid flashing the plain toast then swapping
+        }
     }
 }

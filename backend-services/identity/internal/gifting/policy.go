@@ -134,6 +134,12 @@ type RandomRewardBody struct {
 	// shown, "{coins}" substituted with the amount (default built-in text).
 	Notify  *bool   `json:"notify,omitempty"`
 	Message *string `json:"message,omitempty"`
+	// BannerKey is a catalog media key (PNG/WebP with a transparent circle on
+	// the left for the winner's face and an empty bar for the win text).
+	// BannerActive must also be true for the app to use it; when either is
+	// off, clients keep the plain toast. Nil inherits the wider scope.
+	BannerKey    *string `json:"banner_key,omitempty"`
+	BannerActive *bool   `json:"banner_active,omitempty"`
 
 	// --- Running band -------------------------------------------------
 	//
@@ -417,6 +423,9 @@ func ValidateRandomReward(b RandomRewardBody) error {
 	}
 	if b.Message != nil && len(*b.Message) > 280 {
 		return errors.New("message: 280 characters max")
+	}
+	if b.BannerKey != nil && len(strings.TrimSpace(*b.BannerKey)) > 256 {
+		return errors.New("banner_key: 256 characters max")
 	}
 	if b.WindowDays != nil && (*b.WindowDays < 1 || *b.WindowDays > maxRandomRewardWindowDays) {
 		return fmt.Errorf("window_days: 1–%d", maxRandomRewardWindowDays)
@@ -716,6 +725,14 @@ func summarizeRandomReward(b RandomRewardBody) string {
 	}
 	if b.Message != nil && *b.Message != "" {
 		parts = append(parts, fmt.Sprintf("Win message: %q.", *b.Message))
+	}
+	switch {
+	case b.BannerActive != nil && *b.BannerActive && b.BannerKey != nil && strings.TrimSpace(*b.BannerKey) != "":
+		parts = append(parts, "Styled win banner is on.")
+	case b.BannerActive != nil && !*b.BannerActive:
+		parts = append(parts, "Styled win banner is off.")
+	case b.BannerKey != nil && strings.TrimSpace(*b.BannerKey) != "":
+		parts = append(parts, "A win banner image is set (inactive until turned on).")
 	}
 	if len(parts) == 0 {
 		return "No changes: everything inherits from the wider scope."

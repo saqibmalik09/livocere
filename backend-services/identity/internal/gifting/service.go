@@ -241,6 +241,9 @@ type SendOutcome struct {
 	// gift until an admin turns the feature on for its scope).
 	RandomWinCoins   int64
 	RandomWinMessage string
+	// RandomWinBanner is the absolute URL of the styled toast frame when the
+	// winning policy has an active banner; empty keeps the plain toast.
+	RandomWinBanner string
 	// Levels after the gift (0 when no provider).
 	SenderLevel, ReceiverLevel int
 }
@@ -296,6 +299,7 @@ func (s *Service) Send(ctx context.Context, in SendRequest) (SendOutcome, error)
 	// no-op: the send is exactly what it was before this feature existed.
 	var winCoins int64
 	var winMessage string
+	var winBanner string
 	var rrDay *gstore.RandomRewardDayUpsert
 	if in.PostID == 0 {
 		rr := rs.resolveRandomReward(g.ID)
@@ -312,6 +316,9 @@ func (s *Service) Send(ctx context.Context, in SendRequest) (SendOutcome, error)
 				})
 				if rr.Notify {
 					winMessage = renderWinMessage(rr.Message, winCoins)
+				}
+				if rr.BannerActive && rr.BannerKey != "" {
+					winBanner = s.mediaURL(rr.BannerKey)
 				}
 			}
 		}
@@ -382,12 +389,23 @@ func (s *Service) Send(ctx context.Context, in SendRequest) (SendOutcome, error)
 		RandomWinCoins: res.Fact.RandomWinCoins,
 	}
 	// res.Fact.RandomWinCoins is the persisted truth (correct on both a fresh
-	// apply and an idempotent replay). winMessage is only set when this call
-	// actually drew the win that produced it; a retried ClientKey still
-	// shows the right coin amount even on the rare case its own (discarded)
-	// re-draw differs.
-	if out.RandomWinCoins > 0 && winMessage != "" {
+	// apply and an idempotent replay). winMessage/banner are only set when
+	// this call actually drew the win; a retried ClientKey still shows the
+	// right coin amount even on the rare case its own (discarded) re-draw
+	// differs. On replay we re-read the active banner so the room still
+	// gets the styled frame without re-drawing the win.
+	if out.RandomWinCoins > 0 {
 		out.RandomWinMessage = winMessage
+		out.RandomWinBanner = winBanner
+		if out.RandomWinBanner == "" && in.PostID == 0 {
+			rr := rs.resolveRandomReward(g.ID)
+			if rr.BannerActive && rr.BannerKey != "" {
+				out.RandomWinBanner = s.mediaURL(rr.BannerKey)
+			}
+			if out.RandomWinMessage == "" && rr.Notify {
+				out.RandomWinMessage = renderWinMessage(rr.Message, out.RandomWinCoins)
+			}
+		}
 	}
 	if s.levels != nil && res.Applied {
 		out.SenderLevel, _ = s.levels.Levels(ctx, c.Sender.SentCoins+c.Coins, c.Sender.ReceivedCoins)
@@ -397,7 +415,7 @@ func (s *Service) Send(ctx context.Context, in SendRequest) (SendOutcome, error)
 		rev := res.Fact.CreatedAt.UnixMilli()
 		s.pub.PublishUser(in.ReceiverID, "gift_received", rev, receivedEvent(res, g))
 		if in.SenderID != in.ReceiverID {
-			s.pub.PublishUser(in.SenderID, "gift_sent", rev, sentEvent(res, g, out.RandomWinMessage))
+			s.pub.PublishUser(in.SenderID, "gift_sent", rev, sentEvent(res, g, out.RandomWinMessage, out.RandomWinBanner))
 		}
 	}
 	return out, nil
@@ -564,10 +582,12 @@ type SentEvent struct {
 	// the random-reward draw; omitted (0/"") on every other gift.
 	RandomWinCoins   int64  `json:"random_win_coins,omitempty"`
 	RandomWinMessage string `json:"random_win_message,omitempty"`
-	TodayCoins       int64  `json:"today_coins"`
-	RoomID           string `json:"room_id,omitempty"`
-	PostID           string `json:"post_id,omitempty"`
-	AtMs             int64  `json:"at_ms"`
+	// RandomWinBanner: absolute URL of the styled toast frame when active.
+	RandomWinBanner string `json:"random_win_banner,omitempty"`
+	TodayCoins      int64  `json:"today_coins"`
+	RoomID          string `json:"room_id,omitempty"`
+	PostID          string `json:"post_id,omitempty"`
+	AtMs            int64  `json:"at_ms"`
 }
 
 func receivedEvent(r gstore.SendResult, g gstore.Gift) ReceivedEvent {
@@ -577,10 +597,11 @@ func receivedEvent(r gstore.SendResult, g gstore.Gift) ReceivedEvent {
 		TodayCount: r.ReceiverTodayCount, RoomID: optID(f.RoomID), PostID: optID(f.PostID), AtMs: f.CreatedAt.UnixMilli()}
 }
 
-func sentEvent(r gstore.SendResult, g gstore.Gift, winMessage string) SentEvent {
+func sentEvent(r gstore.SendResult, g gstore.Gift, winMessage, winBanner string) SentEvent {
 	f := r.Fact
 	return SentEvent{GiftID: id64(f.ID), ReceiverID: id64(f.ReceiverID), CatalogGiftID: id64(g.ID), Title: f.GiftTitle,
-		Count: f.Count, Coins: f.TotalCoins, CashbackCoins: f.CashbackCoins, RandomWinCoins: f.RandomWinCoins, RandomWinMessage: winMessage,
+		Count: f.Count, Coins: f.TotalCoins, CashbackCoins: f.CashbackCoins, RandomWinCoins: f.RandomWinCoins,
+		RandomWinMessage: winMessage, RandomWinBanner: winBanner,
 		TodayCoins: r.SenderTodayCoins, RoomID: optID(f.RoomID), PostID: optID(f.PostID), AtMs: f.CreatedAt.UnixMilli()}
 }
 

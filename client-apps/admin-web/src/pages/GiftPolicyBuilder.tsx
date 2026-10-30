@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { putBytes } from '../lib/api'
+import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 import { Card, Field } from '../ui/Field'
 import { Select } from '../ui/Org'
@@ -530,6 +532,10 @@ function OptNum({ label, value, onChange, min, max, hint }: { label: string; val
 // ─── Random reward cards ─────────────────────────────────────────────────────
 
 function RandomRewardCards({ body, onChange }: { body: RandomRewardBody; onChange: (b: RandomRewardBody) => void }) {
+  const { mediaBase } = useAuth()
+  const bannerRef = useRef<HTMLInputElement>(null)
+  const [bannerBusy, setBannerBusy] = useState(false)
+  const [bannerErr, setBannerErr] = useState('')
   const tiers = body.tiers
   const setTiers = (t: RandomRewardTier[] | undefined) => {
     const next = { ...body }
@@ -544,6 +550,23 @@ function RandomRewardCards({ body, onChange }: { body: RandomRewardBody; onChang
     if (v === undefined) delete next[k]
     else next[k] = v
     onChange(next)
+  }
+  const bannerPreview = body.banner_key ? mediaUrl(mediaBase, body.banner_key) : ''
+  const uploadBanner = async (file: File) => {
+    setBannerBusy(true)
+    setBannerErr('')
+    const ext = (file.name.split('.').pop() || 'png').toLowerCase()
+    const r = await putBytes<{ key: string; mime: string }>(
+      `/v1/admin/gifts/upload?kind=banner&ext=${encodeURIComponent(ext)}`,
+      file,
+      file.type || 'image/png',
+    )
+    setBannerBusy(false)
+    if (!r.ok) {
+      setBannerErr(r.message)
+      return
+    }
+    setField('banner_key', r.data.key)
   }
   return (
     <>
@@ -633,8 +656,66 @@ function RandomRewardCards({ body, onChange }: { body: RandomRewardBody; onChang
             value={body.message || ''}
             onChange={(e) => setField('message', e.target.value || undefined)}
             placeholder="Lucky! You won {coins} coins back on that gift."
-            hint='Use "{coins}" for the amount. Blank = built-in message.'
+            hint='Use "{coins}" for the amount. Blank = built-in message. This text sits in the banner\'s empty bar.'
           />
+        </div>
+        <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
+          <p style={{ margin: '0 0 8px', fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)' }}>Styled win banner (optional)</p>
+          <p className="muted" style={{ margin: '0 0 10px', fontSize: 12 }}>
+            Upload a PNG with a transparent circle on the left for the winner&apos;s face and an empty bar for the win
+            message. Turn Active on to show it in the live room (and to the sender). Off or missing image keeps the plain
+            toast — older apps ignore this entirely. Same pattern later for welcome / game wins.
+          </p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-start' }}>
+            <div>
+              <input
+                ref={bannerRef}
+                type="file"
+                accept="image/png,image/webp,image/jpeg,image/gif"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  e.target.value = ''
+                  if (f) void uploadBanner(f)
+                }}
+              />
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <Button type="button" size="sm" variant="secondary" loading={bannerBusy} onClick={() => bannerRef.current?.click()}>
+                  {body.banner_key ? 'Replace image' : 'Upload banner'}
+                </Button>
+                {body.banner_key ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setField('banner_key', undefined)
+                      setField('banner_active', undefined)
+                    }}
+                  >
+                    Clear
+                  </Button>
+                ) : null}
+              </div>
+              {bannerErr ? <p style={{ color: 'var(--danger)', fontSize: 12, margin: '8px 0 0' }}>{bannerErr}</p> : null}
+              <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, marginTop: 10 }}>
+                <input
+                  type="checkbox"
+                  checked={!!body.banner_active}
+                  disabled={!body.banner_key}
+                  onChange={(e) => setField('banner_active', e.target.checked ? true : undefined)}
+                />
+                Active — show this banner on wins in this scope
+              </label>
+            </div>
+            {bannerPreview ? (
+              <img
+                src={bannerPreview}
+                alt=""
+                style={{ maxWidth: 280, maxHeight: 72, objectFit: 'contain', background: 'repeating-conic-gradient(#eee 0% 25%, #fff 0% 50%) 50% / 12px 12px', borderRadius: 8 }}
+              />
+            ) : null}
+          </div>
         </div>
       </Card>
     </>

@@ -121,6 +121,12 @@ data class LiveGiftEvent(
      * all of them), on legacy frames, and on the optimistic local preview.
      */
     val randomWinCoins: Long = 0L,
+    /**
+     * Absolute URL of the admin-styled toast frame for this win. Empty on
+     * every gift that did not win, on policies with no active banner, and on
+     * optimistic / legacy frames — the plain strip is then used.
+     */
+    val randomWinBanner: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = LiveGiftEvent(
@@ -141,6 +147,7 @@ data class LiveGiftEvent(
             receiverLiveCoins = json.long("receiver_live_coins"),
             cashbackCoins = json.long("cashback_coins"),
             randomWinCoins = json.long("random_win_coins"),
+            randomWinBanner = json.str("random_win_banner"),
         )
     }
 }

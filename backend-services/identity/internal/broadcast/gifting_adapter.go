@@ -140,6 +140,9 @@ func (s *Service) sendEngineMulti(ctx context.Context, r *room, roomID, sender i
 		// The draw runs per receiver, so a bundle can win more than once;
 		// the room hears one strip for what the whole bundle paid back.
 		out.Gift.RandomWinCoins += res.Gift.RandomWinCoins
+		if out.Gift.RandomWinBanner == "" {
+			out.Gift.RandomWinBanner = res.Gift.RandomWinBanner
+		}
 		out.Gift.RoomCoins = res.Gift.RoomCoins
 		out.Gift.RoomDiamonds = res.Gift.RoomDiamonds
 		out.Gift.Receivers = append(out.Gift.Receivers, res.Gift.Receiver)
@@ -220,8 +223,9 @@ func (s *Service) sendEngineOne(ctx context.Context, r *room, roomID, sender, re
 		Sender: from, Receiver: to, Count: f.Count, Combo: f.Combo,
 		TotalCoins: f.TotalCoins, ReceiverDiamonds: f.ReceiverDiamonds,
 		ReceiverTodayDiamonds: out.ReceiverTodayDiamonds, CashbackCoins: f.CashbackCoins,
-		RandomWinCoins: f.RandomWinCoins,
-		AtMs:           f.CreatedAt.UnixMilli(),
+		RandomWinCoins:  f.RandomWinCoins,
+		RandomWinBanner: out.RandomWinBanner,
+		AtMs:            f.CreatedAt.UnixMilli(),
 	}
 	if !out.Applied {
 		ev.RoomCoins = r.giftCoins.Load()

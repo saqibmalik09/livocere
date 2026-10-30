@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -442,6 +443,10 @@ type ResolvedRandomReward struct {
 	PlatformGuardBps int
 	Notify           bool
 	Message          string
+	// BannerKey/BannerActive: the styled room toast frame. Empty key or
+	// inactive means clients keep the plain strip — old apps ignore both.
+	BannerKey    string
+	BannerActive bool
 	// Running band; all zero means the feature is off and the draw takes
 	// the original per-gift path. See RandomRewardBody for what each does.
 	WindowDays         int
@@ -473,7 +478,7 @@ func (r ResolvedRandomReward) Window() int {
 // inheritance rule eligibility uses. With no policy in the chain, Tiers
 // stays nil and the caller must treat the feature as off for this gift.
 func (rs *ruleSet) resolveRandomReward(giftID int64) ResolvedRandomReward {
-	out := ResolvedRandomReward{MaxBps: maxRandomRewardBps, PlatformGuardBps: 2000, Notify: true, Sources: make(map[string]int64, 11)}
+	out := ResolvedRandomReward{MaxBps: maxRandomRewardBps, PlatformGuardBps: 2000, Notify: true, Sources: make(map[string]int64, 13)}
 	set := func(field string, vid int64) bool {
 		if _, done := out.Sources[field]; done {
 			return false
@@ -504,6 +509,12 @@ func (rs *ruleSet) resolveRandomReward(giftID int64) ResolvedRandomReward {
 			}
 			if b.Message != nil && set("message", ru.VersionID) {
 				out.Message = *b.Message
+			}
+			if b.BannerKey != nil && set("banner_key", ru.VersionID) {
+				out.BannerKey = strings.TrimSpace(*b.BannerKey)
+			}
+			if b.BannerActive != nil && set("banner_active", ru.VersionID) {
+				out.BannerActive = *b.BannerActive
 			}
 			if b.WindowDays != nil && set("window_days", ru.VersionID) {
 				out.WindowDays = *b.WindowDays

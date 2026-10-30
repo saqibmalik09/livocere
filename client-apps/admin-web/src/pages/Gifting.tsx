@@ -691,9 +691,11 @@ function PolicyDetail() {
 
       {editing ? (
         <div style={{ marginBottom: 16 }}>
-          <Card title={editing.versionId ? 'Edit draft' : 'New version'}>
+          <Card title={editing.versionId ? 'Edit draft' : 'Edit (new version)'}>
             <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
-              {editing.versionId ? 'A draft can be edited until it is activated.' : 'Saving creates a new version. The current version keeps applying until the new one is activated; past gifts keep pointing at the version that priced them.'}
+              {editing.versionId
+                ? 'A draft can be edited until it is activated.'
+                : 'Active rules are not overwritten in place. Saving creates a new version; the current one keeps applying until you activate this one. Past gifts still point at the version that priced them.'}
             </p>
           </Card>
           <div style={{ height: 12 }} />
@@ -726,9 +728,10 @@ function PolicyDetail() {
             </p>
           )}
           {manage && current ? (
-            <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
+            <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
+              {/* Active versions are immutable; Edit opens a new version prefilled from this one. */}
               <Button size="sm" onClick={() => startEdit(current, false)}>
-                Change (new version)
+                Edit
               </Button>
               {pol.kind !== 'program' ? (
                 <Button
@@ -789,6 +792,10 @@ function PolicyDetail() {
                         Activate
                       </Button>
                     </span>
+                  ) : manage && v.status === 'active' ? (
+                    <Button size="sm" variant="ghost" onClick={() => startEdit(v, false)}>
+                      Edit
+                    </Button>
                   ) : manage && v.status === 'retired' ? (
                     <Button size="sm" variant="ghost" onClick={() => startEdit(v, false)}>
                       Copy as new

@@ -223,6 +223,8 @@ data class GiftingUserEvent(
     // is turned on for that gift's category.
     val randomWinCoins: Long,
     val randomWinMessage: String,
+    /** Absolute URL of the styled toast frame when the winning policy has one active. */
+    val randomWinBanner: String,
     val todayDiamonds: Long,
     val todayCount: Long,
     val todayCoins: Long,
@@ -244,6 +246,7 @@ data class GiftingUserEvent(
             cashbackCoins = json.long("cashback_coins"),
             randomWinCoins = json.long("random_win_coins"),
             randomWinMessage = json.str("random_win_message"),
+            randomWinBanner = json.str("random_win_banner"),
             todayDiamonds = json.long("today_diamonds"),
             todayCount = json.long("today_count"),
             todayCoins = json.long("today_coins"),

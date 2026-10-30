@@ -140,7 +140,7 @@ func (g *GiftAssets) Put(ctx context.Context, assetID int64, kind, mime, extHint
 	}
 	kind = strings.ToLower(strings.TrimSpace(kind))
 	switch kind {
-	case "listing", "anim", "sound":
+	case "listing", "anim", "sound", "banner":
 	default:
 		kind = "listing"
 	}
@@ -148,7 +148,7 @@ func (g *GiftAssets) Put(ctx context.Context, assetID int64, kind, mime, extHint
 		return "", "", httpx.E(http.StatusUnsupportedMediaType, "invalid_media",
 			"Gift sounds must be an audio file (MP3, AAC, M4A, OGG, WAV).")
 	}
-	if kind == "listing" && !strings.HasPrefix(mime, "image/") {
+	if (kind == "listing" || kind == "banner") && !strings.HasPrefix(mime, "image/") {
 		return "", "", httpx.E(http.StatusUnsupportedMediaType, "invalid_media",
 			"The list image must be JPEG, PNG, WebP, GIF or SVG.")
 	}

@@ -125,6 +125,10 @@ type GiftEvent struct {
 	// Zero (and omitted) on every gift that did not win, which is almost all
 	// of them; always zero on the legacy split, which has no draw.
 	RandomWinCoins int64 `json:"random_win_coins,omitempty"`
+	// RandomWinBanner is the absolute URL of the admin-styled toast frame
+	// for this win (empty → clients keep the plain strip). Same image for
+	// every device in the room; omitted when the policy has no active banner.
+	RandomWinBanner string `json:"random_win_banner,omitempty"`
 	// RoomCoins is the room's running coin total after this gift.
 	RoomCoins int64 `json:"room_coins"`
 	// RoomDiamonds is the room's running credited-diamonds total after this
