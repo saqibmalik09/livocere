@@ -51,6 +51,45 @@ object CrashLog {
         text
     }
 
+    /**
+     * The previous death without clearing it. Paired with [clear] so the
+     * record survives until it has actually been delivered somewhere: a phone
+     * that crashed while offline still reports on the launch after it has
+     * signal, instead of losing the one thing we needed.
+     */
+    fun peek(): String? = runFeature(null) {
+        val f = File(dir ?: return@runFeature null, FILE)
+        if (!f.isFile) return@runFeature null
+        f.readText().ifBlank { null }
+    }
+
+    /** Drops the stored record. Safe when there is none. */
+    fun clear() {
+        runFeature(Unit) { File(dir ?: return@runFeature, FILE).delete() }
+    }
+
+    /**
+     * One stored death, split into the parts a crash list groups on. Null
+     * when the text is not a record this version wrote.
+     */
+    data class Report(val exception: String, val message: String, val frame: String, val trace: String)
+
+    /**
+     * Splits what [write] produced. The format is this object's own, so the
+     * parsing lives beside it: line 1 is "class: message", and the first
+     * "  at app.xani…" line is the frame that says which feature died.
+     */
+    fun parse(text: String): Report? {
+        val lines = text.lines()
+        val head = lines.getOrNull(1)?.trim().orEmpty()
+        if (head.isEmpty()) return null
+        val split = head.indexOf(": ")
+        val exception = if (split > 0) head.substring(0, split) else head
+        val message = if (split > 0) head.substring(split + 2) else ""
+        val frame = lines.firstOrNull { it.trimStart().startsWith("at app.xani") }?.trim().orEmpty()
+        return Report(exception = exception, message = message, frame = frame, trace = text)
+    }
+
     private fun write(thread: String, error: Throwable) {
         val d = dir ?: return
         val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())

@@ -104,12 +104,15 @@ import app.xani.feature.games.LiveGamesOverlay
 import app.xani.feature.games.rememberLiveGamesState
 import app.xani.feature.gift.EntranceOverlay
 import app.xani.feature.gift.GameWinOverlay
+import app.xani.feature.gift.GiftLuckyToastView
+import app.xani.feature.gift.GiftLuckyWinOverlay
 import app.xani.feature.gift.GiftOverlay
 import app.xani.feature.gift.GiftingPanel
 import app.xani.feature.gift.LiveGiftSheet
 import app.xani.feature.gift.LiveStickerSheet
 import app.xani.feature.gift.StickerMark
 import app.xani.feature.gift.formatCoins
+import app.xani.feature.gift.rememberGiftLuckyToasts
 import app.xani.feature.gift.rememberGiftOverlayState
 import app.xani.feature.home.LiveShare
 import app.xani.feature.inbox.CameraPreview
@@ -241,6 +244,7 @@ internal fun CreateLiveRoom(
     val listState = rememberLazyListState()
     val gamesState = rememberLiveGamesState()
     val giftOverlay = rememberGiftOverlayState(live?.roomId ?: 0L)
+    val luckyToast = rememberGiftLuckyToasts()
     val chat = live?.chat ?: emptyList()
     val mentionQuery = LiveMentions.query(draft)
     val mentionPeople = rememberMentionPeople(live?.roomId ?: 0L, chat, live?.stage, wanted = mentionQuery != null)
@@ -800,8 +804,16 @@ internal fun CreateLiveRoom(
             RewardToastView(copy, t, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = rdp(62), start = rdp(16), end = rdp(16)))
         }
 
+        // A gift I sent just drew a random-reward win — over the chrome.
+        luckyToast?.let { ev ->
+            GiftLuckyToastView(copy, ev, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = rdp(62), start = rdp(16), end = rdp(16)))
+        }
+
         // Someone with an entrance effect walking in — same layer as gifts.
         EntranceOverlay(roomId = live?.roomId ?: 0L, copy = copy)
+
+        // A lucky win in this room — host sees the same strip as every viewer.
+        GiftLuckyWinOverlay(roomId = live?.roomId ?: 0L, copy = copy)
 
         // A game win somewhere on the platform — a short centered strip.
         GameWinOverlay(roomId = live?.roomId ?: 0L, copy = copy)

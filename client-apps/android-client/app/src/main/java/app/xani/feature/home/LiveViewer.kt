@@ -107,6 +107,7 @@ import app.xani.feature.games.rememberLiveGamesState
 import app.xani.feature.gift.CardTabs
 import app.xani.feature.gift.EntranceOverlay
 import app.xani.feature.gift.GiftLuckyToastView
+import app.xani.feature.gift.GiftLuckyWinOverlay
 import app.xani.feature.gift.GameWinOverlay
 import app.xani.feature.gift.GiftOverlay
 import app.xani.feature.gift.GiftingPanel
@@ -908,6 +909,10 @@ internal fun LiveViewerScreen(
         luckyToast?.let { ev ->
             GiftLuckyToastView(copy, ev, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = rdp(62), start = rdp(16), end = rdp(16)))
         }
+
+        // Someone else in this room just drew a lucky win — the same strip
+        // every viewer and the host see, sourced from the gift frame.
+        GiftLuckyWinOverlay(roomId = stream.roomId, copy = copy)
 
         // A game win somewhere on the platform — a short centered strip.
         GameWinOverlay(roomId = stream.roomId, copy = copy)

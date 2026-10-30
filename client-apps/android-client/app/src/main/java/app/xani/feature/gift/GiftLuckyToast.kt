@@ -1,9 +1,18 @@
 package app.xani.feature.gift
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -15,17 +24,28 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import app.xani.core.net.GiftingUserEvent
 import app.xani.core.net.LiveFeed
+import app.xani.core.net.LiveGiftEvent
+import app.xani.feature.call.LiveSession
+import app.xani.feature.profile.ProfileStore
+import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * The random-reward win toast: an admin-configured, weighted chance on
@@ -58,6 +78,97 @@ internal fun rememberGiftLuckyToasts(): GiftingUserEvent? {
         current = queue.removeFirstOrNull()
     }
     return current
+}
+
+/** How long one room-wide win strip holds the screen, enter and exit included. */
+private const val LUCKY_HOLD_MS = 3_200L
+private const val LUCKY_EXIT_MS = 240L
+private const val LUCKY_GAP_MS = 150L
+
+/**
+ * Somebody else in THIS room just drew a random-reward win: a short golden
+ * strip naming them and what came back, so a lucky gift is a moment the whole
+ * broadcast sees and not a private toast on the sender's phone. Sourced from
+ * the room's own gift frames — the same stream the animation rides, so it
+ * costs no extra fan-out and reaches a stadium from one publish.
+ *
+ * My own win is skipped here: [rememberGiftLuckyToasts] already tells me on
+ * the per-user stream, which also reaches me when I sent from outside a room.
+ * One strip at a time; a burst queues a few and sheds the rest.
+ */
+@Composable
+internal fun GiftLuckyWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modifier) {
+    var playing by remember { mutableStateOf<LiveGiftEvent?>(null) }
+    var leaving by remember { mutableStateOf(false) }
+    LaunchedEffect(roomId) {
+        val lane = Channel<LiveGiftEvent>(capacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+        val seen = LinkedHashSet<Long>()
+        launch {
+            LiveSession.gifts.collect { ev ->
+                if (ev.randomWinCoins <= 0L) return@collect
+                if (roomId != 0L && ev.roomId != roomId) return@collect
+                if (ev.sender.id == ProfileStore.currentUserId) return@collect
+                if (!seen.add(ev.id)) return@collect
+                if (seen.size > 64) {
+                    val i = seen.iterator(); i.next(); i.remove()
+                }
+                lane.trySend(ev)
+            }
+        }
+        for (ev in lane) {
+            playing = ev
+            leaving = false
+            delay(LUCKY_HOLD_MS - LUCKY_EXIT_MS)
+            leaving = true
+            delay(LUCKY_EXIT_MS)
+            playing = null
+            delay(LUCKY_GAP_MS)
+        }
+    }
+
+    val ev = playing ?: return
+    val x = remember(ev) { Animatable(0f) }
+    LaunchedEffect(ev, leaving) {
+        if (leaving) {
+            x.animateTo(0f, tween(LUCKY_EXIT_MS.toInt(), easing = FastOutLinearInEasing))
+        } else {
+            x.animateTo(1f, tween(280, easing = FastOutSlowInEasing))
+        }
+    }
+    val name = ev.sender.fullName.ifBlank { ev.sender.username }.ifBlank { "…" }
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Row(
+            Modifier
+                // Just below the game-win lane, so both can play at once
+                // without either covering the other.
+                .offset(y = -rdp(18))
+                .graphicsLayer {
+                    alpha = x.value
+                    translationY = (1f - x.value) * -48f
+                    scaleX = 0.92f + 0.08f * x.value
+                    scaleY = 0.92f + 0.08f * x.value
+                }
+                .clip(RoundedCornerShape(rdp(24)))
+                .background(Brush.horizontalGradient(listOf(Color(0xE6B45309), Color(0xD9F59E0B), Color(0xCC10B981))))
+                .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(rdp(24)))
+                .padding(start = rdp(5), end = rdp(16), top = rdp(5), bottom = rdp(5)),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(rdp(9)),
+        ) {
+            PersonAvatar(ev.sender.id, name, ev.sender.avatarUrl, rdp(36), frameUrl = ev.sender.frameUrl, frameMime = ev.sender.frameMime)
+            Column {
+                XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 13f, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                XaniText(
+                    copy.t(Copy.GiftingLuckyWonLine, "n" to formatCoins(ev.randomWinCoins)),
+                    Type.Caption,
+                    color = Color.White.copy(alpha = 0.95f),
+                    fontSizeOverride = 12f,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
 }
 
 @Composable

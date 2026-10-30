@@ -162,6 +162,9 @@ object Xani {
     /** Find friends: opt-in contact matching (hashes only, never raw contacts). */
     val contacts: ContactsApi get() = ContactsApi(api)
 
+    /** Reports the reason for the last process death (see CrashLog). */
+    val diagnostics: DiagnosticsApi get() = DiagnosticsApi(api)
+
     fun init(context: Context, googleProvider: GoogleIdTokenProvider = NoGoogleSignIn) {
         if (initialized) return
         synchronized(this) {

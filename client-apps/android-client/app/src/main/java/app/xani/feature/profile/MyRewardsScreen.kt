@@ -192,7 +192,11 @@ internal fun MyRewardsScreen(
         }
         val v = r.value
         if (v != null) {
-            campaigns = v.campaigns.filter { c -> c.roleMatches() }
+            // distinctBy on the same pair the list is keyed by: an old
+            // progress snapshot predating period_key deserialises with an
+            // empty one, and two of those would collide again. The screen
+            // must not be able to die on a response shape, whatever ships.
+            campaigns = v.campaigns.filter { c -> c.roleMatches() }.distinctBy { it.campaignId to it.periodKey }
             campaignsState = "ok"
         } else if (campaigns.isEmpty()) {
             // Nothing last-good to keep showing: say it failed and offer a
@@ -239,7 +243,7 @@ internal fun MyRewardsScreen(
     // a hole). Newest first; the filter hides live-only days.
     val days = remember(groups, summary, filter, histFailed) {
         val byDay = LinkedHashMap<String, DayCard>()
-        for (g in groups) byDay[g.day] = DayCard(g.day, g.label, g.liveMs, g.totals, g.rewards)
+        for (g in groups) byDay[g.day] = DayCard(g.day, g.label, g.liveMs, g.totals, g.rewards.distinctBy { it.id })
         // When the day list failed to load, don't build day cards from the
         // header alone: they would show a "+total" with "no reward reached"
         // under it. The error row + retry says what actually happened.
@@ -340,8 +344,16 @@ internal fun MyRewardsScreen(
                     Spacer(Modifier.height(rdp(8)))
                 }
                 when {
+                    // Keyed by campaign AND period: the server judges a
+                    // campaign per (campaign, period), so one campaign can
+                    // come back twice — the current period plus a legacy
+                    // period still resolving old pending rows. Two items with
+                    // the same key is a hard IllegalArgumentException out of
+                    // LazyColumn, which killed the whole screen for exactly
+                    // the accounts that had one. The pair is unique by
+                    // construction (rewards.targetSet keys on it).
                     campaigns.isNotEmpty() -> campaigns.forEach { c ->
-                        item(key = "camp-${c.campaignId}") { CampaignCard(copy, c) }
+                        item(key = "camp-${c.campaignId}-${c.periodKey}") { CampaignCard(copy, c) }
                     }
                     campaignsState == "loading" -> item(key = "camp-loading") {
                         Box(Modifier.fillMaxWidth().padding(vertical = rdp(10)), contentAlignment = Alignment.Center) {
@@ -431,8 +443,13 @@ internal fun MyRewardsScreen(
                             )
                         }
                     }
+                    // Day-scoped: ledger ids are unique per day group, but a
+                    // page boundary can report the same reward under two days
+                    // and the merge below only dedupes within one day. The
+                    // day prefix makes a cross-day repeat impossible to
+                    // collide instead of fatal.
                     d.rewards.forEach { r ->
-                        item(key = "r-${r.id}") {
+                        item(key = "r-${d.day}-${r.id}") {
                             RewardRow(copy = copy, r = r, zone = zone, timeFmt = timeFmt, onClick = { detailId = r.id })
                         }
                     }

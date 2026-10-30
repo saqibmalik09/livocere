@@ -434,6 +434,15 @@ data class RewardCampaignStatus(
     val campaignId: Long,
     val campaign: String,
     val periodKind: String,
+    /**
+     * The exact period this status is about. One campaign can come back more
+     * than once: the server judges it per (campaign, period), so a campaign
+     * whose period shape changed while an old-shape period is still open
+     * yields one status for the current period and one for the legacy one.
+     * campaignId alone is therefore NOT unique in a response — pair it with
+     * this before using it as a list key.
+     */
+    val periodKey: String,
     val eligible: Boolean,
     /** Machine reason when not eligible (ROLE_NOT_ELIGIBLE, CONDITION_FAILED, LIMIT_REACHED, …). */
     val reason: String,
@@ -469,6 +478,7 @@ data class RewardCampaignStatus(
             campaignId = json.id("campaign_id"),
             campaign = json.str("campaign"),
             periodKind = json.str("period_kind", "day"),
+            periodKey = json.str("period_key"),
             eligible = json.bool("eligible"),
             reason = json.str("reason"),
             verifiedMs = json.long("verified_ms"),

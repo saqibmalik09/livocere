@@ -115,6 +115,12 @@ data class LiveGiftEvent(
     val receiverLiveCoins: Long = 0L,
     /** Coins the sender got back on this gift, when a rule pays cashback. */
     val cashbackCoins: Long = 0L,
+    /**
+     * Coins the random-reward draw paid the sender on this gift, so the whole
+     * room can celebrate the win. 0 on every gift that did not win (nearly
+     * all of them), on legacy frames, and on the optimistic local preview.
+     */
+    val randomWinCoins: Long = 0L,
 ) {
     companion object {
         fun from(json: JSONObject) = LiveGiftEvent(
@@ -134,6 +140,7 @@ data class LiveGiftEvent(
             receiverTodayDiamonds = json.long("receiver_today_diamonds"),
             receiverLiveCoins = json.long("receiver_live_coins"),
             cashbackCoins = json.long("cashback_coins"),
+            randomWinCoins = json.long("random_win_coins"),
         )
     }
 }

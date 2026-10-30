@@ -167,6 +167,7 @@ class Copy(private val lang: String) {
         const val GiftingLive = "gifting.live"
         const val GiftingCashback = "gifting.cashback"
         const val GiftingLuckyWon = "gifting.lucky_won"
+        const val GiftingLuckyWonLine = "gifting.lucky_won_line"
         const val LiveStickers = "live.stickers"
         const val LiveStickerTo = "live.sticker_to"
         const val LiveStickerSentLine = "live.sticker_sent_line"
@@ -1696,6 +1697,7 @@ private val En = mapOf(
     Copy.GiftingLive to "LIVE",
     Copy.GiftingCashback to "+{n} back",
     Copy.GiftingLuckyWon to "You won {n} coins back!",
+    Copy.GiftingLuckyWonLine to "won {n} coins back 🎉",
     Copy.LiveStickers to "Stickers",
     Copy.LiveStickerTo to "To",
     Copy.LiveStickerSentLine to "sent {to} a sticker",
@@ -3264,6 +3266,7 @@ private val Ar = mapOf(
     Copy.StoreKindEntrance to "دخول",
     Copy.StoreKindVip to "كبار الشخصيات",
     Copy.StoreKindBubbles to "فقاعات الدردشة",
+    Copy.GiftingLuckyWonLine to "ربح {n} عملة 🎉",
     Copy.StoreTitle to "المتجر",
     Copy.StoreTabAll to "كل {name}",
     Copy.StoreTabMine to "{name} الخاصة بي",
@@ -3911,6 +3914,7 @@ private val Bn = mapOf(
     Copy.StoreKindEntrance to "এন্ট্রান্স",
     Copy.StoreKindVip to "ভিআইপি",
     Copy.StoreKindBubbles to "চ্যাট বাবল",
+    Copy.GiftingLuckyWonLine to "{n} কয়েন ফেরত জিতেছেন 🎉",
     Copy.StoreTitle to "স্টোর",
     Copy.StoreTabAll to "সব {name}",
     Copy.StoreTabMine to "আমার {name}",
@@ -4488,6 +4492,7 @@ private val Fil = mapOf(
     Copy.StoreKindEntrance to "Pasok",
     Copy.StoreKindVip to "VIP",
     Copy.StoreKindBubbles to "Mga chat bubble",
+    Copy.GiftingLuckyWonLine to "nanalo ng {n} coins pabalik 🎉",
     Copy.StoreTitle to "Tindahan",
     Copy.StoreTabAll to "Lahat ng {name}",
     Copy.StoreTabMine to "Aking {name}",

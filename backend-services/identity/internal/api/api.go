@@ -174,6 +174,12 @@ func New(d Deps) http.Handler {
 	// whether it is blocked. Public so it works before sign-in and on an
 	// expired session; the device shows the block card over everything.
 	get("/v1/app/version", readLimit, h.appVersionCheck)
+	// Crash reports: the app posts the reason for its last death on the next
+	// launch. Public for the same reason as the gate above — the crash we
+	// most need is the one during startup, before a session exists. Bounded
+	// by a server-computed fingerprint (one row per distinct bug, however
+	// many devices report it) and the login budget.
+	post("/v1/app/crash", loginLimit, h.appCrashReport)
 	get("/v1/banners", readLimit, h.publicBanners)
 	get("/v1/countries", readLimit, h.countries)
 	get("/v1/countries/resolve", readLimit, h.resolveCountry)
@@ -674,6 +680,11 @@ func New(d Deps) http.Handler {
 	post("/v1/admin/app-versions", loginLimit, h.authed(h.requirePerm("app.manage_versions", h.appVersionCreate)))
 	post("/v1/admin/app-versions/{id}", loginLimit, h.authed(h.requirePerm("app.manage_versions", h.appVersionUpdate)))
 	del("/v1/admin/app-versions/{id}", loginLimit, h.authed(h.requirePerm("app.manage_versions", h.appVersionDelete)))
+	// Crash reports from released builds, grouped by fingerprint. Same
+	// permission as versions: whoever decides what ships is who needs to see
+	// what the shipped build is doing.
+	get("/v1/admin/app-crashes", readLimit, h.authed(h.requirePerm("app.manage_versions", h.appCrashesList)))
+	post("/v1/admin/app-crashes/{fingerprint}/resolve", loginLimit, h.authed(h.requirePerm("app.manage_versions", h.appCrashResolve)))
 	post("/v1/admin/users/{id}/wallet", loginLimit, h.authed(h.requirePerm("finance.adjust_wallet", h.adminUserWallet)))
 	get("/v1/admin/users/{id}/devices", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserDevices)))
 	get("/v1/admin/users/{id}/posts", readLimit, h.authed(h.requirePerm("admin.manage_users", h.adminUserPosts)))

@@ -3,6 +3,7 @@ package app.xani
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.WindowManager
@@ -23,7 +24,9 @@ import app.xani.core.net.AppForeground
 import app.xani.core.net.AppGate
 import app.xani.core.net.AuthState
 import app.xani.core.net.CredentialGoogleSignIn
+import app.xani.core.net.DeviceIdentity
 import app.xani.core.net.Xani
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import app.xani.feature.auth.AuthFlow
@@ -87,9 +90,10 @@ class MainActivity : ComponentActivity() {
         // network read lands seconds later.
         FrameStore.attach(this)
 
-        // If the process died last time, say why. `adb logcat -s XaniCrash` turns
-        // "it crashes when I post" into a stack trace without a crash SDK.
-        CrashLog.consume()?.let { Log.e("XaniCrash", "previous death:\n$it") }
+        // If the process died last time, say why — to logcat for anyone on adb
+        // (`adb logcat -s XaniCrash`), and to the server, because the phone we
+        // most need a trace from is the one we can never attach to.
+        reportPreviousDeath()
 
         // A tapped notification that started (or re-created) the activity.
         routeIntent(intent)
@@ -188,5 +192,41 @@ class MainActivity : ComponentActivity() {
         if (reportedFullyDrawn) return
         reportedFullyDrawn = true
         reportFullyDrawn()
+    }
+
+    /**
+     * Files the last process death, if there was one.
+     *
+     * Peek-then-clear rather than consume: the record is only dropped once the
+     * server has it, so a phone that crashed with no signal still reports on a
+     * later launch instead of losing the one thing worth having. The server
+     * folds every report of the same bug into one row, so re-reporting after a
+     * failure costs nothing.
+     *
+     * Off the main thread and never awaited: a crash report must not add a
+     * millisecond to startup, and a failure is not something the user can act
+     * on. CrashLog records exception types, their messages and app.xani frames
+     * only — no message bodies, tokens or anything typed.
+     */
+    private fun reportPreviousDeath() {
+        val text = CrashLog.peek() ?: return
+        Log.e("XaniCrash", "previous death:\n$text")
+        val report = CrashLog.parse(text) ?: run {
+            // Unparseable: nothing to group on, so drop it rather than retry
+            // it on every launch forever.
+            CrashLog.clear()
+            return
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            val sent = Xani.diagnostics.crash(
+                exception = report.exception,
+                message = report.message,
+                frame = report.frame,
+                trace = report.trace,
+                android = Build.VERSION.RELEASE.orEmpty(),
+                device = DeviceIdentity.model,
+            )
+            if (sent.ok) CrashLog.clear()
+        }
     }
 }

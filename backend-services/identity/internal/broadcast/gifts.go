@@ -120,6 +120,11 @@ type GiftEvent struct {
 	ReceiverTodayDiamonds int64 `json:"receiver_today_diamonds,omitempty"`
 	ReceiverLiveCoins     int64 `json:"receiver_live_coins,omitempty"`
 	CashbackCoins         int64 `json:"cashback_coins,omitempty"`
+	// RandomWinCoins is what the random-reward draw paid the sender on this
+	// gift, so the whole room can celebrate it and not only the sender.
+	// Zero (and omitted) on every gift that did not win, which is almost all
+	// of them; always zero on the legacy split, which has no draw.
+	RandomWinCoins int64 `json:"random_win_coins,omitempty"`
 	// RoomCoins is the room's running coin total after this gift.
 	RoomCoins int64 `json:"room_coins"`
 	// RoomDiamonds is the room's running credited-diamonds total after this
