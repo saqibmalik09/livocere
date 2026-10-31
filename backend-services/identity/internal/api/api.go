@@ -507,8 +507,8 @@ func New(d Deps) http.Handler {
 	get("/v1/exchange/me", readLimit, h.authed(h.exchangeMe))
 	post("/v1/exchange/convert", loginLimit, h.authed(h.exchangeConvert))
 	get("/v1/exchange/history", readLimit, h.authed(h.exchangeHistory))
-	// Live leaderboards (gift senders / hosts / agencies / creators). Served
-	// from an in-process cache; the aggregate never runs on the hot path.
+	// Live leaderboards (gift senders / hosts / agencies / creators / gamers).
+	// Served from an in-process cache; the aggregate never runs on the hot path.
 	get("/v1/leaderboard", readLimit, h.authed(h.leaderboard))
 	// Creator rewards: earnings dashboard, per-post numbers, claims. Reads
 	// hit projections only; claim moves money so it gets the login budget.

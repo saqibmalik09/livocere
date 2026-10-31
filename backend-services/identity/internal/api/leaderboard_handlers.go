@@ -10,14 +10,14 @@ import (
 )
 
 // Live leaderboards: top gift senders (coins spent), top hosts (diamonds
-// earned), top agencies (downline diamonds) and top creators (post-gift
-// earnings), each over daily / weekly / monthly / all-time windows, 15 rows
-// max.
+// earned), top agencies (downline diamonds), top creators (post-gift
+// earnings) and top gamers (coins credited as game wins), each over daily /
+// weekly / monthly / all-time windows, 15 rows max.
 //
 // Hot-path cost is a map lookup: every board is cached in-process, and a
 // per-key mutex acts as singleflight so a cold or expired key runs its
-// aggregate exactly once no matter how many requests race on it. Sixteen
-// keys total (4 kinds × 4 periods) — a traffic spike can never add database
+// aggregate exactly once no matter how many requests race on it. Twenty
+// keys total (5 kinds × 4 periods) — a traffic spike can never add database
 // load beyond one query per key per TTL, and other endpoints are untouched.
 
 const (
@@ -42,7 +42,7 @@ func (c *leaderboardCache) entry(key string) *lbEntry {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.entries == nil {
-		c.entries = make(map[string]*lbEntry, 12)
+		c.entries = make(map[string]*lbEntry, 20)
 	}
 	e := c.entries[key]
 	if e == nil {
@@ -54,11 +54,11 @@ func (c *leaderboardCache) entry(key string) *lbEntry {
 
 var lbCache leaderboardCache
 
-// GET /v1/leaderboard?kind=senders|hosts|agencies|creators&period=daily|weekly|monthly|total
+// GET /v1/leaderboard?kind=senders|hosts|agencies|creators|gamers&period=daily|weekly|monthly|total
 func (h *handlers) leaderboard(w http.ResponseWriter, r *http.Request, _ principal) {
 	kind := r.URL.Query().Get("kind")
 	switch kind {
-	case "senders", "hosts", "agencies", "creators":
+	case "senders", "hosts", "agencies", "creators", "gamers":
 	default:
 		kind = "senders"
 	}
@@ -87,6 +87,8 @@ func (h *handlers) leaderboard(w http.ResponseWriter, r *http.Request, _ princip
 			rows, err = h.store.TopAgencies(r.Context(), from, leaderboardSize)
 		case "creators":
 			rows, err = h.store.TopCreators(r.Context(), from, leaderboardSize)
+		case "gamers":
+			rows, err = h.store.TopGamers(r.Context(), from, leaderboardSize)
 		default:
 			rows, err = h.store.TopGiftSenders(r.Context(), from, leaderboardSize)
 		}

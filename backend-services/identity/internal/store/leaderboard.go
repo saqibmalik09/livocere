@@ -5,12 +5,11 @@ import (
 	"time"
 )
 
-// Live leaderboards, computed from gifting records only. Every query reads
-// the gifting.user_daily projection (one small row per user per day per
-// direction, covering index user_daily_lookup) — never the fact table — so
-// even the all-time board is a projection scan, not a gifts scan. The API
-// layer caches each board for 15 minutes, so each query runs at most four
-// times an hour regardless of traffic.
+// Live leaderboards. Gift boards read gifting.user_daily (one small row per
+// user per day per direction) — never the gift fact table. Top Gamers reads
+// game_user_daily the same way, never wallet_entries. Even the all-time board
+// is a projection scan. The API layer caches each board for 15 minutes, so
+// each query runs at most four times an hour regardless of traffic.
 
 // LeaderboardRow is one ranked user (or agency owner).
 type LeaderboardRow struct {
@@ -19,8 +18,8 @@ type LeaderboardRow struct {
 	Username  string `json:"username"`
 	FullName  string `json:"full_name"`
 	AvatarURL string `json:"avatar_url,omitempty"`
-	// Total is coins for senders, diamonds for hosts and agencies, and the
-	// creator's post-gift earnings (in the program currency) for creators.
+	// Total is coins for senders and gamers, diamonds for hosts and agencies,
+	// and the creator's post-gift earnings (in the program currency) for creators.
 	Total int64 `json:"total"`
 	// Creators only: lifetime views across their live posts.
 	Views int64 `json:"views,omitempty"`
@@ -204,6 +203,47 @@ func (s *Store) TopAgencies(ctx context.Context, from time.Time, limit int) ([]L
 		var r LeaderboardRow
 		if err := rows.Scan(&r.UserID, &r.Total, &r.Members, &r.Username, &r.FullName, &r.AvatarURL,
 			&r.JoinCode, &r.JoinRole); err != nil {
+			return nil, err
+		}
+		r.Rank = len(out) + 1
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// TopGamers ranks users by coins credited as game wins (wallet kind 7) in
+// the period, from game_user_daily — never wallet_entries. Same 15-row cap
+// and period windows as the gift boards.
+func (s *Store) TopGamers(ctx context.Context, from time.Time, limit int) ([]LeaderboardRow, error) {
+	dayCond := ""
+	args := []any{limit}
+	if !from.IsZero() {
+		dayCond = " AND d.day >= $2"
+		args = append(args, from)
+	}
+	rows, err := s.pool.Query(ctx, `
+		WITH top AS (
+		    SELECT d.user_id, sum(d.coins) AS total
+		    FROM game_user_daily d
+		    WHERE TRUE`+dayCond+`
+		    GROUP BY 1
+		    HAVING sum(d.coins) > 0
+		    ORDER BY 2 DESC
+		    LIMIT $1
+		)
+		SELECT t.user_id, t.total, u.username, coalesce(p.full_name,''), coalesce(p.avatar_url,'')
+		FROM top t
+		JOIN users u ON u.id = t.user_id
+		LEFT JOIN profiles p ON p.user_id = t.user_id
+		ORDER BY t.total DESC, t.user_id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]LeaderboardRow, 0, limit)
+	for rows.Next() {
+		var r LeaderboardRow
+		if err := rows.Scan(&r.UserID, &r.Total, &r.Username, &r.FullName, &r.AvatarURL); err != nil {
 			return nil, err
 		}
 		r.Rank = len(out) + 1

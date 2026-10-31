@@ -146,10 +146,24 @@ func (s *Store) ApplyEntryTx(ctx context.Context, db DB, e WalletEntry) (Balance
 	); err != nil {
 		return Balance{}, false, err
 	}
+	q := applyEntrySQL
+	if e.Kind == WalletGameWin {
+		// Same insert as every other kind, plus the Top Gamers daily row, in
+		// one statement so a retried Wave credit cannot double-count ranking.
+		q = applyGameWinSQL
+	}
 	var b Balance
 	var applied bool
-	err := db.QueryRow(ctx,
-		`WITH ins AS (
+	err := db.QueryRow(ctx, q,
+		e.ID, e.UserID, e.Kind, e.Coins, e.Diamonds, e.Beans, e.Ref, e.PeerID, e.ActorID, e.Note,
+	).Scan(&b.Coins, &b.Diamonds, &b.Beans, &b.Rev, &applied)
+	if noRows(err) {
+		return Balance{}, false, ErrNotFound
+	}
+	return b, applied, err
+}
+
+const applyEntrySQL = `WITH ins AS (
 		     INSERT INTO wallet_entries (id, user_id, kind, coins, diamonds, beans, ref, peer_id, actor_id, note)
 		     VALUES ($1, $2, $3, $4, $5, $6, $7, nullif($8::bigint, 0), nullif($9::bigint, 0), $10)
 		     ON CONFLICT (ref) DO NOTHING
@@ -171,11 +185,42 @@ func (s *Store) ApplyEntryTx(ctx context.Context, db DB, e WalletEntry) (Balance
 		        coalesce(w.rev,0), false
 		 FROM users u LEFT JOIN wallets w ON w.user_id = u.id
 		 WHERE u.id = $2 AND NOT EXISTS (SELECT 1 FROM ins)
-		 LIMIT 1`,
-		e.ID, e.UserID, e.Kind, e.Coins, e.Diamonds, e.Beans, e.Ref, e.PeerID, e.ActorID, e.Note,
-	).Scan(&b.Coins, &b.Diamonds, &b.Beans, &b.Rev, &applied)
-	if noRows(err) {
-		return Balance{}, false, ErrNotFound
-	}
-	return b, applied, err
-}
+		 LIMIT 1`
+
+// applyGameWinSQL is applyEntrySQL plus an upsert of game_user_daily from the
+// same INSERT … RETURNING set: empty ins (duplicate ref) writes nothing to
+// the projection. Other wallet kinds never touch that table.
+const applyGameWinSQL = `WITH ins AS (
+		     INSERT INTO wallet_entries (id, user_id, kind, coins, diamonds, beans, ref, peer_id, actor_id, note)
+		     VALUES ($1, $2, $3, $4, $5, $6, $7, nullif($8::bigint, 0), nullif($9::bigint, 0), $10)
+		     ON CONFLICT (ref) DO NOTHING
+		     RETURNING user_id, coins
+		 ), moved AS (
+		     UPDATE wallets w SET
+		         coins      = w.coins + $4,
+		         diamonds   = w.diamonds + $5,
+		         beans      = w.beans + $6,
+		         rev        = w.rev + 1,
+		         updated_at = now()
+		     FROM ins
+		     WHERE w.user_id = ins.user_id
+		     RETURNING w.coins, w.diamonds, w.beans, w.rev
+		 ), proj AS (
+		     INSERT INTO game_user_daily (user_id, day, coins, wins)
+		     SELECT user_id, (timezone('UTC', now()))::date, coins, 1
+		     FROM ins
+		     WHERE coins > 0
+		     ON CONFLICT (user_id, day) DO UPDATE SET
+		         coins = game_user_daily.coins + EXCLUDED.coins,
+		         wins = game_user_daily.wins + EXCLUDED.wins,
+		         updated_at = now()
+		     RETURNING user_id
+		 )
+		 SELECT m.coins, m.diamonds, m.beans, m.rev, true
+		 FROM moved m, (SELECT count(*) FROM proj) _p
+		 UNION ALL
+		 SELECT coalesce(w.coins,0), coalesce(w.diamonds,0), coalesce(w.beans,0),
+		        coalesce(w.rev,0), false
+		 FROM users u LEFT JOIN wallets w ON w.user_id = u.id
+		 WHERE u.id = $2 AND NOT EXISTS (SELECT 1 FROM ins)
+		 LIMIT 1`

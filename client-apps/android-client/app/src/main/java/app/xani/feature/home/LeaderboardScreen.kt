@@ -53,10 +53,11 @@ import app.xani.ui.vector.stroke
 
 /**
  * Live leaderboards behind the trophy on the Live lane: top gift senders
- * (coins spent gifting), top hosts (diamonds earned from gifts) and top
- * agencies (whole-downline gift earnings), each over daily / weekly /
- * monthly / all-time windows. Top 3 stand on a podium — rank 1 centred,
- * larger, crowned — the rest (to 15) list below.
+ * (coins spent gifting), top hosts (diamonds earned from gifts), top
+ * agencies (whole-downline gift earnings), top creators, and top gamers
+ * (coins credited as game wins), each over daily / weekly / monthly /
+ * all-time windows. Top 3 stand on a podium — rank 1 centred, larger,
+ * crowned — the rest (to 15) list below.
  *
  * Every board the user opens is kept for the life of the screen, so tab
  * flips re-render instantly with no refetch and no spinner; the server
@@ -69,7 +70,7 @@ private val LbBronze = Color(0xFFD98E5A)
 private val LbDim = Color.White.copy(alpha = 0.55f)
 private val LbCard = Color.White.copy(alpha = 0.06f)
 
-private val lbKinds = listOf("senders", "hosts", "agencies", "creators")
+private val lbKinds = listOf("senders", "hosts", "agencies", "creators", "gamers")
 private val lbPeriods = listOf("daily", "weekly", "monthly", "total")
 
 private fun rankColor(rank: Int) = when (rank) {
@@ -142,8 +143,12 @@ internal fun LeaderboardScreen(copy: Copy, onClose: () -> Unit) {
         }
 
         // Category tabs — each board reads differently (coins / diamonds / agency).
+        // Five kinds: scroll sideways rather than squeeze equal-width cells.
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = rdp(16)),
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = rdp(16)),
             horizontalArrangement = Arrangement.spacedBy(rdp(8)),
         ) {
             lbKinds.forEach { k ->
@@ -151,16 +156,16 @@ internal fun LeaderboardScreen(copy: Copy, onClose: () -> Unit) {
                     "hosts" -> copy.t(Copy.LbHosts)
                     "agencies" -> copy.t(Copy.LbAgencies)
                     "creators" -> copy.t(Copy.LbCreators)
+                    "gamers" -> copy.t(Copy.LbGamers)
                     else -> copy.t(Copy.LbSenders)
                 }
                 val active = kind == k
                 Box(
                     Modifier
-                        .weight(1f)
                         .clip(RoundedCornerShape(rdp(12)))
                         .background(if (active) LbGold else LbCard)
                         .pressable(onClick = { kind = k })
-                        .padding(vertical = rdp(9)),
+                        .padding(horizontal = rdp(12), vertical = rdp(9)),
                     contentAlignment = Alignment.Center,
                 ) {
                     XaniText(
@@ -212,7 +217,7 @@ internal fun LeaderboardScreen(copy: Copy, onClose: () -> Unit) {
             else -> {
                 val isAgency = kind == "agencies"
                 val isCreator = kind == "creators"
-                val unit = if (kind == "senders") "\uD83E\uDE99" else "\uD83D\uDC8E" // 🪙 / 💎
+                val unit = if (kind == "senders" || kind == "gamers") "\uD83E\uDE99" else "\uD83D\uDC8E" // 🪙 / 💎
                 LazyColumn(Modifier.fillMaxSize()) {
                     item(key = "podium") {
                         LbPodium(copy, rows.take(3), unit, isAgency, isCreator, onClose)

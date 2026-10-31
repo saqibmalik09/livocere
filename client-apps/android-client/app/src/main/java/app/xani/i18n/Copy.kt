@@ -431,9 +431,10 @@ class Copy(private val lang: String) {
         const val PostGiftEmpty = "post.gift_empty"
         const val PostShareBody = "post.share_body"
 
-        // Leaderboard: top creators tab
+        // Leaderboard: top creators / top gamers tabs
         const val LbCreators = "lb.creators"
         const val LbViews = "lb.views"
+        const val LbGamers = "lb.gamers"
 
         // Creator rewards (profile → Rewards → Creator)
         const val CreatorTabLive = "creator.tab_live"
@@ -1907,6 +1908,7 @@ private val En = mapOf(
     Copy.PostShareBody to "Watch {name} on {app}",
     Copy.LbCreators to "Top creators",
     Copy.LbViews to "{n} views",
+    Copy.LbGamers to "Top gamers",
     Copy.CreatorTabLive to "Live",
     Copy.CreatorTabCreator to "Creator",
     Copy.CreatorEarned to "Creator earnings",
@@ -3563,6 +3565,7 @@ private val Ar = mapOf(
     Copy.PostShareBody to "شاهد {name} على {app}",
     Copy.LbCreators to "أفضل المبدعين",
     Copy.LbViews to "{n} مشاهدة",
+    Copy.LbGamers to "أفضل اللاعبين",
     Copy.CreatorTabLive to "البث",
     Copy.CreatorTabCreator to "المبدع",
     Copy.CreatorEarned to "أرباح المبدع",
@@ -4149,6 +4152,7 @@ private val Bn = mapOf(
     Copy.PostShareBody to "{app}-এ {name}-কে দেখুন",
     Copy.LbCreators to "শীর্ষ ক্রিয়েটর",
     Copy.LbViews to "{n} ভিউ",
+    Copy.LbGamers to "শীর্ষ গেমার",
     Copy.CreatorTabLive to "লাইভ",
     Copy.CreatorTabCreator to "ক্রিয়েটর",
     Copy.CreatorEarned to "ক্রিয়েটর আয়",
@@ -4736,6 +4740,7 @@ private val Fil = mapOf(
     Copy.PostShareBody to "Panoorin si {name} sa {app}",
     Copy.LbCreators to "Top creators",
     Copy.LbViews to "{n} views",
+    Copy.LbGamers to "Top gamers",
     Copy.CreatorTabLive to "Live",
     Copy.CreatorTabCreator to "Creator",
     Copy.CreatorEarned to "Kita ng creator",

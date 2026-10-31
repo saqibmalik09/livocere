@@ -5,12 +5,13 @@ import org.json.JSONObject
 
 /**
  * Live leaderboards: top gift senders (coins spent on gifting), top hosts
- * (diamonds earned from gifts) and top agencies (downline gift earnings),
- * each over daily / weekly / monthly / all-time windows. The server caches
- * every board for 15 minutes, so this read is always cheap.
+ * (diamonds earned from gifts), top agencies (downline gift earnings), top
+ * creators, and top gamers (coins credited as game wins), each over daily /
+ * weekly / monthly / all-time windows. The server caches every board for
+ * 15 minutes, so this read is always cheap.
  */
 
-/** One ranked user (or agency owner). [total] is coins for senders, diamonds otherwise. */
+/** One ranked user (or agency owner). [total] is coins for senders and gamers, diamonds otherwise. */
 @Immutable
 data class LeaderboardRowData(
     val rank: Int,
@@ -55,7 +56,7 @@ data class LeaderboardData(
 /** Typed leaderboard endpoint bound to the live session. */
 class LeaderboardApi internal constructor(private val api: ApiClient) {
 
-    /** [kind]: senders | hosts | agencies | creators · [period]: daily | weekly | monthly | total. */
+    /** [kind]: senders | hosts | agencies | creators | gamers · [period]: daily | weekly | monthly | total. */
     suspend fun board(kind: String, period: String): ApiResponse<LeaderboardData> =
         api.get(
             "/v1/leaderboard",
