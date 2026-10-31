@@ -69,6 +69,7 @@ import app.xani.feature.social.FollowStore
 import app.xani.feature.social.LevelMark
 import app.xani.feature.social.NameBadge
 import app.xani.feature.social.PersonRouter
+import app.xani.feature.social.RoleTitlesMark
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
@@ -252,6 +253,7 @@ fun PersonProfileScreen(
                             color = ProfileTokens.Sub,
                             modifier = Modifier.padding(top = rdp(4)),
                         )
+                        RoleTitlesMark(person?.roleTitles.orEmpty(), dark = false)
 
                         Row(
                             Modifier

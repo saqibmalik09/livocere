@@ -128,6 +128,7 @@ import app.xani.feature.social.FrameStore
 import app.xani.feature.social.LevelMark
 import app.xani.feature.social.NameBadge
 import app.xani.feature.social.PersonAvatar
+import app.xani.feature.social.RoleTitlesMark
 import app.xani.i18n.Copy
 import app.xani.ui.components.KeepScreenOn
 import app.xani.ui.components.LiveSheet
@@ -1395,7 +1396,7 @@ private fun LiveHostSheet(
         val handle = person?.username?.takeIf { it.isNotBlank() }?.let { "@$it" } ?: stream.host
         CardTabs(tab, copy, onSelect = { tab = it }, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = rdp(10)))
         if (tab == 1) {
-            GiftingPanel(userId = stream.hostId, copy = copy, roomId = roomId, modifier = Modifier.padding(top = rdp(10), bottom = rdp(12)))
+            GiftingPanel(userId = stream.hostId, copy = copy, roomId = roomId, tall = true, modifier = Modifier.padding(top = rdp(10), bottom = rdp(12)))
             return@LiveSheet
         }
         Column(
@@ -1416,6 +1417,7 @@ private fun LiveHostSheet(
             if (handle.isNotBlank()) {
                 XaniText(handle, Type.Caption, color = Color.White.copy(alpha = 0.55f), fontSizeOverride = 12f)
             }
+            RoleTitlesMark(person?.roleTitles.orEmpty())
             if (person != null && person.bio.isNotBlank()) {
                 XaniText(
                     person.bio,

@@ -196,6 +196,37 @@ func (s *Store) ListUserMemberships(ctx context.Context, userID int64, liveOnly 
 	return out, rows.Err()
 }
 
+// UserLiveRoleTitles is the public role names a person currently holds
+// (active or suspended). Newest membership first, duplicates dropped,
+// bounded so a profile card never ships an unbounded list.
+func (s *Store) UserLiveRoleTitles(ctx context.Context, userID int64) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT r.title
+		FROM memberships m
+		JOIN roles r ON r.id = m.role_id
+		WHERE m.user_id = $1 AND m.status IN (2, 3) AND r.title <> ''
+		ORDER BY m.id DESC
+		LIMIT 24`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]string, 0, 4)
+	seen := make(map[string]struct{}, 4)
+	for rows.Next() {
+		var title string
+		if err := rows.Scan(&title); err != nil {
+			return nil, err
+		}
+		if _, ok := seen[title]; ok {
+			continue
+		}
+		seen[title] = struct{}{}
+		out = append(out, title)
+	}
+	return out, rows.Err()
+}
+
 // CreateMembershipInput is the approved placement of a person in a role.
 type CreateMembershipInput struct {
 	ID         int64

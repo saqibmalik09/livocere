@@ -39,12 +39,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.xani.core.isolate.runFeature
 import app.xani.core.net.LiveBannedData
 import app.xani.core.net.LiveChatData
 import app.xani.core.net.LiveModeratorData
 import app.xani.core.net.LivePersonData
 import app.xani.core.net.Perm
 import app.xani.core.net.PersonData
+import app.xani.core.net.Xani
 import app.xani.core.net.can
 import app.xani.feature.gift.CardTabs
 import app.xani.feature.gift.GiftingPanel
@@ -57,12 +59,15 @@ import app.xani.feature.social.LevelMark
 import app.xani.feature.social.NameBadge
 import app.xani.feature.social.PersonAvatar
 import app.xani.feature.social.PersonRouter
+import app.xani.feature.social.RoleTitlesMark
 import app.xani.i18n.Copy
 import app.xani.ui.components.LiveSheet
 import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /*
  * Room moderation and chat reactions, drawn. Everything reads the live
@@ -98,12 +103,17 @@ internal fun LiveUserSheet(
     val following = relations[user.id]?.following ?: false
     var pick by remember { mutableStateOf<String?>(null) } // mute | block | mod
     var tab by remember { mutableIntStateOf(0) }
+    var person by remember(user.id) { mutableStateOf<PersonData?>(null) }
     val name = user.fullName.ifBlank { user.username }.ifBlank { "…" }
+    LaunchedEffect(user.id) {
+        val r = withContext(Dispatchers.IO) { runFeature(null) { Xani.people.get(user.id) } }
+        r?.value?.let { person = it }
+    }
 
     LiveSheet(onClose = onClose) { close ->
         CardTabs(tab, copy, onSelect = { tab = it }, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = rdp(10)))
         if (tab == 1) {
-            GiftingPanel(userId = user.id, copy = copy, roomId = ui?.roomId ?: 0L, modifier = Modifier.padding(top = rdp(10), bottom = rdp(12)))
+            GiftingPanel(userId = user.id, copy = copy, roomId = ui?.roomId ?: 0L, tall = true, modifier = Modifier.padding(top = rdp(10), bottom = rdp(12)))
             return@LiveSheet
         }
         Column(
@@ -131,6 +141,7 @@ internal fun LiveUserSheet(
             if (user.username.isNotBlank()) {
                 XaniText("@${user.username}", Type.Caption, color = Color.White.copy(alpha = 0.55f), fontSizeOverride = 12f)
             }
+            RoleTitlesMark(person?.roleTitles.orEmpty())
 
             Row(Modifier.fillMaxWidth().padding(top = rdp(16)), horizontalArrangement = Arrangement.spacedBy(rdp(10))) {
                 Pill(copy.t(Copy.LiveViewProfile), Modifier.weight(1f), fill = Color.White.copy(alpha = 0.08f), outline = Color.White.copy(alpha = 0.16f)) {

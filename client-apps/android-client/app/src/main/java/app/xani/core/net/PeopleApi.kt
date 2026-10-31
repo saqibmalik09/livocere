@@ -36,6 +36,8 @@ data class PersonData(
     /** Lifetime gifting totals, in coins: gifted out / received as gifts. */
     val sentCoins: Long = 0L,
     val receivedCoins: Long = 0L,
+    /** Live membership titles this person holds, as the profile header shows them. */
+    val roleTitles: List<String> = emptyList(),
 ) {
     companion object {
         fun from(json: JSONObject) = PersonData(
@@ -59,6 +61,7 @@ data class PersonData(
             receiverLevel = LevelData.fromOrNull(json.obj("receiver_level")),
             sentCoins = json.long("sent_coins"),
             receivedCoins = json.long("received_coins"),
+            roleTitles = json.strings("role_titles"),
         )
     }
 }

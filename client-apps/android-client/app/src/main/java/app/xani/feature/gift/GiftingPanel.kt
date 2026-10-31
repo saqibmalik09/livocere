@@ -92,6 +92,8 @@ internal fun GiftingPanel(
     modifier: Modifier = Modifier,
     /** Dark (over a broadcast) or light (profile) palette. */
     dark: Boolean = true,
+    /** Live cards grow the list a little so the sheet can sit taller. */
+    tall: Boolean = false,
 ) {
     val me = userId == ProfileStore.currentUserId
     val ink = if (dark) Color.White else Color(0xFF1E0A50)
@@ -242,8 +244,9 @@ internal fun GiftingPanel(
         Box(Modifier.fillMaxWidth().padding(horizontal = rdp(16)).height(1.dp).background(line))
 
         // List — tall enough that a record is readable without a fight with
-        // the sheet's drag; the sheet grows with it.
-        Box(Modifier.fillMaxWidth().height(rdp(380))) {
+        // the sheet's drag; the sheet grows with it. Live cards pass [tall]
+        // so the same panel sits a little higher over the room.
+        Box(Modifier.fillMaxWidth().height(rdp(if (tall) 430 else 380))) {
             when {
                 isPrivate -> Centered(copy.t(Copy.GiftingPrivate), sub)
                 error.isNotEmpty() && s == null -> Column(

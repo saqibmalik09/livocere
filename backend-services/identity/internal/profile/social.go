@@ -49,6 +49,9 @@ type PersonView struct {
 	// from, so a follower list shows them at zero extra query cost.
 	SentCoins     int64 `json:"sent_coins"`
 	ReceivedCoins int64 `json:"received_coins"`
+	// RoleTitles: live membership titles (Host, Agency, …), newest first.
+	// Filled only on the single-profile read, never on list rows.
+	RoleTitles []string `json:"role_titles,omitempty"`
 }
 
 // FollowView is the ack for a follow toggle: the caller's and the target's
@@ -142,6 +145,9 @@ func (s *Service) Person(ctx context.Context, viewerID, id int64) (PersonView, e
 	}
 	if st, err := s.store.FaceStatus(ctx, id); err == nil {
 		out.FaceVerified = st == store.FaceVerifiedS
+	}
+	if titles, err := s.store.UserLiveRoleTitles(ctx, id); err == nil {
+		out.RoleTitles = titles
 	}
 	return out, nil
 }
