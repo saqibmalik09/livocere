@@ -61,6 +61,8 @@ type Branding = {
   /** Live-room game-win toast frame; same PNG shape. */
   game_win_banner_key?: string
   game_win_banner_active?: boolean
+  game_win_show_image?: boolean
+  game_win_show_name?: boolean
   referral_code_length: number
   max_accounts_per_device: number
   username_change_days: number
@@ -214,6 +216,8 @@ function SettingsBranding() {
   const [gameWinKey, setGameWinKey] = useState('')
   const [gameWinActive, setGameWinActive] = useState(false)
   const [gameWinBusy, setGameWinBusy] = useState(false)
+  const [gameWinShowImage, setGameWinShowImage] = useState(true)
+  const [gameWinShowName, setGameWinShowName] = useState(true)
   const [androidPackage, setAndroidPackage] = useState('')
   const [androidCerts, setAndroidCerts] = useState('')
   const [appLinkScheme, setAppLinkScheme] = useState('')
@@ -240,6 +244,8 @@ function SettingsBranding() {
     setWelcomeActive(!!r.data.welcome_banner_active)
     setGameWinKey(r.data.game_win_banner_key || '')
     setGameWinActive(!!r.data.game_win_banner_active)
+    setGameWinShowImage(r.data.game_win_show_image !== false)
+    setGameWinShowName(r.data.game_win_show_name !== false)
     setAndroidPackage(r.data.android_package_name || '')
     setAndroidCerts((r.data.android_sha256_certs || []).join('\n'))
     setAppLinkScheme(r.data.app_link_scheme || '')
@@ -376,6 +382,21 @@ function SettingsBranding() {
     }
     setGameWinActive(!!r.data.game_win_banner_active)
     setOk(on ? 'Game win toast banner is active.' : 'Game win toast banner turned off — plain strip only.')
+  }
+
+  const saveGameWinStrip = async (patch: { game_win_show_image?: boolean; game_win_show_name?: boolean }) => {
+    setGameWinBusy(true)
+    setError('')
+    setOk('')
+    const r = await put<Branding>('/v1/admin/settings', patch)
+    setGameWinBusy(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setGameWinShowImage(r.data.game_win_show_image !== false)
+    setGameWinShowName(r.data.game_win_show_name !== false)
+    setOk('Game win strip options saved.')
   }
 
   if (loading) return <PageLoader label="Loading branding…" />
@@ -615,6 +636,24 @@ function SettingsBranding() {
                 onChange={(e) => void saveGameWinActive(e.target.checked)}
               />
               Active — show this banner on game wins in every LIVE
+            </label>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, marginTop: 10 }}>
+              <input
+                type="checkbox"
+                checked={gameWinShowImage}
+                disabled={gameWinBusy}
+                onChange={(e) => void saveGameWinStrip({ game_win_show_image: e.target.checked })}
+              />
+              Show game image on strip
+            </label>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, marginTop: 8 }}>
+              <input
+                type="checkbox"
+                checked={gameWinShowName}
+                disabled={gameWinBusy}
+                onChange={(e) => void saveGameWinStrip({ game_win_show_name: e.target.checked })}
+              />
+              Show game name in message
             </label>
           </div>
           {gameWinUrl ? (

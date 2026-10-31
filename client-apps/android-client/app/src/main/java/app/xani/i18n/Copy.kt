@@ -633,6 +633,7 @@ class Copy(private val lang: String) {
         const val LiveEnteredRoom = "live.entered_room"
         const val LiveLeftRoom = "live.left_room"
         const val LiveGameWin = "live.game_win"
+        const val LiveGameWinAmount = "live.game_win_amount"
         const val LiveGameWinGame = "live.game_win_game"
         const val ProfileSending = "profile.sending"
         const val LiveStageRemove = "live.stage_remove"
@@ -2152,6 +2153,7 @@ private val En = mapOf(
     Copy.LiveEnteredRoom to "has entered the room 👋",
     Copy.LiveLeftRoom to "has left the room",
     Copy.LiveGameWin to "won {amount} in {game} 🎉",
+    Copy.LiveGameWinAmount to "won {amount} 🎉",
     Copy.LiveGameWinGame to "a game",
     Copy.ProfileSending to "Sending",
     Copy.LiveStageRemove to "Remove",

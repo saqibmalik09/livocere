@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -24,8 +25,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.xani.core.media.RemoteImage
 import app.xani.core.net.LiveGameWinEvent
 import app.xani.feature.call.LiveSession
 import app.xani.feature.social.PersonAvatar
@@ -73,6 +76,9 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
                 if (ev.bannerUrl.isNotEmpty()) {
                     app.xani.core.media.AssetCache.prefetch(ev.bannerUrl)
                 }
+                if (ev.showGameImage && ev.gameImageUrl.isNotEmpty()) {
+                    app.xani.core.media.AssetCache.prefetch(ev.gameImageUrl)
+                }
                 lane.trySend(ev)
             }
         }
@@ -91,8 +97,13 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
     val name = ev.user.fullName.ifBlank { ev.user.username }.ifBlank { "…" }
     val shortName = if (name.length > 12) name.take(11) + "…" else name
     val game = ev.game.ifBlank { copy.t(Copy.LiveGameWinGame) }
-    val wonLine = copy.t(Copy.LiveGameWin, "amount" to formatCoins(ev.amount), "game" to game)
+    val wonLine = if (ev.showGameName) {
+        copy.t(Copy.LiveGameWin, "amount" to formatCoins(ev.amount), "game" to game)
+    } else {
+        copy.t(Copy.LiveGameWinAmount, "amount" to formatCoins(ev.amount))
+    }
     val bannerLine = "$shortName $wonLine"
+    val gameIcon = if (ev.showGameImage) ev.gameImageUrl else ""
     val bannerReady = rememberBannerReady(ev.bannerUrl)
     val useBanner = bannerReady == true
     val progress = rememberBannerProgress(ev, leaving, exitMs = WIN_EXIT_MS.toInt())
@@ -111,6 +122,7 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
                 heightDp = ToastBannerDefaultH * 0.82f,
                 textSizeBoost = 1f,
                 textStartOfW = 0.33f,
+                leadingImageUrl = gameIcon,
                 modifier = Modifier
                     .fillMaxWidth()
                     .offset(y = -rdp(70))
@@ -135,6 +147,15 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
                 horizontalArrangement = Arrangement.spacedBy(rdp(9)),
             ) {
                 PersonAvatar(ev.user.id, name, ev.user.avatarUrl, rdp(36), frameUrl = ev.user.frameUrl, frameMime = ev.user.frameMime)
+                if (gameIcon.isNotEmpty()) {
+                    RemoteImage(
+                        url = gameIcon,
+                        modifier = Modifier.size(rdp(36)).clip(RoundedCornerShape(rdp(8))),
+                        contentScale = ContentScale.Crop,
+                        maxEdge = 256,
+                        fallback = Color.Transparent,
+                    )
+                }
                 Column(Modifier.widthIn(max = rdp(200))) {
                     XaniText(
                         name,

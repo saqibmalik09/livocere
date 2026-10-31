@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"xani.dev/identity/internal/games"
 	"xani.dev/pkg/httpx"
@@ -73,6 +74,8 @@ func (h *handlers) waveSubmitFlow(w http.ResponseWriter, r *http.Request) {
 		Type          int    `json:"type"`
 		TransactionID string `json:"transactionId"`
 		GameName      string `json:"gameName"`
+		// Optional absolute toast/listing URL from Wave. Ignored unless http(s).
+		GameImageURL string `json:"gameImageUrl"`
 	}
 	// Wave payloads may carry optional fields we do not model; decode loosely.
 	rawBody, _ := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
@@ -161,7 +164,11 @@ func (h *handlers) waveSubmitFlow(w http.ResponseWriter, r *http.Request) {
 	// games.win_strip_min lets the dashboard raise the bar for the announce.
 	if req.Type == 2 && h.live != nil &&
 		req.BetAmount >= int64(h.settings.Int("games.win_strip_min", 1)) {
-		go h.live.AnnounceGameWin(claims.UserID, req.BetAmount, req.GameName)
+		imageURL := absHTTPURL(req.GameImageURL)
+		if imageURL == "" && h.games != nil && h.games.Catalog != nil {
+			imageURL = h.games.Catalog.LookupListingImage(r.Context(), req.GameName)
+		}
+		go h.live.AnnounceGameWin(claims.UserID, req.BetAmount, req.GameName, imageURL)
 	}
 	writeWave(w, http.StatusOK, true, "Balance updated.", player)
 }
@@ -175,4 +182,14 @@ func (h *handlers) gamesCatalog(w http.ResponseWriter, r *http.Request, _ princi
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"catalog": cat})
+}
+
+// absHTTPURL keeps only a full http(s) URL. Relative keys and javascript:
+// schemes never reach the live strip.
+func absHTTPURL(raw string) string {
+	s := strings.TrimSpace(raw)
+	if strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") {
+		return s
+	}
+	return ""
 }

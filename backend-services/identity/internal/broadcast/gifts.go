@@ -64,6 +64,8 @@ const (
 	KeyWelcomeBannerActive = "live.welcome_banner_active"
 	KeyGameWinBannerKey    = "live.game_win_banner_key"
 	KeyGameWinBannerActive = "live.game_win_banner_active"
+	KeyGameWinShowImage    = "live.game_win_show_image"
+	KeyGameWinShowName     = "live.game_win_show_name"
 
 	defaultReceiverBps = 9_000
 	platformIDTTL      = 5 * time.Minute

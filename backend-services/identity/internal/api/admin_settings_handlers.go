@@ -39,6 +39,8 @@ func (h *handlers) brandingView() map[string]any {
 		"welcome_banner_active":   h.settings.Bool(settings.KeyWelcomeBannerActive, false),
 		"game_win_banner_key":     h.settings.String(settings.KeyGameWinBannerKey, ""),
 		"game_win_banner_active":  h.settings.Bool(settings.KeyGameWinBannerActive, false),
+		"game_win_show_image":     h.settings.Bool(settings.KeyGameWinShowImage, true),
+		"game_win_show_name":      h.settings.Bool(settings.KeyGameWinShowName, true),
 		"android_package_name":    h.settings.String(settings.KeyAndroidPackageName, ""),
 		"android_sha256_certs":    h.androidSHA256Certs(),
 		"android_sha1_certs":      h.androidSHA1Certs(),
@@ -112,6 +114,10 @@ type brandingPutReq struct {
 	GameWinBannerKey *string `json:"game_win_banner_key"`
 	// GameWinBannerActive shows the styled frame on game wins when a key is set.
 	GameWinBannerActive *bool `json:"game_win_banner_active"`
+	// GameWinShowImage puts the game listing/toast icon on the win strip.
+	GameWinShowImage *bool `json:"game_win_show_image"`
+	// GameWinShowName keeps "in {game}" on the win strip.
+	GameWinShowName *bool `json:"game_win_show_name"`
 	// GoogleEnabled is the Google-login kill switch.
 	GoogleEnabled *bool `json:"google_enabled"`
 	// GoogleWebClientID is the OAuth web client from Google Cloud. Apps read it
@@ -502,6 +508,22 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 			return
 		}
 		h.settings.Put(settings.KeyGameWinBannerActive, raw)
+	}
+	if req.GameWinShowImage != nil {
+		raw, _ := json.Marshal(*req.GameWinShowImage)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyGameWinShowImage, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyGameWinShowImage, raw)
+	}
+	if req.GameWinShowName != nil {
+		raw, _ := json.Marshal(*req.GameWinShowName)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyGameWinShowName, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyGameWinShowName, raw)
 	}
 	httpx.WriteJSON(w, http.StatusOK, "Settings saved.", h.brandingView())
 }

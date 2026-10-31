@@ -85,4 +85,13 @@ func TestCatalogParsesFullMode(t *testing.T) {
 	if !strings.Contains(h.PlayURL, "embed=half") {
 		t.Fatalf("half play url missing embed=half: %s", h.PlayURL)
 	}
+	if got := src.LookupListingImage(context.Background(), "Dragon Vs Tiger"); got != "https://example.com/dvt.jpg" {
+		t.Fatalf("lookup by name=%q", got)
+	}
+	if got := src.LookupListingImage(context.Background(), "dragonvstiger"); got != "https://example.com/dvt.jpg" {
+		t.Fatalf("lookup by slug=%q", got)
+	}
+	if got := src.LookupListingImage(context.Background(), "missing"); got != "" {
+		t.Fatalf("lookup missing=%q", got)
+	}
 }

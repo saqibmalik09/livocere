@@ -106,6 +106,44 @@ func withTenantBase(play string) string {
 	return play + sep + "tenantBase=" + url.QueryEscape(base)
 }
 
+// LookupListingImage returns the catalog listing URL for gameName (name or
+// route slug, case-insensitive). Empty when the catalog is down or the title
+// is not listed — the win strip then draws without a game icon.
+func (s *CatalogSource) LookupListingImage(ctx context.Context, gameName string) string {
+	if s == nil {
+		return ""
+	}
+	want := strings.ToLower(strings.TrimSpace(gameName))
+	if want == "" {
+		return ""
+	}
+	cat, err := s.FullMode(ctx)
+	if err != nil {
+		return ""
+	}
+	return cat.listingImageFor(want)
+}
+
+func (c Catalog) listingImageFor(wantLower string) string {
+	match := func(g GameCard) bool {
+		if strings.ToLower(strings.TrimSpace(g.Name)) == wantLower {
+			return true
+		}
+		return strings.ToLower(strings.TrimSpace(g.RouteSlug)) == wantLower
+	}
+	for _, g := range c.Games {
+		if match(g) && strings.TrimSpace(g.ListingImage) != "" {
+			return strings.TrimSpace(g.ListingImage)
+		}
+	}
+	for _, g := range c.HalfModeGames {
+		if match(g) && strings.TrimSpace(g.ListingImage) != "" {
+			return strings.TrimSpace(g.ListingImage)
+		}
+	}
+	return ""
+}
+
 // FullMode returns the catalog (full + half trays), serving a short-lived cache
 // so opening the Games tab / live sheet never storms Wave and never blocks the
 // UI on a cold miss twice.

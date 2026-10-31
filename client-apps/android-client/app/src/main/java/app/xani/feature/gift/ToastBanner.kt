@@ -4,13 +4,17 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -19,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -88,6 +93,8 @@ internal fun ToastBanner(
      * clears the left badge art). Bump slightly to nudge copy right.
      */
     textStartOfW: Float = TEXT_START_OF_W,
+    /** Optional square icon (game listing / toast) drawn at the start of the bar. */
+    leadingImageUrl: String = "",
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val maxW = maxWidth
@@ -144,16 +151,33 @@ internal fun ToastBanner(
                     .clipToBounds(),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                XaniText(
-                    message,
-                    Type.LabelBold,
-                    color = Color.White,
-                    fontSizeOverride = textSize,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    align = TextAlign.Start,
-                    modifier = Modifier.fillMaxWidth().clipToBounds(),
-                )
+                Row(
+                    Modifier.fillMaxWidth().clipToBounds(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+                ) {
+                    if (leadingImageUrl.isNotEmpty()) {
+                        RemoteImage(
+                            url = leadingImageUrl,
+                            modifier = Modifier
+                                .size(h * 0.36f)
+                                .clip(RoundedCornerShape(rdp(8))),
+                            contentScale = ContentScale.Crop,
+                            maxEdge = 256,
+                            fallback = Color.Transparent,
+                        )
+                    }
+                    XaniText(
+                        message,
+                        Type.LabelBold,
+                        color = Color.White,
+                        fontSizeOverride = textSize,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        align = TextAlign.Start,
+                        modifier = Modifier.weight(1f).clipToBounds(),
+                    )
+                }
             }
         }
     }

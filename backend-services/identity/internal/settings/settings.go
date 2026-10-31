@@ -36,6 +36,10 @@ const (
 	// Live room "X won in game" toast frame (same PNG shape as welcome/lucky).
 	KeyGameWinBannerKey    = "live.game_win_banner_key"
 	KeyGameWinBannerActive = "live.game_win_banner_active"
+	// Whether the win strip shows the game listing/toast icon and "in {game}".
+	// Unset = on (the existing strip wording and a catalog image when we have one).
+	KeyGameWinShowImage = "live.game_win_show_image"
+	KeyGameWinShowName  = "live.game_win_show_name"
 	// Android App Links (Digital Asset Links). Served at /.well-known/assetlinks.json
 	// on the public website host so https://host/join/... opens the installed APK.
 	KeyAndroidPackageName = "android.package_name"

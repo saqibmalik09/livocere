@@ -231,6 +231,10 @@ data class LiveGameWinEvent(
     val game: String,
     /** Absolute URL of the admin toast frame; empty = plain chip. */
     val bannerUrl: String = "",
+    /** Catalog listing / optional submitFlow toast image; empty = no icon. */
+    val gameImageUrl: String = "",
+    val showGameImage: Boolean = false,
+    val showGameName: Boolean = true,
     val atMs: Long,
     /** When THIS device parsed the frame; a stale replay never resurfaces. */
     val receivedAtMs: Long = 0L,
@@ -242,6 +246,9 @@ data class LiveGameWinEvent(
             amount = json.long("amount"),
             game = json.str("game"),
             bannerUrl = json.str("game_win_banner"),
+            gameImageUrl = json.str("game_image"),
+            showGameImage = json.bool("show_game_image"),
+            showGameName = json.bool("show_game_name", true),
             atMs = json.long("at_ms"),
             receivedAtMs = System.currentTimeMillis(),
         )

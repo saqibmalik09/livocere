@@ -1235,7 +1235,7 @@ const KindGameWin = "live_game_win"
 // When Settings → Branding has an active game-win banner, the frame URL rides
 // on the event so every device can slide the styled strip (same shape as
 // welcome / lucky). Older apps ignore the field and keep the plain chip.
-func (s *Service) AnnounceGameWin(user, amount int64, game string) {
+func (s *Service) AnnounceGameWin(user, amount int64, game, imageURL string) {
 	if user == 0 || amount <= 0 {
 		return
 	}
@@ -1261,16 +1261,31 @@ func (s *Service) AnnounceGameWin(user, amount int64, game string) {
 	person := s.personFrom(ctx, user, a)
 	now := time.Now().UnixMilli()
 	banner := s.gameWinBannerURL()
+	showName := true
+	showImage := true
+	if s.policy != nil {
+		showName = s.policy.Bool(KeyGameWinShowName, true)
+		showImage = s.policy.Bool(KeyGameWinShowImage, true)
+	}
+	imageURL = strings.TrimSpace(imageURL)
+	if !showImage {
+		imageURL = ""
+	}
 	for _, r := range rooms {
 		payload := map[string]any{
-			"room_id": id64(r.id),
-			"user":    person,
-			"amount":  amount,
-			"game":    game,
-			"at_ms":   now,
+			"room_id":         id64(r.id),
+			"user":            person,
+			"amount":          amount,
+			"game":            game,
+			"at_ms":           now,
+			"show_game_name":  showName,
+			"show_game_image": showImage && imageURL != "",
 		}
 		if banner != "" {
 			payload["game_win_banner"] = banner
+		}
+		if imageURL != "" {
+			payload["game_image"] = imageURL
 		}
 		s.hub.PublishRoom(r.id, live.Event{Kind: KindGameWin, Rev: now, Data: payload})
 	}
