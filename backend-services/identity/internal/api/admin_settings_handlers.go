@@ -34,6 +34,9 @@ func (h *handlers) brandingView() map[string]any {
 		"username_change_days":    h.settings.UsernameChangeDays(),
 		"gift_receiver_bps":       h.settings.Int(broadcast.KeyReceiverBps, 9_000),
 		"gift_platform_user_id":   h.settings.String(broadcast.KeyPlatformUserID, ""),
+		// Live join toast frame (same asset shape as the lucky-win banner).
+		"welcome_banner_key":    h.settings.String(settings.KeyWelcomeBannerKey, ""),
+		"welcome_banner_active": h.settings.Bool(settings.KeyWelcomeBannerActive, false),
 		"android_package_name":    h.settings.String(settings.KeyAndroidPackageName, ""),
 		"android_sha256_certs":    h.androidSHA256Certs(),
 		"android_sha1_certs":      h.androidSHA1Certs(),
@@ -99,6 +102,10 @@ type brandingPutReq struct {
 	AndroidDebugSuffix *string `json:"android_debug_suffix"`
 	// AppLinkScheme is the custom URL scheme the APK registers (e.g. xani).
 	AppLinkScheme *string `json:"app_link_scheme"`
+	// WelcomeBannerKey is the media key for the room-wide join toast frame.
+	WelcomeBannerKey *string `json:"welcome_banner_key"`
+	// WelcomeBannerActive shows the styled frame on joins when a key is set.
+	WelcomeBannerActive *bool `json:"welcome_banner_active"`
 	// GoogleEnabled is the Google-login kill switch.
 	GoogleEnabled *bool `json:"google_enabled"`
 	// GoogleWebClientID is the OAuth web client from Google Cloud. Apps read it
@@ -438,11 +445,38 @@ func (h *handlers) adminBrandingPut(w http.ResponseWriter, r *http.Request, _ pr
 		}
 		h.settings.Put(settings.KeyAppLinkScheme, raw)
 	}
+	if req.WelcomeBannerKey != nil {
+		key := strings.TrimSpace(*req.WelcomeBannerKey)
+		raw, _ := json.Marshal(key)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyWelcomeBannerKey, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyWelcomeBannerKey, raw)
+		// Clearing the image also turns Active off so a blank strip is not
+		// left "on" with nothing to draw.
+		if key == "" {
+			off, _ := json.Marshal(false)
+			if err := h.store.UpsertSetting(r.Context(), settings.KeyWelcomeBannerActive, off); err != nil {
+				httpx.WriteError(w, err)
+				return
+			}
+			h.settings.Put(settings.KeyWelcomeBannerActive, off)
+		}
+	}
+	if req.WelcomeBannerActive != nil {
+		raw, _ := json.Marshal(*req.WelcomeBannerActive)
+		if err := h.store.UpsertSetting(r.Context(), settings.KeyWelcomeBannerActive, raw); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(settings.KeyWelcomeBannerActive, raw)
+	}
 	httpx.WriteJSON(w, http.StatusOK, "Settings saved.", h.brandingView())
 }
 
-// adminBrandUpload stores a favicon, app logo or default avatar image and
-// returns its key. Query: kind=favicon|logo|avatar
+// adminBrandUpload stores a favicon, app logo, default avatar, or welcome
+// toast frame and returns its key. Query: kind=favicon|logo|avatar|welcome
 func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ principal) {
 	if h.gifts == nil || h.ids == nil {
 		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "storage_unavailable",
@@ -451,10 +485,10 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 	}
 	kind := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("kind")))
 	switch kind {
-	case "favicon", "logo", "avatar":
+	case "favicon", "logo", "avatar", "welcome":
 	default:
 		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_kind",
-			"kind must be favicon, logo or avatar."))
+			"kind must be favicon, logo, avatar or welcome."))
 		return
 	}
 	mime := r.Header.Get("Content-Type")
@@ -472,6 +506,8 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 		settingKey = settings.KeyDefaultAvatarKey
 	case "logo":
 		settingKey = settings.KeyLogoKey
+	case "welcome":
+		settingKey = settings.KeyWelcomeBannerKey
 	}
 	raw, _ := json.Marshal(key)
 	if err := h.store.UpsertSetting(r.Context(), settingKey, raw); err != nil {
@@ -481,10 +517,12 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 	h.settings.Put(settingKey, raw)
 	httpx.WriteJSON(w, http.StatusOK, "Uploaded.", map[string]any{
 		"key": key, "mime": outMime, "kind": kind,
-		"app_name":           h.settings.AppName(),
-		"favicon_key":        h.settings.FaviconKey(),
-		"logo_key":           h.settings.LogoKey(),
-		"default_avatar_key": h.settings.DefaultAvatarKey(),
+		"app_name":              h.settings.AppName(),
+		"favicon_key":           h.settings.FaviconKey(),
+		"logo_key":              h.settings.LogoKey(),
+		"default_avatar_key":    h.settings.DefaultAvatarKey(),
+		"welcome_banner_key":    h.settings.String(settings.KeyWelcomeBannerKey, ""),
+		"welcome_banner_active": h.settings.Bool(settings.KeyWelcomeBannerActive, false),
 	})
 }
 

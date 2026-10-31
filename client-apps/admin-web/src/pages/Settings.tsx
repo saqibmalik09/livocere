@@ -46,7 +46,7 @@ function formatConfigValue(v: unknown): string {
   }
 }
 
-type BrandImage = 'favicon' | 'logo' | 'avatar'
+type BrandImage = 'favicon' | 'logo' | 'avatar' | 'welcome'
 
 type Branding = {
   app_name: string
@@ -55,6 +55,9 @@ type Branding = {
   logo_key?: string
   tagline?: string
   default_avatar_key: string
+  /** Live-room join toast frame (PNG bar); same shape as the lucky-win banner. */
+  welcome_banner_key?: string
+  welcome_banner_active?: boolean
   referral_code_length: number
   max_accounts_per_device: number
   username_change_days: number
@@ -142,7 +145,7 @@ function SettingsHub() {
       <div className="settings-hub">
         <Link to="/settings/branding" className="settings-hub-card">
           <strong>App branding</strong>
-          <span>App name, logo, tagline, website URL, favicon, default profile image.</span>
+          <span>App name, logo, tagline, website URL, favicon, default profile, live welcome toast.</span>
           <em>{appName || 'Open →'}</em>
         </Link>
         <Link to="/settings/firebase" className="settings-hub-card">
@@ -202,12 +205,16 @@ function SettingsBranding() {
   const [logoKey, setLogoKey] = useState('')
   const [tagline, setTagline] = useState('')
   const [avatarKey, setAvatarKey] = useState('')
+  const [welcomeKey, setWelcomeKey] = useState('')
+  const [welcomeActive, setWelcomeActive] = useState(false)
+  const [welcomeBusy, setWelcomeBusy] = useState(false)
   const [androidPackage, setAndroidPackage] = useState('')
   const [androidCerts, setAndroidCerts] = useState('')
   const [appLinkScheme, setAppLinkScheme] = useState('')
   const faviconRef = useRef<HTMLInputElement>(null)
   const logoRef = useRef<HTMLInputElement>(null)
   const avatarRef = useRef<HTMLInputElement>(null)
+  const welcomeRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback(async () => {
     const r = await get<Branding>('/v1/admin/settings')
@@ -222,6 +229,8 @@ function SettingsBranding() {
     setLogoKey(r.data.logo_key || '')
     setTagline(r.data.tagline || '')
     setAvatarKey(r.data.default_avatar_key || '')
+    setWelcomeKey(r.data.welcome_banner_key || '')
+    setWelcomeActive(!!r.data.welcome_banner_active)
     setAndroidPackage(r.data.android_package_name || '')
     setAndroidCerts((r.data.android_sha256_certs || []).join('\n'))
     setAppLinkScheme(r.data.app_link_scheme || '')
@@ -259,16 +268,23 @@ function SettingsBranding() {
     setOk('Branding saved.')
   }
 
-  const imageLabel: Record<BrandImage, string> = { favicon: 'Favicon', logo: 'App logo', avatar: 'Default profile' }
+  const imageLabel: Record<BrandImage, string> = {
+    favicon: 'Favicon',
+    logo: 'App logo',
+    avatar: 'Default profile',
+    welcome: 'Welcome toast',
+  }
   const setImageKey = (kind: BrandImage, key: string) => {
     if (kind === 'favicon') setFaviconKey(key)
     else if (kind === 'logo') setLogoKey(key)
+    else if (kind === 'welcome') setWelcomeKey(key)
     else setAvatarKey(key)
   }
 
   const uploadBrand = async (kind: BrandImage, file: File | null) => {
     if (!file) return
-    setBusy(true)
+    if (kind === 'welcome') setWelcomeBusy(true)
+    else setBusy(true)
     setError('')
     setOk('')
     const ext = file.name.includes('.') ? file.name.split('.').pop() : ''
@@ -277,30 +293,58 @@ function SettingsBranding() {
       file,
       file.type || 'application/octet-stream',
     )
-    setBusy(false)
+    if (kind === 'welcome') setWelcomeBusy(false)
+    else setBusy(false)
     if (!r.ok) {
       setError(r.message)
       return
     }
     setImageKey(kind, r.data.key || '')
+    if (kind === 'welcome' && r.data.welcome_banner_active != null) {
+      setWelcomeActive(!!r.data.welcome_banner_active)
+    }
     await refreshConfig()
     setOk(`${imageLabel[kind]} updated.`)
   }
 
   const clearImage = async (kind: BrandImage) => {
-    setBusy(true)
+    if (kind === 'welcome') setWelcomeBusy(true)
+    else setBusy(true)
     setError('')
     setOk('')
-    const field = kind === 'favicon' ? 'favicon_key' : kind === 'logo' ? 'logo_key' : 'default_avatar_key'
+    const field =
+      kind === 'favicon'
+        ? 'favicon_key'
+        : kind === 'logo'
+          ? 'logo_key'
+          : kind === 'welcome'
+            ? 'welcome_banner_key'
+            : 'default_avatar_key'
     const r = await put<Branding>('/v1/admin/settings', { [field]: '' })
-    setBusy(false)
+    if (kind === 'welcome') setWelcomeBusy(false)
+    else setBusy(false)
     if (!r.ok) {
       setError(r.message)
       return
     }
     setImageKey(kind, '')
+    if (kind === 'welcome') setWelcomeActive(false)
     await refreshConfig()
     setOk(`${imageLabel[kind]} cleared.`)
+  }
+
+  const saveWelcomeActive = async (on: boolean) => {
+    setWelcomeBusy(true)
+    setError('')
+    setOk('')
+    const r = await put<Branding>('/v1/admin/settings', { welcome_banner_active: on })
+    setWelcomeBusy(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setWelcomeActive(!!r.data.welcome_banner_active)
+    setOk(on ? 'Welcome toast banner is active.' : 'Welcome toast banner turned off — plain strip only.')
   }
 
   if (loading) return <PageLoader label="Loading branding…" />
@@ -308,6 +352,7 @@ function SettingsBranding() {
   const logoUrl = mediaUrl(mediaBase, logoKey)
   const faviconUrl = mediaUrl(mediaBase, faviconKey)
   const avatarUrl = mediaUrl(mediaBase, avatarKey)
+  const welcomeUrl = mediaUrl(mediaBase, welcomeKey)
 
   return (
     <div className="settings-page">
@@ -315,7 +360,7 @@ function SettingsBranding() {
         <BackLink />
         <h1>App branding</h1>
         <p>
-          Name, logo, website, favicon, and default profile used across the product. The app reads these at
+          Name, logo, website, favicon, default profile, and the live-room welcome toast frame. The app reads these at
           launch: splash, sign-in screens and notifications follow without a new release. The phone&apos;s home-screen
           name and icon are part of the installed APK and change on the next build.
         </p>
@@ -442,6 +487,62 @@ function SettingsBranding() {
             </Button>
           </div>
         </form>
+      </section>
+
+      <section className="settings-card settings-card-wide" style={{ marginTop: 16 }}>
+        <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>Live welcome toast</h2>
+        <p className="muted" style={{ margin: '0 0 14px', fontSize: 13 }}>
+          When someone joins a LIVE, everyone in the room sees a strip slide in from the left: &quot;FullName has
+          joined the room&quot;. Upload a PNG with an empty bar for the text (same shape as the lucky-win banner).
+          Chat still shows the enter line. Off or missing image keeps a plain strip.
+        </p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-start' }}>
+          <div>
+            <input
+              ref={welcomeRef}
+              type="file"
+              accept="image/png,image/webp,image/jpeg,image/gif"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                e.target.value = ''
+                if (f) void uploadBrand('welcome', f)
+              }}
+            />
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <Button type="button" size="sm" variant="secondary" loading={welcomeBusy} onClick={() => welcomeRef.current?.click()}>
+                {welcomeKey ? 'Replace image' : 'Upload banner'}
+              </Button>
+              {welcomeKey ? (
+                <Button type="button" size="sm" variant="ghost" loading={welcomeBusy} onClick={() => void clearImage('welcome')}>
+                  Clear
+                </Button>
+              ) : null}
+            </div>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, marginTop: 12 }}>
+              <input
+                type="checkbox"
+                checked={welcomeActive}
+                disabled={!welcomeKey || welcomeBusy}
+                onChange={(e) => void saveWelcomeActive(e.target.checked)}
+              />
+              Active — show this banner when anyone joins a LIVE
+            </label>
+          </div>
+          {welcomeUrl ? (
+            <img
+              src={welcomeUrl}
+              alt=""
+              style={{
+                maxWidth: 320,
+                maxHeight: 80,
+                objectFit: 'contain',
+                background: 'repeating-conic-gradient(#eee 0% 25%, #fff 0% 50%) 50% / 12px 12px',
+                borderRadius: 8,
+              }}
+            />
+          ) : null}
+        </div>
       </section>
     </div>
   )

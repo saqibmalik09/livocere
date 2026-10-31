@@ -548,7 +548,11 @@ type ChatLine struct {
 	// Event marks a system line the device words itself ("like": the user
 	// sent hearts). Empty for a typed line.
 	Event string `json:"event,omitempty"`
-	AtMs  int64  `json:"at_ms"`
+	// WelcomeBanner is the absolute URL of the admin join-toast frame when
+	// Event is "enter" and the dashboard banner is active. Empty = plain
+	// strip. Older apps ignore the field.
+	WelcomeBanner string `json:"welcome_banner,omitempty"`
+	AtMs          int64  `json:"at_ms"`
 }
 
 // ChatInput is one line as the app posts it: text, a sticker, or both,
@@ -2101,6 +2105,9 @@ func (s *Service) fanoutRoom(r *room, ev live.Event, skip int64) {
 // "leave"): the person with their name, levels and badges like any typed
 // line, the verb worded by the device from Event — language stays on the
 // client. Same ephemeral fan-out as a typed line; nothing is stored.
+//
+// On "enter", also carries the dashboard welcome-toast banner URL (when
+// active) so every device can slide the join strip without a second fan-out.
 func (s *Service) eventLine(r *room, user int64, event string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -2110,7 +2117,19 @@ func (s *Service) eventLine(r *room, user int64, event string) {
 	}
 	now := time.Now().UnixMilli()
 	line := ChatLine{ID: id64(s.ids()), RoomID: id64(r.id), User: person, Event: event, AtMs: now}
+	if event == "enter" {
+		line.WelcomeBanner = s.welcomeBannerURL()
+	}
 	s.fanoutRoom(r, live.Event{Kind: KindChat, Rev: now, Data: line}, 0)
+}
+
+// welcomeBannerURL is the absolute URL of the styled join toast when the
+// dashboard has uploaded a frame and flipped Active on; empty otherwise.
+func (s *Service) welcomeBannerURL() string {
+	if s.policy == nil || !s.policy.Bool(KeyWelcomeBannerActive, false) {
+		return ""
+	}
+	return s.mediaURL(s.policy.String(KeyWelcomeBannerKey, ""))
 }
 
 // Chat posts one line into the room. Ephemeral: fanned out, never stored.

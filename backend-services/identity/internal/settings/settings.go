@@ -29,6 +29,10 @@ const (
 	KeyLogoKey = "app.logo_key"
 	// KeyTagline is the line under the wordmark on the splash ("" = none).
 	KeyTagline = "app.tagline"
+	// Live room "X has joined" toast frame (absolute URL resolved at fan-out).
+	// Distinct from per-user entrance effects in the store.
+	KeyWelcomeBannerKey    = "live.welcome_banner_key"
+	KeyWelcomeBannerActive = "live.welcome_banner_active"
 	// Android App Links (Digital Asset Links). Served at /.well-known/assetlinks.json
 	// on the public website host so https://host/join/... opens the installed APK.
 	KeyAndroidPackageName = "android.package_name"

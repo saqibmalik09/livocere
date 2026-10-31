@@ -46,6 +46,7 @@ type Wallets interface {
 type Policy interface {
 	Int(key string, def int) int
 	String(key, def string) string
+	Bool(key string, def bool) bool
 }
 
 const (
@@ -56,6 +57,11 @@ const (
 	KeyPlatformUserID = "gifts.platform_user_id"
 	// RolePlatformOwner is the role slug that owns the cut by default.
 	RolePlatformOwner = "administrator"
+
+	// Welcome toast frame keys (same strings as settings.KeyWelcomeBanner*).
+	// Kept here so the room path does not import the settings package.
+	KeyWelcomeBannerKey    = "live.welcome_banner_key"
+	KeyWelcomeBannerActive = "live.welcome_banner_active"
 
 	defaultReceiverBps = 9_000
 	platformIDTTL      = 5 * time.Minute
