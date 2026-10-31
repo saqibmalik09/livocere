@@ -905,9 +905,9 @@ internal fun LiveViewerScreen(
         // Someone with an entrance effect walking in — same layer as gifts.
         EntranceOverlay(roomId = stream.roomId, copy = copy)
 
-        // A gift I sent just drew a random-reward win — over the chrome.
+        // My own lucky win — same centre lane as everyone else's strip.
         luckyToast?.let { ev ->
-            GiftLuckyToastView(copy, ev, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = rdp(62), start = rdp(16), end = rdp(16)))
+            GiftLuckyToastView(copy, ev, Modifier.fillMaxSize())
         }
 
         // Someone else in this room just drew a lucky win — the same strip
