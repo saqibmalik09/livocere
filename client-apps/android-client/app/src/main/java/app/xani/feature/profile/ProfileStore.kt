@@ -107,6 +107,7 @@ enum class ProfileRoute {
     MyLive,
     MyRewards,
     Face,
+    SellerPayroll,
 }
 
 /** One grid cell. [views] doubles as the searchable label; [likes] is the count shown. */

@@ -133,6 +133,7 @@ const NAV: NavEntry[] = [
       { to: '/sellers', label: 'Sellers', anyOf: ['sellers.manage', 'sellers.view'], end: true },
       { to: '/sellers/transactions', label: 'Transactions', anyOf: ['sellers.manage', 'sellers.view'] },
       { to: '/sellers/disputes', label: 'Disputes', anyOf: ['sellers.manage', 'sellers.view'] },
+      { to: '/sellers/payroll', label: 'Payroll', anyOf: ['sellers.manage', 'sellers.view'] },
       { to: '/settings/sellers', label: 'Settings', anyOf: ['sellers.manage', 'admin.manage_settings'] },
     ],
   },

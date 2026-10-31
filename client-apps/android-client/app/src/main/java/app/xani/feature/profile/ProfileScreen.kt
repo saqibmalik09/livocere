@@ -540,6 +540,7 @@ fun ProfileScreen(
             ProfileRoute.Withdraw -> WithdrawScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
+                onSellerPayroll = { route = ProfileRoute.SellerPayroll },
             )
             ProfileRoute.Balance -> BalanceScreen(
                 copy = copy,
@@ -574,6 +575,11 @@ fun ProfileScreen(
             ProfileRoute.CoinSellers -> CoinSellersScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
+            )
+            ProfileRoute.SellerPayroll -> CoinSellersScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Withdraw },
+                payrollOnly = true,
             )
             ProfileRoute.Transfer -> TransferScreen(
                 copy = copy,

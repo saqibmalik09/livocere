@@ -262,6 +262,9 @@ class Copy(private val lang: String) {
         const val WithdrawNoRequests = "withdraw.no_requests"
         const val WithdrawCountry = "withdraw.country"
         const val WithdrawAll = "withdraw.all"
+        const val WithdrawViaSeller = "withdraw.via_seller"
+        const val WithdrawViaSellerSub = "withdraw.via_seller_sub"
+        const val SellerPayrollListEmpty = "seller.payroll_list_empty"
         const val BalanceTitle = "balance.title"
         const val BalanceCoins = "balance.coins"
         const val BalanceDiamonds = "balance.diamonds"
@@ -359,6 +362,27 @@ class Copy(private val lang: String) {
         const val SellerStatusOpen = "seller.status_open"
         const val SellerStatusResolved = "seller.status_resolved"
         const val SellerStatusDismissed = "seller.status_dismissed"
+        const val SellerPayrollBtn = "seller.payroll_btn"
+        const val SellerPayrollTitle = "seller.payroll_title"
+        const val SellerPayrollDone = "seller.payroll_done"
+        const val SellerPayrollTab = "seller.tab_payroll"
+        const val SellerPayrollChannel = "seller.payroll_channel"
+        const val SellerPayrollBank = "seller.payroll_bank"
+        const val SellerPayrollBinance = "seller.payroll_binance"
+        const val SellerPayrollOther = "seller.payroll_other"
+        const val SellerPayrollMethodName = "seller.payroll_method_name"
+        const val SellerPayrollMethodHint = "seller.payroll_method_hint"
+        const val SellerPayrollAccountNo = "seller.payroll_account_no"
+        const val SellerPayrollAccountHint = "seller.payroll_account_hint"
+        const val SellerPayrollNeedMethod = "seller.payroll_need_method"
+        const val SellerPayrollNeedAccount = "seller.payroll_need_account"
+        const val SellerPayrollEmpty = "seller.payroll_empty"
+        const val SellerPayrollApprove = "seller.payroll_approve"
+        const val SellerPayrollNeedShot = "seller.payroll_need_shot"
+        const val SellerPayrollPayProof = "seller.payroll_pay_proof"
+        const val SellerPayrollWindowClosed = "seller.payroll_window_closed"
+        const val SellerPayrollLimits = "seller.payroll_limits"
+        const val SellerPayrollOpen = "seller.payroll_open"
 
         // Transfers (user → user)
         const val TransferTitle = "transfer.title"
@@ -1804,6 +1828,9 @@ private val En = mapOf(
     Copy.WithdrawNoRequests to "No withdrawal requests yet.",
     Copy.WithdrawCountry to "Country: {c}",
     Copy.WithdrawAll to "All",
+    Copy.WithdrawViaSeller to "Withdraw via a seller",
+    Copy.WithdrawViaSellerSub to "Choose an allowed seller to pay you. Same diamond limits as official withdraw.",
+    Copy.SellerPayrollListEmpty to "No sellers are taking withdraws right now.",
     Copy.BalanceTitle to "My balance",
     Copy.BalanceCoins to "Coins",
     Copy.BalanceDiamonds to "Diamonds",
@@ -1979,6 +2006,27 @@ private val En = mapOf(
     Copy.SellerStatusOpen to "Open",
     Copy.SellerStatusDismissed to "Dismissed",
     Copy.SellerStatusResolved to "Resolved",
+    Copy.SellerPayrollBtn to "Withdraw",
+    Copy.SellerPayrollTitle to "Withdraw via @{name}",
+    Copy.SellerPayrollDone to "Withdraw sent. The seller will review it.",
+    Copy.SellerPayrollTab to "Withdrawals",
+    Copy.SellerPayrollChannel to "Payment method",
+    Copy.SellerPayrollBank to "Bank",
+    Copy.SellerPayrollBinance to "Binance",
+    Copy.SellerPayrollOther to "Other",
+    Copy.SellerPayrollMethodName to "Method name",
+    Copy.SellerPayrollMethodHint to "e.g. HBL, JazzCash, USDT TRC20",
+    Copy.SellerPayrollAccountNo to "Account number",
+    Copy.SellerPayrollAccountHint to "Account, IBAN, or wallet address",
+    Copy.SellerPayrollNeedMethod to "Enter the payment method name.",
+    Copy.SellerPayrollNeedAccount to "Enter the account number.",
+    Copy.SellerPayrollEmpty to "No withdraws yet.",
+    Copy.SellerPayrollApprove to "Confirm paid",
+    Copy.SellerPayrollNeedShot to "Attach a screenshot of the payment to approve.",
+    Copy.SellerPayrollPayProof to "Payment screenshot",
+    Copy.SellerPayrollWindowClosed to "Withdrawals are closed right now.",
+    Copy.SellerPayrollLimits to "{min} – {max} diamonds",
+    Copy.SellerPayrollOpen to "Open",
     Copy.TxnBy to "by {name}",
     Copy.TxnWith to "with {name}",
     Copy.LiveSaySomething to "Say something…",
@@ -3589,6 +3637,30 @@ private val Ar = mapOf(
     Copy.SellerTabSellers to "البائعون",
     Copy.SellerTabMyRequests to "طلباتي",
     Copy.SellerRequestBtn to "طلب شحن",
+    Copy.SellerPayrollBtn to "سحب",
+    Copy.SellerPayrollTitle to "سحب عبر @{name}",
+    Copy.SellerPayrollDone to "تم إرسال طلب السحب. سيراجعه البائع.",
+    Copy.SellerPayrollTab to "السحوبات",
+    Copy.SellerPayrollChannel to "طريقة الدفع",
+    Copy.SellerPayrollBank to "بنك",
+    Copy.SellerPayrollBinance to "بينانس",
+    Copy.SellerPayrollOther to "أخرى",
+    Copy.SellerPayrollMethodName to "اسم الطريقة",
+    Copy.SellerPayrollMethodHint to "مثال: بنك، محفظة، USDT",
+    Copy.SellerPayrollAccountNo to "رقم الحساب",
+    Copy.SellerPayrollAccountHint to "رقم الحساب أو عنوان المحفظة",
+    Copy.SellerPayrollNeedMethod to "أدخل اسم طريقة الدفع.",
+    Copy.SellerPayrollNeedAccount to "أدخل رقم الحساب.",
+    Copy.SellerPayrollEmpty to "لا سحوبات بعد.",
+    Copy.SellerPayrollApprove to "تأكيد الدفع",
+    Copy.SellerPayrollNeedShot to "أرفق لقطة شاشة للدفع للموافقة.",
+    Copy.SellerPayrollPayProof to "لقطة شاشة الدفع",
+    Copy.SellerPayrollWindowClosed to "السحب مغلق حالياً.",
+    Copy.SellerPayrollLimits to "{min} – {max} ألماس",
+    Copy.SellerPayrollOpen to "فتح",
+    Copy.WithdrawViaSeller to "سحب عبر بائع",
+    Copy.WithdrawViaSellerSub to "اختر بائعاً مسموحاً ليدفع لك. نفس حدود الألماس للسحب الرسمي.",
+    Copy.SellerPayrollListEmpty to "لا بائعين يقبلون السحب الآن.",
     Copy.SellerNoTransfers to "لا عمليات إرسال بعد.",
     Copy.SellerNoRequests to "لا طلبات بعد.",
     Copy.HelpSubject to "الموضوع",
@@ -4176,6 +4248,30 @@ private val Bn = mapOf(
     Copy.SellerTabSellers to "সেলার",
     Copy.SellerTabMyRequests to "আমার অনুরোধ",
     Copy.SellerRequestBtn to "রিচার্জের অনুরোধ",
+    Copy.SellerPayrollBtn to "উত্তোলন",
+    Copy.SellerPayrollTitle to "@{name} এর মাধ্যমে উত্তোলন",
+    Copy.SellerPayrollDone to "উত্তোলনের অনুরোধ পাঠানো হয়েছে। সেলার দেখবেন।",
+    Copy.SellerPayrollTab to "উত্তোলন",
+    Copy.SellerPayrollChannel to "পেমেন্ট পদ্ধতি",
+    Copy.SellerPayrollBank to "ব্যাংক",
+    Copy.SellerPayrollBinance to "বাইনান্স",
+    Copy.SellerPayrollOther to "অন্যান্য",
+    Copy.SellerPayrollMethodName to "পদ্ধতির নাম",
+    Copy.SellerPayrollMethodHint to "যেমন HBL, JazzCash, USDT",
+    Copy.SellerPayrollAccountNo to "অ্যাকাউন্ট নম্বর",
+    Copy.SellerPayrollAccountHint to "অ্যাকাউন্ট, IBAN বা ওয়ালেট",
+    Copy.SellerPayrollNeedMethod to "পেমেন্ট পদ্ধতির নাম লিখুন।",
+    Copy.SellerPayrollNeedAccount to "অ্যাকাউন্ট নম্বর লিখুন।",
+    Copy.SellerPayrollEmpty to "এখনো কোনো উত্তোলন নেই।",
+    Copy.SellerPayrollApprove to "পেমেন্ট নিশ্চিত",
+    Copy.SellerPayrollNeedShot to "অনুমোদন করতে পেমেন্টের স্ক্রিনশট দিন।",
+    Copy.SellerPayrollPayProof to "পেমেন্ট স্ক্রিনশট",
+    Copy.SellerPayrollWindowClosed to "উত্তোলন এখন বন্ধ।",
+    Copy.SellerPayrollLimits to "{min} – {max} ডায়মন্ড",
+    Copy.SellerPayrollOpen to "খুলুন",
+    Copy.WithdrawViaSeller to "সেলারের মাধ্যমে উত্তোলন",
+    Copy.WithdrawViaSellerSub to "অনুমোদিত সেলার বেছে নিন। অফিসিয়াল উত্তোলনের একই ডায়মন্ড সীমা।",
+    Copy.SellerPayrollListEmpty to "এখন কোনো সেলার উত্তোলন নিচ্ছেন না।",
     Copy.SellerNoTransfers to "এখনো কোনো পাঠানো নেই।",
     Copy.SellerNoRequests to "এখনো কোনো অনুরোধ নেই।",
     Copy.HelpSubject to "বিষয়",
@@ -4764,6 +4860,30 @@ private val Fil = mapOf(
     Copy.SellerTabSellers to "Mga seller",
     Copy.SellerTabMyRequests to "Aking mga request",
     Copy.SellerRequestBtn to "Humiling ng recharge",
+    Copy.SellerPayrollBtn to "Withdraw",
+    Copy.SellerPayrollTitle to "Withdraw sa @{name}",
+    Copy.SellerPayrollDone to "Naipadala ang withdraw. Susuriin ito ng seller.",
+    Copy.SellerPayrollTab to "Mga withdraw",
+    Copy.SellerPayrollChannel to "Paraaan ng bayad",
+    Copy.SellerPayrollBank to "Bangko",
+    Copy.SellerPayrollBinance to "Binance",
+    Copy.SellerPayrollOther to "Iba pa",
+    Copy.SellerPayrollMethodName to "Pangalan ng method",
+    Copy.SellerPayrollMethodHint to "Hal. HBL, JazzCash, USDT TRC20",
+    Copy.SellerPayrollAccountNo to "Account number",
+    Copy.SellerPayrollAccountHint to "Account, IBAN, o wallet address",
+    Copy.SellerPayrollNeedMethod to "Ilagay ang pangalan ng payment method.",
+    Copy.SellerPayrollNeedAccount to "Ilagay ang account number.",
+    Copy.SellerPayrollEmpty to "Wala pang withdraw.",
+    Copy.SellerPayrollApprove to "Kumpirmahing nabayaran",
+    Copy.SellerPayrollNeedShot to "Mag-attach ng screenshot ng bayad para i-approve.",
+    Copy.SellerPayrollPayProof to "Screenshot ng bayad",
+    Copy.SellerPayrollWindowClosed to "Sarado ang withdraw ngayon.",
+    Copy.SellerPayrollLimits to "{min} – {max} diamonds",
+    Copy.SellerPayrollOpen to "Buksan",
+    Copy.WithdrawViaSeller to "Withdraw sa seller",
+    Copy.WithdrawViaSellerSub to "Pumili ng allowed seller na magbabayad sa iyo. Parehong diamond limits sa official withdraw.",
+    Copy.SellerPayrollListEmpty to "Walang seller na tumatanggap ng withdraw ngayon.",
     Copy.SellerNoTransfers to "Wala pang naipadala.",
     Copy.SellerNoRequests to "Wala pang request.",
     Copy.HelpSubject to "Paksa",

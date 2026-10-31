@@ -25,9 +25,9 @@ const (
 
 // Request status: a user asking a seller for a recharge.
 const (
-	SellerReqPending  int16 = 1
-	SellerReqApproved int16 = 2
-	SellerReqRejected int16 = 3
+	SellerReqPending   int16 = 1
+	SellerReqApproved  int16 = 2
+	SellerReqRejected  int16 = 3
 	SellerReqCancelled int16 = 4
 )
 
@@ -44,34 +44,36 @@ var ErrSellerDailyCap = errors.New("seller daily cap reached")
 
 // SellerProfile is the console-managed row for one seller.
 type SellerProfile struct {
-	UserID    int64     `json:"user_id,string"`
-	Whatsapp  string    `json:"whatsapp"`
-	AccountNo string    `json:"account_no"`
-	Active    bool      `json:"active"`
-	MinSend   int64     `json:"min_send"` // 0 = global setting
-	MaxSend   int64     `json:"max_send"` // 0 = global setting
-	Note      string    `json:"note"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	UserID         int64     `json:"user_id,string"`
+	Whatsapp       string    `json:"whatsapp"`
+	AccountNo      string    `json:"account_no"`
+	Active         bool      `json:"active"`
+	MinSend        int64     `json:"min_send"` // 0 = global setting
+	MaxSend        int64     `json:"max_send"` // 0 = global setting
+	Note           string    `json:"note"`
+	PayrollEnabled bool      `json:"payroll_enabled"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // SellerRow is one line of the console's sellers list: who they are, their
 // profile and their lifetime numbers.
 type SellerRow struct {
-	UserID    int64  `json:"user_id,string"`
-	Username  string `json:"username"`
-	FullName  string `json:"full_name"`
-	AvatarURL string `json:"avatar_url,omitempty"`
-	RoleID    int16  `json:"role_id"`
-	RoleTitle string `json:"role_title"`
-	Whatsapp  string `json:"whatsapp"`
-	AccountNo string `json:"account_no"`
-	Active    bool   `json:"active"`
-	MinSend   int64  `json:"min_send"`
-	MaxSend   int64  `json:"max_send"`
-	Sent      int64  `json:"sent"`
-	SentCount int64  `json:"sent_count"`
-	ToppedUp  int64  `json:"topped_up"`
+	UserID         int64  `json:"user_id,string"`
+	Username       string `json:"username"`
+	FullName       string `json:"full_name"`
+	AvatarURL      string `json:"avatar_url,omitempty"`
+	RoleID         int16  `json:"role_id"`
+	RoleTitle      string `json:"role_title"`
+	Whatsapp       string `json:"whatsapp"`
+	AccountNo      string `json:"account_no"`
+	Active         bool   `json:"active"`
+	MinSend        int64  `json:"min_send"`
+	MaxSend        int64  `json:"max_send"`
+	Sent           int64  `json:"sent"`
+	SentCount      int64  `json:"sent_count"`
+	ToppedUp       int64  `json:"topped_up"`
+	PayrollEnabled bool   `json:"payroll_enabled"`
 }
 
 // GetSellerProfile reads one profile; a seller the console never touched
@@ -79,9 +81,9 @@ type SellerRow struct {
 func (s *Store) GetSellerProfile(ctx context.Context, userID int64) (SellerProfile, error) {
 	p := SellerProfile{UserID: userID, Active: true}
 	err := s.pool.QueryRow(ctx,
-		`SELECT whatsapp, account_no, active, min_send, max_send, note, created_at, updated_at
+		`SELECT whatsapp, account_no, active, min_send, max_send, note, payroll_enabled, created_at, updated_at
 		 FROM seller_profiles WHERE user_id = $1`, userID,
-	).Scan(&p.Whatsapp, &p.AccountNo, &p.Active, &p.MinSend, &p.MaxSend, &p.Note, &p.CreatedAt, &p.UpdatedAt)
+	).Scan(&p.Whatsapp, &p.AccountNo, &p.Active, &p.MinSend, &p.MaxSend, &p.Note, &p.PayrollEnabled, &p.CreatedAt, &p.UpdatedAt)
 	if noRows(err) {
 		return p, nil
 	}
@@ -91,13 +93,13 @@ func (s *Store) GetSellerProfile(ctx context.Context, userID int64) (SellerProfi
 // UpsertSellerProfile writes the console's edits for one seller.
 func (s *Store) UpsertSellerProfile(ctx context.Context, p SellerProfile) (SellerProfile, error) {
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO seller_profiles (user_id, whatsapp, account_no, active, min_send, max_send, note)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)
+		`INSERT INTO seller_profiles (user_id, whatsapp, account_no, active, min_send, max_send, note, payroll_enabled)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		 ON CONFLICT (user_id) DO UPDATE SET
 		     whatsapp = $2, account_no = $3, active = $4, min_send = $5, max_send = $6, note = $7,
-		     updated_at = now()
+		     payroll_enabled = $8, updated_at = now()
 		 RETURNING created_at, updated_at`,
-		p.UserID, p.Whatsapp, p.AccountNo, p.Active, p.MinSend, p.MaxSend, p.Note,
+		p.UserID, p.Whatsapp, p.AccountNo, p.Active, p.MinSend, p.MaxSend, p.Note, p.PayrollEnabled,
 	).Scan(&p.CreatedAt, &p.UpdatedAt)
 	return p, err
 }
@@ -154,7 +156,8 @@ func (s *Store) ListSellers(ctx context.Context, roleIDs []int16, q string, acti
 		        m.role_id, r.title,
 		        coalesce(sp.whatsapp,''), coalesce(sp.account_no,''), coalesce(sp.active, TRUE),
 		        coalesce(sp.min_send,0), coalesce(sp.max_send,0),
-		        coalesce(t.sent,0), coalesce(t.cnt,0), coalesce(w.topped,0)
+		        coalesce(t.sent,0), coalesce(t.cnt,0), coalesce(w.topped,0),
+		        coalesce(sp.payroll_enabled, FALSE)
 		 FROM memberships m
 		 JOIN users u ON u.id = m.user_id
 		 LEFT JOIN profiles p ON p.user_id = m.user_id
@@ -183,7 +186,7 @@ func (s *Store) ListSellers(ctx context.Context, roleIDs []int16, q string, acti
 		var r SellerRow
 		if err := rows.Scan(&r.UserID, &r.Username, &r.FullName, &r.AvatarURL,
 			&r.RoleID, &r.RoleTitle, &r.Whatsapp, &r.AccountNo, &r.Active,
-			&r.MinSend, &r.MaxSend, &r.Sent, &r.SentCount, &r.ToppedUp); err != nil {
+			&r.MinSend, &r.MaxSend, &r.Sent, &r.SentCount, &r.ToppedUp, &r.PayrollEnabled); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -228,20 +231,20 @@ func (s *Store) SellerLookupUser(ctx context.Context, q string) (SellerLookup, e
 
 // SellerTransfer is one seller → user send with both parties joined for lists.
 type SellerTransfer struct {
-	ID             int64      `json:"id,string"`
-	SellerID       int64      `json:"seller_id,string"`
-	ReceiverID     int64      `json:"receiver_id,string"`
-	Amount         int64      `json:"amount"`
-	DebitCurrency  string     `json:"debit_currency"`
-	CreditCurrency string     `json:"credit_currency"`
-	FeeAmount      int64      `json:"fee_amount"`
-	BonusAmount    int64      `json:"bonus_amount"`
-	Note           string     `json:"note"`
-	Status         int16      `json:"-"`
-	StatusNote     string     `json:"status_note,omitempty"`
-	RequestID      int64      `json:"request_id,string,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ID             int64     `json:"id,string"`
+	SellerID       int64     `json:"seller_id,string"`
+	ReceiverID     int64     `json:"receiver_id,string"`
+	Amount         int64     `json:"amount"`
+	DebitCurrency  string    `json:"debit_currency"`
+	CreditCurrency string    `json:"credit_currency"`
+	FeeAmount      int64     `json:"fee_amount"`
+	BonusAmount    int64     `json:"bonus_amount"`
+	Note           string    `json:"note"`
+	Status         int16     `json:"-"`
+	StatusNote     string    `json:"status_note,omitempty"`
+	RequestID      int64     `json:"request_id,string,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 	// Joined.
 	SellerUsername   string `json:"seller_username"`
 	SellerName       string `json:"seller_name"`
@@ -277,21 +280,21 @@ func scanSellerTransfer(row rowScanner) (SellerTransfer, error) {
 // SellerSendInput is one send, priced and resolved by the caller. EntryIDs
 // are pre-minted snowflakes for the up-to-four ledger rows.
 type SellerSendInput struct {
-	ID             int64
-	EntryIDs       [4]int64
-	SellerID       int64
-	ReceiverID     int64
-	Amount         int64 // debited from the seller
-	DebitCurrency  string
-	CreditCurrency string
-	FeeAmount      int64 // kept by FeeReceiverID; receiver gets Amount − Fee
-	FeeReceiverID  int64
-	BonusAmount    int64 // minted to BonusReceiverID (the upline)
+	ID              int64
+	EntryIDs        [4]int64
+	SellerID        int64
+	ReceiverID      int64
+	Amount          int64 // debited from the seller
+	DebitCurrency   string
+	CreditCurrency  string
+	FeeAmount       int64 // kept by FeeReceiverID; receiver gets Amount − Fee
+	FeeReceiverID   int64
+	BonusAmount     int64 // minted to BonusReceiverID (the upline)
 	BonusReceiverID int64
-	Note           string
-	RequestID      int64
-	IdemKey        string
-	MaxPerUserDay  int64 // 0 = no cap
+	Note            string
+	RequestID       int64
+	IdemKey         string
+	MaxPerUserDay   int64 // 0 = no cap
 }
 
 func currencyDelta(cur string, n int64) (coins, diamonds, beans int64) {

@@ -580,7 +580,8 @@ func (h *handlers) sellerMe(w http.ResponseWriter, r *http.Request, p principal)
 		"active":          prof.Active,
 		"can_send":        prof.Active && p.Grants.CanSlug(permSellersSend, store.ScopeGlobal, 0),
 		"whatsapp":        prof.Whatsapp, "account_no": prof.AccountNo,
-		"min_send": minSend, "max_send": maxSend, "max_per_user_day": cfg.MaxPerUserDay,
+		"payroll_enabled": prof.Active && prof.PayrollEnabled,
+		"min_send":        minSend, "max_send": maxSend, "max_per_user_day": cfg.MaxPerUserDay,
 		"fee_bps": cfg.FeeBps, "bonus_bps": cfg.BonusBps,
 		"debit_currency": cfg.DebitCurrency, "credit_currency": cfg.CreditCurrency,
 		"policy": sellerPolicyText(cfg),
@@ -852,6 +853,7 @@ func (h *handlers) sellersPublic(w http.ResponseWriter, r *http.Request, _ princ
 		v := map[string]any{
 			"user_id": strconv.FormatInt(s.UserID, 10), "username": s.Username,
 			"full_name": s.FullName, "avatar_url": s.AvatarURL,
+			"payroll_enabled": s.PayrollEnabled,
 		}
 		if !listOnly {
 			if cfg.ListShowWhatsapp && s.Whatsapp != "" {
@@ -866,6 +868,7 @@ func (h *handlers) sellersPublic(w http.ResponseWriter, r *http.Request, _ princ
 		}
 		out = append(out, v)
 	}
+	pol := h.withdrawPolicy()
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
 		"enabled":             true,
 		"sellers":             out,
@@ -876,6 +879,11 @@ func (h *handlers) sellersPublic(w http.ResponseWriter, r *http.Request, _ princ
 		"credit_currency":     cfg.CreditCurrency,
 		"min_send":            cfg.MinSend,
 		"max_send":            cfg.MaxSend,
+		"payroll": map[string]any{
+			"window":       withdrawWindowView(pol),
+			"min_diamonds": pol.MinDiamonds,
+			"max_diamonds": pol.MaxDiamonds,
+		},
 	})
 }
 
@@ -1239,15 +1247,16 @@ func (h *handlers) adminSellerGet(w http.ResponseWriter, r *http.Request, _ prin
 }
 
 // adminSellerPatch: PATCH /v1/admin/sellers/{id}
-// {whatsapp?, account_no?, active?, min_send?, max_send?, note?}
+// {whatsapp?, account_no?, active?, min_send?, max_send?, note?, payroll_enabled?}
 func (h *handlers) adminSellerPatch(w http.ResponseWriter, r *http.Request, p principal) {
 	var req struct {
-		Whatsapp  *string `json:"whatsapp"`
-		AccountNo *string `json:"account_no"`
-		Active    *bool   `json:"active"`
-		MinSend   *int64  `json:"min_send"`
-		MaxSend   *int64  `json:"max_send"`
-		Note      *string `json:"note"`
+		Whatsapp       *string `json:"whatsapp"`
+		AccountNo      *string `json:"account_no"`
+		Active         *bool   `json:"active"`
+		MinSend        *int64  `json:"min_send"`
+		MaxSend        *int64  `json:"max_send"`
+		Note           *string `json:"note"`
+		PayrollEnabled *bool   `json:"payroll_enabled"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
@@ -1282,6 +1291,9 @@ func (h *handlers) adminSellerPatch(w http.ResponseWriter, r *http.Request, p pr
 	if req.Note != nil {
 		prof.Note = strings.TrimSpace(*req.Note)
 	}
+	if req.PayrollEnabled != nil {
+		prof.PayrollEnabled = *req.PayrollEnabled
+	}
 	prof.UserID = id
 	out, err := h.store.UpsertSellerProfile(ctx, prof)
 	if err != nil {
@@ -1292,6 +1304,13 @@ func (h *handlers) adminSellerPatch(w http.ResponseWriter, r *http.Request, p pr
 		title, body := "Seller account activated", "Your coin seller account is active again."
 		if !*req.Active {
 			title, body = "Seller account deactivated", "Your coin seller account was deactivated. Contact support for details."
+		}
+		h.media.NotifyModeration(ctx, id, "seller", title, body)
+	}
+	if req.PayrollEnabled != nil {
+		title, body := "Payroll enabled", "Users can send you diamond withdraw requests."
+		if !*req.PayrollEnabled {
+			title, body = "Payroll disabled", "Diamond withdraw requests to you are turned off."
 		}
 		h.media.NotifyModeration(ctx, id, "seller", title, body)
 	}

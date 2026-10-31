@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,15 +75,17 @@ import java.util.UUID
  * my disputes with their chat threads.
  */
 @Composable
-internal fun CoinSellersScreen(copy: Copy, onBack: () -> Unit) {
-    var tab by rememberSaveable { mutableStateOf(0) }
+internal fun CoinSellersScreen(copy: Copy, onBack: () -> Unit, payrollOnly: Boolean = false) {
+    var tab by rememberSaveable(payrollOnly) { mutableStateOf(0) }
     var list by remember { mutableStateOf<SellerListData?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
     var listKey by remember { mutableStateOf(0) }
     var requestFor by remember { mutableStateOf<PublicSellerData?>(null) }
+    var payrollFor by remember { mutableStateOf<PublicSellerData?>(null) }
     var disputeFor by remember { mutableStateOf<PublicSellerData?>(null) }
     var disputeId by rememberSaveable { mutableStateOf(0L) }
+    var payrollId by rememberSaveable { mutableStateOf(0L) }
     var banner by remember { mutableStateOf("") }
 
     LaunchedEffect(listKey) {
@@ -96,6 +99,10 @@ internal fun CoinSellersScreen(copy: Copy, onBack: () -> Unit) {
         SellerDisputeThread(copy, disputeId, onBack = { disputeId = 0L })
         return
     }
+    if (payrollId > 0L) {
+        SellerPayrollThread(copy, payrollId, asSeller = false, onBack = { payrollId = 0L })
+        return
+    }
     val reqSeller = requestFor
     if (reqSeller != null && list != null) {
         SellerRequestForm(
@@ -105,6 +112,19 @@ internal fun CoinSellersScreen(copy: Copy, onBack: () -> Unit) {
                 requestFor = null
                 banner = copy.t(Copy.SellerRequestDone)
                 tab = 1
+            },
+        )
+        return
+    }
+    val paySeller = payrollFor
+    if (paySeller != null && list != null) {
+        SellerPayrollForm(
+            copy = copy, seller = paySeller, list = list!!,
+            onBack = { payrollFor = null },
+            onDone = {
+                payrollFor = null
+                banner = copy.t(Copy.SellerPayrollDone)
+                tab = if (payrollOnly) 1 else 3
             },
         )
         return
@@ -134,36 +154,60 @@ internal fun CoinSellersScreen(copy: Copy, onBack: () -> Unit) {
                     contentAlignment = Alignment.Center,
                 ) { ProfileIco.Back(ProfileTokens.Text, rdp(18)) }
                 Spacer(Modifier.width(rdp(12)))
-                XaniText(copy.t(Copy.SellerListTitle), Type.H2, color = ProfileTokens.Text, fontSizeOverride = 18f, modifier = Modifier.weight(1f))
+                XaniText(
+                    copy.t(if (payrollOnly) Copy.WithdrawViaSeller else Copy.SellerListTitle),
+                    Type.H2, color = ProfileTokens.Text, fontSizeOverride = 18f, modifier = Modifier.weight(1f),
+                )
                 if (loading) Spinner(rdp(18), ProfileTokens.Accent)
             }
 
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = rdp(16)).padding(bottom = rdp(10)),
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    .padding(horizontal = rdp(16)).padding(bottom = rdp(10)),
                 horizontalArrangement = Arrangement.spacedBy(rdp(8)),
             ) {
-                listOf(copy.t(Copy.SellerTabSellers), copy.t(Copy.SellerTabMyRequests), copy.t(Copy.SellerTabDisputes))
-                    .forEachIndexed { i, label ->
-                        Box(
-                            Modifier.weight(1f).clip(RoundedCornerShape(rdp(12)))
-                                .background(if (tab == i) ProfileTokens.Text else ProfileTokens.Bg2)
-                                .pressable(onClick = { tab = i }).padding(vertical = rdp(10)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            XaniText(label, Type.LabelBold, color = if (tab == i) Color.White else ProfileTokens.Text, fontSizeOverride = 12f, maxLines = 1)
-                        }
+                val tabs = if (payrollOnly) {
+                    listOf(copy.t(Copy.SellerTabSellers), copy.t(Copy.SellerPayrollTab))
+                } else {
+                    listOf(
+                        copy.t(Copy.SellerTabSellers), copy.t(Copy.SellerTabMyRequests),
+                        copy.t(Copy.SellerTabDisputes), copy.t(Copy.SellerPayrollTab),
+                    )
+                }
+                tabs.forEachIndexed { i, label ->
+                    Box(
+                        Modifier.clip(RoundedCornerShape(rdp(12)))
+                            .background(if (tab == i) ProfileTokens.Text else ProfileTokens.Bg2)
+                            .pressable(onClick = { tab = i }).padding(horizontal = rdp(14), vertical = rdp(10)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        XaniText(label, Type.LabelBold, color = if (tab == i) Color.White else ProfileTokens.Text, fontSizeOverride = 12f, maxLines = 1)
                     }
+                }
             }
 
             if (banner.isNotEmpty()) SellerBanner(banner, onClick = { banner = "" })
             if (error.isNotEmpty()) SellerBanner(error, danger = true, onClick = { listKey++ })
 
-            when (tab) {
-                0 -> SellersListTab(copy, list, loading, onRequest = { requestFor = it }, onDispute = { disputeFor = it })
-                1 -> MySellerRequestsTab(copy, onDispute = { sellerId, username ->
-                    disputeFor = PublicSellerData(sellerId, username, "", "", "", "", 0L)
+            when {
+                payrollOnly && tab == 0 -> SellersListTab(
+                    copy, list, loading, payrollOnly = true,
+                    onRequest = { requestFor = it },
+                    onPayroll = { payrollFor = it },
+                    onDispute = { disputeFor = it },
+                )
+                payrollOnly -> MySellerPayrollTab(copy, onOpen = { payrollId = it })
+                tab == 0 -> SellersListTab(
+                    copy, list, loading, payrollOnly = false,
+                    onRequest = { requestFor = it },
+                    onPayroll = { payrollFor = it },
+                    onDispute = { disputeFor = it },
+                )
+                tab == 1 -> MySellerRequestsTab(copy, onDispute = { sellerId, username ->
+                    disputeFor = PublicSellerData(sellerId, username, "", "", "", "", 0L, false)
                 })
-                else -> MyDisputesTab(copy, onOpen = { disputeId = it })
+                tab == 2 -> MyDisputesTab(copy, onOpen = { disputeId = it })
+                else -> MySellerPayrollTab(copy, onOpen = { payrollId = it })
             }
         }
     }
@@ -176,16 +220,24 @@ private fun SellersListTab(
     copy: Copy,
     list: SellerListData?,
     loading: Boolean,
+    payrollOnly: Boolean,
     onRequest: (PublicSellerData) -> Unit,
+    onPayroll: (PublicSellerData) -> Unit,
     onDispute: (PublicSellerData) -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
+    val sellers = if (payrollOnly) list?.sellers.orEmpty().filter { it.payrollEnabled } else list?.sellers.orEmpty()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = rdp(32))) {
         if (list != null && !list.enabled) {
             item { SellerBanner(copy.t(Copy.SellerListOff), danger = true) }
             return@LazyColumn
         }
-        if (list != null && list.policy.isNotEmpty()) {
+        if (payrollOnly && list != null && !list.payrollOpen) {
+            item {
+                SellerBanner(list.payrollClosedMessage.ifEmpty { copy.t(Copy.SellerPayrollWindowClosed) }, danger = true)
+            }
+        }
+        if (!payrollOnly && list != null && list.policy.isNotEmpty()) {
             item {
                 Box(
                     Modifier.padding(horizontal = rdp(16)).padding(bottom = rdp(8)).fillMaxWidth()
@@ -193,13 +245,18 @@ private fun SellersListTab(
                 ) { XaniText(list.policy, Type.Caption, color = ProfileTokens.Text, fontSizeOverride = 12f) }
             }
         }
-        if (loading && (list == null || list.sellers.isEmpty())) {
+        if (loading && (list == null || sellers.isEmpty())) {
             item { Box(Modifier.fillMaxWidth().padding(rdp(32)), contentAlignment = Alignment.Center) { Spinner(rdp(22), ProfileTokens.Accent) } }
-        } else if (list != null && list.sellers.isEmpty()) {
-            item { XaniText(copy.t(Copy.SellerListEmpty), Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 13f, modifier = Modifier.padding(rdp(24))) }
+        } else if (list != null && sellers.isEmpty()) {
+            item {
+                XaniText(
+                    copy.t(if (payrollOnly) Copy.SellerPayrollListEmpty else Copy.SellerListEmpty),
+                    Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 13f, modifier = Modifier.padding(rdp(24)),
+                )
+            }
         }
         if (list != null) {
-            items(list.sellers, key = { it.userId }) { s ->
+            items(sellers, key = { it.userId }) { s ->
                 Column(
                     Modifier.padding(horizontal = rdp(16), vertical = rdp(5)).fillMaxWidth()
                         .clip(RoundedCornerShape(rdp(14))).background(ProfileTokens.Bg2).padding(rdp(12)),
@@ -235,18 +292,27 @@ private fun SellersListTab(
                     }
                     Spacer(Modifier.height(rdp(10)))
                     Row(horizontalArrangement = Arrangement.spacedBy(rdp(8))) {
-                        if (list.canRequest) {
+                        if (!payrollOnly && list.canRequest) {
                             Box(
                                 Modifier.weight(1f).clip(RoundedCornerShape(rdp(10))).background(ProfileTokens.Accent)
                                     .pressable(onClick = { onRequest(s) }).padding(vertical = rdp(10)),
                                 contentAlignment = Alignment.Center,
                             ) { XaniText(copy.t(Copy.SellerRequestBtn), Type.LabelBold, color = Color.White, fontSizeOverride = 12f) }
                         }
-                        Box(
-                            Modifier.clip(RoundedCornerShape(rdp(10))).background(ProfileTokens.Bg3)
-                                .pressable(onClick = { onDispute(s) }).padding(horizontal = rdp(12), vertical = rdp(10)),
-                            contentAlignment = Alignment.Center,
-                        ) { XaniText(copy.t(Copy.SellerDispute), Type.LabelBold, color = ProfileTokens.Sub, fontSizeOverride = 12f) }
+                        if (s.payrollEnabled) {
+                            Box(
+                                Modifier.weight(1f).clip(RoundedCornerShape(rdp(10))).background(if (payrollOnly) ProfileTokens.Accent else ProfileTokens.Text)
+                                    .pressable(onClick = { onPayroll(s) }).padding(vertical = rdp(10)),
+                                contentAlignment = Alignment.Center,
+                            ) { XaniText(copy.t(Copy.SellerPayrollBtn), Type.LabelBold, color = Color.White, fontSizeOverride = 12f) }
+                        }
+                        if (!payrollOnly) {
+                            Box(
+                                Modifier.clip(RoundedCornerShape(rdp(10))).background(ProfileTokens.Bg3)
+                                    .pressable(onClick = { onDispute(s) }).padding(horizontal = rdp(12), vertical = rdp(10)),
+                                contentAlignment = Alignment.Center,
+                            ) { XaniText(copy.t(Copy.SellerDispute), Type.LabelBold, color = ProfileTokens.Sub, fontSizeOverride = 12f) }
+                        }
                     }
                 }
             }

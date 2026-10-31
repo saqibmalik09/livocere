@@ -17,17 +17,17 @@ import (
 	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/chat"
 	"xani.dev/identity/internal/commission"
-	"xani.dev/identity/internal/creator"
-	"xani.dev/identity/internal/paidcontact"
 	"xani.dev/identity/internal/contacts"
-	"xani.dev/identity/internal/legacyroles"
+	"xani.dev/identity/internal/creator"
 	"xani.dev/identity/internal/face"
 	"xani.dev/identity/internal/games"
 	"xani.dev/identity/internal/gifting"
 	gstore "xani.dev/identity/internal/gifting/store"
+	"xani.dev/identity/internal/legacyroles"
 	"xani.dev/identity/internal/levels"
 	"xani.dev/identity/internal/live"
 	"xani.dev/identity/internal/media"
+	"xani.dev/identity/internal/paidcontact"
 	"xani.dev/identity/internal/profile"
 	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/rewards"
@@ -55,10 +55,10 @@ type handlers struct {
 	levels   *levels.Resolver  // nil: level routes answer 503
 	roles    *roles.Service
 	faces    *face.Service
-	rewards  *rewards.Service // nil: reward routes answer 503
-	gifting  *gifting.Service // nil: gifting routes answer 503
-	creator  *creator.Service // nil: creator-rewards routes answer 503
-	comm     *commission.Service // nil: commission routes answer 503
+	rewards  *rewards.Service     // nil: reward routes answer 503
+	gifting  *gifting.Service     // nil: gifting routes answer 503
+	creator  *creator.Service     // nil: creator-rewards routes answer 503
+	comm     *commission.Service  // nil: commission routes answer 503
 	paid     *paidcontact.Service // nil: paid chat & calls routes answer 503
 	gstore   *gstore.Store
 	store    *store.Store
@@ -67,7 +67,7 @@ type handlers struct {
 	// the hub alone only reaches a socket connected at the moment of the ban.
 	// nil: kickSession falls back to the live hub only.
 	push     *push.Dispatcher
-	contacts *contacts.Service // nil: find-friends routes answer 503
+	contacts *contacts.Service    // nil: find-friends routes answer 503
 	legacy   *legacyroles.Service // nil: legacy import routes answer 503
 	ids      func() int64
 	// mediaBase is the public prefix clients put in front of relative media
@@ -85,27 +85,27 @@ type handlers struct {
 
 // Deps is everything the router needs.
 type Deps struct {
-	Auth           *auth.Service
-	Settings       *settings.Cache
-	Profiles       *profile.Service
-	Media          *media.Service
-	Chat           *chat.Service
-	Games          *games.Service
-	Calls          *call.Service
-	Live           *broadcast.Service
-	Stories        *stories.Service
-	LiveCovers     *media.LiveCovers
-	GiftAssets     *media.GiftAssets
-	Levels         *levels.Resolver
-	Roles          *roles.Service
-	Faces          *face.Service
-	Rewards        *rewards.Service
-	Gifting        *gifting.Service
-	Creator        *creator.Service
-	Commission     *commission.Service
-	PaidContact    *paidcontact.Service
-	Store          *store.Store
-	Hub            *live.Hub
+	Auth        *auth.Service
+	Settings    *settings.Cache
+	Profiles    *profile.Service
+	Media       *media.Service
+	Chat        *chat.Service
+	Games       *games.Service
+	Calls       *call.Service
+	Live        *broadcast.Service
+	Stories     *stories.Service
+	LiveCovers  *media.LiveCovers
+	GiftAssets  *media.GiftAssets
+	Levels      *levels.Resolver
+	Roles       *roles.Service
+	Faces       *face.Service
+	Rewards     *rewards.Service
+	Gifting     *gifting.Service
+	Creator     *creator.Service
+	Commission  *commission.Service
+	PaidContact *paidcontact.Service
+	Store       *store.Store
+	Hub         *live.Hub
 	// Push is optional: nil leaves kickSession on the live hub only.
 	Push           *push.Dispatcher
 	Contacts       *contacts.Service
@@ -125,7 +125,7 @@ func New(d Deps) http.Handler {
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
 		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, stories: d.Stories, covers: d.LiveCovers,
 		gifts: d.GiftAssets, levels: d.Levels, roles: d.Roles, faces: d.Faces, rewards: d.Rewards, store: d.Store, hub: d.Hub,
-		push: d.Push,
+		push:     d.Push,
 		contacts: d.Contacts, legacy: d.Legacy, ids: d.IDs, gifting: d.Gifting, creator: d.Creator, comm: d.Commission, paid: d.PaidContact,
 		mediaBase: d.MediaBase, webBase: strings.TrimRight(d.WebBase, "/"),
 		reconnectGrace: d.ReconnectGrace, metricsToken: strings.TrimSpace(d.MetricsToken),
@@ -479,13 +479,20 @@ func New(d Deps) http.Handler {
 	get("/v1/seller/requests", readLimit, h.authed(h.sellerRequests))
 	post("/v1/seller/requests/{id}/approve", loginLimit, h.authed(h.sellerRequestDecide(true)))
 	post("/v1/seller/requests/{id}/reject", loginLimit, h.authed(h.sellerRequestDecide(false)))
+	get("/v1/seller/payroll", readLimit, h.authed(h.sellerPayrollInbox))
+	post("/v1/seller/payroll/{id}/approve", loginLimit, h.authed(h.sellerPayrollDecide(true)))
+	post("/v1/seller/payroll/{id}/reject", loginLimit, h.authed(h.sellerPayrollDecide(false)))
 	// Coin sellers, user side: the browsable list (shape follows the control
 	// panel), payment proof upload, a request to one seller, my requests,
 	// and disputes with their chat thread.
 	get("/v1/sellers", readLimit, h.authed(h.sellersPublic))
 	put("/v1/sellers/proof", partLimit, h.authed(h.sellerProofUpload))
 	post("/v1/sellers/{id}/request", loginLimit, h.authed(h.sellerRequestCreate))
+	post("/v1/sellers/{id}/payroll", loginLimit, h.authed(h.sellerPayrollCreate))
 	get("/v1/me/seller-requests", readLimit, h.authed(h.mySellerRequests))
+	get("/v1/me/seller-payroll", readLimit, h.authed(h.mySellerPayroll))
+	get("/v1/seller-payroll/{id}", readLimit, h.authed(h.sellerPayrollGet))
+	post("/v1/seller-payroll/{id}/messages", loginLimit, h.authed(h.sellerPayrollMessage))
 	post("/v1/seller-disputes", loginLimit, h.authed(h.sellerDisputeCreate))
 	get("/v1/seller-disputes", readLimit, h.authed(h.mySellerDisputes))
 	get("/v1/seller-disputes/{id}", readLimit, h.authed(h.sellerDisputeGet))
@@ -922,6 +929,7 @@ func New(d Deps) http.Handler {
 	// sellers.manage so a seller admin does not need the whole settings panel.
 	sellersRead := []string{permSellersManage, permSellersView}
 	get("/v1/admin/sellers", readLimit, h.authed(h.requireAnyPerm(sellersRead, h.adminSellers)))
+	get("/v1/admin/sellers/payroll", readLimit, h.authed(h.requireAnyPerm(sellersRead, h.adminSellerPayroll)))
 	get("/v1/admin/sellers/transfers", readLimit, h.authed(h.requireAnyPerm(sellersRead, h.adminSellerTransfersAll)))
 	post("/v1/admin/sellers/transfers/{id}/status", loginLimit, h.authed(h.requirePerm(permSellersManage, h.adminSellerTransferStatus)))
 	get("/v1/admin/sellers/disputes", readLimit, h.authed(h.requireAnyPerm(sellersRead, h.adminSellerDisputes)))

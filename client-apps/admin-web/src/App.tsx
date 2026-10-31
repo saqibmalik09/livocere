@@ -96,6 +96,9 @@ const SellerTransactionsPage = lazy(() =>
 const SellerDisputesPage = lazy(() =>
   import('./pages/SellerDisputes').then((m) => ({ default: m.SellerDisputesPage })),
 )
+const SellerPayrollPage = lazy(() =>
+  import('./pages/SellerPayroll').then((m) => ({ default: m.SellerPayrollPage })),
+)
 const SettingsSellersPage = lazy(() =>
   import('./pages/SettingsSellers').then((m) => ({ default: m.SettingsSellersPage })),
 )
@@ -422,6 +425,14 @@ function AppRoutes() {
             element={
               <RequirePerm anyOf={['sellers.manage', 'sellers.view']}>
                 <SellerDisputesPage />
+              </RequirePerm>
+            }
+          />
+          <Route
+            path="sellers/payroll"
+            element={
+              <RequirePerm anyOf={['sellers.manage', 'sellers.view']}>
+                <SellerPayrollPage />
               </RequirePerm>
             }
           />
