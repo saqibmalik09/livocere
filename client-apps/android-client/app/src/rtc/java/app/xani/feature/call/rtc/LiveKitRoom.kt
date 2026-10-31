@@ -1,6 +1,7 @@
 package app.xani.feature.call.rtc
 
 import android.content.Context
+import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
 import app.xani.core.device.DeviceClass
@@ -23,6 +24,7 @@ import io.livekit.android.renderer.TextureViewRenderer
 import io.livekit.android.room.Room
 import io.livekit.android.room.participant.AudioTrackPublishDefaults
 import io.livekit.android.room.track.AudioTrack
+import io.livekit.android.room.track.LocalAudioTrack
 import io.livekit.android.room.participant.RemoteParticipant
 import io.livekit.android.room.participant.VideoTrackPublishDefaults
 import io.livekit.android.room.participant.VideoTrackPublishOptions
@@ -39,6 +41,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import livekit.org.webrtc.EglRenderer
 import livekit.org.webrtc.RendererCommon
 
@@ -120,6 +123,16 @@ internal class LiveKitRoom(
      */
     @Volatile private var playbackMuted = false
 
+    /**
+     * Host BGM mixed into the published mic. Installed on the track after
+     * [enableMic]; mute while it is active zeros the mic in the mixer and
+     * keeps the track published so viewers still hear the music.
+     */
+    private val bgm = LiveBgmMixer()
+    @Volatile private var userMuted = false
+    private var bgmUri: Uri? = null
+    private var bgmLoop = false
+
     init {
         scope.launch {
             room.events.collect { e ->
@@ -132,6 +145,8 @@ internal class LiveKitRoom(
             if (!ok) { listener.onLink(RtcLink.Failed); return@launch }
             if (publish) {
                 enableMic()
+                attachBgm()
+                applyBgm()
                 if (video) {
                     publishCamera()
                     bindLocalView()
@@ -296,7 +311,10 @@ internal class LiveKitRoom(
     private fun onEvent(e: RoomEvent) {
         when (e) {
             is RoomEvent.Reconnecting -> listener.onLink(RtcLink.Disconnected)
-            is RoomEvent.Reconnected -> listener.onLink(RtcLink.Connected)
+            is RoomEvent.Reconnected -> {
+                listener.onLink(RtcLink.Connected)
+                if (publish) attachBgm()
+            }
             is RoomEvent.Disconnected -> if (!closed) listener.onLink(RtcLink.Closed)
             is RoomEvent.ParticipantConnected, is RoomEvent.ParticipantDisconnected -> publishParticipants()
             // Who is talking, the local voice included — the SFU measures the
@@ -330,6 +348,7 @@ internal class LiveKitRoom(
                     bindLocalView()
                     listener.onLocalVideo()
                 }
+                if (e.publication.source == Track.Source.MICROPHONE) attachBgm()
             }
             else -> Unit
         }
@@ -348,7 +367,76 @@ internal class LiveKitRoom(
 
     override fun setMuted(muted: Boolean) {
         if (!publish) return
-        scope.launch { runFeature(Unit) { room.localParticipant.setMicrophoneEnabled(!muted) } }
+        userMuted = muted
+        applyMute()
+    }
+
+    override fun setBgm(uri: Uri?, loop: Boolean) {
+        if (!publish) return
+        bgmUri = uri
+        bgmLoop = loop
+        applyBgm()
+    }
+
+    override fun setBgmGain(gain: Float) {
+        bgm.gain = gain
+    }
+
+    override fun setBgmPaused(paused: Boolean) {
+        bgm.paused = paused
+    }
+
+    override fun setBgmLoop(loop: Boolean) {
+        bgmLoop = loop
+        bgm.loop = loop
+    }
+
+    private fun applyBgm() {
+        if (closed) return
+        bgm.onFailed = { scope.launch { runFeature(Unit) { listener.onBgmFailed() } } }
+        bgm.onEnded = { scope.launch { runFeature(Unit) { listener.onBgmEnded() } } }
+        bgm.loop = bgmLoop
+        val uri = bgmUri
+        if (uri == null) {
+            bgm.stop()
+            applyMute()
+            return
+        }
+        scope.launch {
+            if (closed) return@launch
+            val ok = withContext(Dispatchers.IO) { runFeature(false) { bgm.start(appCtx, uri) } }
+            if (!ok) {
+                bgmUri = null
+                runFeature(Unit) { listener.onBgmFailed() }
+            }
+            attachBgm()
+            applyMute()
+        }
+    }
+
+    private fun attachBgm() {
+        val t = room.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
+            ?: return
+        runFeature(Unit) { t.setAudioBufferCallback(bgm) }
+    }
+
+    private fun applyMute() {
+        if (!publish || closed) return
+        scope.launch {
+            if (closed) return@launch
+            val music = bgmUri != null
+            bgm.micMuted = userMuted
+            val wantOn = music || !userMuted
+            val has = room.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track != null
+            if (wantOn) {
+                if (!has) {
+                    runFeature(Unit) { room.localParticipant.setMicrophoneEnabled(true) }
+                }
+                attachBgm()
+            } else if (has) {
+                runFeature(Unit) { room.localParticipant.setMicrophoneEnabled(false) }
+            }
+        }
     }
 
     override fun setPlaybackMuted(muted: Boolean) {
@@ -458,6 +546,8 @@ internal class LiveKitRoom(
     override fun close() {
         if (closed) return
         closed = true
+        bgm.stop()
+        bgmUri = null
         scope.cancel()
         // Processor first: it drops the host's renderer from its fan-out, so no
         // frame can land on a renderer we are about to release.

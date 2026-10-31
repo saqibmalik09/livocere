@@ -1,6 +1,9 @@
 package app.xani.feature.create
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import app.xani.core.isolate.runFeature
 import app.xani.core.lens.Lens
 import app.xani.core.lens.LensCatalog
 import app.xani.core.lens.LensTray
@@ -210,6 +214,18 @@ internal fun CreateLiveRoom(
     // Overflow menu for the video bar's secondary tools (stickers, games,
     // beauty, PK) so the bar never overflows on narrow phones.
     var toolsMenu by remember { mutableStateOf(false) }
+    var musicSheet by remember { mutableStateOf(false) }
+    val pickMusic = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runFeature(Unit) {
+            try {
+                ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Throwable) {
+            }
+        }
+        LiveSession.setLiveMusic(uri, liveMusicTitle(ctx, uri))
+        musicSheet = true
+    }
     // Audio: the host's mid-broadcast background pick (premium tinted washes).
     var styleSheet by remember { mutableStateOf(false) }
     // Audio: the empty seat the host tapped — hold it or sweep the row. 0 = closed.
@@ -290,8 +306,9 @@ internal fun CreateLiveRoom(
     val rewardLine = if (onAir) rewardHudText(copy, rewardEl, elapsed * 1000L) else null
     val rewardToast = rememberRewardToasts(live = onAir)
 
-    BackHandler(enabled = peopleSheet || giftSheet || stickerSheet || coHostSheet || seatsSheet || pkSheet || toolsMenu || styleSheet || lockSeat > 0 || exitSheet || stagePerson != null || composing || lensOpen) {
+    BackHandler(enabled = peopleSheet || giftSheet || stickerSheet || coHostSheet || seatsSheet || pkSheet || toolsMenu || styleSheet || lockSeat > 0 || exitSheet || stagePerson != null || composing || lensOpen || musicSheet) {
         if (toolsMenu) toolsMenu = false
+        else if (musicSheet) musicSheet = false
         else if (lensOpen) lensOpen = false
         else {
             peopleSheet = false; giftSheet = false; stickerSheet = false; coHostSheet = false; seatsSheet = false; pkSheet = false
@@ -516,6 +533,18 @@ internal fun CreateLiveRoom(
                         XaniText("❤️", Type.Label, fontSizeOverride = 10f)
                         Spacer(Modifier.width(rdp(4)))
                         XaniText(formatViewers(likes.toInt()), Type.LabelBold, color = ink, fontSizeOverride = 11f)
+                    }
+                }
+                live?.let { ui ->
+                    if (ui.musicOn) {
+                        LiveMusicChip(
+                            live = ui,
+                            copy = copy,
+                            ink = ink,
+                            pill = pill,
+                            pillBorder = pillBorder,
+                            onClick = { musicSheet = true },
+                        )
                     }
                 }
                 // Moderators live behind the "…" on both kinds now — video
@@ -998,6 +1027,10 @@ internal fun CreateLiveRoom(
                     .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(rdp(16)))
                     .padding(vertical = rdp(6)),
             ) {
+                LiveToolMenuItem(label = copy.t(Copy.LiveMusic), onClick = {
+                    toolsMenu = false
+                    if ((live?.roomId ?: 0L) != 0L) musicSheet = true
+                }) { CreateIco.Music(Color.White, rdp(18)) }
                 LiveToolMenuItem(label = copy.t(Copy.CreateBackground), onClick = {
                     toolsMenu = false
                     if ((live?.roomId ?: 0L) != 0L) styleSheet = true
@@ -1052,6 +1085,10 @@ internal fun CreateLiveRoom(
                     .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(rdp(16)))
                     .padding(vertical = rdp(6)),
             ) {
+                LiveToolMenuItem(label = copy.t(Copy.LiveMusic), onClick = {
+                    toolsMenu = false
+                    if ((live?.roomId ?: 0L) != 0L) musicSheet = true
+                }) { CreateIco.Music(Color.White, rdp(18)) }
                 LiveToolMenuItem(label = copy.t(Copy.LiveStickers), onClick = {
                     toolsMenu = false
                     if ((live?.roomId ?: 0L) != 0L) stickerSheet = true
@@ -1129,6 +1166,17 @@ internal fun CreateLiveRoom(
 
         // The host's gift record, scoped to this live: who sent, what landed,
         // in diamonds — the same panel a viewer sees on the host card.
+        if (musicSheet) {
+            live?.let { ui ->
+                LiveMusicSheet(
+                    live = ui,
+                    copy = copy,
+                    onPick = { pickMusic.launch(arrayOf("audio/mpeg", "audio/*")) },
+                    onClose = { musicSheet = false },
+                )
+            }
+        }
+
         if (giftRecords) {
             val hostId = live?.room?.hostId ?: 0L
             val roomId = live?.roomId ?: 0L

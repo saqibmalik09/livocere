@@ -460,6 +460,15 @@ class Copy(private val lang: String) {
         const val LiveShareLinkPending = "live.share_link_pending"
         const val LiveShareBody = "live.share_body"
         const val LiveShareBodyHost = "live.share_body_host"
+        const val LiveMusic = "live.music"
+        const val LiveMusicPick = "live.music_pick"
+        const val LiveMusicPlaying = "live.music_playing"
+        const val LiveMusicStop = "live.music_stop"
+        const val LiveMusicPause = "live.music_pause"
+        const val LiveMusicResume = "live.music_resume"
+        const val LiveMusicLoop = "live.music_loop"
+        const val LiveMusicVolume = "live.music_volume"
+        const val LiveMusicFailed = "live.music_failed"
         const val LiveClose = "live.close"
         const val LiveCloseSub = "live.close_sub"
         const val LiveCancelStay = "live.cancel_stay"
@@ -1980,6 +1989,15 @@ private val En = mapOf(
     Copy.LiveShareLinkPending to "Link isn’t ready yet. Try again in a moment.",
     Copy.LiveShareBody to "Watch me live on {app}",
     Copy.LiveShareBodyHost to "Watch {name} live on {app}",
+    Copy.LiveMusic to "Music",
+    Copy.LiveMusicPick to "Choose a song from this phone",
+    Copy.LiveMusicPlaying to "Playing",
+    Copy.LiveMusicStop to "Stop",
+    Copy.LiveMusicPause to "Pause",
+    Copy.LiveMusicResume to "Resume",
+    Copy.LiveMusicLoop to "Loop",
+    Copy.LiveMusicVolume to "Volume",
+    Copy.LiveMusicFailed to "Couldn’t play this file",
     Copy.LiveClose to "Close",
     Copy.LiveCloseSub to "Leave this stream",
     Copy.LiveCancelStay to "Cancel, stay in stream",
@@ -3099,6 +3117,15 @@ private val Zh = mapOf(
     Copy.FeatureUnavailable to "该功能暂时不可用。",
     Copy.LiveStickerSentLine to "给 {to} 发了一个贴纸",
     Copy.YouHandle to "@you_{wordmark}",
+    Copy.LiveMusic to "音乐",
+    Copy.LiveMusicPick to "从手机选择歌曲",
+    Copy.LiveMusicPlaying to "播放中",
+    Copy.LiveMusicStop to "停止",
+    Copy.LiveMusicPause to "暂停",
+    Copy.LiveMusicResume to "继续",
+    Copy.LiveMusicLoop to "循环",
+    Copy.LiveMusicVolume to "音量",
+    Copy.LiveMusicFailed to "无法播放此文件",
 )
 
 private val Ar = mapOf(
@@ -3145,6 +3172,15 @@ private val Ar = mapOf(
     Copy.FeatureUnavailable to "هذا القسم غير متاح مؤقتًا.",
     Copy.LiveStickerSentLine to "أرسل ملصقًا إلى {to}",
     Copy.YouHandle to "@you_{wordmark}",
+    Copy.LiveMusic to "موسيقى",
+    Copy.LiveMusicPick to "اختر أغنية من هذا الهاتف",
+    Copy.LiveMusicPlaying to "قيد التشغيل",
+    Copy.LiveMusicStop to "إيقاف",
+    Copy.LiveMusicPause to "إيقاف مؤقت",
+    Copy.LiveMusicResume to "متابعة",
+    Copy.LiveMusicLoop to "تكرار",
+    Copy.LiveMusicVolume to "مستوى الصوت",
+    Copy.LiveMusicFailed to "تعذر تشغيل هذا الملف",
     Copy.ProfileSettings to "الإعدادات",
     Copy.ProfileDrawerAccount to "الحساب",
     Copy.ProfileSwitchAccounts to "تبديل الحسابات",
@@ -3722,6 +3758,15 @@ private val Bn = mapOf(
     Copy.FeatureUnavailable to "এই অংশটি এখন বন্ধ আছে।",
     Copy.LiveStickerSentLine to "{to}-কে একটি স্টিকার পাঠিয়েছে",
     Copy.YouHandle to "@you_{wordmark}",
+    Copy.LiveMusic to "গান",
+    Copy.LiveMusicPick to "ফোন থেকে একটি গান বেছে নিন",
+    Copy.LiveMusicPlaying to "বাজছে",
+    Copy.LiveMusicStop to "থামান",
+    Copy.LiveMusicPause to "বিরতি",
+    Copy.LiveMusicResume to "চালিয়ে যান",
+    Copy.LiveMusicLoop to "লুপ",
+    Copy.LiveMusicVolume to "ভলিউম",
+    Copy.LiveMusicFailed to "এই ফাইল চালানো যায়নি",
     Copy.ProfileSettings to "সেটিংস",
     Copy.ProfileDrawerAccount to "অ্যাকাউন্ট",
     Copy.ProfileSwitchAccounts to "অ্যাকাউন্ট বদলান",
@@ -4299,6 +4344,15 @@ private val Fil = mapOf(
     Copy.FeatureUnavailable to "Hindi available ang bahaging ito sa ngayon.",
     Copy.LiveStickerSentLine to "nagpadala ng sticker kay {to}",
     Copy.YouHandle to "@you_{wordmark}",
+    Copy.LiveMusic to "Musika",
+    Copy.LiveMusicPick to "Pumili ng kanta mula sa phone na ito",
+    Copy.LiveMusicPlaying to "Tumutugtog",
+    Copy.LiveMusicStop to "Itigil",
+    Copy.LiveMusicPause to "I-pause",
+    Copy.LiveMusicResume to "Ipagpatuloy",
+    Copy.LiveMusicLoop to "I-loop",
+    Copy.LiveMusicVolume to "Volume",
+    Copy.LiveMusicFailed to "Hindi ma-play ang file na ito",
     Copy.ProfileSettings to "Mga Setting",
     Copy.ProfileDrawerAccount to "Account",
     Copy.ProfileSwitchAccounts to "Magpalit ng account",
@@ -4923,6 +4977,15 @@ private val Ur = mapOf(
     Copy.FeatureUnavailable to "یہ حصہ عارضی طور پر دستیاب نہیں۔",
     Copy.LiveStickerSentLine to "نے {to} کو ایک اسٹیکر بھیجا",
     Copy.YouHandle to "@you_{wordmark}",
+    Copy.LiveMusic to "موسیقی",
+    Copy.LiveMusicPick to "اس فون سے گانا منتخب کریں",
+    Copy.LiveMusicPlaying to "چل رہا ہے",
+    Copy.LiveMusicStop to "روکیں",
+    Copy.LiveMusicPause to "وقفہ",
+    Copy.LiveMusicResume to "جاری رکھیں",
+    Copy.LiveMusicLoop to "لوپ",
+    Copy.LiveMusicVolume to "آواز",
+    Copy.LiveMusicFailed to "یہ فائل نہیں چل سکی",
 )
 
 private val Hi = mapOf(
@@ -4969,6 +5032,15 @@ private val Hi = mapOf(
     Copy.FeatureUnavailable to "यह भाग अभी उपलब्ध नहीं है।",
     Copy.LiveStickerSentLine to "ने {to} को एक स्टिकर भेजा",
     Copy.YouHandle to "@you_{wordmark}",
+    Copy.LiveMusic to "संगीत",
+    Copy.LiveMusicPick to "इस फ़ोन से गाना चुनें",
+    Copy.LiveMusicPlaying to "चल रहा है",
+    Copy.LiveMusicStop to "रोकें",
+    Copy.LiveMusicPause to "विराम",
+    Copy.LiveMusicResume to "जारी रखें",
+    Copy.LiveMusicLoop to "लूप",
+    Copy.LiveMusicVolume to "आवाज़",
+    Copy.LiveMusicFailed to "यह फ़ाइल नहीं चल सकी",
 )
 
 private val Fr = mapOf(
@@ -5018,6 +5090,15 @@ private val Fr = mapOf(
     Copy.FeatureUnavailable to "Cette section est temporairement indisponible.",
     Copy.LiveStickerSentLine to "a envoyé un sticker à {to}",
     Copy.YouHandle to "@you_{wordmark}",
+    Copy.LiveMusic to "Musique",
+    Copy.LiveMusicPick to "Choisir une chanson sur ce téléphone",
+    Copy.LiveMusicPlaying to "En lecture",
+    Copy.LiveMusicStop to "Arrêter",
+    Copy.LiveMusicPause to "Pause",
+    Copy.LiveMusicResume to "Reprendre",
+    Copy.LiveMusicLoop to "Boucle",
+    Copy.LiveMusicVolume to "Volume",
+    Copy.LiveMusicFailed to "Impossible de lire ce fichier",
 )
 
 private val Nl = mapOf(

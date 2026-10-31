@@ -1,6 +1,7 @@
 package app.xani.feature.call
 
 import android.content.Context
+import android.net.Uri
 import android.os.SystemClock
 import android.view.View
 import androidx.compose.runtime.Immutable
@@ -142,6 +143,12 @@ data class LiveUi(
      */
     val time: LiveTimeView? = null,
     val timeAtMs: Long = 0L,
+    /** Host-only: a local MP3 mixed into the live audio. Empty title = none. */
+    val musicTitle: String = "",
+    val musicOn: Boolean = false,
+    val musicPaused: Boolean = false,
+    val musicLoop: Boolean = false,
+    val musicGain: Float = 0.30f,
 ) {
     /** Am I publishing (host or on stage)? */
     val onStage: Boolean get() = role != LiveRole.Viewer
@@ -892,6 +899,73 @@ object LiveSession {
     fun dismiss() {
         teardown()
         _state.value = null
+    }
+
+    private var musicUri: Uri? = null
+
+    /**
+     * Host picks a file already on this phone. Mixed into the published mic
+     * so every viewer hears it; guests and viewers cannot call this.
+     */
+    fun setLiveMusic(uri: Uri, title: String) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.over) return
+        musicUri = uri
+        update {
+            it.copy(
+                musicTitle = title.ifBlank { "…" },
+                musicOn = true,
+                musicPaused = false,
+                musicLoop = it.musicLoop,
+                musicGain = it.musicGain,
+            )
+        }
+        room?.setBgm(uri, _state.value?.musicLoop == true)
+        room?.setBgmGain(_state.value?.musicGain ?: 0.30f)
+        room?.setBgmPaused(false)
+    }
+
+    fun setLiveMusicPaused(paused: Boolean) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || !ui.musicOn) return
+        update { it.copy(musicPaused = paused) }
+        room?.setBgmPaused(paused)
+    }
+
+    fun setLiveMusicLoop(loop: Boolean) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host) return
+        update { it.copy(musicLoop = loop) }
+        room?.setBgmLoop(loop)
+    }
+
+    fun setLiveMusicGain(gain: Float) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host) return
+        val g = gain.coerceIn(0.05f, 0.70f)
+        update { it.copy(musicGain = g) }
+        room?.setBgmGain(g)
+    }
+
+    fun clearLiveMusic() {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host) return
+        dropMusic()
+    }
+
+    private fun dropMusic() {
+        musicUri = null
+        room?.setBgm(null)
+        update { it.copy(musicOn = false, musicTitle = "", musicPaused = false) }
+    }
+
+    private fun applyMusicToRoom() {
+        val uri = musicUri ?: return
+        val ui = _state.value ?: return
+        if (!ui.musicOn) return
+        room?.setBgm(uri, ui.musicLoop)
+        room?.setBgmGain(ui.musicGain)
+        room?.setBgmPaused(ui.musicPaused)
     }
 
     fun toggleMute() {
@@ -2041,6 +2115,15 @@ object LiveSession {
                     if (room !== holder[0]) return@post
                     update { it.copy(mediaRev = it.mediaRev + 1) }
                 }
+                override fun onBgmFailed(): Unit = post(mine) {
+                    if (room !== holder[0]) return@post
+                    dropMusic()
+                    _notices.tryEmit(LiveNotice("music_failed"))
+                }
+                override fun onBgmEnded(): Unit = post(mine) {
+                    if (room !== holder[0]) return@post
+                    dropMusic()
+                }
                 // Who is talking — the audio room's seat waves, host included.
                 override fun onActiveSpeakers(userIds: Set<Long>): Unit = post(mine) {
                     if (room !== holder[0]) return@post
@@ -2055,6 +2138,7 @@ object LiveSession {
         // rejoins here with nobody watching: the fresh room must come up silent,
         // the same way the foreground collector left the old one.
         if (!publish && !AppForeground.visible.value) room?.setPlaybackMuted(true)
+        applyMusicToRoom()
         update { it.copy(mediaRev = it.mediaRev + 1) }
     }
 
@@ -2226,6 +2310,8 @@ object LiveSession {
         coinsSeen.set(0L)
         diamondsSeen.set(0L)
         releaseHostFrame()
+        musicUri = null
+        update { it.copy(musicOn = false, musicTitle = "", musicPaused = false) }
         room?.let { runFeature(Unit) { it.close() } }
         room = null
         mainVideo.clear()

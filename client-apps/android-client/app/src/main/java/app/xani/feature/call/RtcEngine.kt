@@ -1,6 +1,7 @@
 package app.xani.feature.call
 
 import android.content.Context
+import android.net.Uri
 import android.view.View
 import app.xani.core.net.IceServerData
 import org.json.JSONObject
@@ -98,11 +99,32 @@ interface RtcRoom {
          * watches a black screen while their viewers see them fine.
          */
         fun onLocalVideo() = Unit
+
+        /** Host BGM could not start (bad file, too large, decode). Default no-op. */
+        fun onBgmFailed() = Unit
+
+        /** Host BGM reached the end with loop off. Default no-op. */
+        fun onBgmEnded() = Unit
     }
 
     fun setMuted(muted: Boolean)
     fun setVideoEnabled(enabled: Boolean)
     fun switchCamera()
+
+    /**
+     * Mix a local audio file into the published mic track (host BGM). Null
+     * [uri] stops it. Stub / 1:1 engines no-op.
+     */
+    fun setBgm(uri: Uri?, loop: Boolean = false) {}
+
+    /** 0.05..0.70 linear mix gain. Default no-op. */
+    fun setBgmGain(gain: Float) {}
+
+    /** Pause mixing without dropping the decoder. Default no-op. */
+    fun setBgmPaused(paused: Boolean) {}
+
+    /** Repeat the file when it ends. Default no-op. */
+    fun setBgmLoop(loop: Boolean) {}
 
     /**
      * Locally silence everything this room plays out loud (remote audio). The

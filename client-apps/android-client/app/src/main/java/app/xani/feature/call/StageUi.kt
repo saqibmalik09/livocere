@@ -919,6 +919,7 @@ internal fun StageNotices(copy: Copy, modifier: Modifier = Modifier) {
                 "made_mod" -> copy.t(Copy.LiveMadeMod)
                 "mod_removed" -> copy.t(Copy.LiveModRemoved)
                 "mod_mute", "mod_unmute", "mod_block", "mod_unblock", "mod_kick" -> copy.t(Copy.LiveModDone)
+                "music_failed" -> copy.t(Copy.LiveMusicFailed)
                 else -> n.message
             }
             if (text.isNotBlank()) {
