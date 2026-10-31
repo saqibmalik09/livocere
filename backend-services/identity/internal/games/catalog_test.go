@@ -85,13 +85,19 @@ func TestCatalogParsesFullMode(t *testing.T) {
 	if !strings.Contains(h.PlayURL, "embed=half") {
 		t.Fatalf("half play url missing embed=half: %s", h.PlayURL)
 	}
-	if got := src.LookupListingImage(context.Background(), "Dragon Vs Tiger"); got != "https://example.com/dvt.jpg" {
+	if got := src.LookupListingImage(context.Background(), "Dragon Vs Tiger", 0); got != "https://example.com/dvt.jpg" {
 		t.Fatalf("lookup by name=%q", got)
 	}
-	if got := src.LookupListingImage(context.Background(), "dragonvstiger"); got != "https://example.com/dvt.jpg" {
+	if got := src.LookupListingImage(context.Background(), "dragonvstiger", 0); got != "https://example.com/dvt.jpg" {
 		t.Fatalf("lookup by slug=%q", got)
 	}
-	if got := src.LookupListingImage(context.Background(), "missing"); got != "" {
+	if got := src.LookupListingImage(context.Background(), "DragonVsTiger", 0); got != "https://example.com/dvt.jpg" {
+		t.Fatalf("lookup compact=%q", got)
+	}
+	if got := src.LookupListingImage(context.Background(), "", 82); got != "https://example.com/dvt.jpg" {
+		t.Fatalf("lookup by id=%q", got)
+	}
+	if got := src.LookupListingImage(context.Background(), "missing", 0); got != "" {
 		t.Fatalf("lookup missing=%q", got)
 	}
 }

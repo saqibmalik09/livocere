@@ -121,7 +121,7 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
                 frameMime = ev.user.frameMime,
                 heightDp = ToastBannerDefaultH * 0.82f,
                 textSizeBoost = 1f,
-                textStartOfW = 0.33f,
+                textStartOfW = 0.28f,
                 leadingImageUrl = gameIcon,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -150,7 +150,7 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
                 if (gameIcon.isNotEmpty()) {
                     RemoteImage(
                         url = gameIcon,
-                        modifier = Modifier.size(rdp(36)).clip(RoundedCornerShape(rdp(8))),
+                        modifier = Modifier.size(rdp(44)).clip(RoundedCornerShape(rdp(8))),
                         contentScale = ContentScale.Crop,
                         maxEdge = 256,
                         fallback = Color.Transparent,

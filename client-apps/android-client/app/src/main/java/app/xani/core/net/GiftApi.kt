@@ -240,18 +240,21 @@ data class LiveGameWinEvent(
     val receivedAtMs: Long = 0L,
 ) {
     companion object {
-        fun from(json: JSONObject) = LiveGameWinEvent(
-            roomId = json.id("room_id"),
-            user = LivePersonData.from(json.obj("user") ?: JSONObject()),
-            amount = json.long("amount"),
-            game = json.str("game"),
-            bannerUrl = json.str("game_win_banner"),
-            gameImageUrl = json.str("game_image"),
-            showGameImage = json.bool("show_game_image"),
-            showGameName = json.bool("show_game_name", true),
-            atMs = json.long("at_ms"),
-            receivedAtMs = System.currentTimeMillis(),
-        )
+        fun from(json: JSONObject): LiveGameWinEvent {
+            val img = json.str("game_image")
+            return LiveGameWinEvent(
+                roomId = json.id("room_id"),
+                user = LivePersonData.from(json.obj("user") ?: JSONObject()),
+                amount = json.long("amount"),
+                game = json.str("game"),
+                bannerUrl = json.str("game_win_banner"),
+                gameImageUrl = img,
+                showGameImage = json.bool("show_game_image", img.isNotEmpty()),
+                showGameName = json.bool("show_game_name", true),
+                atMs = json.long("at_ms"),
+                receivedAtMs = System.currentTimeMillis(),
+            )
+        }
     }
 }
 

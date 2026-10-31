@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"xani.dev/identity/internal/games"
@@ -74,6 +75,7 @@ func (h *handlers) waveSubmitFlow(w http.ResponseWriter, r *http.Request) {
 		Type          int    `json:"type"`
 		TransactionID string `json:"transactionId"`
 		GameName      string `json:"gameName"`
+		GameID        int64  `json:"gameId"`
 		// Optional absolute toast/listing URL from Wave. Ignored unless http(s).
 		GameImageURL string `json:"gameImageUrl"`
 	}
@@ -164,11 +166,19 @@ func (h *handlers) waveSubmitFlow(w http.ResponseWriter, r *http.Request) {
 	// games.win_strip_min lets the dashboard raise the bar for the announce.
 	if req.Type == 2 && h.live != nil &&
 		req.BetAmount >= int64(h.settings.Int("games.win_strip_min", 1)) {
+		gameID := req.GameID
+		if gameID <= 0 {
+			gameID = gameIDFromWinTx(req.TransactionID)
+		}
+		gameLabel := strings.TrimSpace(req.GameName)
 		imageURL := absHTTPURL(req.GameImageURL)
 		if imageURL == "" && h.games != nil && h.games.Catalog != nil {
-			imageURL = h.games.Catalog.LookupListingImage(r.Context(), req.GameName)
+			imageURL = h.games.Catalog.LookupListingImage(r.Context(), gameLabel, gameID)
 		}
-		go h.live.AnnounceGameWin(claims.UserID, req.BetAmount, req.GameName, imageURL)
+		if imageURL != "" && !strings.HasPrefix(imageURL, "http://") && !strings.HasPrefix(imageURL, "https://") && h.games != nil && h.games.MediaBase != "" {
+			imageURL = strings.TrimRight(h.games.MediaBase, "/") + "/" + strings.TrimLeft(imageURL, "/")
+		}
+		go h.live.AnnounceGameWin(claims.UserID, req.BetAmount, gameLabel, imageURL)
 	}
 	writeWave(w, http.StatusOK, true, "Balance updated.", player)
 }
@@ -192,4 +202,19 @@ func absHTTPURL(raw string) string {
 		return s
 	}
 	return ""
+}
+
+// gameIDFromWinTx reads Wave's deterministic win id "win-{gameId}-{round}-…".
+func gameIDFromWinTx(tx string) int64 {
+	s := strings.TrimSpace(tx)
+	if !strings.HasPrefix(s, "win-") {
+		return 0
+	}
+	rest := strings.TrimPrefix(s, "win-")
+	head, _, _ := strings.Cut(rest, "-")
+	n, err := strconv.ParseInt(head, 10, 64)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
 }

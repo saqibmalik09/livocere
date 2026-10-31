@@ -10,9 +10,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"golang.org/x/sync/singleflight"
 )
@@ -106,42 +108,67 @@ func withTenantBase(play string) string {
 	return play + sep + "tenantBase=" + url.QueryEscape(base)
 }
 
-// LookupListingImage returns the catalog listing URL for gameName (name or
-// route slug, case-insensitive). Empty when the catalog is down or the title
-// is not listed — the win strip then draws without a game icon.
-func (s *CatalogSource) LookupListingImage(ctx context.Context, gameName string) string {
+// LookupListingImage returns the catalog listing URL for a win. Matches game
+// id first (Wave's gameId), then name / route slug / compact form
+// ("Lucky 77" ↔ "lucky77"). Empty when the catalog is down or nothing matches.
+func (s *CatalogSource) LookupListingImage(ctx context.Context, gameName string, gameID int64) string {
 	if s == nil {
-		return ""
-	}
-	want := strings.ToLower(strings.TrimSpace(gameName))
-	if want == "" {
 		return ""
 	}
 	cat, err := s.FullMode(ctx)
 	if err != nil {
 		return ""
 	}
-	return cat.listingImageFor(want)
+	return cat.listingImageFor(gameName, gameID)
 }
 
-func (c Catalog) listingImageFor(wantLower string) string {
-	match := func(g GameCard) bool {
-		if strings.ToLower(strings.TrimSpace(g.Name)) == wantLower {
-			return true
+func (c Catalog) listingImageFor(gameName string, gameID int64) string {
+	want := strings.ToLower(strings.TrimSpace(gameName))
+	compact := compactGameKey(want)
+	if gameID == 0 {
+		if n, err := strconv.ParseInt(want, 10, 64); err == nil {
+			gameID = n
 		}
-		return strings.ToLower(strings.TrimSpace(g.RouteSlug)) == wantLower
+	}
+	pick := func(g GameCard) string {
+		img := strings.TrimSpace(g.ListingImage)
+		if img == "" {
+			return ""
+		}
+		if gameID > 0 && (g.GameID == gameID || g.ID == gameID) {
+			return img
+		}
+		name := strings.ToLower(strings.TrimSpace(g.Name))
+		slug := strings.ToLower(strings.TrimSpace(g.RouteSlug))
+		if want != "" && (name == want || slug == want) {
+			return img
+		}
+		if compact != "" && (compactGameKey(name) == compact || compactGameKey(slug) == compact) {
+			return img
+		}
+		return ""
 	}
 	for _, g := range c.Games {
-		if match(g) && strings.TrimSpace(g.ListingImage) != "" {
-			return strings.TrimSpace(g.ListingImage)
+		if img := pick(g); img != "" {
+			return img
 		}
 	}
 	for _, g := range c.HalfModeGames {
-		if match(g) && strings.TrimSpace(g.ListingImage) != "" {
-			return strings.TrimSpace(g.ListingImage)
+		if img := pick(g); img != "" {
+			return img
 		}
 	}
 	return ""
+}
+
+func compactGameKey(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(unicode.ToLower(r))
+		}
+	}
+	return b.String()
 }
 
 // FullMode returns the catalog (full + half trays), serving a short-lived cache

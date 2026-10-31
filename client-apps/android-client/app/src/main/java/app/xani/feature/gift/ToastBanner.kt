@@ -160,7 +160,7 @@ internal fun ToastBanner(
                         RemoteImage(
                             url = leadingImageUrl,
                             modifier = Modifier
-                                .size(h * 0.36f)
+                                .size(h * 0.48f)
                                 .clip(RoundedCornerShape(rdp(8))),
                             contentScale = ContentScale.Crop,
                             maxEdge = 256,
