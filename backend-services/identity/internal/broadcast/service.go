@@ -1229,8 +1229,8 @@ const KindGameWin = "live_game_win"
 // AnnounceGameWin tells every open live room that user just won amount coins
 // in game. Fire-and-forget off the game credit path — the credit never waits
 // on it — and one publish per room (the room stream fans it to the audience),
-// so the cost scales with open rooms, not with viewers. The player's own
-// device drops the frame; their game already showed the win.
+// so the cost scales with open rooms, not with viewers. Devices in those rooms
+// show the strip to everyone, including the winner if they are watching a LIVE.
 //
 // When Settings → Branding has an active game-win banner, the frame URL rides
 // on the event so every device can slide the styled strip (same shape as
@@ -1262,14 +1262,17 @@ func (s *Service) AnnounceGameWin(user, amount int64, game string) {
 	now := time.Now().UnixMilli()
 	banner := s.gameWinBannerURL()
 	for _, r := range rooms {
-		s.hub.PublishRoom(r.id, live.Event{Kind: KindGameWin, Rev: now, Data: map[string]any{
-			"room_id":         id64(r.id),
-			"user":            person,
-			"amount":          amount,
-			"game":            game,
-			"game_win_banner": banner,
-			"at_ms":           now,
-		}})
+		payload := map[string]any{
+			"room_id": id64(r.id),
+			"user":    person,
+			"amount":  amount,
+			"game":    game,
+			"at_ms":   now,
+		}
+		if banner != "" {
+			payload["game_win_banner"] = banner
+		}
+		s.hub.PublishRoom(r.id, live.Event{Kind: KindGameWin, Rev: now, Data: payload})
 	}
 }
 

@@ -697,11 +697,13 @@ object LiveSession {
                         noteEnter(ev.user, ev.roomId, ev.atMs)
                     }
                     "live_room" -> noteRoomCoins(data.long("gift_coins", -1L), data.long("gift_diamonds", -1L))
-                    // A game win somewhere on the platform. My own is dropped:
-                    // the game screen already celebrated it.
+                    // A game win somewhere on the platform — every open LIVE,
+                    // including the winner's own screen when they are in a room
+                    // (styled banner when dashboard Active is on). Same "show
+                    // me too" rule as the welcome strip.
                     "live_game_win" -> if (data.id("room_id") == roomId) {
                         val ev = LiveGameWinEvent.from(data)
-                        if (ev.user.id != ProfileStore.currentUserId && ev.amount > 0) _gameWins.tryEmit(ev)
+                        if (ev.amount > 0) _gameWins.tryEmit(ev)
                     }
                     // Hearts from someone else: float them and move the total.
                     // Mine are already on screen (and counted on the reply).

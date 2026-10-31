@@ -313,12 +313,8 @@ function SettingsBranding() {
       return
     }
     setImageKey(kind, r.data.key || '')
-    if (kind === 'welcome' && r.data.welcome_banner_active != null) {
-      setWelcomeActive(!!r.data.welcome_banner_active)
-    }
-    if (kind === 'gamewin' && r.data.game_win_banner_active != null) {
-      setGameWinActive(!!r.data.game_win_banner_active)
-    }
+    if (kind === 'welcome') setWelcomeActive(!!r.data.welcome_banner_active)
+    if (kind === 'gamewin') setGameWinActive(!!r.data.game_win_banner_active)
     await refreshConfig()
     setOk(`${imageLabel[kind]} updated.`)
   }

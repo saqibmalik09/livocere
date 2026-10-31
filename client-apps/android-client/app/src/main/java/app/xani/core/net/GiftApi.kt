@@ -218,10 +218,10 @@ data class LiveEnterEvent(
 }
 
 /**
- * A player's game win, announced to every open room: a short centered strip
- * with the winner's name and badges. The winner's own device drops it — their
- * game already showed the win. When Settings → Branding has an active game-win
- * banner, [bannerUrl] carries that frame for the styled left-slide toast.
+ * A player's game win, announced to every open LIVE: a short strip with the
+ * winner's name and amount. Shown to everyone in those rooms, including the
+ * winner. When Settings → Branding has an active game-win banner, [bannerUrl]
+ * carries that frame for the styled left-slide toast.
  */
 @Immutable
 data class LiveGameWinEvent(

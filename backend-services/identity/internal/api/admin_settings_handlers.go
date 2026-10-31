@@ -549,6 +549,20 @@ func (h *handlers) adminBrandUpload(w http.ResponseWriter, r *http.Request, _ pr
 		return
 	}
 	h.settings.Put(settingKey, raw)
+	// A fresh welcome / game-win upload turns Active on so the new frame is
+	// used immediately — admins can still uncheck Active afterward.
+	if kind == "welcome" || kind == "gamewin" {
+		on, _ := json.Marshal(true)
+		activeKey := settings.KeyWelcomeBannerActive
+		if kind == "gamewin" {
+			activeKey = settings.KeyGameWinBannerActive
+		}
+		if err := h.store.UpsertSetting(r.Context(), activeKey, on); err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+		h.settings.Put(activeKey, on)
+	}
 	httpx.WriteJSON(w, http.StatusOK, "Uploaded.", map[string]any{
 		"key": key, "mime": outMime, "kind": kind,
 		"app_name":               h.settings.AppName(),
