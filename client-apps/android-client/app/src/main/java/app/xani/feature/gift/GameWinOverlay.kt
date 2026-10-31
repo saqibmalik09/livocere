@@ -8,9 +8,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -96,9 +96,11 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
     val ev = playing ?: return
     val name = ev.user.fullName.ifBlank { ev.user.username }.ifBlank { "…" }
     val shortName = if (name.length > 12) name.take(11) + "…" else name
-    val game = ev.game.ifBlank { copy.t(Copy.LiveGameWinGame) }
-    val wonLine = if (ev.showGameName) {
-        copy.t(Copy.LiveGameWin, "amount" to formatCoins(ev.amount), "game" to game)
+    val game = ev.game.trim()
+    val genericGame = copy.t(Copy.LiveGameWinGame)
+    val showGame = game.isNotEmpty() && !game.equals(genericGame, ignoreCase = true)
+    val wonLine = if (showGame) {
+        copy.t(Copy.LiveGameWin, "amount" to formatCoins(ev.amount), "game" to "{$game}")
     } else {
         copy.t(Copy.LiveGameWinAmount, "amount" to formatCoins(ev.amount))
     }
@@ -108,7 +110,11 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
     val useBanner = bannerReady == true
     val progress = rememberBannerProgress(ev, leaving, exitMs = WIN_EXIT_MS.toInt())
 
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    // Top of the live chrome — over the 💎 pill, under the host row.
+    Box(
+        modifier.fillMaxSize().statusBarsPadding(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
         if (useBanner) {
             ToastBanner(
                 bannerUrl = ev.bannerUrl,
@@ -121,18 +127,18 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
                 frameMime = ev.user.frameMime,
                 heightDp = ToastBannerDefaultH * 0.82f,
                 textSizeBoost = 1f,
-                textStartOfW = 0.28f,
-                leadingImageUrl = gameIcon,
+                textStartOfW = 0.07f,
+                trailingImageUrl = gameIcon,
+                trailingInsetOfW = 0.02f,
+                showAvatar = true,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .offset(y = -rdp(70))
-                    .padding(horizontal = rdp(10)),
+                    .padding(top = rdp(50), start = rdp(10), end = rdp(10)),
             )
         } else if (bannerReady == false) {
             Row(
                 Modifier
-                    // Sits just above true center so it never fights the gift lane.
-                    .offset(y = -rdp(70))
+                    .padding(top = rdp(50))
                     .graphicsLayer {
                         alpha = progress
                         translationX = (1f - progress) * -48f
@@ -147,15 +153,6 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
                 horizontalArrangement = Arrangement.spacedBy(rdp(9)),
             ) {
                 PersonAvatar(ev.user.id, name, ev.user.avatarUrl, rdp(36), frameUrl = ev.user.frameUrl, frameMime = ev.user.frameMime)
-                if (gameIcon.isNotEmpty()) {
-                    RemoteImage(
-                        url = gameIcon,
-                        modifier = Modifier.size(rdp(44)).clip(RoundedCornerShape(rdp(8))),
-                        contentScale = ContentScale.Crop,
-                        maxEdge = 256,
-                        fallback = Color.Transparent,
-                    )
-                }
                 Column(Modifier.widthIn(max = rdp(200))) {
                     XaniText(
                         name,
@@ -172,6 +169,15 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
                         fontSizeOverride = 12f,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (gameIcon.isNotEmpty()) {
+                    RemoteImage(
+                        url = gameIcon,
+                        modifier = Modifier.size(rdp(32)).clip(RoundedCornerShape(rdp(14))),
+                        contentScale = ContentScale.Crop,
+                        maxEdge = 256,
+                        fallback = Color.Transparent,
                     )
                 }
             }

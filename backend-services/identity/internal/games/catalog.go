@@ -122,6 +122,22 @@ func (s *CatalogSource) LookupListingImage(ctx context.Context, gameName string,
 	return cat.listingImageFor(gameName, gameID)
 }
 
+// LookupListingName is the catalog display title for a win (e.g. "Lucky 77").
+// Same match rules as LookupListingImage. Empty when nothing matches.
+func (s *CatalogSource) LookupListingName(ctx context.Context, gameName string, gameID int64) string {
+	if s == nil {
+		return strings.TrimSpace(gameName)
+	}
+	cat, err := s.FullMode(ctx)
+	if err != nil {
+		return strings.TrimSpace(gameName)
+	}
+	if n := cat.listingNameFor(gameName, gameID); n != "" {
+		return n
+	}
+	return strings.TrimSpace(gameName)
+}
+
 func (c Catalog) listingImageFor(gameName string, gameID int64) string {
 	want := strings.ToLower(strings.TrimSpace(gameName))
 	compact := compactGameKey(want)
@@ -156,6 +172,45 @@ func (c Catalog) listingImageFor(gameName string, gameID int64) string {
 	for _, g := range c.HalfModeGames {
 		if img := pick(g); img != "" {
 			return img
+		}
+	}
+	return ""
+}
+
+func (c Catalog) listingNameFor(gameName string, gameID int64) string {
+	want := strings.ToLower(strings.TrimSpace(gameName))
+	compact := compactGameKey(want)
+	if gameID == 0 {
+		if n, err := strconv.ParseInt(want, 10, 64); err == nil {
+			gameID = n
+		}
+	}
+	pick := func(g GameCard) string {
+		name := strings.TrimSpace(g.Name)
+		if name == "" {
+			return ""
+		}
+		if gameID > 0 && (g.GameID == gameID || g.ID == gameID) {
+			return name
+		}
+		low := strings.ToLower(name)
+		slug := strings.ToLower(strings.TrimSpace(g.RouteSlug))
+		if want != "" && (low == want || slug == want) {
+			return name
+		}
+		if compact != "" && (compactGameKey(low) == compact || compactGameKey(slug) == compact) {
+			return name
+		}
+		return ""
+	}
+	for _, g := range c.Games {
+		if n := pick(g); n != "" {
+			return n
+		}
+	}
+	for _, g := range c.HalfModeGames {
+		if n := pick(g); n != "" {
+			return n
 		}
 	}
 	return ""

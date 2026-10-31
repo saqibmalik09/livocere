@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import app.xani.core.media.ImageLoader
 import app.xani.core.media.RemoteImage
+import app.xani.feature.social.PersonAvatar
 import app.xani.ui.components.XaniText
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
@@ -95,6 +96,12 @@ internal fun ToastBanner(
     textStartOfW: Float = TEXT_START_OF_W,
     /** Optional square icon (game listing / toast) drawn at the start of the bar. */
     leadingImageUrl: String = "",
+    /** Optional square icon pinned to the far right of the frame (game listing). */
+    trailingImageUrl: String = "",
+    /** Extra inset from the right edge for [trailingImageUrl] (0 = flush-right pad). */
+    trailingInsetOfW: Float = 0f,
+    /** Draw the winner's face left of the message. Off for lucky / welcome. */
+    showAvatar: Boolean = false,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val maxW = maxWidth
@@ -104,9 +111,14 @@ internal fun ToastBanner(
         val h = maxOf(hFromWidth, hWanted * 0.85f).coerceAtMost(rdp(200f))
         val finalW = (h * BANNER_ASPECT).coerceAtMost(maxW)
 
-        val startFrac = textStartOfW.coerceIn(0.15f, 0.55f)
+        val startFrac = textStartOfW.coerceIn(0.06f, 0.55f)
         val textStart = finalW * startFrac
-        val textEndPad = finalW * (1f - TEXT_END_OF_W)
+        val trailInset = trailingInsetOfW.coerceIn(0f, 0.35f)
+        val textEndPad = if (trailingImageUrl.isNotEmpty()) {
+            finalW * (0.16f + trailInset)
+        } else {
+            finalW * (1f - TEXT_END_OF_W)
+        }
         val density = LocalDensity.current
         val slidePx = with(density) { (finalW + rdp(32)).toPx() }
         // Base size from banner height, then shrink for long copy / big amounts
@@ -156,6 +168,18 @@ internal fun ToastBanner(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(rdp(8)),
                 ) {
+                    if (showAvatar) {
+                        Box(Modifier.offset(x = -rdp(3), y = rdp(3))) {
+                            PersonAvatar(
+                                userId,
+                                name,
+                                avatarUrl,
+                                h * 0.46f,
+                                frameUrl = frameUrl,
+                                frameMime = frameMime,
+                            )
+                        }
+                    }
                     if (leadingImageUrl.isNotEmpty()) {
                         RemoteImage(
                             url = leadingImageUrl,
@@ -178,6 +202,19 @@ internal fun ToastBanner(
                         modifier = Modifier.weight(1f).clipToBounds(),
                     )
                 }
+            }
+            if (trailingImageUrl.isNotEmpty()) {
+                RemoteImage(
+                    url = trailingImageUrl,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = rdp(7) + finalW * trailInset)
+                        .size(h * 0.40f)
+                        .clip(RoundedCornerShape(rdp(16))),
+                    contentScale = ContentScale.Crop,
+                    maxEdge = 256,
+                    fallback = Color.Transparent,
+                )
             }
         }
     }

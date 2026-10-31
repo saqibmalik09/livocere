@@ -100,4 +100,10 @@ func TestCatalogParsesFullMode(t *testing.T) {
 	if got := src.LookupListingImage(context.Background(), "missing", 0); got != "" {
 		t.Fatalf("lookup missing=%q", got)
 	}
+	if got := src.LookupListingName(context.Background(), "", 82); got != "Dragon Vs Tiger" {
+		t.Fatalf("name by id=%q", got)
+	}
+	if got := src.LookupListingName(context.Background(), "dragonvstiger", 0); got != "Dragon Vs Tiger" {
+		t.Fatalf("name by slug=%q", got)
+	}
 }

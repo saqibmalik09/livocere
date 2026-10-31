@@ -171,6 +171,11 @@ func (h *handlers) waveSubmitFlow(w http.ResponseWriter, r *http.Request) {
 			gameID = gameIDFromWinTx(req.TransactionID)
 		}
 		gameLabel := strings.TrimSpace(req.GameName)
+		if h.games != nil && h.games.Catalog != nil {
+			if pretty := h.games.Catalog.LookupListingName(r.Context(), gameLabel, gameID); pretty != "" {
+				gameLabel = pretty
+			}
+		}
 		imageURL := absHTTPURL(req.GameImageURL)
 		if imageURL == "" && h.games != nil && h.games.Catalog != nil {
 			imageURL = h.games.Catalog.LookupListingImage(r.Context(), gameLabel, gameID)
