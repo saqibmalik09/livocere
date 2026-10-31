@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -44,6 +45,17 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * One top-of-live strip at a time (lucky + game-win share this slot).
+ * The next strip waits until the current one has left.
+ */
+internal object LiveTopStripLane {
+    private val lock = Mutex()
+    suspend fun hold(block: suspend () -> Unit) = lock.withLock { block() }
+}
 
 /**
  * The random-reward win toast: an admin-configured, weighted chance on
@@ -57,24 +69,28 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun rememberGiftLuckyToasts(): GiftingUserEvent? {
     var current by remember { mutableStateOf<GiftingUserEvent?>(null) }
-    val seen = remember { HashSet<Long>() }
-    val queue = remember { ArrayDeque<GiftingUserEvent>() }
     LaunchedEffect(Unit) {
-        LiveFeed.gifting.collect { ev ->
-            if (ev.kind != "gift_sent" || ev.randomWinCoins <= 0L) return@collect
-            if (!seen.add(ev.giftId)) return@collect
-            if (seen.size > 512) {
-                seen.clear()
-                seen.add(ev.giftId)
+        val seen = HashSet<Long>()
+        val lane = Channel<GiftingUserEvent>(capacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+        launch {
+            LiveFeed.gifting.collect { ev ->
+                if (ev.kind != "gift_sent" || ev.randomWinCoins <= 0L) return@collect
+                if (!seen.add(ev.giftId)) return@collect
+                if (seen.size > 512) {
+                    seen.clear()
+                    seen.add(ev.giftId)
+                }
+                lane.trySend(ev)
             }
-            if (current == null) current = ev else if (queue.size < 8) queue.addLast(ev)
         }
-    }
-    LaunchedEffect(current) {
-        current ?: return@LaunchedEffect
-        // Styled banners hold a beat longer so the slide-in can finish and be read.
-        delay(if (current!!.randomWinBanner.isNotEmpty()) 3_200L else 2_500L)
-        current = queue.removeFirstOrNull()
+        for (ev in lane) {
+            LiveTopStripLane.hold {
+                current = ev
+                delay(if (ev.randomWinBanner.isNotEmpty()) 3_200L else 2_500L)
+                current = null
+                delay(LUCKY_GAP_MS)
+            }
+        }
     }
     return current
 }
@@ -119,13 +135,15 @@ internal fun GiftLuckyWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = 
             }
         }
         for (ev in lane) {
-            playing = ev
-            leaving = false
-            delay(LUCKY_HOLD_MS - LUCKY_EXIT_MS)
-            leaving = true
-            delay(LUCKY_EXIT_MS)
-            playing = null
-            delay(LUCKY_GAP_MS)
+            LiveTopStripLane.hold {
+                playing = ev
+                leaving = false
+                delay(LUCKY_HOLD_MS - LUCKY_EXIT_MS)
+                leaving = true
+                delay(LUCKY_EXIT_MS)
+                playing = null
+                delay(LUCKY_GAP_MS)
+            }
         }
     }
 
@@ -139,8 +157,11 @@ internal fun GiftLuckyWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = 
     val shortName = if (name.length > 12) name.take(11) + "…" else name
     val bannerLine = "$shortName $line"
 
-    // Dead-centre of the live surface; banner still slides in from the left.
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    // Same top slot as the game-win strip — over the 💎 pill.
+    Box(
+        modifier.fillMaxSize().statusBarsPadding(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
         if (useBanner) {
             ToastBanner(
                 bannerUrl = ev.randomWinBanner,
@@ -152,11 +173,14 @@ internal fun GiftLuckyWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = 
                 frameUrl = ev.sender.frameUrl,
                 frameMime = ev.sender.frameMime,
                 heightDp = ToastBannerDefaultH,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = rdp(6)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = rdp(50), start = rdp(6), end = rdp(6)),
             )
         } else if (bannerReady == false) {
             Row(
                 Modifier
+                    .padding(top = rdp(50))
                     .graphicsLayer {
                         alpha = progress
                         translationX = (1f - progress) * -48f
@@ -181,9 +205,7 @@ internal fun GiftLuckyWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = 
 }
 
 /**
- * Sender's own win. Drawn dead-centre over the live (same lane as
- * [GiftLuckyWinOverlay]); outside a live it still works as a top-of-screen
- * toast when the parent only gives a narrow modifier.
+ * Sender's own win. Same top slot as [GiftLuckyWinOverlay] / game-win.
  */
 @Composable
 internal fun GiftLuckyToastView(copy: Copy, ev: GiftingUserEvent, modifier: Modifier = Modifier) {
@@ -197,7 +219,10 @@ internal fun GiftLuckyToastView(copy: Copy, ev: GiftingUserEvent, modifier: Modi
     val bannerReady = rememberBannerReady(ev.randomWinBanner)
     val progress = rememberBannerProgress(ev.giftId, leaving = false)
 
-    Box(modifier, contentAlignment = Alignment.Center) {
+    Box(
+        modifier.fillMaxSize().statusBarsPadding(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
         when (bannerReady) {
             true -> ToastBanner(
                 bannerUrl = ev.randomWinBanner,
@@ -207,11 +232,13 @@ internal fun GiftLuckyToastView(copy: Copy, ev: GiftingUserEvent, modifier: Modi
                 message = bannerLine,
                 progress = progress,
                 heightDp = ToastBannerDefaultH,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = rdp(6)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = rdp(50), start = rdp(6), end = rdp(6)),
             )
             false -> Row(
                 Modifier
-                    .padding(horizontal = rdp(16))
+                    .padding(top = rdp(50), start = rdp(16), end = rdp(16))
                     .clip(RoundedCornerShape(rdp(16)))
                     .background(Color(0xE6111111))
                     .padding(horizontal = rdp(14), vertical = rdp(10))

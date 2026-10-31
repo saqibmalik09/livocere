@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.LiveGameWinEvent
 import app.xani.feature.call.LiveSession
-import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.theme.Type
@@ -83,13 +82,15 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
             }
         }
         for (ev in lane) {
-            playing = ev
-            leaving = false
-            delay(WIN_HOLD_MS - WIN_EXIT_MS)
-            leaving = true
-            delay(WIN_EXIT_MS)
-            playing = null
-            delay(WIN_GAP_MS)
+            LiveTopStripLane.hold {
+                playing = ev
+                leaving = false
+                delay(WIN_HOLD_MS - WIN_EXIT_MS)
+                leaving = true
+                delay(WIN_EXIT_MS)
+                playing = null
+                delay(WIN_GAP_MS)
+            }
         }
     }
 
@@ -98,9 +99,12 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
     val shortName = if (name.length > 12) name.take(11) + "…" else name
     val game = ev.game.trim()
     val genericGame = copy.t(Copy.LiveGameWinGame)
-    val showGame = game.isNotEmpty() && !game.equals(genericGame, ignoreCase = true)
-    val wonLine = if (showGame) {
-        copy.t(Copy.LiveGameWin, "amount" to formatCoins(ev.amount), "game" to "{$game}")
+    val looksGeneric = game.isEmpty() ||
+        game.equals(genericGame, ignoreCase = true) ||
+        game.equals("a game", ignoreCase = true) ||
+        game.equals("in a game", ignoreCase = true)
+    val wonLine = if (!looksGeneric) {
+        copy.t(Copy.LiveGameWin, "amount" to formatCoins(ev.amount), "game" to game)
     } else {
         copy.t(Copy.LiveGameWinAmount, "amount" to formatCoins(ev.amount))
     }
@@ -128,9 +132,8 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
                 heightDp = ToastBannerDefaultH * 0.82f,
                 textSizeBoost = 1f,
                 textStartOfW = 0.07f,
-                trailingImageUrl = gameIcon,
-                trailingInsetOfW = 0.02f,
-                showAvatar = true,
+                leadingImageUrl = gameIcon,
+                showAvatar = false,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = rdp(50), start = rdp(10), end = rdp(10)),
@@ -152,7 +155,15 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(rdp(9)),
             ) {
-                PersonAvatar(ev.user.id, name, ev.user.avatarUrl, rdp(36), frameUrl = ev.user.frameUrl, frameMime = ev.user.frameMime)
+                if (gameIcon.isNotEmpty()) {
+                    RemoteImage(
+                        url = gameIcon,
+                        modifier = Modifier.size(rdp(40)).clip(RoundedCornerShape(rdp(16))),
+                        contentScale = ContentScale.Crop,
+                        maxEdge = 256,
+                        fallback = Color.Transparent,
+                    )
+                }
                 Column(Modifier.widthIn(max = rdp(200))) {
                     XaniText(
                         name,
@@ -169,15 +180,6 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
                         fontSizeOverride = 12f,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (gameIcon.isNotEmpty()) {
-                    RemoteImage(
-                        url = gameIcon,
-                        modifier = Modifier.size(rdp(32)).clip(RoundedCornerShape(rdp(14))),
-                        contentScale = ContentScale.Crop,
-                        maxEdge = 256,
-                        fallback = Color.Transparent,
                     )
                 }
             }

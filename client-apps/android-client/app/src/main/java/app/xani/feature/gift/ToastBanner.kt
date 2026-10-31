@@ -184,8 +184,9 @@ internal fun ToastBanner(
                         RemoteImage(
                             url = leadingImageUrl,
                             modifier = Modifier
-                                .size(h * 0.48f)
-                                .clip(RoundedCornerShape(rdp(8))),
+                                .offset(x = -rdp(3), y = rdp(3))
+                                .size(h * 0.50f)
+                                .clip(RoundedCornerShape(rdp(16))),
                             contentScale = ContentScale.Crop,
                             maxEdge = 256,
                             fallback = Color.Transparent,
@@ -208,8 +209,8 @@ internal fun ToastBanner(
                     url = trailingImageUrl,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .padding(end = rdp(7) + finalW * trailInset)
-                        .size(h * 0.40f)
+                        .padding(end = rdp(9) + finalW * trailInset)
+                        .size(h * 0.50f)
                         .clip(RoundedCornerShape(rdp(16))),
                     contentScale = ContentScale.Crop,
                     maxEdge = 256,
