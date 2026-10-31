@@ -33,6 +33,9 @@ const (
 	// Distinct from per-user entrance effects in the store.
 	KeyWelcomeBannerKey    = "live.welcome_banner_key"
 	KeyWelcomeBannerActive = "live.welcome_banner_active"
+	// Live room "X won in game" toast frame (same PNG shape as welcome/lucky).
+	KeyGameWinBannerKey    = "live.game_win_banner_key"
+	KeyGameWinBannerActive = "live.game_win_banner_active"
 	// Android App Links (Digital Asset Links). Served at /.well-known/assetlinks.json
 	// on the public website host so https://host/join/... opens the installed APK.
 	KeyAndroidPackageName = "android.package_name"

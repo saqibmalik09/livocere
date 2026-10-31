@@ -103,6 +103,7 @@ import androidx.compose.ui.unit.dp
 import app.xani.feature.games.LiveGamesOverlay
 import app.xani.feature.games.rememberLiveGamesState
 import app.xani.feature.gift.EntranceOverlay
+import app.xani.feature.gift.WelcomeOverlay
 import app.xani.feature.gift.GameWinOverlay
 import app.xani.feature.gift.GiftLuckyToastView
 import app.xani.feature.gift.GiftLuckyWinOverlay
@@ -811,6 +812,9 @@ internal fun CreateLiveRoom(
 
         // Someone with an entrance effect walking in — same layer as gifts.
         EntranceOverlay(roomId = live?.roomId ?: 0L, copy = copy)
+
+        // Someone walked in — welcome strip for the whole room (host included).
+        WelcomeOverlay(roomId = live?.roomId ?: 0L, copy = copy)
 
         // A lucky win in this room — host sees the same strip as every viewer.
         GiftLuckyWinOverlay(roomId = live?.roomId ?: 0L, copy = copy)

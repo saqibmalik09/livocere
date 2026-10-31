@@ -518,6 +518,11 @@ data class LiveChatData(
     val myReaction: String = "",
     /** A system line the device words itself ("like": sent hearts); empty for typed lines. */
     val event: String = "",
+    /**
+     * Absolute URL of the admin join-toast frame when [event] is `"enter"` and
+     * Settings → Branding has the welcome banner active. Empty = plain strip.
+     */
+    val welcomeBanner: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = LiveChatData(
@@ -530,6 +535,7 @@ data class LiveChatData(
             sticker = json.obj("sticker")?.let(StickerData::from)?.takeIf { it.id != 0L },
             to = json.obj("to")?.let(LivePersonData::from)?.takeIf { it.id != 0L },
             event = json.str("event"),
+            welcomeBanner = json.str("welcome_banner"),
         )
     }
 }

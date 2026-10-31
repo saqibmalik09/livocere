@@ -46,7 +46,7 @@ function formatConfigValue(v: unknown): string {
   }
 }
 
-type BrandImage = 'favicon' | 'logo' | 'avatar' | 'welcome'
+type BrandImage = 'favicon' | 'logo' | 'avatar' | 'welcome' | 'gamewin'
 
 type Branding = {
   app_name: string
@@ -58,6 +58,9 @@ type Branding = {
   /** Live-room join toast frame (PNG bar); same shape as the lucky-win banner. */
   welcome_banner_key?: string
   welcome_banner_active?: boolean
+  /** Live-room game-win toast frame; same PNG shape. */
+  game_win_banner_key?: string
+  game_win_banner_active?: boolean
   referral_code_length: number
   max_accounts_per_device: number
   username_change_days: number
@@ -145,7 +148,7 @@ function SettingsHub() {
       <div className="settings-hub">
         <Link to="/settings/branding" className="settings-hub-card">
           <strong>App branding</strong>
-          <span>App name, logo, tagline, website URL, favicon, default profile, live welcome toast.</span>
+          <span>App name, logo, tagline, website URL, favicon, default profile, live welcome / game-win toasts.</span>
           <em>{appName || 'Open →'}</em>
         </Link>
         <Link to="/settings/firebase" className="settings-hub-card">
@@ -208,6 +211,9 @@ function SettingsBranding() {
   const [welcomeKey, setWelcomeKey] = useState('')
   const [welcomeActive, setWelcomeActive] = useState(false)
   const [welcomeBusy, setWelcomeBusy] = useState(false)
+  const [gameWinKey, setGameWinKey] = useState('')
+  const [gameWinActive, setGameWinActive] = useState(false)
+  const [gameWinBusy, setGameWinBusy] = useState(false)
   const [androidPackage, setAndroidPackage] = useState('')
   const [androidCerts, setAndroidCerts] = useState('')
   const [appLinkScheme, setAppLinkScheme] = useState('')
@@ -215,6 +221,7 @@ function SettingsBranding() {
   const logoRef = useRef<HTMLInputElement>(null)
   const avatarRef = useRef<HTMLInputElement>(null)
   const welcomeRef = useRef<HTMLInputElement>(null)
+  const gameWinRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback(async () => {
     const r = await get<Branding>('/v1/admin/settings')
@@ -231,6 +238,8 @@ function SettingsBranding() {
     setAvatarKey(r.data.default_avatar_key || '')
     setWelcomeKey(r.data.welcome_banner_key || '')
     setWelcomeActive(!!r.data.welcome_banner_active)
+    setGameWinKey(r.data.game_win_banner_key || '')
+    setGameWinActive(!!r.data.game_win_banner_active)
     setAndroidPackage(r.data.android_package_name || '')
     setAndroidCerts((r.data.android_sha256_certs || []).join('\n'))
     setAppLinkScheme(r.data.app_link_scheme || '')
@@ -273,17 +282,20 @@ function SettingsBranding() {
     logo: 'App logo',
     avatar: 'Default profile',
     welcome: 'Welcome toast',
+    gamewin: 'Game win toast',
   }
   const setImageKey = (kind: BrandImage, key: string) => {
     if (kind === 'favicon') setFaviconKey(key)
     else if (kind === 'logo') setLogoKey(key)
     else if (kind === 'welcome') setWelcomeKey(key)
+    else if (kind === 'gamewin') setGameWinKey(key)
     else setAvatarKey(key)
   }
 
   const uploadBrand = async (kind: BrandImage, file: File | null) => {
     if (!file) return
     if (kind === 'welcome') setWelcomeBusy(true)
+    else if (kind === 'gamewin') setGameWinBusy(true)
     else setBusy(true)
     setError('')
     setOk('')
@@ -294,6 +306,7 @@ function SettingsBranding() {
       file.type || 'application/octet-stream',
     )
     if (kind === 'welcome') setWelcomeBusy(false)
+    else if (kind === 'gamewin') setGameWinBusy(false)
     else setBusy(false)
     if (!r.ok) {
       setError(r.message)
@@ -303,12 +316,16 @@ function SettingsBranding() {
     if (kind === 'welcome' && r.data.welcome_banner_active != null) {
       setWelcomeActive(!!r.data.welcome_banner_active)
     }
+    if (kind === 'gamewin' && r.data.game_win_banner_active != null) {
+      setGameWinActive(!!r.data.game_win_banner_active)
+    }
     await refreshConfig()
     setOk(`${imageLabel[kind]} updated.`)
   }
 
   const clearImage = async (kind: BrandImage) => {
     if (kind === 'welcome') setWelcomeBusy(true)
+    else if (kind === 'gamewin') setGameWinBusy(true)
     else setBusy(true)
     setError('')
     setOk('')
@@ -319,9 +336,12 @@ function SettingsBranding() {
           ? 'logo_key'
           : kind === 'welcome'
             ? 'welcome_banner_key'
-            : 'default_avatar_key'
+            : kind === 'gamewin'
+              ? 'game_win_banner_key'
+              : 'default_avatar_key'
     const r = await put<Branding>('/v1/admin/settings', { [field]: '' })
     if (kind === 'welcome') setWelcomeBusy(false)
+    else if (kind === 'gamewin') setGameWinBusy(false)
     else setBusy(false)
     if (!r.ok) {
       setError(r.message)
@@ -329,6 +349,7 @@ function SettingsBranding() {
     }
     setImageKey(kind, '')
     if (kind === 'welcome') setWelcomeActive(false)
+    if (kind === 'gamewin') setGameWinActive(false)
     await refreshConfig()
     setOk(`${imageLabel[kind]} cleared.`)
   }
@@ -347,12 +368,27 @@ function SettingsBranding() {
     setOk(on ? 'Welcome toast banner is active.' : 'Welcome toast banner turned off — plain strip only.')
   }
 
+  const saveGameWinActive = async (on: boolean) => {
+    setGameWinBusy(true)
+    setError('')
+    setOk('')
+    const r = await put<Branding>('/v1/admin/settings', { game_win_banner_active: on })
+    setGameWinBusy(false)
+    if (!r.ok) {
+      setError(r.message)
+      return
+    }
+    setGameWinActive(!!r.data.game_win_banner_active)
+    setOk(on ? 'Game win toast banner is active.' : 'Game win toast banner turned off — plain strip only.')
+  }
+
   if (loading) return <PageLoader label="Loading branding…" />
 
   const logoUrl = mediaUrl(mediaBase, logoKey)
   const faviconUrl = mediaUrl(mediaBase, faviconKey)
   const avatarUrl = mediaUrl(mediaBase, avatarKey)
   const welcomeUrl = mediaUrl(mediaBase, welcomeKey)
+  const gameWinUrl = mediaUrl(mediaBase, gameWinKey)
 
   return (
     <div className="settings-page">
@@ -360,9 +396,9 @@ function SettingsBranding() {
         <BackLink />
         <h1>App branding</h1>
         <p>
-          Name, logo, website, favicon, default profile, and the live-room welcome toast frame. The app reads these at
-          launch: splash, sign-in screens and notifications follow without a new release. The phone&apos;s home-screen
-          name and icon are part of the installed APK and change on the next build.
+          Name, logo, website, favicon, default profile, and live-room toast frames (welcome + game win). The app reads
+          these at launch: splash, sign-in screens and notifications follow without a new release. The phone&apos;s
+          home-screen name and icon are part of the installed APK and change on the next build.
         </p>
       </div>
       {error ? <div className="err-banner">{error}</div> : null}
@@ -532,6 +568,62 @@ function SettingsBranding() {
           {welcomeUrl ? (
             <img
               src={welcomeUrl}
+              alt=""
+              style={{
+                maxWidth: 320,
+                maxHeight: 80,
+                objectFit: 'contain',
+                background: 'repeating-conic-gradient(#eee 0% 25%, #fff 0% 50%) 50% / 12px 12px',
+                borderRadius: 8,
+              }}
+            />
+          ) : null}
+        </div>
+      </section>
+
+      <section className="settings-card settings-card-wide" style={{ marginTop: 16 }}>
+        <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>Live game win toast</h2>
+        <p className="muted" style={{ margin: '0 0 14px', fontSize: 13 }}>
+          When someone wins in a game, every open LIVE sees a strip slide in from the left with the same wording as
+          today (&quot;Name won amount in game&quot;). Upload a PNG with an empty bar for the text (same shape as
+          welcome / lucky). Off or missing image keeps the plain chip.
+        </p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-start' }}>
+          <div>
+            <input
+              ref={gameWinRef}
+              type="file"
+              accept="image/png,image/webp,image/jpeg,image/gif"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                e.target.value = ''
+                if (f) void uploadBrand('gamewin', f)
+              }}
+            />
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <Button type="button" size="sm" variant="secondary" loading={gameWinBusy} onClick={() => gameWinRef.current?.click()}>
+                {gameWinKey ? 'Replace image' : 'Upload banner'}
+              </Button>
+              {gameWinKey ? (
+                <Button type="button" size="sm" variant="ghost" loading={gameWinBusy} onClick={() => void clearImage('gamewin')}>
+                  Clear
+                </Button>
+              ) : null}
+            </div>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, marginTop: 12 }}>
+              <input
+                type="checkbox"
+                checked={gameWinActive}
+                disabled={!gameWinKey || gameWinBusy}
+                onChange={(e) => void saveGameWinActive(e.target.checked)}
+              />
+              Active — show this banner on game wins in every LIVE
+            </label>
+          </div>
+          {gameWinUrl ? (
+            <img
+              src={gameWinUrl}
               alt=""
               style={{
                 maxWidth: 320,

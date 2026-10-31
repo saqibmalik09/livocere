@@ -106,6 +106,7 @@ import app.xani.feature.games.LiveGamesOverlay
 import app.xani.feature.games.rememberLiveGamesState
 import app.xani.feature.gift.CardTabs
 import app.xani.feature.gift.EntranceOverlay
+import app.xani.feature.gift.WelcomeOverlay
 import app.xani.feature.gift.GiftLuckyToastView
 import app.xani.feature.gift.GiftLuckyWinOverlay
 import app.xani.feature.gift.GameWinOverlay
@@ -904,6 +905,9 @@ internal fun LiveViewerScreen(
 
         // Someone with an entrance effect walking in — same layer as gifts.
         EntranceOverlay(roomId = stream.roomId, copy = copy)
+
+        // Someone walked in — welcome strip (styled banner when dashboard set one).
+        WelcomeOverlay(roomId = stream.roomId, copy = copy)
 
         // My own lucky win — same centre lane as everyone else's strip.
         luckyToast?.let { ev ->

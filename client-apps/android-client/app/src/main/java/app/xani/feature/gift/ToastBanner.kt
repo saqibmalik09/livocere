@@ -81,6 +81,13 @@ internal fun ToastBanner(
     frameUrl: String = "",
     frameMime: String = "",
     heightDp: Float = ToastBannerDefaultH,
+    /** Extra points on top of the height-based size (welcome wants a bit larger type). */
+    textSizeBoost: Float = 0f,
+    /**
+     * Where the message starts as a fraction of banner width (default ~0.27
+     * clears the left badge art). Bump slightly to nudge copy right.
+     */
+    textStartOfW: Float = TEXT_START_OF_W,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val maxW = maxWidth
@@ -90,7 +97,8 @@ internal fun ToastBanner(
         val h = maxOf(hFromWidth, hWanted * 0.85f).coerceAtMost(rdp(200f))
         val finalW = (h * BANNER_ASPECT).coerceAtMost(maxW)
 
-        val textStart = finalW * TEXT_START_OF_W
+        val startFrac = textStartOfW.coerceIn(0.15f, 0.55f)
+        val textStart = finalW * startFrac
         val textEndPad = finalW * (1f - TEXT_END_OF_W)
         val density = LocalDensity.current
         val slidePx = with(density) { (finalW + rdp(32)).toPx() }
@@ -100,7 +108,7 @@ internal fun ToastBanner(
             with(density) { h.toPx() } >= with(density) { rdp(150f).toPx() } -> 15f
             with(density) { h.toPx() } >= with(density) { rdp(120f).toPx() } -> 13f
             else -> 12f
-        }
+        } + textSizeBoost
         val textSize = when {
             message.length > 52 -> (base - 3f).coerceAtLeast(10f)
             message.length > 40 -> (base - 2f).coerceAtLeast(10f)

@@ -1231,6 +1231,10 @@ const KindGameWin = "live_game_win"
 // on it — and one publish per room (the room stream fans it to the audience),
 // so the cost scales with open rooms, not with viewers. The player's own
 // device drops the frame; their game already showed the win.
+//
+// When Settings → Branding has an active game-win banner, the frame URL rides
+// on the event so every device can slide the styled strip (same shape as
+// welcome / lucky). Older apps ignore the field and keep the plain chip.
 func (s *Service) AnnounceGameWin(user, amount int64, game string) {
 	if user == 0 || amount <= 0 {
 		return
@@ -1256,15 +1260,26 @@ func (s *Service) AnnounceGameWin(user, amount int64, game string) {
 	}
 	person := s.personFrom(ctx, user, a)
 	now := time.Now().UnixMilli()
+	banner := s.gameWinBannerURL()
 	for _, r := range rooms {
 		s.hub.PublishRoom(r.id, live.Event{Kind: KindGameWin, Rev: now, Data: map[string]any{
-			"room_id": id64(r.id),
-			"user":    person,
-			"amount":  amount,
-			"game":    game,
-			"at_ms":   now,
+			"room_id":         id64(r.id),
+			"user":            person,
+			"amount":          amount,
+			"game":            game,
+			"game_win_banner": banner,
+			"at_ms":           now,
 		}})
 	}
+}
+
+// gameWinBannerURL is the absolute URL of the styled game-win toast when the
+// dashboard has uploaded a frame and flipped Active on; empty otherwise.
+func (s *Service) gameWinBannerURL() string {
+	if s.policy == nil || !s.policy.Bool(KeyGameWinBannerActive, false) {
+		return ""
+	}
+	return s.mediaURL(s.policy.String(KeyGameWinBannerKey, ""))
 }
 
 // Leave removes the viewer's presence. Not required for correctness (TTL

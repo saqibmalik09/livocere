@@ -58,10 +58,12 @@ const (
 	// RolePlatformOwner is the role slug that owns the cut by default.
 	RolePlatformOwner = "administrator"
 
-	// Welcome toast frame keys (same strings as settings.KeyWelcomeBanner*).
+	// Welcome / game-win toast frame keys (same strings as settings.Key*).
 	// Kept here so the room path does not import the settings package.
 	KeyWelcomeBannerKey    = "live.welcome_banner_key"
 	KeyWelcomeBannerActive = "live.welcome_banner_active"
+	KeyGameWinBannerKey    = "live.game_win_banner_key"
+	KeyGameWinBannerActive = "live.game_win_banner_active"
 
 	defaultReceiverBps = 9_000
 	platformIDTTL      = 5 * time.Minute

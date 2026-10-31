@@ -664,8 +664,8 @@ function RandomRewardCards({ body, onChange }: { body: RandomRewardBody; onChang
           <p className="muted" style={{ margin: '0 0 10px', fontSize: 12 }}>
             Upload a PNG with a transparent circle on the left for the winner&apos;s face and an empty bar for the win
             message. Turn Active on to show it in the live room (and to the sender). Off or missing image keeps the plain
-            toast — older apps ignore this entirely. Welcome joins use Settings → App branding
-            (same PNG shape); game wins stay a plain strip for now.
+            toast — older apps ignore this entirely. Welcome joins and game wins use Settings →
+            App branding (same PNG shape).
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-start' }}>
             <div>

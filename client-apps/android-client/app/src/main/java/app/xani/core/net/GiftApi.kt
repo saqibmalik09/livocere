@@ -153,6 +153,31 @@ data class LiveGiftEvent(
 }
 
 /**
+ * Someone walked into the room: the welcome strip slides in for everyone
+ * (styled frame when the dashboard banner is active). Driven off the enter
+ * chat line so there is no second fan-out.
+ */
+@Immutable
+data class LiveWelcomeEvent(
+    val roomId: Long,
+    val user: LivePersonData,
+    /** Absolute URL of the admin toast frame; empty = plain strip. */
+    val bannerUrl: String = "",
+    val atMs: Long,
+    val receivedAtMs: Long = 0L,
+) {
+    companion object {
+        fun fromEnter(line: LiveChatData) = LiveWelcomeEvent(
+            roomId = line.roomId,
+            user = line.user,
+            bannerUrl = line.welcomeBanner,
+            atMs = line.atMs,
+            receivedAtMs = System.currentTimeMillis(),
+        )
+    }
+}
+
+/**
  * Someone with an active entrance effect walked into the room: everyone plays
  * their effect for a few seconds. Quiet joins never produce this frame.
  */
@@ -195,7 +220,8 @@ data class LiveEnterEvent(
 /**
  * A player's game win, announced to every open room: a short centered strip
  * with the winner's name and badges. The winner's own device drops it — their
- * game already showed the win.
+ * game already showed the win. When Settings → Branding has an active game-win
+ * banner, [bannerUrl] carries that frame for the styled left-slide toast.
  */
 @Immutable
 data class LiveGameWinEvent(
@@ -203,6 +229,8 @@ data class LiveGameWinEvent(
     val user: LivePersonData,
     val amount: Long,
     val game: String,
+    /** Absolute URL of the admin toast frame; empty = plain chip. */
+    val bannerUrl: String = "",
     val atMs: Long,
     /** When THIS device parsed the frame; a stale replay never resurfaces. */
     val receivedAtMs: Long = 0L,
@@ -213,6 +241,7 @@ data class LiveGameWinEvent(
             user = LivePersonData.from(json.obj("user") ?: JSONObject()),
             amount = json.long("amount"),
             game = json.str("game"),
+            bannerUrl = json.str("game_win_banner"),
             atMs = json.long("at_ms"),
             receivedAtMs = System.currentTimeMillis(),
         )

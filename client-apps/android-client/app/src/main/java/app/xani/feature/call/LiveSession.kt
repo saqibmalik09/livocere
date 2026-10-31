@@ -12,6 +12,7 @@ import app.xani.core.net.GiftData
 import app.xani.core.net.LiveChatData
 import app.xani.core.net.LiveFeed
 import app.xani.core.net.LiveEnterEvent
+import app.xani.core.net.LiveWelcomeEvent
 import app.xani.core.net.LiveGameWinEvent
 import app.xani.core.net.LiveGiftEvent
 import app.xani.core.net.LiveBannedData
@@ -252,6 +253,18 @@ object LiveSession {
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     val entrances: SharedFlow<LiveEnterEvent> = _entrances
+
+    /**
+     * Someone walked into this room: the welcome strip (styled banner when the
+     * dashboard set one). Fed from enter chat lines — same fan-out as the
+     * comment, no second publish. Replay covers the compose race at join.
+     */
+    private val _welcomes = MutableSharedFlow<LiveWelcomeEvent>(
+        replay = 8,
+        extraBufferCapacity = 16,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val welcomes: SharedFlow<LiveWelcomeEvent> = _welcomes
 
     /**
      * Someone, somewhere, won in a game: a short centered strip on every live
@@ -666,6 +679,11 @@ object LiveSession {
                                     it.chat.filterNot { m -> m.event == "enter" && m.user.id == line.user.id }
                                 } else it.chat
                                 it.copy(chat = base.settle(line))
+                            }
+                            // Server enter lines drive the welcome strip for
+                            // everyone in the room (banner URL rides along).
+                            if (line.event == "enter" && line.id > 0L) {
+                                _welcomes.tryEmit(LiveWelcomeEvent.fromEnter(line))
                             }
                         }
                     }
@@ -1685,15 +1703,27 @@ object LiveSession {
             is CallEvent.LiveHost -> if (e.roomId == ui.roomId && ui.role != LiveRole.Host) {
                 update { it.copy(hostAway = e.away, room = it.room.copy(hostAway = e.away)) }
             }
-            is CallEvent.LiveChat -> if (e.message.roomId == ui.roomId) {
-                update {
-                    // The server's enter line supersedes any provisional copy
-                    // (my own worded at join, or one synthesized off the
-                    // live_enter frame), so nobody's arrival prints twice.
-                    val base = if (e.message.event == "enter") {
-                        it.chat.filterNot { m -> m.event == "enter" && m.user.id == e.message.user.id }
-                    } else it.chat
-                    it.copy(chat = base.settle(e.message))
+            is CallEvent.LiveChat -> {
+                // Enter (and its welcome strip) can land while the join reply
+                // is still in flight — same race as live_enter. Buffer the
+                // strip for this room OR when room id is not set yet; the
+                // overlay filters by room. Everyone including the joiner sees
+                // it (fan-out has no skip; we never drop self here).
+                if (e.message.event == "enter" && e.message.id > 0L &&
+                    (ui.roomId == 0L || e.message.roomId == ui.roomId)
+                ) {
+                    _welcomes.tryEmit(LiveWelcomeEvent.fromEnter(e.message))
+                }
+                if (e.message.roomId == ui.roomId) {
+                    update {
+                        // The server's enter line supersedes any provisional copy
+                        // (my own worded at join, or one synthesized off the
+                        // live_enter frame), so nobody's arrival prints twice.
+                        val base = if (e.message.event == "enter") {
+                            it.chat.filterNot { m -> m.event == "enter" && m.user.id == e.message.user.id }
+                        } else it.chat
+                        it.copy(chat = base.settle(e.message))
+                    }
                 }
             }
             is CallEvent.LiveEnded -> if (e.roomId == ui.roomId && ui.phase != LivePhase.Ended) {
