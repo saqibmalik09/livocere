@@ -147,8 +147,8 @@ func (s *Service) prevPeriod(kind string, day livetime.Day) period {
 	}
 }
 
-// rateFor picks the tier a host's period diamonds fall in. Bounds are
-// inclusive; MaxDiamonds 0 is open-ended; below every tier pays nothing.
+// rateFor picks the level a host's period diamonds fall in. Bounds are
+// inclusive; MaxDiamonds 0 is open-ended; below every level pays nothing.
 func rateFor(tiers []store.CommissionTier, diamonds int64) int {
 	for _, t := range tiers {
 		if diamonds >= t.MinDiamonds && (t.MaxDiamonds == 0 || diamonds <= t.MaxDiamonds) {
@@ -158,8 +158,8 @@ func rateFor(tiers []store.CommissionTier, diamonds int64) int {
 	return 0
 }
 
-// nextTierMin is the smallest tier floor above `diamonds` (0 = already at
-// the top, or no tiers) — the target the app's progress bar climbs to.
+// nextTierMin is the smallest level floor above `diamonds` (0 = already at
+// the top, or no levels) — the target the app's progress bar climbs to.
 func nextTierMin(tiers []store.CommissionTier, diamonds int64) int64 {
 	for _, t := range tiers {
 		if t.MinDiamonds > diamonds {
@@ -167,6 +167,31 @@ func nextTierMin(tiers []store.CommissionTier, diamonds int64) int64 {
 		}
 	}
 	return 0
+}
+
+// hostLevel is where one downline member sits on the program's levels.
+// No 0 = below the first level (rate 0). Remaining is only to the next
+// level, never skipped ahead.
+type hostLevel struct {
+	No         int
+	CurrentMin int64
+	NextMin    int64
+	Remaining  int64
+}
+
+func levelOf(tiers []store.CommissionTier, diamonds int64) hostLevel {
+	out := hostLevel{NextMin: nextTierMin(tiers, diamonds)}
+	if out.NextMin > diamonds {
+		out.Remaining = out.NextMin - diamonds
+	}
+	for i, t := range tiers {
+		if diamonds >= t.MinDiamonds && (t.MaxDiamonds == 0 || diamonds <= t.MaxDiamonds) {
+			out.No = i + 1
+			out.CurrentMin = t.MinDiamonds
+			return out
+		}
+	}
+	return out
 }
 
 func commissionOf(diamonds int64, bps int) int64 {

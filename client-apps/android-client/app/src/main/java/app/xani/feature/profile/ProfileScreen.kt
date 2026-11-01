@@ -290,6 +290,7 @@ fun ProfileScreen(
             "transfer" -> route = ProfileRoute.Transfer
             "exchange" -> route = ProfileRoute.Exchange
             "paid_contact" -> route = ProfileRoute.PaidContact
+            "commission" -> route = ProfileRoute.Commission
             "diamonds" -> route = ProfileRoute.Withdraw
             "help" -> {
                 helpTicketId = 0L
@@ -569,6 +570,10 @@ fun ProfileScreen(
                 onBack = { route = ProfileRoute.Home },
             )
             ProfileRoute.PaidContact -> app.xani.feature.paid.PaidContactScreen(
+                copy = copy,
+                onBack = { route = ProfileRoute.Home },
+            )
+            ProfileRoute.Commission -> app.xani.feature.commission.CommissionScreen(
                 copy = copy,
                 onBack = { route = ProfileRoute.Home },
             )

@@ -1568,6 +1568,48 @@ class Copy(private val lang: String) {
         const val CallEarnedSoFar = "call.earned_so_far"
         const val TxnCatPaidContactPaid = "txn.cat.paid_contact_paid"
         const val TxnCatPaidContactEarned = "txn.cat.paid_contact_earned"
+
+        const val CommissionTitle = "commission.title"
+        const val CommissionLoadFailed = "commission.load_failed"
+        const val CommissionEmpty = "commission.empty"
+        const val CommissionTabMine = "commission.tab.mine"
+        const val CommissionTabDownline = "commission.tab.downline"
+        const val CommissionTabHistory = "commission.tab.history"
+        const val CommissionThisPeriod = "commission.this_period"
+        const val CommissionEstimate = "commission.estimate"
+        const val CommissionEstimateHint = "commission.estimate_hint"
+        const val CommissionBase = "commission.base"
+        const val CommissionHosts = "commission.hosts"
+        const val CommissionDepth = "commission.depth"
+        const val CommissionClaimedTotal = "commission.claimed_total"
+        const val CommissionClaimable = "commission.claimable"
+        const val CommissionClaimBtn = "commission.claim_btn"
+        const val CommissionClaimed = "commission.claimed"
+        const val CommissionClaimLater = "commission.claim_later"
+        const val CommissionDirect = "commission.direct"
+        const val CommissionLevels = "commission.levels"
+        const val CommissionLevelN = "commission.level_n"
+        const val CommissionLevelNone = "commission.level_none"
+        const val CommissionLevelTop = "commission.level_top"
+        const val CommissionRemaining = "commission.remaining"
+        const val CommissionDownlineGifting = "commission.downline_gifting"
+        const val CommissionNoDownline = "commission.no_downline"
+        const val CommissionSeeDownline = "commission.see_downline"
+        const val CommissionHideDownline = "commission.hide_downline"
+        const val CommissionHistoryEmpty = "commission.history_empty"
+        const val CommissionLoadMore = "commission.load_more"
+        const val CommissionStatusClaimable = "commission.status.claimable"
+        const val CommissionStatusClaimed = "commission.status.claimed"
+        const val CommissionStatusPaid = "commission.status.paid"
+        const val CommissionStatusExpired = "commission.status.expired"
+        const val CommissionPeriodDay = "commission.period.day"
+        const val CommissionPeriodWeek = "commission.period.week"
+        const val CommissionPeriodMonth = "commission.period.month"
+        const val CommissionEndsIn = "commission.ends_in"
+        const val CommissionEndsToday = "commission.ends_today"
+        const val CommissionSourceGifts = "commission.source.gifts"
+        const val CommissionSourcePaid = "commission.source.paid"
+        const val CommissionSourceBoth = "commission.source.both"
     }
 }
 
@@ -3121,6 +3163,48 @@ private val En = mapOf(
     Copy.CallEarnedSoFar to "You've earned {n} on this call",
     Copy.TxnCatPaidContactPaid to "Paid chat & calls",
     Copy.TxnCatPaidContactEarned to "Chat & call earnings",
+
+    Copy.CommissionTitle to "Commission",
+    Copy.CommissionLoadFailed to "Couldn't load commission. Pull to try again.",
+    Copy.CommissionEmpty to "No commission program matches your roles.",
+    Copy.CommissionTabMine to "Mine",
+    Copy.CommissionTabDownline to "Downline",
+    Copy.CommissionTabHistory to "History",
+    Copy.CommissionThisPeriod to "This period so far",
+    Copy.CommissionEstimate to "Estimate",
+    Copy.CommissionEstimateHint to "From your downline this period. Final amount locks when the period ends.",
+    Copy.CommissionBase to "Downline total",
+    Copy.CommissionHosts to "Downline",
+    Copy.CommissionDepth to "Depth {n}",
+    Copy.CommissionClaimedTotal to "Claimed all time",
+    Copy.CommissionClaimable to "Ready to claim",
+    Copy.CommissionClaimBtn to "Claim",
+    Copy.CommissionClaimed to "{n} diamonds added to your wallet",
+    Copy.CommissionClaimLater to "Nothing to claim yet. Claim opens when this period closes.",
+    Copy.CommissionDirect to "Diamonds land automatically when the period closes.",
+    Copy.CommissionLevels to "Levels",
+    Copy.CommissionLevelN to "Level {n}",
+    Copy.CommissionLevelNone to "Below Level 1",
+    Copy.CommissionLevelTop to "Top level reached",
+    Copy.CommissionRemaining to "{n} more to the next level",
+    Copy.CommissionDownlineGifting to "Downline gifting by day",
+    Copy.CommissionNoDownline to "No downline in this program yet.",
+    Copy.CommissionSeeDownline to "Downline",
+    Copy.CommissionHideDownline to "Hide",
+    Copy.CommissionHistoryEmpty to "No closed periods yet.",
+    Copy.CommissionLoadMore to "Load more",
+    Copy.CommissionStatusClaimable to "To claim",
+    Copy.CommissionStatusClaimed to "Claimed",
+    Copy.CommissionStatusPaid to "Paid",
+    Copy.CommissionStatusExpired to "Expired",
+    Copy.CommissionPeriodDay to "Daily",
+    Copy.CommissionPeriodWeek to "This week",
+    Copy.CommissionPeriodMonth to "This month",
+    Copy.CommissionEndsIn to "Ends in {n} days",
+    Copy.CommissionEndsToday to "Ends today",
+    Copy.CommissionSourceGifts to "Gift diamonds",
+    Copy.CommissionSourcePaid to "Paid chat & calls",
+    Copy.CommissionSourceBoth to "Gifts + paid chat & calls",
 )
 
 private val Zh = mapOf(
@@ -3787,6 +3871,48 @@ private val Ar = mapOf(
     Copy.CallEarnedSoFar to "كسبت {n} في هذه المكالمة",
     Copy.TxnCatPaidContactPaid to "الدردشة والمكالمات المدفوعة",
     Copy.TxnCatPaidContactEarned to "أرباح الدردشة والمكالمات",
+
+    Copy.CommissionTitle to "العمولة",
+    Copy.CommissionLoadFailed to "تعذر تحميل العمولة. اسحب للمحاولة مرة أخرى.",
+    Copy.CommissionEmpty to "لا يوجد برنامج عمولة يطابق أدوارك.",
+    Copy.CommissionTabMine to "لي",
+    Copy.CommissionTabDownline to "الفريق",
+    Copy.CommissionTabHistory to "السجل",
+    Copy.CommissionThisPeriod to "هذه الفترة حتى الآن",
+    Copy.CommissionEstimate to "التقدير",
+    Copy.CommissionEstimateHint to "من فريقك في هذه الفترة. المبلغ النهائي يُقفل عند انتهائها.",
+    Copy.CommissionBase to "إجمالي الفريق",
+    Copy.CommissionHosts to "الفريق",
+    Copy.CommissionDepth to "العمق {n}",
+    Copy.CommissionClaimedTotal to "المُطالب به كلياً",
+    Copy.CommissionClaimable to "جاهز للمطالبة",
+    Copy.CommissionClaimBtn to "مطالبة",
+    Copy.CommissionClaimed to "أُضيف {n} ألماسة إلى محفظتك",
+    Copy.CommissionClaimLater to "لا شيء للمطالبة بعد. تفتح المطالبة عند إغلاق الفترة.",
+    Copy.CommissionDirect to "تُضاف الألماس تلقائياً عند إغلاق الفترة.",
+    Copy.CommissionLevels to "المستويات",
+    Copy.CommissionLevelN to "المستوى {n}",
+    Copy.CommissionLevelNone to "دون المستوى 1",
+    Copy.CommissionLevelTop to "وصلت إلى أعلى مستوى",
+    Copy.CommissionRemaining to "يتبقى {n} للمستوى التالي",
+    Copy.CommissionDownlineGifting to "هدايا الفريق حسب اليوم",
+    Copy.CommissionNoDownline to "لا يوجد فريق في هذا البرنامج بعد.",
+    Copy.CommissionSeeDownline to "الفريق",
+    Copy.CommissionHideDownline to "إخفاء",
+    Copy.CommissionHistoryEmpty to "لا فترات مغلقة بعد.",
+    Copy.CommissionLoadMore to "تحميل المزيد",
+    Copy.CommissionStatusClaimable to "للمطالبة",
+    Copy.CommissionStatusClaimed to "تمت المطالبة",
+    Copy.CommissionStatusPaid to "مدفوع",
+    Copy.CommissionStatusExpired to "منتهٍ",
+    Copy.CommissionPeriodDay to "يومي",
+    Copy.CommissionPeriodWeek to "هذا الأسبوع",
+    Copy.CommissionPeriodMonth to "هذا الشهر",
+    Copy.CommissionEndsIn to "ينتهي خلال {n} أيام",
+    Copy.CommissionEndsToday to "ينتهي اليوم",
+    Copy.CommissionSourceGifts to "ألماس الهدايا",
+    Copy.CommissionSourcePaid to "الدردشة والمكالمات المدفوعة",
+    Copy.CommissionSourceBoth to "الهدايا + الدردشة والمدفوعات",
 )
 
 private val Bn = mapOf(
@@ -4398,6 +4524,48 @@ private val Bn = mapOf(
     Copy.CallEarnedSoFar to "এই কলে আপনি {n} আয় করেছেন",
     Copy.TxnCatPaidContactPaid to "পেইড চ্যাট ও কল",
     Copy.TxnCatPaidContactEarned to "চ্যাট ও কল আয়",
+
+    Copy.CommissionTitle to "কমিশন",
+    Copy.CommissionLoadFailed to "কমিশন লোড হয়নি। আবার চেষ্টা করতে টানুন।",
+    Copy.CommissionEmpty to "আপনার রোলের সাথে মিলছে এমন কোনো কমিশন প্রোগ্রাম নেই।",
+    Copy.CommissionTabMine to "আমার",
+    Copy.CommissionTabDownline to "ডাউনলাইন",
+    Copy.CommissionTabHistory to "ইতিহাস",
+    Copy.CommissionThisPeriod to "এই পিরিয়ড এখন পর্যন্ত",
+    Copy.CommissionEstimate to "আনুমানিক",
+    Copy.CommissionEstimateHint to "এই পিরিয়ডে আপনার ডাউনলাইন থেকে। পিরিয়ড শেষে চূড়ান্ত হয়।",
+    Copy.CommissionBase to "ডাউনলাইন মোট",
+    Copy.CommissionHosts to "ডাউনলাইন",
+    Copy.CommissionDepth to "গভীরতা {n}",
+    Copy.CommissionClaimedTotal to "মোট ক্লেইম",
+    Copy.CommissionClaimable to "ক্লেইমের জন্য প্রস্তুত",
+    Copy.CommissionClaimBtn to "ক্লেইম",
+    Copy.CommissionClaimed to "আপনার ওয়ালেটে {n} ডায়মন্ড যোগ হয়েছে",
+    Copy.CommissionClaimLater to "এখন ক্লেইম করার কিছু নেই। পিরিয়ড বন্ধ হলে খুলবে।",
+    Copy.CommissionDirect to "পিরিয়ড বন্ধ হলে ডায়মন্ড নিজে থেকে যোগ হবে।",
+    Copy.CommissionLevels to "লেভেল",
+    Copy.CommissionLevelN to "লেভেল {n}",
+    Copy.CommissionLevelNone to "লেভেল ১ এর নিচে",
+    Copy.CommissionLevelTop to "সর্বোচ্চ লেভেলে পৌঁছেছেন",
+    Copy.CommissionRemaining to "পরের লেভেলে {n} বাকি",
+    Copy.CommissionDownlineGifting to "দিন অনুযায়ী ডাউনলাইন গিফট",
+    Copy.CommissionNoDownline to "এই প্রোগ্রামে এখনও ডাউনলাইন নেই।",
+    Copy.CommissionSeeDownline to "ডাউনলাইন",
+    Copy.CommissionHideDownline to "লুকান",
+    Copy.CommissionHistoryEmpty to "এখনও কোনো বন্ধ পিরিয়ড নেই।",
+    Copy.CommissionLoadMore to "আরও দেখুন",
+    Copy.CommissionStatusClaimable to "ক্লেইম করুন",
+    Copy.CommissionStatusClaimed to "ক্লেইম হয়েছে",
+    Copy.CommissionStatusPaid to "পেইড",
+    Copy.CommissionStatusExpired to "মেয়াদোত্তীর্ণ",
+    Copy.CommissionPeriodDay to "দৈনিক",
+    Copy.CommissionPeriodWeek to "এই সপ্তাহ",
+    Copy.CommissionPeriodMonth to "এই মাস",
+    Copy.CommissionEndsIn to "{n} দিনে শেষ",
+    Copy.CommissionEndsToday to "আজ শেষ",
+    Copy.CommissionSourceGifts to "গিফট ডায়মন্ড",
+    Copy.CommissionSourcePaid to "পেইড চ্যাট ও কল",
+    Copy.CommissionSourceBoth to "গিফট + পেইড চ্যাট ও কল",
 )
 
 private val Fil = mapOf(
@@ -5010,6 +5178,48 @@ private val Fil = mapOf(
     Copy.CallEarnedSoFar to "Kumita ka ng {n} sa tawag na ito",
     Copy.TxnCatPaidContactPaid to "Bayad na chat at tawag",
     Copy.TxnCatPaidContactEarned to "Kita sa chat at tawag",
+
+    Copy.CommissionTitle to "Commission",
+    Copy.CommissionLoadFailed to "Hindi na-load ang commission. Hilahin para subukan ulit.",
+    Copy.CommissionEmpty to "Walang commission program na tumutugma sa iyong mga role.",
+    Copy.CommissionTabMine to "Akin",
+    Copy.CommissionTabDownline to "Downline",
+    Copy.CommissionTabHistory to "Kasaysayan",
+    Copy.CommissionThisPeriod to "Panahong ito sa ngayon",
+    Copy.CommissionEstimate to "Tantiya",
+    Copy.CommissionEstimateHint to "Mula sa iyong downline ngayong period. Final kapag nagtapos ang period.",
+    Copy.CommissionBase to "Kabuuan ng downline",
+    Copy.CommissionHosts to "Downline",
+    Copy.CommissionDepth to "Lalim {n}",
+    Copy.CommissionClaimedTotal to "Na-claim kailanman",
+    Copy.CommissionClaimable to "Pwede nang i-claim",
+    Copy.CommissionClaimBtn to "I-claim",
+    Copy.CommissionClaimed to "Idinagdag ang {n} diamonds sa iyong wallet",
+    Copy.CommissionClaimLater to "Wala pang i-claim. Magbubukas ito kapag nagtapos ang period.",
+    Copy.CommissionDirect to "Awtomatikong idadagdag ang diamonds sa pagtatapos ng period.",
+    Copy.CommissionLevels to "Mga level",
+    Copy.CommissionLevelN to "Level {n}",
+    Copy.CommissionLevelNone to "Nasa ibaba ng Level 1",
+    Copy.CommissionLevelTop to "Nasa pinakamataas na level",
+    Copy.CommissionRemaining to "{n} pa papunta sa susunod na level",
+    Copy.CommissionDownlineGifting to "Regalo ng downline ayon sa araw",
+    Copy.CommissionNoDownline to "Wala pang downline sa programang ito.",
+    Copy.CommissionSeeDownline to "Downline",
+    Copy.CommissionHideDownline to "Itago",
+    Copy.CommissionHistoryEmpty to "Wala pang saradong period.",
+    Copy.CommissionLoadMore to "Magpakita pa",
+    Copy.CommissionStatusClaimable to "I-claim",
+    Copy.CommissionStatusClaimed to "Na-claim",
+    Copy.CommissionStatusPaid to "Binayaran",
+    Copy.CommissionStatusExpired to "Nag-expire",
+    Copy.CommissionPeriodDay to "Araw-araw",
+    Copy.CommissionPeriodWeek to "Linggong ito",
+    Copy.CommissionPeriodMonth to "Buwan na ito",
+    Copy.CommissionEndsIn to "Tatapos sa {n} araw",
+    Copy.CommissionEndsToday to "Tatapos ngayon",
+    Copy.CommissionSourceGifts to "Gift diamonds",
+    Copy.CommissionSourcePaid to "Bayad na chat at tawag",
+    Copy.CommissionSourceBoth to "Gifts + bayad na chat at tawag",
 )
 
 private val Ru = mapOf(
