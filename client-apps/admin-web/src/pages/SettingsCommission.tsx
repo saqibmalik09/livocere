@@ -6,7 +6,7 @@ import { Card, Field } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
 
 /**
- * Role commission programs: users holding the picked roles earn a tiered
+ * Role commission programs: users holding the picked roles earn a
  * percentage of the gift diamonds their downline hosts receive each period.
  * The commission is platform-funded extra — hosts always keep 100% of their
  * gifts. Edits here only shape periods that close later; finalized periods
@@ -184,7 +184,7 @@ export function SettingsCommissionPage() {
                 <th>Program</th>
                 <th>Roles</th>
                 <th>Period</th>
-                <th>Tiers</th>
+                <th>Levels</th>
                 <th>Claim</th>
                 <th>Status</th>
                 <th />
@@ -355,7 +355,7 @@ function ProgramEditor({
             <option value="both">{SOURCE_LABEL.both}</option>
           </select>
           <span className="muted" style={{ fontSize: 12 }}>
-            The downline base the tiers are applied to: gift diamonds received, paid chat &amp; call earnings, or
+            The downline base the levels are applied to: gift diamonds received, paid chat &amp; call earnings, or
             the two added together.
           </span>
         </label>
@@ -410,19 +410,21 @@ function ProgramEditor({
         ) : null}
       </div>
 
-      <h3>Tiers</h3>
+      <h3>Levels</h3>
       <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
-        Each downline host lands in one band by their own period diamonds; the band's rate is paid on that host's
-        amount. Bands must not overlap. Max 0 = no upper limit. Example: 200,000 – 4,000,000 at 12%; 5,000,000 –
-        10,000,000 at 15%.
+        Each downline host lands in one level by their own period diamonds; the level's rate is paid on that host's
+        amount. Levels must not overlap. Min can be 0. Max 0 = no upper limit. Example: 0 – 4,000,000 at 12%;
+        4,000,001 – 10,000,000 at 15%.
       </p>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {d.tiers.map((t, i) => (
           <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
             <Field
-              label="Min diamonds"
+              label={`Level ${i + 1} min diamonds`}
+              hint="0 is allowed."
               type="number"
               min={0}
+              step={1}
               value={String(t.min_diamonds)}
               onChange={(e) => setTier(i, { min_diamonds: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
             />
@@ -430,6 +432,7 @@ function ProgramEditor({
               label="Max diamonds (0 = no cap)"
               type="number"
               min={0}
+              step={1}
               value={String(t.max_diamonds)}
               onChange={(e) => setTier(i, { max_diamonds: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
             />
@@ -458,7 +461,7 @@ function ProgramEditor({
             set('tiers', [...d.tiers, { min_diamonds: nextMin, max_diamonds: 0, rate_bps: 1000 }])
           }}
         >
-          Add tier
+          Add level
         </Button>
       </div>
 

@@ -208,12 +208,12 @@ func (h *handlers) parseCommissionProgram(req commissionProgramReq) (store.Commi
 	case p.ClaimExpiryDays < 0 || p.ClaimExpiryDays > 3650:
 		return p, httpx.E(http.StatusBadRequest, "invalid_expiry", "claim_expiry_days must be 0 (never) to 3650.")
 	case len(req.Tiers) == 0 || len(req.Tiers) > 20:
-		return p, httpx.E(http.StatusBadRequest, "invalid_tiers", "Add between 1 and 20 tiers.")
+		return p, httpx.E(http.StatusBadRequest, "invalid_tiers", "Add between 1 and 20 levels.")
 	}
 	p.Tiers = make([]store.CommissionTier, 0, len(req.Tiers))
 	for _, t := range req.Tiers {
 		if t.MinDiamonds < 0 || (t.MaxDiamonds != 0 && t.MaxDiamonds < t.MinDiamonds) || t.RateBps < 0 || t.RateBps > 10000 {
-			return p, httpx.E(http.StatusBadRequest, "invalid_tier", "Each tier needs min ≤ max (0 = no cap) and a rate between 0% and 100%.")
+			return p, httpx.E(http.StatusBadRequest, "invalid_tier", "Each level needs min ≤ max (min 0 is allowed; max 0 = no cap) and a rate between 0% and 100%.")
 		}
 		p.Tiers = append(p.Tiers, store.CommissionTier{
 			ID: h.ids(), MinDiamonds: t.MinDiamonds, MaxDiamonds: t.MaxDiamonds, RateBps: t.RateBps,
@@ -229,7 +229,7 @@ func (h *handlers) parseCommissionProgram(req commissionProgramReq) (store.Commi
 	for i := 1; i < len(p.Tiers); i++ {
 		prev := p.Tiers[i-1]
 		if prev.MaxDiamonds == 0 || p.Tiers[i].MinDiamonds <= prev.MaxDiamonds {
-			return p, httpx.E(http.StatusBadRequest, "overlapping_tiers", "Tiers must not overlap; a host lands in exactly one band.")
+			return p, httpx.E(http.StatusBadRequest, "overlapping_tiers", "Levels must not overlap; a host lands in exactly one band.")
 		}
 	}
 	return p, nil
