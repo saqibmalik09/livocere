@@ -51,6 +51,7 @@ type handlers struct {
 	live     *broadcast.Service
 	stories  *stories.Service  // nil: story routes answer 503
 	covers   *media.LiveCovers // nil: cover upload answers 503
+	bgs      *media.LiveBgs    // nil: audio-room bg upload answers 503
 	gifts    *media.GiftAssets // nil: gift uploads answer 503
 	levels   *levels.Resolver  // nil: level routes answer 503
 	roles    *roles.Service
@@ -95,6 +96,7 @@ type Deps struct {
 	Live        *broadcast.Service
 	Stories     *stories.Service
 	LiveCovers  *media.LiveCovers
+	LiveBgs     *media.LiveBgs
 	GiftAssets  *media.GiftAssets
 	Levels      *levels.Resolver
 	Roles       *roles.Service
@@ -123,7 +125,7 @@ func New(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	h := &handlers{
 		svc: d.Auth, settings: d.Settings, profile: d.Profiles, media: d.Media,
-		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, stories: d.Stories, covers: d.LiveCovers,
+		chat: d.Chat, games: d.Games, calls: d.Calls, live: d.Live, stories: d.Stories, covers: d.LiveCovers, bgs: d.LiveBgs,
 		gifts: d.GiftAssets, levels: d.Levels, roles: d.Roles, faces: d.Faces, rewards: d.Rewards, store: d.Store, hub: d.Hub,
 		push:     d.Push,
 		contacts: d.Contacts, legacy: d.Legacy, ids: d.IDs, gifting: d.Gifting, creator: d.Creator, comm: d.Commission, paid: d.PaidContact,
@@ -366,6 +368,7 @@ func New(d Deps) http.Handler {
 	// Room reads accept either, so a role given only Go Live can still run
 	// (and watch) its own broadcast.
 	put("/v1/live/cover", loginLimit, h.authed(h.requirePerm(permGoLive, h.liveCover)))
+	put("/v1/live/bg", loginLimit, h.authed(h.requirePerm(permGoLive, h.liveBg)))
 	post("/v1/live/rooms", loginLimit, h.authed(h.requirePerm(permGoLive, h.liveStart)))
 	get("/v1/live/rooms", readLimit, h.authed(h.requirePerm(permLiveView, h.liveOpen)))
 	get("/v1/live/rooms/{id}", readLimit, h.authed(h.requireAnyPerm(liveReach, h.liveGet)))

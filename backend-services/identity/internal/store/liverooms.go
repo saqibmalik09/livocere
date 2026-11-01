@@ -14,6 +14,9 @@ type LiveRoom struct {
 	StartedAt time.Time
 	CoverURL  string
 	Tint      string
+	// BgURL is the audio-room photo backdrop the host picked from their
+	// device; empty means the tinted wash. Independent of CoverURL.
+	BgURL string
 	// Audience: public | friends | private.
 	Audience string
 	// PasswordHash is bcrypt of the host's room password; empty unless private.
@@ -118,7 +121,7 @@ func (s *Store) OpenLiveRooms(ctx context.Context) ([]LiveRoom, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, host_id, kind, title, started_at, cover_url, tint, audience, password_hash,
 		        peak_viewers, total_joins, unique_viewers, coalesce(heartbeat_at, started_at), gift_coins, gift_count,
-		        seats, stage_requests, locked_seats, coalesce(client_id, '')
+		        seats, stage_requests, locked_seats, coalesce(client_id, ''), coalesce(bg_url, '')
 		 FROM live_rooms WHERE ended_at IS NULL
 		 ORDER BY started_at DESC LIMIT 5000`)
 	if err != nil {
@@ -130,7 +133,7 @@ func (s *Store) OpenLiveRooms(ctx context.Context) ([]LiveRoom, error) {
 		var r LiveRoom
 		if err := rows.Scan(&r.ID, &r.HostID, &r.Kind, &r.Title, &r.StartedAt, &r.CoverURL, &r.Tint, &r.Audience, &r.PasswordHash,
 			&r.PeakViewers, &r.TotalJoins, &r.UniqueViewers, &r.HeartbeatAt, &r.GiftCoins, &r.GiftCount,
-			&r.Seats, &r.StageRequests, &r.LockedSeats, &r.ClientID); err != nil {
+			&r.Seats, &r.StageRequests, &r.LockedSeats, &r.ClientID, &r.BgURL); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

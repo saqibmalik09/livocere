@@ -828,6 +828,7 @@ class Copy(private val lang: String) {
         const val CreateBeauty = "create.beauty"
         const val CreateLooks = "create.looks"
         const val CreateBackground = "create.background"
+        const val CreateBackgroundPhoto = "create.background_photo"
         const val CreateMasks = "create.masks"
         const val CreateBeautyAuto = "create.beauty_auto"
         const val CreateBeautyGlam = "create.beauty_glam"
@@ -2432,6 +2433,7 @@ private val En = mapOf(
     Copy.CreateBeauty to "Beauty",
     Copy.CreateLooks to "Looks",
     Copy.CreateBackground to "Background",
+    Copy.CreateBackgroundPhoto to "From gallery",
     Copy.CreateMasks to "Masks",
     Copy.CreateBeautyAuto to "Auto",
     Copy.CreateBeautyGlam to "Glam",
@@ -3276,6 +3278,7 @@ private val Zh = mapOf(
     Copy.LiveMusicLoop to "循环",
     Copy.LiveMusicVolume to "音量",
     Copy.LiveMusicFailed to "无法播放此文件",
+    Copy.CreateBackgroundPhoto to "从相册选择",
 )
 
 private val Ar = mapOf(
@@ -3937,6 +3940,7 @@ private val Ar = mapOf(
     Copy.CommissionRangeMonth to "شهر",
     Copy.CommissionRangeAll to "الكل",
     Copy.CommissionStandingPeriod to "المستوى والعمولة لهذه الفترة",
+    Copy.CreateBackgroundPhoto to "من المعرض",
 )
 
 private val Bn = mapOf(
@@ -4598,6 +4602,7 @@ private val Bn = mapOf(
     Copy.CommissionRangeMonth to "মাস",
     Copy.CommissionRangeAll to "সব",
     Copy.CommissionStandingPeriod to "লেভেল ও কমিশন এই পিরিয়ডের জন্য",
+    Copy.CreateBackgroundPhoto to "গ্যালারি থেকে",
 )
 
 private val Fil = mapOf(
@@ -5260,6 +5265,7 @@ private val Fil = mapOf(
     Copy.CommissionRangeMonth to "Buwan",
     Copy.CommissionRangeAll to "Lahat",
     Copy.CommissionStandingPeriod to "Ang level at commission ay para sa period na ito",
+    Copy.CreateBackgroundPhoto to "Mula sa gallery",
 )
 
 private val Ru = mapOf(
@@ -5306,6 +5312,7 @@ private val Ru = mapOf(
     Copy.FeatureUnavailable to "Раздел временно недоступен.",
     Copy.LiveStickerSentLine to "отправил(а) стикер {to}",
     Copy.YouHandle to "@you_{wordmark}",
+    Copy.CreateBackgroundPhoto to "Из галереи",
 )
 
 private val Ur = mapOf(
@@ -5361,6 +5368,7 @@ private val Ur = mapOf(
     Copy.LiveMusicLoop to "لوپ",
     Copy.LiveMusicVolume to "آواز",
     Copy.LiveMusicFailed to "یہ فائل نہیں چل سکی",
+    Copy.CreateBackgroundPhoto to "گیلری سے",
 )
 
 private val Hi = mapOf(
@@ -5416,6 +5424,7 @@ private val Hi = mapOf(
     Copy.LiveMusicLoop to "लूप",
     Copy.LiveMusicVolume to "आवाज़",
     Copy.LiveMusicFailed to "यह फ़ाइल नहीं चल सकी",
+    Copy.CreateBackgroundPhoto to "गैलरी से",
 )
 
 private val Fr = mapOf(
@@ -5474,6 +5483,7 @@ private val Fr = mapOf(
     Copy.LiveMusicLoop to "Boucle",
     Copy.LiveMusicVolume to "Volume",
     Copy.LiveMusicFailed to "Impossible de lire ce fichier",
+    Copy.CreateBackgroundPhoto to "Depuis la galerie",
 )
 
 private val Nl = mapOf(
@@ -5520,4 +5530,5 @@ private val Nl = mapOf(
     Copy.FeatureUnavailable to "Dit onderdeel is tijdelijk niet beschikbaar.",
     Copy.LiveStickerSentLine to "stuurde {to} een sticker",
     Copy.YouHandle to "@you_{wordmark}",
+    Copy.CreateBackgroundPhoto to "Uit de galerij",
 )

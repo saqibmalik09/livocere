@@ -3,6 +3,7 @@ package app.xani.feature.create
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -65,6 +66,8 @@ import app.xani.feature.call.LivePhase
 import app.xani.feature.call.LiveSession
 import app.xani.feature.call.LiveUi
 import app.xani.feature.call.LiveUserSheet
+import app.xani.core.media.PickedImage
+import app.xani.feature.call.LivePhotoBackdrop
 import app.xani.feature.call.LiveWash
 import app.xani.feature.call.rememberLiveHearts
 import app.xani.ui.vector.VShape
@@ -132,7 +135,10 @@ import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * UpdatedFigma live room. Camera is a stable sibling — timer/viewer ticks never
@@ -226,8 +232,24 @@ internal fun CreateLiveRoom(
         LiveSession.setLiveMusic(uri, liveMusicTitle(ctx, uri))
         musicSheet = true
     }
-    // Audio: the host's mid-broadcast background pick (premium tinted washes).
+    // Audio: the host's mid-broadcast background pick (washes + photo from device).
     var styleSheet by remember { mutableStateOf(false) }
+    var bgUploading by remember { mutableStateOf(false) }
+    val pickRoomBg = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        bgUploading = true
+        scope.launch {
+            val jpeg = withContext(Dispatchers.IO) {
+                val bmp = PickedImage.decodeUpright(ctx, uri, 1280) ?: return@withContext null
+                val bytes = PickedImage.encodeJpeg(bmp, 82)
+                bmp.recycle()
+                bytes
+            }
+            if (jpeg != null) LiveSession.setRoomBg(jpeg)
+            bgUploading = false
+            if (jpeg != null) styleSheet = false
+        }
+    }
     // Audio: the empty seat the host tapped — hold it or sweep the row. 0 = closed.
     var lockSeat by remember { mutableStateOf(0) }
     var stagePerson by remember { mutableStateOf<StageMemberData?>(null) }
@@ -325,6 +347,7 @@ internal fun CreateLiveRoom(
     val styledTint = if (config.isVideo) null else live?.let { l ->
         l.room.tint.takeIf { l.styled || !it.equals(hexOf(config.bannerTint), ignoreCase = true) }
     }?.let(LiveWash::parse)
+    val roomBg = if (config.isVideo) "" else live?.room?.bgUrl.orEmpty()
     Box(
         Modifier
             .fillMaxSize()
@@ -355,7 +378,8 @@ internal fun CreateLiveRoom(
                 )
             }
         } else if (!config.isVideo) {
-            // Audio: the wash alone; the seats draw in the column below.
+            // Audio: wallpaper the whole room (under seats and comments).
+            LivePhotoBackdrop(roomBg, Modifier.fillMaxSize())
         } else if (!inPk) {
             Box(Modifier.fillMaxSize().background(Color(0xFF0D0D12)), contentAlignment = Alignment.Center) {
                 CreateIco.Cam(Color.White.copy(alpha = 0.4f), rdp(40), off = true)
@@ -376,7 +400,7 @@ internal fun CreateLiveRoom(
         // Figma HUD theming: audio rooms sit on the light lavender wash, video
         // on camera. A repainted audio room sits on the dark tinted wash, so
         // its chrome uses the dark (video) variants.
-        val light = !config.isVideo && styledTint == null
+        val light = !config.isVideo && styledTint == null && roomBg.isEmpty()
         val pill = if (light) Color.White.copy(alpha = 0.72f) else CreateTokens.LivePill
         val pillBorder = if (light) CreateTokens.LiveBorder else Color.White.copy(alpha = 0.14f)
         val ink = if (light) CreateTokens.LiveInk else Color.White
@@ -919,9 +943,9 @@ internal fun CreateLiveRoom(
             )
         }
 
-        // Audio background: the twelve premium washes, each swatch drawn as
-        // the gradient it would paint. A pick repaints this room for everyone
-        // in it and the Live tab's card follows on the directory frame.
+        // Audio background: a photo from the device, or the twelve premium
+        // washes. A pick repaints this room for everyone in it and the Live
+        // tab's card follows on the directory frame.
         if (styleSheet) {
             LiveSheet(onClose = { styleSheet = false }, background = SolidColor(Color(0xFF17112B))) { _ ->
                 Column(
@@ -930,12 +954,46 @@ internal fun CreateLiveRoom(
                 ) {
                     XaniText(copy.t(Copy.CreateBackground), Type.LabelBold, color = Color.White, fontSizeOverride = 16f)
                     val current = live?.room?.tint.orEmpty()
+                    val currentBg = live?.room?.bgUrl.orEmpty()
                     Column(Modifier.padding(top = rdp(16)), verticalArrangement = Arrangement.spacedBy(rdp(10))) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(rdp(52))
+                                .clip(RoundedCornerShape(rdp(12)))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .border(
+                                    if (currentBg.isNotEmpty()) rdp(2) else rdp(1),
+                                    if (currentBg.isNotEmpty()) Color.White else Color.White.copy(alpha = 0.14f),
+                                    RoundedCornerShape(rdp(12)),
+                                )
+                                .pressable(enabled = !bgUploading, pressedScale = 0.97f) {
+                                    pickRoomBg.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                }
+                                .padding(horizontal = rdp(12)),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+                        ) {
+                            if (currentBg.isNotEmpty()) {
+                                LivePhotoBackdrop(
+                                    currentBg,
+                                    Modifier.size(rdp(36)).clip(RoundedCornerShape(rdp(8))),
+                                )
+                            } else {
+                                CreateIco.Photo(Color.White, rdp(20))
+                            }
+                            XaniText(
+                                if (bgUploading) "…" else copy.t(Copy.CreateBackgroundPhoto),
+                                Type.LabelBold,
+                                color = Color.White,
+                                fontSizeOverride = 13f,
+                            )
+                        }
                         LiveWash.Palette.chunked(4).forEach { row ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(rdp(10))) {
                                 row.forEach { argb ->
                                     val hex = hexOf(argb)
-                                    val on = current.equals(hex, ignoreCase = true)
+                                    val on = currentBg.isEmpty() && current.equals(hex, ignoreCase = true)
                                     Box(
                                         Modifier
                                             .weight(1f)

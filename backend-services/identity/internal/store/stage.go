@@ -51,10 +51,10 @@ func (s *Store) SetLiveRoomLocks(ctx context.Context, id int64, mask int64) erro
 }
 
 // SetLiveRoomTint persists a mid-broadcast banner repaint so a restart
-// restores the colour the host picked, not the one they started with.
-func (s *Store) SetLiveRoomTint(ctx context.Context, id int64, tint string) error {
+// restores the colour and photo the host picked, not the ones they started with.
+func (s *Store) SetLiveRoomTint(ctx context.Context, id int64, tint, bgURL string) error {
 	_, err := s.pool.Exec(ctx,
-		`UPDATE live_rooms SET tint = $2 WHERE id = $1 AND ended_at IS NULL`,
-		id, tint)
+		`UPDATE live_rooms SET tint = $2, bg_url = $3 WHERE id = $1 AND ended_at IS NULL`,
+		id, tint, bgURL)
 	return err
 }

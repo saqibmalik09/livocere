@@ -45,6 +45,8 @@ data class PersonData(
     val liveRoomId: Long = 0L,
     /** video | audio; empty when [liveRoomId] is 0. */
     val liveKind: String = "",
+    /** Broadcast title; empty when [liveRoomId] is 0 or the host set none. */
+    val liveTitle: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = PersonData(
@@ -71,6 +73,7 @@ data class PersonData(
             roleTitles = json.strings("role_titles"),
             liveRoomId = json.id("live_room_id"),
             liveKind = json.str("live_kind"),
+            liveTitle = json.str("live_title"),
         )
     }
 }

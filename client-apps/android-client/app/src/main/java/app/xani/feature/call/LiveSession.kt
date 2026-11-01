@@ -739,8 +739,15 @@ object LiveSession {
                     // the listing card all move from this one frame.
                     "live_style" -> if (data.id("room_id") == roomId) {
                         val tint = data.str("tint")
-                        if (tint.isNotEmpty()) {
-                            update { it.copy(room = it.room.copy(tint = tint), styled = true) }
+                        val hasBg = data.has("bg_url")
+                        val bg = data.str("bg_url")
+                        if (tint.isNotEmpty() || hasBg) {
+                            update {
+                                var room = it.room
+                                if (tint.isNotEmpty()) room = room.copy(tint = tint)
+                                if (hasBg) room = room.copy(bgUrl = bg)
+                                it.copy(room = room, styled = true)
+                            }
                         }
                     }
                     "live_stage" -> {
@@ -1056,20 +1063,56 @@ object LiveSession {
     /**
      * Host picks a new background colour mid-broadcast. Optimistic: the
      * host's own wash moves on the tap; the server's `live_style` frame
-     * carries it to every viewer and the Live tab. A refusal rolls the
-     * host's wash back so they see the pick did not land.
+     * carries it to every viewer and the Live tab. A colour pick clears a
+     * photo backdrop so the wash is what everyone sees. A refusal rolls
+     * the host's look back so they see the pick did not land.
      */
     fun setStyle(tint: String) {
         val ui = _state.value ?: return
         if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over || tint.isEmpty()) return
-        val before = ui.room.tint to ui.styled
-        update { it.copy(room = it.room.copy(tint = tint), styled = true) }
+        val beforeTint = ui.room.tint
+        val beforeBg = ui.room.bgUrl
+        val beforeStyled = ui.styled
+        update { it.copy(room = it.room.copy(tint = tint, bgUrl = ""), styled = true) }
         val mine = session
         scope.launch {
             val r = Xani.calls.liveStyle(ui.roomId, tint)
             if (mine != session) return@launch
             if (r.value == null) {
-                update { it.copy(room = it.room.copy(tint = before.first), styled = before.second) }
+                update { it.copy(room = it.room.copy(tint = beforeTint, bgUrl = beforeBg), styled = beforeStyled) }
+            }
+        }
+    }
+
+    /**
+     * Host (audio): JPEG already compressed on a worker, uploaded then set as
+     * the room backdrop. Optimistic once the key lands; the live_style frame
+     * paints every other device. A refusal rolls this host back.
+     */
+    fun setRoomBg(jpeg: ByteArray) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.roomId == 0L || ui.over || ui.room.kind != "audio") return
+        if (jpeg.isEmpty()) return
+        val mine = session
+        val roomId = ui.roomId
+        scope.launch {
+            var up = Xani.calls.liveBg(jpeg)
+            if (!up.ok && up.isTransport) up = Xani.calls.liveBg(jpeg)
+            if (mine != session) return@launch
+            val key = up.value
+            if (!up.ok || key.isNullOrEmpty()) {
+                _notices.tryEmit(LiveNotice(up.code.ifBlank { "failed" }, up.message))
+                return@launch
+            }
+            val cur = _state.value ?: return@launch
+            val beforeBg = cur.room.bgUrl
+            val beforeStyled = cur.styled
+            update { it.copy(room = it.room.copy(bgUrl = key), styled = true) }
+            val r = Xani.calls.liveStyle(roomId, bgUrl = key)
+            if (mine != session) return@launch
+            if (r.value == null) {
+                update { it.copy(room = it.room.copy(bgUrl = beforeBg), styled = beforeStyled) }
+                _notices.tryEmit(LiveNotice(r.code.ifBlank { "failed" }, r.message))
             }
         }
     }

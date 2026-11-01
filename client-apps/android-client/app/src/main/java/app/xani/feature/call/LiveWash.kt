@@ -1,9 +1,17 @@
 package app.xani.feature.call
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.layout.ContentScale
+import app.xani.core.media.RemoteImage
+import app.xani.core.net.MediaConfig
 
 /**
  * The live room's tinted backdrop — one recipe for every surface that paints
@@ -53,4 +61,26 @@ object LiveWash {
         start = Offset.Zero,
         end = Offset(width, height),
     )
+}
+
+/**
+ * Audio-room photo the host picked from their device. Sits on top of the
+ * wash so a slow load still has colour; a light ink veil keeps white HUD
+ * readable on a bright picture. Empty [bgUrl] draws nothing.
+ */
+@Composable
+fun LivePhotoBackdrop(bgUrl: String, modifier: Modifier = Modifier) {
+    if (bgUrl.isEmpty()) return
+    val url = if (bgUrl.startsWith("http")) bgUrl else MediaConfig.url(bgUrl)
+    if (url.isEmpty()) return
+    Box(modifier) {
+        RemoteImage(
+            url = url,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+            maxEdge = 1280,
+            fallback = Color.Transparent,
+        )
+        Box(Modifier.fillMaxSize().background(LiveWash.Ink.copy(alpha = 0.28f)))
+    }
 }

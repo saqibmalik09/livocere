@@ -188,7 +188,7 @@ fun PersonProfileScreen(
             }
         }
     }
-    val liveNow = canLive && liveRoomId > 0L
+    val liveNow = canLive && liveRoomId > 0L && userId != ProfileStore.currentUserId
 
     Box(
         Modifier
@@ -247,7 +247,9 @@ fun PersonProfileScreen(
                                         indication = null,
                                         interactionSource = remember { MutableInteractionSource() },
                                         onLongClick = { pictureOpen = true },
-                                        onClick = { pictureOpen = true },
+                                        onClick = {
+                                            if (liveNow) PushRouter.requestLive(liveRoomId) else pictureOpen = true
+                                        },
                                     ),
                                 )
                             }
@@ -259,7 +261,9 @@ fun PersonProfileScreen(
                             }
                             if (liveNow) {
                                 PersonLiveBadge(
-                                    label = copy.t(Copy.LiveBadge),
+                                    label = copy.t(
+                                        if (person?.liveKind == "audio") Copy.LivePartyBadge else Copy.LiveBadge,
+                                    ),
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .offset(y = rdp(6))
@@ -297,6 +301,36 @@ fun PersonProfileScreen(
                             modifier = Modifier.padding(top = rdp(4)),
                         )
                         RoleTitlesMark(person?.roleTitles.orEmpty(), dark = false)
+
+                        if (liveNow) {
+                            val liveTitle = person?.liveTitle.orEmpty().ifBlank { copy.t(Copy.LiveNow) }
+                            val liveLabel = copy.t(
+                                if (person?.liveKind == "audio") Copy.LivePartyBadge else Copy.LiveBadge,
+                            )
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = rdp(10))
+                                    .clip(RoundedCornerShape(rdp(12)))
+                                    .background(Color(0x1FEC4899))
+                                    .border(rdp(1), Color(0x73EC4899), RoundedCornerShape(rdp(12)))
+                                    .pressable(pressedScale = 0.98f, onClick = { PushRouter.requestLive(liveRoomId) })
+                                    .padding(horizontal = rdp(12), vertical = rdp(8)),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+                            ) {
+                                PersonLiveBadge(label = liveLabel, onClick = { PushRouter.requestLive(liveRoomId) })
+                                XaniText(
+                                    liveTitle,
+                                    Type.LabelBold,
+                                    color = ProfileTokens.Text,
+                                    fontSizeOverride = 13f,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
 
                         Row(
                             Modifier
@@ -557,6 +591,27 @@ private fun PicturePane(person: PersonData?, onClose: () -> Unit) {
                 modifier = Modifier.padding(top = rdp(18)),
             )
         }
+    }
+}
+
+/** LIVE pill on another person's avatar / watch-live row. Tap opens the room. */
+@Composable
+private fun PersonLiveBadge(
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier
+            .clip(RoundedCornerShape(rdp(8)))
+            .background(Color(0xFFEC4899))
+            .pressable(pressedScale = 0.96f, onClick = onClick)
+            .padding(horizontal = rdp(8), vertical = rdp(3)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(rdp(4)),
+    ) {
+        Box(Modifier.size(rdp(5)).clip(CircleShape).background(Color.White))
+        XaniText(label, Type.LabelBold, color = Color.White, fontSizeOverride = 9f)
     }
 }
 

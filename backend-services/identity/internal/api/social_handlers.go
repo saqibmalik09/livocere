@@ -28,27 +28,31 @@ func (h *handlers) userGet(w http.ResponseWriter, r *http.Request, p principal) 
 	if r.URL.Query().Get("visit") == "1" {
 		h.profile.Visit(r.Context(), p.UserID, id)
 	}
-	if roomID, kind := personLive(h.live, p.UserID, id, view.FollowsYou); roomID != "" {
-		view.LiveRoomID, view.LiveKind = roomID, kind
+	if roomID, kind, title := personLive(h.live, p.UserID, id, view.FollowsYou); roomID != "" {
+		view.LiveRoomID, view.LiveKind, view.LiveTitle = roomID, kind, title
 	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"user": view})
 }
 
 // personLive is the in-memory open room for this host, if the caller may
 // see it. No extra DB: friends-only uses FollowsYou already on the view.
-// Unknown / away / not live → empty (fail closed; the profile draws nothing).
-func personLive(live *broadcast.Service, viewer, host int64, followsYou bool) (id, kind string) {
-	if live == nil || host == 0 {
-		return "", ""
+// The host's own profile never carries a room (they are already in it).
+// Unknown / away / private / not live → empty (fail closed).
+func personLive(live *broadcast.Service, viewer, host int64, followsYou bool) (id, kind, title string) {
+	if live == nil || host == 0 || viewer == host {
+		return "", "", ""
 	}
 	room, ok := live.HostLive(host)
 	if !ok || !room.Live {
-		return "", ""
+		return "", "", ""
 	}
-	if room.Audience == broadcast.AudienceFriends && !followsYou && viewer != host {
-		return "", ""
+	if room.Audience == broadcast.AudiencePrivate {
+		return "", "", ""
 	}
-	return room.ID, room.Kind
+	if room.Audience == broadcast.AudienceFriends && !followsYou {
+		return "", "", ""
+	}
+	return room.ID, room.Kind, room.Title
 }
 
 // profileVisits pages who opened the caller's profile this month, latest first.

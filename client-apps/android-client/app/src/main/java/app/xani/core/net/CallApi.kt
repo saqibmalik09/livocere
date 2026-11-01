@@ -141,6 +141,8 @@ data class LiveRoomData(
     val coverUrl: String = "",
     /** #RRGGBB chosen at go-live; the listing card gradient when there is no cover. */
     val tint: String = "",
+    /** Audio-room photo backdrop the host picked from their device; empty = wash. */
+    val bgUrl: String = "",
     /** Server clock, epoch ms. */
     val startedAtMs: Long = 0L,
     /** Server-computed seconds live at the time of this snapshot. */
@@ -169,6 +171,7 @@ data class LiveRoomData(
             id = json.id("id"), hostId = json.id("host_id"), kind = json.str("kind", "video"),
             title = json.str("title"), viewers = json.long("viewers"), live = json.bool("live", true),
             host = LiveHostData.from(json.obj("host")), coverUrl = json.str("cover_url"), tint = json.str("tint"),
+            bgUrl = json.str("bg_url"),
             startedAtMs = json.long("started_at_ms"), durationSeconds = json.long("duration_seconds"),
             peakViewers = json.long("peak_viewers"), guests = json.int("guests"),
             audience = json.str("audience", "public"), locked = json.bool("locked"),
@@ -826,6 +829,13 @@ class CallApi internal constructor(private val api: ApiClient) {
     suspend fun liveCover(jpeg: ByteArray): ApiResponse<String> =
         api.putBytes("/v1/live/cover", bytes = jpeg, contentType = "image/jpeg") { it.str("cover_url") }
 
+    /**
+     * Uploads an audio-room photo backdrop (raw JPEG, already compressed).
+     * Returns the storage key to pass as `bgUrl` in [liveStyle].
+     */
+    suspend fun liveBg(jpeg: ByteArray): ApiResponse<String> =
+        api.putBytes("/v1/live/bg", bytes = jpeg, contentType = "image/jpeg") { it.str("bg_url") }
+
     suspend fun liveStart(
         kind: String,
         title: String,
@@ -869,12 +879,16 @@ class CallApi internal constructor(private val api: ApiClient) {
         }
 
     /**
-     * Host repaints the room's banner colour mid-broadcast. The server fans a
-     * `live_style` frame to the room and refreshes the Live tab's card — one
-     * pick moves every surface.
+     * Host repaints the room mid-broadcast: a palette colour and/or a photo
+     * key from [liveBg]. The server fans a `live_style` frame to the room —
+     * one pick moves every surface. A colour without `bgUrl` clears a photo.
      */
-    suspend fun liveStyle(roomId: Long, tint: String): ApiResponse<Unit> =
-        api.post("/v1/live/rooms/$roomId/style", jsonOf("tint" to tint), authenticated = true) { }
+    suspend fun liveStyle(roomId: Long, tint: String = "", bgUrl: String? = null): ApiResponse<Unit> =
+        api.post(
+            "/v1/live/rooms/$roomId/style",
+            jsonOf("tint" to tint.takeIf { it.isNotEmpty() }, "bg_url" to bgUrl),
+            authenticated = true,
+        ) { }
 
     // ─── stage: co-hosts (video) and seats (audio) ───────────────────────────
 

@@ -407,6 +407,36 @@ func (t Tools) ProcessLiveCover(ctx context.Context, src, work string, p Probe) 
 	return Output{Name: "c", Path: path, Mime: "image/jpeg", Width: w, Height: h}, nil
 }
 
+// LiveBgEdge is the longest side of an audio-room photo backdrop. A phone
+// screen is under that; anything larger is bytes every viewer pays for.
+const LiveBgEdge = 1280
+
+// ProcessLiveBg makes the stored audio-room backdrop: longest side capped,
+// never cropped (the device paints Cover), never upscaled, metadata stripped
+// so a photo from the camera roll does not leak GPS onto every viewer.
+func (t Tools) ProcessLiveBg(ctx context.Context, src, work string, p Probe) (Output, error) {
+	if p.Width <= 0 || p.Height <= 0 {
+		return Output{}, fmt.Errorf("background has no dimensions")
+	}
+	w, h := p.Width, p.Height
+	if long := max(w, h); long > LiveBgEdge {
+		scale := float64(LiveBgEdge) / float64(long)
+		w = max(2, int32(float64(w)*scale)) &^ 1
+		h = max(2, int32(float64(h)*scale)) &^ 1
+	}
+	path := filepath.Join(work, "b.jpg")
+	if err := t.run(ctx, []string{
+		"-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+		"-i", src, "-frames:v", "1",
+		"-vf", fmt.Sprintf("scale=%d:%d:flags=lanczos", w, h),
+		"-q:v", "4", "-pix_fmt", "yuvj420p", "-map_metadata", "-1",
+		path,
+	}, time.Minute); err != nil {
+		return Output{}, err
+	}
+	return Output{Name: "b", Path: path, Mime: "image/jpeg", Width: w, Height: h}, nil
+}
+
 // ChatImageEdge bounds a picture sent in a chat. A phone screen is under 1600
 // px on its long side; anything larger is bytes the receiver pays for and
 // never sees.

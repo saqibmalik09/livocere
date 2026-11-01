@@ -61,6 +61,7 @@ import app.xani.feature.call.LivePhase
 import app.xani.feature.call.LiveRole
 import app.xani.feature.call.LiveSession
 import app.xani.feature.call.LiveUserSheet
+import app.xani.feature.call.LivePhotoBackdrop
 import app.xani.feature.call.LiveWash
 import app.xani.feature.call.SeatLockSheet
 import app.xani.feature.inbox.InboxController
@@ -321,6 +322,8 @@ internal fun LiveViewerScreen(
     // mid-broadcast (live_style), this backdrop moves the moment the frame
     // lands, not on the next listing refresh.
     val color = LiveWash.parse(session?.room?.tint.orEmpty()) ?: Color(stream.color)
+    val roomBg = session?.room?.bgUrl.orEmpty()
+    val photoWall = audioRoom && roomBg.isNotEmpty()
     Box(
         Modifier
             .fillMaxSize()
@@ -342,7 +345,11 @@ internal fun LiveViewerScreen(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            XaniText(stream.initials, Type.Wordmark, color = Color.White.copy(alpha = 0.14f), fontSizeOverride = 88f)
+            if (photoWall) {
+                LivePhotoBackdrop(roomBg, Modifier.fillMaxSize())
+            } else {
+                XaniText(stream.initials, Type.Wordmark, color = Color.White.copy(alpha = 0.14f), fontSizeOverride = 88f)
+            }
             // Under the video: the live's card picture, or the host's face.
             // The first frame is a network round trip or three away (join,
             // SFU connect, keyframe) — a second or more on a slow link — and a

@@ -412,9 +412,11 @@ func (h *handlers) liveEnd(w http.ResponseWriter, r *http.Request, p principal) 
 	httpx.WriteJSON(w, http.StatusOK, "Live ended.", map[string]any{"summary": sum})
 }
 
-// liveStyle: the host repaints the room's banner colour mid-broadcast.
-// Body: {"tint": "#RRGGBB"}. The room's wash, every viewer's backdrop and
-// the Live tab's card all follow from the one live_style frame.
+// liveStyle: the host repaints the room mid-broadcast.
+// Body: {"tint": "#RRGGBB", "bg_url": "lb/…"} — colour, photo key, or both.
+// A colour without bg_url clears a photo so the wash shows. The room's
+// wash, every viewer's backdrop and the Live tab's card all follow from
+// the one live_style frame.
 func (h *handlers) liveStyle(w http.ResponseWriter, r *http.Request, p principal) {
 	id, err := pathID(r)
 	if err != nil {
@@ -422,17 +424,51 @@ func (h *handlers) liveStyle(w http.ResponseWriter, r *http.Request, p principal
 		return
 	}
 	var req struct {
-		Tint string `json:"tint"`
+		Tint  string  `json:"tint"`
+		BgURL *string `json:"bg_url"`
 	}
 	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	if err := h.live.SetStyle(r.Context(), p.UserID, id, req.Tint); err != nil {
+	if err := h.live.SetStyle(r.Context(), p.UserID, id, req.Tint, req.BgURL); err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, "Background updated.", nil)
+}
+
+// liveBg: raw image bytes (image/* Content-Type) → {"bg_url": key}.
+// The key goes into liveStyle as bg_url and onto every device in the audio room.
+func (h *handlers) liveBg(w http.ResponseWriter, r *http.Request, p principal) {
+	if h.bgs == nil {
+		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "bg_unavailable", "Background pictures are unavailable right now."))
+		return
+	}
+	if r.ContentLength == 0 {
+		httpx.WriteError(w, httpx.E(http.StatusLengthRequired, "length_required", "Picture length is missing."))
+		return
+	}
+	if r.ContentLength > h.bgs.MaxBytes() {
+		httpx.WriteError(w, httpx.E(http.StatusRequestEntityTooLarge, "image_too_large", "That picture is too large."))
+		return
+	}
+	mime := r.Header.Get("Content-Type")
+	if !strings.HasPrefix(mime, "image/") {
+		httpx.WriteError(w, httpx.E(http.StatusUnsupportedMediaType, "invalid_image", "Send the picture as raw image bytes with an image Content-Type."))
+		return
+	}
+	rc := http.NewResponseController(w)
+	deadline := time.Now().Add(avatarReadWindow)
+	_ = rc.SetReadDeadline(deadline)
+	_ = rc.SetWriteDeadline(deadline)
+	body := http.MaxBytesReader(w, r.Body, h.bgs.MaxBytes()+1)
+	key, err := h.bgs.Put(r.Context(), p.UserID, mime, body)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Background saved.", map[string]any{"bg_url": key})
 }
 
 // liveGuest: host invites a viewer to publish. Body: {"user_id"}.

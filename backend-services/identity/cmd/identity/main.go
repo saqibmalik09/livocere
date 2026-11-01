@@ -27,10 +27,9 @@ import (
 	"xani.dev/identity/internal/call"
 	"xani.dev/identity/internal/chat"
 	"xani.dev/identity/internal/commission"
-	"xani.dev/identity/internal/creator"
-	"xani.dev/identity/internal/paidcontact"
 	"xani.dev/identity/internal/config"
 	"xani.dev/identity/internal/contacts"
+	"xani.dev/identity/internal/creator"
 	"xani.dev/identity/internal/face"
 	"xani.dev/identity/internal/games"
 	"xani.dev/identity/internal/gifting"
@@ -42,6 +41,7 @@ import (
 	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/migrations"
 	"xani.dev/identity/internal/notify"
+	"xani.dev/identity/internal/paidcontact"
 	"xani.dev/identity/internal/profile"
 	"xani.dev/identity/internal/push"
 	"xani.dev/identity/internal/refdata"
@@ -261,6 +261,12 @@ func serve() error {
 		slog.Error("media: live covers disabled", "err", err)
 		covers = nil
 	}
+	// Audio-room photo backdrops ride the same pipeline under `lb/`.
+	bgs, err := media.NewLiveBgs(media.AvatarConfig{Blob: objects, Tools: tools, WorkDir: cfg.Media.WorkDir})
+	if err != nil {
+		slog.Error("media: live backgrounds disabled", "err", err)
+		bgs = nil
+	}
 	giftAssets, err := media.NewGiftAssets(objects, cfg.Media.WorkDir, 0)
 	if err != nil {
 		slog.Error("media: gift assets disabled", "err", err)
@@ -460,7 +466,7 @@ func serve() error {
 		Addr: cfg.Addr,
 		Handler: api.New(api.Deps{
 			Auth: svc, Settings: cache, Profiles: profiles, Media: mediaSvc, Chat: chatSvc,
-			Games: gamesSvc, Calls: callSvc, Live: liveSvc, Stories: storySvc, LiveCovers: covers, GiftAssets: giftAssets,
+			Games: gamesSvc, Calls: callSvc, Live: liveSvc, Stories: storySvc, LiveCovers: covers, LiveBgs: bgs, GiftAssets: giftAssets,
 			Store: st, IDs: ids.Next, Hub: hub, MediaBase: cfg.Media.PublicBase, WebBase: cfg.WebBase, Levels: levelSvc,
 			Push:           pushes,
 			Roles:          rolesSvc,

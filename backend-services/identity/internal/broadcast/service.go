@@ -257,6 +257,7 @@ type room struct {
 	clientID string // the host's go-live idempotency key
 	coverURL string
 	tint     string
+	bgURL    string // audio-room photo backdrop; empty = wash. Under pmu.
 	audience string // AudiencePublic | AudienceFriends | AudiencePrivate
 	passHash string // bcrypt; set only for a private room
 	hostInfo HostBrief
@@ -463,20 +464,22 @@ func (r *room) hostBrief() HostBrief {
 
 // RoomView is a live room as clients list and join it.
 type RoomView struct {
-	ID              string    `json:"id"`
-	HostID          string    `json:"host_id"`
-	Host            HostBrief `json:"host"`
-	Kind            string    `json:"kind"`
-	Title           string    `json:"title"`
-	CoverURL        string    `json:"cover_url,omitempty"`
-	Tint            string    `json:"tint,omitempty"`
-	StartedAt       string    `json:"started_at"`
-	StartedAtMs     int64     `json:"started_at_ms"`
-	DurationSeconds int64     `json:"duration_seconds"`
-	Viewers         int64     `json:"viewers"`
-	PeakViewers     int64     `json:"peak_viewers"`
-	Guests          int       `json:"guests"`
-	Live            bool      `json:"live"`
+	ID       string    `json:"id"`
+	HostID   string    `json:"host_id"`
+	Host     HostBrief `json:"host"`
+	Kind     string    `json:"kind"`
+	Title    string    `json:"title"`
+	CoverURL string    `json:"cover_url,omitempty"`
+	Tint     string    `json:"tint,omitempty"`
+	// BgURL: audio-room photo backdrop; empty means the tinted wash.
+	BgURL           string `json:"bg_url,omitempty"`
+	StartedAt       string `json:"started_at"`
+	StartedAtMs     int64  `json:"started_at_ms"`
+	DurationSeconds int64  `json:"duration_seconds"`
+	Viewers         int64  `json:"viewers"`
+	PeakViewers     int64  `json:"peak_viewers"`
+	Guests          int    `json:"guests"`
+	Live            bool   `json:"live"`
 	// Audience: public | friends | private. Friends rooms are listed only to
 	// the people the host follows; the door checks the same thing.
 	Audience string `json:"audience"`
@@ -1599,6 +1602,7 @@ func (s *Service) reload(ctx context.Context) {
 	s.mu.Lock()
 	for _, lr := range rows {
 		r := newRoom(lr.ID, lr.HostID, lr.Kind, lr.Title, lr.StartedAt, lr.CoverURL, lr.Tint, briefs[lr.HostID])
+		r.bgURL = lr.BgURL
 		if _, dup := s.byHost[lr.HostID]; dup {
 			// Two open rows for one host can only be a crash between close
 			// steps; keep the newest (rows are newest first) and finalise the rest.
@@ -2069,12 +2073,12 @@ func (s *Service) view(r *room) RoomView {
 	r.pmu.Lock()
 	guests := len(r.guests)
 	seats, req := r.seats, r.stageReq
-	// Tint under the lock too: SetStyle repaints it mid-broadcast.
-	cover, tint := r.coverURL, r.tint
+	// Tint and photo backdrop under the lock too: SetStyle repaints them mid-broadcast.
+	cover, tint, bg := r.coverURL, r.tint, r.bgURL
 	r.pmu.Unlock()
 	return RoomView{
 		ID: id64(r.id), HostID: id64(r.host), Host: r.hostBrief(), Kind: r.kind, Title: r.title,
-		CoverURL: cover, Tint: tint,
+		CoverURL: cover, Tint: tint, BgURL: bg,
 		StartedAt: r.started.UTC().Format(time.RFC3339Nano), StartedAtMs: r.started.UnixMilli(),
 		DurationSeconds: int64(time.Since(r.started) / time.Second),
 		Viewers:         r.viewers.Load(), PeakViewers: r.peak.Load(), Guests: guests, Live: !r.ended.Load(),
@@ -2084,13 +2088,12 @@ func (s *Service) view(r *room) RoomView {
 	}
 }
 
-// SetStyle repaints the room's banner tint mid-broadcast. One pick moves
-// every surface together: the room stream gets a live_style frame (the
-// audio room's wash and every viewer's backdrop), and the Live tab's card
-// follows through the directory. The palette is client-side; the server
-// only holds the invariant that a tint is a real colour — sanitizeTint
-// refuses anything else, so a hostile value can never reach a renderer.
-func (s *Service) SetStyle(ctx context.Context, host, roomID int64, tint string) error {
+// SetStyle repaints the room mid-broadcast. A colour pick keeps the existing
+// wash palette; a photo key (audio rooms only) is a backdrop this host
+// uploaded (PUT /v1/live/bg). One live_style frame moves every viewer and
+// the Live tab. A colour pick without bg clears a photo so the wash shows.
+// sanitizeTint / OwnsLiveBg refuse anything a renderer must not paint.
+func (s *Service) SetStyle(ctx context.Context, host, roomID int64, tint string, bg *string) error {
 	r := s.get(roomID)
 	if r == nil || r.ended.Load() {
 		return errGone()
@@ -2098,28 +2101,49 @@ func (s *Service) SetStyle(ctx context.Context, host, roomID int64, tint string)
 	if r.host != host {
 		return httpx.E(http.StatusForbidden, "not_host", "Only the host can change the background.")
 	}
-	t := sanitizeTint(tint)
-	if t == "" {
-		return httpx.E(http.StatusBadRequest, "invalid_tint", "Pick a colour.")
+	t := ""
+	if strings.TrimSpace(tint) != "" {
+		t = sanitizeTint(tint)
+		if t == "" {
+			return httpx.E(http.StatusBadRequest, "invalid_tint", "Pick a colour.")
+		}
+	}
+	bgKey := ""
+	setBg := bg != nil
+	if setBg {
+		if r.kind != "audio" {
+			return httpx.E(http.StatusBadRequest, "not_audio", "A photo background is only for audio rooms.")
+		}
+		bgKey = strings.TrimSpace(*bg)
+		if bgKey != "" && !media.OwnsLiveBg(host, bgKey) {
+			return httpx.E(http.StatusBadRequest, "invalid_bg", "Pick the picture again.")
+		}
+	}
+	if t == "" && !setBg {
+		return httpx.E(http.StatusBadRequest, "invalid_style", "Pick a colour or a picture.")
 	}
 	r.pmu.Lock()
-	changed := r.tint != t
-	r.tint = t
-	r.pmu.Unlock()
-	if !changed {
-		return nil // the same swatch tapped twice repaints nothing
+	if t != "" {
+		r.tint = t
 	}
+	if setBg {
+		r.bgURL = bgKey
+	} else if t != "" {
+		r.bgURL = ""
+	}
+	tintOut, bgOut := r.tint, r.bgURL
+	r.pmu.Unlock()
 	// Persist off the caller's path: a DB blip never blocks the repaint the
 	// room already saw — a restart restores the previous look at worst.
 	go func() {
 		wctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		if err := s.st.SetLiveRoomTint(wctx, r.id, t); err != nil {
-			slog.Warn("live: tint write", "room", r.id, "err", err)
+		if err := s.st.SetLiveRoomTint(wctx, r.id, tintOut, bgOut); err != nil {
+			slog.Warn("live: style write", "room", r.id, "err", err)
 		}
 	}()
 	s.hub.PublishRoom(r.id, live.Event{Kind: KindStyle, Rev: time.Now().UnixMilli(), Data: map[string]any{
-		"room_id": id64(r.id), "tint": t,
+		"room_id": id64(r.id), "tint": tintOut, "bg_url": bgOut,
 	}})
 	s.directory("upsert", s.view(r))
 	return nil
