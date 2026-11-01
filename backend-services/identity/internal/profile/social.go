@@ -52,6 +52,12 @@ type PersonView struct {
 	// RoleTitles: live membership titles (Host, Agency, …), newest first.
 	// Filled only on the single-profile read, never on list rows.
 	RoleTitles []string `json:"role_titles,omitempty"`
+	// LiveRoomID / LiveKind: the host's open room, only on GET /v1/users/{id}.
+	// Empty when they are not live, the host is away, or the caller may not
+	// see the room (friends-only and the host does not follow them). List
+	// rows never set these, so search / followers stay one payload.
+	LiveRoomID string `json:"live_room_id,omitempty"`
+	LiveKind   string `json:"live_kind,omitempty"`
 }
 
 // FollowView is the ack for a follow toggle: the caller's and the target's

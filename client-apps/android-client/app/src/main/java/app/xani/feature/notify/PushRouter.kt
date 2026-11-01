@@ -39,6 +39,15 @@ object PushRouter {
     /** Live room the Home tab should open when its directory lists it. */
     val liveRequest = MutableStateFlow<Long?>(null)
 
+    /**
+     * In-app "watch this room": same path as a live push or share link —
+     * the shell closes a person overlay, lands on Home, and Home opens the room.
+     */
+    fun requestLive(roomId: Long) {
+        if (roomId <= 0L) return
+        _pending.value = PushRoute.Live(roomId)
+    }
+
     fun parse(get: (String) -> String?): PushRoute? {
         fun id(key: String): Long? = get(key)?.toLongOrNull()?.takeIf { it > 0L }
         return when (get(EXTRA_DEST)) {

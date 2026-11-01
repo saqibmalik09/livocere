@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"time"
 
+	"xani.dev/identity/internal/broadcast"
 	"xani.dev/identity/internal/live"
 	"xani.dev/pkg/httpx"
 )
@@ -27,7 +28,27 @@ func (h *handlers) userGet(w http.ResponseWriter, r *http.Request, p principal) 
 	if r.URL.Query().Get("visit") == "1" {
 		h.profile.Visit(r.Context(), p.UserID, id)
 	}
+	if roomID, kind := personLive(h.live, p.UserID, id, view.FollowsYou); roomID != "" {
+		view.LiveRoomID, view.LiveKind = roomID, kind
+	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"user": view})
+}
+
+// personLive is the in-memory open room for this host, if the caller may
+// see it. No extra DB: friends-only uses FollowsYou already on the view.
+// Unknown / away / not live → empty (fail closed; the profile draws nothing).
+func personLive(live *broadcast.Service, viewer, host int64, followsYou bool) (id, kind string) {
+	if live == nil || host == 0 {
+		return "", ""
+	}
+	room, ok := live.HostLive(host)
+	if !ok || !room.Live {
+		return "", ""
+	}
+	if room.Audience == broadcast.AudienceFriends && !followsYou && viewer != host {
+		return "", ""
+	}
+	return room.ID, room.Kind
 }
 
 // profileVisits pages who opened the caller's profile this month, latest first.

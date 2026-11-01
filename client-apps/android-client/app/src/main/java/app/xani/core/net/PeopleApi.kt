@@ -38,6 +38,13 @@ data class PersonData(
     val receivedCoins: Long = 0L,
     /** Live membership titles this person holds, as the profile header shows them. */
     val roleTitles: List<String> = emptyList(),
+    /**
+     * Open live this person is hosting; 0 if they are not live (or the caller
+     * may not see the room). Filled only on the single-profile read.
+     */
+    val liveRoomId: Long = 0L,
+    /** video | audio; empty when [liveRoomId] is 0. */
+    val liveKind: String = "",
 ) {
     companion object {
         fun from(json: JSONObject) = PersonData(
@@ -62,6 +69,8 @@ data class PersonData(
             sentCoins = json.long("sent_coins"),
             receivedCoins = json.long("received_coins"),
             roleTitles = json.strings("role_titles"),
+            liveRoomId = json.id("live_room_id"),
+            liveKind = json.str("live_kind"),
         )
     }
 }

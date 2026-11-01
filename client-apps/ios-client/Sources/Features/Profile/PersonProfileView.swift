@@ -164,7 +164,7 @@ struct PersonProfileView: View {
                     ) {
                         follows.set(userId, on: !isFollowing)
                     }
-                    actionPill(title: Copy.t(.profileMessage), filled: false, icon: "paperplane") {
+                    actionPill(title: Copy.t(.profileMessage), filled: true, fill: Color(rgb: 0x2563EB)) {
                         guard let p = person else { return }
                         InboxController.shared.requestChat(p)
                         PersonRouter.shared.clear()
@@ -192,8 +192,10 @@ struct PersonProfileView: View {
         return known >= 0 ? known : (person?.followers ?? 0)
     }
 
-    private func actionPill(title: String, filled: Bool, icon: String? = nil, action: @escaping () -> Void) -> some View {
-        let ink = filled ? Color.white : ProfileTokens.text
+    private func actionPill(title: String, filled: Bool, icon: String? = nil, fill: Color? = nil, action: @escaping () -> Void) -> some View {
+        let on = fill != nil || filled
+        let paint = fill ?? (filled ? ProfileTokens.accentDeep : ProfileTokens.bg2)
+        let ink = on ? Color.white : ProfileTokens.text
         return Button(action: action) {
             HStack(spacing: 6 * scale) {
                 if let icon {
@@ -204,8 +206,8 @@ struct PersonProfileView: View {
             .foregroundColor(ink)
             .frame(maxWidth: .infinity)
             .frame(height: 36 * scale)
-            .background(Capsule().fill(filled ? ProfileTokens.accentDeep : ProfileTokens.bg2))
-            .overlay(Capsule().stroke(filled ? .clear : ProfileTokens.borderStrong, lineWidth: 1 * scale))
+            .background(Capsule().fill(paint))
+            .overlay(Capsule().stroke(on ? .clear : ProfileTokens.borderStrong, lineWidth: 1 * scale))
         }
         .buttonStyle(PressScaleStyle())
     }

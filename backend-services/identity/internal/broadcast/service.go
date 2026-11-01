@@ -61,8 +61,8 @@ const (
 )
 
 const (
-	viewerTTL     = 75 * time.Second  // no heartbeat → not counted
-	hostGrace     = 180 * time.Second // no host heartbeat → host_lost
+	viewerTTL = 75 * time.Second  // no heartbeat → not counted
+	hostGrace = 180 * time.Second // no host heartbeat → host_lost
 	// hostQuiet: one missed host beat (they beat every 15 s). The picture has
 	// already frozen for everyone watching, so this is when the room is told
 	// it is the host's link that went, not theirs.
@@ -70,8 +70,8 @@ const (
 	// hostAway: three missed host beats. The room stays open for the host to
 	// come back, but a card nobody can watch leaves the listing now — a
 	// killed app must not sit "live" on the front page for three minutes.
-	hostAway = 45 * time.Second
-	watcherTTL    = 90 * time.Second  // directory subscription per list read
+	hostAway      = 45 * time.Second
+	watcherTTL    = 90 * time.Second // directory subscription per list read
 	sweepEvery    = 10 * time.Second
 	flushEvery    = 20 * time.Second
 	pushMinGap    = 2 * time.Second // per-room audience frames to the room
@@ -276,12 +276,12 @@ type room struct {
 	// the split — the host's 💎 counter. In memory only (re-seeded from the
 	// gift projections on reload); the persisted row keeps coins and count.
 	giftDiamonds atomic.Int64
-	quiet    atomic.Bool  // host missed a beat: the room is told the picture froze
-	hidden   atomic.Bool  // host away: out of the listing until the next beat
-	lastPush atomic.Int64 // unix ms, host frame
-	lastDir  atomic.Int64 // unix ms, directory frame
-	dirty    atomic.Bool
-	ended    atomic.Bool
+	quiet        atomic.Bool  // host missed a beat: the room is told the picture froze
+	hidden       atomic.Bool  // host away: out of the listing until the next beat
+	lastPush     atomic.Int64 // unix ms, host frame
+	lastDir      atomic.Int64 // unix ms, directory frame
+	dirty        atomic.Bool
+	ended        atomic.Bool
 
 	pmu     sync.Mutex
 	present map[int64]*presence
@@ -358,22 +358,22 @@ func New(d Deps) *Service {
 		st: d.Store, hub: d.Hub, ids: d.IDs, rooms: d.Rooms, cfg: d.Config, lt: d.Time,
 		open: make(map[int64]*room), byHost: make(map[int64]int64),
 		closeRetry: map[int64]*pendingClose{},
-		watchers:  make(map[int64]int64),
-		ghosts:    make(map[int64]struct{}),
-		passTries: httpx.NewRateLimiter(10, 5, 200_000),
-		chatTries: httpx.NewRateLimiter(30, 6, 200_000),
-		likeTries: httpx.NewRateLimiter(120, 20, 200_000),
-		gifts:     newGiftState(),
-		stickers:  &stickerState{},
-		wallets:   d.Wallets,
-		policy:    d.Policy,
-		mediaBase: strings.TrimRight(d.MediaBase, "/"),
-		levels:    d.Levels,
-		push:      d.Push,
-		rewards:   d.Rewards,
-		gifting:   d.Gifting,
-		pk:        newPkState(),
-		stop:      make(chan struct{}), stopped: make(chan struct{}),
+		watchers:   make(map[int64]int64),
+		ghosts:     make(map[int64]struct{}),
+		passTries:  httpx.NewRateLimiter(10, 5, 200_000),
+		chatTries:  httpx.NewRateLimiter(30, 6, 200_000),
+		likeTries:  httpx.NewRateLimiter(120, 20, 200_000),
+		gifts:      newGiftState(),
+		stickers:   &stickerState{},
+		wallets:    d.Wallets,
+		policy:     d.Policy,
+		mediaBase:  strings.TrimRight(d.MediaBase, "/"),
+		levels:     d.Levels,
+		push:       d.Push,
+		rewards:    d.Rewards,
+		gifting:    d.Gifting,
+		pk:         newPkState(),
+		stop:       make(chan struct{}), stopped: make(chan struct{}),
 	}
 }
 
@@ -856,9 +856,9 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 		})
 	}
 	return StartResult{
-		Room: StartRoom{RoomView: view, Replaced: replaced},
-		SFU:  call.RoomJoin{URL: url, Token: token, Room: r.name},
-		HLS:  s.hls(r),
+		Room:                  StartRoom{RoomView: view, Replaced: replaced},
+		SFU:                   call.RoomJoin{URL: url, Token: token, Room: r.name},
+		HLS:                   s.hls(r),
 		ReconnectGraceSeconds: int(hostGrace / time.Second),
 		HeartbeatSeconds:      15,
 		Stage:                 s.stageView(ctx, r),
@@ -878,9 +878,9 @@ func (s *Service) resumeStart(ctx context.Context, r *room) (StartResult, error)
 	s.lt.Beat(r.host, r.id, now)
 	r.hostSeen.Store(now.UnixMilli())
 	return StartResult{
-		Room: StartRoom{RoomView: s.view(r)},
-		SFU:  call.RoomJoin{URL: url, Token: token, Room: r.name},
-		HLS:  s.hls(r),
+		Room:                  StartRoom{RoomView: s.view(r)},
+		SFU:                   call.RoomJoin{URL: url, Token: token, Room: r.name},
+		HLS:                   s.hls(r),
 		ReconnectGraceSeconds: int(hostGrace / time.Second),
 		HeartbeatSeconds:      15,
 		Stage:                 s.stageView(ctx, r),
@@ -1346,6 +1346,20 @@ func (s *Service) Get(roomID int64) (RoomView, error) {
 		return RoomView{ID: id64(roomID), Live: false}, nil
 	}
 	return s.view(r), nil
+}
+
+// HostLive is the in-memory open room for this host, if any. No DB.
+// Hidden (host away) rooms are omitted so a profile never shows LIVE
+// for a picture nobody can watch — same as the Live tab listing.
+func (s *Service) HostLive(host int64) (RoomView, bool) {
+	if host == 0 {
+		return RoomView{}, false
+	}
+	r := s.roomByHost(host)
+	if r == nil || r.ended.Load() || r.hidden.Load() {
+		return RoomView{}, false
+	}
+	return s.view(r), true
 }
 
 // Open lists rooms live now, busiest first then newest, bounded. The caller
@@ -1884,8 +1898,8 @@ func (s *Service) close(r *room, reason string) Summary {
 		RoomID: id64(r.id), Reason: reason,
 		DurationSeconds: int(ended.Sub(r.started) / time.Second),
 		PeakViewers:     st.PeakViewers, TotalJoins: st.TotalJoins, UniqueViewers: st.UniqueViewers,
-		GiftCoins:       st.GiftCoins, GiftDiamonds: r.giftDiamonds.Load(), GiftCount: st.GiftCount,
-		VerifiedMs:      run.VerifiedMs, PausedMs: run.PausedMs,
+		GiftCoins: st.GiftCoins, GiftDiamonds: r.giftDiamonds.Load(), GiftCount: st.GiftCount,
+		VerifiedMs: run.VerifiedMs, PausedMs: run.PausedMs,
 	}
 	frame := live.Event{Kind: KindEnded, Rev: ended.UnixMilli(), Data: map[string]any{
 		"room_id": id64(r.id), "reason": reason, "summary": sum,
@@ -1929,7 +1943,7 @@ func (s *Service) summaryOf(r *room, reason string) Summary {
 		RoomID: id64(r.id), Reason: reason,
 		DurationSeconds: int(time.Since(r.started) / time.Second),
 		PeakViewers:     st.PeakViewers, TotalJoins: st.TotalJoins, UniqueViewers: st.UniqueViewers,
-		GiftCoins:       st.GiftCoins, GiftDiamonds: r.giftDiamonds.Load(), GiftCount: st.GiftCount,
+		GiftCoins: st.GiftCoins, GiftDiamonds: r.giftDiamonds.Load(), GiftCount: st.GiftCount,
 	}
 }
 
@@ -2034,7 +2048,7 @@ func (s *Service) view(r *room) RoomView {
 		CoverURL: cover, Tint: tint,
 		StartedAt: r.started.UTC().Format(time.RFC3339Nano), StartedAtMs: r.started.UnixMilli(),
 		DurationSeconds: int64(time.Since(r.started) / time.Second),
-		Viewers: r.viewers.Load(), PeakViewers: r.peak.Load(), Guests: guests, Live: !r.ended.Load(),
+		Viewers:         r.viewers.Load(), PeakViewers: r.peak.Load(), Guests: guests, Live: !r.ended.Load(),
 		Audience: r.audience, Locked: r.passHash != "", HostAway: r.quiet.Load(),
 		GiftCoins: r.giftCoins.Load(), GiftDiamonds: r.giftDiamonds.Load(), Seats: seats, Requests: req,
 		Pk: s.pkOf(r),
