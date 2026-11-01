@@ -194,7 +194,7 @@ export function SettingsCommissionPage() {
               {programs.map((p) => (
                 <tr key={p.id}>
                   <td style={{ fontWeight: 600 }}>{p.label}</td>
-                  <td>{p.role_ids.map((id) => roles.find((r) => r.id === id)?.title || `#${id}`).join(', ')}</td>
+                  <td>{p.role_ids.map((id) => roles.find((r) => r.id === Number(id))?.title || `#${id}`).join(', ')}</td>
                   <td>
                     {p.period_kind}
                     <div className="muted" style={{ fontSize: 11 }}>
@@ -269,8 +269,8 @@ function ProgramEditor({
     const body = {
       label: d.label,
       enabled: d.enabled,
-      role_ids: d.role_ids,
-      counted_role_ids: d.counted_role_ids,
+      role_ids: d.role_ids.map(Number).filter((id) => id > 0),
+      counted_role_ids: d.counted_role_ids.map(Number).filter((id) => id > 0),
       max_depth: d.max_depth,
       period_kind: d.period_kind,
       claim_required: d.claim_required,
@@ -490,7 +490,7 @@ function RoleChips({
   roles: RoleView[]
   onChange: (v: number[]) => void
 }) {
-  const selected = useMemo(() => new Set(value), [value])
+  const selected = useMemo(() => new Set(value.map(Number)), [value])
   const toggle = (id: number) => {
     const next = new Set(selected)
     if (next.has(id)) next.delete(id)

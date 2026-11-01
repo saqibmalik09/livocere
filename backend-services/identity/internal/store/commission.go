@@ -205,16 +205,25 @@ func (s *Store) ArchiveCommissionProgram(ctx context.Context, id int64) error {
 	return nil
 }
 
-// ListCommissionBeneficiaries pages the distinct users holding a live
-// membership in any of the program's roles (keyset on user id, ascending).
+// ListCommissionBeneficiaries pages the distinct users who earn a program:
+// anyone holding any of the who-earns role ids as a live membership or as a
+// non-default user_roles grant (same set UserCommissionRoleIDs uses). Keyset
+// on user id, ascending. The default role is omitted from user_roles: every
+// account has it, and it is not how organisation roles are held.
 func (s *Store) ListCommissionBeneficiaries(ctx context.Context, roleIDs []int16, afterUserID int64, limit int) ([]int64, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT DISTINCT user_id FROM memberships
-		 WHERE role_id = ANY($1) AND status IN (2, 3) AND user_id > $2
-		 ORDER BY user_id LIMIT $3`, roleIDs, afterUserID, limit)
+		`SELECT DISTINCT user_id FROM (
+		    SELECT m.user_id FROM memberships m
+		     WHERE m.role_id = ANY($1) AND m.status IN (2, 3)
+		    UNION
+		    SELECT ur.user_id FROM user_roles ur
+		     WHERE ur.role_id = ANY($1) AND ur.role_id <> $4
+		       AND (ur.expires_at IS NULL OR ur.expires_at > now())
+		 ) r WHERE user_id > $2
+		 ORDER BY user_id LIMIT $3`, roleIDs, afterUserID, limit, DefaultRoleID)
 	if err != nil {
 		return nil, err
 	}
@@ -231,10 +240,19 @@ func (s *Store) ListCommissionBeneficiaries(ctx context.Context, roleIDs []int16
 }
 
 // UserCommissionRoleIDs returns the live role ids a user holds, for matching
-// against program role sets.
+// against program who-earns sets. Same sources the app uses to show that
+// the account has a role: live memberships (active + suspended, as My Roles
+// and public role titles) plus non-default user_roles (session grants).
 func (s *Store) UserCommissionRoleIDs(ctx context.Context, userID int64) ([]int16, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT DISTINCT role_id FROM memberships WHERE user_id = $1 AND status IN (2, 3)`, userID)
+		`SELECT DISTINCT role_id FROM (
+		    SELECT m.role_id FROM memberships m
+		     WHERE m.user_id = $1 AND m.status IN (2, 3)
+		    UNION
+		    SELECT ur.role_id FROM user_roles ur
+		     WHERE ur.user_id = $1 AND ur.role_id <> $2
+		       AND (ur.expires_at IS NULL OR ur.expires_at > now())
+		 ) r`, userID, DefaultRoleID)
 	if err != nil {
 		return nil, err
 	}

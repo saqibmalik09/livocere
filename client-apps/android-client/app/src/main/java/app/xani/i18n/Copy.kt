@@ -1610,6 +1610,14 @@ class Copy(private val lang: String) {
         const val CommissionSourceGifts = "commission.source.gifts"
         const val CommissionSourcePaid = "commission.source.paid"
         const val CommissionSourceBoth = "commission.source.both"
+        const val CommissionOwnOut = "commission.own_out"
+        const val CommissionTeamSending = "commission.team_sending"
+        const val CommissionSending = "commission.sending"
+        const val CommissionRangeDay = "commission.range.day"
+        const val CommissionRangeWeek = "commission.range.week"
+        const val CommissionRangeMonth = "commission.range.month"
+        const val CommissionRangeAll = "commission.range.all"
+        const val CommissionStandingPeriod = "commission.standing_period"
     }
 }
 
@@ -3168,7 +3176,7 @@ private val En = mapOf(
     Copy.CommissionLoadFailed to "Couldn't load commission. Pull to try again.",
     Copy.CommissionEmpty to "No commission program matches your roles.",
     Copy.CommissionTabMine to "Mine",
-    Copy.CommissionTabDownline to "Downline",
+    Copy.CommissionTabDownline to "Team sending",
     Copy.CommissionTabHistory to "History",
     Copy.CommissionThisPeriod to "This period so far",
     Copy.CommissionEstimate to "Estimate",
@@ -3205,6 +3213,14 @@ private val En = mapOf(
     Copy.CommissionSourceGifts to "Gift diamonds",
     Copy.CommissionSourcePaid to "Paid chat & calls",
     Copy.CommissionSourceBoth to "Gifts + paid chat & calls",
+    Copy.CommissionOwnOut to "Your commission",
+    Copy.CommissionTeamSending to "Team sending",
+    Copy.CommissionSending to "Sending",
+    Copy.CommissionRangeDay to "Day",
+    Copy.CommissionRangeWeek to "Week",
+    Copy.CommissionRangeMonth to "Month",
+    Copy.CommissionRangeAll to "All",
+    Copy.CommissionStandingPeriod to "Level and commission are for this period",
 )
 
 private val Zh = mapOf(
@@ -3876,7 +3892,7 @@ private val Ar = mapOf(
     Copy.CommissionLoadFailed to "تعذر تحميل العمولة. اسحب للمحاولة مرة أخرى.",
     Copy.CommissionEmpty to "لا يوجد برنامج عمولة يطابق أدوارك.",
     Copy.CommissionTabMine to "لي",
-    Copy.CommissionTabDownline to "الفريق",
+    Copy.CommissionTabDownline to "إرسال الفريق",
     Copy.CommissionTabHistory to "السجل",
     Copy.CommissionThisPeriod to "هذه الفترة حتى الآن",
     Copy.CommissionEstimate to "التقدير",
@@ -3913,6 +3929,14 @@ private val Ar = mapOf(
     Copy.CommissionSourceGifts to "ألماس الهدايا",
     Copy.CommissionSourcePaid to "الدردشة والمكالمات المدفوعة",
     Copy.CommissionSourceBoth to "الهدايا + الدردشة والمدفوعات",
+    Copy.CommissionOwnOut to "عمولتك",
+    Copy.CommissionTeamSending to "إرسال الفريق",
+    Copy.CommissionSending to "الإرسال",
+    Copy.CommissionRangeDay to "يوم",
+    Copy.CommissionRangeWeek to "أسبوع",
+    Copy.CommissionRangeMonth to "شهر",
+    Copy.CommissionRangeAll to "الكل",
+    Copy.CommissionStandingPeriod to "المستوى والعمولة لهذه الفترة",
 )
 
 private val Bn = mapOf(
@@ -4529,7 +4553,7 @@ private val Bn = mapOf(
     Copy.CommissionLoadFailed to "কমিশন লোড হয়নি। আবার চেষ্টা করতে টানুন।",
     Copy.CommissionEmpty to "আপনার রোলের সাথে মিলছে এমন কোনো কমিশন প্রোগ্রাম নেই।",
     Copy.CommissionTabMine to "আমার",
-    Copy.CommissionTabDownline to "ডাউনলাইন",
+    Copy.CommissionTabDownline to "টিম সেন্ডিং",
     Copy.CommissionTabHistory to "ইতিহাস",
     Copy.CommissionThisPeriod to "এই পিরিয়ড এখন পর্যন্ত",
     Copy.CommissionEstimate to "আনুমানিক",
@@ -4566,6 +4590,14 @@ private val Bn = mapOf(
     Copy.CommissionSourceGifts to "গিফট ডায়মন্ড",
     Copy.CommissionSourcePaid to "পেইড চ্যাট ও কল",
     Copy.CommissionSourceBoth to "গিফট + পেইড চ্যাট ও কল",
+    Copy.CommissionOwnOut to "আপনার কমিশন",
+    Copy.CommissionTeamSending to "টিম সেন্ডিং",
+    Copy.CommissionSending to "সেন্ডিং",
+    Copy.CommissionRangeDay to "দিন",
+    Copy.CommissionRangeWeek to "সপ্তাহ",
+    Copy.CommissionRangeMonth to "মাস",
+    Copy.CommissionRangeAll to "সব",
+    Copy.CommissionStandingPeriod to "লেভেল ও কমিশন এই পিরিয়ডের জন্য",
 )
 
 private val Fil = mapOf(
@@ -5183,7 +5215,7 @@ private val Fil = mapOf(
     Copy.CommissionLoadFailed to "Hindi na-load ang commission. Hilahin para subukan ulit.",
     Copy.CommissionEmpty to "Walang commission program na tumutugma sa iyong mga role.",
     Copy.CommissionTabMine to "Akin",
-    Copy.CommissionTabDownline to "Downline",
+    Copy.CommissionTabDownline to "Team sending",
     Copy.CommissionTabHistory to "Kasaysayan",
     Copy.CommissionThisPeriod to "Panahong ito sa ngayon",
     Copy.CommissionEstimate to "Tantiya",
@@ -5220,6 +5252,14 @@ private val Fil = mapOf(
     Copy.CommissionSourceGifts to "Gift diamonds",
     Copy.CommissionSourcePaid to "Bayad na chat at tawag",
     Copy.CommissionSourceBoth to "Gifts + bayad na chat at tawag",
+    Copy.CommissionOwnOut to "Iyong commission",
+    Copy.CommissionTeamSending to "Team sending",
+    Copy.CommissionSending to "Sending",
+    Copy.CommissionRangeDay to "Araw",
+    Copy.CommissionRangeWeek to "Linggo",
+    Copy.CommissionRangeMonth to "Buwan",
+    Copy.CommissionRangeAll to "Lahat",
+    Copy.CommissionStandingPeriod to "Ang level at commission ay para sa period na ito",
 )
 
 private val Ru = mapOf(

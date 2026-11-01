@@ -66,6 +66,14 @@ import app.xani.ui.vector.fill
 import app.xani.ui.vector.stroke
 import kotlinx.coroutines.delay
 
+/** Live All group: in-PK, then video, then audio. Same flag the tile PK badge uses. */
+private fun liveAllRank(t: LiveTile): Int = when {
+    t.pk -> 0
+    t.kind == LiveKind.Video -> 1
+    t.kind == LiveKind.Audio -> 2
+    else -> 3
+}
+
 /**
  * Figma LIVE browse: category tabs, media/country filters, banner carousel,
  * 2-col live cards. Everything is a cache read — the pane never blocks on IO.
@@ -106,7 +114,7 @@ internal fun LiveBrowsePane(
     }
 
     val filtered = remember(tiles, category, media, country) {
-        tiles.filter { t ->
+        val list = tiles.filter { t ->
             (country == "ALL" || t.country == country) &&
                 when (media) {
                     LiveMedia.All -> true
@@ -121,6 +129,14 @@ internal fun LiveBrowsePane(
                     LiveCategory.Audio -> t.kind == LiveKind.Audio
                     else -> true
                 }
+        }
+        // Explore + All is mixed kinds. The directory is already viewers-then-
+        // started; a stable group sort keeps that order inside PK / video /
+        // audio. Dedicated PK / Video / Audio tabs stay in viewer order.
+        if (category == LiveCategory.Explore && media == LiveMedia.All) {
+            list.sortedBy(::liveAllRank)
+        } else {
+            list
         }
     }
     val selectedCountry = remember(country) {

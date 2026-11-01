@@ -45,6 +45,7 @@ data class CommissionHost(
     val currentMin: Long,
     val nextMin: Long,
     val remaining: Long,
+    val rangeDiamonds: Long,
 ) {
     val displayName: String get() = fullName.ifBlank { username.ifBlank { "…" } }
 
@@ -61,7 +62,39 @@ data class CommissionHost(
             currentMin = json.long("current_min"),
             nextMin = json.long("next_tier_min"),
             remaining = json.long("remaining"),
+            rangeDiamonds = if (json.has("range_diamonds") && !json.isNull("range_diamonds")) {
+                json.long("range_diamonds")
+            } else {
+                json.long("diamonds")
+            },
         )
+    }
+}
+
+@Immutable
+data class CommissionHostsPage(
+    val hosts: List<CommissionHost>,
+    val bucket: String,
+    val from: String,
+    val to: String,
+    val teamDiamonds: Long,
+    val periodDiamonds: Long,
+    val estimateDiamonds: Long,
+) {
+    companion object {
+        fun from(json: JSONObject): CommissionHostsPage {
+            val hosts = json.objects("hosts").map(CommissionHost::from)
+            val team = json.long("team_diamonds")
+            return CommissionHostsPage(
+                hosts = hosts,
+                bucket = json.str("bucket").ifBlank { "period" },
+                from = json.str("from"),
+                to = json.str("to"),
+                teamDiamonds = if (json.has("team_diamonds")) team else hosts.sumOf { it.rangeDiamonds },
+                periodDiamonds = json.long("period_diamonds"),
+                estimateDiamonds = json.long("estimate_diamonds"),
+            )
+        }
     }
 }
 
@@ -99,6 +132,11 @@ data class CommissionProgram(
     val baseDiamonds: Long,
     val estimateDiamonds: Long,
     val hostCount: Int,
+    val currentLevel: Int,
+    val currentMin: Long,
+    val nextTierMin: Long,
+    val remaining: Long,
+    val currentRateBps: Int,
     val topHosts: List<CommissionHost>,
     val claimables: List<CommissionClaimable>,
     val claimableSum: Long,
@@ -130,6 +168,11 @@ data class CommissionProgram(
                 baseDiamonds = json.long("base_diamonds"),
                 estimateDiamonds = json.long("estimate_diamonds"),
                 hostCount = json.int("host_count"),
+                currentLevel = json.int("current_level"),
+                currentMin = json.long("current_min"),
+                nextTierMin = json.long("next_tier_min"),
+                remaining = json.long("remaining"),
+                currentRateBps = json.int("current_rate_bps"),
                 topHosts = json.objects("top_hosts").map(CommissionHost::from),
                 claimables = json.objects("claimables").map(CommissionClaimable::from),
                 claimableSum = json.long("claimable_sum"),
@@ -211,14 +254,15 @@ class CommissionApi internal constructor(private val api: ApiClient) {
     suspend fun me(): ApiResponse<CommissionOverview> =
         api.get("/v1/me/commission", authenticated = true) { CommissionOverview.from(it) }
 
-    suspend fun hosts(programId: Long = 0L, periodId: Long = 0L): ApiResponse<List<CommissionHost>> = api.get(
+    suspend fun hosts(programId: Long = 0L, periodId: Long = 0L, bucket: String = ""): ApiResponse<CommissionHostsPage> = api.get(
         "/v1/me/commission/hosts",
         buildMap {
             if (programId > 0L) put("program_id", programId.toString())
             if (periodId > 0L) put("period_id", periodId.toString())
+            if (bucket.isNotEmpty()) put("bucket", bucket)
         },
         authenticated = true,
-    ) { it.objects("hosts").map(CommissionHost::from) }
+    ) { CommissionHostsPage.from(it) }
 
     suspend fun history(programId: Long = 0L, beforeId: Long = 0L, limit: Int = 40): ApiResponse<List<CommissionPeriodRow>> = api.get(
         "/v1/me/commission/history",

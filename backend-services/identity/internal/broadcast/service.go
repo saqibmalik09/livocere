@@ -1362,9 +1362,44 @@ func (s *Service) HostLive(host int64) (RoomView, bool) {
 	return s.view(r), true
 }
 
-// Open lists rooms live now, busiest first then newest, bounded. The caller
-// becomes a directory watcher for watcherTTL and receives live_directory
-// frames as rooms start, end, or their audience moves.
+// directoryRank is the Live All primary key. A video room currently in PK
+// ranks as PK, not video; when the battle clears it falls back to its kind.
+func directoryRank(r *room) int {
+	if r.pk.Load() != nil {
+		return 0
+	}
+	switch r.kind {
+	case "video":
+		return 1
+	case "audio":
+		return 2
+	default:
+		return 3
+	}
+}
+
+// lessDirectory: PK, then video, then audio, then any other kind; inside a
+// group, busiest first, then newest (the same tie-break Open has always used).
+func lessDirectory(a, b *room) bool {
+	ra, rb := directoryRank(a), directoryRank(b)
+	if ra != rb {
+		return ra < rb
+	}
+	vi, vj := a.viewers.Load(), b.viewers.Load()
+	if vi != vj {
+		return vi > vj
+	}
+	return a.started.After(b.started)
+}
+
+func sortDirectory(rooms []*room) {
+	sort.Slice(rooms, func(i, j int) bool { return lessDirectory(rooms[i], rooms[j]) })
+}
+
+// Open lists rooms live now for the Live tab, bounded. All is ranked PK,
+// then video, then audio, then other kinds; each group is busiest first then
+// newest. The caller becomes a directory watcher for watcherTTL and receives
+// live_directory frames as rooms start, end, or their audience moves.
 func (s *Service) Open(ctx context.Context, user int64, limit int) []RoomView {
 	if limit <= 0 || limit > 100 {
 		limit = 50
@@ -1401,13 +1436,7 @@ func (s *Service) Open(ctx context.Context, user int64, limit int) []RoomView {
 		}
 		rooms = kept
 	}
-	sort.Slice(rooms, func(i, j int) bool {
-		vi, vj := rooms[i].viewers.Load(), rooms[j].viewers.Load()
-		if vi != vj {
-			return vi > vj
-		}
-		return rooms[i].started.After(rooms[j].started)
-	})
+	sortDirectory(rooms)
 	if len(rooms) > limit {
 		rooms = rooms[:limit]
 	}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -41,19 +42,22 @@ func (h *handlers) myCommission(w http.ResponseWriter, r *http.Request, p princi
 	httpx.WriteJSON(w, http.StatusOK, "OK", out)
 }
 
-// myCommissionHosts: GET /v1/me/commission/hosts?program_id=&period_id=
-// period_id 0/absent = live numbers for the running period.
+// myCommissionHosts: GET /v1/me/commission/hosts?program_id=&period_id=&bucket=
+// period_id 0/absent = live numbers. bucket day|week|month|period (default
+// period = the running campaign window). Sending follows the bucket;
+// level / remaining / commission stay on the campaign period.
 func (h *handlers) myCommissionHosts(w http.ResponseWriter, r *http.Request, p principal) {
 	if !h.commReady(w) {
 		return
 	}
-	programID, _ := strconv.ParseInt(r.URL.Query().Get("program_id"), 10, 64)
-	periodID, _ := strconv.ParseInt(r.URL.Query().Get("period_id"), 10, 64)
+	q := r.URL.Query()
+	programID, _ := strconv.ParseInt(q.Get("program_id"), 10, 64)
+	periodID, _ := strconv.ParseInt(q.Get("period_id"), 10, 64)
 	if programID < 1 && periodID < 1 {
 		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_program", "program_id is required."))
 		return
 	}
-	hosts, err := h.comm.Hosts(r.Context(), p.UserID, programID, periodID)
+	page, err := h.comm.Hosts(r.Context(), p.UserID, programID, periodID, q.Get("bucket"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			httpx.WriteError(w, httpx.E(http.StatusNotFound, "not_found", "Not found."))
@@ -62,7 +66,7 @@ func (h *handlers) myCommissionHosts(w http.ResponseWriter, r *http.Request, p p
 		httpx.WriteError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"hosts": hosts})
+	httpx.WriteJSON(w, http.StatusOK, "OK", page)
 }
 
 // myCommissionHistory: GET /v1/me/commission/history?program_id=&before=&limit=
@@ -150,16 +154,16 @@ func (h *handlers) myCommissionClaim(w http.ResponseWriter, r *http.Request, p p
 // ─── console ─────────────────────────────────────────────────────────────────
 
 type commissionProgramReq struct {
-	Label           string  `json:"label"`
-	Enabled         bool    `json:"enabled"`
-	RoleIDs         []int16 `json:"role_ids"`
-	CountedRoleIDs  []int16 `json:"counted_role_ids"`
-	MaxDepth        int16   `json:"max_depth"`
-	PeriodKind      string  `json:"period_kind"`
-	ClaimRequired   bool    `json:"claim_required"`
-	AutoClaimDay    int16   `json:"auto_claim_day"`
-	ClaimExpiryDays int     `json:"claim_expiry_days"`
-	Source          string  `json:"source"` // gifts | paid_contact | both (empty = gifts)
+	Label           string     `json:"label"`
+	Enabled         bool       `json:"enabled"`
+	RoleIDs         flexInt16s `json:"role_ids"`
+	CountedRoleIDs  flexInt16s `json:"counted_role_ids"`
+	MaxDepth        int16      `json:"max_depth"`
+	PeriodKind      string     `json:"period_kind"`
+	ClaimRequired   bool       `json:"claim_required"`
+	AutoClaimDay    int16      `json:"auto_claim_day"`
+	ClaimExpiryDays int        `json:"claim_expiry_days"`
+	Source          string     `json:"source"` // gifts | paid_contact | both (empty = gifts)
 	Tiers           []struct {
 		MinDiamonds int64 `json:"min_diamonds"`
 		MaxDiamonds int64 `json:"max_diamonds"`
@@ -167,12 +171,61 @@ type commissionProgramReq struct {
 	} `json:"tiers"`
 }
 
+// flexInt16s is a role-id list that accepts JSON numbers or numeric strings
+// so a dashboard that stringifies ids still stores the same smallint keys.
+type flexInt16s []int16
+
+func (s *flexInt16s) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		*s = []int16{}
+		return nil
+	}
+	var raw []json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	out := make([]int16, 0, len(raw))
+	for _, item := range raw {
+		n, err := parseFlexInt16(item)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			out = append(out, n)
+		}
+	}
+	*s = out
+	return nil
+}
+
+func parseFlexInt16(item json.RawMessage) (int16, error) {
+	var n int64
+	if err := json.Unmarshal(item, &n); err == nil {
+		if n < 0 || n > 32767 {
+			return 0, strconv.ErrRange
+		}
+		return int16(n), nil
+	}
+	var str string
+	if err := json.Unmarshal(item, &str); err != nil {
+		return 0, err
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(str), 10, 16)
+	if err != nil {
+		return 0, err
+	}
+	if n < 0 {
+		return 0, strconv.ErrRange
+	}
+	return int16(n), nil
+}
+
 // parseCommissionProgram validates the console payload into a store row.
 // Tier bands must not overlap so every host lands in exactly one rate.
 func (h *handlers) parseCommissionProgram(req commissionProgramReq) (store.CommissionProgram, error) {
 	p := store.CommissionProgram{
 		Label: strings.TrimSpace(req.Label), Enabled: req.Enabled,
-		RoleIDs: req.RoleIDs, CountedRoleIDs: req.CountedRoleIDs,
+		RoleIDs: []int16(req.RoleIDs), CountedRoleIDs: []int16(req.CountedRoleIDs),
 		MaxDepth: req.MaxDepth, PeriodKind: strings.TrimSpace(req.PeriodKind),
 		ClaimRequired: req.ClaimRequired, AutoClaimDay: req.AutoClaimDay,
 		ClaimExpiryDays: req.ClaimExpiryDays, Source: strings.TrimSpace(req.Source),

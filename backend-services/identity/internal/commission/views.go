@@ -16,13 +16,27 @@ type HostView struct {
 	Username           string `json:"username"`
 	FullName           string `json:"full_name"`
 	AvatarURL          string `json:"avatar_url,omitempty"`
-	Diamonds           int64  `json:"diamonds"`
+	Diamonds           int64  `json:"diamonds"` // campaign-period sending (level / remaining / commission)
 	RateBps            int    `json:"rate_bps"`
 	CommissionDiamonds int64  `json:"commission_diamonds"`
-	Level              int    `json:"level"`                 // 1-based; 0 = below the first level
-	CurrentMin         int64  `json:"current_min"`           // floor of the current level
-	NextTierMin        int64  `json:"next_tier_min"`         // 0 = top level reached (or none)
-	Remaining          int64  `json:"remaining"`             // diamonds still needed for the next level only
+	Level              int    `json:"level"`          // 1-based; 0 = below the first level
+	CurrentMin         int64  `json:"current_min"`    // floor of the current level
+	NextTierMin        int64  `json:"next_tier_min"`  // 0 = top level reached (or none)
+	Remaining          int64  `json:"remaining"`      // diamonds still needed for the next level only
+	RangeDiamonds      int64  `json:"range_diamonds"` // sending in the requested window; equals diamonds for period
+}
+
+// HostsPage is GET /v1/me/commission/hosts. `hosts` keeps the old shape;
+// the other fields are additive totals for the Team sending header.
+type HostsPage struct {
+	Hosts            []HostView `json:"hosts"`
+	Bucket           string     `json:"bucket,omitempty"`
+	From             string     `json:"from,omitempty"`
+	To               string     `json:"to,omitempty"`
+	TeamDiamonds     int64      `json:"team_diamonds"`     // sum of range_diamonds (visible window)
+	PeriodDiamonds   int64      `json:"period_diamonds"`   // campaign-period team sending
+	EstimateDiamonds int64      `json:"estimate_diamonds"` // campaign-period commission (per-host rates)
+	HostCount        int        `json:"host_count,omitempty"`
 }
 
 // LevelStat is one campaign level as the earner sees it: the band, the rate,
@@ -62,11 +76,19 @@ type ProgramView struct {
 	Tiers         []store.CommissionTier `json:"tiers"`
 	Levels        []LevelStat            `json:"levels"`
 	BaseDiamonds  int64                  `json:"base_diamonds"`     // downline earned so far this period
-	Estimate      int64                  `json:"estimate_diamonds"` // commission at today's totals
+	Estimate      int64                  `json:"estimate_diamonds"` // commission at today's totals (own total out)
 	HostCount     int                    `json:"host_count"`
-	TopHosts      []HostView             `json:"top_hosts"`
-	Claimables    []ClaimableView        `json:"claimables"`
-	ClaimableSum  int64                  `json:"claimable_sum"`
+	// CurrentLevel is the earner's displayed standing from TEAM TOTAL
+	// (base_diamonds) against the campaign bands. Payment stays per-host
+	// (HostView.rate_bps); this is the one progress card, not a second policy.
+	CurrentLevel   int             `json:"current_level"`
+	CurrentMin     int64           `json:"current_min"`
+	NextTierMin    int64           `json:"next_tier_min"`
+	Remaining      int64           `json:"remaining"`
+	CurrentRateBps int             `json:"current_rate_bps"`
+	TopHosts       []HostView      `json:"top_hosts"`
+	Claimables     []ClaimableView `json:"claimables"`
+	ClaimableSum   int64           `json:"claimable_sum"`
 }
 
 // Overview is GET /v1/me/commission: one section per program the user's
@@ -101,7 +123,18 @@ func (s *Service) UserOverview(ctx context.Context, userID int64) (Overview, err
 	for _, p := range programs {
 		view, err := s.programView(ctx, p, userID, today, now, claimables)
 		if err != nil {
-			return Overview{}, err
+			// A totals read must not hide a campaign the user's roles already
+			// qualified for: empty programs is how the app hides the entry.
+			logErr("program view", err)
+			cur := s.currentPeriod(p.PeriodKind, today)
+			view = ProgramView{
+				ProgramID: p.ID, Label: p.Label, PeriodKind: p.PeriodKind, PeriodKey: cur.Key,
+				PeriodEndsAt:  s.Calendar().End(s.currentPeriodEnd(p.PeriodKind, today)),
+				ClaimRequired: p.ClaimRequired, AutoClaimDay: p.AutoClaimDay,
+				Source: p.Source, MaxDepth: p.MaxDepth, Tiers: p.Tiers, Levels: levelStats(p.Tiers),
+				Claimables: []ClaimableView{}, TopHosts: []HostView{},
+			}
+			applyTeamStanding(&view, p.Tiers)
 		}
 		out.Programs = append(out.Programs, view)
 	}
@@ -109,16 +142,33 @@ func (s *Service) UserOverview(ctx context.Context, userID int64) (Overview, err
 	return out, err
 }
 
-// matchedPrograms returns the enabled programs whose role set intersects
-// the user's live roles.
+// programAdmits is whether any one of the user's live role ids sits in the
+// program's who-earns set. Extra roles the user holds do not hide it; the
+// sets need not be equal.
+func programAdmits(programRoleIDs, userRoleIDs []int16) bool {
+	if len(programRoleIDs) == 0 || len(userRoleIDs) == 0 {
+		return false
+	}
+	mine := make(map[int16]struct{}, len(userRoleIDs))
+	for _, id := range userRoleIDs {
+		if id != 0 {
+			mine[id] = struct{}{}
+		}
+	}
+	for _, id := range programRoleIDs {
+		if _, ok := mine[id]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// matchedPrograms returns the enabled programs whose who-earns role ids
+// intersect the user's live roles (any one overlapping id is enough).
 func (s *Service) matchedPrograms(ctx context.Context, userID int64) ([]store.CommissionProgram, error) {
 	roleIDs, err := s.st.UserCommissionRoleIDs(ctx, userID)
 	if err != nil || len(roleIDs) == 0 {
 		return nil, err
-	}
-	mine := make(map[int16]bool, len(roleIDs))
-	for _, id := range roleIDs {
-		mine[id] = true
 	}
 	programs, err := s.st.ListCommissionPrograms(ctx, false)
 	if err != nil {
@@ -126,15 +176,10 @@ func (s *Service) matchedPrograms(ctx context.Context, userID int64) ([]store.Co
 	}
 	out := programs[:0]
 	for _, p := range programs {
-		if !p.Enabled {
+		if !p.Enabled || !programAdmits(p.RoleIDs, roleIDs) {
 			continue
 		}
-		for _, id := range p.RoleIDs {
-			if mine[id] {
-				out = append(out, p)
-				break
-			}
-		}
+		out = append(out, p)
 	}
 	return out, nil
 }
@@ -165,6 +210,7 @@ func hostFromTotal(h store.CommissionHostTotal, tiers []store.CommissionTier) Ho
 		UserID: h.HostUserID, Username: h.Username, FullName: h.FullName, AvatarURL: h.AvatarURL,
 		Diamonds: h.Diamonds, RateBps: bps, CommissionDiamonds: commissionOf(h.Diamonds, bps),
 		Level: lv.No, CurrentMin: lv.CurrentMin, NextTierMin: lv.NextMin, Remaining: lv.Remaining,
+		RangeDiamonds: h.Diamonds,
 	}
 }
 
@@ -174,7 +220,19 @@ func hostFromPeriod(h store.CommissionPeriodHost, tiers []store.CommissionTier) 
 		UserID: h.HostUserID, Username: h.Username, FullName: h.FullName, AvatarURL: h.AvatarURL,
 		Diamonds: h.Diamonds, RateBps: h.RateBps, CommissionDiamonds: h.CommissionDiamonds,
 		Level: lv.No, CurrentMin: lv.CurrentMin, NextTierMin: lv.NextMin, Remaining: lv.Remaining,
+		RangeDiamonds: h.Diamonds,
 	}
+}
+
+// applyTeamStanding fills the one progress card from TEAM TOTAL sending.
+// Rates stay per-host; this is display-only so the earner sees one climb.
+func applyTeamStanding(view *ProgramView, tiers []store.CommissionTier) {
+	lv := levelOf(tiers, view.BaseDiamonds)
+	view.CurrentLevel = lv.No
+	view.CurrentMin = lv.CurrentMin
+	view.NextTierMin = lv.NextMin
+	view.Remaining = lv.Remaining
+	view.CurrentRateBps = rateFor(tiers, view.BaseDiamonds)
 }
 
 func levelStats(tiers []store.CommissionTier) []LevelStat {
@@ -224,52 +282,101 @@ func (s *Service) programView(ctx context.Context, p store.CommissionProgram, us
 		})
 		view.ClaimableSum += c.CommissionDiamonds
 	}
+	applyTeamStanding(&view, p.Tiers)
 	return view, nil
 }
 
-// Hosts answers the "my hosts" screen. periodID 0 = the running period
+// Hosts answers the Team sending screen. periodID 0 = the running period
 // (live numbers); otherwise the immutable snapshot of that finalized period.
-func (s *Service) Hosts(ctx context.Context, userID, programID, periodID int64) ([]HostView, error) {
+// bucket day|week|month|period (default period) changes range_diamonds only;
+// level / remaining / commission stay on the campaign period so monthly
+// bands are never applied to a day's total.
+func (s *Service) Hosts(ctx context.Context, userID, programID, periodID int64, bucket string) (HostsPage, error) {
 	if periodID > 0 {
-		row, err := s.st.GetCommissionPeriod(ctx, periodID)
-		if err != nil {
-			return nil, err
-		}
-		if row.UserID != userID {
-			return nil, store.ErrNotFound
-		}
-		hosts, err := s.st.CommissionPeriodHosts(ctx, periodID)
-		if err != nil {
-			return nil, err
-		}
-		var tiers []store.CommissionTier
-		if p, err := s.st.GetCommissionProgram(ctx, row.ProgramID); err == nil {
-			tiers = p.Tiers
-		}
-		out := make([]HostView, 0, len(hosts))
-		for _, h := range hosts {
-			out = append(out, hostFromPeriod(h, tiers))
-		}
-		return out, nil
+		return s.hostsSnapshot(ctx, userID, periodID)
 	}
 	p, err := s.matchedProgram(ctx, userID, programID)
 	if err != nil {
-		return nil, err
+		return HostsPage{}, err
 	}
 	now, err := s.st.DBNow(ctx)
 	if err != nil {
-		return nil, err
+		return HostsPage{}, err
 	}
-	cur := s.currentPeriod(p.PeriodKind, s.Calendar().DayOf(now))
-	totals, err := s.st.CommissionHostTotals(ctx, userID, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth, cur.From.String(), cur.To.String(), p.Source)
+	cal := s.Calendar()
+	today := cal.DayOf(now)
+	periodFrom, periodTo, _ := hostRangeWindow(cal, today, "period", p.PeriodKind)
+	rangeFrom, rangeTo, bucketName := hostRangeWindow(cal, today, bucket, p.PeriodKind)
+	periodTotals, err := s.st.CommissionHostTotals(ctx, userID, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth, periodFrom.String(), periodTo.String(), p.Source)
 	if err != nil {
-		return nil, err
+		return HostsPage{}, err
 	}
-	out := make([]HostView, 0, len(totals))
-	for _, h := range totals {
-		out = append(out, hostFromTotal(h, p.Tiers))
+	window := periodTotals
+	if rangeFrom != periodFrom || rangeTo != periodTo {
+		window, err = s.st.CommissionHostTotals(ctx, userID, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth, rangeFrom.String(), rangeTo.String(), p.Source)
+		if err != nil {
+			return HostsPage{}, err
+		}
 	}
-	return out, nil
+	return assembleHostsPage(periodTotals, window, p.Tiers, bucketName, rangeFrom.String(), rangeTo.String()), nil
+}
+
+func (s *Service) hostsSnapshot(ctx context.Context, userID, periodID int64) (HostsPage, error) {
+	row, err := s.st.GetCommissionPeriod(ctx, periodID)
+	if err != nil {
+		return HostsPage{}, err
+	}
+	if row.UserID != userID {
+		return HostsPage{}, store.ErrNotFound
+	}
+	hosts, err := s.st.CommissionPeriodHosts(ctx, periodID)
+	if err != nil {
+		return HostsPage{}, err
+	}
+	var tiers []store.CommissionTier
+	if p, err := s.st.GetCommissionProgram(ctx, row.ProgramID); err == nil {
+		tiers = p.Tiers
+	}
+	out := make([]HostView, 0, len(hosts))
+	var team, est int64
+	for _, h := range hosts {
+		row := hostFromPeriod(h, tiers)
+		out = append(out, row)
+		team += row.RangeDiamonds
+		est += row.CommissionDiamonds
+	}
+	return HostsPage{
+		Hosts: out, Bucket: "period",
+		TeamDiamonds: team, PeriodDiamonds: team, EstimateDiamonds: est, HostCount: len(out),
+	}, nil
+}
+
+func assembleHostsPage(period, window []store.CommissionHostTotal, tiers []store.CommissionTier, bucket, from, to string) HostsPage {
+	byID := make(map[int64]HostView, len(period))
+	var periodDiamonds, estimate int64
+	for _, h := range period {
+		row := hostFromTotal(h, tiers)
+		byID[h.HostUserID] = row
+		periodDiamonds += row.Diamonds
+		estimate += row.CommissionDiamonds
+	}
+	out := make([]HostView, 0, len(window))
+	var team int64
+	for _, h := range window {
+		row, ok := byID[h.HostUserID]
+		if !ok {
+			row = hostFromTotal(store.CommissionHostTotal{
+				HostUserID: h.HostUserID, Username: h.Username, FullName: h.FullName, AvatarURL: h.AvatarURL,
+			}, tiers)
+		}
+		row.RangeDiamonds = h.Diamonds
+		team += row.RangeDiamonds
+		out = append(out, row)
+	}
+	return HostsPage{
+		Hosts: out, Bucket: bucket, From: from, To: to,
+		TeamDiamonds: team, PeriodDiamonds: periodDiamonds, EstimateDiamonds: estimate, HostCount: len(out),
+	}
 }
 
 // History pages the user's finalized periods, newest first.

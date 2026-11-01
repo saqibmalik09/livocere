@@ -10,6 +10,7 @@ import (
 	"context"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -114,6 +115,41 @@ func (s *Service) currentPeriod(kind string, day livetime.Day) period {
 		return period{Key: "w:" + w.String(), From: w, To: day}
 	default: // month
 		return period{Key: monthKey(day), From: livetime.MonthOf(day), To: day}
+	}
+}
+
+// normalizeHostBucket maps the hosts query to day | week | month | period.
+// Empty, "all", and anything unknown are the running program period so an
+// old client that omits bucket still gets the same list as before.
+func normalizeHostBucket(bucket string) string {
+	switch strings.ToLower(strings.TrimSpace(bucket)) {
+	case "day", "week", "month", "period":
+		return strings.ToLower(strings.TrimSpace(bucket))
+	default:
+		return "period"
+	}
+}
+
+// hostRangeWindow is the inclusive business-day span for a Team sending
+// chip. day / week / month follow the Live Time calendar (same labels as
+// Series); period is the running campaign window (same as currentPeriod).
+func hostRangeWindow(cal livetime.Calendar, today livetime.Day, bucket, periodKind string) (from, to livetime.Day, name string) {
+	switch normalizeHostBucket(bucket) {
+	case "day":
+		return today, today, "day"
+	case "week":
+		return cal.WeekOf(today), today, "week"
+	case "month":
+		return livetime.MonthOf(today), today, "month"
+	default:
+		switch periodKind {
+		case "day":
+			return today, today, "period"
+		case "week":
+			return cal.WeekOf(today), today, "period"
+		default:
+			return livetime.MonthOf(today), today, "period"
+		}
 	}
 }
 

@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -38,7 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import app.xani.core.net.CommissionDay
 import app.xani.core.net.CommissionHost
-import app.xani.core.net.CommissionLevel
+import app.xani.core.net.CommissionHostsPage
 import app.xani.core.net.CommissionOverview
 import app.xani.core.net.CommissionPeriodRow
 import app.xani.core.net.CommissionProgram
@@ -52,6 +53,7 @@ import app.xani.ui.components.XaniText
 import app.xani.ui.components.pressable
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.util.UUID
@@ -83,6 +85,7 @@ internal fun CommissionScreen(copy: Copy, onBack: () -> Unit) {
 
     val programs = me?.programs.orEmpty()
     val program = programs.find { it.programId == picked }
+    DisposableEffect(Unit) { onDispose { CommissionGate.clearHosts() } }
     BackHandler {
         when {
             program != null && programs.size > 1 -> picked = null
@@ -177,13 +180,7 @@ private fun ProgramDetail(copy: Copy, program: CommissionProgram, onClaimed: () 
         horizontalArrangement = Arrangement.spacedBy(rdp(8)),
     ) {
         tabs.forEachIndexed { i, label ->
-            Box(
-                Modifier.clip(RoundedCornerShape(rdp(12))).background(if (tab == i) ProfileTokens.Text else ProfileTokens.Bg2)
-                    .pressable { tab = i }.padding(horizontal = rdp(14), vertical = rdp(9)),
-                contentAlignment = Alignment.Center,
-            ) {
-                XaniText(label, Type.LabelBold, color = if (tab == i) Color.White else ProfileTokens.Text, fontSizeOverride = 13f, maxLines = 1)
-            }
+            CommChip(label, tab == i) { tab = i }
         }
     }
     when (tab) {
@@ -230,13 +227,13 @@ private fun MineTab(copy: Copy, p: CommissionProgram, onClaimed: () -> Unit) {
 
         item {
             CommCard {
-                XaniText(copy.t(Copy.CommissionThisPeriod), Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 11f)
+                XaniText(copy.t(Copy.CommissionOwnOut), Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 11f)
                 Spacer(Modifier.height(rdp(4)))
                 XaniText(fmtDiamonds(p.estimateDiamonds), Type.H2, color = ProfileTokens.Text, fontSizeOverride = 28f)
                 XaniText(copy.t(Copy.CommissionEstimateHint), Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f)
                 Spacer(Modifier.height(rdp(10)))
+                StatRow(copy.t(Copy.CommissionTeamSending), fmtDiamonds(p.baseDiamonds))
                 StatRow(periodLabel(copy, p.periodKind), endsIn(copy, p.periodEndsAtMs))
-                StatRow(copy.t(Copy.CommissionBase), fmtDiamonds(p.baseDiamonds))
                 StatRow(copy.t(Copy.CommissionHosts), p.hostCount.toString())
                 StatRow(copy.t(sourceLabel(p.source)), copy.t(Copy.CommissionDepth, "n" to p.maxDepth.toString()))
             }
@@ -275,10 +272,24 @@ private fun MineTab(copy: Copy, p: CommissionProgram, onClaimed: () -> Unit) {
 
         item {
             Spacer(Modifier.height(rdp(10)))
+            val stand = teamStanding(p)
             CommCard {
-                XaniText(copy.t(Copy.CommissionLevels), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f)
-                Spacer(Modifier.height(rdp(8)))
-                p.levels.forEach { lv -> LevelRow(copy, lv) }
+                val title = if (stand.level > 0) {
+                    "${copy.t(Copy.CommissionLevelN, "n" to stand.level.toString())} · ${pct(stand.rateBps)}"
+                } else {
+                    copy.t(Copy.CommissionLevelNone)
+                }
+                XaniText(title, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f)
+                Spacer(Modifier.height(rdp(10)))
+                LevelBar(p.baseDiamonds, stand.currentMin, stand.nextMin)
+                Spacer(Modifier.height(rdp(6)))
+                XaniText(
+                    if (stand.nextMin <= 0L && stand.level > 0) copy.t(Copy.CommissionLevelTop)
+                    else copy.t(Copy.CommissionRemaining, "n" to fmtDiamonds(stand.remaining)),
+                    Type.Caption,
+                    color = ProfileTokens.Sub,
+                    fontSizeOverride = 12f,
+                )
             }
         }
 
@@ -296,42 +307,60 @@ private fun MineTab(copy: Copy, p: CommissionProgram, onClaimed: () -> Unit) {
 }
 
 @Composable
-private fun LevelRow(copy: Copy, lv: CommissionLevel) {
-    val band = if (lv.maxDiamonds <= 0L) {
-        "${fmtDiamonds(lv.minDiamonds)}+"
-    } else {
-        "${fmtDiamonds(lv.minDiamonds)} – ${fmtDiamonds(lv.maxDiamonds)}"
-    }
-    Column(Modifier.fillMaxWidth().padding(vertical = rdp(6))) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            XaniText(
-                copy.t(Copy.CommissionLevelN, "n" to lv.level.toString()),
-                Type.LabelBold,
-                color = ProfileTokens.Text,
-                fontSizeOverride = 13f,
-                modifier = Modifier.weight(1f),
-            )
-            XaniText(pct(lv.rateBps), Type.LabelBold, color = ProfileTokens.Accent, fontSizeOverride = 13f)
-        }
-        XaniText(
-            "$band · ${copy.t(Copy.CommissionHosts)} ${lv.hosts} · ${fmtDiamonds(lv.commissionDiamonds)}",
-            Type.Caption,
-            color = ProfileTokens.Sub,
-            fontSizeOverride = 11f,
-        )
-    }
-}
-
-@Composable
 private fun DownlineTab(copy: Copy, p: CommissionProgram) {
-    var hosts by remember { mutableStateOf(p.topHosts) }
+    var bucket by rememberSaveable(p.programId) { mutableStateOf("period") }
+    var page by remember { mutableStateOf<CommissionHostsPage?>(null) }
     var loading by remember { mutableStateOf(false) }
-    LaunchedEffect(p.programId) {
-        loading = true
-        hosts = Xani.commission.hosts(programId = p.programId).value ?: p.topHosts
+
+    LaunchedEffect(p.programId, bucket) {
+        val hit = CommissionGate.cachedHosts(p.programId, bucket)
+        if (hit != null) {
+            page = hit
+            loading = false
+            return@LaunchedEffect
+        }
+        if (page != null) delay(180)
+        loading = page == null || page?.bucket != bucket
+        val got = CommissionGate.hosts(p.programId, bucket)
+        if (got != null) page = got
         loading = false
     }
+
+    val shown = page?.takeIf { it.bucket == bucket }
+    val hosts = shown?.hosts ?: if (bucket == "period") p.topHosts else emptyList()
+    val teamSending = shown?.teamDiamonds ?: if (bucket == "period") p.baseDiamonds else hosts.sumOf { it.rangeDiamonds }
+    val ownOut = shown?.estimateDiamonds ?: p.estimateDiamonds
+
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = rdp(32))) {
+        item {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = rdp(16)).padding(bottom = rdp(10)),
+                horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+            ) {
+                TeamRanges.forEach { (key, label) ->
+                    CommChip(copy.t(label), bucket == key) { bucket = key }
+                }
+            }
+        }
+        item {
+            CommCard {
+                XaniText(copy.t(Copy.CommissionTeamSending), Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 11f)
+                Spacer(Modifier.height(rdp(4)))
+                XaniText(fmtDiamonds(teamSending), Type.H2, color = ProfileTokens.Text, fontSizeOverride = 24f)
+                Spacer(Modifier.height(rdp(8)))
+                StatRow(copy.t(Copy.CommissionOwnOut), fmtDiamonds(ownOut))
+                if (bucket != "period" && bucket != p.periodKind) {
+                    Spacer(Modifier.height(rdp(4)))
+                    XaniText(
+                        copy.t(Copy.CommissionStandingPeriod),
+                        Type.Micro,
+                        color = ProfileTokens.Sub,
+                        fontSizeOverride = 11f,
+                    )
+                }
+            }
+            Spacer(Modifier.height(rdp(10)))
+        }
         if (loading && hosts.isEmpty()) {
             item {
                 Box(Modifier.fillMaxWidth().padding(rdp(24)), contentAlignment = Alignment.Center) {
@@ -347,6 +376,7 @@ private fun DownlineTab(copy: Copy, p: CommissionProgram) {
 
 @Composable
 private fun HostCard(copy: Copy, h: CommissionHost) {
+    val sending = h.rangeDiamonds
     Column(
         Modifier.padding(horizontal = rdp(16), vertical = rdp(6)).fillMaxWidth()
             .clip(RoundedCornerShape(rdp(16))).background(ProfileTokens.Bg2).padding(rdp(14)),
@@ -359,24 +389,22 @@ private fun HostCard(copy: Copy, h: CommissionHost) {
                 XaniText("@${h.username}", Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 11f, maxLines = 1)
             }
             Column(horizontalAlignment = Alignment.End) {
-                XaniText(fmtDiamonds(h.commissionDiamonds), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 13f)
-                XaniText(pct(h.rateBps), Type.Micro, color = ProfileTokens.Accent, fontSizeOverride = 11f)
+                XaniText(fmtDiamonds(sending), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 13f)
+                XaniText(copy.t(Copy.CommissionSending), Type.Micro, color = ProfileTokens.Sub, fontSizeOverride = 11f)
             }
         }
         Spacer(Modifier.height(rdp(10)))
-        val levelText = if (h.level > 0) copy.t(Copy.CommissionLevelN, "n" to h.level.toString())
-        else copy.t(Copy.CommissionLevelNone)
-        XaniText(
-            "$levelText · ${copy.t(Copy.CommissionBase)} ${fmtDiamonds(h.diamonds)}",
-            Type.Caption,
-            color = ProfileTokens.Sub,
-            fontSizeOverride = 12f,
-        )
+        val levelText = if (h.level > 0) {
+            "${copy.t(Copy.CommissionLevelN, "n" to h.level.toString())} · ${pct(h.rateBps)}"
+        } else {
+            copy.t(Copy.CommissionLevelNone)
+        }
+        XaniText(levelText, Type.Caption, color = ProfileTokens.Sub, fontSizeOverride = 12f)
         Spacer(Modifier.height(rdp(6)))
-        LevelBar(h)
+        LevelBar(h.diamonds, h.currentMin, h.nextMin)
         Spacer(Modifier.height(rdp(4)))
         XaniText(
-            if (h.nextMin <= 0L) copy.t(Copy.CommissionLevelTop)
+            if (h.nextMin <= 0L && h.level > 0) copy.t(Copy.CommissionLevelTop)
             else copy.t(Copy.CommissionRemaining, "n" to fmtDiamonds(h.remaining)),
             Type.Micro,
             color = ProfileTokens.Sub,
@@ -386,12 +414,10 @@ private fun HostCard(copy: Copy, h: CommissionHost) {
 }
 
 @Composable
-private fun LevelBar(h: CommissionHost) {
-    val next = h.nextMin
-    val start = h.currentMin
-    val span = (next - start).coerceAtLeast(1L)
-    val filled = if (next <= 0L) 1f else ((h.diamonds - start).toFloat() / span.toFloat()).coerceIn(0f, 1f)
-            Box(Modifier.fillMaxWidth().height(rdp(6)).clip(RoundedCornerShape(rdp(4))).background(ProfileTokens.Border)) {
+private fun LevelBar(diamonds: Long, currentMin: Long, nextMin: Long) {
+    val span = (nextMin - currentMin).coerceAtLeast(1L)
+    val filled = if (nextMin <= 0L) 1f else ((diamonds - currentMin).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+    Box(Modifier.fillMaxWidth().height(rdp(6)).clip(RoundedCornerShape(rdp(4))).background(ProfileTokens.Border)) {
         Box(
             Modifier.fillMaxWidth(filled).height(rdp(6)).clip(RoundedCornerShape(rdp(4))).background(ProfileTokens.Accent),
         )
@@ -417,7 +443,7 @@ private fun HistoryTab(copy: Copy, p: CommissionProgram) {
             openHosts = emptyList()
             return@LaunchedEffect
         }
-        openHosts = Xani.commission.hosts(periodId = openId).value.orEmpty()
+        openHosts = Xani.commission.hosts(periodId = openId).value?.hosts.orEmpty()
     }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = rdp(32))) {
@@ -522,6 +548,17 @@ private fun DayBars(days: List<CommissionDay>) {
 }
 
 @Composable
+private fun CommChip(label: String, active: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(rdp(12))).background(if (active) ProfileTokens.Text else ProfileTokens.Bg2)
+            .pressable(onClick = onClick).padding(horizontal = rdp(14), vertical = rdp(9)),
+        contentAlignment = Alignment.Center,
+    ) {
+        XaniText(label, Type.LabelBold, color = if (active) Color.White else ProfileTokens.Text, fontSizeOverride = 13f, maxLines = 1)
+    }
+}
+
+@Composable
 private fun CommCard(content: @Composable () -> Unit) {
     Column(
         Modifier.padding(horizontal = rdp(16)).fillMaxWidth()
@@ -546,6 +583,43 @@ private fun CommBanner(text: String, danger: Boolean = false, onClick: (() -> Un
     Box(mod.padding(rdp(12))) {
         XaniText(text, Type.Caption, color = if (danger) ProfileTokens.Danger else ProfileTokens.Ok, fontSizeOverride = 12f)
     }
+}
+
+private val TeamRanges = listOf(
+    "day" to Copy.CommissionRangeDay,
+    "week" to Copy.CommissionRangeWeek,
+    "month" to Copy.CommissionRangeMonth,
+    "period" to Copy.CommissionRangeAll,
+)
+
+private data class TeamStanding(
+    val level: Int,
+    val currentMin: Long,
+    val nextMin: Long,
+    val remaining: Long,
+    val rateBps: Int,
+)
+
+/** Display standing from TEAM TOTAL. Prefers server fields; walks campaign levels only when identity is still on the previous payload. */
+private fun teamStanding(p: CommissionProgram): TeamStanding {
+    if (p.currentLevel > 0 || p.nextTierMin > 0L || p.remaining > 0L || p.currentRateBps > 0 || p.currentMin > 0L) {
+        return TeamStanding(p.currentLevel, p.currentMin, p.nextTierMin, p.remaining, p.currentRateBps)
+    }
+    val d = p.baseDiamonds
+    var next = 0L
+    for (lv in p.levels) {
+        if (lv.minDiamonds > d) {
+            next = lv.minDiamonds
+            break
+        }
+    }
+    val remain = if (next > d) next - d else 0L
+    for (lv in p.levels) {
+        if (d >= lv.minDiamonds && (lv.maxDiamonds == 0L || d <= lv.maxDiamonds)) {
+            return TeamStanding(lv.level, lv.minDiamonds, next, remain, lv.rateBps)
+        }
+    }
+    return TeamStanding(0, 0L, next, remain, 0)
 }
 
 private val diamondsFmt: NumberFormat = NumberFormat.getIntegerInstance()
