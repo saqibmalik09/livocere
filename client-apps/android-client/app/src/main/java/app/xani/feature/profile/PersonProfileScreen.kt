@@ -594,27 +594,6 @@ private fun PicturePane(person: PersonData?, onClose: () -> Unit) {
     }
 }
 
-/** LIVE pill on another person's avatar / watch-live row. Tap opens the room. */
-@Composable
-private fun PersonLiveBadge(
-    label: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier
-            .clip(RoundedCornerShape(rdp(8)))
-            .background(Color(0xFFEC4899))
-            .pressable(pressedScale = 0.96f, onClick = onClick)
-            .padding(horizontal = rdp(8), vertical = rdp(3)),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(rdp(4)),
-    ) {
-        Box(Modifier.size(rdp(5)).clip(CircleShape).background(Color.White))
-        XaniText(label, Type.LabelBold, color = Color.White, fontSizeOverride = 9f)
-    }
-}
-
 /** The status card as a visitor sees it: the same bubble, with nothing to tap. */
 @Composable
 private fun ReadOnlyStatus(text: String, modifier: Modifier = Modifier) {
