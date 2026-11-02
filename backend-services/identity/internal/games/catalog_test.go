@@ -164,4 +164,10 @@ func TestCatalogParsesNestedUrls(t *testing.T) {
 	if strings.Contains(g.PlayURL, "%7B") {
 		t.Fatalf("play url still percent-encoded: %s", g.PlayURL)
 	}
+	if strings.Contains(g.PlayURL, "my.wavegames.online") {
+		t.Fatalf("play url still on API host: %s", g.PlayURL)
+	}
+	if !strings.Contains(g.PlayURL, "https://wavegames.online/games/greedy") {
+		t.Fatalf("play url not on games frontend: %s", g.PlayURL)
+	}
 }

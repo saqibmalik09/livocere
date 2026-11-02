@@ -22,6 +22,7 @@ import (
 const (
 	defaultCatalogURL = "https://my.wavegames.online/admin/game/list"
 	defaultAppKey     = "vEkycIVaMe"
+	defaultPlayHost   = "wavegames.online"
 	catalogTTL        = 15 * time.Second
 	catalogTimeout    = 6 * time.Second
 )
@@ -97,6 +98,7 @@ func tenantBaseOverride() string {
 }
 
 func withTenantBase(play string) string {
+	play = rewritePlayFrontend(play)
 	base := tenantBaseOverride()
 	if base == "" || strings.Contains(play, "tenantBase=") {
 		return play
@@ -106,6 +108,41 @@ func withTenantBase(play string) string {
 		sep = "&"
 	}
 	return play + sep + "tenantBase=" + url.QueryEscape(base)
+}
+
+func playFrontendOrigin() string {
+	for _, k := range []string{"GAMES_FRONTEND_URL", "GAMES_PLAY_ORIGIN"} {
+		if v := strings.TrimRight(strings.TrimSpace(os.Getenv(k)), "/"); v != "" {
+			return v
+		}
+	}
+	return "https://" + defaultPlayHost
+}
+
+// rewritePlayFrontend swaps Wave API hosts (my.wavegames.online) onto the
+// Next.js games origin. Nest has no /games/:slug route — that 404 is this miss.
+func rewritePlayFrontend(play string) string {
+	u, err := url.Parse(strings.TrimSpace(play))
+	if err != nil || u.Host == "" {
+		return play
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "my.wavegames.online" && host != "api.wavegames.online" && !strings.HasSuffix(host, ".my.wavegames.online") {
+		return play
+	}
+	front, err := url.Parse(playFrontendOrigin())
+	if err != nil || strings.TrimSpace(front.Host) == "" {
+		u.Scheme = "https"
+		u.Host = defaultPlayHost
+		return u.String()
+	}
+	if front.Scheme != "" {
+		u.Scheme = front.Scheme
+	} else if u.Scheme == "" {
+		u.Scheme = "https"
+	}
+	u.Host = front.Host
+	return u.String()
 }
 
 // LookupListingImage returns the catalog listing URL for a win. Matches game
@@ -305,9 +342,16 @@ func (s *CatalogSource) fetch(ctx context.Context) (Catalog, error) {
 	}
 	half := mapWaveGames(data.HalfModeGames, 60)
 
+	frontend := strings.TrimRight(strings.TrimSpace(data.FrontendBaseURL), "/")
+	if rewritten := rewritePlayFrontend(frontend + "/"); rewritten != "" {
+		if u, err := url.Parse(rewritten); err == nil && u.Scheme != "" && u.Host != "" {
+			frontend = u.Scheme + "://" + u.Host
+		}
+	}
+
 	return Catalog{
 		AppKey:        firstNonEmpty(data.AppKey, s.AppKey),
-		Frontend:      data.FrontendBaseURL,
+		Frontend:      frontend,
 		Games:         full,
 		HalfModeGames: half,
 		Fetched:       time.Now().UTC(),
