@@ -21,7 +21,7 @@ import (
 
 const (
 	defaultCatalogURL = "https://my.wavegames.online/admin/game/list"
-	defaultAppKey     = "ES5ajVSs48"
+	defaultAppKey     = "vEkycIVaMe"
 	catalogTTL        = 15 * time.Second
 	catalogTimeout    = 6 * time.Second
 )
@@ -93,7 +93,7 @@ func tenantBaseOverride() string {
 		}
 	}
 	// Matches client-apps/brand.env API_BASE_URL for this product.
-	return "https://api.smilee.online"
+	return "https://api.zevolive.com"
 }
 
 func withTenantBase(play string) string {
@@ -334,10 +334,7 @@ func mapWaveGames(src []waveListGame, defaultHeight int) []GameCard {
 			continue
 		}
 		seen[id] = struct{}{}
-		play := strings.TrimSpace(g.URLTemplate)
-		if play == "" {
-			play = strings.TrimSpace(g.URL)
-		}
+		play := playURLFromWave(g, defaultHeight < 100)
 		if play == "" {
 			continue
 		}
@@ -383,16 +380,75 @@ type waveListData struct {
 }
 
 type waveListGame struct {
-	ID                         int64            `json:"id"`
-	GameID                     int64            `json:"gameId"`
-	Name                       string           `json:"name"`
-	Status                     string           `json:"status"`
-	RouteSlug                  string           `json:"routeSlug"`
-	Playable                   bool             `json:"playable"`
+	ID                          int64           `json:"id"`
+	GameID                      int64           `json:"gameId"`
+	Name                        string          `json:"name"`
+	Status                      string          `json:"status"`
+	RouteSlug                   string          `json:"routeSlug"`
+	Playable                    bool            `json:"playable"`
 	SuggestedSheetHeightPercent int             `json:"suggestedSheetHeightPercent"`
-	Images                     *waveListImages  `json:"images"`
-	URL                        string           `json:"url"`
-	URLTemplate                string           `json:"urlTemplate"`
+	Images                      *waveListImages `json:"images"`
+	URL                         string          `json:"url"`
+	URLTemplate                 string          `json:"urlTemplate"`
+	URLs                        *waveListURLs   `json:"urls"`
+}
+
+type waveListURLs struct {
+	Path        string `json:"path"`
+	FullURL     string `json:"fullUrl"`
+	HalfURL     string `json:"halfUrl"`
+	URL         string `json:"url"`
+	URLTemplate string `json:"urlTemplate"`
+}
+
+// playURLFromWave prefers the nested `urls` object Wave ships today, then the
+// older top-level url / urlTemplate fields. Full tray uses fullUrl; half tray
+// uses halfUrl. `{token}` / `{embed}` stay literal even if Wave percent-encoded
+// the braces.
+func playURLFromWave(g waveListGame, half bool) string {
+	var play string
+	if g.URLs != nil {
+		if half {
+			play = strings.TrimSpace(g.URLs.HalfURL)
+		}
+		if play == "" {
+			play = strings.TrimSpace(g.URLs.FullURL)
+		}
+		if play == "" {
+			play = strings.TrimSpace(g.URLs.URLTemplate)
+		}
+		if play == "" {
+			play = strings.TrimSpace(g.URLs.URL)
+		}
+	}
+	if play == "" {
+		play = strings.TrimSpace(g.URLTemplate)
+	}
+	if play == "" {
+		play = strings.TrimSpace(g.URL)
+	}
+	play = unescapeWavePlaceholders(play)
+	if strings.Contains(play, "{embed}") {
+		embed := "full"
+		if half {
+			embed = "half"
+		}
+		play = strings.ReplaceAll(play, "{embed}", embed)
+	}
+	return play
+}
+
+func unescapeWavePlaceholders(s string) string {
+	repl := [][2]string{
+		{"%7Btoken%7D", "{token}"},
+		{"%7btoken%7d", "{token}"},
+		{"%7Bembed%7D", "{embed}"},
+		{"%7bembed%7d", "{embed}"},
+	}
+	for _, p := range repl {
+		s = strings.ReplaceAll(s, p[0], p[1])
+	}
+	return s
 }
 
 type waveListImages struct {

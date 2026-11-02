@@ -107,3 +107,61 @@ func TestCatalogParsesFullMode(t *testing.T) {
 		t.Fatalf("name by slug=%q", got)
 	}
 }
+
+func TestCatalogParsesNestedUrls(t *testing.T) {
+	const body = `{
+	  "success": true,
+	  "message": "Tenant games fetched successfully",
+	  "data": {
+	    "appKey": "vEkycIVaMe",
+	    "frontendBaseUrl": "https://my.wavegames.online",
+	    "games": [
+	      {
+	        "id": 1,
+	        "gameId": 1,
+	        "name": "Greedy Lion",
+	        "status": "active",
+	        "routeSlug": "greedy",
+	        "playable": true,
+	        "images": {"listing": "https://cdn.example/greedy.png"},
+	        "urls": {
+	          "path": "/games/greedy",
+	          "fullUrl": "https://my.wavegames.online/games/greedy?appKey=vEkycIVaMe&gameId=1&embed=full",
+	          "halfUrl": "https://my.wavegames.online/games/greedy?appKey=vEkycIVaMe&gameId=1&embed=half",
+	          "urlTemplate": "https://my.wavegames.online/games/greedy?appKey=vEkycIVaMe&gameId=1&token=%7Btoken%7D&embed=%7Bembed%7D"
+	        }
+	      }
+	    ]
+	  }
+	}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("appKey") != "vEkycIVaMe" {
+			t.Errorf("appKey=%s", r.URL.Query().Get("appKey"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+
+	src := &CatalogSource{URL: srv.URL, AppKey: "vEkycIVaMe", Client: srv.Client()}
+	cat, err := src.FullMode(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cat.Games) != 1 {
+		t.Fatalf("games=%d (nested urls were dropped)", len(cat.Games))
+	}
+	g := cat.Games[0]
+	if g.Name != "Greedy Lion" || g.GameID != 1 {
+		t.Fatalf("card=%+v", g)
+	}
+	if !strings.Contains(g.PlayURL, "embed=full") {
+		t.Fatalf("full url missing embed=full: %s", g.PlayURL)
+	}
+	if !strings.Contains(g.PlayURL, "{token}") {
+		t.Fatalf("play url missing {token}: %s", g.PlayURL)
+	}
+	if strings.Contains(g.PlayURL, "%7B") {
+		t.Fatalf("play url still percent-encoded: %s", g.PlayURL)
+	}
+}
