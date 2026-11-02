@@ -17,6 +17,15 @@ internal fun JSONObject.long(key: String, fallback: Long = 0L): Long = optLong(k
 internal fun JSONObject.bool(key: String, fallback: Boolean = false): Boolean =
     optBoolean(key, fallback)
 
+/** True for JSON true, "true", or 1 — Android optBoolean misses the last two. */
+internal fun JSONObject.flag(key: String): Boolean =
+    when (val v = if (isNull(key)) null else opt(key)) {
+        is Boolean -> v
+        is Number -> v.toInt() != 0
+        is String -> v.equals("true", ignoreCase = true) || v == "1"
+        else -> false
+    }
+
 internal fun JSONObject.obj(key: String): JSONObject? =
     if (isNull(key)) null else optJSONObject(key)
 

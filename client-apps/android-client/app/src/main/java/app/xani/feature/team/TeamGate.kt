@@ -19,15 +19,19 @@ object TeamGate {
     private var eligibleAt = 0L
     private var eligibleFor = 0L
 
-    suspend fun visible(): Boolean = lock.withLock {
-        val me = Xani.session.currentUserId
-        val fresh = eligible != null && eligibleFor == me && SystemClock.elapsedRealtime() - eligibleAt < TTL_MS
-        if (fresh) return eligible == true
-        val got = Xani.team.probe().value ?: return eligible == true && eligibleFor == me
-        eligible = got.eligible
-        eligibleAt = SystemClock.elapsedRealtime()
-        eligibleFor = me
-        got.eligible
+    suspend fun visible(): Boolean {
+        if (Xani.session.currentAccess.hasTeamRole) return true
+        return lock.withLock {
+            val me = Xani.session.currentUserId
+            val fresh = eligible != null && eligibleFor == me && SystemClock.elapsedRealtime() - eligibleAt < TTL_MS
+            if (fresh) return@withLock eligible == true
+            val got = Xani.team.probe().value
+                ?: return@withLock eligible == true && eligibleFor == me
+            eligible = got.eligible
+            eligibleAt = SystemClock.elapsedRealtime()
+            eligibleFor = me
+            got.eligible
+        }
     }
 
     fun reset() {

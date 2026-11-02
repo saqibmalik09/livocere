@@ -42,16 +42,20 @@ func TeamPeriodWindow(period string, now time.Time) (kind, from, to string) {
 	}
 }
 
-// HasTeamSeat is true when the user holds any live (active/suspended)
-// membership that is not the default "user" role — the Management panel's
-// only gate. One indexed EXISTS; the drawer uses this so opening profile
+// HasTeamSeat is true when the user holds any non-default role the same
+// way commission and My Roles do: a live membership (active/suspended) or
+// a non-default user_roles grant. The drawer uses this so opening profile
 // does not walk the downline.
 func (s *Store) HasTeamSeat(ctx context.Context, userID int64) (bool, error) {
 	var ok bool
 	err := s.pool.QueryRow(ctx, `
 		SELECT EXISTS(
 			SELECT 1 FROM memberships
-			WHERE user_id = $1 AND status IN (2, 3) AND role_id <> $2
+			 WHERE user_id = $1 AND status IN (2, 3) AND role_id <> $2
+			UNION ALL
+			SELECT 1 FROM user_roles
+			 WHERE user_id = $1 AND role_id <> $2
+			   AND (expires_at IS NULL OR expires_at > now())
 		)`, userID, DefaultRoleID).Scan(&ok)
 	return ok, err
 }

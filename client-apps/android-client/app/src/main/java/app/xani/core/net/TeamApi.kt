@@ -46,7 +46,7 @@ data class TeamOverview(
     companion object {
         val Empty = TeamOverview(false, "today", "", "", 0L, 0L, 0L, emptyList())
         fun from(json: JSONObject) = TeamOverview(
-            eligible = json.bool("eligible"),
+            eligible = json.flag("eligible"),
             period = json.str("period", "today"),
             from = json.str("from"),
             to = json.str("to"),

@@ -176,7 +176,8 @@ private fun TeamHomePane(
     when {
         loading && me == null -> TeamLoading()
         error.isNotEmpty() && me == null -> TeamFailed(copy, error) { key++ }
-        me != null && !me!!.eligible -> TeamBanner(copy.t(Copy.TeamEmpty))
+        me != null && !me!!.eligible && me!!.roles.isEmpty() && me!!.people == 0L ->
+            TeamBanner(copy.t(Copy.TeamEmpty))
         else -> {
             val page = me!!
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = rdp(32))) {

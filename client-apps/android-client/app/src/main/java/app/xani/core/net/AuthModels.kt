@@ -161,6 +161,15 @@ data class Access(
     val hasMembership: Boolean get() = memberships.isNotEmpty()
 
     /**
+     * True when this account holds any role other than default `user` —
+     * a tree seat or a session grant. Management uses this so the drawer
+     * row does not wait on a second network round-trip.
+     */
+    val hasTeamRole: Boolean
+        get() = memberships.any { it.roleId != 1 && !it.roleSlug.equals("user", ignoreCase = true) } ||
+            roles.any { it.isNotBlank() && !it.equals("user", ignoreCase = true) }
+
+    /**
      * Scoped check. A permission held globally wins everywhere, which is what makes
      * a platform moderator able to act inside a room they were never assigned to.
      */
