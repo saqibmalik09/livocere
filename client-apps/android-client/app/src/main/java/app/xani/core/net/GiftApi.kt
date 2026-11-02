@@ -218,6 +218,18 @@ data class LiveEnterEvent(
 }
 
 /**
+ * Absolute http(s) URL for a live-strip asset. Relative catalog keys are
+ * prefixed with [MediaConfig.baseUrl]; already-absolute URLs pass through.
+ * Empty in, empty out — the overlay then uses the plain chip.
+ */
+private fun liveMediaUrl(raw: String): String {
+    val s = raw.trim()
+    if (s.isEmpty()) return ""
+    if (s.startsWith("http://") || s.startsWith("https://")) return s
+    return MediaConfig.url(s.trimStart('/')).ifEmpty { s }
+}
+
+/**
  * A player's game win, announced to every open LIVE: a short strip with the
  * winner's name and amount. Shown to everyone in those rooms, including the
  * winner. When Settings → Branding has an active game-win banner, [bannerUrl]
@@ -241,13 +253,13 @@ data class LiveGameWinEvent(
 ) {
     companion object {
         fun from(json: JSONObject): LiveGameWinEvent {
-            val img = json.str("game_image")
+            val img = liveMediaUrl(json.str("game_image"))
             return LiveGameWinEvent(
                 roomId = json.id("room_id"),
                 user = LivePersonData.from(json.obj("user") ?: JSONObject()),
                 amount = json.long("amount"),
                 game = json.str("game"),
-                bannerUrl = json.str("game_win_banner"),
+                bannerUrl = liveMediaUrl(json.str("game_win_banner")),
                 gameImageUrl = img,
                 showGameImage = json.bool("show_game_image", img.isNotEmpty()),
                 showGameName = json.bool("show_game_name", true),

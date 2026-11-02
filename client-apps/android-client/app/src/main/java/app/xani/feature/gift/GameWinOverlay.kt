@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.xani.core.media.ImageLoader
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.LiveGameWinEvent
 import app.xani.feature.call.LiveSession
@@ -73,10 +74,10 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
                     val it = seen.iterator(); it.next(); it.remove()
                 }
                 if (ev.bannerUrl.isNotEmpty()) {
-                    app.xani.core.media.AssetCache.prefetch(ev.bannerUrl)
+                    ImageLoader.prefetch(ev.bannerUrl, 1200)
                 }
                 if (ev.showGameImage && ev.gameImageUrl.isNotEmpty()) {
-                    app.xani.core.media.AssetCache.prefetch(ev.gameImageUrl)
+                    ImageLoader.prefetch(ev.gameImageUrl, 256)
                 }
                 lane.trySend(ev)
             }
@@ -103,15 +104,16 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
         game.equals(genericGame, ignoreCase = true) ||
         game.equals("a game", ignoreCase = true) ||
         game.equals("in a game", ignoreCase = true)
-    val wonLine = if (!looksGeneric) {
+    val wonLine = if (ev.showGameName && !looksGeneric) {
         copy.t(Copy.LiveGameWin, "amount" to formatCoins(ev.amount), "game" to game)
     } else {
         copy.t(Copy.LiveGameWinAmount, "amount" to formatCoins(ev.amount))
     }
     val bannerLine = "$shortName $wonLine"
     val gameIcon = if (ev.showGameImage) ev.gameImageUrl else ""
-    val bannerReady = rememberBannerReady(ev.bannerUrl)
-    val useBanner = bannerReady == true
+    // Dashboard Active + uploaded PNG: that frame alone, never the golden chip
+    // underneath. Off / missing / blank URL: the previous plain chip only.
+    val useBanner = ev.bannerUrl.isNotEmpty()
     val progress = rememberBannerProgress(ev, leaving, exitMs = WIN_EXIT_MS.toInt())
 
     // Top of the live chrome — over the 💎 pill, under the host row.
@@ -131,14 +133,13 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
                 frameMime = ev.user.frameMime,
                 heightDp = ToastBannerDefaultH * 0.82f,
                 textSizeBoost = 1f,
-                textStartOfW = 0.07f,
-                leadingImageUrl = gameIcon,
+                textStartOfW = 0.33f,
                 showAvatar = false,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = rdp(50), start = rdp(10), end = rdp(10)),
             )
-        } else if (bannerReady == false) {
+        } else {
             Row(
                 Modifier
                     .padding(top = rdp(50))
