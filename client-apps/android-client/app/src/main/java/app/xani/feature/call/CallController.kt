@@ -322,7 +322,7 @@ object CallController {
             }
             is CallEvent.Room -> if (ui != null && ui.inMedia) migrateToRoom(e.room)
             is CallEvent.LiveViewers, is CallEvent.LiveGuest, is CallEvent.LiveEnded,
-            is CallEvent.LiveDirectory, is CallEvent.LiveHost, is CallEvent.LiveChat,
+            is CallEvent.LiveDirectory, is CallEvent.LiveHost, is CallEvent.LiveKeepOpen, is CallEvent.LiveChat,
             is CallEvent.LiveStageRequest, is CallEvent.LiveStageDenied, is CallEvent.LiveStageOff,
             is CallEvent.LivePkInvite, is CallEvent.LivePkStart,
             is CallEvent.LiveKicked, is CallEvent.LiveMuted, is CallEvent.LiveMods,

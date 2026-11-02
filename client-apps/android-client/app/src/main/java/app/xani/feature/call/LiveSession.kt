@@ -591,7 +591,7 @@ object LiveSession {
      * and the balance in the reply is applied at once. A refused send emits on
      * [giftErrors] and the overlay is told to drop the preview.
      *
-     * [combo] is the position in a lucky streak; the server records it and
+     * [combo] is the position in a send streak; the server records it and
      * everyone's banner counts up with it.
      */
     fun sendGift(gift: GiftData, receiverId: Long, combo: Int = 1, count: Int = 1): String? =

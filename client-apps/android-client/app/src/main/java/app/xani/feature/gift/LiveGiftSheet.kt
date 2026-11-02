@@ -108,10 +108,11 @@ import java.util.Locale
  * sender watches their gift land on the room like everyone else, and slides
  * back the moment the animation lane is idle.
  *
- * Lucky gifts (the category is flagged in the dashboard) are the only ones
- * with a combo: the sheet stays hidden and a combo button floats bottom-right
+ * After any send the sheet stays hidden and a combo button floats bottom-right
  * with a 3 s ring; each tap sends again with combo+1 and everybody's banner
  * counts along. When the ring empties and the lane is idle, the sheet returns.
+ * Lucky gifts (dashboard flag) still send one at a time; every other gift
+ * also has a ×N picker so one tap can send several copies in that same combo.
  */
 @Composable
 internal fun LiveGiftSheet(
@@ -193,8 +194,9 @@ internal fun LiveGiftSheet(
     var comboGift by remember { mutableLongStateOf(0L) }
     // How many of the selected gift one tap sends (bundled in one request,
     // priced as unit × qty — same split proportions as a single gift). Lucky
-    // gifts ignore this and always send one at a time (the combo streak is
-    // its own multiplier); the picker is hidden for them.
+    // gifts ignore this and always send one at a time so the combo streak is
+    // the only multiplier; the picker is hidden for them. A combo tap on a
+    // normal gift re-sends this same qty.
     var qty by remember { mutableIntStateOf(1) }
     var qtyOpen by remember { mutableStateOf(false) }
     var qtyCustom by remember { mutableStateOf("") }
@@ -334,7 +336,8 @@ internal fun LiveGiftSheet(
     val selectedLeaf = remember(selectedId, leaves) { leaves.firstOrNull { it.id == selectedId } }
     val selected = selectedLeaf?.gift
     // Lucky is the category's flag from the dashboard (the server folds it into
-    // the gift too). Only a lucky gift combos; everything else sends once.
+    // the gift too). Lucky sends one at a time; everything else uses the ×N
+    // picker. Both keep the combo streak after a send.
     val selectedLucky = remember(selected, giftHomes) {
         val g = selected
         g != null && (g.lucky || giftHomes[g.id]?.lucky == true)
@@ -376,25 +379,19 @@ internal fun LiveGiftSheet(
             dialog = GiftDialog.NotEnough(g.title, price, required, targets.size, sendQty)
             return
         }
-        val lucky = selectedLucky
-        val next = if (lucky && combo > 0 && comboGift == g.id) combo + 1 else 1
+        val next = if (combo > 0 && comboGift == g.id) combo + 1 else 1
         val clientId = LiveSession.sendGift(g, targets, combo = next, count = sendQty) ?: return
         pending[clientId] = required
         pendingTotal += required
         // Out of the way: the sender sees the gift land like everyone else.
         hidden = true
         hiddenAt = System.currentTimeMillis()
-        if (lucky) {
-            combo = next
-            comboGift = g.id
-            scope.launch {
-                comboRing.snapTo(1f)
-                comboRing.animateTo(0f, tween(3_000, easing = LinearEasing))
-                if (comboGift == g.id && combo == next) combo = 0
-            }
-        } else {
-            combo = 0
-            comboGift = 0L
+        combo = next
+        comboGift = g.id
+        scope.launch {
+            comboRing.snapTo(1f)
+            comboRing.animateTo(0f, tween(3_000, easing = LinearEasing))
+            if (comboGift == g.id && combo == next) combo = 0
         }
     }
 
@@ -527,8 +524,8 @@ internal fun LiveGiftSheet(
                                     when {
                                         // A locked gift explains itself in the rule's own words.
                                         !leaf.state.allowed -> dialog = GiftDialog.Locked(leaf.state.text.ifBlank { copy.t(Copy.LiveGiftLockedTitle) })
-                                        // A lucky gift already selected: the cell is a send button too.
-                                        selectedId == g.id && luckyCell && combo > 0 -> send()
+                                        // Already selected and a combo is running: the cell is a send button too.
+                                        selectedId == g.id && combo > 0 -> send()
                                         else -> {
                                             // Only a real change of gift drops the chosen quantity —
                                             // re-tapping what is already selected keeps it.
@@ -592,10 +589,9 @@ internal fun LiveGiftSheet(
                         }
                     }
                 }
-                // How many of this gift one tap sends. Lucky gifts combo
-                // instead (every tap sends one, counting up), so the chip is
-                // hidden for them — the picker's choice would otherwise fight
-                // the streak's own counter.
+                // How many of this gift one tap sends. Lucky gifts send one
+                // at a time so the streak's counter is the only multiplier;
+                // the chip is hidden for them. Combo taps re-use this qty.
                 if (!selectedLucky && selected != null) {
                     Box {
                         Box(
@@ -633,7 +629,7 @@ internal fun LiveGiftSheet(
                     }
                     Spacer(Modifier.width(rdp(8)))
                 }
-                if (selectedLucky && combo > 0 && selected != null && comboGift == selected.id) {
+                if (combo > 0 && selected != null && comboGift == selected.id) {
                     ComboButton(combo, { comboRing.value }, copy, onTap = ::send)
                 } else {
                     Box(
@@ -653,7 +649,7 @@ internal fun LiveGiftSheet(
     // Sheet away, combo running: the send-again button floats over the room,
     // bottom-right, above the chrome, so the streak continues while the
     // gift plays full screen. It springs in and fades out with the sheet.
-    val floating = hidden && selectedLucky && combo > 0 && selected != null && comboGift == selected.id
+    val floating = hidden && combo > 0 && selected != null && comboGift == selected.id
     val floatIn = remember { Animatable(0f) }
     LaunchedEffect(floating) {
         if (floating) floatIn.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = 500f))

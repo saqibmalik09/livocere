@@ -23,7 +23,7 @@ data class GiftData(
     val soundMime: String,
     /** How long every viewer holds it on screen; 0 = animation's own length. */
     val durationMs: Int,
-    /** Lucky: the sheet keeps it selected and every tap sends again with a combo. */
+    /** Lucky: send one at a time; the combo streak is the only multiplier. */
     val lucky: Boolean,
 ) {
     val isSvga: Boolean get() = animationMime.contains("svga") || animationUrl.endsWith(".svga", ignoreCase = true)

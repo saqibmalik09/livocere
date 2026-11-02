@@ -16,6 +16,7 @@ enum CopyKey: String {
     case liveKeepOpen, liveHostLeaveKeep, liveHostLeaveKeepSub, liveHostExitTitle, liveHostEnd, liveHostEndSub, liveHostStay
     case liveGiftsTitle, liveGiftSend, liveGiftSendTo, liveGiftBalance, liveGiftRecharge, liveGiftNotEnough, liveGiftFailed
     case liveGiftNotEnoughTitle, liveGiftNotEnoughBody, liveGiftFailedTitle, liveGiftDismiss, liveGiftRetry, liveGiftTooFast
+    case liveGiftTooMany, liveGiftQtyCustom
     case liveGiftEmpty, liveGiftLoading, liveGiftSentLine, liveGiftHost, liveGiftCombo, liveGiftLuckyHint
     case liveGiftLocked, liveGiftLockedTitle
     case giftingTabProfile, giftingTabGifting, giftingThisLive, giftingToday, giftingWeek, giftingMonth, giftingDates
@@ -186,6 +187,8 @@ private let En: [CopyKey: String] = [
     .liveGiftNotEnoughBody: "{gift} costs {price} coins and you have {coins}. Recharge to keep the party going.",
     .liveGiftFailedTitle: "Gift not sent", .liveGiftDismiss: "Not now", .liveGiftRetry: "Try again",
     .liveGiftTooFast: "You are sending very fast. Take a breath and try again.",
+    .liveGiftTooMany: "That is too many to send at once. Pick a smaller amount.",
+    .liveGiftQtyCustom: "Custom",
     .liveGiftEmpty: "No gifts yet.", .liveGiftLoading: "Loading gifts…", .liveGiftSentLine: "sent {gift} to {to}",
     .liveGiftHost: "Host", .liveGiftCombo: "Combo", .liveGiftLuckyHint: "Tap again to keep sending",
     .liveGiftLocked: "Locked", .liveGiftLockedTitle: "This gift is locked",
@@ -451,6 +454,8 @@ private let Zh: [CopyKey: String] = [
     .youHandle: "@you_{wordmark}",
     .rewardsNotEligibleFace: "人脸未认证 — 完成人脸认证后才能获得奖励",
     .rewardsHudFaceNeeded: "人脸未认证 · 奖励不会发放", .rewardsHudFaceNotAdded: "人脸未认证 · {amt} 未发放",
+    .liveGiftQtyCustom: "自定义",
+    .liveGiftTooMany: "一次送出太多了，请选少一点。",
 ]
 
 private let Ar: [CopyKey: String] = [
@@ -469,6 +474,8 @@ private let Ar: [CopyKey: String] = [
     .youHandle: "@you_{wordmark}",
     .rewardsNotEligibleFace: "الوجه غير موثّق — وثّق وجهك لتحصل على المكافآت",
     .rewardsHudFaceNeeded: "الوجه غير موثّق · لن تُضاف المكافآت", .rewardsHudFaceNotAdded: "الوجه غير موثّق · لم تُضف {amt}",
+    .liveGiftQtyCustom: "مخصص",
+    .liveGiftTooMany: "هذا أكثر مما يمكن إرساله دفعة واحدة. اختر عدداً أصغر.",
 ]
 
 private let Ru: [CopyKey: String] = [
@@ -487,6 +494,8 @@ private let Ru: [CopyKey: String] = [
     .youHandle: "@you_{wordmark}",
     .rewardsNotEligibleFace: "Лицо не подтверждено — пройдите проверку лица, чтобы получать награды",
     .rewardsHudFaceNeeded: "Лицо не подтверждено · награды не будут начислены", .rewardsHudFaceNotAdded: "Лицо не подтверждено · {amt} не начислено",
+    .liveGiftQtyCustom: "Своё",
+    .liveGiftTooMany: "Слишком много за раз. Выберите меньшее число.",
 ]
 
 private let Ur: [CopyKey: String] = [
@@ -505,6 +514,8 @@ private let Ur: [CopyKey: String] = [
     .youHandle: "@you_{wordmark}",
     .rewardsNotEligibleFace: "چہرے کی تصدیق نہیں ہوئی — انعامات کے لیے اپنے چہرے کی تصدیق کریں",
     .rewardsHudFaceNeeded: "چہرے کی تصدیق نہیں ہوئی · انعامات شامل نہیں ہوں گے", .rewardsHudFaceNotAdded: "چہرے کی تصدیق نہیں ہوئی · {amt} شامل نہیں ہوا",
+    .liveGiftQtyCustom: "حسب ضرورت",
+    .liveGiftTooMany: "ایک ساتھ اتنی تعداد نہیں بھیجی جا سکتی۔ کم منتخب کریں۔",
 ]
 
 private let Hi: [CopyKey: String] = [
@@ -523,6 +534,8 @@ private let Hi: [CopyKey: String] = [
     .youHandle: "@you_{wordmark}",
     .rewardsNotEligibleFace: "चेहरा सत्यापित नहीं — इनाम पाने के लिए अपना चेहरा सत्यापित करें",
     .rewardsHudFaceNeeded: "चेहरा सत्यापित नहीं · इनाम नहीं जोड़े जाएँगे", .rewardsHudFaceNotAdded: "चेहरा सत्यापित नहीं · {amt} नहीं जोड़ा गया",
+    .liveGiftQtyCustom: "कस्टम",
+    .liveGiftTooMany: "एक साथ इतने नहीं भेज सकते। कम संख्या चुनें।",
 ]
 
 private let Fr: [CopyKey: String] = [
@@ -543,6 +556,8 @@ private let Fr: [CopyKey: String] = [
     .youHandle: "@you_{wordmark}",
     .rewardsNotEligibleFace: "Visage non vérifié — vérifiez votre visage pour recevoir des récompenses",
     .rewardsHudFaceNeeded: "Visage non vérifié · les récompenses ne seront pas ajoutées", .rewardsHudFaceNotAdded: "Visage non vérifié · {amt} non ajouté",
+    .liveGiftQtyCustom: "Perso",
+    .liveGiftTooMany: "Trop à envoyer d’un coup. Choisissez un plus petit nombre.",
 ]
 
 private let Nl: [CopyKey: String] = [
@@ -561,4 +576,6 @@ private let Nl: [CopyKey: String] = [
     .youHandle: "@you_{wordmark}",
     .rewardsNotEligibleFace: "Gezicht niet geverifieerd — verifieer je gezicht om beloningen te ontvangen",
     .rewardsHudFaceNeeded: "Gezicht niet geverifieerd · beloningen worden niet toegevoegd", .rewardsHudFaceNotAdded: "Gezicht niet geverifieerd · {amt} niet toegevoegd",
+    .liveGiftQtyCustom: "Aangepast",
+    .liveGiftTooMany: "Te veel om in één keer te sturen. Kies een kleiner aantal.",
 ]
