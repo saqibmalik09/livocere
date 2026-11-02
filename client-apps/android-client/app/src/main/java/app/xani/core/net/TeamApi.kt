@@ -18,6 +18,7 @@ data class TeamRoleTotal(
     val people: Long,
     val sentCoins: Long,
     val receivedDiamonds: Long,
+    val creatable: Boolean = false,
 ) {
     companion object {
         fun from(json: JSONObject) = TeamRoleTotal(
@@ -28,6 +29,7 @@ data class TeamRoleTotal(
             people = json.long("people"),
             sentCoins = json.long("sent_coins"),
             receivedDiamonds = json.long("received_diamonds"),
+            creatable = json.flag("creatable"),
         )
     }
 }

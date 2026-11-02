@@ -3237,7 +3237,7 @@ private val En = mapOf(
     Copy.CommissionRangeMonth to "Month",
     Copy.CommissionRangeAll to "All",
     Copy.CommissionStandingPeriod to "Level and commission are for this period",
-    Copy.TeamTitle to "Management",
+    Copy.TeamTitle to "My team",
     Copy.TeamLoadFailed to "Couldn't load your team. Try again.",
     Copy.TeamEmpty to "No one is under you yet.",
     Copy.TeamHint to "People under you, with what they sent and received. Tap a role, then a person.",
@@ -3249,7 +3249,7 @@ private val En = mapOf(
     Copy.TeamMonth to "This month",
     Copy.TeamNoDays to "No sending in this period.",
     Copy.TeamMemberEmpty to "No one with this role under you.",
-    Copy.TeamAll to "Everyone",
+    Copy.TeamAll to "Total members",
 )
 
 private val Zh = mapOf(
@@ -3967,7 +3967,7 @@ private val Ar = mapOf(
     Copy.CommissionRangeMonth to "شهر",
     Copy.CommissionRangeAll to "الكل",
     Copy.CommissionStandingPeriod to "المستوى والعمولة لهذه الفترة",
-    Copy.TeamTitle to "الإدارة",
+    Copy.TeamTitle to "فريقي",
     Copy.TeamLoadFailed to "تعذر تحميل فريقك. حاول مرة أخرى.",
     Copy.TeamEmpty to "لا يوجد أحد تحتك بعد.",
     Copy.TeamHint to "الأشخاص تحتك مع ما أرسلوه واستلموا. اضغط دوراً ثم شخصاً.",
@@ -3979,7 +3979,7 @@ private val Ar = mapOf(
     Copy.TeamMonth to "هذا الشهر",
     Copy.TeamNoDays to "لا إرسال في هذه الفترة.",
     Copy.TeamMemberEmpty to "لا أحد بهذا الدور تحتك.",
-    Copy.TeamAll to "الجميع",
+    Copy.TeamAll to "إجمالي الأعضاء",
     Copy.CreateBackgroundPhoto to "من المعرض",
 )
 
@@ -4642,7 +4642,7 @@ private val Bn = mapOf(
     Copy.CommissionRangeMonth to "মাস",
     Copy.CommissionRangeAll to "সব",
     Copy.CommissionStandingPeriod to "লেভেল ও কমিশন এই পিরিয়ডের জন্য",
-    Copy.TeamTitle to "ম্যানেজমেন্ট",
+    Copy.TeamTitle to "আমার টিম",
     Copy.TeamLoadFailed to "টিম লোড হয়নি। আবার চেষ্টা করুন।",
     Copy.TeamEmpty to "আপনার নিচে এখনও কেউ নেই।",
     Copy.TeamHint to "আপনার ডাউনলাইনের সংখ্যা ও সেন্ডিং/রিসিভিং। একটি রোল, তারপর একজনকে ট্যাপ করুন।",
@@ -4654,7 +4654,7 @@ private val Bn = mapOf(
     Copy.TeamMonth to "এই মাস",
     Copy.TeamNoDays to "এই পিরিয়ডে কোনো সেন্ডিং নেই।",
     Copy.TeamMemberEmpty to "এই রোলে আপনার নিচে কেউ নেই।",
-    Copy.TeamAll to "সবাই",
+    Copy.TeamAll to "মোট সদস্য",
     Copy.CreateBackgroundPhoto to "গ্যালারি থেকে",
 )
 
@@ -5318,7 +5318,7 @@ private val Fil = mapOf(
     Copy.CommissionRangeMonth to "Buwan",
     Copy.CommissionRangeAll to "Lahat",
     Copy.CommissionStandingPeriod to "Ang level at commission ay para sa period na ito",
-    Copy.TeamTitle to "Management",
+    Copy.TeamTitle to "My team",
     Copy.TeamLoadFailed to "Hindi na-load ang team. Subukan ulit.",
     Copy.TeamEmpty to "Wala pang nasa ilalim mo.",
     Copy.TeamHint to "Mga tao sa ilalim mo, kasama ang sent at received. I-tap ang role, tapos ang tao.",
@@ -5330,7 +5330,7 @@ private val Fil = mapOf(
     Copy.TeamMonth to "Buwan na ito",
     Copy.TeamNoDays to "Walang sending sa period na ito.",
     Copy.TeamMemberEmpty to "Walang tao sa role na ito sa ilalim mo.",
-    Copy.TeamAll to "Lahat",
+    Copy.TeamAll to "Kabuuang members",
     Copy.CreateBackgroundPhoto to "Mula sa gallery",
 )
 

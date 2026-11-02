@@ -75,12 +75,37 @@ func (h *handlers) myTeam(w http.ResponseWriter, r *http.Request, p principal) {
 		httpx.WriteError(w, err)
 		return
 	}
-	roles := make([]store.TeamRoleTotal, 0, len(rows))
+	byID := make(map[int16]store.TeamRoleTotal, len(rows))
 	for _, row := range rows {
 		if row.RoleID == 0 {
 			out.People = row.People
 			out.SentCoins = row.SentCoins
 			out.ReceivedDiamonds = row.ReceivedDiamonds
+			continue
+		}
+		byID[row.RoleID] = row
+	}
+	creatable, err := h.store.TeamCreatableRoles(r.Context(), p.UserID)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	roles := make([]store.TeamRoleTotal, 0, len(creatable)+len(byID))
+	seen := make(map[int16]struct{}, len(creatable)+len(byID))
+	for _, c := range creatable {
+		if got, ok := byID[c.RoleID]; ok {
+			got.Creatable = true
+			roles = append(roles, got)
+		} else {
+			roles = append(roles, c)
+		}
+		seen[c.RoleID] = struct{}{}
+	}
+	for _, row := range rows {
+		if row.RoleID == 0 {
+			continue
+		}
+		if _, dup := seen[row.RoleID]; dup {
 			continue
 		}
 		roles = append(roles, row)

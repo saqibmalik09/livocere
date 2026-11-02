@@ -139,9 +139,6 @@ internal fun TeamScreen(copy: Copy, onBack: () -> Unit) {
                     copy = copy,
                     period = period,
                     onOpenRole = { role = it },
-                    onOpenAll = {
-                        role = TeamRoleTotal(0, copy.t(Copy.TeamAll), "", "", 0L, 0L, 0L)
-                    },
                 )
             }
         }
@@ -153,7 +150,6 @@ private fun TeamHomePane(
     copy: Copy,
     period: String,
     onOpenRole: (TeamRoleTotal) -> Unit,
-    onOpenAll: () -> Unit,
 ) {
     var me by remember { mutableStateOf<TeamOverview?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -190,19 +186,18 @@ private fun TeamHomePane(
                         modifier = Modifier.padding(horizontal = rdp(20)).padding(bottom = rdp(8)),
                     )
                 }
-                if (page.people > 0L || page.roles.isNotEmpty()) {
-                    item(key = "all") {
-                        TeamRoleCard(
-                            title = copy.t(Copy.TeamAll),
-                            people = copy.t(Copy.TeamPeople, "n" to fmtNum(page.people)),
-                            sent = fmtNum(page.sentCoins),
-                            received = fmtNum(page.receivedDiamonds),
-                            copy = copy,
-                            onClick = onOpenAll,
-                        )
-                        Spacer(Modifier.height(rdp(8)))
-                    }
-                } else {
+                item(key = "total") {
+                    TeamRoleCard(
+                        title = copy.t(Copy.TeamAll),
+                        people = copy.t(Copy.TeamPeople, "n" to fmtNum(page.people)),
+                        sent = fmtNum(page.sentCoins),
+                        received = fmtNum(page.receivedDiamonds),
+                        copy = copy,
+                        onClick = null,
+                    )
+                    Spacer(Modifier.height(rdp(8)))
+                }
+                if (page.roles.isEmpty() && page.people == 0L) {
                     item(key = "empty") { TeamBanner(copy.t(Copy.TeamEmpty)) }
                 }
                 itemsIndexed(page.roles, key = { _, r -> r.roleId }) { _, r ->

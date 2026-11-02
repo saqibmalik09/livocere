@@ -71,6 +71,43 @@ type TeamRoleTotal struct {
 	People           int64  `json:"people"`
 	SentCoins        int64  `json:"sent_coins"`
 	ReceivedDiamonds int64  `json:"received_diamonds"`
+	// Creatable: the viewer may place people in this role (referral target,
+	// declared child, or same-role child). Zero-count cards still show.
+	Creatable bool `json:"creatable,omitempty"`
+}
+
+// TeamCreatableRoles is the set of roles this user may put under their
+// live non-user seats — the same child set My Roles uses to offer assign /
+// join codes. Counts are left at zero; the handler overlays downline totals.
+func (s *Store) TeamCreatableRoles(ctx context.Context, userID int64) ([]TeamRoleTotal, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT r.id, r.title, r.slug, r.code
+		FROM memberships am
+		JOIN roles mine ON mine.id = am.role_id
+		JOIN roles r ON r.status = 2 AND r.id <> $2 AND (
+			EXISTS (
+				SELECT 1 FROM role_referral_targets t
+				WHERE t.role_id = am.role_id AND t.target_role_id = r.id
+			)
+			OR r.parent_role_id = am.role_id
+			OR (mine.allow_same_role_child AND r.id = am.role_id)
+		)
+		WHERE am.user_id = $1 AND am.status IN (2, 3) AND am.role_id <> $2
+		ORDER BY r.id`, userID, DefaultRoleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]TeamRoleTotal, 0, 8)
+	for rows.Next() {
+		var t TeamRoleTotal
+		if err := rows.Scan(&t.RoleID, &t.RoleTitle, &t.RoleSlug, &t.RoleCode); err != nil {
+			return nil, err
+		}
+		t.Creatable = true
+		out = append(out, t)
+	}
+	return out, rows.Err()
 }
 
 // teamDownlineCTE is the shared WITH-body for overview: distinct (user, role)
