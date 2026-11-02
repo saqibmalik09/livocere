@@ -28,6 +28,12 @@ type LiveRoom struct {
 	// LockedSeats: bitmask of audio seats nobody may sit on (seat n = bit n),
 	// set by the host or a moderator mid-broadcast.
 	LockedSeats int64
+	// KeepOpen: the host asked the room to stay live if they leave.
+	KeepOpen bool
+	// HostParked: the host has left with KeepOpen; others may still join.
+	HostParked bool
+	// HostParkedAt is when they left-open; zero if not parked.
+	HostParkedAt time.Time
 	// Accounting so far (reload after a restart picks up where it left off).
 	PeakViewers   int
 	TotalJoins    int
@@ -107,6 +113,19 @@ func (s *Store) LiveRoomHost(ctx context.Context, id int64) (int64, error) {
 	return host, err
 }
 
+// SetLiveRoomKeepOpen persists the leave-without-close flags so a restart
+// does not close a parked room as host_lost.
+func (s *Store) SetLiveRoomKeepOpen(ctx context.Context, id int64, keepOpen, hostParked bool, parkedAt time.Time) error {
+	var at any
+	if hostParked && !parkedAt.IsZero() {
+		at = parkedAt
+	}
+	_, err := s.pool.Exec(ctx,
+		`UPDATE live_rooms SET keep_open = $2, host_parked = $3, host_parked_at = $4 WHERE id = $1 AND ended_at IS NULL`,
+		id, keepOpen, hostParked, at)
+	return err
+}
+
 // LiveRoomDuration reads the finalised duration for the host's summary card.
 func (s *Store) LiveRoomDuration(ctx context.Context, id int64) (int, error) {
 	var d int
@@ -121,7 +140,8 @@ func (s *Store) OpenLiveRooms(ctx context.Context) ([]LiveRoom, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, host_id, kind, title, started_at, cover_url, tint, audience, password_hash,
 		        peak_viewers, total_joins, unique_viewers, coalesce(heartbeat_at, started_at), gift_coins, gift_count,
-		        seats, stage_requests, locked_seats, coalesce(client_id, ''), coalesce(bg_url, '')
+		        seats, stage_requests, locked_seats, coalesce(client_id, ''), coalesce(bg_url, ''),
+		        keep_open, host_parked, host_parked_at
 		 FROM live_rooms WHERE ended_at IS NULL
 		 ORDER BY started_at DESC LIMIT 5000`)
 	if err != nil {
@@ -131,10 +151,14 @@ func (s *Store) OpenLiveRooms(ctx context.Context) ([]LiveRoom, error) {
 	var out []LiveRoom
 	for rows.Next() {
 		var r LiveRoom
+		var parkedAt *time.Time
 		if err := rows.Scan(&r.ID, &r.HostID, &r.Kind, &r.Title, &r.StartedAt, &r.CoverURL, &r.Tint, &r.Audience, &r.PasswordHash,
 			&r.PeakViewers, &r.TotalJoins, &r.UniqueViewers, &r.HeartbeatAt, &r.GiftCoins, &r.GiftCount,
-			&r.Seats, &r.StageRequests, &r.LockedSeats, &r.ClientID, &r.BgURL); err != nil {
+			&r.Seats, &r.StageRequests, &r.LockedSeats, &r.ClientID, &r.BgURL, &r.KeepOpen, &r.HostParked, &parkedAt); err != nil {
 			return nil, err
+		}
+		if parkedAt != nil {
+			r.HostParkedAt = *parkedAt
 		}
 		out = append(out, r)
 	}

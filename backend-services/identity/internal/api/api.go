@@ -374,6 +374,7 @@ func New(d Deps) http.Handler {
 	get("/v1/live/rooms/{id}", readLimit, h.authed(h.requireAnyPerm(liveReach, h.liveGet)))
 	post("/v1/live/rooms/{id}/join", typeLimit, h.authed(h.requireAnyPerm(liveReach, h.liveJoin)))
 	post("/v1/live/rooms/{id}/leave", typeLimit, h.authed(h.liveLeave))
+	post("/v1/live/rooms/{id}/keep-open", typeLimit, h.authed(h.liveKeepOpen))
 	post("/v1/live/rooms/{id}/end", loginLimit, h.authed(h.liveEnd))
 	post("/v1/live/rooms/{id}/style", typeLimit, h.authed(h.liveStyle))
 	// Keepalive every 15–20 s per device in a room; budget covers a household.
@@ -780,6 +781,7 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/live/rooms/{id}", readLimit, h.authed(h.requirePerm("admin.manage_live", h.adminLiveRoom)))
 	get("/v1/admin/live/rooms/{id}/people", readLimit, h.authed(h.requirePerm("admin.manage_live", h.adminLivePeople)))
 	post("/v1/admin/live/rooms/{id}/end", loginLimit, h.authed(h.requirePerm("live.end_any", h.adminLiveEnd)))
+	post("/v1/admin/live/rooms/{id}/keep-open", loginLimit, h.authed(h.requirePerm("admin.manage_live", h.adminLiveKeepOpen)))
 
 	// Admin: verified live time — search by username / email / phone / id,
 	// a host's days and sessions, a room's proof timeline, platform days,
@@ -1048,6 +1050,8 @@ func New(d Deps) http.Handler {
 	// Accounting day for live time: timezone, day start, week start.
 	get("/v1/admin/settings/live-time", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminLiveTimeSettingsGet)))
 	put("/v1/admin/settings/live-time", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminLiveTimeSettingsPut)))
+	get("/v1/admin/settings/live-rooms", readLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminLiveRoomSettingsGet)))
+	put("/v1/admin/settings/live-rooms", loginLimit, h.authed(h.requirePerm("admin.manage_settings", h.adminLiveRoomSettingsPut)))
 	get("/v1/admin/push/jobs", readLimit, h.authed(h.requirePerm("admin.send_push", h.adminPushJobsList)))
 	get("/v1/admin/push/types", readLimit, h.authed(h.requirePerm("admin.send_push", h.adminPushTypes)))
 	get("/v1/admin/push/stats", readLimit, h.authed(h.requirePerm("admin.send_push", h.adminPushStats)))

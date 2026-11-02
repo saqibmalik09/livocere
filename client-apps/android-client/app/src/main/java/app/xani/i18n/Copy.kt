@@ -504,6 +504,9 @@ class Copy(private val lang: String) {
         const val LiveHostEnd = "live.host_end"
         const val LiveHostEndSub = "live.host_end_sub"
         const val LiveHostStay = "live.host_stay"
+        const val LiveKeepOpen = "live.keep_open"
+        const val LiveHostLeaveKeep = "live.host_leave_keep"
+        const val LiveHostLeaveKeepSub = "live.host_leave_keep_sub"
         const val LiveHostEnded = "live.host_ended"
         const val LiveConnectionLost = "live.connection_lost"
         const val LiveOk = "live.ok"
@@ -2127,6 +2130,9 @@ private val En = mapOf(
     Copy.LiveHostEnd to "End LIVE",
     Copy.LiveHostEndSub to "Close the room for everyone",
     Copy.LiveHostStay to "Cancel, keep broadcasting",
+    Copy.LiveKeepOpen to "Don't close my room",
+    Copy.LiveHostLeaveKeep to "Leave room",
+    Copy.LiveHostLeaveKeepSub to "The room stays open. Others can still join.",
     Copy.LiveHostEnded to "The host has ended this live",
     Copy.LiveConnectionLost to "Your connection dropped and the live could not be rejoined",
     Copy.LiveOk to "OK",
@@ -3989,6 +3995,9 @@ private val Ar = mapOf(
     Copy.TeamMemberEmpty to "لا أحد بهذا الدور تحتك.",
     Copy.TeamAll to "إجمالي الأعضاء",
     Copy.CreateBackgroundPhoto to "من المعرض",
+    Copy.LiveKeepOpen to "لا تغلق غرفتي",
+    Copy.LiveHostLeaveKeep to "مغادرة الغرفة",
+    Copy.LiveHostLeaveKeepSub to "الغرفة تبقى مفتوحة ويمكن للآخرين الانضمام.",
 )
 
 private val Bn = mapOf(
@@ -4664,6 +4673,9 @@ private val Bn = mapOf(
     Copy.TeamMemberEmpty to "এই রোলে আপনার নিচে কেউ নেই।",
     Copy.TeamAll to "মোট সদস্য",
     Copy.CreateBackgroundPhoto to "গ্যালারি থেকে",
+    Copy.LiveKeepOpen to "আমার রুম বন্ধ করবেন না",
+    Copy.LiveHostLeaveKeep to "রুম ছেড়ে যান",
+    Copy.LiveHostLeaveKeepSub to "রুম খোলা থাকবে, অন্যরা যোগ দিতে পারবে।",
 )
 
 private val Fil = mapOf(
@@ -5605,4 +5617,7 @@ private val Nl = mapOf(
     Copy.LiveStickerSentLine to "stuurde {to} een sticker",
     Copy.YouHandle to "@you_{wordmark}",
     Copy.CreateBackgroundPhoto to "Uit de galerij",
+    Copy.LiveKeepOpen to "Huwag isara ang room ko",
+    Copy.LiveHostLeaveKeep to "Umalis sa room",
+    Copy.LiveHostLeaveKeepSub to "Bukas pa ang room. Puwedeng sumali ang iba.",
 )

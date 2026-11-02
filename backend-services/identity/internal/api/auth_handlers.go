@@ -3,10 +3,12 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"xani.dev/identity/internal/auth"
+	"xani.dev/identity/internal/broadcast"
 	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/settings"
 	"xani.dev/pkg/httpx"
@@ -58,20 +60,20 @@ func (h *handlers) appLinkScheme() string {
 // rebranding is a dashboard UPDATE and never a client release.
 func (h *handlers) config(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{
-		"app_name":                h.settings.AppName(),
-		"favicon_key":             h.settings.FaviconKey(),
-		"logo_key":                h.settings.LogoKey(),
-		"tagline":                 h.settings.Tagline(),
-		"default_avatar_key":      h.settings.DefaultAvatarKey(),
-		"signup_enabled":          h.settings.SignupEnabled(),
-		"google_enabled":          h.settings.GoogleEnabled() && len(h.settings.GoogleClientIDs()) > 0,
+		"app_name":           h.settings.AppName(),
+		"favicon_key":        h.settings.FaviconKey(),
+		"logo_key":           h.settings.LogoKey(),
+		"tagline":            h.settings.Tagline(),
+		"default_avatar_key": h.settings.DefaultAvatarKey(),
+		"signup_enabled":     h.settings.SignupEnabled(),
+		"google_enabled":     h.settings.GoogleEnabled() && len(h.settings.GoogleClientIDs()) > 0,
 		// The OAuth web client the app asks Google for a token for. Public by
 		// design (it ships in every Google client), and read at runtime so
 		// moving to another Google project never needs an app release.
-		"google_web_client_id":    h.googleWebClientID(),
+		"google_web_client_id": h.googleWebClientID(),
 		// Ceil so a 10m test TTL does not report 0 hours.
-		"session_hours":           int((auth.RefreshTTL + time.Hour - 1) / time.Hour),
-		"session_seconds":         int(auth.RefreshTTL.Seconds()),
+		"session_hours":   int((auth.RefreshTTL + time.Hour - 1) / time.Hour),
+		"session_seconds": int(auth.RefreshTTL.Seconds()),
 		// false = absolute deadline from login (needed for 10m expiry tests).
 		"session_slide":           auth.RefreshSlide(),
 		"code_resend_seconds":     h.settings.Int("auth.code_resend_seconds", 60),
@@ -85,11 +87,11 @@ func (h *handlers) config(w http.ResponseWriter, r *http.Request) {
 		"account_deletion_grace_hours": int(auth.DeletionGrace / time.Hour),
 		// The public site a shared link points at. Apps build profile and post
 		// links from it, so the brand's domain is never compiled into a client.
-		"web_base_url":            h.publicWeb(),
+		"web_base_url": h.publicWeb(),
 		// Android open-in-app: custom scheme + package from branding (dashboard).
 		// Share links use web_base_url; landings open the app via scheme://…
-		"android_package_name":    h.settings.String(settings.KeyAndroidPackageName, ""),
-		"app_link_scheme":         h.appLinkScheme(),
+		"android_package_name": h.settings.String(settings.KeyAndroidPackageName, ""),
+		"app_link_scheme":      h.appLinkScheme(),
 		// Media: rows and events carry relative keys; the app prefixes this.
 		// Limits are here so the app rejects an oversize file before uploading.
 		"media_base_url":          h.mediaBase,
@@ -113,7 +115,22 @@ func (h *handlers) config(w http.ResponseWriter, r *http.Request) {
 		// Public Firebase web SDK config (null when unset). Apps use this to
 		// init Analytics / Auth / Messaging without a hard-coded google-services.
 		"firebase_web": firebasePublicConfig(h.settings.FirebaseWebConfigJSON()),
+		// Roles that may leave a live they created without closing it.
+		// Empty = nobody. The app intersects this with the signed-in account.
+		"keep_open_role_ids": keepOpenRoleIDs(h.settings.String(broadcast.KeyKeepOpenRoleIDs, "")),
 	})
+}
+
+func keepOpenRoleIDs(s string) []int {
+	out := make([]int, 0, 8)
+	for _, part := range strings.Split(s, ",") {
+		n, err := strconv.Atoi(strings.TrimSpace(part))
+		if err != nil || n <= 0 {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
 }
 
 func firebasePublicConfig(raw []byte) any {

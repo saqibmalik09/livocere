@@ -668,7 +668,9 @@ internal fun LiveViewerScreen(
                                     // A moderator's tap opens the hold sheet
                                     // (sit / lock / sweep); everyone else sits.
                                     amMod && seat > 0 -> lockSeat = seat
-                                    myRole == LiveRole.Viewer -> permissions(false) { LiveSession.takeSeat(seat) }
+                                    // Seat 0 is the host's. A keep-open leave locks it
+                                    // empty; tapping it must not sit the first free seat.
+                                    myRole == LiveRole.Viewer && seat > 0 -> permissions(false) { LiveSession.takeSeat(seat) }
                                 }
                             },
                         )

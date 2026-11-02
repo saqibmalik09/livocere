@@ -6,6 +6,7 @@ import { Button } from '../ui/Button'
 import { Field, TextArea } from '../ui/Field'
 import { PageLoader } from '../ui/Loader'
 import { SettingsLiveTime } from './SettingsLiveTime'
+import { SettingsLiveRooms } from './SettingsLiveRooms'
 import { SettingsRewards } from './SettingsRewards'
 import { SettingsGifting } from './SettingsGifting'
 
@@ -102,6 +103,7 @@ export function SettingsPage() {
       <Route path="referrals" element={<SettingsReferrals />} />
       <Route path="accounts" element={<SettingsAccounts />} />
       <Route path="live-time" element={<SettingsLiveTime />} />
+      <Route path="live-rooms" element={<SettingsLiveRooms />} />
       <Route path="rewards" element={<SettingsRewards />} />
       <Route path="gifting" element={<SettingsGifting />} />
       <Route path="*" element={<SettingsHub />} />
@@ -181,6 +183,11 @@ function SettingsHub() {
           <strong>Live time day</strong>
           <span>Timezone and start time of the accounting day for hosts&apos; live time.</span>
           <em>{liveDay || 'UTC · 00:00'}</em>
+        </Link>
+        <Link to="/settings/live-rooms" className="settings-hub-card">
+          <strong>Leave without closing</strong>
+          <span>Roles that created a live can leave it open: host stays on their seat, sitters stay, optional per-role time limit.</span>
+          <em>Open →</em>
         </Link>
         <Link to="/settings/rewards" className="settings-hub-card">
           <strong>Live rewards engine</strong>

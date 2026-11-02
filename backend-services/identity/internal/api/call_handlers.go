@@ -380,6 +380,32 @@ func (h *handlers) liveLeave(w http.ResponseWriter, r *http.Request, p principal
 	httpx.WriteJSON(w, http.StatusOK, "OK", nil)
 }
 
+// liveKeepOpen: the host's three-dot "don't close my room" toggle.
+// Body: {"enabled": true|false}. Enforced against dashboard role ids.
+func (h *handlers) liveKeepOpen(w http.ResponseWriter, r *http.Request, p principal) {
+	if h.live == nil {
+		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "live_unavailable", "Live is not available right now."))
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if err := h.live.SetKeepOpen(r.Context(), p.UserID, id, req.Enabled, false); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"enabled": req.Enabled})
+}
+
 // liveEnd closes the host's room and answers with the summary card numbers.
 // Body (optional): {"reason": "host_ended"|"lost"|"battery"|"background"|"app_closed"}.
 // The reason is recorded; the time credited never depends on it (the ledger

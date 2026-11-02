@@ -20,9 +20,9 @@ const (
 	KeyAppName = "app.name"
 	// KeyAppWebURL overrides APP_WEB_URL: the public site shared links point
 	// at, so moving the domain is a dashboard edit and not a redeploy.
-	KeyAppWebURL            = "app.web_url"
-	KeyFaviconKey           = "app.favicon_key"
-	KeyDefaultAvatarKey     = "app.default_avatar_key"
+	KeyAppWebURL        = "app.web_url"
+	KeyFaviconKey       = "app.favicon_key"
+	KeyDefaultAvatarKey = "app.default_avatar_key"
 	// KeyLogoKey is the product logo (square, full colour): the app's splash,
 	// sign-in screens and notification large icon. Distinct from the favicon,
 	// which is sized for a browser tab.
@@ -40,6 +40,10 @@ const (
 	// Unset = on (the existing strip wording and a catalog image when we have one).
 	KeyGameWinShowImage = "live.game_win_show_image"
 	KeyGameWinShowName  = "live.game_win_show_name"
+	// CSV of role ids that may leave a live they created without closing it.
+	KeyKeepOpenRoleIDs = "live.keep_open_role_ids"
+	// JSON {roleId: seconds}. 0 or omitted = the room stays until End.
+	KeyKeepOpenLimits = "live.keep_open_limits"
 	// Android App Links (Digital Asset Links). Served at /.well-known/assetlinks.json
 	// on the public website host so https://host/join/... opens the installed APK.
 	KeyAndroidPackageName = "android.package_name"
@@ -58,7 +62,7 @@ const (
 	KeyAndroidDebugSuffix = "android.debug_suffix"
 	// KeyAppLinkScheme is the custom URL scheme the APK registers (e.g. "xani").
 	// Web landings use it to open the installed app without baking the website host.
-	KeyAppLinkScheme = "android.app_link_scheme"
+	KeyAppLinkScheme        = "android.app_link_scheme"
 	KeyMaxAccountsPerDevice = "auth.max_accounts_per_device"
 	KeySignupEnabled        = "auth.signup_enabled"
 	KeyGoogleEnabled        = "auth.google_enabled"

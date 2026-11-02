@@ -14,6 +14,7 @@ import app.xani.core.net.LiveChatData
 import app.xani.core.net.LiveFeed
 import app.xani.core.net.LiveEnterEvent
 import app.xani.core.net.LiveWelcomeEvent
+import app.xani.core.net.MediaConfig
 import app.xani.core.net.LiveGameWinEvent
 import app.xani.core.net.LiveGiftEvent
 import app.xani.core.net.LiveBannedData
@@ -149,6 +150,9 @@ data class LiveUi(
     val musicPaused: Boolean = false,
     val musicLoop: Boolean = false,
     val musicGain: Float = 0.30f,
+    /** Host: three-dot “don’t close my room”. Server-enforced against dashboard roles. */
+    val keepOpen: Boolean = false,
+    val keepOpenAllowed: Boolean = false,
 ) {
     /** Am I publishing (host or on stage)? */
     val onStage: Boolean get() = role != LiveRole.Viewer
@@ -440,8 +444,11 @@ object LiveSession {
             // Wait for a signed-in session: the request must speak for the
             // host. Signed out for good, the id simply waits for a later launch.
             Xani.session.state.first { it is AuthState.SignedIn }
+            val keep = LiveHostService.takeKeepOpen(app)
             val stale = LiveHostService.takeHostingRoom(app)
-            if (stale != 0L) runFeature(Unit) { Xani.calls.liveEnd(stale, "app_closed") }
+            if (stale != 0L) runFeature(Unit) {
+                if (keep) Xani.calls.liveLeave(stale, "sfu") else Xani.calls.liveEnd(stale, "app_closed")
+            }
         }
     }
 
@@ -501,7 +508,11 @@ object LiveSession {
             heartbeatSeconds = data.heartbeatSeconds.coerceIn(5, 60)
             graceSeconds = data.reconnectGraceSeconds.coerceIn(30, 600)
             update {
-                it.copy(roomId = data.room.id, room = data.room, hlsUrl = data.hlsUrl, stage = data.stage, pk = data.room.pk)
+                it.copy(
+                    roomId = data.room.id, room = data.room, hlsUrl = data.hlsUrl, stage = data.stage, pk = data.room.pk,
+                    keepOpen = data.room.keepOpen,
+                    keepOpenAllowed = data.keepOpenAllowed || keepOpenAllowedFrom(data.keepOpenRoleIds, fallback = true),
+                )
                     .synced(data.room)
                     .timed(data.time)
             }
@@ -891,7 +902,10 @@ object LiveSession {
     fun leave() {
         val ui = _state.value ?: return
         if (ui.over) { dismiss(); return }
-        if (ui.role == LiveRole.Host) { endLive(); return }
+        if (ui.role == LiveRole.Host) {
+            if (ui.keepOpen && ui.keepOpenAllowed) { parkLeave(); return }
+            endLive(); return
+        }
         val mine = session
         teardown()
         _state.value = null
@@ -899,6 +913,43 @@ object LiveSession {
         scope.launch {
             Xani.calls.liveLeave(ui.roomId, ui.transport)
             if (mine != session) return@launch
+        }
+    }
+
+    /**
+     * Host walks out with “don’t close my room”: this device leaves, the
+     * room stays live for everyone else.
+     */
+    private fun parkLeave() {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.over) return
+        stopMedia()
+        val roomId = ui.roomId
+        val transport = ui.transport
+        LiveHostService.markKeepOpen(app, roomId)
+        teardown()
+        _state.value = null
+        if (roomId == 0L) return
+        scope.launch {
+            Xani.calls.liveLeave(roomId, transport)
+            LiveHostService.clearHostingRoom(app)
+        }
+    }
+
+    /** Host three-dot: persist “don’t close my room”. */
+    fun setKeepOpen(on: Boolean) {
+        val ui = _state.value ?: return
+        if (ui.role != LiveRole.Host || ui.over || !ui.keepOpenAllowed || ui.keepOpen == on) return
+        update { it.copy(keepOpen = on) }
+        LiveHostService.setKeepOpenFlag(app, on)
+        val mine = session
+        scope.launch {
+            val r = Xani.calls.liveKeepOpen(ui.roomId, on)
+            if (mine != session) return@launch
+            if (!r.ok) {
+                update { it.copy(keepOpen = !on) }
+                LiveHostService.setKeepOpenFlag(app, !on)
+            }
         }
     }
 
@@ -1822,6 +1873,21 @@ object LiveSession {
             is CallEvent.LiveHost -> if (e.roomId == ui.roomId && ui.role != LiveRole.Host) {
                 update { it.copy(hostAway = e.away, room = it.room.copy(hostAway = e.away)) }
             }
+            is CallEvent.LiveKeepOpen -> if (e.roomId == ui.roomId) {
+                val allowed = keepOpenAllowedFrom(e.keepOpenRoleIds)
+                update {
+                    it.copy(
+                        keepOpen = e.keepOpen,
+                        keepOpenAllowed = if (it.role == LiveRole.Host) allowed else it.keepOpenAllowed,
+                    )
+                }
+                if (e.hostParked && ui.role == LiveRole.Host && !ui.over) {
+                    stopMedia()
+                    teardown()
+                    _state.value = null
+                    LiveHostService.clearHostingRoom(app)
+                }
+            }
             is CallEvent.LiveChat -> {
                 // Enter (and its welcome strip) can land while the join reply
                 // is still in flight — same race as live_enter. Buffer the
@@ -2220,7 +2286,8 @@ object LiveSession {
                 if (ui.over) return@launch
                 val down = SystemClock.elapsedRealtime() - lostAtMs
                 if (down > graceSeconds * 1000L) {
-                    if (ui.role == LiveRole.Host) endLive("lost") else {
+                    if (ui.role == LiveRole.Host && ui.keepOpen && ui.keepOpenAllowed) parkLeave()
+                    else if (ui.role == LiveRole.Host) endLive("lost") else {
                         stopMedia()
                         update { it.copy(phase = LivePhase.Ended, endReason = "lost") }
                     }
@@ -2291,7 +2358,10 @@ object LiveSession {
                         }
                         return@launch
                     }
-                    r.ok && data != null -> update { it.synced(data.room).timed(data.time) }
+                    r.ok && data != null -> update {
+                        val allowed = if (it.role == LiveRole.Host) keepOpenAllowedFrom(data.keepOpenRoleIds) else it.keepOpenAllowed
+                        it.synced(data.room).timed(data.time).copy(keepOpenAllowed = allowed, keepOpen = data.room.keepOpen)
+                    }
                     r.statusCode == 404 || r.statusCode == 410 -> {
                         stopMedia()
                         update {
@@ -2328,7 +2398,13 @@ object LiveSession {
         // Heartbeat carries host_away so a mid-gap join learns the same truth.
         hostAway = if (role == LiveRole.Host) false else room.hostAway,
         pk = room.pk ?: pk,
+        keepOpen = room.keepOpen,
     )
+
+    private fun keepOpenAllowedFrom(roleIds: List<Int>, fallback: Boolean = false): Boolean {
+        val ids = if (fallback && roleIds.isEmpty()) MediaConfig.keepOpenRoleIds else roleIds
+        return Xani.session.currentAccess.holdsAnyRole(ids)
+    }
 
     /** A verified-time ack landed (host / co-host); viewers get none and keep null. */
     private fun LiveUi.timed(t: LiveTimeView?): LiveUi =

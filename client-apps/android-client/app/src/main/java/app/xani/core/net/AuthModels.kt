@@ -181,6 +181,18 @@ data class Access(
 
     fun hasRole(role: String): Boolean = role in roles
 
+    /**
+     * True when this account holds any of [roleIds]. The default user role (1)
+     * is included the same way the server's memberships read is, so a dashboard
+     * list of "user" matches everyone.
+     */
+    fun holdsAnyRole(roleIds: Collection<Int>): Boolean {
+        if (roleIds.isEmpty()) return false
+        if (1 in roleIds) return true
+        if (memberships.any { it.roleId in roleIds }) return true
+        return false
+    }
+
     companion object {
         val None = Access()
 
@@ -286,6 +298,11 @@ data class AppConfig(
      * initialise Messaging without shipping `google-services.json`.
      */
     val firebaseWeb: FirebaseWebConfig? = null,
+    /**
+     * Role ids that may leave a live they created without closing the room.
+     * Empty = nobody. Intersect with [Access.holdsAnyRole].
+     */
+    val keepOpenRoleIds: List<Int> = emptyList(),
 ) {
     companion object {
         fun from(json: JSONObject) = AppConfig(
@@ -307,6 +324,7 @@ data class AppConfig(
             tagline = json.str("tagline"),
             usernameChangeDays = json.int("username_change_days", 30),
             firebaseWeb = json.obj("firebase_web")?.let(FirebaseWebConfig::from),
+            keepOpenRoleIds = json.ints("keep_open_role_ids").filter { it > 0 },
         )
     }
 }

@@ -1058,7 +1058,9 @@ internal fun CreateLiveRoom(
         if (exitSheet) {
             LiveHostExitSheet(
                 copy = copy,
+                keepOpen = live?.keepOpen == true && live?.keepOpenAllowed == true,
                 onMinimize = { exitSheet = false; onMinimize() },
+                onLeaveKeep = { exitSheet = false; LiveSession.leave() },
                 onEndLive = { exitSheet = false; LiveSession.endLive() },
                 onClose = { exitSheet = false },
             )
@@ -1118,6 +1120,14 @@ internal fun CreateLiveRoom(
                         viewport = 24f,
                         modifier = Modifier.size(rdp(20)),
                     )
+                }
+                if (live?.keepOpenAllowed == true) {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = rdp(12), vertical = rdp(4)).height(1.dp).background(Color.White.copy(alpha = 0.1f)))
+                    LiveToolMenuItem(
+                        label = copy.t(Copy.LiveKeepOpen),
+                        on = live?.keepOpen == true,
+                        onClick = { LiveSession.setKeepOpen(live?.keepOpen != true) },
+                    ) { KeepOpenMark(Color.White, rdp(20)) }
                 }
             }
         }
@@ -1218,6 +1228,14 @@ internal fun CreateLiveRoom(
                         viewport = 24f,
                         modifier = Modifier.size(rdp(20)),
                     )
+                }
+                if (live?.keepOpenAllowed == true) {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = rdp(12), vertical = rdp(4)).height(1.dp).background(Color.White.copy(alpha = 0.1f)))
+                    LiveToolMenuItem(
+                        label = copy.t(Copy.LiveKeepOpen),
+                        on = live?.keepOpen == true,
+                        onClick = { LiveSession.setKeepOpen(live?.keepOpen != true) },
+                    ) { KeepOpenMark(Color.White, rdp(20)) }
                 }
             }
         }
@@ -1485,6 +1503,18 @@ private fun PaletteGlyph(tint: Color, size: Dp) = VectorCanvas(
 )
 
 @Composable
+private fun KeepOpenMark(tint: Color, size: Dp) = VectorCanvas(
+    shapes = listOf(
+        VShape.D(
+            "M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3",
+            stroke(tint, 1.8f),
+        ),
+    ),
+    viewport = 24f,
+    modifier = Modifier.size(size),
+)
+
+@Composable
 private fun LiveTool(active: Boolean, onClick: () -> Unit, icon: @Composable () -> Unit) {
     Box(
         Modifier
@@ -1545,7 +1575,9 @@ private fun LiveToolMenuItem(
 @Composable
 private fun LiveHostExitSheet(
     copy: Copy,
+    keepOpen: Boolean,
     onMinimize: () -> Unit,
+    onLeaveKeep: () -> Unit,
     onEndLive: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -1584,6 +1616,17 @@ private fun LiveHostExitSheet(
                     viewport = 24f,
                     modifier = Modifier.size(rdp(20)),
                 )
+            }
+            if (keepOpen) {
+                Spacer(Modifier.height(rdp(10)))
+                HostExitOption(
+                    title = copy.t(Copy.LiveHostLeaveKeep),
+                    sub = copy.t(Copy.LiveHostLeaveKeepSub),
+                    tint = Color(0xFF34D399),
+                    onClick = onLeaveKeep,
+                ) {
+                    KeepOpenMark(Color(0xFF34D399), rdp(20))
+                }
             }
             Spacer(Modifier.height(rdp(10)))
             HostExitOption(

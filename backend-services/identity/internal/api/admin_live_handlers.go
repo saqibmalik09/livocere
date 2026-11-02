@@ -75,3 +75,25 @@ func (h *handlers) adminLiveEnd(w http.ResponseWriter, r *http.Request, p princi
 	slog.Info("admin: live ended", "room", id, "by", p.UserID, "reason", sum.Reason)
 	httpx.WriteJSON(w, http.StatusOK, "Broadcast ended.", sum)
 }
+
+// adminLiveKeepOpen: POST /v1/admin/live/rooms/{id}/keep-open {"enabled"}
+func (h *handlers) adminLiveKeepOpen(w http.ResponseWriter, r *http.Request, p principal) {
+	id, err := pathID(r)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := httpx.ReadJSON(w, r, &req, maxBody); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if err := h.live.SetKeepOpen(r.Context(), p.UserID, id, req.Enabled, true); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	slog.Info("admin: live keep-open", "room", id, "by", p.UserID, "enabled", req.Enabled)
+	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"enabled": req.Enabled})
+}

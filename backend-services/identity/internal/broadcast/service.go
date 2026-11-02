@@ -279,6 +279,10 @@ type room struct {
 	giftDiamonds atomic.Int64
 	quiet        atomic.Bool  // host missed a beat: the room is told the picture froze
 	hidden       atomic.Bool  // host away: out of the listing until the next beat
+	keepOpen     atomic.Bool  // host toggle: leave must not close this room
+	hostParked   atomic.Bool  // host has left with keepOpen; others may still join
+	hostParkedAt atomic.Int64 // unix ms when parked; 0 = not parked
+	keepRoles    atomic.Value // []int16 host roles cached for leave-limit; not on the hot path
 	lastPush     atomic.Int64 // unix ms, host frame
 	lastDir      atomic.Int64 // unix ms, directory frame
 	dirty        atomic.Bool
@@ -502,6 +506,10 @@ type RoomView struct {
 	// Pk: active battle (nil when this room is not fighting). Listing cards
 	// use it for the PK category; the room stream carries live_pk updates.
 	Pk *PkView `json:"pk,omitempty"`
+	// KeepOpen: the host (allowed role) asked the room to stay live if they leave.
+	KeepOpen bool `json:"keep_open,omitempty"`
+	// HostParked: the host has left with KeepOpen; the room is still joinable.
+	HostParked bool `json:"host_parked,omitempty"`
 }
 
 // Person is somebody in the room: the host, a guest on stage, or a viewer.
@@ -615,6 +623,11 @@ type StartResult struct {
 	// Resumed: the same go-live was already open (same client_id) and the
 	// existing room is returned instead of a new one.
 	Resumed bool `json:"resumed,omitempty"`
+	// KeepOpenAllowed: this host's roles include a dashboard keep-open role.
+	KeepOpenAllowed bool `json:"keep_open_allowed,omitempty"`
+	// KeepOpenRoleIDs: the dashboard list, so the three-dot toggle can settle
+	// without a second round-trip when memberships are already on the session.
+	KeepOpenRoleIDs []int16 `json:"keep_open_role_ids,omitempty"`
 }
 
 // StartRoom is RoomView plus the previous room this start replaced, if any.
@@ -647,6 +660,9 @@ type Heartbeat struct {
 	// Time: for the host and co-hosts, the ledger's running figure (nil for
 	// viewers). The device HUD shows this and only this.
 	Time *TimeView `json:"time,omitempty"`
+	// KeepOpenRoleIDs rides on the host's heartbeat so a dashboard role-list
+	// change shows or hides the three-dot toggle without a client restart.
+	KeepOpenRoleIDs []int16 `json:"keep_open_role_ids,omitempty"`
 }
 
 // StartInput is the host's go-live form.
@@ -741,10 +757,10 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 
 	var replaced string
 	if prev := s.roomByHost(host); prev != nil {
-		if clientID != "" && prev.clientID == clientID && !prev.ended.Load() {
-			// The same go-live, retried (timeout, app relaunch inside the
-			// grace): hand back the room that is already open. Nothing is
-			// restarted, no second is lost.
+		if !prev.ended.Load() && ((clientID != "" && prev.clientID == clientID) || prev.keepOpen.Load()) {
+			// Same go-live retried, or the host coming back to a room they
+			// left open: reclaim it. Closing a parked room would kick every
+			// viewer still inside.
 			return s.resumeStart(ctx, prev)
 		}
 		replaced = id64(prev.id)
@@ -843,6 +859,7 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 
 	view := s.view(r)
 	s.directory("upsert", view)
+	keepRoles := s.keepOpenRoleIDs()
 	if replaced == "" && audience == AudiencePublic {
 		name := brief.FullName
 		if name == "" {
@@ -866,6 +883,8 @@ func (s *Service) Start(ctx context.Context, host int64, in StartInput) (StartRe
 		HeartbeatSeconds:      15,
 		Stage:                 s.stageView(ctx, r),
 		Time:                  s.timeView(host, r.id, now),
+		KeepOpenAllowed:       roleOverlap(s.rememberKeepRoles(ctx, r), keepRoles),
+		KeepOpenRoleIDs:       keepRoles,
 	}, nil
 }
 
@@ -878,8 +897,12 @@ func (s *Service) resumeStart(ctx context.Context, r *room) (StartResult, error)
 		return StartResult{}, errUnavailable()
 	}
 	now := time.Now()
+	s.unpark(r)
 	s.lt.Beat(r.host, r.id, now)
 	r.hostSeen.Store(now.UnixMilli())
+	if r.hidden.CompareAndSwap(true, false) && !r.ended.Load() {
+		s.directory("upsert", s.view(r))
+	}
 	return StartResult{
 		Room:                  StartRoom{RoomView: s.view(r)},
 		SFU:                   call.RoomJoin{URL: url, Token: token, Room: r.name},
@@ -889,6 +912,8 @@ func (s *Service) resumeStart(ctx context.Context, r *room) (StartResult, error)
 		Stage:                 s.stageView(ctx, r),
 		Time:                  s.timeView(r.host, r.id, now),
 		Resumed:               true,
+		KeepOpenAllowed:       s.HostMayKeepOpen(ctx, r.host),
+		KeepOpenRoleIDs:       s.keepOpenRoleIDs(),
 	}, nil
 }
 
@@ -973,7 +998,8 @@ func (s *Service) Heartbeat(user, roomID int64, mode string) Heartbeat {
 	at := time.Now()
 	now := at.UnixMilli()
 	var tv *TimeView
-	if user == r.host {
+	hosting := user == r.host && !r.hostParked.Load()
+	if hosting {
 		r.hostSeen.Store(now)
 		r.dirty.Store(true)
 		// The ledger stamps the server receipt time; the HUD gets its number
@@ -1006,7 +1032,9 @@ func (s *Service) Heartbeat(user, roomID int64, mode string) Heartbeat {
 		}
 		_, onStage := r.guests[user]
 		r.pmu.Unlock()
-		if onStage {
+		// A parked host sitting as a guest must not Beat the host ledger —
+		// that would credit host time while they are in as other.
+		if onStage && user != r.host {
 			run := s.lt.Beat(user, r.id, at)
 			tv = &TimeView{
 				VerifiedMs: run.VerifiedMs, Counting: run.Counting, PausedMs: run.PausedMs, SegmentNo: run.SegmentNo,
@@ -1014,7 +1042,11 @@ func (s *Service) Heartbeat(user, roomID int64, mode string) Heartbeat {
 			}
 		}
 	}
-	return Heartbeat{Room: s.view(r), Live: !r.ended.Load(), Time: tv}
+	hb := Heartbeat{Room: s.view(r), Live: !r.ended.Load(), Time: tv}
+	if user == r.host {
+		hb.KeepOpenRoleIDs = s.keepOpenRoleIDs()
+	}
+	return hb
 }
 
 // Guest lets host pull a viewer on stage: they receive a publish token on
@@ -1120,7 +1152,8 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, password strin
 		}
 	}
 
-	if viewer != r.host {
+	asViewer := viewer != r.host || r.hostParked.Load()
+	if asViewer {
 		r.pmu.Lock()
 		prev, was := r.present[viewer]
 		if was && prev.mode == "sfu" {
@@ -1150,7 +1183,7 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, password strin
 		r.viewers.Store(n)
 		// A ghost moves nothing visible: no join tick, no peak, no count
 		// frame, no entrance, no chat line. Everyone else: as always.
-		if !ghost {
+		if !ghost && viewer != r.host {
 			r.joins.Add(1)
 			r.dirty.Store(true)
 			for {
@@ -1170,6 +1203,8 @@ func (s *Service) Join(ctx context.Context, viewer, roomID int64, password strin
 				// badges like any typed line; the device words "has entered".
 				go s.eventLine(r, viewer, "enter")
 			}
+		} else if viewer == r.host {
+			s.pushViewers(r, false)
 		}
 	}
 	res.Room = s.view(r)
@@ -1302,7 +1337,17 @@ func (s *Service) gameWinBannerURL() string {
 // covers a dead app) but makes the count drop instantly for a clean exit.
 func (s *Service) Leave(user, roomID int64) {
 	r := s.get(roomID)
-	if r == nil || user == r.host {
+	if r == nil {
+		return
+	}
+	if user == r.host {
+		if r.hostParked.Load() {
+			s.leavePresent(r, user)
+			return
+		}
+		if r.keepOpen.Load() {
+			s.park(r)
+		}
 		return
 	}
 	r.pmu.Lock()
@@ -1354,7 +1399,7 @@ func (s *Service) HostLive(host int64) (RoomView, bool) {
 		return RoomView{}, false
 	}
 	r := s.roomByHost(host)
-	if r == nil || r.ended.Load() || r.hidden.Load() {
+	if r == nil || r.ended.Load() || (r.hidden.Load() && !r.keepOpen.Load()) {
 		return RoomView{}, false
 	}
 	return s.view(r), true
@@ -1407,7 +1452,7 @@ func (s *Service) Open(ctx context.Context, user int64, limit int) []RoomView {
 	rooms := make([]*room, 0, len(s.open))
 	var friendHosts []int64
 	for _, r := range s.open {
-		if r.hidden.Load() && r.host != user {
+		if r.hidden.Load() && r.host != user && !r.keepOpen.Load() {
 			continue // host away; nothing to watch yet
 		}
 		rooms = append(rooms, r)
@@ -1495,20 +1540,39 @@ func (s *Service) sweep() {
 		if r.ended.Load() {
 			continue
 		}
-		if now.Sub(r.started) > maxLiveLength {
+		if now.Sub(r.started) > maxLiveLength && !(r.keepOpen.Load() && r.hostParked.Load()) {
 			s.close(r, "max_length")
 			continue
 		}
+		if r.hostParked.Load() {
+			if lim := s.keepOpenLeaveLimit(r); lim > 0 {
+				at := r.hostParkedAt.Load()
+				if at > 0 && nowMs-at >= lim.Milliseconds() {
+					s.close(r, "keep_open_expired")
+					continue
+				}
+			}
+		}
 		if nowMs-r.hostSeen.Load() > hostGrace.Milliseconds() {
-			s.close(r, "host_lost")
-			continue
+			if r.keepOpen.Load() {
+				// Leave-open rooms stay live. Park if the host never called
+				// Leave (crash, kill): the host seat stays occupied, viewers stay.
+				if !r.hostParked.Load() {
+					s.park(r)
+				} else if r.quiet.CompareAndSwap(false, true) {
+					s.hostState(r, true)
+				}
+			} else {
+				s.close(r, "host_lost")
+				continue
+			}
 		}
 		if nowMs-r.hostSeen.Load() > hostQuiet.Milliseconds() {
 			if r.quiet.CompareAndSwap(false, true) {
 				s.hostState(r, true)
 			}
 		}
-		if nowMs-r.hostSeen.Load() > hostAway.Milliseconds() {
+		if !r.keepOpen.Load() && nowMs-r.hostSeen.Load() > hostAway.Milliseconds() {
 			if r.hidden.CompareAndSwap(false, true) {
 				s.directory("remove", s.view(r))
 			}
@@ -1526,6 +1590,10 @@ func (s *Service) sweep() {
 					r.sfuSeats.Store(0)
 				}
 				delete(r.pending, id)
+				if id == r.host && r.parked() {
+					// Host leave-open: presence can drop; the seat stays theirs.
+					continue
+				}
 				if _, up := r.guests[id]; up {
 					gone = append(gone, id)
 				}
@@ -1615,6 +1683,13 @@ func (s *Service) reload(ctx context.Context) {
 		}
 		r.stageReq = lr.StageRequests
 		r.lockedSeats = lr.LockedSeats
+		r.keepOpen.Store(lr.KeepOpen)
+		r.hostParked.Store(lr.HostParked)
+		if !lr.HostParkedAt.IsZero() {
+			r.hostParkedAt.Store(lr.HostParkedAt.UnixMilli())
+		} else if lr.HostParked {
+			r.hostParkedAt.Store(now.UnixMilli())
+		}
 		r.peak.Store(int64(lr.PeakViewers))
 		r.joins.Store(int64(lr.TotalJoins))
 		r.giftCoins.Store(lr.GiftCoins)
@@ -1636,6 +1711,11 @@ func (s *Service) reload(ctx context.Context) {
 		adopted = append(adopted, r)
 	}
 	s.mu.Unlock()
+	for _, r := range adopted {
+		if r.hostParked.Load() {
+			r.keepRoles.Store(s.hostRoleIDs(ctx, r.host))
+		}
+	}
 	for _, r := range dups {
 		r.ended.Store(true)
 		s.endRow(r, "host_restarted")
@@ -1682,8 +1762,11 @@ func (s *Service) reload(ctx context.Context) {
 		r.pmu.Unlock()
 		// A host silent since before the restart is not listed until they
 		// beat again; the room itself stays open for the grace window.
-		if !hostLastSeen.IsZero() && now.Sub(hostLastSeen) > hostAway {
+		if !r.keepOpen.Load() && !hostLastSeen.IsZero() && now.Sub(hostLastSeen) > hostAway {
 			r.hidden.Store(true)
+			r.quiet.Store(true)
+		}
+		if r.hostParked.Load() {
 			r.quiet.Store(true)
 		}
 	}
@@ -2017,6 +2100,9 @@ func (s *Service) watch(user int64) {
 // directory fans one room change out to every watcher. Runs off the caller's
 // goroutine; the hub never blocks, so this is bounded by watcher count.
 func (s *Service) directory(op string, view RoomView) {
+	if s.hub == nil {
+		return
+	}
 	s.wmu.RLock()
 	if len(s.watchers) == 0 {
 		s.wmu.RUnlock()
@@ -2079,7 +2165,7 @@ func (s *Service) view(r *room) RoomView {
 		Viewers:         r.viewers.Load(), PeakViewers: r.peak.Load(), Guests: guests, Live: !r.ended.Load(),
 		Audience: r.audience, Locked: r.passHash != "", HostAway: r.quiet.Load(),
 		GiftCoins: r.giftCoins.Load(), GiftDiamonds: r.giftDiamonds.Load(), Seats: seats, Requests: req,
-		Pk: s.pkOf(r),
+		Pk: s.pkOf(r), KeepOpen: r.keepOpen.Load(), HostParked: r.hostParked.Load(),
 	}
 }
 
@@ -2147,6 +2233,9 @@ func (s *Service) SetStyle(ctx context.Context, host, roomID int64, tint string,
 // hostState tells everyone in the room the host went quiet or came back.
 // Runs off the caller's path: a busy room is thousands of channel sends.
 func (s *Service) hostState(r *room, away bool) {
+	if s.hub == nil {
+		return
+	}
 	now := time.Now().UnixMilli()
 	ev := live.Event{Kind: KindHost, Rev: now, Data: map[string]any{
 		"room_id": id64(r.id), "away": away,
@@ -2158,6 +2247,9 @@ func (s *Service) hostState(r *room, away bool) {
 // the sender (chat) who already has the optimistic line. Cap maxChatFanout
 // so one line never becomes a stadium of sends on a request path.
 func (s *Service) fanoutRoom(r *room, ev live.Event, skip int64) {
+	if s.hub == nil {
+		return
+	}
 	r.pmu.Lock()
 	n := 1 + len(r.guests) + len(r.present)
 	if n > maxChatFanout+1 {

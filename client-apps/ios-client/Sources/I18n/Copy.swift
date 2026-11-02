@@ -13,6 +13,7 @@ enum CopyKey: String {
     case liveSearchCountry, liveNoCountries, liveEvent, liveFeatured, liveFeaturedSub
     case liveTrendingNow, livePkBattles, liveNow, liveCount, liveFollow, liveSendGift, liveSaySomething
     case liveLeaveTitle, liveMinimize, liveMinimizeSub, liveClose, liveCloseSub, liveCancelStay
+    case liveKeepOpen, liveHostLeaveKeep, liveHostLeaveKeepSub, liveHostExitTitle, liveHostEnd, liveHostEndSub, liveHostStay
     case liveGiftsTitle, liveGiftSend, liveGiftSendTo, liveGiftBalance, liveGiftRecharge, liveGiftNotEnough, liveGiftFailed
     case liveGiftNotEnoughTitle, liveGiftNotEnoughBody, liveGiftFailedTitle, liveGiftDismiss, liveGiftRetry, liveGiftTooFast
     case liveGiftEmpty, liveGiftLoading, liveGiftSentLine, liveGiftHost, liveGiftCombo, liveGiftLuckyHint
@@ -175,6 +176,10 @@ private let En: [CopyKey: String] = [
     .liveFollow: "Follow", .liveSendGift: "Send Gift", .liveSaySomething: "Say something…",
     .liveLeaveTitle: "Leave this broadcast?", .liveMinimize: "Minimize", .liveMinimizeSub: "Keep watching in mini player",
     .liveClose: "Close", .liveCloseSub: "Leave this stream", .liveCancelStay: "Cancel, stay in stream",
+    .liveKeepOpen: "Don't close my room", .liveHostLeaveKeep: "Leave room",
+    .liveHostLeaveKeepSub: "The room stays open. Others can still join.",
+    .liveHostExitTitle: "End your LIVE?", .liveHostEnd: "End LIVE",
+    .liveHostEndSub: "Close the room for everyone", .liveHostStay: "Cancel, keep broadcasting",
     .liveGiftsTitle: "Gifts", .liveGiftSend: "Send", .liveGiftSendTo: "Send to", .liveGiftBalance: "Coins", .liveGiftRecharge: "Recharge",
     .liveGiftNotEnough: "Not enough coins for this gift.", .liveGiftFailed: "Could not send the gift. Try again.",
     .liveGiftNotEnoughTitle: "Insufficient balance",

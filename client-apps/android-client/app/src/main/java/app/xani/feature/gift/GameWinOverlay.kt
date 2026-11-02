@@ -3,7 +3,6 @@ package app.xani.feature.gift
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,7 +27,6 @@ import app.xani.core.media.ImageLoader
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.LiveGameWinEvent
 import app.xani.feature.call.LiveSession
-import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.theme.Type
@@ -47,11 +45,9 @@ private const val WIN_GAP_MS = 150L
 private const val WIN_STALE_MS = 20_000L
 
 /**
- * Somebody on the platform won in a game: a gold chip slides in from the left
- * on every live screen. Left circle is the game listing image (winner face
- * if the catalog has none). Line is "{name} has won {amount} in {game}". A
- * dashboard PNG, if Active, tints the chip on top of the gold so it is never
- * blank. Lucky/gift toasts stay on [ToastBanner].
+ * A platform game win: same left-slot chip as lucky. The circle is the game's
+ * listing image (never the winner's face). Line is always
+ * "{name} has won {amount} in {game}".
  */
 @Composable
 internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modifier) {
@@ -68,9 +64,6 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
                 if (!seen.add(key)) return@collect
                 if (seen.size > 64) {
                     val it = seen.iterator(); it.next(); it.remove()
-                }
-                if (ev.bannerUrl.isNotEmpty()) {
-                    ImageLoader.prefetch(ev.bannerUrl, 800)
                 }
                 if (ev.gameImageUrl.isNotEmpty()) {
                     ImageLoader.prefetch(ev.gameImageUrl, 256)
@@ -96,68 +89,69 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
     val shortName = if (name.length > 14) name.take(13) + "…" else name
     val game = ev.game.trim()
     val genericGame = copy.t(Copy.LiveGameWinGame)
-    val looksGeneric = game.isEmpty() ||
-        game.equals(genericGame, ignoreCase = true) ||
-        game.equals("a game", ignoreCase = true) ||
-        game.equals("in a game", ignoreCase = true)
-    val amount = formatCoins(ev.amount)
-    val message = if (ev.showGameName && !looksGeneric) {
-        copy.t(Copy.LiveGameWinHas, "name" to shortName, "amount" to amount, "game" to game)
-    } else {
-        copy.t(Copy.LiveGameWinHasAmount, "name" to shortName, "amount" to amount)
+    val gameLabel = when {
+        game.isEmpty() -> genericGame
+        game.equals(genericGame, ignoreCase = true) -> genericGame
+        game.equals("a game", ignoreCase = true) -> genericGame
+        game.equals("in a game", ignoreCase = true) -> genericGame
+        else -> game
     }
+    val message = copy.t(
+        Copy.LiveGameWinHas,
+        "name" to shortName,
+        "amount" to formatCoins(ev.amount),
+        "game" to gameLabel,
+    )
     val gameIcon = ev.gameImageUrl
     val progress = rememberBannerProgress(ev, leaving, exitMs = WIN_EXIT_MS.toInt())
 
     Box(
         modifier.fillMaxSize().statusBarsPadding(),
-        contentAlignment = Alignment.TopCenter,
+        contentAlignment = Alignment.TopStart,
     ) {
         LiveSlideChip(
             progress = progress,
             brush = Brush.horizontalGradient(
-                listOf(Color(0xF0782E11), Color(0xF0D97706), Color(0xF0BE185D)),
+                listOf(Color(0xFF1C1917), Color(0xFFB45309), Color(0xFF9D174D)),
             ),
-            bannerUrl = ev.bannerUrl,
-            modifier = Modifier.padding(top = rdp(50), start = rdp(12), end = rdp(12)),
+            large = true,
+            modifier = Modifier.padding(top = rdp(50), start = rdp(10), end = rdp(48)),
         ) {
             Box(
                 Modifier
-                    .size(rdp(42))
+                    .size(rdp(52))
                     .clip(CircleShape)
-                    .background(Color(0x33FFFFFF))
-                    .border(1.5.dp, Color.White.copy(alpha = 0.75f), CircleShape),
+                    .background(Color(0xFF292524))
+                    .border(2.dp, Color.White, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 if (gameIcon.isNotEmpty()) {
                     RemoteImage(
                         url = gameIcon,
-                        modifier = Modifier.size(rdp(42)).clip(CircleShape),
+                        modifier = Modifier.size(rdp(52)).clip(CircleShape),
                         contentScale = ContentScale.Crop,
                         maxEdge = 256,
-                        fallback = Color.Transparent,
+                        fallback = Color(0xFF292524),
                     )
                 } else {
-                    PersonAvatar(
-                        ev.user.id,
-                        name,
-                        ev.user.avatarUrl,
-                        rdp(42),
-                        frameUrl = ev.user.frameUrl,
-                        frameMime = ev.user.frameMime,
+                    XaniText(
+                        gameLabel.take(1).uppercase(),
+                        Type.LabelBold,
+                        color = Color.White,
+                        fontSizeOverride = 18f,
+                        maxLines = 1,
                     )
                 }
             }
-            Column(Modifier.widthIn(max = rdp(240))) {
-                XaniText(
-                    message,
-                    Type.LabelBold,
-                    color = Color.White,
-                    fontSizeOverride = 13f,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            XaniText(
+                message,
+                Type.LabelBold,
+                color = Color.White,
+                fontSizeOverride = 15f,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = rdp(240)),
+            )
         }
     }
 }

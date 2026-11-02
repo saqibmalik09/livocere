@@ -275,7 +275,30 @@ func (s *Service) RequestStage(ctx context.Context, user, roomID int64) error {
 		return errGone()
 	}
 	if user == r.host {
-		return httpx.E(http.StatusBadRequest, "is_host", "You are the host.")
+		if !r.parked() {
+			return httpx.E(http.StatusBadRequest, "is_host", "You are the host.")
+		}
+		if !r.isInside(user) {
+			return httpx.E(http.StatusForbidden, "not_in_room", "Join the live first.")
+		}
+		n, err := s.sit(r, user, 0)
+		if err != nil {
+			return err
+		}
+		if s.rooms == nil {
+			s.stand(r, user, livetime.ReasonStand)
+			return errUnavailable()
+		}
+		token, url, err := s.rooms.Token(s.guestGrant(r, user), s.cfg.TokenTTL)
+		if err != nil {
+			slog.Error("live: parked host seat", "err", err)
+			s.stand(r, user, livetime.ReasonStand)
+			return errUnavailable()
+		}
+		s.hub.Publish(user, live.Event{Kind: KindGuest, Rev: time.Now().UnixMilli(), Data: map[string]any{
+			"room_id": id64(r.id), "seat": n, "sfu": call.RoomJoin{URL: url, Token: token, Room: r.name},
+		}})
+		return nil
 	}
 	if r.kind != "video" {
 		return httpx.E(http.StatusBadRequest, "open_seats", "Tap a seat to join.")
@@ -456,7 +479,7 @@ func (s *Service) TakeSeat(ctx context.Context, user, roomID int64, want int) (S
 	if r == nil {
 		return StageSeat{}, errGone()
 	}
-	if user == r.host {
+	if user == r.host && !r.parked() {
 		return StageSeat{}, httpx.E(http.StatusBadRequest, "is_host", "You are the host.")
 	}
 	if r.kind != "audio" {
@@ -492,7 +515,7 @@ func (s *Service) LeaveStage(user, roomID int64) (call.RoomJoin, error) {
 	if r == nil {
 		return call.RoomJoin{}, errGone()
 	}
-	if user == r.host {
+	if user == r.host && !r.parked() {
 		return call.RoomJoin{}, httpx.E(http.StatusBadRequest, "is_host", "End the live to leave.")
 	}
 	s.stand(r, user, livetime.ReasonStand)
@@ -689,6 +712,14 @@ func (s *Service) sit(r *room, user int64, want int) (int, error) {
 	delete(r.pending, user)
 	r.pmu.Unlock()
 
+	// The host of record already holds the host livetime row. Sitting as
+	// other after a keep-open leave is visual only — opening a co-host
+	// segment would refuse hosting_elsewhere or close host time.
+	if user == r.host {
+		s.pushStage(r)
+		return n, nil
+	}
+
 	wctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	opened, err := s.lt.Open(wctx, livetime.OpenInput{
 		UserID: user, RoomID: r.id, Role: livetime.RoleCohost, Kind: r.kind, RoomStart: r.started, Now: now, SeatRow: row,
@@ -747,6 +778,10 @@ func (s *Service) stand(r *room, user int64, reason string) bool {
 	r.pmu.Unlock()
 	if !up {
 		return false
+	}
+	if user == r.host {
+		s.pushStage(r)
+		return true
 	}
 	now := time.Now()
 	wctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -811,6 +846,9 @@ func (s *Service) stageCoins(r *room, receiver, coins, diamonds int64) {
 // that changes within stageMinGap into the trailing frame. Never on the
 // caller's path.
 func (s *Service) pushStage(r *room) {
+	if s.hub == nil {
+		return
+	}
 	if !r.stageDue.CompareAndSwap(false, true) {
 		return // a frame is already on its way and will carry this change
 	}
@@ -847,6 +885,10 @@ func (s *Service) stageView(ctx context.Context, r *room) StageView {
 		total = 1 + maxVideoStage
 	}
 	var locked []int
+	parked := r.hostParked.Load()
+	if parked {
+		locked = append(locked, 0)
+	}
 	for i := 1; i < total; i++ {
 		if lockMask&(1<<uint(i)) != 0 {
 			locked = append(locked, i)
@@ -861,7 +903,7 @@ func (s *Service) stageView(ctx context.Context, r *room) StageView {
 	hp := hostPerson(r.hostBrief())
 	hp.Role = "host"
 	members = append(members, StageMember{
-		User: hp, Seat: 0, Muted: hostMuted, Cam: r.kind == "video",
+		User: hp, Seat: 0, Muted: hostMuted, Cam: r.kind == "video" && !parked,
 		SatAtMs: r.started.UnixMilli(), Coins: r.hostCoins.Load(), Diamonds: r.hostDiamonds.Load(),
 	})
 	for _, u := range ids {
@@ -883,4 +925,3 @@ func (s *Service) stageView(ctx context.Context, r *room) StageView {
 		Rev:         time.Now().UnixMilli(),
 	}
 }
-

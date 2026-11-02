@@ -132,6 +132,11 @@ object MediaConfig {
     var firebaseWeb: FirebaseWebConfig? = null
         private set
 
+    /** Dashboard role ids that may leave a live without closing it. Empty = nobody. */
+    @Volatile
+    var keepOpenRoleIds: List<Int> = emptyList()
+        private set
+
     fun attach(context: Context) {
         if (prefs != null) return
         val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -273,6 +278,7 @@ object MediaConfig {
         if (cfg.appName.isNotBlank()) appName = cfg.appName
         dashboardGoogleClientId = cfg.googleWebClientId.trim()
         if (cfg.firebaseWeb != null) firebaseWeb = cfg.firebaseWeb
+        keepOpenRoleIds = cfg.keepOpenRoleIds
         val fbJson = cfg.firebaseWeb?.let {
             JSONObject()
                 .put("apiKey", it.apiKey)

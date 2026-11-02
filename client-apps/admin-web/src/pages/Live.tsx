@@ -56,6 +56,8 @@ type LiveRoom = {
   sfu_seats: number
   host_seen_ms: number
   hidden: boolean
+  keep_open?: boolean
+  host_parked?: boolean
   category: 'audio' | 'video' | 'pk'
 }
 
@@ -116,6 +118,7 @@ function displayName(h: { full_name: string; username: string }): string {
 export function LivePage() {
   const { can } = useAuth()
   const canEnd = can('live.end_any')
+  const canKeepOpen = can('admin.manage_live')
   const [kind, setKind] = useState<Kind>('')
   const [data, setData] = useState<RoomsResp | null>(null)
   const [loading, setLoading] = useState(true)
@@ -280,7 +283,16 @@ export function LivePage() {
         </Card>
 
         {selectedRoom ? (
-          <RoomPanel key={selectedRoom.id} room={selectedRoom} now={now} canEnd={canEnd} onClose={() => setSelected('')} onEnded={() => onEnded(selectedRoom.id)} />
+          <RoomPanel
+            key={selectedRoom.id}
+            room={selectedRoom}
+            now={now}
+            canEnd={canEnd}
+            canKeepOpen={canKeepOpen}
+            onClose={() => setSelected('')}
+            onEnded={() => onEnded(selectedRoom.id)}
+            onKeepOpen={() => void load(true)}
+          />
         ) : null}
       </div>
     </div>
@@ -427,7 +439,9 @@ function RoomRow({
       </td>
       <td>{fmtDuration((now - room.started_at_ms) / 1000)}</td>
       <td>
-        {room.host_away || room.hidden ? (
+        {room.host_parked ? (
+          <span className="status-pill off">Host left · open</span>
+        ) : room.host_away || room.hidden ? (
           <span className="status-pill off">Away · {fmtAgo(room.host_seen_ms, now)}</span>
         ) : (
           <span className="status-pill on">Live</span>
@@ -448,14 +462,18 @@ function RoomPanel({
   room,
   now,
   canEnd,
+  canKeepOpen,
   onClose,
   onEnded,
+  onKeepOpen,
 }: {
   room: LiveRoom
   now: number
   canEnd: boolean
+  canKeepOpen: boolean
   onClose: () => void
   onEnded: () => void
+  onKeepOpen: () => void
 }) {
   const [people, setPeople] = useState<Person[]>([])
   const [viewers, setViewers] = useState(0)
@@ -463,7 +481,18 @@ function RoomPanel({
   const [more, setMore] = useState(false)
   const [done, setDone] = useState(false)
   const [error, setError] = useState('')
+  const [keepBusy, setKeepBusy] = useState(false)
+  const [keepErr, setKeepErr] = useState('')
   const { end, ending, err: endErr } = useEndRoom(room, onEnded)
+
+  const toggleKeepOpen = async () => {
+    setKeepBusy(true)
+    setKeepErr('')
+    const r = await post(`/v1/admin/live/rooms/${room.id}/keep-open`, { enabled: !room.keep_open })
+    setKeepBusy(false)
+    if (!r.ok) setKeepErr(r.message)
+    else onKeepOpen()
+  }
 
   const load = useCallback(
     async (cursor: number, append: boolean) => {
@@ -560,6 +589,16 @@ function RoomPanel({
             <PkSideView side={pk.right} winner={pk.winner_id} align="right" />
           </div>
           <PkBar left={pk.left.score} right={pk.right.score} />
+        </div>
+      ) : null}
+
+      {canKeepOpen ? (
+        <div style={{ marginTop: 14 }}>
+          <Button size="sm" variant="secondary" loading={keepBusy} onClick={() => void toggleKeepOpen()} style={{ width: '100%' }}>
+            {room.keep_open ? 'Keep-open on' : 'Keep-open off'}
+            {room.host_parked ? ' · host left' : ''}
+          </Button>
+          {keepErr ? <div className="err-banner" style={{ marginTop: 8 }}>{keepErr}</div> : null}
         </div>
       ) : null}
 

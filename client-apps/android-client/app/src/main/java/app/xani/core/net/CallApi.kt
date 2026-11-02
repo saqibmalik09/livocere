@@ -165,6 +165,10 @@ data class LiveRoomData(
     val requests: Boolean = true,
     /** Active PK battle; null when idle. */
     val pk: PkData? = null,
+    /** Host asked the room to stay live if they leave. */
+    val keepOpen: Boolean = false,
+    /** Host has left with [keepOpen]; others may still join. */
+    val hostParked: Boolean = false,
 ) {
     companion object {
         fun from(json: JSONObject) = LiveRoomData(
@@ -179,6 +183,8 @@ data class LiveRoomData(
             giftDiamonds = json.long("gift_diamonds"),
             seats = json.int("seats"), requests = json.bool("requests", true),
             pk = json.obj("pk")?.let(PkData::from),
+            keepOpen = json.bool("keep_open"),
+            hostParked = json.bool("host_parked"),
         )
     }
 }
@@ -629,6 +635,8 @@ data class LiveStartData(
     val time: LiveTimeView? = null,
     /** The same go-live (client_id) was already open; this is that room, not a new one. */
     val resumed: Boolean = false,
+    val keepOpenAllowed: Boolean = false,
+    val keepOpenRoleIds: List<Int> = emptyList(),
 )
 
 @Immutable
@@ -653,6 +661,7 @@ data class LiveHeartbeatData(
     val live: Boolean,
     /** Host / co-host: the ledger's running figure. Null for viewers. */
     val time: LiveTimeView? = null,
+    val keepOpenRoleIds: List<Int> = emptyList(),
 )
 
 /** One call or live frame off the stream, already typed. */
@@ -697,6 +706,13 @@ sealed class CallEvent {
     data class LiveDirectory(val op: String, val room: LiveRoomData) : CallEvent()
     /** The host's link went quiet (`away=true`) or came back. */
     data class LiveHost(val roomId: Long, val away: Boolean) : CallEvent()
+    /** Host/room: don't-close-my-room toggle or park state moved. */
+    data class LiveKeepOpen(
+        val roomId: Long,
+        val keepOpen: Boolean,
+        val hostParked: Boolean,
+        val keepOpenRoleIds: List<Int> = emptyList(),
+    ) : CallEvent()
     /** One chat line in a room this device is in. */
     data class LiveChat(val message: LiveChatData) : CallEvent()
     /** A moderator removed me from the room; I may come back at [untilMs]. */
@@ -746,6 +762,12 @@ sealed class CallEvent {
             "live_ended" -> LiveEnded(data.id("room_id"), data.str("reason"), data.obj("summary")?.let(LiveSummaryData::from))
             "live_directory" -> data.obj("room")?.let { LiveDirectory(data.str("op", "upsert"), LiveRoomData.from(it)) }
             "live_host" -> LiveHost(data.id("room_id"), data.bool("away"))
+            "live_keep_open" -> LiveKeepOpen(
+                data.id("room_id"),
+                data.bool("keep_open"),
+                data.bool("host_parked"),
+                data.ints("keep_open_role_ids").filter { it > 0 },
+            )
             "live_chat" -> LiveChat(LiveChatData.from(data))
             "live_kicked" -> LiveKicked(data.id("room_id"), data.str("reason"), data.long("until_ms"))
             "live_muted" -> LiveMuted(data.id("room_id"), data.long("until_ms"))
@@ -875,6 +897,8 @@ class CallApi internal constructor(private val api: ApiClient) {
                 stage = StageData.from(d.obj("stage")),
                 time = LiveTimeView.from(d.obj("time")),
                 resumed = d.bool("resumed"),
+                keepOpenAllowed = d.bool("keep_open_allowed"),
+                keepOpenRoleIds = d.ints("keep_open_role_ids").filter { it > 0 },
             )
         }
 
@@ -1046,6 +1070,7 @@ class CallApi internal constructor(private val api: ApiClient) {
                 room = LiveRoomData.from(d.obj("room") ?: JSONObject()),
                 live = d.bool("live", false),
                 time = LiveTimeView.from(d.obj("time")),
+                keepOpenRoleIds = d.ints("keep_open_role_ids").filter { it > 0 },
             )
         }
 
@@ -1079,6 +1104,9 @@ class CallApi internal constructor(private val api: ApiClient) {
 
     suspend fun liveLeave(roomId: Long, mode: String): ApiResponse<Unit> =
         api.post("/v1/live/rooms/$roomId/leave", jsonOf("mode" to mode), authenticated = true)
+
+    suspend fun liveKeepOpen(roomId: Long, enabled: Boolean): ApiResponse<Unit> =
+        api.post("/v1/live/rooms/$roomId/keep-open", jsonOf("enabled" to enabled), authenticated = true)
 
     suspend fun liveEnd(roomId: Long, reason: String = "host_ended"): ApiResponse<LiveSummaryData> =
         api.post("/v1/live/rooms/$roomId/end", jsonOf("reason" to reason), authenticated = true) { d ->
