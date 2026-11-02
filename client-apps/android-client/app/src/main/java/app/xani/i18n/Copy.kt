@@ -1619,6 +1619,20 @@ class Copy(private val lang: String) {
         const val CommissionRangeMonth = "commission.range.month"
         const val CommissionRangeAll = "commission.range.all"
         const val CommissionStandingPeriod = "commission.standing_period"
+
+        const val TeamTitle = "team.title"
+        const val TeamLoadFailed = "team.load_failed"
+        const val TeamEmpty = "team.empty"
+        const val TeamHint = "team.hint"
+        const val TeamPeople = "team.people"
+        const val TeamSent = "team.sent"
+        const val TeamReceived = "team.received"
+        const val TeamToday = "team.today"
+        const val TeamWeek = "team.week"
+        const val TeamMonth = "team.month"
+        const val TeamNoDays = "team.no_days"
+        const val TeamMemberEmpty = "team.member_empty"
+        const val TeamAll = "team.all"
     }
 }
 
@@ -3223,6 +3237,19 @@ private val En = mapOf(
     Copy.CommissionRangeMonth to "Month",
     Copy.CommissionRangeAll to "All",
     Copy.CommissionStandingPeriod to "Level and commission are for this period",
+    Copy.TeamTitle to "Management",
+    Copy.TeamLoadFailed to "Couldn't load your team. Try again.",
+    Copy.TeamEmpty to "No one is under you yet.",
+    Copy.TeamHint to "People under you, with what they sent and received. Tap a role, then a person.",
+    Copy.TeamPeople to "{n} people",
+    Copy.TeamSent to "Sent",
+    Copy.TeamReceived to "Received",
+    Copy.TeamToday to "Today",
+    Copy.TeamWeek to "This week",
+    Copy.TeamMonth to "This month",
+    Copy.TeamNoDays to "No sending in this period.",
+    Copy.TeamMemberEmpty to "No one with this role under you.",
+    Copy.TeamAll to "Everyone",
 )
 
 private val Zh = mapOf(
@@ -3940,6 +3967,19 @@ private val Ar = mapOf(
     Copy.CommissionRangeMonth to "شهر",
     Copy.CommissionRangeAll to "الكل",
     Copy.CommissionStandingPeriod to "المستوى والعمولة لهذه الفترة",
+    Copy.TeamTitle to "الإدارة",
+    Copy.TeamLoadFailed to "تعذر تحميل فريقك. حاول مرة أخرى.",
+    Copy.TeamEmpty to "لا يوجد أحد تحتك بعد.",
+    Copy.TeamHint to "الأشخاص تحتك مع ما أرسلوه واستلموا. اضغط دوراً ثم شخصاً.",
+    Copy.TeamPeople to "{n} أشخاص",
+    Copy.TeamSent to "أُرسل",
+    Copy.TeamReceived to "استُلم",
+    Copy.TeamToday to "اليوم",
+    Copy.TeamWeek to "هذا الأسبوع",
+    Copy.TeamMonth to "هذا الشهر",
+    Copy.TeamNoDays to "لا إرسال في هذه الفترة.",
+    Copy.TeamMemberEmpty to "لا أحد بهذا الدور تحتك.",
+    Copy.TeamAll to "الجميع",
     Copy.CreateBackgroundPhoto to "من المعرض",
 )
 
@@ -4602,6 +4642,19 @@ private val Bn = mapOf(
     Copy.CommissionRangeMonth to "মাস",
     Copy.CommissionRangeAll to "সব",
     Copy.CommissionStandingPeriod to "লেভেল ও কমিশন এই পিরিয়ডের জন্য",
+    Copy.TeamTitle to "ম্যানেজমেন্ট",
+    Copy.TeamLoadFailed to "টিম লোড হয়নি। আবার চেষ্টা করুন।",
+    Copy.TeamEmpty to "আপনার নিচে এখনও কেউ নেই।",
+    Copy.TeamHint to "আপনার ডাউনলাইনের সংখ্যা ও সেন্ডিং/রিসিভিং। একটি রোল, তারপর একজনকে ট্যাপ করুন।",
+    Copy.TeamPeople to "{n} জন",
+    Copy.TeamSent to "পাঠানো",
+    Copy.TeamReceived to "পাওয়া",
+    Copy.TeamToday to "আজ",
+    Copy.TeamWeek to "এই সপ্তাহ",
+    Copy.TeamMonth to "এই মাস",
+    Copy.TeamNoDays to "এই পিরিয়ডে কোনো সেন্ডিং নেই।",
+    Copy.TeamMemberEmpty to "এই রোলে আপনার নিচে কেউ নেই।",
+    Copy.TeamAll to "সবাই",
     Copy.CreateBackgroundPhoto to "গ্যালারি থেকে",
 )
 
@@ -5265,6 +5318,19 @@ private val Fil = mapOf(
     Copy.CommissionRangeMonth to "Buwan",
     Copy.CommissionRangeAll to "Lahat",
     Copy.CommissionStandingPeriod to "Ang level at commission ay para sa period na ito",
+    Copy.TeamTitle to "Management",
+    Copy.TeamLoadFailed to "Hindi na-load ang team. Subukan ulit.",
+    Copy.TeamEmpty to "Wala pang nasa ilalim mo.",
+    Copy.TeamHint to "Mga tao sa ilalim mo, kasama ang sent at received. I-tap ang role, tapos ang tao.",
+    Copy.TeamPeople to "{n} tao",
+    Copy.TeamSent to "Sent",
+    Copy.TeamReceived to "Received",
+    Copy.TeamToday to "Ngayon",
+    Copy.TeamWeek to "Linggong ito",
+    Copy.TeamMonth to "Buwan na ito",
+    Copy.TeamNoDays to "Walang sending sa period na ito.",
+    Copy.TeamMemberEmpty to "Walang tao sa role na ito sa ilalim mo.",
+    Copy.TeamAll to "Lahat",
     Copy.CreateBackgroundPhoto to "Mula sa gallery",
 )
 

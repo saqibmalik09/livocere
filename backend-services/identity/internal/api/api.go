@@ -878,6 +878,12 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/withdrawals", readLimit, h.authed(h.requirePerm(permWithdrawals, h.adminWithdraws)))
 
 	// ─── role commission (platform-funded upline share of downline gifts) ──
+	// Management: anyone with a non-user role sees downline counts + gift
+	// sending/receiving. Separate from commission; no money moves here.
+	get("/v1/me/team", readLimit, h.authed(h.myTeam))
+	get("/v1/me/team/roles/{id}/members", readLimit, h.authed(h.myTeamMembers))
+	get("/v1/me/team/members/{id}", readLimit, h.authed(h.myTeamMember))
+
 	get("/v1/me/commission", readLimit, h.authed(h.myCommission))
 	get("/v1/me/commission/hosts", readLimit, h.authed(h.myCommissionHosts))
 	get("/v1/me/commission/history", readLimit, h.authed(h.myCommissionHistory))

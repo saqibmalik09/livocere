@@ -159,6 +159,9 @@ object Xani {
     /** Role commission: programs this account's roles qualify for, downline, claims. */
     val commission: CommissionApi get() = CommissionApi(api)
 
+    /** Management: downline counts and gift sending/receiving for any non-user role. */
+    val team: TeamApi get() = TeamApi(api)
+
     /** In-app moderation: capture grants, mic, warnings, block/unblock. */
     val mod: ModApi get() = ModApi(api)
 
