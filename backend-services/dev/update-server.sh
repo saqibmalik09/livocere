@@ -1,27 +1,21 @@
 #!/usr/bin/env bash
-# One-command update: identity API + face sidecar + admin console.
+# One-command update: identity API + admin console.
 #
-# On the droplet (Zevolive: branch zevolive, checkout ~/Xani):
+# On the droplet:
 #   cd ~/Xani && git pull --ff-only && sudo bash backend-services/dev/update-server.sh
 #   # after first run you can also:
 #   sudo xani-deploy
-#   # thin alias of this script:
-#   sudo bash backend-services/dev/deploy.sh
 #
 # What it does:
 #   1. git pull          in the checkout (e.g. ~/Xani)
-#   2. rsync             → /opt/xani/backend-services  (never touches .env;
-#                        preserves face/venv + face/models)
-#   3. face sidecar      pgvector apt + CREATE EXTENSION, FACE_* env,
-#                        face/install.sh (venv, models, systemd xani-face)
-#   4. migrate           pending SQL (goose; includes 00067 face)
-#   5. build + restart   identity (xani-identity)
-#   6. build admin-web   npm run build → dist/  (same-origin /v1)
-#   7. reload nginx      (and pm2 xani-admin if that process exists)
+#   2. rsync             → /opt/xani/backend-services  (never touches .env)
+#   3. migrate           pending SQL (goose)
+#   4. build + restart   identity (xani-identity)
+#   5. build admin-web   npm run build → dist/  (same-origin /v1)
+#   6. reload nginx      (and pm2 xani-admin if that process exists)
 #
-# Postgres data, pgweb, certbot, MySQL, phpMyAdmin, Laravel are left alone.
+# Postgres, pgweb, certbot, MySQL, phpMyAdmin, Laravel are left alone.
 # Existing /opt/xani/backend-services/dev/.env is NEVER overwritten.
-# Face feature stays off until dashboard face.enabled is flipped.
 # First-time admin TLS: sudo bash client-apps/admin-web/install-admin.sh
 
 set -euo pipefail
@@ -84,8 +78,6 @@ if [ "$(readlink -f "$REPO_DIR")" != "$(readlink -f "$APP_DIR")" ]; then
     --exclude 'dev/pgweb.exe' \
     --exclude 'identity-server' \
     --exclude 'identity-server.new' \
-    --exclude 'face/venv' \
-    --exclude 'face/models' \
     --exclude '.git' \
     "$REPO_DIR/" "$APP_DIR/"
 else
@@ -127,66 +119,40 @@ set_env "AUTH_REFRESH_SLIDE" "1"
 set_env "AUTH_ACCESS_TTL" "72h"
 
 # ─── media: storage, public prefix, processing ───────────────────────────────
-# MaxLive (smilee): DigitalOcean Spaces under the shared `xani/` prefix.
-# Zevolive (zevolive.com): Spaces under the zevolive/ prefix — do not force
-# MaxLive Spaces keys onto this brand.
+# Objects live in DigitalOcean Spaces (S3 API, SigV4 — no AWS SDK, no AWS).
+# One bucket is shared with other apps, so everything of ours sits under the
+# `xani/` folder: the driver prepends it to every key and MEDIA_PUBLIC_BASE
+# ends with it, so DB rows still hold relative keys like v/2026/09/…/720p.mp4.
+# Renditions are written public-read and served by the Spaces CDN; staging
+# parts and kept originals are private. The droplet's disk is only scratch.
+#
+# The keys below are forced (set_env) so an already-provisioned server flips
+# from local disk to Spaces on the next deploy. To fall back to local disk set
+# MEDIA_STORE=fs in .env by hand and comment the set_env block out.
 MEDIA_ROOT="/var/lib/xani/media"
 MEDIA_WORK="/var/lib/xani/media-work"
 NGINX_SITE="/etc/nginx/sites-available/xani-identity"
 API_DOMAIN="$(grep -m1 -oE 'server_name[[:space:]]+[^; ]+' "$NGINX_SITE" 2>/dev/null | awk '{print $2}' || true)"
-
-DEPLOY_BRANCH="$(git -C "$GIT_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)"
-case "$DEPLOY_BRANCH" in
-  zevolive)
-    DEFAULT_TURN_HOST="turn.zevolive.com"
-    DEFAULT_SFU_HOST="sfu.zevolive.com"
-    # Public share / App Links host (overridable later from dashboard Branding).
-    set_env "APP_WEB_URL" "https://zevolive.com"
-    # Zevolive Spaces: bucket wavetechnologies (sgp1), prefix zevolive/
-    # Origin: https://wavetechnologies.sgp1.digitaloceanspaces.com
-    SPACES_REGION="sgp1"
-    SPACES_BUCKET="wavetechnologies"
-    SPACES_FOLDER="zevolive"
-    set_env "MEDIA_STORE" "s3"
-    set_env "MEDIA_S3_ENDPOINT" "https://${SPACES_REGION}.digitaloceanspaces.com"
-    set_env "MEDIA_S3_REGION" "$SPACES_REGION"
-    set_env "MEDIA_S3_BUCKET" "$SPACES_BUCKET"
-    set_env "MEDIA_S3_PREFIX" "$SPACES_FOLDER"
-    set_env "MEDIA_S3_PATH_STYLE" "0"
-    set_env "MEDIA_S3_ACCESS_KEY" "DO00U64NEP7YLFCLMK8Q"
-    set_env "MEDIA_S3_SECRET_KEY" "psQc1mb4R/16HHVqRm7w4nt16wSk+3cEh90+FT57o74"
-    # Prefer Spaces CDN; fall back to origin if CDN is not enabled on the Space.
-    set_env "MEDIA_PUBLIC_BASE" "https://${SPACES_BUCKET}.${SPACES_REGION}.cdn.digitaloceanspaces.com/${SPACES_FOLDER}"
-    ensure_env "MEDIA_FS_ROOT" "$MEDIA_ROOT"
-    ensure_env "MEDIA_WORK_DIR" "$MEDIA_WORK"
-    ensure_env "MEDIA_WORKERS" "1"
-    ;;
-  *)
-    DEFAULT_TURN_HOST="turn.smilee.online"
-    DEFAULT_SFU_HOST="sfu.smilee.online"
-    # Objects live in DigitalOcean Spaces (S3 API, SigV4 — no AWS SDK, no AWS).
-    # Forced (set_env) so an already-provisioned MaxLive server flips to Spaces.
-    SPACES_REGION="sfo3"
-    SPACES_BUCKET="pikachulive"
-    SPACES_FOLDER="xani"
-    set_env "MEDIA_STORE" "s3"
-    set_env "MEDIA_S3_ENDPOINT" "https://${SPACES_REGION}.digitaloceanspaces.com"
-    set_env "MEDIA_S3_REGION" "$SPACES_REGION"
-    set_env "MEDIA_S3_BUCKET" "$SPACES_BUCKET"
-    set_env "MEDIA_S3_PREFIX" "$SPACES_FOLDER"
-    set_env "MEDIA_S3_PATH_STYLE" "0"
-    set_env "MEDIA_S3_ACCESS_KEY" "DO00263GUA9Y9QB7EQ8D"
-    set_env "MEDIA_S3_SECRET_KEY" "m3K50z7cghG7dq+ZqD0Gma160VCxQrrf0tTddHQZuYg"
-    set_env "MEDIA_PUBLIC_BASE" "https://${SPACES_BUCKET}.${SPACES_REGION}.cdn.digitaloceanspaces.com/${SPACES_FOLDER}"
-    ensure_env "MEDIA_FS_ROOT" "$MEDIA_ROOT"
-    ensure_env "MEDIA_WORK_DIR" "$MEDIA_WORK"
-    ensure_env "MEDIA_WORKERS" "1"
-    ;;
-esac
+SPACES_REGION="sfo3"
+SPACES_BUCKET="pikachulive"
+SPACES_FOLDER="xani"
+set_env "MEDIA_STORE" "s3"
+set_env "MEDIA_S3_ENDPOINT" "https://${SPACES_REGION}.digitaloceanspaces.com"
+set_env "MEDIA_S3_REGION" "$SPACES_REGION"
+set_env "MEDIA_S3_BUCKET" "$SPACES_BUCKET"
+set_env "MEDIA_S3_PREFIX" "$SPACES_FOLDER"
+set_env "MEDIA_S3_PATH_STYLE" "0"
+set_env "MEDIA_S3_ACCESS_KEY" "DO00263GUA9Y9QB7EQ8D"
+set_env "MEDIA_S3_SECRET_KEY" "m3K50z7cghG7dq+ZqD0Gma160VCxQrrf0tTddHQZuYg"
+set_env "MEDIA_PUBLIC_BASE" "https://${SPACES_BUCKET}.${SPACES_REGION}.cdn.digitaloceanspaces.com/${SPACES_FOLDER}"
+# Local disk stays configured as the fallback target and for scratch.
+ensure_env "MEDIA_FS_ROOT" "$MEDIA_ROOT"
+ensure_env "MEDIA_WORK_DIR" "$MEDIA_WORK"
+ensure_env "MEDIA_WORKERS" "1"
 # Ceilings the app reads from /v1/config, so raising them here raises them in the
 # client on its next launch. set_env, not ensure_env: an earlier deploy already
 # wrote the old numbers into the env file.
-set_env "MEDIA_MAX_VIDEO_SECONDS" "60"
+set_env "MEDIA_MAX_VIDEO_SECONDS" "600"
 set_env "MEDIA_MAX_VIDEO_MB" "500"
 set_env "MEDIA_MAX_IMAGE_MB" "500"
 
@@ -195,24 +161,19 @@ set_env "MEDIA_MAX_IMAGE_MB" "500"
 # into identity's env; never invent new ones here or TURN verification breaks.
 RTC_ENV="/opt/xani/rtc/.env"
 if [ -s "$RTC_ENV" ]; then
-  echo "==> wiring RTC from ${RTC_ENV} (branch=${DEPLOY_BRANCH})"
+  echo "==> wiring RTC from ${RTC_ENV}"
   # shellcheck disable=SC1090
   set -a; . "$RTC_ENV"; set +a
-  # Domain migration: if the RTC env still holds a retired hostname
-  # (omnilive.online), fall through to this branch's defaults so a plain
-  # update-server.sh picks up zevolive.com without a hand edit.
-  case "${RTC_TURN_HOST:-}" in *omnilive.online*) RTC_TURN_HOST="$DEFAULT_TURN_HOST" ;; esac
-  case "${RTC_SFU_HOST:-}" in *omnilive.online*) RTC_SFU_HOST="$DEFAULT_SFU_HOST" ;; esac
-  set_env "RTC_TURN_HOST" "${RTC_TURN_HOST:-$DEFAULT_TURN_HOST}"
+  set_env "RTC_TURN_HOST" "${RTC_TURN_HOST:-turn.smilee.online}"
   set_env "RTC_TURN_SECRET" "${RTC_TURN_SECRET}"
   set_env "RTC_TURN_TLS_PORT" "5349"
-  set_env "RTC_SFU_URL" "wss://${RTC_SFU_HOST:-$DEFAULT_SFU_HOST}"
-  # Prefer the host from the RTC env file; fall back to the branch hostname.
+  set_env "RTC_SFU_URL" "wss://${RTC_SFU_HOST:-sfu.smilee.online}"
+  # Prefer the host from the RTC env file; fall back to the smilee hostname.
   set_env "RTC_SFU_KEY" "${RTC_SFU_KEY}"
   set_env "RTC_SFU_SECRET" "${RTC_SFU_SECRET}"
-  set_env "RTC_STUN_URLS" "stun:stun.l.google.com:19302,stun:${RTC_TURN_HOST:-$DEFAULT_TURN_HOST}:3478"
+  set_env "RTC_STUN_URLS" "stun:stun.l.google.com:19302,stun:${RTC_TURN_HOST:-turn.smilee.online}:3478"
   # HLS origin path once egress is enabled; empty is fine until then.
-  ensure_env "RTC_LIVE_HLS_BASE" "https://${RTC_SFU_HOST:-$DEFAULT_SFU_HOST}/live"
+  ensure_env "RTC_LIVE_HLS_BASE" "https://sfu.smilee.online/live"
   ensure_env "RTC_LIVE_SFU_SEATS" "500"
   ensure_env "RTC_RING_TIMEOUT_SEC" "60"
   ensure_env "RTC_RECONNECT_GRACE_SEC" "150"
@@ -248,9 +209,6 @@ if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; 
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg
 fi
 echo "    $(ffmpeg -version 2>/dev/null | head -n1 || echo 'ffmpeg: NOT INSTALLED — uploads will queue until it is')"
-
-ensure_env "FACE_SVC_URL" "http://127.0.0.1:7810"
-ensure_env "FACE_WORKERS" "3"
 
 set -a
 # shellcheck disable=SC1090
@@ -350,60 +308,36 @@ else
   echo "WARN: nginx config is invalid; not reloading." >&2
 fi
 
-# ─── 3) pgvector + face sidecar (must run before migrate 00067) ──────────────
-# "extension vector is not available" = OS package missing. Ubuntu 24.04:
-# postgresql-16-pgvector. Only the postgres OS user can CREATE EXTENSION on
-# noble (not trusted for the app role); migration IF NOT EXISTS then no-ops.
-PG_PORT="${PG_PORT:-5432}"
-DB_NAME="${DB_NAME:-xani}"
-echo "==> pgvector"
-if ! dpkg -s postgresql-16-pgvector >/dev/null 2>&1; then
-  echo "    installing postgresql-16-pgvector"
-  DEBIAN_FRONTEND=noninteractive apt-get update -qq
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql-16-pgvector \
-    || { echo "ERROR: apt install postgresql-16-pgvector failed. Enable universe:  sudo add-apt-repository universe && apt-get update" >&2; exit 1; }
-fi
-if ! sudo -u postgres psql -p "$PG_PORT" -d "$DB_NAME" -tAc "SELECT 1 FROM pg_available_extensions WHERE name='vector'" 2>/dev/null | grep -q 1; then
-  echo "ERROR: package installed but extension 'vector' is not available to Postgres. Check: dpkg -L postgresql-16-pgvector" >&2
-  exit 1
-fi
-sudo -u postgres psql -p "$PG_PORT" -d "$DB_NAME" -c "CREATE EXTENSION IF NOT EXISTS vector;"
-echo "    vector extension ready on ${DB_NAME}"
-
-# Zevolive domain move: force public website URL off any leftover omnilive host
-# so /privacy, share links and App Links stop pointing at admin.omnilive.online.
-if [ "${DEPLOY_BRANCH}" = "zevolive" ]; then
-  echo "==> branding web_url → https://zevolive.com"
-  sudo -u postgres psql -p "$PG_PORT" -d "$DB_NAME" -v ON_ERROR_STOP=1 -c \
-    "INSERT INTO app_settings (key, value, updated_at)
-     VALUES ('app.web_url', '\"https://zevolive.com\"'::jsonb, now())
-     ON CONFLICT (key) DO UPDATE
-     SET value = EXCLUDED.value, updated_at = now();" \
-    || echo "WARN: could not upsert app.web_url (table missing?)" >&2
-fi
-
-FACE_INSTALL="${APP_DIR}/face/install.sh"
-SKIP_FACE="${SKIP_FACE:-0}"
-if [ "$SKIP_FACE" = "1" ]; then
-  echo "==> face sidecar skipped (SKIP_FACE=1)"
-elif [ ! -f "$FACE_INSTALL" ]; then
-  echo "WARN: ${FACE_INSTALL} missing — face verify will stay pending until install." >&2
-else
-  echo "==> face sidecar (install.sh)"
-  FACE_DIR="${APP_DIR}/face" bash "$FACE_INSTALL"
-  if curl -fsS --max-time 5 "http://127.0.0.1:7810/healthz" >/dev/null 2>&1; then
-    echo "    xani-face healthy"
-  else
-    echo "WARN: xani-face healthz failed — identity will fail-closed (pending review)." >&2
-    journalctl -u xani-face -n 30 --no-pager >&2 || true
-  fi
-fi
-
-# ─── 4) migrations ───────────────────────────────────────────────────────────
+# ─── 3) migrations ───────────────────────────────────────────────────────────
 echo "==> migrate"
 (cd "$APP_DIR/identity" && go run ./cmd/identity migrate)
 
-# ─── 5) build (atomic) ───────────────────────────────────────────────────────
+# Dump restore as postgres leaves schema gifting owned by postgres. Identity
+# logs in as the app role, which deploy-server.sh only granted on public —
+# GET /v1/gifts/catalog still works, send returns gift_unavailable.
+_gift_url="${IDENTITY_DB_URL:-}"
+_gift_user="${_gift_url#postgres://}"; _gift_user="${_gift_user%%:*}"
+_gift_db="${_gift_url##*/}"; _gift_db="${_gift_db%%\?*}"
+_gift_port="$(printf '%s' "$_gift_url" | sed -n 's/.*:\([0-9][0-9]*\)\/.*/\1/p')"
+_gift_port="${_gift_port:-5432}"
+if [ -n "$_gift_user" ] && [ -n "$_gift_db" ]; then
+  echo "==> grant schema gifting to ${_gift_user}"
+  sudo -u postgres psql -p "$_gift_port" -d "$_gift_db" <<SQL
+DO \$\$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'gifting') THEN
+    EXECUTE format('GRANT ALL ON SCHEMA gifting TO %I', '${_gift_user}');
+    EXECUTE format('ALTER SCHEMA gifting OWNER TO %I', '${_gift_user}');
+    EXECUTE format('GRANT ALL ON ALL TABLES IN SCHEMA gifting TO %I', '${_gift_user}');
+    EXECUTE format('GRANT ALL ON ALL SEQUENCES IN SCHEMA gifting TO %I', '${_gift_user}');
+    EXECUTE format('GRANT ALL ON ALL FUNCTIONS IN SCHEMA gifting TO %I', '${_gift_user}');
+  END IF;
+END
+\$\$;
+SQL
+fi
+
+# ─── 4) build (atomic) ───────────────────────────────────────────────────────
 echo "==> build"
 (cd "$APP_DIR/identity" && go build -o "$APP_DIR/identity-server.new" ./cmd/identity)
 mv -f "$APP_DIR/identity-server.new" "$APP_DIR/identity-server"
@@ -426,7 +360,7 @@ exec bash "${DEPLOY_SCRIPT}" "\$@"
 EOF
 chmod 755 "$INSTALL_BIN"
 
-# ─── 6) restart + health ─────────────────────────────────────────────────────
+# ─── 5) restart + health ─────────────────────────────────────────────────────
 echo "==> restart ${SERVICE}"
 systemctl daemon-reload
 systemctl restart "$SERVICE"
@@ -483,7 +417,7 @@ if [ "$IDENTITY_OK" != "1" ]; then
   exit 1
 fi
 
-# ─── 7) admin-web: build + reload ────────────────────────────────────────────
+# ─── 6) admin-web: build + reload ────────────────────────────────────────────
 # Static SPA under client-apps/admin-web/dist. Nginx already serves it when
 # install-admin.sh ran once; we only rebuild and reload (skip certbot).
 ADMIN_WEB="${GIT_ROOT}/client-apps/admin-web"
@@ -498,6 +432,10 @@ else
   echo "==> build admin-web"
   (
     cd "$ADMIN_WEB"
+    if [ ! -d node_modules ]; then
+      echo "    npm install (first time on this checkout)"
+      npm install
+    fi
     # Empty VITE_API_BASE_URL → browser calls same-origin /v1 (nginx → :8081).
     VITE_API_BASE_URL= VITE_APP_NAME="${VITE_APP_NAME:-Xani}" npm run build
   )
@@ -505,6 +443,13 @@ else
     echo "ERROR: admin-web build missing dist/index.html" >&2
     exit 1
   fi
+  # www-data cannot read /root/Xani/.../dist — publish to the nginx docroot.
+  WWW_ROOT="${WWW_ROOT:-/var/www/xani-admin}"
+  echo "==> publish admin-web → ${WWW_ROOT}"
+  mkdir -p "$WWW_ROOT"
+  rsync -a --delete "$ADMIN_WEB/dist/" "$WWW_ROOT/"
+  chown -R www-data:www-data "$WWW_ROOT"
+  chmod -R a+rX "$WWW_ROOT"
   if [ -f /etc/nginx/sites-enabled/xani-admin ] || [ -L /etc/nginx/sites-enabled/xani-admin ]; then
     echo "==> reload nginx (admin-web)"
     if nginx -t; then
@@ -524,9 +469,7 @@ else
 fi
 
 echo
-echo "OK  identity + face + admin-web"
-echo "Face stays off until dashboard Settings → Face verification → face.enabled."
+echo "OK  identity + admin-web"
 echo "Next time:  cd ~/Xani && git pull --ff-only && sudo bash backend-services/dev/update-server.sh"
 echo "       or:  sudo xani-deploy"
-echo "       or:  sudo bash backend-services/dev/deploy.sh"
 exit 0

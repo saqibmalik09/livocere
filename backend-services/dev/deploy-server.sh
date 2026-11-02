@@ -12,10 +12,6 @@
 #
 # On the droplet:
 #   sudo bash /opt/xani/backend-services/dev/deploy-server.sh
-#
-# Zevolive (branch zevolive / zevolive.com): same script. After this, run
-#   sudo bash backend-services/dev/install-omnilive.sh
-# See infra/rtc/OMNILIVE.md for the full checklist (Postgres → nginx → admin → RTC).
 
 set -euo pipefail
 
@@ -71,7 +67,6 @@ apt-get update -y
 # postgresql-16 is the default on Ubuntu 24.04. Do NOT apt-get install golang-* (1.22).
 apt-get install -y --no-install-recommends \
   postgresql-16 postgresql-contrib-16 postgresql-client-16 \
-  postgresql-16-pgvector \
   curl unzip ca-certificates rsync xz-utils
 
 # --- PostgreSQL 16: localhost only, never 3306 ---
@@ -114,15 +109,27 @@ GRANT ALL PRIVILEGES ON DATABASE ${DB_NAME} TO ${DB_USER};
 SQL
 
 sudo -u postgres psql -p "$PG_PORT" -d "$DB_NAME" <<SQL
--- pgvector is not a trusted extension on noble, so the app user cannot
--- CREATE EXTENSION itself; migration 00067's IF NOT EXISTS then no-ops.
-CREATE EXTENSION IF NOT EXISTS vector;
 GRANT ALL ON SCHEMA public TO ${DB_USER};
 ALTER SCHEMA public OWNER TO ${DB_USER};
 GRANT ALL ON ALL TABLES IN SCHEMA public TO ${DB_USER};
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO ${DB_USER};
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO ${DB_USER};
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO ${DB_USER};
+-- gifting is created by goose / a dump restore, often as postgres. Identity
+-- sends through that schema; public-only grants make every gift look missing.
+DO \$\$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'gifting') THEN
+    EXECUTE format('GRANT ALL ON SCHEMA gifting TO %I', '${DB_USER}');
+    EXECUTE format('ALTER SCHEMA gifting OWNER TO %I', '${DB_USER}');
+    EXECUTE format('GRANT ALL ON ALL TABLES IN SCHEMA gifting TO %I', '${DB_USER}');
+    EXECUTE format('GRANT ALL ON ALL SEQUENCES IN SCHEMA gifting TO %I', '${DB_USER}');
+    EXECUTE format('GRANT ALL ON ALL FUNCTIONS IN SCHEMA gifting TO %I', '${DB_USER}');
+    EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA gifting GRANT ALL ON TABLES TO %I', '${DB_USER}');
+    EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA gifting GRANT ALL ON SEQUENCES TO %I', '${DB_USER}');
+  END IF;
+END
+\$\$;
 SQL
 
 # --- Go 1.27.0 official (matches this repo; skip apt golang) ---
@@ -141,7 +148,6 @@ if [ "$(readlink -f "$REPO_DIR")" != "$(readlink -f "$APP_DIR")" ]; then
   rsync -a --delete \
     --exclude 'dev/pgsql' --exclude 'dev/pgdata' --exclude 'dev/.env' \
     --exclude 'dev/*.zip' --exclude 'dev/pgweb.exe' \
-    --exclude 'face/venv' --exclude 'face/models' \
     "$REPO_DIR/" "$APP_DIR/"
 fi
 
@@ -157,40 +163,6 @@ if [ -z "$SEED" ]; then
   exit 1
 fi
 
-# Brand-specific Google OAuth: MaxLive ids on smilee; Zevolive starts empty
-# (create clients for com.zevolivetech.android, then set GOOGLE_CLIENT_IDS in .env).
-GIT_ROOT_FOR_BRAND="$(cd "$REPO_DIR/.." && pwd)"
-DEPLOY_BRANCH="$(git -C "$GIT_ROOT_FOR_BRAND" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)"
-case "$DEPLOY_BRANCH" in
-  zevolive)
-    GOOGLE_CLIENT_IDS_DEFAULT=""
-    MEDIA_BLOCK=$(cat <<'MEDIAEOF'
-MEDIA_STORE=s3
-MEDIA_S3_ENDPOINT=https://sgp1.digitaloceanspaces.com
-MEDIA_S3_REGION=sgp1
-MEDIA_S3_BUCKET=wavetechnologies
-MEDIA_S3_PREFIX=zevolive
-MEDIA_S3_PATH_STYLE=0
-MEDIA_S3_ACCESS_KEY=DO00U64NEP7YLFCLMK8Q
-MEDIA_S3_SECRET_KEY=psQc1mb4R/16HHVqRm7w4nt16wSk+3cEh90+FT57o74
-MEDIA_PUBLIC_BASE=https://wavetechnologies.sgp1.cdn.digitaloceanspaces.com/zevolive
-MEDIAEOF
-)
-    ;;
-  *)
-    GOOGLE_CLIENT_IDS_DEFAULT="478634587205-js6vd3832ag5sdtkndi9b9cjt2ad6feg.apps.googleusercontent.com,478634587205-kj50e24sv6buu7m66jhprl6ca73hk1ao.apps.googleusercontent.com"
-    MEDIA_BLOCK=$(cat <<'MEDIAEOF'
-MEDIA_STORE=fs
-MEDIA_PUBLIC_BASE=https://api.smilee.online/media
-MEDIAEOF
-)
-    ;;
-esac
-
-MEDIA_ROOT="/var/lib/xani/media"
-MEDIA_WORK="/var/lib/xani/media-work"
-mkdir -p "$MEDIA_ROOT" "$MEDIA_WORK"
-
 ENV_FILE="$APP_DIR/dev/.env"
 umask 077
 cat > "$ENV_FILE" <<EOF
@@ -200,7 +172,7 @@ PASETO_SEED=${SEED}
 CELL_ID=0
 WORKER_ID=0
 # Comma-separated Google OAuth client ids (web + iOS). ID-token audience must match.
-GOOGLE_CLIENT_IDS=${GOOGLE_CLIENT_IDS_DEFAULT}
+GOOGLE_CLIENT_IDS=478634587205-js6vd3832ag5sdtkndi9b9cjt2ad6feg.apps.googleusercontent.com,478634587205-kj50e24sv6buu7m66jhprl6ca73hk1ao.apps.googleusercontent.com
 # Session: 72-day sliding refresh window (1728h = 72 × 24h). Silent renew slides
 # the deadline forward, so active use never expires; 72 days of no use does.
 AUTH_REFRESH_TTL=1728h
@@ -211,18 +183,6 @@ AUTH_ACCESS_TTL=72h
 # Returns verification/reset codes in the API response. Testing only — there is no
 # SMTP provider yet, so codes otherwise appear only in \`journalctl -u xani-identity\`.
 AUTH_ECHO_CODES=0
-# Media (scratch dirs always on disk; object store is MEDIA_STORE).
-MEDIA_FS_ROOT=${MEDIA_ROOT}
-MEDIA_WORK_DIR=${MEDIA_WORK}
-MEDIA_WORKERS=1
-MEDIA_MAX_VIDEO_SECONDS=60
-MEDIA_MAX_VIDEO_MB=500
-MEDIA_MAX_IMAGE_MB=500
-${MEDIA_BLOCK}
-# Face verification sidecar (install: sudo bash ${APP_DIR}/face/install.sh).
-# The feature stays off until face.enabled is flipped in the dashboard.
-FACE_SVC_URL=http://127.0.0.1:7810
-FACE_WORKERS=3
 EOF
 chmod 600 "$ENV_FILE"
 
@@ -237,14 +197,6 @@ echo "==> migrate + build"
 
 id xani >/dev/null 2>&1 || useradd --system --home "$APP_DIR" --shell /usr/sbin/nologin xani
 chown -R xani:xani "$APP_DIR"
-chown -R xani:xani "$MEDIA_ROOT" "$MEDIA_WORK"
-
-# Face sidecar (optional on first boot; feature off until dashboard face.enabled).
-if [ -f "$APP_DIR/face/install.sh" ] && [ "${SKIP_FACE:-0}" != "1" ]; then
-  echo "==> face sidecar"
-  FACE_DIR="$APP_DIR/face" bash "$APP_DIR/face/install.sh" || \
-    echo "WARN: face install failed — identity still starts; flip face.enabled only after healthz." >&2
-fi
 
 cat > /etc/systemd/system/xani-identity.service <<EOF
 [Unit]
