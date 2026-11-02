@@ -1,16 +1,12 @@
 package app.xani.feature.gift
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -19,13 +15,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.xani.core.media.ImageLoader
 import app.xani.core.net.LiveWelcomeEvent
+import app.xani.core.net.MediaConfig
 import app.xani.feature.call.LiveSession
 import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
@@ -43,14 +39,10 @@ private const val WELCOME_GAP_MS = 120L
 private const val WELCOME_STALE_MS = 20_000L
 
 /**
- * Someone walked into THIS room: a strip naming them slides in from the left
- * for **everyone in the broadcast** — host, other viewers, and the person who
- * just joined (their own arrival is not skipped). When Settings → Branding has
- * an active welcome banner, [ToastBanner] draws that frame; otherwise the plain
- * chip. Chat still gets the enter line — this is the moment, not a second comment.
- *
- * One strip at a time; a burst queues a few and sheds the rest. Replayed or
- * stale frames are dropped so each arrival plays once.
+ * Someone walked into THIS room: a larger chip sits slightly left of center
+ * and slides in from the left. The joiner's photo is in the circle; the line
+ * is "{name} has joined the room". Opaque navy/blue paints first so the strip
+ * is never a blank or orange placeholder.
  */
 @Composable
 internal fun WelcomeOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modifier) {
@@ -68,77 +60,67 @@ internal fun WelcomeOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
                 if (seen.size > 64) {
                     val it = seen.iterator(); it.next(); it.remove()
                 }
-                if (ev.bannerUrl.isNotEmpty()) {
-                    app.xani.core.media.AssetCache.prefetch(ev.bannerUrl)
-                }
+                val face = MediaConfig.avatarUrl(ev.user.avatarUrl)
+                if (face.isNotEmpty()) ImageLoader.prefetch(face, 256)
                 lane.trySend(ev)
             }
         }
         for (ev in lane) {
-            playing = ev
-            leaving = false
-            delay(WELCOME_HOLD_MS - WELCOME_EXIT_MS)
-            leaving = true
-            delay(WELCOME_EXIT_MS)
-            playing = null
-            delay(WELCOME_GAP_MS)
+            LiveTopStripLane.hold {
+                playing = ev
+                leaving = false
+                delay(WELCOME_HOLD_MS - WELCOME_EXIT_MS)
+                leaving = true
+                delay(WELCOME_EXIT_MS)
+                playing = null
+                delay(WELCOME_GAP_MS)
+            }
         }
     }
 
     val ev = playing ?: return
     val name = ev.user.fullName.ifBlank { ev.user.username }.ifBlank { "…" }
-    val shortName = if (name.length > 14) name.take(13) + "…" else name
+    val shortName = if (name.length > 22) name.take(21) + "…" else name
     val line = copy.t(Copy.LiveWelcomeJoined, "name" to shortName)
-    val bannerReady = rememberBannerReady(ev.bannerUrl)
-    val useBanner = bannerReady == true
+    val face = MediaConfig.avatarUrl(ev.user.avatarUrl)
     val progress = rememberBannerProgress(ev, leaving, exitMs = WELCOME_EXIT_MS.toInt())
 
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (useBanner) {
-            ToastBanner(
-                bannerUrl = ev.bannerUrl,
-                userId = ev.user.id,
-                name = name,
-                avatarUrl = ev.user.avatarUrl,
-                message = line,
-                progress = progress,
-                frameUrl = ev.user.frameUrl,
-                frameMime = ev.user.frameMime,
-                // Slightly smaller frame than lucky; modest type bump (kept
-                // small enough that long names stay inside the bar).
-                heightDp = ToastBannerDefaultH * 0.82f,
-                textSizeBoost = 1f,
-                textStartOfW = 0.33f,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = rdp(10)),
-            )
-        } else if (bannerReady == false) {
-            Row(
+    Box(
+        modifier.fillMaxSize(),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        LiveSlideChip(
+            progress = progress,
+            brush = Brush.horizontalGradient(
+                listOf(Color(0xFF0F172A), Color(0xFF1D4ED8), Color(0xFF6D28D9)),
+            ),
+            large = true,
+            modifier = Modifier.padding(start = rdp(10), end = rdp(56)),
+        ) {
+            Box(
                 Modifier
-                    .graphicsLayer {
-                        alpha = progress
-                        translationX = (1f - progress) * -48f
-                        scaleX = 0.92f + 0.08f * progress
-                        scaleY = 0.92f + 0.08f * progress
-                    }
-                    .clip(RoundedCornerShape(rdp(22)))
-                    .background(Brush.horizontalGradient(listOf(Color(0xCC0EA5E9), Color(0x998B5CF6))))
-                    .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(rdp(22)))
-                    .padding(start = rdp(5), end = rdp(14), top = rdp(5), bottom = rdp(5)),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(rdp(8)),
+                    .size(rdp(58))
+                    .border(2.dp, Color.White, CircleShape),
+                contentAlignment = Alignment.Center,
             ) {
-                PersonAvatar(ev.user.id, name, ev.user.avatarUrl, rdp(36), frameUrl = ev.user.frameUrl, frameMime = ev.user.frameMime)
-                Column(Modifier.widthIn(max = rdp(200))) {
-                    XaniText(
-                        line,
-                        Type.LabelBold,
-                        color = Color.White,
-                        fontSizeOverride = 13f,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                PersonAvatar(
+                    ev.user.id,
+                    name,
+                    face,
+                    rdp(54),
+                    frameUrl = ev.user.frameUrl,
+                    frameMime = ev.user.frameMime,
+                )
             }
+            XaniText(
+                line,
+                Type.LabelBold,
+                color = Color.White,
+                fontSizeOverride = 16f,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = rdp(260)),
+            )
         }
     }
 }

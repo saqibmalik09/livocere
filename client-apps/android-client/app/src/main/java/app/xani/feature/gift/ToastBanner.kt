@@ -4,10 +4,13 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -25,9 +28,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -218,6 +223,54 @@ internal fun ToastBanner(
                 )
             }
         }
+    }
+}
+
+/**
+ * Compact live chip: opaque gradient paints on the first frame (never a blank
+ * strip). An optional PNG tints the chip, then a dark scrim keeps the face
+ * and copy readable. Slide is the same left-in / left-out as [ToastBanner].
+ */
+@Composable
+internal fun LiveSlideChip(
+    progress: Float,
+    brush: Brush,
+    modifier: Modifier = Modifier,
+    bannerUrl: String = "",
+    large: Boolean = false,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(rdp(if (large) 28 else 24))
+    val pad = if (large) rdp(10) else rdp(8)
+    Box(
+        modifier
+            .graphicsLayer {
+                val p = progress.coerceIn(0f, 1f)
+                alpha = p
+                translationX = (1f - p) * -56f
+                scaleX = 0.94f + 0.06f * p
+                scaleY = 0.94f + 0.06f * p
+            }
+            .clip(shape)
+            .background(brush)
+            .border(1.5.dp, Color.White.copy(alpha = 0.7f), shape),
+    ) {
+        if (bannerUrl.isNotEmpty()) {
+            RemoteImage(
+                url = bannerUrl,
+                modifier = Modifier.matchParentSize(),
+                contentScale = ContentScale.Crop,
+                maxEdge = 800,
+                fallback = Color.Transparent,
+            )
+            Box(Modifier.matchParentSize().background(Color(0x99021127)))
+        }
+        Row(
+            Modifier.padding(start = pad, end = pad + rdp(8), top = pad, bottom = pad),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+            content = content,
+        )
     }
 }
 

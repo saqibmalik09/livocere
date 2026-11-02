@@ -2,17 +2,14 @@ package app.xani.feature.gift
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -32,6 +28,7 @@ import app.xani.core.media.ImageLoader
 import app.xani.core.media.RemoteImage
 import app.xani.core.net.LiveGameWinEvent
 import app.xani.feature.call.LiveSession
+import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
 import app.xani.ui.components.XaniText
 import app.xani.ui.theme.Type
@@ -50,12 +47,11 @@ private const val WIN_GAP_MS = 150L
 private const val WIN_STALE_MS = 20_000L
 
 /**
- * Somebody on the platform won in a game: a strip on every live screen with
- * the same wording as before ("Name won amount in game"). When Settings →
- * Branding has an active game-win banner, [ToastBanner] slides that frame in
- * from the left (same shape as welcome / lucky); otherwise the plain golden
- * chip. One at a time; a burst queues a handful and sheds the rest. Takes no
- * pointer input — taps fall through like gifts.
+ * Somebody on the platform won in a game: a gold chip slides in from the left
+ * on every live screen. Left circle is the game listing image (winner face
+ * if the catalog has none). Line is "{name} has won {amount} in {game}". A
+ * dashboard PNG, if Active, tints the chip on top of the gold so it is never
+ * blank. Lucky/gift toasts stay on [ToastBanner].
  */
 @Composable
 internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modifier) {
@@ -74,9 +70,9 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
                     val it = seen.iterator(); it.next(); it.remove()
                 }
                 if (ev.bannerUrl.isNotEmpty()) {
-                    ImageLoader.prefetch(ev.bannerUrl, 1200)
+                    ImageLoader.prefetch(ev.bannerUrl, 800)
                 }
-                if (ev.showGameImage && ev.gameImageUrl.isNotEmpty()) {
+                if (ev.gameImageUrl.isNotEmpty()) {
                     ImageLoader.prefetch(ev.gameImageUrl, 256)
                 }
                 lane.trySend(ev)
@@ -97,92 +93,70 @@ internal fun GameWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modif
 
     val ev = playing ?: return
     val name = ev.user.fullName.ifBlank { ev.user.username }.ifBlank { "…" }
-    val shortName = if (name.length > 12) name.take(11) + "…" else name
+    val shortName = if (name.length > 14) name.take(13) + "…" else name
     val game = ev.game.trim()
     val genericGame = copy.t(Copy.LiveGameWinGame)
     val looksGeneric = game.isEmpty() ||
         game.equals(genericGame, ignoreCase = true) ||
         game.equals("a game", ignoreCase = true) ||
         game.equals("in a game", ignoreCase = true)
-    val wonLine = if (ev.showGameName && !looksGeneric) {
-        copy.t(Copy.LiveGameWin, "amount" to formatCoins(ev.amount), "game" to game)
+    val amount = formatCoins(ev.amount)
+    val message = if (ev.showGameName && !looksGeneric) {
+        copy.t(Copy.LiveGameWinHas, "name" to shortName, "amount" to amount, "game" to game)
     } else {
-        copy.t(Copy.LiveGameWinAmount, "amount" to formatCoins(ev.amount))
+        copy.t(Copy.LiveGameWinHasAmount, "name" to shortName, "amount" to amount)
     }
-    val bannerLine = "$shortName $wonLine"
-    val gameIcon = if (ev.showGameImage) ev.gameImageUrl else ""
-    // Dashboard Active + uploaded PNG: that frame alone, never the golden chip
-    // underneath. Off / missing / blank URL: the previous plain chip only.
-    val useBanner = ev.bannerUrl.isNotEmpty()
+    val gameIcon = ev.gameImageUrl
     val progress = rememberBannerProgress(ev, leaving, exitMs = WIN_EXIT_MS.toInt())
 
-    // Top of the live chrome — over the 💎 pill, under the host row.
     Box(
         modifier.fillMaxSize().statusBarsPadding(),
         contentAlignment = Alignment.TopCenter,
     ) {
-        if (useBanner) {
-            ToastBanner(
-                bannerUrl = ev.bannerUrl,
-                userId = ev.user.id,
-                name = name,
-                avatarUrl = ev.user.avatarUrl,
-                message = bannerLine,
-                progress = progress,
-                frameUrl = ev.user.frameUrl,
-                frameMime = ev.user.frameMime,
-                heightDp = ToastBannerDefaultH * 0.82f,
-                textSizeBoost = 1f,
-                textStartOfW = 0.33f,
-                showAvatar = false,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = rdp(50), start = rdp(10), end = rdp(10)),
-            )
-        } else {
-            Row(
+        LiveSlideChip(
+            progress = progress,
+            brush = Brush.horizontalGradient(
+                listOf(Color(0xF0782E11), Color(0xF0D97706), Color(0xF0BE185D)),
+            ),
+            bannerUrl = ev.bannerUrl,
+            modifier = Modifier.padding(top = rdp(50), start = rdp(12), end = rdp(12)),
+        ) {
+            Box(
                 Modifier
-                    .padding(top = rdp(50))
-                    .graphicsLayer {
-                        alpha = progress
-                        translationX = (1f - progress) * -48f
-                        scaleX = 0.92f + 0.08f * progress
-                        scaleY = 0.92f + 0.08f * progress
-                    }
-                    .clip(RoundedCornerShape(rdp(24)))
-                    .background(Brush.horizontalGradient(listOf(Color(0xE6B45309), Color(0xD9F59E0B), Color(0xCCEC4899))))
-                    .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(rdp(24)))
-                    .padding(start = rdp(5), end = rdp(16), top = rdp(5), bottom = rdp(5)),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(rdp(9)),
+                    .size(rdp(42))
+                    .clip(CircleShape)
+                    .background(Color(0x33FFFFFF))
+                    .border(1.5.dp, Color.White.copy(alpha = 0.75f), CircleShape),
+                contentAlignment = Alignment.Center,
             ) {
                 if (gameIcon.isNotEmpty()) {
                     RemoteImage(
                         url = gameIcon,
-                        modifier = Modifier.size(rdp(40)).clip(RoundedCornerShape(rdp(16))),
+                        modifier = Modifier.size(rdp(42)).clip(CircleShape),
                         contentScale = ContentScale.Crop,
                         maxEdge = 256,
                         fallback = Color.Transparent,
                     )
-                }
-                Column(Modifier.widthIn(max = rdp(200))) {
-                    XaniText(
+                } else {
+                    PersonAvatar(
+                        ev.user.id,
                         name,
-                        Type.LabelBold,
-                        color = Color.White,
-                        fontSizeOverride = 13f,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    XaniText(
-                        wonLine,
-                        Type.Caption,
-                        color = Color.White.copy(alpha = 0.95f),
-                        fontSizeOverride = 12f,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        ev.user.avatarUrl,
+                        rdp(42),
+                        frameUrl = ev.user.frameUrl,
+                        frameMime = ev.user.frameMime,
                     )
                 }
+            }
+            Column(Modifier.widthIn(max = rdp(240))) {
+                XaniText(
+                    message,
+                    Type.LabelBold,
+                    color = Color.White,
+                    fontSizeOverride = 13f,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

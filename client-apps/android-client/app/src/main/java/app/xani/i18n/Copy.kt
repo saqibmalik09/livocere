@@ -115,6 +115,8 @@ class Copy(private val lang: String) {
         const val LiveEntranceJoined = "live.entrance_joined"
         /** Styled join strip: "{name} has joined the room". */
         const val LiveWelcomeJoined = "live.welcome_joined"
+        /** Second line of the plain join chip (name sits on the first line). */
+        const val LiveWelcomeJoinedLine = "live.welcome_joined_line"
         const val LiveSendGift = "live.send_gift"
         /** Opens this person's DM thread — distinct from [LiveHostMessage], which posts to the room's public live chat. */
         const val LiveOpenChat = "live.open_chat"
@@ -669,6 +671,9 @@ class Copy(private val lang: String) {
         const val LiveGameWin = "live.game_win"
         const val LiveGameWinAmount = "live.game_win_amount"
         const val LiveGameWinGame = "live.game_win_game"
+        /** Live win strip: "{name} has won {amount} in {game}". */
+        const val LiveGameWinHas = "live.game_win_has"
+        const val LiveGameWinHasAmount = "live.game_win_has_amount"
         const val ProfileSending = "profile.sending"
         const val LiveStageRemove = "live.stage_remove"
         const val LiveStageLeave = "live.stage_leave"
@@ -1747,6 +1752,7 @@ private val En = mapOf(
     Copy.StoreFreeEmpty to "Nothing free yet. Welcome packs land here.",
     Copy.LiveEntranceJoined to "{name} joined",
     Copy.LiveWelcomeJoined to "{name} has joined the room",
+    Copy.LiveWelcomeJoinedLine to "has joined the room",
     Copy.LiveSendGift to "Send Gift",
     Copy.LiveOpenChat to "Chat",
     Copy.LiveGiftsTitle to "Gifts",
@@ -2288,6 +2294,8 @@ private val En = mapOf(
     Copy.LiveGameWin to "won {amount} in {game} 🎉",
     Copy.LiveGameWinAmount to "won {amount} 🎉",
     Copy.LiveGameWinGame to "a game",
+    Copy.LiveGameWinHas to "{name} has won {amount} in {game}",
+    Copy.LiveGameWinHasAmount to "{name} has won {amount}",
     Copy.ProfileSending to "Sending",
     Copy.LiveStageRemove to "Remove",
     Copy.LiveStageLeave to "Leave stage",

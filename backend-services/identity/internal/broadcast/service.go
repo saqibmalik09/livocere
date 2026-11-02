@@ -1265,15 +1265,10 @@ func (s *Service) AnnounceGameWin(user, amount int64, game, imageURL string) {
 	now := time.Now().UnixMilli()
 	banner := s.gameWinBannerURL()
 	showName := true
-	showImage := true
 	if s.policy != nil {
 		showName = s.policy.Bool(KeyGameWinShowName, true)
-		showImage = s.policy.Bool(KeyGameWinShowImage, true)
 	}
 	imageURL = strings.TrimSpace(imageURL)
-	if !showImage {
-		imageURL = ""
-	}
 	for _, r := range rooms {
 		payload := map[string]any{
 			"room_id":         id64(r.id),
@@ -1282,7 +1277,7 @@ func (s *Service) AnnounceGameWin(user, amount int64, game, imageURL string) {
 			"game":            game,
 			"at_ms":           now,
 			"show_game_name":  showName,
-			"show_game_image": showImage && imageURL != "",
+			"show_game_image": imageURL != "",
 		}
 		if banner != "" {
 			payload["game_win_banner"] = banner

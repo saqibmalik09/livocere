@@ -1,21 +1,14 @@
 package app.xani.feature.gift
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -25,15 +18,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.xani.core.media.ImageLoader
 import app.xani.core.net.GiftingUserEvent
 import app.xani.core.net.LiveFeed
 import app.xani.core.net.LiveGiftEvent
+import app.xani.core.net.MediaConfig
 import app.xani.feature.call.LiveSession
 import app.xani.feature.profile.ProfileStore
 import app.xani.feature.social.PersonAvatar
@@ -49,7 +42,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * One top-of-live strip at a time (lucky + game-win share this slot).
+ * One top-of-live strip at a time (welcome + lucky + game-win share this slot).
  * The next strip waits until the current one has left.
  */
 internal object LiveTopStripLane {
@@ -111,9 +104,7 @@ private const val LUCKY_GAP_MS = 150L
  * the per-user stream, which also reaches me when I sent from outside a room.
  * One strip at a time; a burst queues a few and sheds the rest.
  *
- * When the winning policy has an active banner URL, the admin frame slides in
- * from the left with the winner's face in the circle; otherwise the plain
- * strip (unchanged) is used.
+ * Gold/rose chip with the winner's photo — no green tail on the bar.
  */
 @Composable
 internal fun GiftLuckyWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = Modifier) {
@@ -131,6 +122,9 @@ internal fun GiftLuckyWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = 
                 if (seen.size > 64) {
                     val i = seen.iterator(); i.next(); i.remove()
                 }
+                val face = MediaConfig.avatarUrl(ev.sender.avatarUrl)
+                if (face.isNotEmpty()) ImageLoader.prefetch(face, 256)
+                if (ev.randomWinBanner.isNotEmpty()) ImageLoader.prefetch(ev.randomWinBanner, 800)
                 lane.trySend(ev)
             }
         }
@@ -150,55 +144,41 @@ internal fun GiftLuckyWinOverlay(roomId: Long, copy: Copy, modifier: Modifier = 
     val ev = playing ?: return
     val name = ev.sender.fullName.ifBlank { ev.sender.username }.ifBlank { "…" }
     val line = copy.t(Copy.GiftingLuckyWonLine, "n" to formatCoins(ev.randomWinCoins))
-    val bannerReady = rememberBannerReady(ev.randomWinBanner)
-    val useBanner = bannerReady == true
     val progress = rememberBannerProgress(ev, leaving, exitMs = LUCKY_EXIT_MS.toInt())
-    // Short name + compact coins so a big win never blows the bar.
-    val shortName = if (name.length > 12) name.take(11) + "…" else name
-    val bannerLine = "$shortName $line"
+    val shortName = if (name.length > 14) name.take(13) + "…" else name
+    val face = MediaConfig.avatarUrl(ev.sender.avatarUrl)
 
-    // Same top slot as the game-win strip — over the 💎 pill.
     Box(
         modifier.fillMaxSize().statusBarsPadding(),
-        contentAlignment = Alignment.TopCenter,
+        contentAlignment = Alignment.TopStart,
     ) {
-        if (useBanner) {
-            ToastBanner(
-                bannerUrl = ev.randomWinBanner,
-                userId = ev.sender.id,
-                name = name,
-                avatarUrl = ev.sender.avatarUrl,
-                message = bannerLine,
-                progress = progress,
-                frameUrl = ev.sender.frameUrl,
-                frameMime = ev.sender.frameMime,
-                heightDp = ToastBannerDefaultH,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = rdp(50), start = rdp(6), end = rdp(6)),
-            )
-        } else if (bannerReady == false) {
-            Row(
+        LiveSlideChip(
+            progress = progress,
+            brush = Brush.horizontalGradient(
+                listOf(Color(0xFF1C1917), Color(0xFFB45309), Color(0xFF9D174D)),
+            ),
+            bannerUrl = ev.randomWinBanner,
+            large = true,
+            modifier = Modifier.padding(top = rdp(50), start = rdp(10), end = rdp(48)),
+        ) {
+            Box(
                 Modifier
-                    .padding(top = rdp(50))
-                    .graphicsLayer {
-                        alpha = progress
-                        translationX = (1f - progress) * -48f
-                        scaleX = 0.92f + 0.08f * progress
-                        scaleY = 0.92f + 0.08f * progress
-                    }
-                    .clip(RoundedCornerShape(rdp(24)))
-                    .background(Brush.horizontalGradient(listOf(Color(0xE6B45309), Color(0xD9F59E0B), Color(0xCC10B981))))
-                    .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(rdp(24)))
-                    .padding(start = rdp(6), end = rdp(18), top = rdp(6), bottom = rdp(6)),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(rdp(10)),
+                    .size(rdp(52))
+                    .border(2.dp, Color.White, CircleShape),
+                contentAlignment = Alignment.Center,
             ) {
-                PersonAvatar(ev.sender.id, name, ev.sender.avatarUrl, rdp(42), frameUrl = ev.sender.frameUrl, frameMime = ev.sender.frameMime)
-                Column(Modifier.widthIn(max = rdp(200))) {
-                    XaniText(name, Type.LabelBold, color = Color.White, fontSizeOverride = 14f, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    XaniText(line, Type.Caption, color = Color.White.copy(alpha = 0.95f), fontSizeOverride = 13f, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                PersonAvatar(
+                    ev.sender.id,
+                    name,
+                    face,
+                    rdp(48),
+                    frameUrl = ev.sender.frameUrl,
+                    frameMime = ev.sender.frameMime,
+                )
+            }
+            Column(Modifier.widthIn(max = rdp(240))) {
+                XaniText(shortName, Type.LabelBold, color = Color.White, fontSizeOverride = 15f, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                XaniText(line, Type.Caption, color = Color(0xFFFFF7ED), fontSizeOverride = 13f, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -214,41 +194,41 @@ internal fun GiftLuckyToastView(copy: Copy, ev: GiftingUserEvent, modifier: Modi
     val compact = formatCoins(ev.randomWinCoins)
     val bannerLine = compactWinMessage(ev.randomWinMessage, ev.randomWinCoins, compact)
         .ifBlank { copy.t(Copy.GiftingLuckyWon, "n" to compact) }
-    val plainLine = ev.randomWinMessage.ifBlank { copy.t(Copy.GiftingLuckyWon, "n" to compact) }
     val me by ProfileStore.state.collectAsState()
-    val bannerReady = rememberBannerReady(ev.randomWinBanner)
     val progress = rememberBannerProgress(ev.giftId, leaving = false)
+    val face = MediaConfig.avatarUrl(me.avatarUrl)
+    val name = me.displayName.ifBlank { me.username }
 
     Box(
         modifier.fillMaxSize().statusBarsPadding(),
-        contentAlignment = Alignment.TopCenter,
+        contentAlignment = Alignment.TopStart,
     ) {
-        when (bannerReady) {
-            true -> ToastBanner(
-                bannerUrl = ev.randomWinBanner,
-                userId = ProfileStore.currentUserId,
-                name = me.displayName.ifBlank { me.username },
-                avatarUrl = me.avatarUrl,
-                message = bannerLine,
-                progress = progress,
-                heightDp = ToastBannerDefaultH,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = rdp(50), start = rdp(6), end = rdp(6)),
-            )
-            false -> Row(
+        LiveSlideChip(
+            progress = progress,
+            brush = Brush.horizontalGradient(
+                listOf(Color(0xFF1C1917), Color(0xFFB45309), Color(0xFF9D174D)),
+            ),
+            bannerUrl = ev.randomWinBanner,
+            large = true,
+            modifier = Modifier.padding(top = rdp(50), start = rdp(10), end = rdp(48)),
+        ) {
+            Box(
                 Modifier
-                    .padding(top = rdp(50), start = rdp(16), end = rdp(16))
-                    .clip(RoundedCornerShape(rdp(16)))
-                    .background(Color(0xE6111111))
-                    .padding(horizontal = rdp(14), vertical = rdp(10))
-                    .widthIn(max = rdp(320)),
+                    .size(rdp(52))
+                    .border(2.dp, Color.White, CircleShape),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.size(rdp(28)).clip(CircleShape).background(Color(0xFFF59E0B)))
-                Spacer(Modifier.width(rdp(10)))
-                XaniText(plainLine, Type.LabelBold, color = Color.White, fontSizeOverride = 13f, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                PersonAvatar(ProfileStore.currentUserId, name, face, rdp(48))
             }
-            null -> Unit
+            XaniText(
+                bannerLine,
+                Type.LabelBold,
+                color = Color.White,
+                fontSizeOverride = 15f,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = rdp(240)),
+            )
         }
     }
 }
