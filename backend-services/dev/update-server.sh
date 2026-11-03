@@ -126,9 +126,8 @@ set_env "AUTH_ACCESS_TTL" "72h"
 # media_base_url and concatenates: {MEDIA_PUBLIC_BASE}/{image_key}.
 # Never point this droplet at pikachulive/xani (Maxlive).
 #
-# Access keys stay whatever is already in .env (wavetechnologies Spaces).
-# Do not force Maxlive pikachulive keys here — that made the Live carousel
-# request Maxlive CDN URLs for Zevolive keys (404).
+# Wavetechnologies Spaces (sgp1 / zevolive/). Do not use pikachulive keys —
+# those 403 Put on this bucket and the dashboard shows "File storage is unavailable."
 MEDIA_ROOT="/var/lib/xani/media"
 MEDIA_WORK="/var/lib/xani/media-work"
 NGINX_SITE="/etc/nginx/sites-available/xani-identity"
@@ -142,6 +141,8 @@ set_env "MEDIA_S3_REGION" "$SPACES_REGION"
 set_env "MEDIA_S3_BUCKET" "$SPACES_BUCKET"
 set_env "MEDIA_S3_PREFIX" "$SPACES_FOLDER"
 set_env "MEDIA_S3_PATH_STYLE" "0"
+set_env "MEDIA_S3_ACCESS_KEY" "DO00DEF4DCPNZ62L6W7V"
+set_env "MEDIA_S3_SECRET_KEY" "RVEAOW+0ClSHWkhrXDZy620xcmeUZU0RvfrKsijt8DM"
 set_env "MEDIA_PUBLIC_BASE" "https://${SPACES_BUCKET}.${SPACES_REGION}.cdn.digitaloceanspaces.com/${SPACES_FOLDER}"
 # Local disk stays configured as the fallback target and for scratch.
 ensure_env "MEDIA_FS_ROOT" "$MEDIA_ROOT"
