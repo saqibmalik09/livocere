@@ -459,7 +459,11 @@ private fun BannerCarousel(banners: List<BannerData>, index: Int, onDot: (Int) -
         banners.forEachIndexed { i, b ->
             val alpha by animateFloatAsState(if (i == index) 1f else 0f, tween(700), label = "banner$i")
             if (alpha > 0.01f) {
-                val url = remember(b.imageKey) { BannerStore.imageUrl(b.imageKey) }
+                // Re-read MediaConfig each composition so a /v1/config
+                // media_base_url fix (e.g. pikachulive → wavetechnologies)
+                // is picked up on the next carousel tick, not stuck as a
+                // remembered 404 URL for the rest of the session.
+                val url = BannerStore.imageUrl(b.imageKey)
                 RemoteImage(
                     url = url,
                     modifier = Modifier
