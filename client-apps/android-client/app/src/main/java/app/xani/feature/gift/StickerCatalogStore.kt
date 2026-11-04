@@ -59,9 +59,12 @@ internal object StickerCatalogStore {
         for (c in data.categories) {
             for (s in c.stickers) {
                 if (n++ >= 20) return
-                // Still pictures only: an animated sticker decodes on first draw.
-                if (s.imageMime == "image/png" || s.imageMime == "image/jpeg") {
-                    ImageLoader.prefetch(giftImageUrl(s.imageUrl), CELL_EDGE)
+                val url = giftImageUrl(s.imageUrl)
+                when {
+                    s.imageMime.contains("svga") || url.endsWith(".svga", true) -> SvgaLoader.prefetch(url)
+                    s.imageMime == "application/json" || url.endsWith(".json", true) -> LottieLoader.prefetch(url)
+                    s.imageMime.startsWith("image/") && !s.imageMime.contains("svg") ->
+                        ImageLoader.prefetch(url, CELL_EDGE)
                 }
             }
         }

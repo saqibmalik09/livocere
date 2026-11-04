@@ -3,6 +3,7 @@ import { del, get, patch, post, putBytes } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 import { Card, Field, TextArea } from '../ui/Field'
+import { IMAGE_PLUS_SVGA_ACCEPT, MediaAsset } from '../ui/MediaAsset'
 import { PageLoader } from '../ui/Loader'
 
 type Category = {
@@ -429,7 +430,7 @@ function OptionsPanel() {
                 onClick={() => startEdit(g)}
               >
                 <div className="sticker-thumb">
-                  {g.image_key ? <img src={mediaUrl(mediaBase, g.image_key)} alt="" /> : null}
+                  {g.image_key ? <MediaAsset url={mediaUrl(mediaBase, g.image_key)} maxEdge={80} /> : null}
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 700, fontSize: 14 }}>{g.title}</div>
@@ -486,12 +487,12 @@ function OptionsPanel() {
                 onClick={() => imageRef.current?.click()}
                 disabled={busy}
               >
-                {imageUrl ? <img src={imageUrl} alt="" /> : <span>Click to set</span>}
+                {imageUrl ? <MediaAsset url={imageUrl} maxEdge={144} /> : <span>Click to set</span>}
               </button>
               <input
                 ref={imageRef}
                 type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                accept={IMAGE_PLUS_SVGA_ACCEPT}
                 hidden
                 onChange={(e) => void onImagePick(e.target.files?.[0] || null)}
               />

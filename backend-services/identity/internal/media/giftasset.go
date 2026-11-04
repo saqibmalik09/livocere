@@ -103,6 +103,20 @@ var giftExts = map[string][2]string{
 
 const giftMediaHelp = "Use JPEG, PNG, WebP, GIF, SVG, SVGA, Lottie JSON, MP4, WebM, or MP3/AAC/M4A/OGG/WAV audio."
 
+// VisualCatalog is a shop/list/preview picture the app can draw: raster
+// images, SVG, or SVGA. Video and audio stay on the animation/sound slots.
+func VisualCatalog(mime string) bool {
+	mime = normalizeMime(mime)
+	if strings.HasPrefix(mime, "image/") {
+		return true
+	}
+	switch mime {
+	case "application/x-svga", "image/svga", "application/svga":
+		return true
+	}
+	return false
+}
+
 // resolveGiftType turns (Content-Type, extension hint) into the stored
 // extension and canonical mime. The hint wins whenever the type is generic.
 func resolveGiftType(mime, extHint string) (ext, outMime string, err error) {
@@ -144,15 +158,6 @@ func (g *GiftAssets) Put(ctx context.Context, assetID int64, kind, mime, extHint
 	default:
 		kind = "listing"
 	}
-	if kind == "sound" && !strings.HasPrefix(mime, "audio/") {
-		return "", "", httpx.E(http.StatusUnsupportedMediaType, "invalid_media",
-			"Gift sounds must be an audio file (MP3, AAC, M4A, OGG, WAV).")
-	}
-	if (kind == "listing" || kind == "banner") && !strings.HasPrefix(mime, "image/") {
-		return "", "", httpx.E(http.StatusUnsupportedMediaType, "invalid_media",
-			"The list image must be JPEG, PNG, WebP, GIF or SVG.")
-	}
-
 	work, err := os.MkdirTemp(g.workDir, "gf-")
 	if err != nil {
 		return "", "", err
@@ -174,6 +179,18 @@ func (g *GiftAssets) Put(ctx context.Context, assetID int64, kind, mime, extHint
 	if n > g.limit {
 		return "", "", httpx.E(http.StatusRequestEntityTooLarge, "file_too_large",
 			fmt.Sprintf("Gift files can be up to %d MB.", g.limit>>20))
+	}
+	ext, mime, err = confirmGiftBytes(src, ext, mime)
+	if err != nil {
+		return "", "", err
+	}
+	if kind == "sound" && !strings.HasPrefix(mime, "audio/") {
+		return "", "", httpx.E(http.StatusUnsupportedMediaType, "invalid_media",
+			"Gift sounds must be an audio file (MP3, AAC, M4A, OGG, WAV).")
+	}
+	if (kind == "listing" || kind == "banner") && !VisualCatalog(mime) {
+		return "", "", httpx.E(http.StatusUnsupportedMediaType, "invalid_media",
+			"The list image must be JPEG, PNG, WebP, GIF, SVG or SVGA.")
 	}
 
 	return g.putFile(ctx, giftPrefix, assetID, kind, ext, mime, src, n)
@@ -215,6 +232,10 @@ func (g *GiftAssets) PutPrefixed(ctx context.Context, prefix string, assetID int
 		return "", "", httpx.E(http.StatusRequestEntityTooLarge, "file_too_large",
 			fmt.Sprintf("Files can be up to %d MB.", g.limit>>20))
 	}
+	ext, mime, err = confirmGiftBytes(src, ext, mime)
+	if err != nil {
+		return "", "", err
+	}
 	return g.putFile(ctx, prefix, assetID, kind, ext, mime, src, n)
 }
 
@@ -248,4 +269,87 @@ func (g *GiftAssets) DropPrefixed(ctx context.Context, prefix, key string) error
 		return nil
 	}
 	return g.blob.Delete(ctx, key)
+}
+
+// confirmGiftBytes peeks at the file so a lying Content-Type or a mismatched
+// extension cannot store a WebP as PNG, an SVGA as JPEG, etc. Unknown magics
+// (most audio) keep the type resolveGiftType already picked.
+func confirmGiftBytes(path, ext, mime string) (string, string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", "", err
+	}
+	defer f.Close()
+	head := make([]byte, 512)
+	n, err := f.Read(head)
+	if err != nil && err != io.EOF {
+		return "", "", err
+	}
+	got := sniffMagic(head[:n])
+	if got == "svga-zlib" {
+		if ext == "svga" || strings.Contains(mime, "svga") {
+			got = "svga"
+		} else {
+			got = ""
+		}
+	}
+	if got == "" || got == ext {
+		return ext, mime, nil
+	}
+	h, ok := giftExts[got]
+	if !ok {
+		return ext, mime, nil
+	}
+	return h[0], h[1], nil
+}
+
+func sniffMagic(head []byte) string {
+	if len(head) >= 3 && head[0] == 0xff && head[1] == 0xd8 && head[2] == 0xff {
+		return "jpg"
+	}
+	if len(head) >= 8 && head[0] == 0x89 && head[1] == 'P' && head[2] == 'N' && head[3] == 'G' {
+		return "png"
+	}
+	if len(head) >= 6 && head[0] == 'G' && head[1] == 'I' && head[2] == 'F' && head[3] == '8' {
+		return "gif"
+	}
+	if len(head) >= 12 && string(head[0:4]) == "RIFF" && string(head[8:12]) == "WEBP" {
+		return "webp"
+	}
+	if len(head) >= 4 && head[0] == 0 && head[1] == 0 && head[2] == 1 && head[3] == 0 {
+		return "ico"
+	}
+	if len(head) >= 4 && head[0] == 'P' && head[1] == 'K' && (head[2] == 3 || head[2] == 5 || head[2] == 7) {
+		return "svga"
+	}
+	if looksLikeSVG(head) {
+		return "svg"
+	}
+	if looksLikeJSON(head) {
+		return "json"
+	}
+	if len(head) >= 2 && head[0] == 0x78 && (head[1] == 0x01 || head[1] == 0x5e || head[1] == 0x9c || head[1] == 0xda) {
+		return "svga-zlib"
+	}
+	if len(head) >= 8 && string(head[4:8]) == "ftyp" {
+		return "mp4"
+	}
+	return ""
+}
+
+func looksLikeSVG(head []byte) bool {
+	s := strings.TrimSpace(string(stripBOM(head)))
+	return strings.Contains(strings.ToLower(s), "<svg")
+}
+
+func looksLikeJSON(head []byte) bool {
+	s := strings.TrimSpace(string(stripBOM(head)))
+	return strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[")
+}
+
+func stripBOM(b []byte) []byte {
+	if len(b) >= 3 && b[0] == 0xef && b[1] == 0xbb && b[2] == 0xbf {
+		return b[3:]
+	}
+	return b
 }

@@ -55,7 +55,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -66,7 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import app.xani.core.isolate.runFeature
-import app.xani.core.media.RemoteImage
+import app.xani.feature.social.CatalogThumb
 import app.xani.core.net.GiftCategoryNode
 import app.xani.core.net.GiftData
 import app.xani.core.net.GiftLeafData
@@ -1029,12 +1028,10 @@ private fun GiftCell(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
-            RemoteImage(
+            CatalogThumb(
                 url = giftImageUrl(g.listingUrl),
                 modifier = Modifier.fillMaxSize(0.82f),
-                contentScale = ContentScale.Fit,
                 maxEdge = 240,
-                fallback = Color.Transparent,
             )
             if (lucky) {
                 XaniText("🍀", Type.Caption, fontSizeOverride = 10f, modifier = Modifier.align(Alignment.TopEnd))

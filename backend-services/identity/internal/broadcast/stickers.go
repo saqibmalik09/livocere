@@ -145,6 +145,8 @@ func stickerMime(key string) string {
 		return "image/png"
 	case ".jpg", ".jpeg":
 		return "image/jpeg"
+	case ".svg":
+		return "image/svg+xml"
 	case ".json":
 		return "application/json"
 	case ".svga":

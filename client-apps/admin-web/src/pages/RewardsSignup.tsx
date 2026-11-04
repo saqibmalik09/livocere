@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { del, get, post } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
+import { MediaAsset } from '../ui/MediaAsset'
 import { Button } from '../ui/Button'
 import { PageLoader } from '../ui/Loader'
 import type { Catalog, Role } from './Roles'
@@ -96,7 +97,7 @@ function Thumb({ k }: { k: string }) {
   const { mediaBase } = useAuth()
   const src = mediaUrl(mediaBase, k)
   if (!src) return null
-  return <img src={src} alt="" className="rewards-thumb" loading="lazy" />
+  return <MediaAsset url={src} className="rewards-thumb" maxEdge={80} />
 }
 
 export function RewardsSignupPage() {

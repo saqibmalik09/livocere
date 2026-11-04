@@ -13,8 +13,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import app.xani.core.media.AnimatedRemoteImage
+import app.xani.core.media.RemoteImage
 import app.xani.core.net.LevelData
 import app.xani.core.net.MediaConfig
 import app.xani.feature.gift.LottieLoader
@@ -197,4 +199,46 @@ fun AssetAnimation(url: String, mime: String, modifier: Modifier, maxEdge: Int =
         }
         else -> AnimatedRemoteImage(url = resolved, modifier = modifier, maxEdge = maxEdge, fallback = Color.Transparent)
     }
+}
+
+/** Mime the app would pick from a storage key when the catalog omitted one. */
+fun mimeFromAssetKey(key: String, mime: String = ""): String {
+    if (mime.isNotEmpty()) return mime
+    val k = key.lowercase()
+    return when {
+        k.endsWith(".svga") -> "application/x-svga"
+        k.endsWith(".json") -> "application/json"
+        k.endsWith(".webp") -> "image/webp"
+        k.endsWith(".gif") -> "image/gif"
+        k.endsWith(".svg") -> "image/svg+xml"
+        k.endsWith(".png") -> "image/png"
+        k.endsWith(".jpg") || k.endsWith(".jpeg") -> "image/jpeg"
+        else -> mime
+    }
+}
+
+/**
+ * Shop/list thumbnail: SVGA and Lottie play on the same stack frames use,
+ * animated WebP/GIF loop, PNG/JPG/SVG stills stay on [RemoteImage] so existing
+ * listing pictures paint exactly as they did.
+ */
+@Composable
+fun CatalogThumb(
+    url: String,
+    mime: String = "",
+    modifier: Modifier = Modifier,
+    maxEdge: Int = 240,
+    contentScale: ContentScale = ContentScale.Fit,
+    fallback: Color = Color.Transparent,
+) {
+    if (url.isEmpty()) return
+    val m = mimeFromAssetKey(url, mime)
+    val resolved = if (url.startsWith("http")) url else MediaConfig.url(url)
+    if (resolved.isEmpty()) return
+    val play = m.contains("svga") || resolved.endsWith(".svga", ignoreCase = true) ||
+        m == "application/json" || m.contains("lottie") || resolved.endsWith(".json", ignoreCase = true) ||
+        m.contains("webp") || resolved.endsWith(".webp", ignoreCase = true) ||
+        m.contains("gif") || resolved.endsWith(".gif", ignoreCase = true)
+    if (play) AssetAnimation(resolved, m, modifier, maxEdge)
+    else RemoteImage(url = resolved, modifier = modifier, contentScale = contentScale, maxEdge = maxEdge, fallback = fallback)
 }

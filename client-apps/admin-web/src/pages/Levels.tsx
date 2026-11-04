@@ -3,6 +3,7 @@ import { del, get, patch, post, putBytes } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 import { Card, Field } from '../ui/Field'
+import { MediaAsset } from '../ui/MediaAsset'
 import { PageLoader } from '../ui/Loader'
 
 export type LevelKind = 'sender' | 'receiver'
@@ -37,23 +38,27 @@ const ASSET_ACCEPT = 'image/png,image/webp,image/gif,image/apng,image/svg+xml,.s
 export function isImageAsset(mime: string, key: string): boolean {
   if (mime.startsWith('image/')) return true
   const k = key.toLowerCase()
-  return k.endsWith('.png') || k.endsWith('.webp') || k.endsWith('.gif') || k.endsWith('.svg') || k.endsWith('.jpg')
+  return (
+    k.endsWith('.png') ||
+    k.endsWith('.webp') ||
+    k.endsWith('.gif') ||
+    k.endsWith('.svg') ||
+    k.endsWith('.jpg') ||
+    k.endsWith('.jpeg')
+  )
 }
 
-/** Level picture as the dashboard can show it: the image, or a chip for an animated file. */
+/** Level picture as the dashboard can show it: image, SVGA, or a Lottie chip. */
 export function LevelAsset({ url, mime, size = 28, label }: { url: string; mime: string; size?: number; label?: string }) {
   if (!url) return null
-  if (isImageAsset(mime, url)) {
-    return <img src={url} alt="" style={{ width: size, height: size, objectFit: 'contain' }} loading="lazy" />
-  }
   return (
-    <span
-      className="status-pill on"
-      title={url.split('/').pop()}
-      style={{ height: size, display: 'inline-flex', alignItems: 'center', padding: '0 8px', fontSize: 11 }}
-    >
-      {label || (mime.includes('json') ? 'Lottie' : 'SVGA')}
-    </span>
+    <MediaAsset
+      url={url}
+      mime={mime}
+      maxEdge={size * 2}
+      style={{ width: size, height: size, objectFit: 'contain' }}
+      alt={label || ''}
+    />
   )
 }
 
@@ -304,15 +309,7 @@ function LadderPanel({ kind }: { kind: LevelKind }) {
                 onClick={() => assetRef.current?.click()}
                 disabled={busy}
               >
-                {assetUrl ? (
-                  isImageAsset(assetMime, assetKey) ? (
-                    <img src={assetUrl} alt="" />
-                  ) : (
-                    <span>{assetKey.split('/').pop()}</span>
-                  )
-                ) : (
-                  <span>Click to set</span>
-                )}
+                {assetUrl ? <MediaAsset url={assetUrl} mime={assetMime} maxEdge={144} /> : <span>Click to set</span>}
               </button>
               <input
                 ref={assetRef}
@@ -322,7 +319,7 @@ function LadderPanel({ kind }: { kind: LevelKind }) {
                 onChange={(e) => void onAssetPick(e.target.files?.[0] || null)}
               />
               <span className="muted" style={{ fontSize: 11 }}>
-                PNG / WebP / GIF for a still picture, SVGA or Lottie JSON for an animated one.
+                PNG / WebP / GIF / SVG for a still picture, SVGA or Lottie JSON for an animated one.
               </span>
             </div>
             <div className="form-actions">

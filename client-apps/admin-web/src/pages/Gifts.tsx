@@ -3,6 +3,7 @@ import { del, get, patch, post, putBytes } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 import { Card, Field, TextArea } from '../ui/Field'
+import { IMAGE_PLUS_SVGA_ACCEPT, MediaAsset } from '../ui/MediaAsset'
 import { Loader, PageLoader } from '../ui/Loader'
 
 type Category = {
@@ -777,7 +778,7 @@ function GiftsPanel() {
                       onClick={() => startEdit(g)}
                     >
                       <td>
-                        {thumb ? <img className="thumb" src={thumb} alt="" loading="lazy" /> : <div className="thumb" />}
+                        {thumb ? <MediaAsset className="thumb" url={thumb} /> : <div className="thumb" />}
                       </td>
                       <td>
                         <strong>{g.title}</strong>
@@ -857,10 +858,13 @@ function GiftsPanel() {
             <div className="upload-row">
               <div>
                 <div className="field-label-text">List image</div>
+                <p className="muted" style={{ margin: '0 0 6px', fontSize: 12 }}>
+                  JPEG, PNG, WebP, GIF, SVG or SVGA — shown in the gift tray.
+                </p>
                 <input
                   ref={listingRef}
                   type="file"
-                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  accept={IMAGE_PLUS_SVGA_ACCEPT}
                   hidden
                   onChange={(e) => void onListingPick(e.target.files?.[0] || null)}
                 />
@@ -868,7 +872,7 @@ function GiftsPanel() {
                   Upload image
                 </Button>
               </div>
-              {listingUrl ? <img className="thumb" src={listingUrl} alt="" /> : null}
+              {listingUrl ? <MediaAsset className="thumb" url={listingUrl} maxEdge={128} /> : null}
             </div>
 
             <div className="upload-row">
@@ -907,9 +911,18 @@ function GiftsPanel() {
                   ) : null}
                 </div>
                 {animKey && animKey !== '-' ? (
-                  <div className="file-chip" title={animKey}>
-                    {animName || fileLabel(animKey, animMime)}
-                  </div>
+                  <>
+                    <div className="file-chip" title={animKey}>
+                      {animName || fileLabel(animKey, animMime)}
+                    </div>
+                    <MediaAsset
+                      url={mediaUrl(mediaBase, animKey)}
+                      mime={animMime}
+                      className="thumb-lg"
+                      maxEdge={192}
+                      style={{ marginTop: 8 }}
+                    />
+                  </>
                 ) : (
                   <div className="muted" style={{ marginTop: 6, fontSize: 12 }}>
                     {animKey === '-' ? 'Animation will be removed on save' : 'No animation yet — the list image is shown instead'}

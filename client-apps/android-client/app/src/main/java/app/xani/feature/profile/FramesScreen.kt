@@ -31,15 +31,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
-import app.xani.core.media.RemoteImage
 import app.xani.core.net.FrameCatalogData
 import app.xani.core.net.FrameItemData
 import app.xani.core.net.FramePriceData
-import app.xani.core.net.MediaConfig
 import app.xani.core.net.OwnedFrameData
 import app.xani.core.net.Xani
 import app.xani.feature.social.AvatarFrame
+import app.xani.feature.social.CatalogThumb
 import app.xani.feature.social.FrameStore
 import app.xani.i18n.Copy
 import app.xani.ui.components.LiveSheet
@@ -446,7 +446,7 @@ private fun FramePreview(kind: String, previewKey: String, assetKey: String, ass
         }
         when {
             previewKey.isNotEmpty() ->
-                RemoteImage(url = MediaConfig.url(previewKey), modifier = Modifier.size(size), maxEdge = 240, fallback = Color.Transparent)
+                CatalogThumb(previewKey, "", Modifier.size(size), maxEdge = 240, contentScale = ContentScale.Crop)
             assetKey.isNotEmpty() -> AvatarFrame(assetKey, assetMime, size * 0.72f)
         }
     }

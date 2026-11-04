@@ -34,12 +34,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
-import app.xani.core.media.RemoteImage
 import app.xani.core.net.GiftData
 import app.xani.core.net.LiveGiftEvent
 import app.xani.core.net.LivePersonData
 import app.xani.core.net.MediaConfig
 import app.xani.feature.call.LiveSession
+import app.xani.feature.social.CatalogThumb
 import app.xani.feature.social.LevelMark
 import app.xani.feature.social.PersonAvatar
 import app.xani.i18n.Copy
@@ -121,6 +121,7 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
         }
         // Warm what the next repeat (or the next viewer) will need.
         if (ev.gift.isSvga) SvgaLoader.prefetch(ev.gift.animationUrl)
+        else if (ev.gift.listingUrl.endsWith(".svga", true)) SvgaLoader.prefetch(ev.gift.listingUrl)
         if (ev.gift.isLottie) LottieLoader.prefetch(giftImageUrl(ev.gift.animationUrl))
         if (ev.gift.isAnimatedImage) app.xani.core.media.AssetCache.prefetch(giftImageUrl(ev.gift.animationUrl))
         if (ev.gift.soundUrl.isNotEmpty()) GiftSound.prefetch(ev.gift.soundUrl)
@@ -191,12 +192,17 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
 
     private suspend fun play(ev: LiveGiftEvent, repeats: Int) {
         val gift = ev.gift
-        val movie = if (gift.isSvga) {
+        val svgaUrl = when {
+            gift.isSvga -> gift.animationUrl
+            gift.animationUrl.isEmpty() && gift.listingUrl.endsWith(".svga", ignoreCase = true) -> gift.listingUrl
+            else -> ""
+        }
+        val movie = if (svgaUrl.isNotEmpty()) {
             // Already decoded (prefetched on selection / on the banner) costs
             // nothing; a first-ever play waits a short beat for the decode so
             // the room sees the animation, not its poster.
-            SvgaLoader.cached(gift.animationUrl)
-                ?: withTimeoutOrNull(READY_MS) { SvgaLoader.load(gift.animationUrl) }
+            SvgaLoader.cached(svgaUrl)
+                ?: withTimeoutOrNull(READY_MS) { SvgaLoader.load(svgaUrl) }
         } else null
         // Lottie takes the same beat: parsed once, then every play is instant.
         // Any animation that is not SVGA and not a plain image gets the try —
@@ -222,13 +228,13 @@ internal class GiftOverlayState(private val scope: CoroutineScope) {
             val loops = if (movie.durationMs <= 0L) 1 else ((hold + movie.durationMs / 2) / movie.durationMs).toInt().coerceAtLeast(1)
             withTimeoutOrNull(hold + 800) { player.play(movie, loops) }
             player.stop()
-        } else if (gift.isSvga && lottie == null) {
+        } else if (svgaUrl.isNotEmpty() && lottie == null) {
             // The still is a placeholder, not the performance: the decode is
             // still running, and if it lands while this gift holds the lane
             // the animation takes over mid-hold instead of waiting for the
             // next send of the same gift.
             val started = System.currentTimeMillis()
-            val late = withTimeoutOrNull(hold) { SvgaLoader.load(gift.animationUrl) }
+            val late = withTimeoutOrNull(hold) { SvgaLoader.load(svgaUrl) }
             if (late != null) {
                 playing = Playing(ev, late).also { it.repeats = p.repeats }
                 val left = (hold - (System.currentTimeMillis() - started)).coerceAtLeast(late.durationMs).coerceAtMost(MAX_MS)
@@ -394,12 +400,10 @@ private fun StillGift(p: GiftOverlayState.Playing) {
             .graphicsLayer { scaleX = scale.value; scaleY = scale.value; this.alpha = alpha.value },
         contentAlignment = Alignment.Center,
     ) {
-        RemoteImage(
+        CatalogThumb(
             url = giftImageUrl(p.ev.gift.listingUrl),
             modifier = Modifier.size(rdp(180)),
-            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
             maxEdge = 480,
-            fallback = Color.Transparent,
         )
     }
 }
@@ -473,12 +477,10 @@ private fun GiftBanner(b: GiftOverlayState.Banner, copy: Copy, onUser: ((LivePer
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        RemoteImage(
+        CatalogThumb(
             url = giftImageUrl(b.gift.listingUrl),
             modifier = Modifier.size(rdp(36)),
-            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
             maxEdge = 160,
-            fallback = Color.Transparent,
         )
         if (b.count > 1) {
             XaniText(

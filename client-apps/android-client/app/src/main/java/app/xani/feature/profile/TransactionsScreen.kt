@@ -34,13 +34,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import app.xani.core.media.RemoteImage
+import app.xani.feature.social.CatalogThumb
 import app.xani.core.net.LiveHostData
-import app.xani.core.net.MediaConfig
 import app.xani.core.net.TxnCategory
 import app.xani.core.net.TxnCategoryData
 import app.xani.core.net.TxnDayData
@@ -703,8 +703,7 @@ private fun GiftRow(g: TxnGiftData, sent: Boolean) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(rdp(44)).clip(RoundedCornerShape(rdp(10))).background(ProfileTokens.Bg3), contentAlignment = Alignment.Center) {
-            val url = if (g.listingUrl.isEmpty() || g.listingUrl.startsWith("http")) g.listingUrl else MediaConfig.url(g.listingUrl)
-            if (url.isNotEmpty()) RemoteImage(url, Modifier.fillMaxSize(), maxEdge = 160, fallback = ProfileTokens.Bg3)
+            if (g.listingUrl.isNotEmpty()) CatalogThumb(g.listingUrl, "", Modifier.fillMaxSize(), maxEdge = 160, contentScale = ContentScale.Crop, fallback = ProfileTokens.Bg3)
             else XaniText("🎁", Type.H2, fontSizeOverride = 20f)
         }
         Spacer(Modifier.width(rdp(12)))
@@ -733,8 +732,8 @@ private fun PurchaseRow(copy: Copy, p: TxnPurchaseData) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(rdp(44)).clip(RoundedCornerShape(rdp(10))).background(ProfileTokens.Bg3), contentAlignment = Alignment.Center) {
-            val url = MediaConfig.url(p.previewKey.ifEmpty { p.assetKey })
-            if (url.isNotEmpty()) RemoteImage(url, Modifier.fillMaxSize(), maxEdge = 160, fallback = ProfileTokens.Bg3)
+            val key = p.previewKey.ifEmpty { p.assetKey }
+            if (key.isNotEmpty()) CatalogThumb(key, if (p.previewKey.isNotEmpty()) "" else p.assetMime, Modifier.fillMaxSize(), maxEdge = 160, contentScale = ContentScale.Crop, fallback = ProfileTokens.Bg3)
             else XaniText("🛍", Type.H2, fontSizeOverride = 20f)
         }
         Spacer(Modifier.width(rdp(12)))

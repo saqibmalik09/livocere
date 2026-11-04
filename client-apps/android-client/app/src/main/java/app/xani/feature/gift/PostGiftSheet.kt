@@ -40,10 +40,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import app.xani.core.isolate.runFeature
-import app.xani.core.media.RemoteImage
+import app.xani.feature.social.CatalogThumb
 import app.xani.core.net.GiftData
 import app.xani.core.net.Xani
 import app.xani.feature.profile.ProfileStore
@@ -275,12 +274,10 @@ private fun PostGiftCell(g: GiftData, selected: Boolean, onTap: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
-            RemoteImage(
+            CatalogThumb(
                 url = giftImageUrl(g.listingUrl),
                 modifier = Modifier.size(rdp(48)),
-                contentScale = ContentScale.Fit,
                 maxEdge = 240,
-                fallback = Color.Transparent,
             )
         }
         XaniText(

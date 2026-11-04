@@ -170,10 +170,19 @@ object ImageLoader {
         val edge = maxOf(bounds.outWidth, bounds.outHeight)
         val opts = BitmapFactory.Options().apply {
             inSampleSize = if (edge > maxEdge && maxEdge > 0) maxOf(1, edge / maxEdge) else 1
-            inPreferredConfig = if (maxEdge <= 320) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+            // WebP listing thumbs keep alpha (RGB_565 would punch a black hole
+            // through a transparent frame). JPEG still uses 565 at small sizes.
+            inPreferredConfig = if (maxEdge <= 320 && !isWebp(bytes)) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
         }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     }
+
+    private fun isWebp(bytes: ByteArray): Boolean =
+        bytes.size >= 12 &&
+            bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte() &&
+            bytes[8] == 'W'.code.toByte() && bytes[9] == 'E'.code.toByte() &&
+            bytes[10] == 'B'.code.toByte() && bytes[11] == 'P'.code.toByte()
 
     private fun diskFile(url: String): File? = dir?.let { File(it, sha1(url)) }
 

@@ -34,7 +34,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -42,7 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.xani.core.isolate.runFeature
-import app.xani.core.media.RemoteImage
+import app.xani.feature.social.CatalogThumb
 import app.xani.core.net.GiftingStatementData
 import app.xani.core.net.GiftingTotals
 import app.xani.core.net.LiveFeed
@@ -398,12 +397,10 @@ private fun PersonLine(
             XaniText(caption, Type.Caption, color = sub, fontSizeOverride = 11f, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (giftUrl.isNotEmpty()) {
-            RemoteImage(
+            CatalogThumb(
                 url = giftImageUrl(giftUrl),
                 modifier = Modifier.size(rdp(28)),
-                contentScale = ContentScale.Fit,
                 maxEdge = 120,
-                fallback = Color.Transparent,
             )
             Spacer(Modifier.width(rdp(8)))
         }

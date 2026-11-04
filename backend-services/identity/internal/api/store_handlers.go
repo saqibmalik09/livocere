@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"xani.dev/identity/internal/media"
 	"xani.dev/identity/internal/store"
 	"xani.dev/pkg/httpx"
 )
@@ -321,9 +322,9 @@ func (h *handlers) storeItemDelete(w http.ResponseWriter, r *http.Request, _ pri
 }
 
 // storeItemUpload stores a preview image, the wearable asset, or an entrance
-// sound. kind=preview keeps the shop card an image; kind=asset takes PNG/WebP/
-// GIF, SVGA, Lottie JSON or MP4; kind=sound takes audio (mp3/wav/aac/ogg…) —
-// the same families the gift pipeline already plays.
+// sound. kind=preview is the shop card (JPEG/PNG/WebP/GIF/SVG/SVGA);
+// kind=asset takes PNG/WebP/GIF, SVGA, Lottie JSON or MP4; kind=sound takes
+// audio (mp3/wav/aac/ogg…) — the same families the gift pipeline already plays.
 func (h *handlers) storeItemUpload(w http.ResponseWriter, r *http.Request, _ principal) {
 	if h.gifts == nil || h.ids == nil {
 		httpx.WriteError(w, httpx.E(http.StatusServiceUnavailable, "storage_unavailable",
@@ -343,10 +344,10 @@ func (h *handlers) storeItemUpload(w http.ResponseWriter, r *http.Request, _ pri
 		httpx.WriteError(w, err)
 		return
 	}
-	if kind == "preview" && !strings.HasPrefix(outMime, "image/") {
+	if kind == "preview" && !media.VisualCatalog(outMime) {
 		_ = h.gifts.DropPrefixed(r.Context(), shopPrefix, key)
 		httpx.WriteError(w, httpx.E(http.StatusUnsupportedMediaType, "invalid_media",
-			"The preview must be an image (JPEG, PNG, WebP, GIF or SVG)."))
+			"The preview must be JPEG, PNG, WebP, GIF, SVG or SVGA."))
 		return
 	}
 	if kind == "sound" && !strings.HasPrefix(outMime, "audio/") {

@@ -4,6 +4,7 @@ import { get, patch, post } from '../lib/api'
 import { mediaUrl, useAuth } from '../lib/auth'
 import { Button } from '../ui/Button'
 import { Card, Field } from '../ui/Field'
+import { MediaAsset } from '../ui/MediaAsset'
 import { PageLoader } from '../ui/Loader'
 import { AccountModerationPanel, BAN_DURATIONS } from './AccountModerationPanel'
 
@@ -404,7 +405,9 @@ export function AccountStorePage() {
           ) : null}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 12 }}>
-          {previewUrl ? <img src={previewUrl} alt="" style={{ width: 44, height: 44, borderRadius: '50%', objectFit: 'cover' }} /> : null}
+          {previewUrl ? (
+            <MediaAsset url={previewUrl} style={{ width: 44, height: 44, borderRadius: '50%', objectFit: 'cover' }} maxEdge={88} />
+          ) : null}
           <Button size="sm" loading={busy} disabled={!picked || days === ''} onClick={() => void assign()}>
             Assign
           </Button>
