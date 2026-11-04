@@ -74,6 +74,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -494,9 +495,17 @@ fun CameraPreview(
     holder: TextureHolder? = null,
     /** Xani Lens effects for this viewfinder; null previews the sensor directly. */
     lens: LensController? = null,
+    /**
+     * Selfie mirror for a raw preview ([lens] null). False keeps today's
+     * true view: the front HAL's selfie is undone. True keeps that selfie,
+     * the same meaning as the live host's mirror flag. Ignored when [lens]
+     * is set — that controller already owns the mirror.
+     */
+    mirror: Boolean = false,
 ) {
     val context = LocalContext.current
     val session = remember { Camera2Session() }
+    val mirrorNow = rememberUpdatedState(mirror)
     // Keyed on nothing on purpose. Compose runs a node's update block before it
     // disposes effects whose keys changed, so keying this on front/lens closed
     // the session that `update` had just reopened and left the viewfinder black
@@ -535,7 +544,7 @@ fun CameraPreview(
             val observer = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) {
                     val v = viewRef[0] ?: return@LifecycleEventObserver
-                    if (v.isAvailable) session.resume(context, v, front, lens)
+                    if (v.isAvailable) session.resume(context, v, front, lens, mirrorNow.value)
                 }
             }
             lifecycleOwner.lifecycle.addObserver(observer)
@@ -551,11 +560,11 @@ fun CameraPreview(
                     holder?.camera = session
                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                         override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                            session.open(context, this@apply, front, lens)
-                            if (w < 32 || h < 32) post { session.open(context, this@apply, front, lens) }
+                            session.open(context, this@apply, front, lens, mirrorNow.value)
+                            if (w < 32 || h < 32) post { session.open(context, this@apply, front, lens, mirrorNow.value) }
                         }
                         override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                            session.open(context, this@apply, front, lens)
+                            session.open(context, this@apply, front, lens, mirrorNow.value)
                         }
                         override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
                             session.close()
@@ -571,7 +580,7 @@ fun CameraPreview(
             update = { view ->
                 holder?.view = view
                 holder?.camera = session
-                if (enabled && view.isAvailable) session.open(context, view, front, lens)
+                if (enabled && view.isAvailable) session.open(context, view, front, lens, mirror)
             },
         )
     }
@@ -593,6 +602,13 @@ private class Camera2Session : VideoRecorder {
     private var previewH = 1
     private var facingFront = false
     private var displayRot = Surface.ROTATION_0
+
+    /**
+     * Raw preview only (no lens). False undoes the HAL selfie — the view
+     * face verification has always shown. True keeps it, matching live
+     * mirror-on. A reopen that omits the flag keeps whatever was last set.
+     */
+    private var rawMirror = false
 
     // Recording state. The preview surface is kept because a clip is a second
     // session over the same one: stopping puts the viewfinder straight back.
@@ -745,7 +761,16 @@ private class Camera2Session : VideoRecorder {
     // preview raw (camera straight to the TextureView, beauty/looks off).
     private var engineBroken = false
 
-    fun open(context: Context, view: TextureView, front: Boolean, lens: LensController? = null) {
+    fun open(
+        context: Context,
+        view: TextureView,
+        front: Boolean,
+        lens: LensController? = null,
+        mirror: Boolean = rawMirror,
+    ) {
+        // Before any early return, so a same-key relayout sees the new flag
+        // without reopening the sensor.
+        rawMirror = mirror
         val mgr = context.getSystemService(CameraManager::class.java) ?: return
         val id = pick(mgr, front) ?: return
         val vw = view.width.coerceAtLeast(1)
@@ -995,7 +1020,13 @@ private class Camera2Session : VideoRecorder {
      * scratch — a device handle that stopped delivering never recovers by
      * itself. A healthy, still-painting preview is left alone.
      */
-    fun resume(context: Context, view: TextureView, front: Boolean, lens: LensController? = null) {
+    fun resume(
+        context: Context,
+        view: TextureView,
+        front: Boolean,
+        lens: LensController? = null,
+        mirror: Boolean = rawMirror,
+    ) {
         if (recording || opening) return
         val flowing = device != null && lastFrameAt > 0 &&
             android.os.SystemClock.uptimeMillis() - lastFrameAt < ResumeStallMs
@@ -1003,7 +1034,7 @@ private class Camera2Session : VideoRecorder {
         android.util.Log.i("XaniCam", "resume: stream stalled (device=${device != null}), reopening")
         reopens = 0
         close()
-        open(context, view, front, lens)
+        open(context, view, front, lens, mirror)
     }
 
     /** A fresh TextureView (screen entry, flip) earns a fresh recovery budget. */
@@ -1169,7 +1200,7 @@ private class Camera2Session : VideoRecorder {
         view.setTransform(
             previewTransform(
                 vw, vh, size.width, size.height, rot, sensorOrientation,
-                unmirror = facingFront && lens?.value?.mirror != true,
+                unmirror = previewUnmirror(),
             ),
         )
         return Surface(texture)
@@ -1731,9 +1762,18 @@ private class Camera2Session : VideoRecorder {
         view.setTransform(
             previewTransform(
                 vw, vh, previewW, previewH, rot, sensorOrientation,
-                unmirror = facingFront && lensCtl?.value?.mirror != true,
+                unmirror = previewUnmirror(),
             ),
         )
+    }
+
+    /**
+     * Front buffers arrive selfie-mirrored. An extra flip shows true view.
+     * A lens controller wins when one is attached; otherwise [rawMirror].
+     */
+    private fun previewUnmirror(): Boolean {
+        val selfie = lensCtl?.value?.mirror ?: rawMirror
+        return facingFront && !selfie
     }
 
     /**

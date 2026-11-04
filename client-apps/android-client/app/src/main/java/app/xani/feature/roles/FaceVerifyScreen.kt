@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -27,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -34,18 +37,23 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import app.xani.core.isolate.runFeature
 import app.xani.core.media.PickedImage
 import app.xani.core.net.FaceChallengeData
 import app.xani.core.net.Xani
+import app.xani.feature.create.CreateIco
 import app.xani.feature.inbox.CameraPreview
 import app.xani.feature.inbox.TextureHolder
 import app.xani.feature.profile.ProfileTokens
 import app.xani.i18n.Copy
 import app.xani.ui.components.PrimaryCta
 import app.xani.ui.components.Spinner
+import app.xani.ui.components.pressable
 import app.xani.ui.components.XaniText
 import app.xani.ui.theme.Type
 import app.xani.ui.theme.rdp
@@ -108,6 +116,12 @@ fun FaceVerifyScreen(copy: Copy, onClose: (verified: Boolean) -> Unit) {
     // Captures live outside Compose state: bitmaps are heavy and nothing
     // recomposes on them.
     val shots = remember { FaceShots() }
+    // False is today's preview: the raw front camera undoes the HAL selfie
+    // (true view). True keeps that selfie, the same orientation the live
+    // host shows while its mirror flag is on. The grab is the TextureView,
+    // so the upload matches whichever way the preview is facing.
+    var mirror by remember { mutableStateOf(false) }
+    val mirrorEpoch = remember { intArrayOf(0) }
     var challenge by remember { mutableStateOf<FaceChallengeData?>(null) }
     val idem = remember { UUID.randomUUID().toString() }
 
@@ -125,8 +139,9 @@ fun FaceVerifyScreen(copy: Copy, onClose: (verified: Boolean) -> Unit) {
 
     // The sampling loop: viewfinder grab â†’ small copy â†’ ML Kit gates. One
     // in-flight analysis at a time; the loop is the backpressure.
-    LaunchedEffect(phase) {
+    LaunchedEffect(phase, mirror) {
         if (phase != FacePhase.Capture && phase != FacePhase.Challenge) return@LaunchedEffect
+        val epoch = mirrorEpoch[0]
         var passSince = 0L
         var lastCx = -1f
         var lastCy = -1f
@@ -134,6 +149,8 @@ fun FaceVerifyScreen(copy: Copy, onClose: (verified: Boolean) -> Unit) {
             delay(SampleMs)
             val frame = holder.snapshot() ?: continue
             val read = withContext(Dispatchers.Default) { analyze(detector, frame) }
+            // A mirror tap during this sample must not keep the old orientation.
+            if (mirrorEpoch[0] != epoch) continue
             if (read == null) {
                 faceSeen = false
                 framePass = false
@@ -233,11 +250,9 @@ fun FaceVerifyScreen(copy: Copy, onClose: (verified: Boolean) -> Unit) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (hasCamera && phase != FacePhase.Done) {
-            // No selfie mirror here: the reviewer and the matcher must see the
-            // face the way the camera did, and the snapshot is a grab of this
-            // view, so a mirrored preview would also upload mirrored.
-            // lens=null → CameraPreview unmirrors the front HAL (true view).
-            CameraPreview(Modifier.fillMaxSize(), front = true, holder = holder)
+            // lens stays null so this never starts the live beauty pipeline.
+            // mirror=false is the preview this screen has always shown.
+            CameraPreview(Modifier.fillMaxSize(), front = true, holder = holder, mirror = mirror)
         }
         // Scrim with an oval window; the stroke turns green when every gate holds.
         if (phase == FacePhase.Capture || phase == FacePhase.Challenge) {
@@ -329,6 +344,53 @@ fun FaceVerifyScreen(copy: Copy, onClose: (verified: Boolean) -> Unit) {
                 else -> Unit
             }
         }
+        if (hasCamera && (phase == FacePhase.Capture || phase == FacePhase.Challenge)) {
+            FaceMirrorButton(
+                on = mirror,
+                label = copy.t(if (mirror) Copy.LiveMirrorOn else Copy.LiveMirrorOff),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = rdp(4), end = rdp(12)),
+                onClick = {
+                    // Submitting already owns the frames. Ignore a late tap.
+                    if (phase != FacePhase.Capture && phase != FacePhase.Challenge) return@FaceMirrorButton
+                    mirrorEpoch[0]++
+                    mirror = !mirror
+                    // Challenge frames already grabbed must not mix orientations.
+                    shots.reset()
+                    framePass = false
+                    faceSeen = false
+                    if (phase == FacePhase.Challenge) phase = FacePhase.Capture
+                },
+            )
+        }
+    }
+}
+
+/**
+ * Host live mirror control, as a camera button: [CreateIco.Mirror] inside the
+ * same circle as the host tool bar. [on] means the selfie is kept (live
+ * mirror-on). Off is the true-view this screen already showed.
+ */
+@Composable
+private fun FaceMirrorButton(
+    on: Boolean,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier
+            .size(rdp(42))
+            .clip(CircleShape)
+            .background(if (on) Color.Black.copy(alpha = 0.52f) else Color.Black.copy(alpha = 0.35f))
+            .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+            .semantics { contentDescription = label }
+            .pressable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        CreateIco.Mirror(Color.White, rdp(18))
     }
 }
 

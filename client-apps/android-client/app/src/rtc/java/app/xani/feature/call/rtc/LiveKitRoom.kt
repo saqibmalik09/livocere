@@ -429,9 +429,12 @@ internal class LiveKitRoom(
             val wantOn = music || !userMuted
             val has = room.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track != null
             if (wantOn) {
-                if (!has) {
-                    runFeature(Unit) { room.localParticipant.setMicrophoneEnabled(true) }
-                }
+                // setMicrophoneEnabled(false) mutes the publication in place;
+                // the track stays published and the SFU mute stays set.
+                // Unmute has to clear that flag. A track that merely exists
+                // is still silent for everyone in the room and for anyone
+                // who joins later.
+                runFeature(Unit) { room.localParticipant.setMicrophoneEnabled(true) }
                 attachBgm()
             } else if (has) {
                 runFeature(Unit) { room.localParticipant.setMicrophoneEnabled(false) }
