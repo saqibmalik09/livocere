@@ -455,12 +455,21 @@ func (h *handlers) sellerPayrollDecide(approve bool) authedHandler {
 				"Attach a screenshot of the payment to approve."))
 			return
 		}
-		out, err := h.store.ApproveSellerPayroll(ctx, id, p.UserID, shot, note)
+		cfg := h.sellerCfg()
+		coins, diamonds, beans, cur := payrollCredit(q.Diamonds, cfg.DebitCurrency, cfg.CreditCurrency, h.exchangeCfg().Rules)
+		out, bal, err := h.store.ApproveSellerPayroll(ctx, id, p.UserID, h.ids(), shot, note, coins, diamonds, beans)
 		if err != nil {
 			httpx.WriteError(w, sellerPayrollErr(err))
 			return
 		}
-		h.payrollSystemNote(r, out.ID, "Seller marked this as paid.")
+		if coins != 0 || diamonds != 0 || beans != 0 {
+			h.profile.BalanceMoved(p.UserID, bal)
+		}
+		paid := "Seller marked this as paid."
+		if n := coins + diamonds + beans; n > 0 && cur != "" {
+			paid = fmt.Sprintf("Seller marked this as paid. %d %s added to the seller balance.", n, cur)
+		}
+		h.payrollSystemNote(r, out.ID, paid)
 		h.media.NotifyModeration(ctx, q.UserID, "seller", "Withdraw paid",
 			fmt.Sprintf("@%s paid your withdraw of %d diamonds.", q.SellerUsername, q.Diamonds))
 		httpx.WriteJSON(w, http.StatusOK, "Approved.", h.sellerPayrollView(out))

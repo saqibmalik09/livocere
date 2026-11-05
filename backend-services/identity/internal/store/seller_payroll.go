@@ -192,24 +192,60 @@ func (s *Store) ListSellerPayroll(ctx context.Context, f SellerPayrollFilter) ([
 	return out, rows.Err()
 }
 
-// ApproveSellerPayroll marks a pending request paid. Diamonds stay held
-// (already left the user). The seller's float is not touched.
-func (s *Store) ApproveSellerPayroll(ctx context.Context, id, sellerID int64, screenshotKey, note string) (SellerPayrollRequest, error) {
-	tag, err := s.pool.Exec(ctx,
+// ApproveSellerPayroll marks a pending request paid and credits the seller
+// once. The user's diamonds were already held at create (WalletPayout,
+// ref sphold:{id}) and stay held. The seller is the other side of that hold
+// and was not credited before. coins/diamonds/beans are the server-priced
+// credit (one currency is non-zero). A second approve matches zero rows and
+// writes nothing. Ref spcredit:{id} is unique, so a retried decide cannot
+// credit twice even if the status check is raced. Reject is unchanged: it
+// only runs while the request is still pending, so it never undoes this credit.
+func (s *Store) ApproveSellerPayroll(ctx context.Context, id, sellerID, creditEntryID int64, screenshotKey, note string, coins, diamonds, beans int64) (SellerPayrollRequest, Balance, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return SellerPayrollRequest{}, Balance{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	var userID int64
+	err = tx.QueryRow(ctx,
 		`UPDATE seller_payroll_requests
 		    SET status = $3, payment_screenshot_key = $4, decision_note = $5, decided_at = now()
-		  WHERE id = $1 AND seller_id = $2 AND status = $6`,
-		id, sellerID, SellerPayrollApproved, screenshotKey, note, SellerPayrollPending)
-	if err != nil {
-		return SellerPayrollRequest{}, err
-	}
-	if tag.RowsAffected() == 0 {
+		  WHERE id = $1 AND seller_id = $2 AND status = $6
+		  RETURNING user_id`,
+		id, sellerID, SellerPayrollApproved, screenshotKey, note, SellerPayrollPending,
+	).Scan(&userID)
+	if noRows(err) {
 		if _, gerr := s.GetSellerPayroll(ctx, id); gerr == nil {
-			return SellerPayrollRequest{}, ErrSellerPayrollDecided
+			return SellerPayrollRequest{}, Balance{}, ErrSellerPayrollDecided
 		}
-		return SellerPayrollRequest{}, ErrNotFound
+		return SellerPayrollRequest{}, Balance{}, ErrNotFound
 	}
-	return s.GetSellerPayroll(ctx, id)
+	if err != nil {
+		return SellerPayrollRequest{}, Balance{}, err
+	}
+
+	var bal Balance
+	if coins != 0 || diamonds != 0 || beans != 0 {
+		var applied bool
+		bal, applied, err = s.ApplyEntryTx(ctx, tx, WalletEntry{
+			ID: creditEntryID, UserID: sellerID, Kind: WalletPayout,
+			Coins: coins, Diamonds: diamonds, Beans: beans,
+			Ref:    "spcredit:" + strconv.FormatInt(id, 10),
+			PeerID: userID, ActorID: sellerID, Note: "Seller payroll",
+		})
+		if err != nil {
+			return SellerPayrollRequest{}, Balance{}, err
+		}
+		if !applied {
+			return SellerPayrollRequest{}, Balance{}, errors.New("seller payroll credit not applied")
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return SellerPayrollRequest{}, Balance{}, err
+	}
+	req, err := s.GetSellerPayroll(ctx, id)
+	return req, bal, err
 }
 
 // RejectSellerPayroll declines a pending request and refunds the held diamonds.

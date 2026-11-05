@@ -21,6 +21,8 @@ data class SellerTotalsData(
     val sendCount: Long,
     val toppedUp: Long,
     val received: Long,
+    val payrollTotal: Long = 0,
+    val payrollCount: Long = 0,
 ) {
     companion object {
         val Zero = SellerTotalsData(0, 0, 0, 0, 0, 0, 0)
@@ -29,6 +31,7 @@ data class SellerTotalsData(
             sentMonth = json.long("sent_month"), sentTotal = json.long("sent_total"),
             sendCount = json.long("send_count"), toppedUp = json.long("topped_up"),
             received = json.long("received"),
+            payrollTotal = json.long("payroll_total"), payrollCount = json.long("payroll_count"),
         )
     }
 }

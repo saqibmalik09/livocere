@@ -87,7 +87,10 @@ internal fun SellerHubScreen(copy: Copy, onBack: () -> Unit) {
         return
     }
     if (payrollId > 0L) {
-        SellerPayrollThread(copy, payrollId, asSeller = true, onBack = { payrollId = 0L })
+        SellerPayrollThread(copy, payrollId, asSeller = true, onBack = {
+            payrollId = 0L
+            meKey++
+        })
         return
     }
     BackHandler(onBack = onBack)
@@ -220,6 +223,10 @@ private fun SellerOverviewTab(copy: Copy, m: SellerMeData, onDispute: (Long) -> 
             StatRow(copy.t(Copy.SellerSentMonth), m.totals.sentMonth.toString())
             StatRow(copy.t(Copy.SellerSentTotal), "${m.totals.sentTotal} (${copy.t(Copy.SellerSends, "n" to m.totals.sendCount.toString())})")
             StatRow(copy.t(Copy.SellerToppedUp), m.totals.toppedUp.toString())
+            StatRow(
+                copy.t(Copy.SellerPayrollTotal),
+                "${m.totals.payrollTotal} (${copy.t(Copy.SellerPayrollCount, "n" to m.totals.payrollCount.toString())})",
+            )
         }
         if (m.policy.isNotEmpty()) {
             Spacer(Modifier.height(rdp(12)))

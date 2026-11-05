@@ -385,6 +385,8 @@ class Copy(private val lang: String) {
         const val SellerPayrollWindowClosed = "seller.payroll_window_closed"
         const val SellerPayrollLimits = "seller.payroll_limits"
         const val SellerPayrollOpen = "seller.payroll_open"
+        const val SellerPayrollTotal = "seller.payroll_total"
+        const val SellerPayrollCount = "seller.payroll_count"
 
         // Transfers (user → user)
         const val TransferTitle = "transfer.title"
@@ -2101,6 +2103,8 @@ private val En = mapOf(
     Copy.SellerPayrollWindowClosed to "Withdrawals are closed right now.",
     Copy.SellerPayrollLimits to "{min} – {max} diamonds",
     Copy.SellerPayrollOpen to "Open",
+    Copy.SellerPayrollTotal to "Withdrawals",
+    Copy.SellerPayrollCount to "{n} approved",
     Copy.TxnBy to "by {name}",
     Copy.TxnWith to "with {name}",
     Copy.LiveSaySomething to "Say something…",
@@ -3802,6 +3806,8 @@ private val Ar = mapOf(
     Copy.SellerPayrollWindowClosed to "السحب مغلق حالياً.",
     Copy.SellerPayrollLimits to "{min} – {max} ألماس",
     Copy.SellerPayrollOpen to "فتح",
+    Copy.SellerPayrollTotal to "السحوبات",
+    Copy.SellerPayrollCount to "{n} مقبولة",
     Copy.WithdrawViaSeller to "سحب عبر بائع",
     Copy.WithdrawViaSellerSub to "اختر بائعاً مسموحاً ليدفع لك. نفس حدود الألماس للسحب الرسمي.",
     Copy.SellerPayrollListEmpty to "لا بائعين يقبلون السحب الآن.",
@@ -4480,6 +4486,8 @@ private val Bn = mapOf(
     Copy.SellerPayrollWindowClosed to "উত্তোলন এখন বন্ধ।",
     Copy.SellerPayrollLimits to "{min} – {max} ডায়মন্ড",
     Copy.SellerPayrollOpen to "খুলুন",
+    Copy.SellerPayrollTotal to "উত্তোলন",
+    Copy.SellerPayrollCount to "{n}টি অনুমোদিত",
     Copy.WithdrawViaSeller to "সেলারের মাধ্যমে উত্তোলন",
     Copy.WithdrawViaSellerSub to "অনুমোদিত সেলার বেছে নিন। অফিসিয়াল উত্তোলনের একই ডায়মন্ড সীমা।",
     Copy.SellerPayrollListEmpty to "এখন কোনো সেলার উত্তোলন নিচ্ছেন না।",
@@ -5159,6 +5167,8 @@ private val Fil = mapOf(
     Copy.SellerPayrollWindowClosed to "Sarado ang withdraw ngayon.",
     Copy.SellerPayrollLimits to "{min} – {max} diamonds",
     Copy.SellerPayrollOpen to "Buksan",
+    Copy.SellerPayrollTotal to "Mga withdraw",
+    Copy.SellerPayrollCount to "{n} naaprubahan",
     Copy.WithdrawViaSeller to "Withdraw sa seller",
     Copy.WithdrawViaSellerSub to "Pumili ng allowed seller na magbabayad sa iyo. Parehong diamond limits sa official withdraw.",
     Copy.SellerPayrollListEmpty to "Walang seller na tumatanggap ng withdraw ngayon.",

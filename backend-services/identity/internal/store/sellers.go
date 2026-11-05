@@ -498,8 +498,8 @@ func (s *Store) SetSellerTransferStatus(ctx context.Context, id int64, status in
 
 // SellerTotals are the numbers the seller (and the console) reads at the top
 // of the screen: sent today / this week / this month / ever, how much the
-// console has topped up, and how much this account itself received from
-// sellers.
+// console has topped up, how much this account itself received from
+// sellers, and approved payroll withdrawals (count + diamond sum).
 type SellerTotals struct {
 	SentToday int64 `json:"sent_today"`
 	SentWeek  int64 `json:"sent_week"`
@@ -508,9 +508,15 @@ type SellerTotals struct {
 	SendCount int64 `json:"send_count"`
 	ToppedUp  int64 `json:"topped_up"`
 	Received  int64 `json:"received"`
+	// PayrollCount / PayrollTotal are approved withdraws addressed to this
+	// seller. Additive: older clients ignore the keys.
+	PayrollCount int64 `json:"payroll_count"`
+	PayrollTotal int64 `json:"payroll_total"`
 }
 
-// GetSellerTotals aggregates one seller's numbers in two indexed scans.
+// GetSellerTotals aggregates one seller's numbers. Sends and wallet kinds
+// stay on their existing scans; payroll is one more read of this seller's
+// approved requests.
 func (s *Store) GetSellerTotals(ctx context.Context, sellerID int64) (SellerTotals, error) {
 	var t SellerTotals
 	err := s.pool.QueryRow(ctx,
@@ -528,6 +534,14 @@ func (s *Store) GetSellerTotals(ctx context.Context, sellerID int64) (SellerTota
 		        coalesce(sum(coins + diamonds + beans) FILTER (WHERE kind = 14), 0)
 		 FROM wallet_entries WHERE user_id = $1 AND kind IN (12, 14)`, sellerID,
 	).Scan(&t.ToppedUp, &t.Received)
+	if err != nil {
+		return t, err
+	}
+	err = s.pool.QueryRow(ctx,
+		`SELECT count(*), coalesce(sum(diamonds), 0)
+		 FROM seller_payroll_requests
+		 WHERE seller_id = $1 AND status = $2`, sellerID, SellerPayrollApproved,
+	).Scan(&t.PayrollCount, &t.PayrollTotal)
 	return t, err
 }
 

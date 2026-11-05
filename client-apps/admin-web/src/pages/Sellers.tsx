@@ -32,6 +32,8 @@ type SellerTotals = {
   send_count: number
   topped_up: number
   received: number
+  payroll_count?: number
+  payroll_total?: number
 }
 
 type SellerDetail = {
@@ -325,6 +327,9 @@ function SellerDetailView({ row, manage, onBack }: { row: SellerRow; manage: boo
         </span>
         <span>
           <em>Topped up</em> <strong>{(t?.topped_up ?? 0).toLocaleString()}</strong>
+        </span>
+        <span>
+          <em>Withdrawals</em> <strong>{(t?.payroll_total ?? 0).toLocaleString()}</strong> ({(t?.payroll_count ?? 0).toLocaleString()} approved)
         </span>
       </div>
 
