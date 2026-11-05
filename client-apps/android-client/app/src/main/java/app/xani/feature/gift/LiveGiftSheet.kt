@@ -110,8 +110,8 @@ import java.util.Locale
  * After any send the sheet stays hidden and a combo button floats bottom-right
  * with a 3 s ring; each tap sends again with combo+1 and everybody's banner
  * counts along. When the ring empties and the lane is idle, the sheet returns.
- * Lucky gifts (dashboard flag) still send one at a time; every other gift
- * also has a ×N picker so one tap can send several copies in that same combo.
+ * Every gift, lucky included, has the same ×N picker so one tap can send
+ * several copies in that same combo.
  */
 @Composable
 internal fun LiveGiftSheet(
@@ -166,18 +166,15 @@ internal fun LiveGiftSheet(
         }
     }
     val leaves: List<GiftLeafData> = remember(roots) { roots.flatMap { it.allGifts } }
-    // Where each gift lives (its tab, its sub-tab) and whether it is lucky —
-    // lucky inherits down the tree the same way the grid draws it, so a lucky
-    // gift inside a sub-category combos too (a top-level-only lookup here
-    // sent those with combo 1 and the sender never saw a counter).
+    // Where each gift lives (its tab, its sub-tab). The rule tree landing
+    // mid-streak follows the gift to its tab so the combo counter stays put.
     val giftHomes: Map<Long, GiftHome> = remember(roots) {
         val m = HashMap<Long, GiftHome>()
-        fun walk(node: GiftCategoryNode, rootId: Long, subId: Long, luckyAbove: Boolean) {
-            val lucky = luckyAbove || node.lucky
-            node.gifts.forEach { leaf -> m.putIfAbsent(leaf.id, GiftHome(rootId, subId, lucky || leaf.gift.lucky)) }
-            node.children.forEach { walk(it, rootId, if (subId == 0L) it.id else subId, lucky) }
+        fun walk(node: GiftCategoryNode, rootId: Long, subId: Long) {
+            node.gifts.forEach { leaf -> m.putIfAbsent(leaf.id, GiftHome(rootId, subId)) }
+            node.children.forEach { walk(it, rootId, if (subId == 0L) it.id else subId) }
         }
-        roots.forEach { walk(it, it.id, 0L, false) }
+        roots.forEach { walk(it, it.id, 0L) }
         m
     }
     // A refusal is a modal over the sheet, never a line inside it.
@@ -192,10 +189,8 @@ internal fun LiveGiftSheet(
     val comboRing = remember { Animatable(0f) }
     var comboGift by remember { mutableLongStateOf(0L) }
     // How many of the selected gift one tap sends (bundled in one request,
-    // priced as unit × qty — same split proportions as a single gift). Lucky
-    // gifts ignore this and always send one at a time so the combo streak is
-    // the only multiplier; the picker is hidden for them. A combo tap on a
-    // normal gift re-sends this same qty.
+    // priced as unit × qty — the server multiplies the catalog price by
+    // count). Lucky gifts use this same qty. A combo tap re-sends it.
     var qty by remember { mutableIntStateOf(1) }
     var qtyOpen by remember { mutableStateOf(false) }
     var qtyCustom by remember { mutableStateOf("") }
@@ -334,22 +329,13 @@ internal fun LiveGiftSheet(
 
     val selectedLeaf = remember(selectedId, leaves) { leaves.firstOrNull { it.id == selectedId } }
     val selected = selectedLeaf?.gift
-    // Lucky is the category's flag from the dashboard (the server folds it into
-    // the gift too). Lucky sends one at a time; everything else uses the ×N
-    // picker. Both keep the combo streak after a send.
-    val selectedLucky = remember(selected, giftHomes) {
-        val g = selected
-        g != null && (g.lucky || giftHomes[g.id]?.lucky == true)
-    }
     // Reads the snapshot's exact number: a recharge landing on the wallet
     // stream recomposes this sheet, so the pill moves without reopening.
     val coins = (profile.coinsValue - pendingTotal).coerceAtLeast(0L)
-    // The quantity multiplier for a normal send; a lucky streak always sends
-    // one at a time so the combo counter and ring stay meaningful.
-    // No client-side ceiling — the balance check below (and the server's own
-    // "invalid_count" refusal, if it disagrees) are what actually gate this,
-    // not a number picked here.
-    val effectiveQty = if (selectedLucky) 1 else qty.coerceAtLeast(1)
+    // How many copies this tap sends, lucky gifts included. No client-side
+    // ceiling — the balance check below (and the server's own "invalid_count"
+    // refusal, if it disagrees) are what actually gate this.
+    val effectiveQty = qty.coerceAtLeast(1)
 
     fun send() {
         val g = selected ?: return
@@ -588,10 +574,9 @@ internal fun LiveGiftSheet(
                         }
                     }
                 }
-                // How many of this gift one tap sends. Lucky gifts send one
-                // at a time so the streak's counter is the only multiplier;
-                // the chip is hidden for them. Combo taps re-use this qty.
-                if (!selectedLucky && selected != null) {
+                // How many of this gift one tap sends. Same presets for lucky
+                // and every other gift. Combo taps re-use this qty.
+                if (selected != null) {
                     Box {
                         Box(
                             Modifier
@@ -680,8 +665,8 @@ internal fun LiveGiftSheet(
 }
 
 /** How long the sheet waits for the lane to pick up the send, and how long it hides at most. */
-/** A gift's place in the tree: top tab, sub tab (0 = none) and inherited lucky flag. */
-private data class GiftHome(val rootId: Long, val subId: Long, val lucky: Boolean)
+/** A gift's place in the tree: top tab and sub tab (0 = none). */
+private data class GiftHome(val rootId: Long, val subId: Long)
 
 private const val HIDDEN_MIN_MS = 350L
 private const val HIDDEN_MAX_MS = 8_000L

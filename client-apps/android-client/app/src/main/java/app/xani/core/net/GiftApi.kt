@@ -23,7 +23,7 @@ data class GiftData(
     val soundMime: String,
     /** How long every viewer holds it on screen; 0 = animation's own length. */
     val durationMs: Int,
-    /** Lucky: send one at a time; the combo streak is the only multiplier. */
+    /** Dashboard lucky flag: this gift can draw a random coin win. Quantity uses the same count as any other gift. */
     val lucky: Boolean,
 ) {
     val isSvga: Boolean get() = animationMime.contains("svga") || animationUrl.endsWith(".svga", ignoreCase = true)

@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -38,7 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.xani.core.device.DeviceClass
 import app.xani.core.device.rememberReduceMotion
-import app.xani.core.isolate.runFeature
+import app.xani.core.isolate.FeatureFailures
 import app.xani.core.net.AuthState
 import app.xani.core.net.Perm
 import app.xani.core.net.Xani
@@ -59,6 +60,8 @@ import app.xani.ui.theme.rdp
 import app.xani.ui.vector.VShape
 import app.xani.ui.vector.VectorCanvas
 import app.xani.ui.vector.stroke
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 
 private enum class HomeOverlay { None, Search, Comments, Sound, Leaderboard, Gift }
 
@@ -187,29 +190,48 @@ fun HomeScreen(
         if (active && lane == HomeLane.Live && signedIn) LiveDirectory.watch()
     }
     val liveTiles: List<LiveTile> = remember(directory.rooms) { directory.rooms.map { it.toTile() } }
-    // Shared / push "open this room": join by id at once. Waiting on the
+    // Shared / push / profile "open this room": join by id at once. Waiting on the
     // directory misses rooms that are not on the first page (or when Live
     // tab is not watching). Join itself answers ended / locked / friends.
+    //
+    // The request is cleared only after the viewer (or the password door) is
+    // set. Nulling it first restarted this effect and cancelled the lookup,
+    // so the profile sheet had already closed onto search and nothing opened.
+    // Search is composed after the viewer: leaving it up covered the room
+    // while LiveSession.watch played audio. It is removed in the same frame
+    // the viewer is set, and the viewer is z-ordered above any leftover overlay.
     val liveRequest by PushRouter.liveRequest.collectAsState()
     LaunchedEffect(liveRequest) {
         val want = liveRequest ?: return@LaunchedEffect
         if (!canLive) {
-            PushRouter.liveRequest.value = null
+            if (PushRouter.liveRequest.value == want) PushRouter.liveRequest.value = null
             return@LaunchedEffect
         }
-        PushRouter.liveRequest.value = null
-        lane = HomeLane.Live
+        // Hosting is exclusive. openLive refuses too; bailing before the
+        // sheet is dismissed leaves the profile where the tap happened.
+        val mine = LiveSession.state.value
+        if (mine != null && mine.role == LiveRole.Host && !mine.over) {
+            if (PushRouter.liveRequest.value == want) PushRouter.liveRequest.value = null
+            return@LaunchedEffect
+        }
         val known = liveTiles.firstOrNull { it.roomId == want }
-        if (known != null) {
-            openLive(known)
-            return@LaunchedEffect
-        }
-        // Peek so a locked room asks for the password before joining, and a
-        // still-named host paints while Connecting — not a blank "Live" stub.
-        val room = runFeature(null as app.xani.core.net.LiveRoomData?) {
-            Xani.calls.liveGet(want).value
-        }
-        openLive(
+        val tile = if (known != null) {
+            known
+        } else {
+            // Peek so a locked room asks for the password before joining, and a
+            // still-named host paints while Connecting — not a blank "Live" stub.
+            // Cancellation must propagate: swallowing it opened a room the user
+            // had already left, with the audio and no viewer.
+            val room = try {
+                Xani.calls.liveGet(want).value
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                FeatureFailures.record(t)
+                null
+            }
+            ensureActive()
+            if (PushRouter.liveRequest.value != want) return@LaunchedEffect
             room?.toTile() ?: LiveTile(
                 id = want,
                 host = "",
@@ -219,8 +241,20 @@ fun HomeScreen(
                 initials = "L",
                 color = 0xFF6D28D9,
                 roomId = want,
-            ),
-        )
+            )
+        }
+        ensureActive()
+        if (PushRouter.liveRequest.value != want) return@LaunchedEffect
+        val stillHosting = LiveSession.state.value?.let { it.role == LiveRole.Host && !it.over } == true
+        if (stillHosting) {
+            if (PushRouter.liveRequest.value == want) PushRouter.liveRequest.value = null
+            return@LaunchedEffect
+        }
+        lane = HomeLane.Live
+        overlay = HomeOverlay.None
+        PersonRouter.clear()
+        openLive(tile)
+        if (PushRouter.liveRequest.value == want) PushRouter.liveRequest.value = null
     }
     // A viewer keeps following the room it opened even as the card moves or leaves the list.
     LaunchedEffect(liveTiles) {
@@ -363,8 +397,10 @@ fun HomeScreen(
             )
         }
 
-        // Live viewer — full-screen slide-in
+        // Live viewer — full-screen slide-in. Drawn above the search overlay:
+        // that sheet used to cover this screen while the room audio played.
         viewing?.let { stream ->
+            Box(Modifier.fillMaxSize().zIndex(8f)) {
             LiveViewerScreen(
                 stream = stream,
                 copy = copy,
@@ -390,9 +426,11 @@ fun HomeScreen(
                     askingPassword = stream
                 },
             )
+            }
         }
 
         askingPassword?.let { tile ->
+            Box(Modifier.fillMaxSize().zIndex(9f)) {
             LivePasswordDialog(
                 stream = tile,
                 copy = copy,
@@ -404,6 +442,7 @@ fun HomeScreen(
                 },
                 onCancel = { askingPassword = null },
             )
+            }
         }
 
         // Full-screen overlays
