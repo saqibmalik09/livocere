@@ -129,6 +129,22 @@ func (h *handlers) requireFacesReview(next authedHandler) authedHandler {
 	}
 }
 
+// requireFacesManualVerify gates the administrator-only override that marks
+// a face verified without any capture. The permission `faces.verify_manual`
+// has no explicit role grant — authz.expandPlatformAdministrator (see
+// migration 00089) is what makes role 10 the only holder, so this check
+// stays data-driven instead of a hardcoded role id.
+func (h *handlers) requireFacesManualVerify(next authedHandler) authedHandler {
+	return func(w http.ResponseWriter, r *http.Request, p principal) {
+		if !p.Grants.HasAny("faces.verify_manual") && !p.Grants.Platform("faces.verify_manual") {
+			httpx.WriteError(w, httpx.E(http.StatusForbidden, "forbidden",
+				"Only an administrator can mark a face verified manually."))
+			return
+		}
+		next(w, r, p)
+	}
+}
+
 // faceListErr maps list/query failures to an actionable admin message.
 // face.* routes are administrator-only, so surfacing SQLSTATE here is safe and
 // beats a opaque "internal" when the schema drifted.
@@ -239,6 +255,21 @@ func (h *handlers) adminFacesApprove(w http.ResponseWriter, r *http.Request, p p
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, "Approved.", identity)
+}
+
+// adminFacesVerifyManual marks a user's face verified without any capture,
+// for the administrator-only path when the normal flow is not available to
+// the user (verified offline, KYC on paper, etc.). Idempotent: re-running
+// on a verified account refreshes verified_by to the latest administrator.
+// POST /v1/admin/faces/{userId}/verify-manual
+func (h *handlers) adminFacesVerifyManual(w http.ResponseWriter, r *http.Request, p principal) {
+	userID, _ := strconv.ParseInt(r.PathValue("userId"), 10, 64)
+	identity, err := h.faces.ManualVerify(r.Context(), p.UserID, userID)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "Verified manually.", identity)
 }
 
 // adminFacesReject rejects an identity.

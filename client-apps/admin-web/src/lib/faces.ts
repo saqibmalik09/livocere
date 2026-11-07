@@ -69,6 +69,13 @@ export const facesApi = {
     post<FaceIdentity>(`/v1/admin/faces/${userId}/approve`, { force }),
   reject: (userId: string): Promise<ApiResult<FaceIdentity>> =>
     post<FaceIdentity>(`/v1/admin/faces/${userId}/reject`, {}),
+  // Administrator-only override (perm: faces.verify_manual). Marks a user
+  // face-verified with no capture; used when the normal flow is not
+  // available to the user. The row carries model_version = 'manual' and
+  // NULL embedding server-side, so it never participates in duplicate
+  // search.
+  verifyManual: (userId: string): Promise<ApiResult<FaceIdentity>> =>
+    post<FaceIdentity>(`/v1/admin/faces/${userId}/verify-manual`, {}),
   settings: () => get<FaceSettings>('/v1/admin/faces/settings'),
   saveSettings: (patch: Partial<FaceSettings>) => put<FaceSettings>('/v1/admin/faces/settings', patch),
 }

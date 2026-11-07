@@ -633,6 +633,10 @@ func New(d Deps) http.Handler {
 	get("/v1/admin/faces/{userId}/image", readLimit, h.authed(h.requireFacesReview(h.adminFacesImage)))
 	post("/v1/admin/faces/{userId}/approve", loginLimit, h.authed(h.requireFacesReview(h.adminFacesApprove)))
 	post("/v1/admin/faces/{userId}/reject", loginLimit, h.authed(h.requireFacesReview(h.adminFacesReject)))
+	// Administrator-only: mark a user face-verified without any capture.
+	// `faces.verify_manual` has no explicit role grant, so only role 10
+	// holds it via authz.expandPlatformAdministrator.
+	post("/v1/admin/faces/{userId}/verify-manual", loginLimit, h.authed(h.requireFacesManualVerify(h.adminFacesVerifyManual)))
 
 	// ─── role engine: referral codes + my surfaces ──────────────────────────
 	post("/v1/referral/redeem", loginLimit, h.authed(h.referralRedeem))

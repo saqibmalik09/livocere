@@ -540,6 +540,25 @@ func (s *Service) Approve(ctx context.Context, adminID, userID int64, force bool
 	return s.st.GetFaceIdentity(ctx, userID)
 }
 
+// ManualVerify flips a user's face identity to verified without any
+// capture. Administrator-only — gated at the HTTP layer on
+// `faces.verify_manual`, which only role 10 (administrator) holds. Used
+// when the normal face flow is unavailable to the user (KYC on paper,
+// verified offline, etc.). Idempotent: re-running on a verified account
+// just refreshes verified_by to the latest administrator. Fires
+// OnVerified so the live-rewards engine re-judges any FACE_VERIFIED
+// condition immediately, matching the Approve path.
+func (s *Service) ManualVerify(ctx context.Context, adminID, userID int64) (store.FaceIdentity, error) {
+	if adminID == 0 || userID == 0 {
+		return store.FaceIdentity{}, httpx.E(http.StatusBadRequest, "bad_request", "A user id is required.")
+	}
+	if err := s.st.SetFaceVerifiedManual(ctx, s.ids(), userID, adminID); err != nil {
+		return store.FaceIdentity{}, err
+	}
+	s.verified(ctx, userID)
+	return s.st.GetFaceIdentity(ctx, userID)
+}
+
 // OpenImage streams a stored face image for the dashboard. Only keys under
 // the private face prefix are ever served, whatever the caller asks for.
 func (s *Service) OpenImage(ctx context.Context, key string) (io.ReadCloser, int64, error) {

@@ -86,11 +86,15 @@ func vecLiteral(v []float32) string {
 }
 
 // GetFaceIdentity returns the account's face record (ErrNotFound when none).
+// A row may be a manual administrator override (embedding/model_version/
+// image_key NULL) — the COALESCEs render those as empty strings so the Go
+// FaceIdentity fields stay plain string, not sql.NullString.
 func (s *Store) GetFaceIdentity(ctx context.Context, userID int64) (FaceIdentity, error) {
 	var f FaceIdentity
 	err := s.pool.QueryRow(ctx,
-		`SELECT id, user_id, model_version, image_key, thumb_key, status, quality,
-		        matches, device_id, verified_by, created_at, updated_at
+		`SELECT id, user_id, COALESCE(model_version, ''), COALESCE(image_key, ''),
+		        thumb_key, status, quality, matches, device_id, verified_by,
+		        created_at, updated_at
 		 FROM face_identities WHERE user_id = $1`, userID).
 		Scan(&f.ID, &f.UserID, &f.ModelVersion, &f.ImageKey, &f.ThumbKey, &f.Status,
 			&f.Quality, &f.Matches, &f.DeviceID, &f.VerifiedBy, &f.CreatedAt, &f.UpdatedAt)
@@ -137,11 +141,14 @@ func (s *Store) UpsertFaceIdentity(ctx context.Context, f FaceIdentity, embeddin
 }
 
 // CompareFaceToOwn is the 1:1 path for an already-enrolled account: cosine
-// similarity between the stored embedding and the new capture.
+// similarity between the stored embedding and the new capture. A manual
+// administrator override has no embedding — reported as ErrNotFound so the
+// caller falls back to the first-enrolment (1:N) path with the new capture.
 func (s *Store) CompareFaceToOwn(ctx context.Context, userID int64, embedding []float32) (float32, error) {
 	var score float32
 	err := s.pool.QueryRow(ctx,
-		`SELECT 1 - (embedding <=> $2::vector) FROM face_identities WHERE user_id = $1`,
+		`SELECT 1 - (embedding <=> $2::vector) FROM face_identities
+		 WHERE user_id = $1 AND embedding IS NOT NULL`,
 		userID, vecLiteral(embedding)).Scan(&score)
 	if noRows(err) {
 		return 0, ErrNotFound
@@ -158,7 +165,7 @@ func (s *Store) SearchFaceNeighbors(ctx context.Context, embedding []float32, ex
 	rows, err := s.pool.Query(ctx,
 		`SELECT user_id, status, 1 - (embedding <=> $1::vector) AS score
 		 FROM face_identities
-		 WHERE user_id <> $2 AND status <> $3
+		 WHERE user_id <> $2 AND status <> $3 AND embedding IS NOT NULL
 		 ORDER BY embedding <=> $1::vector
 		 LIMIT $4`,
 		vecLiteral(embedding), excludeUser, FaceRejected, k)
@@ -188,11 +195,11 @@ func (s *Store) SearchFaceNeighborsOf(ctx context.Context, userID int64, k int) 
 		 FROM face_identities me
 		 JOIN LATERAL (
 		   SELECT user_id, status, embedding FROM face_identities
-		   WHERE user_id <> me.user_id AND status <> $2
+		   WHERE user_id <> me.user_id AND status <> $2 AND embedding IS NOT NULL
 		   ORDER BY embedding <=> me.embedding
 		   LIMIT $3
 		 ) o ON TRUE
-		 WHERE me.user_id = $1`, userID, FaceRejected, k)
+		 WHERE me.user_id = $1 AND me.embedding IS NOT NULL`, userID, FaceRejected, k)
 	if err != nil {
 		return nil, err
 	}
@@ -206,6 +213,33 @@ func (s *Store) SearchFaceNeighborsOf(ctx context.Context, userID int64, k int) 
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// SetFaceVerifiedManual flips a user's face to verified without any
+// capture. Used by the administrator-only override when the normal face
+// flow is unavailable to the user; adminID lands in verified_by (0 =
+// automatic, which is what the engine path writes).
+//
+// Insert path (no prior row): writes a sentinel row with NULL embedding,
+// model_version = 'manual' and empty image_key — the neighbour-search
+// queries filter embedding IS NOT NULL so a manual row never participates
+// in duplicate detection.
+//
+// Update path (prior row exists): flip status to verified and set
+// verified_by = adminID; preserve any existing embedding/image so a user
+// who had a real submission under review is still correctly enrolled.
+func (s *Store) SetFaceVerifiedManual(ctx context.Context, id, userID, adminID int64) error {
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO face_identities
+		   (id, user_id, embedding, model_version, image_key, thumb_key,
+		    status, quality, matches, device_id, verified_by)
+		 VALUES ($1, $2, NULL, 'manual', '', '', $3, 0, '[]'::jsonb, 0, $4)
+		 ON CONFLICT (user_id) DO UPDATE SET
+		   status      = EXCLUDED.status,
+		   verified_by = EXCLUDED.verified_by,
+		   updated_at  = now()`,
+		id, userID, FaceVerifiedS, adminID)
+	return err
 }
 
 // SetFaceStatus moves an identity to a new status (admin decision or the
@@ -324,8 +358,10 @@ func (s *Store) ListFaceIdentities(ctx context.Context, f FaceListFilter) ([]Fac
 	n++
 	args = append(args, f.Limit)
 	rows, err := s.pool.Query(ctx,
-		`SELECT fi.id, fi.user_id, fi.model_version, fi.image_key, fi.thumb_key,
-		        fi.status, fi.quality, COALESCE(fi.matches, '[]'::jsonb)::text,
+		`SELECT fi.id, fi.user_id,
+		        COALESCE(fi.model_version, ''), COALESCE(fi.image_key, ''),
+		        fi.thumb_key, fi.status, fi.quality,
+		        COALESCE(fi.matches, '[]'::jsonb)::text,
 		        fi.device_id, fi.verified_by, fi.created_at, fi.updated_at,
 		        COALESCE(u.username::text, ''), COALESCE(p.full_name, '')
 		 FROM face_identities fi
