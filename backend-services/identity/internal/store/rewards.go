@@ -525,21 +525,24 @@ func (s *Store) rewardLevelsFor(ctx context.Context, versionIDs []int64) (map[in
 }
 
 // RewardLevelCounts is how often one level has paid one person: in total
-// and since the given business-day labels. One index-only scan over the
-// earn rows; cancelled / expired rows never count.
+// and since the given business-calendar instants. One index-only scan
+// over the earn rows; cancelled / expired rows never count.
 type RewardLevelCounts struct {
 	Total, Day, Week, Month int
 }
 
 // CountRewardLevelPaid answers the per-level repeat caps. day/week/month
-// are the first labels of the current business day / week / month.
+// are the business-calendar instants the pay day, pay week and pay month
+// started (cal.Start(...)) — the same clock issue()'s own MaxPerDay/Week/
+// Month caps and the admin's day view use, so a level never shows one
+// count in the cap and a different one in history.
 func (s *Store) CountRewardLevelPaid(ctx context.Context, db DB, campaignID, userID int64, levelNo int, day, week, month time.Time) (RewardLevelCounts, error) {
 	var c RewardLevelCounts
 	err := db.QueryRow(ctx,
 		`SELECT count(*),
-		        count(*) FILTER (WHERE reward_day >= $4),
-		        count(*) FILTER (WHERE reward_day >= $5),
-		        count(*) FILTER (WHERE reward_day >= $6)
+		        count(*) FILTER (WHERE earned_at >= $4),
+		        count(*) FILTER (WHERE earned_at >= $5),
+		        count(*) FILTER (WHERE earned_at >= $6)
 		 FROM reward_ledger
 		 WHERE campaign_id = $1 AND user_id = $2 AND level_no = $3 AND entry_kind = 'earn'
 		   AND status NOT IN ('cancelled','expired')`,

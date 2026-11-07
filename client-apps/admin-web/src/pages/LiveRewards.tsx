@@ -38,7 +38,10 @@ export type LedgerView = {
   campaign: string
   version_no: number
   user_id: string
+  /** Business day the threshold was reached. */
   day: string
+  /** Business day the reward was actually paid/decided (earned_at) — what every day cap and the admin day filter count. Equals `day` unless this was a backlog hour paid after its own day closed. */
+  pay_day: string
   period_kind: string
   period_key: string
   role: string
@@ -451,9 +454,10 @@ export function RewardRow({ r, person, showUser, to }: { r: LedgerView; person?:
   return (
     <tr>
       <td style={{ whiteSpace: 'nowrap' }}>
-        <div style={{ fontWeight: 600 }}>{r.day}</div>
+        <div style={{ fontWeight: 600 }}>{r.pay_day || r.day}</div>
         <div className="muted" style={{ fontSize: 11 }}>
           {r.message.reached_at || fmtClock(r.earned_at)}
+          {r.pay_day && r.pay_day !== r.day ? <span> · earned {r.day}</span> : null}
         </div>
       </td>
       {showUser ? (
@@ -1047,7 +1051,14 @@ function RosterDayDetail({ uid, day }: { uid: string; day: string }) {
             <tbody>
               {payouts.map((r) => (
                 <tr key={r.id}>
-                  <td style={{ whiteSpace: 'nowrap' }}>{fmtClock(r.issued_at || r.earned_at)}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    {fmtClock(r.issued_at || r.earned_at)}
+                    {r.pay_day && r.pay_day !== r.day ? (
+                      <div className="muted" style={{ fontSize: 11 }}>
+                        earned {r.day}
+                      </div>
+                    ) : null}
+                  </td>
                   <td style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
                     {r.kind === 'reversal' ? '' : '+'}
                     {r.amount.toLocaleString()} {r.asset}

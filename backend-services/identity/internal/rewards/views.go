@@ -39,7 +39,13 @@ type LedgerView struct {
 	Campaign       string     `json:"campaign"`
 	VersionNo      int        `json:"version_no"`
 	UserID         int64      `json:"user_id,string"`
+	// Day is the business day the threshold was REACHED (reward_day).
+	// PayDay is the business day the reward was actually PAID/decided
+	// (earned_at) — the day every cap (MaxPerDay, the admin's day filter,
+	// the "Day · completed" column) counts. They differ only for a
+	// backlog hour paid after its own day closed.
 	Day            string     `json:"day"`
+	PayDay         string     `json:"pay_day"`
 	PeriodKind     string     `json:"period_kind"`
 	PeriodKey      string     `json:"period_key"`
 	Role           string     `json:"role"`
@@ -88,7 +94,7 @@ func (s *Service) view(l store.RewardLedgerRow) LedgerView {
 	}
 	out := LedgerView{
 		ID: l.ID, Kind: l.EntryKind, CampaignID: l.CampaignID, Campaign: camp.Name, VersionNo: verNo, UserID: l.UserID,
-		Day: livetime.DayFromDate(l.RewardDay).String(), PeriodKind: l.PeriodKind, PeriodKey: l.PeriodKey,
+		Day: livetime.DayFromDate(l.RewardDay).String(), PayDay: cal.DayOf(l.EarnedAt).String(), PeriodKind: l.PeriodKind, PeriodKey: l.PeriodKey,
 		Role: roleName(l.Role), ModeRule: l.Mode, RequiredMs: l.RequiredMs, VerifiedMs: l.VerifiedMs, RepeatIntervalMs: repeatMs, Asset: l.Asset, Amount: l.Amount,
 		Status: userStatus(l.Status), Delivery: l.Delivery, Source: l.Source, ReachedAt: l.ThresholdReachedAt, EvaluatedAt: l.EvaluatedAt,
 		EarnedAt: l.EarnedAt, IssuedAt: l.IssuedAt, ClaimableFrom: l.ClaimableFrom, ClaimableUntil: l.ClaimableUntil, ClaimedAt: l.ClaimedAt,

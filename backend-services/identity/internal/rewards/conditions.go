@@ -508,16 +508,19 @@ func (c *ConditionSnapshot) accountCreated(ctx context.Context) (time.Time, erro
 	return t, nil
 }
 
-// evalInput is everything a leaf may look at.
+// evalInput is everything a leaf may look at. reachAt is the instant the
+// threshold being judged was reached (zero in the HUD / pre-live sheet,
+// where there is no threshold yet — those paths judge "as of now").
 type evalInput struct {
-	ctx  context.Context
-	snap *TimeSnapshot
-	cs   *ConditionSnapshot
-	pol  *Policy
-	per  Period
-	ver  Verified
-	role int16
-	mode int16
+	ctx     context.Context
+	snap    *TimeSnapshot
+	cs      *ConditionSnapshot
+	pol     *Policy
+	per     Period
+	ver     Verified
+	role    int16
+	mode    int16
+	reachAt time.Time
 }
 
 // evaluate walks the tree. Returns pass, the per-leaf trail and the first
@@ -621,12 +624,25 @@ func evalLeaf(in evalInput, n *condNode) (LeafState, error) {
 			num(float64(int64(days)))
 		}
 	case CondAccountAge:
+		// Judged as of the hour being decided (reachAt), not whenever the
+		// evaluation pass happens to run — a backlog hour reached inside the
+		// new-signup window still reads as inside it, even if it is only
+		// paid days later. Exact (unrounded) days from the business-day
+		// start of signup: two campaigns gated at the same boundary number
+		// (e.g. one "<= 7", one ">= 7") then split at that single instant,
+		// not over the whole business day the old whole-day truncation gave
+		// both campaigns at once.
 		created, err := in.cs.accountCreated(in.ctx)
 		if err != nil {
 			return st, err
 		}
-		days := in.cs.asOf.Sub(created).Hours() / 24
-		num(float64(int64(days)))
+		at := in.cs.asOf
+		if !in.reachAt.IsZero() {
+			at = in.reachAt
+		}
+		start := in.cs.cal.Start(in.cs.cal.DayOf(created))
+		days := at.Sub(start).Hours() / 24
+		num(days)
 	case CondFaceVerified:
 		ok, err := in.cs.faceVerified(in.ctx)
 		if err != nil {

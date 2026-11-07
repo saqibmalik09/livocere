@@ -168,6 +168,11 @@ func (s *Service) evaluateUser(ctx context.Context, userID int64, source string,
 			break
 		}
 	}
+	// curPeriodKey is the campaign's own current period (non-session) by
+	// campaign id: a legacy target paying a backlog hour shares its
+	// day/week/month counters with this row, so the daily cap is one number
+	// per campaign, never reset by crossing a cycle boundary.
+	curPeriodKey := map[int64]string{}
 	needSessions := false
 	for _, cid := range active {
 		cur := s.set.Current(cid, at)
@@ -179,7 +184,9 @@ func (s *Service) evaluateUser(ctx context.Context, userID int64, source string,
 			ts.extendSpan(cal.Start(cal.DayOf(at).Prev()))
 			continue
 		}
-		addTarget(cid, periodForPolicy(cal, cur, at, created), true)
+		per := periodForPolicy(cal, cur, at, created)
+		curPeriodKey[cid] = per.Key
+		addTarget(cid, per, true)
 	}
 	for _, row := range pending {
 		per, err := ParsePeriodKey(cal, row.PeriodKey)
@@ -241,7 +248,7 @@ func (s *Service) evaluateUser(ctx context.Context, userID int64, source string,
 			sessionStart = snap.SessionStart[t.per.SessionKey]
 		}
 		v := s.set.Resolve(t.campaignID, t.per.Start, sessionStart, at)
-		view, err := s.evaluateTarget(ctx, snap, cs, t, v, at, source, dryRun, res)
+		view, err := s.evaluateTarget(ctx, snap, cs, t, v, at, source, dryRun, res, curPeriodKey[t.campaignID])
 		if err != nil {
 			return nil, err
 		}
@@ -255,8 +262,12 @@ func (s *Service) evaluateUser(ctx context.Context, userID int64, source string,
 	return res, nil
 }
 
-// evaluateTarget judges one campaign in one period.
-func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *ConditionSnapshot, t target, v *Policy, at time.Time, source string, dryRun bool, res *EvalResult) (*CampaignView, error) {
+// evaluateTarget judges one campaign in one period. curPeriodKey is the
+// campaign's own current (non-session) period key, when one exists — used
+// only when t is a legacy period (t.current == false) so a backlog hour
+// paid from an old cycle counts against the same day/week/month cap as the
+// current cycle, instead of a fresh counter per cycle.
+func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *ConditionSnapshot, t target, v *Policy, at time.Time, source string, dryRun bool, res *EvalResult, curPeriodKey string) (*CampaignView, error) {
 	cal := cs.cal
 	userID := snap.UserID
 	camp, _ := s.campaign(t.campaignID)
@@ -324,6 +335,20 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 	prog, err := s.st.LockRewardProgress(ctx, tx, t.campaignID, userID, t.per.Key)
 	if err != nil {
 		return nil, err
+	}
+	// capProg holds the day/week/month/min-interval counters that issue()
+	// must enforce. For the current period it is the same row; for a
+	// legacy period still paying backlog hours, it is the campaign's
+	// current-period row, locked second (old row first, current row
+	// second — always this order, so this can never deadlock against the
+	// current target's own transaction, which only ever locks one row).
+	capProg := &prog
+	if !t.current && curPeriodKey != "" && curPeriodKey != t.per.Key {
+		cp, err := s.st.LockRewardProgress(ctx, tx, t.campaignID, userID, curPeriodKey)
+		if err != nil {
+			return nil, err
+		}
+		capProg = &cp
 	}
 	consumed, err := s.st.ConsumedMaxThreshold(ctx, tx, t.campaignID, userID, t.per.Key)
 	if err != nil {
@@ -397,7 +422,7 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 			asOf = *row.QualificationDeadline
 			condCS = newConditionSnapshot(s.st, cal, userID, asOf, s.diamondsSince())
 		}
-		pass, trail, reason, err := pv.evaluateFor(evalInput{ctx: ctx, snap: snap, cs: condCS, pol: pv, per: t.per, ver: ver, role: reach.Role, mode: reach.Mode}, row.ThresholdMs)
+		pass, trail, reason, err := pv.evaluateFor(evalInput{ctx: ctx, snap: snap, cs: condCS, pol: pv, per: t.per, ver: ver, role: reach.Role, mode: reach.Mode, reachAt: reach.At}, row.ThresholdMs)
 		if err != nil {
 			return nil, err
 		}
@@ -418,7 +443,7 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 			view.Pending = append(view.Pending, row)
 			continue
 		}
-		out, err := s.issue(ctx, tx, &prog, row, pv, t.per, ver, reach, state, at, source, cal, paidMax, asOf, condCS)
+		out, err := s.issue(ctx, tx, &prog, capProg, row, pv, t.per, ver, reach, state, at, source, cal, paidMax, asOf, condCS)
 		if err != nil {
 			return nil, err
 		}
@@ -440,6 +465,11 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 	if err := s.st.SaveRewardProgressCounters(ctx, tx, prog); err != nil {
 		return nil, err
 	}
+	if capProg != &prog {
+		if err := s.st.SaveRewardProgressCounters(ctx, tx, *capProg); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
@@ -457,19 +487,20 @@ func (s *Service) evaluateTarget(ctx context.Context, snap *TimeSnapshot, cs *Co
 	}
 	view.Count = prog.TotalCount
 	view.Consumed = consumedNow
-	view.LastRewardAt = prog.LastRewardAt
+	view.LastRewardAt = capProg.LastRewardAt
 	// Day/week/month counters as the HUD will see them: only today's
 	// (this week's / month's) figures count — a stale key means zero, same
-	// as the roll under the issue lock.
+	// as the roll under the issue lock. Read from capProg so a legacy
+	// period's view shows the same shared counter issue() just enforced.
 	today := cal.DayOf(at)
-	if prog.DayKey != nil && livetime.DayFromDate(*prog.DayKey) == today {
-		view.DayCount, view.DayAmount = prog.DayCount, prog.DayAmount
+	if capProg.DayKey != nil && livetime.DayFromDate(*capProg.DayKey) == today {
+		view.DayCount, view.DayAmount = capProg.DayCount, capProg.DayAmount
 	}
-	if prog.WeekKey != nil && livetime.DayFromDate(*prog.WeekKey) == cal.WeekOf(today) {
-		view.WeekCount = prog.WeekCount
+	if capProg.WeekKey != nil && livetime.DayFromDate(*capProg.WeekKey) == cal.WeekOf(today) {
+		view.WeekCount = capProg.WeekCount
 	}
-	if prog.MonthKey != nil && livetime.DayFromDate(*prog.MonthKey) == livetime.MonthOf(today) {
-		view.MonthCount = prog.MonthCount
+	if capProg.MonthKey != nil && livetime.DayFromDate(*capProg.MonthKey) == livetime.MonthOf(today) {
+		view.MonthCount = capProg.MonthCount
 	}
 	// Legacy periods have no "next" reward: nothing new mints there, so
 	// projecting a next threshold would schedule wake-ups that can never pay.
@@ -739,25 +770,30 @@ type outcome struct {
 // issue is the only place money is decided. Two valid committed outcomes:
 // the BLOCKED state persisted, or the financial write (ledger + wallet +
 // projections + outbox) persisted. The caller holds the progress row FOR
-// UPDATE; the threshold row is locked here. paidMax is the highest
-// threshold already paid in this period (including skipped levels); asOf
-// is the instant the row is judged at (the deadline for a late decision).
-func (s *Service) issue(ctx context.Context, tx store.DB, prog *store.RewardProgress, row store.RewardThreshold, v *Policy, per Period, ver Verified, reach Reach, condState json.RawMessage, at time.Time, source string, cal livetime.Calendar, paidMax int64, asOf time.Time, cs *ConditionSnapshot) (outcome, error) {
+// UPDATE; the threshold row is locked here. prog tracks this period's own
+// TotalCount (the per-cycle cap); capProg tracks day/week/month/min-interval
+// — the campaign's single current-period row, shared by every period paying
+// in this pass, so a backlog hour from an old cycle counts against the same
+// daily cap as today's hours instead of a fresh counter per cycle. capProg
+// equals prog for the current period. paidMax is the highest threshold
+// already paid in this period (including skipped levels); asOf is the
+// instant the row is judged at (the deadline for a late decision).
+func (s *Service) issue(ctx context.Context, tx store.DB, prog, capProg *store.RewardProgress, row store.RewardThreshold, v *Policy, per Period, ver Verified, reach Reach, condState json.RawMessage, at time.Time, source string, cal livetime.Calendar, paidMax int64, asOf time.Time, cs *ConditionSnapshot) (outcome, error) {
 	// Counters roll over under the lock: no midnight worker.
 	today := cal.DayOf(at)
 	week := cal.WeekOf(today)
 	month := livetime.MonthOf(today)
-	if prog.DayKey == nil || livetime.DayFromDate(*prog.DayKey) != today {
+	if capProg.DayKey == nil || livetime.DayFromDate(*capProg.DayKey) != today {
 		d := today.Date()
-		prog.DayKey, prog.DayCount, prog.DayAmount = &d, 0, 0
+		capProg.DayKey, capProg.DayCount, capProg.DayAmount = &d, 0, 0
 	}
-	if prog.WeekKey == nil || livetime.DayFromDate(*prog.WeekKey) != week {
+	if capProg.WeekKey == nil || livetime.DayFromDate(*capProg.WeekKey) != week {
 		w := week.Date()
-		prog.WeekKey, prog.WeekCount = &w, 0
+		capProg.WeekKey, capProg.WeekCount = &w, 0
 	}
-	if prog.MonthKey == nil || livetime.DayFromDate(*prog.MonthKey) != month {
+	if capProg.MonthKey == nil || livetime.DayFromDate(*capProg.MonthKey) != month {
 		m := month.Date()
-		prog.MonthKey, prog.MonthCount = &m, 0
+		capProg.MonthKey, capProg.MonthCount = &m, 0
 	}
 
 	block := func(reason string, next time.Time) (outcome, error) {
@@ -777,17 +813,17 @@ func (s *Service) issue(ctx context.Context, tx store.DB, prog *store.RewardProg
 	if v.MaxTotal > 0 && prog.TotalCount >= v.MaxTotal {
 		return block(ReasonMaxTotal, time.Time{})
 	}
-	if v.MaxPerDay > 0 && prog.DayCount >= v.MaxPerDay {
+	if v.MaxPerDay > 0 && capProg.DayCount >= v.MaxPerDay {
 		return block(ReasonMaxPerDay, cal.End(today))
 	}
-	if v.MaxPerWeek > 0 && prog.WeekCount >= v.MaxPerWeek {
+	if v.MaxPerWeek > 0 && capProg.WeekCount >= v.MaxPerWeek {
 		return block(ReasonMaxPerWeek, cal.Start(week.AddDays(7)))
 	}
-	if v.MaxPerMonth > 0 && prog.MonthCount >= v.MaxPerMonth {
+	if v.MaxPerMonth > 0 && capProg.MonthCount >= v.MaxPerMonth {
 		return block(ReasonMaxPerMonth, cal.Start(livetime.NextMonth(month)))
 	}
-	if v.MinIntervalMs > 0 && prog.LastRewardAt != nil {
-		if nxt := prog.LastRewardAt.Add(time.Duration(v.MinIntervalMs) * time.Millisecond); nxt.After(at) {
+	if v.MinIntervalMs > 0 && capProg.LastRewardAt != nil {
+		if nxt := capProg.LastRewardAt.Add(time.Duration(v.MinIntervalMs) * time.Millisecond); nxt.After(at) {
 			return block(ReasonMinInterval, nxt)
 		}
 	}
@@ -812,7 +848,7 @@ func (s *Service) issue(ctx context.Context, tx store.DB, prog *store.RewardProg
 			}
 		}
 		if levelHasCaps(lv) {
-			n, err := s.st.CountRewardLevelPaid(ctx, tx, v.CampaignID, row.UserID, lv.LevelNo, today.Date(), week.Date(), month.Date())
+			n, err := s.st.CountRewardLevelPaid(ctx, tx, v.CampaignID, row.UserID, lv.LevelNo, cal.Start(today), cal.Start(week), cal.Start(month))
 			if err != nil {
 				return outcome{}, err
 			}
@@ -861,7 +897,7 @@ func (s *Service) issue(ctx context.Context, tx store.DB, prog *store.RewardProg
 			return block(reason, time.Time{})
 		}
 		hourly := v.RewardMode == RewardRepeating
-		if hourly && tr.Tier.MaxHoursPerDay > 0 && prog.DayCount >= tr.Tier.MaxHoursPerDay {
+		if hourly && tr.Tier.MaxHoursPerDay > 0 && capProg.DayCount >= tr.Tier.MaxHoursPerDay {
 			s.metrics.tierBlocked.WithLabelValues(ReasonTierMaxHours).Inc()
 			return block(ReasonTierMaxHours, cal.End(today))
 		}
@@ -869,7 +905,7 @@ func (s *Service) issue(ctx context.Context, tx store.DB, prog *store.RewardProg
 		ev["tier_key"], ev["tier_name"], ev["tier_kind"] = tr.Tier.Key, tr.Tier.Name, tr.Tier.Kind
 		ev["rate"], ev["received_diamonds"] = amount, received
 		if hourly {
-			ev["max_hours_per_day"], ev["hour_no_today"] = tr.Tier.MaxHoursPerDay, prog.DayCount+1
+			ev["max_hours_per_day"], ev["hour_no_today"] = tr.Tier.MaxHoursPerDay, capProg.DayCount+1
 		} else {
 			// Fixed level priced by the ladder: one milestone payout at the
 			// level the host held when the time completed.
@@ -985,11 +1021,11 @@ func (s *Service) issue(ctx context.Context, tx store.DB, prog *store.RewardProg
 		}
 	}
 	prog.TotalCount++
-	prog.DayCount++
-	prog.DayAmount += amount
-	prog.WeekCount++
-	prog.MonthCount++
-	prog.LastRewardAt = &at
+	capProg.DayCount++
+	capProg.DayAmount += amount
+	capProg.WeekCount++
+	capProg.MonthCount++
+	capProg.LastRewardAt = &at
 	s.metrics.issued.WithLabelValues(source, asset).Inc()
 	return outcome{kind: outIssued, ledger: ledger}, nil
 }
