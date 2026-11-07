@@ -1629,6 +1629,23 @@ class Copy(private val lang: String) {
         const val CommissionRangeMonth = "commission.range.month"
         const val CommissionRangeAll = "commission.range.all"
         const val CommissionStandingPeriod = "commission.standing_period"
+        const val CommissionCountingSince = "commission.counting_since"
+        const val CommissionRemainingTo = "commission.remaining_to"
+        const val CommissionChecksTitle = "commission.checks_title"
+        const val CommissionCheckRunningOk = "commission.check.running_ok"
+        const val CommissionCheckRunningMiss = "commission.check.running_miss"
+        const val CommissionCheckRoleOk = "commission.check.role_ok"
+        const val CommissionCheckRoleMiss = "commission.check.role_miss"
+        const val CommissionCheckTreeOk = "commission.check.tree_ok"
+        const val CommissionCheckTreeMiss = "commission.check.tree_miss"
+        const val CommissionCheckDownlineOk = "commission.check.downline_ok"
+        const val CommissionCheckDownlineMiss = "commission.check.downline_miss"
+        const val CommissionCheckCountedOk = "commission.check.counted_ok"
+        const val CommissionCheckCountedMiss = "commission.check.counted_miss"
+        const val CommissionCheckReceivedOk = "commission.check.received_ok"
+        const val CommissionCheckReceivedMiss = "commission.check.received_miss"
+        const val CommissionCheckLevelOk = "commission.check.level_ok"
+        const val CommissionCheckLevelMiss = "commission.check.level_miss"
 
         const val TeamTitle = "team.title"
         const val TeamLoadFailed = "team.load_failed"
@@ -3255,6 +3272,23 @@ private val En = mapOf(
     Copy.CommissionRangeMonth to "Month",
     Copy.CommissionRangeAll to "All",
     Copy.CommissionStandingPeriod to "Level and commission are for this period",
+    Copy.CommissionCountingSince to "Counting since",
+    Copy.CommissionRemainingTo to "{n} more to Level {l} ({r})",
+    Copy.CommissionChecksTitle to "What's needed for commission",
+    Copy.CommissionCheckRunningOk to "Program is running",
+    Copy.CommissionCheckRunningMiss to "Program is off or has not started",
+    Copy.CommissionCheckRoleOk to "Your role qualifies",
+    Copy.CommissionCheckRoleMiss to "None of your roles qualifies",
+    Copy.CommissionCheckTreeOk to "You have a team position for this role",
+    Copy.CommissionCheckTreeMiss to "Your role has no team position yet, so nobody is counted under you",
+    Copy.CommissionCheckDownlineOk to "Members in your team: {n}",
+    Copy.CommissionCheckDownlineMiss to "No members in your team yet",
+    Copy.CommissionCheckCountedOk to "Counted members: {n}",
+    Copy.CommissionCheckCountedMiss to "None of your team members has a counted role",
+    Copy.CommissionCheckReceivedOk to "Team received since start: {n}",
+    Copy.CommissionCheckReceivedMiss to "Your team has received nothing since the start",
+    Copy.CommissionCheckLevelOk to "Hosts at a paying level: {n}",
+    Copy.CommissionCheckLevelMiss to "No host has reached Level 1 yet ({n} diamonds needed)",
     Copy.TeamTitle to "My team",
     Copy.TeamLoadFailed to "Couldn't load your team. Try again.",
     Copy.TeamEmpty to "No one is under you yet.",
@@ -3986,6 +4020,23 @@ private val Ar = mapOf(
     Copy.CommissionRangeWeek to "أسبوع",
     Copy.CommissionRangeMonth to "شهر",
     Copy.CommissionRangeAll to "الكل",
+    Copy.CommissionCountingSince to "يُحتسب منذ",
+    Copy.CommissionRemainingTo to "يتبقى {n} للمستوى {l} ({r})",
+    Copy.CommissionChecksTitle to "المطلوب للحصول على العمولة",
+    Copy.CommissionCheckRunningOk to "البرنامج يعمل",
+    Copy.CommissionCheckRunningMiss to "البرنامج متوقف أو لم يبدأ بعد",
+    Copy.CommissionCheckRoleOk to "دورك مؤهل",
+    Copy.CommissionCheckRoleMiss to "لا يوجد دور مؤهل لديك",
+    Copy.CommissionCheckTreeOk to "لديك موقع في الفريق لهذا الدور",
+    Copy.CommissionCheckTreeMiss to "دورك ليس له موقع في الفريق بعد، لذلك لا يُحتسب أحد تحتك",
+    Copy.CommissionCheckDownlineOk to "أعضاء فريقك: {n}",
+    Copy.CommissionCheckDownlineMiss to "لا يوجد أعضاء في فريقك بعد",
+    Copy.CommissionCheckCountedOk to "الأعضاء المحتسبون: {n}",
+    Copy.CommissionCheckCountedMiss to "لا يملك أي عضو في فريقك دورًا محتسبًا",
+    Copy.CommissionCheckReceivedOk to "ما استلمه الفريق منذ البداية: {n}",
+    Copy.CommissionCheckReceivedMiss to "لم يستلم فريقك شيئًا منذ البداية",
+    Copy.CommissionCheckLevelOk to "مضيفون في مستوى مدفوع: {n}",
+    Copy.CommissionCheckLevelMiss to "لم يصل أي مضيف إلى المستوى 1 بعد (المطلوب {n} ماسة)",
     Copy.CommissionStandingPeriod to "المستوى والعمولة لهذه الفترة",
     Copy.TeamTitle to "فريقي",
     Copy.TeamLoadFailed to "تعذر تحميل فريقك. حاول مرة أخرى.",
@@ -4666,6 +4717,23 @@ private val Bn = mapOf(
     Copy.CommissionRangeWeek to "সপ্তাহ",
     Copy.CommissionRangeMonth to "মাস",
     Copy.CommissionRangeAll to "সব",
+    Copy.CommissionCountingSince to "গণনা শুরু",
+    Copy.CommissionRemainingTo to "লেভেল {l} ({r}) পেতে আরও {n}",
+    Copy.CommissionChecksTitle to "কমিশনের জন্য যা দরকার",
+    Copy.CommissionCheckRunningOk to "প্রোগ্রাম চালু আছে",
+    Copy.CommissionCheckRunningMiss to "প্রোগ্রাম বন্ধ বা এখনও শুরু হয়নি",
+    Copy.CommissionCheckRoleOk to "আপনার রোল যোগ্য",
+    Copy.CommissionCheckRoleMiss to "আপনার কোনো রোল যোগ্য নয়",
+    Copy.CommissionCheckTreeOk to "এই রোলের জন্য টিমে আপনার অবস্থান আছে",
+    Copy.CommissionCheckTreeMiss to "আপনার রোলের এখনও টিমে অবস্থান নেই, তাই আপনার নিচে কেউ গণনা হয় না",
+    Copy.CommissionCheckDownlineOk to "আপনার টিমের সদস্য: {n}",
+    Copy.CommissionCheckDownlineMiss to "আপনার টিমে এখনও কোনো সদস্য নেই",
+    Copy.CommissionCheckCountedOk to "গণনাকৃত সদস্য: {n}",
+    Copy.CommissionCheckCountedMiss to "আপনার টিমের কারও গণনাযোগ্য রোল নেই",
+    Copy.CommissionCheckReceivedOk to "শুরু থেকে টিম পেয়েছে: {n}",
+    Copy.CommissionCheckReceivedMiss to "শুরু থেকে আপনার টিম কিছুই পায়নি",
+    Copy.CommissionCheckLevelOk to "পেইড লেভেলে থাকা হোস্ট: {n}",
+    Copy.CommissionCheckLevelMiss to "কোনো হোস্ট এখনও লেভেল 1-এ পৌঁছায়নি ({n} ডায়মন্ড দরকার)",
     Copy.CommissionStandingPeriod to "লেভেল ও কমিশন এই পিরিয়ডের জন্য",
     Copy.TeamTitle to "আমার টিম",
     Copy.TeamLoadFailed to "টিম লোড হয়নি। আবার চেষ্টা করুন।",
@@ -5347,6 +5415,23 @@ private val Fil = mapOf(
     Copy.CommissionRangeWeek to "Linggo",
     Copy.CommissionRangeMonth to "Buwan",
     Copy.CommissionRangeAll to "Lahat",
+    Copy.CommissionCountingSince to "Binibilang mula",
+    Copy.CommissionRemainingTo to "{n} pa papunta sa Level {l} ({r})",
+    Copy.CommissionChecksTitle to "Kailangan para sa komisyon",
+    Copy.CommissionCheckRunningOk to "Tumatakbo ang programa",
+    Copy.CommissionCheckRunningMiss to "Naka-off o hindi pa nagsisimula ang programa",
+    Copy.CommissionCheckRoleOk to "Kwalipikado ang role mo",
+    Copy.CommissionCheckRoleMiss to "Wala sa mga role mo ang kwalipikado",
+    Copy.CommissionCheckTreeOk to "May puwesto ka sa team para sa role na ito",
+    Copy.CommissionCheckTreeMiss to "Wala pang puwesto sa team ang role mo, kaya walang nabibilang sa ilalim mo",
+    Copy.CommissionCheckDownlineOk to "Mga miyembro sa team mo: {n}",
+    Copy.CommissionCheckDownlineMiss to "Wala pang miyembro sa team mo",
+    Copy.CommissionCheckCountedOk to "Mga binibilang na miyembro: {n}",
+    Copy.CommissionCheckCountedMiss to "Walang miyembro ng team mo ang may binibilang na role",
+    Copy.CommissionCheckReceivedOk to "Natanggap ng team mula simula: {n}",
+    Copy.CommissionCheckReceivedMiss to "Walang natanggap ang team mo mula simula",
+    Copy.CommissionCheckLevelOk to "Mga host sa may bayad na level: {n}",
+    Copy.CommissionCheckLevelMiss to "Wala pang host na umabot sa Level 1 ({n} diamonds ang kailangan)",
     Copy.CommissionStandingPeriod to "Ang level at commission ay para sa period na ito",
     Copy.TeamTitle to "My team",
     Copy.TeamLoadFailed to "Hindi na-load ang team. Subukan ulit.",

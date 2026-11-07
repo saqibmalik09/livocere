@@ -22,6 +22,7 @@ type HostView struct {
 	Level              int    `json:"level"`          // 1-based; 0 = below the first level
 	CurrentMin         int64  `json:"current_min"`    // floor of the current level
 	NextTierMin        int64  `json:"next_tier_min"`  // 0 = top level reached (or none)
+	NextRateBps        int    `json:"next_rate_bps"`  // rate of the next level; 0 at the top
 	Remaining          int64  `json:"remaining"`      // diamonds still needed for the next level only
 	RangeDiamonds      int64  `json:"range_diamonds"` // sending in the requested window; equals diamonds for period
 }
@@ -84,11 +85,104 @@ type ProgramView struct {
 	CurrentLevel   int             `json:"current_level"`
 	CurrentMin     int64           `json:"current_min"`
 	NextTierMin    int64           `json:"next_tier_min"`
+	NextRateBps    int             `json:"next_rate_bps"`
 	Remaining      int64           `json:"remaining"`
 	CurrentRateBps int             `json:"current_rate_bps"`
 	TopHosts       []HostView      `json:"top_hosts"`
 	Claimables     []ClaimableView `json:"claimables"`
 	ClaimableSum   int64           `json:"claimable_sum"`
+	// CountsFrom is the first counted day of this period (the program's
+	// creation day for its first period); SettlesAt is when it locks.
+	CountsFrom     string    `json:"counts_from,omitempty"`
+	SettlesAt      time.Time `json:"settles_at"`
+	MatchedRoleIDs []int16   `json:"matched_role_ids"`
+	// Checks is every eligibility criterion, matched or missing, with the
+	// measured value; Reason is the first missing one ("" = all matched).
+	Checks []Check `json:"checks"`
+	Reason string  `json:"reason,omitempty"`
+}
+
+// Eligibility criteria, in the order they are evaluated.
+const (
+	CheckProgramRunning = "program_running"
+	CheckRoleMatched    = "role_matched"
+	CheckOrgMembership  = "org_membership"
+	CheckDownline       = "downline_in_depth"
+	CheckCountedRoles   = "counted_roles"
+	CheckReceived       = "received_since_start"
+	CheckLevelReached   = "level_reached"
+)
+
+// Check is one criterion: OK, the measured Value, the Need to pass (when
+// numeric), and AtLeast when Value is a capped lower bound.
+type Check struct {
+	Code    string `json:"code"`
+	OK      bool   `json:"ok"`
+	Value   int64  `json:"value"`
+	Need    int64  `json:"need,omitempty"`
+	AtLeast bool   `json:"at_least,omitempty"`
+}
+
+// checkFacts is what the criteria are judged on; every field is already
+// loaded by the live view except the tree shape, read only when no counted
+// member came back.
+type checkFacts struct {
+	Running         bool
+	MatchedRoles    int
+	HasMembership   bool
+	Downline        int64
+	DownlineAtLeast bool
+	CountedFilter   bool
+	Counted         int64
+	CountedAtLeast  bool
+	Received        int64
+	PayingHosts     int64
+	FirstLevelMin   int64
+}
+
+func boolVal(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func buildChecks(f checkFacts) ([]Check, string) {
+	checks := []Check{
+		{Code: CheckProgramRunning, OK: f.Running, Value: boolVal(f.Running), Need: 1},
+		{Code: CheckRoleMatched, OK: f.MatchedRoles > 0, Value: int64(f.MatchedRoles), Need: 1},
+		{Code: CheckOrgMembership, OK: f.HasMembership, Value: boolVal(f.HasMembership), Need: 1},
+		{Code: CheckDownline, OK: f.Downline > 0, Value: f.Downline, Need: 1, AtLeast: f.DownlineAtLeast},
+		{Code: CheckCountedRoles, OK: f.Counted > 0, Value: f.Counted, Need: 1, AtLeast: f.CountedAtLeast},
+		{Code: CheckReceived, OK: f.Received > 0, Value: f.Received, Need: 1},
+		{Code: CheckLevelReached, OK: f.PayingHosts > 0, Value: f.PayingHosts, Need: f.FirstLevelMin},
+	}
+	for _, c := range checks {
+		if !c.OK {
+			return checks, c.Code
+		}
+	}
+	return checks, ""
+}
+
+func firstLevelMin(tiers []store.CommissionTier) int64 {
+	if len(tiers) == 0 {
+		return 0
+	}
+	return tiers[0].MinDiamonds
+}
+
+func matchedRoleIDs(programRoleIDs, userRoleIDs []int16) []int16 {
+	out := make([]int16, 0, len(programRoleIDs))
+	for _, id := range programRoleIDs {
+		for _, mine := range userRoleIDs {
+			if id != 0 && id == mine {
+				out = append(out, id)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // Overview is GET /v1/me/commission: one section per program the user's
@@ -101,7 +195,7 @@ type Overview struct {
 
 // UserOverview assembles the app's commission page.
 func (s *Service) UserOverview(ctx context.Context, userID int64) (Overview, error) {
-	programs, err := s.matchedPrograms(ctx, userID)
+	programs, roleIDs, err := s.matchedProgramsAndRoles(ctx, userID)
 	if err != nil {
 		return Overview{}, err
 	}
@@ -121,19 +215,12 @@ func (s *Service) UserOverview(ctx context.Context, userID int64) (Overview, err
 		return Overview{}, err
 	}
 	for _, p := range programs {
-		view, err := s.programView(ctx, p, userID, today, now, claimables)
+		view, err := s.programView(ctx, p, userID, roleIDs, today, now, claimables)
 		if err != nil {
 			// A totals read must not hide a campaign the user's roles already
 			// qualified for: empty programs is how the app hides the entry.
 			logErr("program view", err)
-			cur := s.currentPeriod(p.PeriodKind, today)
-			view = ProgramView{
-				ProgramID: p.ID, Label: p.Label, PeriodKind: p.PeriodKind, PeriodKey: cur.Key,
-				PeriodEndsAt:  s.Calendar().End(s.currentPeriodEnd(p.PeriodKind, today)),
-				ClaimRequired: p.ClaimRequired, AutoClaimDay: p.AutoClaimDay,
-				Source: p.Source, MaxDepth: p.MaxDepth, Tiers: p.Tiers, Levels: levelStats(p.Tiers),
-				Claimables: []ClaimableView{}, TopHosts: []HostView{},
-			}
+			view = s.programShell(p, roleIDs, today)
 			applyTeamStanding(&view, p.Tiers)
 		}
 		out.Programs = append(out.Programs, view)
@@ -166,13 +253,20 @@ func programAdmits(programRoleIDs, userRoleIDs []int16) bool {
 // matchedPrograms returns the enabled programs whose who-earns role ids
 // intersect the user's live roles (any one overlapping id is enough).
 func (s *Service) matchedPrograms(ctx context.Context, userID int64) ([]store.CommissionProgram, error) {
+	programs, _, err := s.matchedProgramsAndRoles(ctx, userID)
+	return programs, err
+}
+
+// matchedProgramsAndRoles is matchedPrograms plus the user's live role ids,
+// so the overview can say which of them matched without a second read.
+func (s *Service) matchedProgramsAndRoles(ctx context.Context, userID int64) ([]store.CommissionProgram, []int16, error) {
 	roleIDs, err := s.st.UserCommissionRoleIDs(ctx, userID)
 	if err != nil || len(roleIDs) == 0 {
-		return nil, err
+		return nil, roleIDs, err
 	}
 	programs, err := s.st.ListCommissionPrograms(ctx, false)
 	if err != nil {
-		return nil, err
+		return nil, roleIDs, err
 	}
 	out := programs[:0]
 	for _, p := range programs {
@@ -181,7 +275,7 @@ func (s *Service) matchedPrograms(ctx context.Context, userID int64) ([]store.Co
 		}
 		out = append(out, p)
 	}
-	return out, nil
+	return out, roleIDs, nil
 }
 
 // matchedProgram is the enabled program `programID` only when the user's
@@ -209,8 +303,8 @@ func hostFromTotal(h store.CommissionHostTotal, tiers []store.CommissionTier) Ho
 	return HostView{
 		UserID: h.HostUserID, Username: h.Username, FullName: h.FullName, AvatarURL: h.AvatarURL,
 		Diamonds: h.Diamonds, RateBps: bps, CommissionDiamonds: commissionOf(h.Diamonds, bps),
-		Level: lv.No, CurrentMin: lv.CurrentMin, NextTierMin: lv.NextMin, Remaining: lv.Remaining,
-		RangeDiamonds: h.Diamonds,
+		Level: lv.No, CurrentMin: lv.CurrentMin, NextTierMin: lv.NextMin, NextRateBps: lv.NextRateBps,
+		Remaining: lv.Remaining, RangeDiamonds: h.Diamonds,
 	}
 }
 
@@ -219,8 +313,8 @@ func hostFromPeriod(h store.CommissionPeriodHost, tiers []store.CommissionTier) 
 	return HostView{
 		UserID: h.HostUserID, Username: h.Username, FullName: h.FullName, AvatarURL: h.AvatarURL,
 		Diamonds: h.Diamonds, RateBps: h.RateBps, CommissionDiamonds: h.CommissionDiamonds,
-		Level: lv.No, CurrentMin: lv.CurrentMin, NextTierMin: lv.NextMin, Remaining: lv.Remaining,
-		RangeDiamonds: h.Diamonds,
+		Level: lv.No, CurrentMin: lv.CurrentMin, NextTierMin: lv.NextMin, NextRateBps: lv.NextRateBps,
+		Remaining: lv.Remaining, RangeDiamonds: h.Diamonds,
 	}
 }
 
@@ -231,6 +325,7 @@ func applyTeamStanding(view *ProgramView, tiers []store.CommissionTier) {
 	view.CurrentLevel = lv.No
 	view.CurrentMin = lv.CurrentMin
 	view.NextTierMin = lv.NextMin
+	view.NextRateBps = lv.NextRateBps
 	view.Remaining = lv.Remaining
 	view.CurrentRateBps = rateFor(tiers, view.BaseDiamonds)
 }
@@ -245,24 +340,38 @@ func levelStats(tiers []store.CommissionTier) []LevelStat {
 	return out
 }
 
-func (s *Service) programView(ctx context.Context, p store.CommissionProgram, userID int64, today livetime.Day, now time.Time, claimables []store.CommissionPeriod) (ProgramView, error) {
-	cur := s.currentPeriod(p.PeriodKind, today)
-	view := ProgramView{
+// programShell is a program's view with no totals loaded yet: identity,
+// the running window (clipped to the creation day) and matched roles.
+func (s *Service) programShell(p store.CommissionProgram, userRoleIDs []int16, today livetime.Day) ProgramView {
+	cur := s.programPeriod(p, s.currentPeriod(p.PeriodKind, today))
+	ends := s.Calendar().End(s.currentPeriodEnd(p.PeriodKind, today))
+	return ProgramView{
 		ProgramID: p.ID, Label: p.Label, PeriodKind: p.PeriodKind, PeriodKey: cur.Key,
-		PeriodEndsAt:  s.Calendar().End(s.currentPeriodEnd(p.PeriodKind, today)),
+		PeriodEndsAt:  ends,
 		ClaimRequired: p.ClaimRequired, AutoClaimDay: p.AutoClaimDay,
 		Source: p.Source, MaxDepth: p.MaxDepth, Tiers: p.Tiers, Levels: levelStats(p.Tiers),
 		Claimables: []ClaimableView{}, TopHosts: []HostView{},
+		CountsFrom: cur.From.String(), SettlesAt: ends.Add(closeLag),
+		MatchedRoleIDs: matchedRoleIDs(p.RoleIDs, userRoleIDs), Checks: []Check{},
 	}
+}
+
+func (s *Service) programView(ctx context.Context, p store.CommissionProgram, userID int64, userRoleIDs []int16, today livetime.Day, now time.Time, claimables []store.CommissionPeriod) (ProgramView, error) {
+	view := s.programShell(p, userRoleIDs, today)
+	cur := s.programPeriod(p, s.currentPeriod(p.PeriodKind, today))
 	totals, err := s.st.CommissionHostTotals(ctx, userID, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth, cur.From.String(), cur.To.String(), p.Source)
 	if err != nil {
 		return ProgramView{}, err
 	}
+	var paying int64
 	for _, h := range totals {
 		row := hostFromTotal(h, p.Tiers)
 		view.BaseDiamonds += row.Diamonds
 		view.Estimate += row.CommissionDiamonds
 		view.HostCount++
+		if row.Diamonds > 0 && row.RateBps > 0 {
+			paying++
+		}
 		if row.Level >= 1 && row.Level <= len(view.Levels) {
 			i := row.Level - 1
 			view.Levels[i].Hosts++
@@ -283,7 +392,45 @@ func (s *Service) programView(ctx context.Context, p store.CommissionProgram, us
 		view.ClaimableSum += c.CommissionDiamonds
 	}
 	applyTeamStanding(&view, p.Tiers)
+	facts, err := s.checkFacts(ctx, p, userID, today, len(view.MatchedRoleIDs), totals, view.BaseDiamonds, paying)
+	if err != nil {
+		return ProgramView{}, err
+	}
+	view.Checks, view.Reason = buildChecks(facts)
 	return view, nil
+}
+
+// checkFacts derives the criteria from totals the view already loaded. The
+// tree-shape read runs only when no counted member came back, so anyone
+// with a counted downline costs nothing extra.
+func (s *Service) checkFacts(ctx context.Context, p store.CommissionProgram, userID int64, today livetime.Day, matched int, totals []store.CommissionHostTotal, received, paying int64) (checkFacts, error) {
+	f := checkFacts{
+		Running:       p.Enabled && !today.Before(s.countsFrom(p)),
+		MatchedRoles:  matched,
+		CountedFilter: len(p.CountedRoleIDs) > 0,
+		Received:      received,
+		PayingHosts:   paying,
+		FirstLevelMin: firstLevelMin(p.Tiers),
+	}
+	if n := int64(len(totals)); n > 0 {
+		capped := n >= store.CommissionHostTotalsCap
+		f.HasMembership = true
+		f.Counted, f.CountedAtLeast = n, capped
+		// With a counted-roles filter the full downline is larger than the
+		// counted rows; report the lower bound rather than read it.
+		f.Downline, f.DownlineAtLeast = n, capped || f.CountedFilter
+		return f, nil
+	}
+	if matched == 0 {
+		return f, nil
+	}
+	shape, err := s.st.CommissionDownlineCheck(ctx, userID, p.RoleIDs, p.MaxDepth)
+	if err != nil {
+		return f, err
+	}
+	f.HasMembership = shape.HasMembership
+	f.Downline, f.DownlineAtLeast = shape.Members, shape.Members >= store.CommissionDownlineCap
+	return f, nil
 }
 
 // Hosts answers the Team sending screen. periodID 0 = the running period
@@ -307,6 +454,7 @@ func (s *Service) Hosts(ctx context.Context, userID, programID, periodID int64, 
 	today := cal.DayOf(now)
 	periodFrom, periodTo, _ := hostRangeWindow(cal, today, "period", p.PeriodKind)
 	rangeFrom, rangeTo, bucketName := hostRangeWindow(cal, today, bucket, p.PeriodKind)
+	periodFrom, rangeFrom = s.clipFrom(p, periodFrom), s.clipFrom(p, rangeFrom)
 	periodTotals, err := s.st.CommissionHostTotals(ctx, userID, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth, periodFrom.String(), periodTo.String(), p.Source)
 	if err != nil {
 		return HostsPage{}, err
@@ -428,7 +576,8 @@ func (s *Service) Series(ctx context.Context, userID, programID int64, bucket st
 	}
 	cal := s.Calendar()
 	today := cal.DayOf(now)
-	from := today.AddDays(-(days - 1))
+	// Days before the program existed stay zero buckets, never counted.
+	from := s.clipFrom(p, today.AddDays(-(days - 1)))
 	rows, err := s.st.CommissionDailyBase(ctx, userID, p.RoleIDs, p.CountedRoleIDs, p.MaxDepth, from.String(), today.String(), p.Source)
 	if err != nil {
 		return nil, err

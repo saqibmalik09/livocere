@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
+import app.xani.core.net.CommissionCheck
 import app.xani.core.net.CommissionDay
 import app.xani.core.net.CommissionHost
 import app.xani.core.net.CommissionHostsPage
@@ -234,6 +235,7 @@ private fun MineTab(copy: Copy, p: CommissionProgram, onClaimed: () -> Unit) {
                 Spacer(Modifier.height(rdp(10)))
                 StatRow(copy.t(Copy.CommissionTeamSending), fmtDiamonds(p.baseDiamonds))
                 StatRow(periodLabel(copy, p.periodKind), endsIn(copy, p.periodEndsAtMs))
+                if (p.countsFrom.isNotBlank()) StatRow(copy.t(Copy.CommissionCountingSince), p.countsFrom)
                 StatRow(copy.t(Copy.CommissionHosts), p.hostCount.toString())
                 StatRow(copy.t(sourceLabel(p.source)), copy.t(Copy.CommissionDepth, "n" to p.maxDepth.toString()))
             }
@@ -284,12 +286,18 @@ private fun MineTab(copy: Copy, p: CommissionProgram, onClaimed: () -> Unit) {
                 LevelBar(p.baseDiamonds, stand.currentMin, stand.nextMin)
                 Spacer(Modifier.height(rdp(6)))
                 XaniText(
-                    if (stand.nextMin <= 0L && stand.level > 0) copy.t(Copy.CommissionLevelTop)
-                    else copy.t(Copy.CommissionRemaining, "n" to fmtDiamonds(stand.remaining)),
+                    remainingText(copy, stand.level, stand.nextMin, stand.remaining, p.nextRateBps),
                     Type.Caption,
                     color = ProfileTokens.Sub,
                     fontSizeOverride = 12f,
                 )
+            }
+        }
+
+        if (p.reason.isNotBlank() && p.checks.isNotEmpty()) {
+            item {
+                Spacer(Modifier.height(rdp(10)))
+                ChecksCard(copy, p.checks)
             }
         }
 
@@ -404,14 +412,65 @@ private fun HostCard(copy: Copy, h: CommissionHost) {
         LevelBar(h.diamonds, h.currentMin, h.nextMin)
         Spacer(Modifier.height(rdp(4)))
         XaniText(
-            if (h.nextMin <= 0L && h.level > 0) copy.t(Copy.CommissionLevelTop)
-            else copy.t(Copy.CommissionRemaining, "n" to fmtDiamonds(h.remaining)),
+            remainingText(copy, h.level, h.nextMin, h.remaining, h.nextRateBps),
             Type.Micro,
             color = ProfileTokens.Sub,
             fontSizeOverride = 11f,
         )
     }
 }
+
+/** "Top level", or how much is left to the next level and its rate when the server sends it. */
+private fun remainingText(copy: Copy, level: Int, nextMin: Long, remaining: Long, nextRateBps: Int): String = when {
+    nextMin <= 0L && level > 0 -> copy.t(Copy.CommissionLevelTop)
+    nextRateBps > 0 -> copy.t(
+        Copy.CommissionRemainingTo,
+        "n" to fmtDiamonds(remaining),
+        "l" to (level + 1).toString(),
+        "r" to pct(nextRateBps),
+    )
+    else -> copy.t(Copy.CommissionRemaining, "n" to fmtDiamonds(remaining))
+}
+
+/** Server-judged criteria, matched and missing, each with its measured value. */
+@Composable
+private fun ChecksCard(copy: Copy, checks: List<CommissionCheck>) {
+    CommCard {
+        XaniText(copy.t(Copy.CommissionChecksTitle), Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f)
+        Spacer(Modifier.height(rdp(8)))
+        checks.forEach { c ->
+            val keys = CheckCopy[c.code] ?: return@forEach
+            val shown = if (!c.ok && c.code == "level_reached") c.need else c.value
+            val n = (if (c.atLeast) "≥ " else "") + fmtDiamonds(shown)
+            Row(Modifier.fillMaxWidth().padding(vertical = rdp(3)), verticalAlignment = Alignment.Top) {
+                XaniText(
+                    if (c.ok) "✓" else "✗",
+                    Type.LabelBold,
+                    color = if (c.ok) ProfileTokens.Ok else ProfileTokens.Danger,
+                    fontSizeOverride = 13f,
+                )
+                Spacer(Modifier.width(rdp(8)))
+                XaniText(
+                    copy.t(if (c.ok) keys.first else keys.second, "n" to n),
+                    Type.Caption,
+                    color = if (c.ok) ProfileTokens.Text else ProfileTokens.Danger,
+                    fontSizeOverride = 12f,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+private val CheckCopy = mapOf(
+    "program_running" to (Copy.CommissionCheckRunningOk to Copy.CommissionCheckRunningMiss),
+    "role_matched" to (Copy.CommissionCheckRoleOk to Copy.CommissionCheckRoleMiss),
+    "org_membership" to (Copy.CommissionCheckTreeOk to Copy.CommissionCheckTreeMiss),
+    "downline_in_depth" to (Copy.CommissionCheckDownlineOk to Copy.CommissionCheckDownlineMiss),
+    "counted_roles" to (Copy.CommissionCheckCountedOk to Copy.CommissionCheckCountedMiss),
+    "received_since_start" to (Copy.CommissionCheckReceivedOk to Copy.CommissionCheckReceivedMiss),
+    "level_reached" to (Copy.CommissionCheckLevelOk to Copy.CommissionCheckLevelMiss),
+)
 
 @Composable
 private fun LevelBar(diamonds: Long, currentMin: Long, nextMin: Long) {

@@ -183,6 +183,30 @@ func (s *Service) prevPeriod(kind string, day livetime.Day) period {
 	}
 }
 
+// countsFrom is the first business day a program counts: the day it was
+// created. Days before a campaign existed never earn under it.
+func (s *Service) countsFrom(p store.CommissionProgram) livetime.Day {
+	return s.Calendar().DayOf(p.CreatedAt)
+}
+
+// programPeriod clips a window's left edge to the program's first counted
+// day. Keys and right edges are unchanged, so snapshots and claims keep
+// their identity; only the first period of a new program is shorter.
+func (s *Service) programPeriod(p store.CommissionProgram, pd period) period {
+	if start := s.countsFrom(p); pd.From.Before(start) {
+		pd.From = start
+	}
+	return pd
+}
+
+// clipFrom is programPeriod for a bare window start.
+func (s *Service) clipFrom(p store.CommissionProgram, from livetime.Day) livetime.Day {
+	if start := s.countsFrom(p); from.Before(start) {
+		return start
+	}
+	return from
+}
+
 // rateFor picks the level a host's period diamonds fall in. Bounds are
 // inclusive; MaxDiamonds 0 is open-ended; below every level pays nothing.
 func rateFor(tiers []store.CommissionTier, diamonds int64) int {
@@ -209,16 +233,18 @@ func nextTierMin(tiers []store.CommissionTier, diamonds int64) int64 {
 // No 0 = below the first level (rate 0). Remaining is only to the next
 // level, never skipped ahead.
 type hostLevel struct {
-	No         int
-	CurrentMin int64
-	NextMin    int64
-	Remaining  int64
+	No          int
+	CurrentMin  int64
+	NextMin     int64
+	NextRateBps int
+	Remaining   int64
 }
 
 func levelOf(tiers []store.CommissionTier, diamonds int64) hostLevel {
 	out := hostLevel{NextMin: nextTierMin(tiers, diamonds)}
 	if out.NextMin > diamonds {
 		out.Remaining = out.NextMin - diamonds
+		out.NextRateBps = rateFor(tiers, out.NextMin)
 	}
 	for i, t := range tiers {
 		if diamonds >= t.MinDiamonds && (t.MaxDiamonds == 0 || diamonds <= t.MaxDiamonds) {

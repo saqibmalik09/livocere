@@ -46,6 +46,7 @@ data class CommissionHost(
     val nextMin: Long,
     val remaining: Long,
     val rangeDiamonds: Long,
+    val nextRateBps: Int = 0,
 ) {
     val displayName: String get() = fullName.ifBlank { username.ifBlank { "…" } }
 
@@ -67,6 +68,27 @@ data class CommissionHost(
             } else {
                 json.long("diamonds")
             },
+            nextRateBps = json.int("next_rate_bps"),
+        )
+    }
+}
+
+/** One eligibility criterion as the server judged it; [value] is the measured number. */
+@Immutable
+data class CommissionCheck(
+    val code: String,
+    val ok: Boolean,
+    val value: Long,
+    val need: Long,
+    val atLeast: Boolean,
+) {
+    companion object {
+        fun from(json: JSONObject) = CommissionCheck(
+            code = json.str("code"),
+            ok = json.bool("ok"),
+            value = json.long("value"),
+            need = json.long("need"),
+            atLeast = json.bool("at_least"),
         )
     }
 }
@@ -140,6 +162,10 @@ data class CommissionProgram(
     val topHosts: List<CommissionHost>,
     val claimables: List<CommissionClaimable>,
     val claimableSum: Long,
+    val nextRateBps: Int = 0,
+    val countsFrom: String = "",
+    val checks: List<CommissionCheck> = emptyList(),
+    val reason: String = "",
 ) {
     companion object {
         fun from(json: JSONObject): CommissionProgram {
@@ -176,6 +202,10 @@ data class CommissionProgram(
                 topHosts = json.objects("top_hosts").map(CommissionHost::from),
                 claimables = json.objects("claimables").map(CommissionClaimable::from),
                 claimableSum = json.long("claimable_sum"),
+                nextRateBps = json.int("next_rate_bps"),
+                countsFrom = json.str("counts_from"),
+                checks = json.objects("checks").map(CommissionCheck::from),
+                reason = json.str("reason"),
             )
         }
     }

@@ -1,11 +1,13 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"xani.dev/identity/internal/commission"
 	"xani.dev/identity/internal/store"
@@ -399,6 +401,63 @@ func (h *handlers) adminCommissionPeriods(w http.ResponseWriter, r *http.Request
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, "OK", map[string]any{"periods": rows})
+}
+
+// adminCommissionLiveTimeout bounds one live page (up to 50 beneficiaries,
+// one totals read each) so a large tree cannot hold a connection open.
+const adminCommissionLiveTimeout = 20 * time.Second
+
+// adminCommissionLive: GET /v1/admin/commission/programs/{id}/live?after=&limit=&only_missing=1
+// Running-period standing and eligibility checks per beneficiary. Read-only.
+func (h *handlers) adminCommissionLive(w http.ResponseWriter, r *http.Request, p principal) {
+	if !h.commReady(w) {
+		return
+	}
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if id < 1 {
+		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_id", "Bad program id."))
+		return
+	}
+	q := r.URL.Query()
+	after, _ := strconv.ParseInt(q.Get("after"), 10, 64)
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	ctx, cancel := context.WithTimeout(r.Context(), adminCommissionLiveTimeout)
+	defer cancel()
+	page, err := h.comm.AdminLive(ctx, id, after, limit, q.Get("only_missing") == "1")
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			httpx.WriteError(w, httpx.E(http.StatusNotFound, "not_found", "Program not found."))
+			return
+		}
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", page)
+}
+
+// adminCommissionLiveHosts: GET /v1/admin/commission/programs/{id}/live/{user_id}/hosts
+func (h *handlers) adminCommissionLiveHosts(w http.ResponseWriter, r *http.Request, p principal) {
+	if !h.commReady(w) {
+		return
+	}
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	userID, _ := strconv.ParseInt(r.PathValue("user_id"), 10, 64)
+	if id < 1 || userID < 1 {
+		httpx.WriteError(w, httpx.E(http.StatusBadRequest, "invalid_id", "Bad program or user id."))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), adminCommissionLiveTimeout)
+	defer cancel()
+	page, err := h.comm.AdminLiveHosts(ctx, id, userID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			httpx.WriteError(w, httpx.E(http.StatusNotFound, "not_found", "Program not found."))
+			return
+		}
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, "OK", page)
 }
 
 // adminCommissionPeriodHosts: GET /v1/admin/commission/periods/{id}/hosts

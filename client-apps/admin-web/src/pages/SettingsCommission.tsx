@@ -67,6 +67,53 @@ type PeriodHost = {
   commission_diamonds: number
 }
 
+type Check = {
+  code: string
+  ok: boolean
+  value: number
+  need?: number
+  at_least?: boolean
+}
+
+type LiveRow = {
+  user_id: string
+  username: string
+  full_name: string
+  matched_role_ids: number[]
+  host_count: number
+  base_diamonds: number
+  estimate_diamonds: number
+  current_level: number
+  current_rate_bps: number
+  current_min: number
+  next_tier_min: number
+  next_rate_bps: number
+  remaining: number
+  checks: Check[]
+  reason?: string
+}
+
+type LivePage = {
+  period_key: string
+  counts_from: string
+  settles_at: string
+  rows: LiveRow[]
+  next?: string
+}
+
+type LiveHost = {
+  user_id: string
+  username: string
+  full_name: string
+  diamonds: number
+  level: number
+  rate_bps: number
+  commission_diamonds: number
+  next_tier_min: number
+  next_rate_bps: number
+  remaining: number
+}
+
 type Draft = Omit<Program, 'id'> & { id?: string }
 
 const emptyDraft = (): Draft => ({
@@ -238,8 +285,243 @@ export function SettingsCommissionPage() {
         )}
       </Card>
 
+      <LiveProgressCard programs={programs} roles={roles} />
       <PeriodsCard programs={programs} />
     </div>
+  )
+}
+
+const roleTitle = (roles: RoleView[], id: number) => {
+  const r = roles.find((x) => x.id === Number(id))
+  return r?.title || r?.name || `#${id}`
+}
+
+const countText = (c: Check) => `${c.at_least ? '≥ ' : ''}${fmt.format(c.value)}`
+
+/** One plain line per criterion, with the measured value. */
+function checkLine(c: Check, row: LiveRow, program: Program, roles: RoleView[]): string {
+  switch (c.code) {
+    case 'program_running':
+      return c.ok ? 'Program running' : 'Program off or not started yet'
+    case 'role_matched':
+      return c.ok
+        ? `Role matched: ${row.matched_role_ids.map((id) => roleTitle(roles, id)).join(', ')}`
+        : `Holds none of: ${program.role_ids.map((id) => roleTitle(roles, id)).join(', ')}`
+    case 'org_membership':
+      return c.ok
+        ? 'Has a place in the organisation tree for that role'
+        : 'Role is held without a place in the organisation tree, so nobody is under it'
+    case 'downline_in_depth':
+      return `Members under them within depth ${program.max_depth}: ${countText(c)}`
+    case 'counted_roles':
+      return program.counted_role_ids.length === 0
+        ? `Counted members (all roles): ${countText(c)}`
+        : `Counted members (${program.counted_role_ids.map((id) => roleTitle(roles, id)).join(', ')}): ${countText(c)}`
+    case 'received_since_start':
+      return `${SOURCE_LABEL[program.source || 'gifts']} received since start: ${fmt.format(c.value)}`
+    case 'level_reached':
+      return c.ok
+        ? `Hosts at a paying level: ${fmt.format(c.value)}`
+        : `No host has reached Level 1 (min ${fmt.format(c.need || 0)} diamonds per host)`
+    default:
+      return c.code
+  }
+}
+
+function nextLevelText(level: number, rate: number, nextMin: number, nextRate: number, remaining: number) {
+  const now = level > 0 ? `Level ${level} (${pct(rate)})` : 'Below Level 1'
+  if (nextMin <= 0) return level > 0 ? `${now} · top level` : now
+  return `${now} · ${fmt.format(remaining)} more to Level ${level + 1} (${pct(nextRate)})`
+}
+
+function LiveProgressCard({ programs, roles }: { programs: Program[]; roles: RoleView[] }) {
+  const running = useMemo(() => programs.filter((p) => !p.archived_at), [programs])
+  const [programID, setProgramID] = useState('')
+  const [onlyMissing, setOnlyMissing] = useState(false)
+  const [page, setPage] = useState<LivePage | null>(null)
+  const [rows, setRows] = useState<LiveRow[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [open, setOpen] = useState('')
+  const [hosts, setHosts] = useState<Record<string, LiveHost[]>>({})
+
+  const program = running.find((p) => p.id === programID)
+
+  useEffect(() => {
+    if (!programID && running.length > 0) setProgramID(running[0].id)
+  }, [programID, running])
+
+  const fetchPage = useCallback(
+    async (after: string) => {
+      if (!programID) return
+      setLoading(true)
+      const q = new URLSearchParams({ limit: '50' })
+      if (after) q.set('after', after)
+      if (onlyMissing) q.set('only_missing', '1')
+      const r = await get<LivePage>(`/v1/admin/commission/programs/${programID}/live?${q.toString()}`)
+      setLoading(false)
+      if (!r.ok) {
+        setError(r.message)
+        return
+      }
+      setError('')
+      setPage(r.data)
+      setRows((old) => (after ? [...old, ...(r.data.rows || [])] : r.data.rows || []))
+    },
+    [programID, onlyMissing],
+  )
+
+  useEffect(() => {
+    setRows([])
+    setHosts({})
+    setOpen('')
+    void fetchPage('')
+  }, [fetchPage])
+
+  const toggleHosts = async (userID: string) => {
+    if (open === userID) {
+      setOpen('')
+      return
+    }
+    setOpen(userID)
+    if (!hosts[userID]) {
+      const r = await get<{ hosts: LiveHost[] }>(`/v1/admin/commission/programs/${programID}/live/${userID}/hosts`)
+      if (r.ok) setHosts((old) => ({ ...old, [userID]: r.data.hosts || [] }))
+    }
+  }
+
+  if (running.length === 0) return null
+
+  return (
+    <Card>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <h2 style={{ margin: 0, flex: 1 }}>Live progress (this period)</h2>
+        <select style={selectStyle} value={programID} onChange={(e) => setProgramID(e.target.value)}>
+          {running.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label}
+            </option>
+          ))}
+        </select>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+          <input type="checkbox" checked={onlyMissing} onChange={(e) => setOnlyMissing(e.target.checked)} />
+          Only users with something missing
+        </label>
+      </div>
+      {page ? (
+        <p className="muted" style={{ fontSize: 12 }}>
+          Period {page.period_key} · counting since {page.counts_from} · settles{' '}
+          {new Date(page.settles_at).toLocaleString()}. Numbers are live estimates; they lock when the period settles.
+        </p>
+      ) : null}
+      {error ? <div className="err-banner">{error}</div> : null}
+      {loading && rows.length === 0 ? (
+        <PageLoader label="Loading live progress…" />
+      ) : rows.length === 0 ? (
+        <p className="muted">{onlyMissing ? 'Nobody on this page is missing a criterion.' : 'No users hold the earning roles yet.'}</p>
+      ) : (
+        <table className="data-table" style={{ width: '100%' }}>
+          <thead>
+            <tr>
+              <th>User</th>
+              <th>Hosts</th>
+              <th>Team diamonds</th>
+              <th>Commission so far</th>
+              <th>Team level</th>
+              <th>Status</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => {
+              const failed = row.checks.find((c) => !c.ok)
+              return (
+                <Fragment key={row.user_id}>
+                  <tr>
+                    <td>
+                      {row.full_name || row.username} <span className="muted">@{row.username}</span>
+                    </td>
+                    <td>{row.host_count}</td>
+                    <td>{fmt.format(row.base_diamonds)}</td>
+                    <td style={{ fontWeight: 600 }}>{fmt.format(row.estimate_diamonds)}</td>
+                    <td style={{ fontSize: 12 }}>
+                      {nextLevelText(row.current_level, row.current_rate_bps, row.next_tier_min, row.next_rate_bps, row.remaining)}
+                    </td>
+                    <td>
+                      {failed && program ? (
+                        <span className="chip" style={{ color: 'var(--danger, #b91c1c)' }}>
+                          {checkLine(failed, row, program, roles)}
+                        </span>
+                      ) : (
+                        <span className="chip is-active">All criteria matched</span>
+                      )}
+                    </td>
+                    <td>
+                      <Button variant="ghost" onClick={() => void toggleHosts(row.user_id)}>
+                        {open === row.user_id ? 'Hide' : 'Details'}
+                      </Button>
+                    </td>
+                  </tr>
+                  {open === row.user_id && program ? (
+                    <tr>
+                      <td colSpan={7}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 10 }}>
+                          {row.checks.map((c) => (
+                            <div
+                              key={c.code}
+                              style={{ fontSize: 13, color: c.ok ? 'var(--ok, #15803d)' : 'var(--danger, #b91c1c)' }}
+                            >
+                              {c.ok ? '✓' : '✗'} {checkLine(c, row, program, roles)}
+                            </div>
+                          ))}
+                        </div>
+                        {!hosts[row.user_id] ? (
+                          <span className="muted">Loading hosts…</span>
+                        ) : hosts[row.user_id].length === 0 ? (
+                          <span className="muted">No counted downline members.</span>
+                        ) : (
+                          <table className="data-table" style={{ width: '100%' }}>
+                            <thead>
+                              <tr>
+                                <th>Host</th>
+                                <th>Diamonds</th>
+                                <th>Level / next</th>
+                                <th>Commission</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {hosts[row.user_id].map((h) => (
+                                <tr key={h.user_id}>
+                                  <td>
+                                    {h.full_name || h.username} <span className="muted">@{h.username}</span>
+                                  </td>
+                                  <td>{fmt.format(h.diamonds)}</td>
+                                  <td style={{ fontSize: 12 }}>
+                                    {nextLevelText(h.level, h.rate_bps, h.next_tier_min, h.next_rate_bps, h.remaining)}
+                                  </td>
+                                  <td>{fmt.format(h.commission_diamonds)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        )}
+                      </td>
+                    </tr>
+                  ) : null}
+                </Fragment>
+              )
+            })}
+          </tbody>
+        </table>
+      )}
+      {page?.next ? (
+        <div style={{ marginTop: 10 }}>
+          <Button variant="ghost" loading={loading} onClick={() => void fetchPage(page.next || '')}>
+            Load more
+          </Button>
+        </div>
+      ) : null}
+    </Card>
   )
 }
 
@@ -592,7 +874,10 @@ function PeriodsCard({ programs }: { programs: Program[] }) {
       {loading ? (
         <PageLoader label="Loading periods…" />
       ) : periods.length === 0 ? (
-        <p className="muted">No finalized periods match. Periods appear after their first period closes.</p>
+        <p className="muted">
+          No finalized periods match. A period appears here once it closes and settles; until then, see Live
+          progress above for the running numbers.
+        </p>
       ) : (
         <table className="data-table" style={{ width: '100%' }}>
           <thead>

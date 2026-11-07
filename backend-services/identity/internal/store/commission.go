@@ -268,6 +268,77 @@ func (s *Store) UserCommissionRoleIDs(ctx context.Context, userID int64) ([]int1
 	return out, rows.Err()
 }
 
+// CommissionRoleIDsFor is UserCommissionRoleIDs for a page of users in one
+// query (console live list).
+func (s *Store) CommissionRoleIDsFor(ctx context.Context, userIDs []int64) (map[int64][]int16, error) {
+	out := make(map[int64][]int16, len(userIDs))
+	if len(userIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT DISTINCT user_id, role_id FROM (
+		    SELECT m.user_id, m.role_id FROM memberships m
+		     WHERE m.user_id = ANY($1) AND m.status IN (2, 3)
+		    UNION
+		    SELECT ur.user_id, ur.role_id FROM user_roles ur
+		     WHERE ur.user_id = ANY($1) AND ur.role_id <> $2
+		       AND (ur.expires_at IS NULL OR ur.expires_at > now())
+		 ) r`, userIDs, DefaultRoleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var uid int64
+		var rid int16
+		if err := rows.Scan(&uid, &rid); err != nil {
+			return nil, err
+		}
+		out[uid] = append(out[uid], rid)
+	}
+	return out, rows.Err()
+}
+
+// CommissionDownlineCap bounds the member count a downline check reports;
+// a larger tree reports the cap (shown as "at least").
+const CommissionDownlineCap = 5000
+
+// CommissionDownline is the tree shape behind a beneficiary with no counted
+// downline: whether they hold a who-earns role as an organisation
+// membership, and how many live members sit beneath it within depth.
+type CommissionDownline struct {
+	HasMembership bool
+	Members       int64
+}
+
+// CommissionDownlineCheck reads the tree shape for one beneficiary. Only
+// the program's who-earns roles anchor the tree: a user holding A, B and C
+// with a program on C is checked under C alone.
+func (s *Store) CommissionDownlineCheck(ctx context.Context, userID int64, roleIDs []int16, maxDepth int16) (CommissionDownline, error) {
+	if maxDepth <= 0 {
+		maxDepth = 1
+	}
+	var out CommissionDownline
+	err := s.pool.QueryRow(ctx,
+		`WITH am AS (
+		    SELECT id FROM memberships
+		     WHERE user_id = $1 AND status IN (2, 3) AND role_id = ANY($2)
+		 ), dl AS (
+		    SELECT DISTINCT m.user_id FROM am
+		      JOIN membership_paths tp ON tp.ancestor_id = am.id AND tp.depth BETWEEN 1 AND $3
+		      JOIN memberships m ON m.id = tp.descendant_id AND m.status IN (2, 3)
+		     LIMIT $4
+		 )
+		 SELECT EXISTS (SELECT 1 FROM am), (SELECT count(*) FROM dl)`,
+		userID, roleIDs, maxDepth, CommissionDownlineCap,
+	).Scan(&out.HasMembership, &out.Members)
+	return out, err
+}
+
+// CommissionHostTotalsCap is the per-beneficiary row cap of
+// CommissionHostTotals.
+const CommissionHostTotalsCap = 1000
+
 // CommissionHostTotal is one downline member's received diamonds over a
 // window, with identity for display.
 type CommissionHostTotal struct {
@@ -303,7 +374,7 @@ func (s *Store) CommissionHostTotals(ctx context.Context, userID int64, roleIDs,
 		sql += ` AND m.role_id = ANY($6)`
 	}
 	sql += ` GROUP BY m.user_id, u.username, p.full_name, p.avatar_url
-	         ORDER BY d DESC, m.user_id LIMIT 1000`
+	         ORDER BY d DESC, m.user_id LIMIT ` + strconv.Itoa(CommissionHostTotalsCap)
 	rows, err := s.pool.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err

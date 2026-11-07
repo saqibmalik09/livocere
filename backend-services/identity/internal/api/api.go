@@ -900,6 +900,8 @@ func New(d Deps) http.Handler {
 	del("/v1/admin/commission/programs/{id}", loginLimit, h.authed(h.requireAnyPerm(commissionAdmin, h.adminCommissionProgramDelete)))
 	get("/v1/admin/commission/periods", readLimit, h.authed(h.requireAnyPerm(commissionAdmin, h.adminCommissionPeriods)))
 	get("/v1/admin/commission/periods/{id}/hosts", readLimit, h.authed(h.requireAnyPerm(commissionAdmin, h.adminCommissionPeriodHosts)))
+	get("/v1/admin/commission/programs/{id}/live", readLimit, h.authed(h.requireAnyPerm(commissionAdmin, h.adminCommissionLive)))
+	get("/v1/admin/commission/programs/{id}/live/{user_id}/hosts", readLimit, h.authed(h.requireAnyPerm(commissionAdmin, h.adminCommissionLiveHosts)))
 
 	// ─── paid chat & calls (sender pays receiver per message / call / minute) ──
 	get("/v1/me/paid-contact", readLimit, h.authed(h.myPaidContact))

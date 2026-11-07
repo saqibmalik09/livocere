@@ -43,6 +43,11 @@ func (s *Service) finalizeTick(ctx context.Context) {
 		if cal.End(prev.To).Before(p.CreatedAt) {
 			continue
 		}
+		// The first period counts from the creation day, not the 1st.
+		prev = s.programPeriod(p, prev)
+		if prev.To.Before(prev.From) {
+			continue
+		}
 		done, err := s.st.CommissionPeriodFinalized(ctx, p.ID, prev.Key)
 		if err != nil {
 			logErr("finalized check", err)

@@ -2,6 +2,7 @@ package commission
 
 import (
 	"testing"
+	"time"
 
 	"xani.dev/identity/internal/livetime"
 	"xani.dev/identity/internal/store"
@@ -162,6 +163,86 @@ func TestHostRangeWindowUsesLiveTimeCalendar(t *testing.T) {
 	}
 	if got := normalizeHostBucket("all"); got != "period" {
 		t.Fatalf("all bucket %q want period", got)
+	}
+}
+
+func TestNextRateFollowsNextLevelFloor(t *testing.T) {
+	tiers := exampleBands()
+	cases := []struct {
+		diamonds  int64
+		level     int
+		next      int64
+		nextRate  int
+		remaining int64
+	}{
+		{0, 1, 2_000_000, 800, 2_000_000},
+		{1_999_999, 1, 2_000_000, 800, 1},
+		{2_000_000, 2, 10_000_000, 1200, 8_000_000},
+		{49_999_999, 3, 50_000_000, 1600, 1},
+		{150_000_000, 5, 0, 0, 0},
+	}
+	for _, c := range cases {
+		h := hostFromTotal(store.CommissionHostTotal{HostUserID: 1, Diamonds: c.diamonds}, tiers)
+		if h.Level != c.level || h.NextTierMin != c.next || h.NextRateBps != c.nextRate || h.Remaining != c.remaining {
+			t.Fatalf("%d: level=%d next=%d nextRate=%d remaining=%d want %d/%d/%d/%d",
+				c.diamonds, h.Level, h.NextTierMin, h.NextRateBps, h.Remaining, c.level, c.next, c.nextRate, c.remaining)
+		}
+	}
+}
+
+func TestProgramPeriodStartsOnCreationDay(t *testing.T) {
+	s := &Service{time: livetime.New(livetime.Deps{})} // no settings = UTC calendar
+	p := store.CommissionProgram{CreatedAt: time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)}
+	month := s.currentPeriod("month", livetime.Day{Y: 2026, M: 11, D: 7})
+	got := s.programPeriod(p, month)
+	if got.From != (livetime.Day{Y: 2026, M: 11, D: 5}) || got.To != month.To || got.Key != month.Key {
+		t.Fatalf("first period %v..%v %s want 2026-11-05..%v %s", got.From, got.To, got.Key, month.To, month.Key)
+	}
+	next := s.currentPeriod("month", livetime.Day{Y: 2026, M: 12, D: 3})
+	if s.programPeriod(p, next).From != next.From {
+		t.Fatal("later periods must start on their own first day")
+	}
+}
+
+func TestBuildChecksReasonIsFirstMissing(t *testing.T) {
+	ok := checkFacts{
+		Running: true, MatchedRoles: 1, HasMembership: true, Downline: 3, Counted: 3,
+		Received: 500, PayingHosts: 1,
+	}
+	if _, reason := buildChecks(ok); reason != "" {
+		t.Fatalf("all matched, reason %q", reason)
+	}
+	cases := []struct {
+		name string
+		f    checkFacts
+		want string
+	}{
+		{"role held only as a grant", checkFacts{Running: true, MatchedRoles: 1}, CheckOrgMembership},
+		{"empty tree", checkFacts{Running: true, MatchedRoles: 1, HasMembership: true}, CheckDownline},
+		{"counted roles exclude everyone", checkFacts{Running: true, MatchedRoles: 1, HasMembership: true, Downline: 4, CountedFilter: true}, CheckCountedRoles},
+		{"nothing received", checkFacts{Running: true, MatchedRoles: 1, HasMembership: true, Downline: 2, Counted: 2}, CheckReceived},
+		{"below first level", checkFacts{Running: true, MatchedRoles: 1, HasMembership: true, Downline: 2, Counted: 2, Received: 10, FirstLevelMin: 1_000_000}, CheckLevelReached},
+		{"program off", checkFacts{MatchedRoles: 1, HasMembership: true, Downline: 2, Counted: 2, Received: 10, PayingHosts: 1}, CheckProgramRunning},
+	}
+	for _, c := range cases {
+		checks, reason := buildChecks(c.f)
+		if reason != c.want {
+			t.Fatalf("%s: reason %q want %q", c.name, reason, c.want)
+		}
+		if len(checks) != 7 {
+			t.Fatalf("%s: every criterion must be listed, got %d", c.name, len(checks))
+		}
+	}
+}
+
+func TestMatchedRoleIDsMultiRoleUser(t *testing.T) {
+	const a, b, c int16 = 3, 7, 11
+	got := matchedRoleIDs([]int16{c}, []int16{a, b, c})
+	if len(got) != 1 || got[0] != c {
+		t.Fatalf("user with A,B,C on a C program matched %v want [C]", got)
+	}
+	if len(matchedRoleIDs([]int16{c}, []int16{a, b})) != 0 {
+		t.Fatal("no C, no match")
 	}
 }
 
