@@ -41,6 +41,7 @@ import app.xani.core.net.CommissionCheck
 import app.xani.core.net.CommissionDay
 import app.xani.core.net.CommissionHost
 import app.xani.core.net.CommissionHostsPage
+import app.xani.core.net.CommissionLevel
 import app.xani.core.net.CommissionOverview
 import app.xani.core.net.CommissionPeriodRow
 import app.xani.core.net.CommissionProgram
@@ -282,9 +283,12 @@ private fun MineTab(copy: Copy, p: CommissionProgram, onClaimed: () -> Unit) {
                     copy.t(Copy.CommissionLevelNone)
                 }
                 XaniText(title, Type.LabelBold, color = ProfileTokens.Text, fontSizeOverride = 14f)
-                Spacer(Modifier.height(rdp(10)))
-                LevelBar(p.baseDiamonds, stand.currentMin, stand.nextMin)
-                Spacer(Modifier.height(rdp(6)))
+                Spacer(Modifier.height(rdp(12)))
+                // The campaign's whole rate ladder, filled to where the team
+                // stands. Falls back to the single-segment bar when the
+                // program has only one level.
+                TierLadder(p.levels, p.baseDiamonds, stand.currentMin, stand.nextMin)
+                Spacer(Modifier.height(rdp(8)))
                 XaniText(
                     remainingText(copy, stand.level, stand.nextMin, stand.remaining, p.nextRateBps),
                     Type.Caption,
@@ -480,6 +484,114 @@ private fun LevelBar(diamonds: Long, currentMin: Long, nextMin: Long) {
         Box(
             Modifier.fillMaxWidth(filled).height(rdp(6)).clip(RoundedCornerShape(rdp(4))).background(ProfileTokens.Accent),
         )
+    }
+}
+
+/**
+ * The whole campaign ladder in one bar: every level the admin configured as a
+ * rung — its rate above, its threshold below — with the team's position filled
+ * in. Where [LevelBar] shows only "this level → next", this answers the
+ * question the agent actually asks ("what do the rates go up to, and how far
+ * am I?") without opening anything.
+ *
+ * Rungs are spaced evenly rather than by value: real ladders step 0 / 20M /
+ * 100M / 500M / 1.5B, and on a value-linear axis the first four would pile up
+ * in the left 3% of the bar. Everything is server data — rate, threshold and
+ * count all come from [CommissionLevel], so adding a level in the dashboard
+ * redraws this with no app change.
+ */
+@Composable
+private fun TierLadder(levels: List<CommissionLevel>, diamonds: Long, currentMin: Long, nextMin: Long) {
+    val rungs = remember(levels) { levels.sortedBy { it.minDiamonds } }
+    // One level (or none) is not a ladder — the plain segment bar says more.
+    if (rungs.size < 2) {
+        LevelBar(diamonds, currentMin, nextMin)
+        return
+    }
+    val reached = remember(rungs, diamonds) { rungs.indexOfLast { diamonds >= it.minDiamonds } }
+    val progress = remember(rungs, diamonds) { ladderProgress(rungs, diamonds) }
+
+    Column(Modifier.fillMaxWidth()) {
+        // Rates above their own rung; the one being earned right now is the
+        // only one in accent, so the current rate is readable at a glance.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            rungs.forEachIndexed { i, lv ->
+                XaniText(
+                    pct(lv.rateBps),
+                    Type.LabelBold,
+                    color = if (i == reached) ProfileTokens.AccentDeep else ProfileTokens.Muted,
+                    fontSizeOverride = if (i == reached) 12f else 11f,
+                    maxLines = 1,
+                )
+            }
+        }
+        Spacer(Modifier.height(rdp(6)))
+        Box(Modifier.fillMaxWidth().height(rdp(14)), contentAlignment = Alignment.CenterStart) {
+            Box(
+                Modifier.fillMaxWidth().height(rdp(8))
+                    .clip(RoundedCornerShape(rdp(4))).background(ProfileTokens.Border),
+            )
+            Box(
+                Modifier.fillMaxWidth(progress).height(rdp(8))
+                    .clip(RoundedCornerShape(rdp(4))).background(ProfileTokens.Cta),
+            )
+            // Rung markers sit on the track: solid once passed, hollow ahead.
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = rdp(1)),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                rungs.forEachIndexed { i, _ ->
+                    Box(
+                        Modifier.size(rdp(6)).clip(CircleShape)
+                            .background(if (i <= reached) Color.White else ProfileTokens.BorderStrong),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(rdp(5)))
+        // Thresholds under their rung; the open-ended top level keeps its "+".
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            rungs.forEachIndexed { i, lv ->
+                val open = i == rungs.lastIndex && lv.maxDiamonds == 0L
+                XaniText(
+                    compactDiamonds(lv.minDiamonds) + if (open) "+" else "",
+                    Type.Micro,
+                    color = if (i <= reached) ProfileTokens.Sub else ProfileTokens.Muted,
+                    fontSizeOverride = 10f,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Where the team sits across evenly spaced rungs, 0..1: whole rungs passed,
+ * plus the fraction earned inside the one being climbed.
+ */
+private fun ladderProgress(rungs: List<CommissionLevel>, diamonds: Long): Float {
+    val last = rungs.lastIndex
+    if (last <= 0) return 0f
+    val at = rungs.indexOfLast { diamonds >= it.minDiamonds }
+    if (at < 0) return 0f
+    if (at >= last) return 1f
+    val span = (rungs[at + 1].minDiamonds - rungs[at].minDiamonds).coerceAtLeast(1L)
+    val within = ((diamonds - rungs[at].minDiamonds).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+    return ((at + within) / last.toFloat()).coerceIn(0f, 1f)
+}
+
+/** Axis labels: 20M / 500M / 1.5B — a grouped integer would not fit five times across. */
+private fun compactDiamonds(n: Long): String {
+    fun trim(v: Double, suffix: String): String {
+        val oneDp = "%.1f".format(v)
+        return (if (oneDp.endsWith(".0")) oneDp.dropLast(2) else oneDp) + suffix
+    }
+    return when {
+        n >= 1_000_000_000L -> trim(n / 1_000_000_000.0, "B")
+        n >= 1_000_000L -> trim(n / 1_000_000.0, "M")
+        n >= 1_000L -> trim(n / 1_000.0, "K")
+        else -> n.toString()
     }
 }
 
